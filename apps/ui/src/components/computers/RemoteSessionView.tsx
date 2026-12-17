@@ -3,7 +3,7 @@ import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestr
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
-import { agentName, apiRetryLine, localPreviewUrl, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
+import { agentName, apiRetryLine, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { clearRemoteDraft, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
@@ -23,6 +23,11 @@ import { useLayout } from '../../state/layoutStore.ts';
 import { WebPreviewPanel } from '../webPreview/WebPreviewPanel.tsx';
 import type { ServerOffer } from '../webPreview/serverOffers.ts';
 import { openLinkInBrowser } from '../transcript/openLinkInBrowser.ts';
+import { openWebLink } from '../../state/browserActions.ts';
+import { RemoteVisual } from '../transcript/RemoteVisual.tsx';
+import { VisualHostContext, type VisualHost } from '../transcript/visualHost.ts';
+import { usingLabel } from '../transcript/workingLabel.ts';
+import { tellLocalPage } from './localPageThere.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { AskPanel } from '../ask/AskPanel.tsx';
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
@@ -46,7 +51,10 @@ import { useTaskStrip } from '../../state/taskStripStore.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
+import { blockedNotices, withBlocked } from '@seshboard/protocol/bridge';
+import { BlockedCard } from '../transcript/BlockedCard.tsx';
 import { ClampedPrompt } from '../transcript/ClampedPrompt.tsx';
+import { LinkedText } from '../transcript/LinkedText.tsx';
 import { WorkingPanel } from '../ui/WorkingPanel.tsx';
 import { BackgroundTaskList } from '../transcript/BackgroundTaskList.tsx';
 import { useReceivedRetry } from '../../lib/receivedRetry.ts';
@@ -66,9 +74,14 @@ import { queueButtonState, sendKeyMode } from '../composer/queueButton.ts';
 import { quickReplyLabel, quickReplyOf } from '../composer/quickReply.ts';
 import { Pill } from '../ui/Pill.tsx';
 import { callComputer, onComputerEvent } from './callComputer.ts';
+import { useMarkRead } from '../transcript/useMarkRead.ts';
+import { holdRead, releaseRead } from '../../state/heldRead.ts';
 import { ComputerChip } from './ComputerChip.tsx';
 import { computerTint } from './computerColor.ts';
 import { ComputerPrompt } from './ComputerPrompt.tsx';
+import { CompanionCardView } from '../companions/CompanionCardView.tsx';
+import { cardCompanionOf, RemoteCardHandlers, useRemoteCompanionCards, useRemoteCompanionOf } from './RemoteCompanionCards.tsx';
+import { withCompanionCards } from './remoteCardRows.ts';
 import { applyStream, applyUpdate, awayBanner, inBackground, NOT_STREAMING, prependMessages, remoteDisplay, remoteItems, toolsSummary, type RemoteTool, type Streaming } from './computerSessions.ts';
 import { RemoteAttachButton, RemoteAttachmentList, useRemoteAttachments } from './RemoteAttachments.tsx';
 import { useRemoteOptions } from './RemoteChips.tsx';
@@ -91,11 +104,12 @@ import { readableTurns, readReply } from '../transcript/readReply.ts';
 import { ReadMode } from '../readMode/ReadMode.tsx';
 import { RemoteFileContext, type RemoteFileSession } from '../filePreview/remotePreview.ts';
 import { useRememberLayer } from '../memory/RememberLayer.tsx';
-import { appendQuote, applyEdit, editKey } from '../composer/editing.ts';
+import { appendQuote, appendText, applyEdit, editKey } from '../composer/editing.ts';
 import { RemoteToolList } from './RemoteToolList.tsx';
 import { useRemoteFind } from './useRemoteFind.ts';
 import { FindBar } from '../transcript/FindBar.tsx';
-import { remoteSessionEntries, respondRemote } from './remoteActions.ts';
+import { waitingThere, waitingThereLine } from './computerApprovals.ts';
+import { approvalTextOf, remoteSessionEntries, respondRemote } from './remoteActions.ts';
 import { paneHandle, paneHeader, remoteLine, type PaneProps } from './ComputerView.tsx';
 import { PaneClose } from '../split/PaneClose.tsx';
 import { RemoteTriggerOriginBar } from '../triggers/TriggerOriginBar.tsx';
@@ -197,13 +211,25 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     );
     void callComputer(client, id, 'catchup.get', { sessionId: session.id }).then((r) => current && setCatchUp(r.catchUp), () => {});
     void callComputer(client, id, 'transcript.watch', { sessionId: session.id }).catch(() => {});
-    void callComputer(client, id, 'session.markRead', { sessionId: session.id }).catch(() => {});
     return () => {
       current = false;
       offs.forEach((off) => off());
       void callComputer(client, id, 'transcript.unwatch', { sessionId: session.id }).catch(() => {});
     };
   }, [client, id, session.id, rowId, connected]);
+
+  // Looking at it reads it, as a session here: after the seconds set in Settings › Projects and sessions when you opened it unread,
+  // only while this window is in front, and never just because the connection came back. Read while open, its row
+  // keeps its section until you leave it. This computer keeps a turn you sent from here unread until then
+  // (`RemoteReadState`), whatever that computer says.
+  useMarkRead(
+    connected ? client : null,
+    rowId,
+    { unread: session.unread, updatedAt: session.updatedAt },
+    () => holdRead(rowId),
+    () => void callComputer(client, id, 'session.markRead', { sessionId: session.id }).catch(() => {}),
+  );
+  useEffect(() => () => releaseRead(rowId), [rowId]);
 
   // New messages keep the end in view, unless you scrolled up to read.
   useLayoutEffect(() => {
@@ -291,6 +317,24 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     });
 
   const items = useMemo(() => remoteItems(messages), [messages]);
+  // What it waits for that has no card here (an older Seshboard there, a web page to open): said, never silent.
+  const waitingList = useComputers((s) => s.lists.get(id)?.waiting);
+  const there = useMemo(() => waitingThere(session.id, status === 'needs-you', prompts.length, waitingList, items), [session.id, status, prompts.length, waitingList, items]);
+  // A companion's chat there: its cards between the messages, by time, as in its chat there (#424, board 23).
+  const companion = useRemoteCompanionOf(computer.id, session.id);
+  const companionCards = useRemoteCompanionCards(client, computer, companion?.id ?? null);
+  // What Seshboard stopped there: its card says what to do on that computer.
+  const rows = useMemo(
+    () =>
+      withBlocked(
+        withCompanionCards(items, messages, companionCards, !hasMore),
+        blockedNotices(messages),
+        (row) => (row.kind === 'tools' ? row.tools.map((t) => t.id) : row.kind === 'visual' ? [row.tool.id] : []),
+        (notice) => ({ kind: 'blocked' as const, key: `blocked:${notice.key}`, notice }),
+      ),
+    [items, messages, companionCards, hasMore],
+  );
+  const cardCompanion = useMemo(() => (companion ? cardCompanionOf(companion) : null), [companion]);
   /** Claude's last reply, for Copy last reply in the ⋯ menu. */
   const lastReply = items.findLast((item) => item.kind === 'text')?.text ?? null;
   // Each finished turn's time, duration and tokens under its last reply, from the messages (the computer's usage),
@@ -467,10 +511,27 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // the page won't load here (or shows this computer's own server): a toast says so.
   const openLink = (event: ReactMouseEvent<HTMLElement>) => {
     const href = (event.target as HTMLElement).closest('a[href]')?.getAttribute('href') ?? '';
-    const local = event.button === 0 && localPreviewUrl(href) !== null;
     if (browserOn) openLinkInBrowser(event, rowId);
-    if (local) toast(`This page is on ${name}`, { body: 'localhost there isn’t reachable from this computer, so the page won’t load here.' });
+    if (event.button === 0) tellLocalPage(href, name);
   };
+  // A visual's `sendPrompt` and `openLink`, as Quote and a link in the text do: this session's box, and the browser here.
+  const visualHost = useMemo<VisualHost>(
+    () => ({
+      computer: name,
+      connected,
+      load: (toolUseId) => callComputer(client, id, 'session.visual', { sessionId: session.id, toolUseId }),
+      prompt: (text) => useDrafts.getState().requestQuote(draftKey, text, { plain: true }),
+      link: (url) => {
+        openWebLink(url, rowId);
+        tellLocalPage(url, name);
+      },
+      resized: () => {
+        const el = scroller.current;
+        if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+      },
+    }),
+    [client, id, name, connected, session.id, draftKey, rowId],
+  );
   // The rail's shortcuts: ⌘⇧D for Changes, ⌘⇧B for the browser, while this pane is the active one.
   const onViewKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (!pane.active || useSessions.getState().view !== 'session' || event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
@@ -490,7 +551,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const collapsed = useCatchUp((s) => (catchUp ? (s.collapsed.get(turnKey(catchUp)) ?? null) : null));
   const catchUpEnabled = usePreferences((s) => s.prefs.catchUpSummaries);
   const catchUpFolded = usePreferences((s) => s.prefs.catchUpFolded);
-  const show = catchUpShow(catchUp, { enabled: catchUpEnabled, folded: catchUpFolded, unread: session.unread, working, waiting: prompts.length > 0, collapsed });
+  const show = catchUpShow(catchUp, { enabled: catchUpEnabled, folded: catchUpFolded, unread: session.unread, working, waiting: status === 'needs-you', collapsed });
   const catchUpActions = useRemoteCatchUpActions({
     card: catchUp,
     client,
@@ -523,8 +584,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const live = useMemo<LiveTurnInfo>(() => ({ turn: openTurn, waitingSince, mode: turnDetails }), [openTurn, waitingSince, turnDetails]);
 
   return (
+    <VisualHostContext.Provider value={visualHost}>
     <RemoteFileContext.Provider value={fileSession}>
-      <div className="flex h-full min-h-0" style={computerTint(computer.color)} data-current-session={rowId} data-remote-session={session.id} data-remote-computer={id} data-drop-zone>
+      <div className="flex h-full min-h-0" style={computerTint(computer.color)} data-current-session={rowId} data-remote-session={session.id} data-remote-computer={id} data-remote-unread={session.unread || undefined} data-drop-zone>
       {/* `@container`: the header compacts itself when the pane is narrow. The rail of tools sits beside it, as in a session here. */}
       <div className="@container flex min-w-0 flex-1 flex-col">
         <header className={`${PANE_HEADER} ${remoteLine(pane)}`} data-scrolled={!edge.atTop || undefined} data-remote-header {...paneHeader(pane)}>
@@ -615,12 +677,20 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 Show earlier messages
               </Button>
             )}
-            {items.map((item) =>
-              item.kind === 'user' ? (
+            {rows.map((item) =>
+              item.kind === 'blocked' ? (
+                <BlockedCard key={item.key} notice={item.notice} sessionId={rowId} />
+              ) : item.kind === 'card' ? (
+                cardCompanion && (
+                  <RemoteCardHandlers key={item.key} client={client} computerId={id} companionId={cardCompanion.id}>
+                    <CompanionCardView companion={cardCompanion} card={item.card} />
+                  </RemoteCardHandlers>
+                )
+              ) : item.kind === 'user' ? (
                 <div key={item.key} className="flex justify-end">
                   <div className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5" data-prompt-bubble data-remember-from="user" data-message-key={item.key} data-tooltip={item.at !== null ? sentLine(item.at, item.device) : undefined}>
                     <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
-                      {item.text}
+                      <LinkedText text={item.text} />
                     </ClampedPrompt>
                     {item.device && <p className="mt-1 text-meta text-faint">from {item.device}</p>}
                     <MessageToolbar itemKey={item.key} kind="user" text={item.text} copyOnly />
@@ -657,6 +727,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                     <TurnMetaLine itemKey={item.key} className={REVEAL_IN_REPLY_ROW} />
                   </div>
                 </div>
+              ) : item.kind === 'visual' ? (
+                <RemoteVisual key={item.key} id={item.tool.id} input={item.tool.input} truncated={item.tool.truncated === true} failed={item.tool.failed} sessionId={rowId} />
               ) : (
                 <ToolRun key={item.key} tools={item.tools} />
               ),
@@ -666,12 +738,12 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 <RemoteText text={streaming.text} />
               </div>
             )}
-            {working && connected && (
+            {(working || status === 'needs-you') && connected && (
               <p className="flex h-6.5 items-center gap-2 text-ui text-text/85" role="status" data-computer-working>
                 <span className="flex w-4 shrink-0 justify-center">
-                  <WorkingPanel state={prompts.length ? 'waiting' : 'working'} />
+                  <WorkingPanel state={status === 'needs-you' ? 'waiting' : 'working'} />
                 </span>
-                <span className="min-w-0 truncate">{prompts.length ? 'Waiting for you' : retry ? apiRetryLine(retry, retryNow) : streaming.kind === 'tool' ? `Using ${streaming.text}…` : streaming.kind === 'thinking' ? 'Thinking…' : 'Working…'}</span>
+                <span className="min-w-0 truncate">{status === 'needs-you' ? 'Waiting for you' : retry ? apiRetryLine(retry, retryNow) : streaming.kind === 'tool' ? `${usingLabel(streaming.text)}…` : streaming.kind === 'thinking' ? 'Thinking…' : 'Working…'}</span>
                 <LiveTurnParts live={live} startedAt={null} />
               </p>
             )}
@@ -758,10 +830,16 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           {connected && prompts.length > 0 && (
             <div className="-m-1 grid max-h-[55vh] gap-2 overflow-y-auto p-1" data-permissions>
               {prompts.map((prompt) => (
-                <ComputerPrompt key={prompt.requestId} prompt={prompt} respond={(decision) => respond(prompt, decision)} agent={agentName(session.provider)} />
+                <ComputerPrompt key={prompt.requestId} prompt={prompt} respond={(decision) => respond(prompt, decision)} agent={agentName(session.provider)} computerName={name} loadText={approvalTextOf(client, id, prompt.requestId)} />
               ))}
             </div>
           )}
+          {connected &&
+            there.map((waits) => (
+              <Notice key={waits.key} tone="warn" data-waiting-there={id}>
+                {waitingThereLine(waits, name, computer.features)}
+              </Notice>
+            ))}
           {connected && <RemoteLimitNotice client={client} computer={computer} sessionId={session.id} limit={limit} held={queue.length} busy={working || prompts.length > 0} />}
           {connected && <RemoteUpNext client={client} computer={computer} sessionId={session.id} queue={queue} limited={limit?.stopped === true} />}
           {session.readOnly ? (
@@ -816,6 +894,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       <ToolRail items={railItems} />
       </div>
     </RemoteFileContext.Provider>
+    </VisualHostContext.Provider>
   );
 }
 
@@ -908,7 +987,8 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
     if (!quote) return;
     useDrafts.getState().clearQuote();
     const el = areaRef.current;
-    const edit = appendQuote(el?.value ?? draft, quote.text);
+    // A visual's `sendPrompt` is the text itself, not a quote of it.
+    const edit = (quote.plain ? appendText : appendQuote)(el?.value ?? draft, quote.text);
     if (!edit) return;
     if (!el || el.disabled) return setDraft((current) => current + edit.insert);
     el.focus();
@@ -961,7 +1041,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
   // sends it, and grey text that Tab puts in the box (Settings › Conversation › Suggested replies, this computer's).
   const quickRepliesOn = usePreferences((p) => p.prefs.quickReplies);
   const reply = quickReplyOf({
-    reply: session.provider ? null : session.suggestion,
+    reply: session.suggestion,
     enabled: quickRepliesOn,
     text: draft,
     chips: 0,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneTrayNews, phoneMessageHeaders, phoneHeaderChips, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, questionJob, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -73,6 +73,25 @@ describe('replying on the phone', () => {
   });
 });
 
+describe('questionJob: what a question’s card says it is about', () => {
+  const jobs = phoneJobs(['job-a'], [{ id: 'job-a', title: 'Fix login', projectName: 'acme', status: 'idle', updatedAt: 1 }]);
+  const all = [{ id: 'job-a', title: 'Fix login' }, { id: 'remote:m:x1', title: 'Win fix', computer: { name: 'mystic' } }, { id: 'job-z', title: 'Gone from the list' }];
+
+  it('is the job’s chip when the phone lists it', () => {
+    expect(questionJob('job-a', jobs, all)).toMatchObject({ kind: 'job', job: { id: 'job-a', title: 'Fix login' } });
+  });
+
+  it('is the title, and the computer, of one the phone can’t open', () => {
+    expect(questionJob('remote:m:x1', jobs, all)).toEqual({ kind: 'title', title: 'Win fix', computer: 'mystic' });
+    expect(questionJob('job-z', jobs, all)).toEqual({ kind: 'title', title: 'Gone from the list', computer: null });
+  });
+
+  it('is nothing for a question about no job, or one nobody knows', () => {
+    expect(questionJob(null, jobs, all)).toBeNull();
+    expect(questionJob('job-x', jobs, all)).toBeNull();
+  });
+});
+
 describe('phoneJobs', () => {
   it('lists every job the phone knows, with its state, project and last activity', () => {
     const sessions = [
@@ -91,7 +110,21 @@ describe('phoneJobs', () => {
       ['needs', 'needs-you'],
     ]);
     // An older computer says no start: the list's place (newest last) stands for it.
-    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', at: 3, startedAt: 2, lane: 0, pr: null });
+    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', followUp: false, at: 3, startedAt: 2, lane: 0, pr: null });
+  });
+
+  it('puts a read job with work pending under To follow up, an unread one under To review, and a cleared one in Done', () => {
+    const sessions = [
+      { id: 'read', title: 'Read', projectName: 'p', status: 'idle', updatedAt: 1 },
+      { id: 'unread', title: 'Unread', projectName: 'p', status: 'unread', updatedAt: 2 },
+      { id: 'clear', title: 'Clear', projectName: 'p', status: 'idle', updatedAt: 3 },
+    ];
+    const jobs = phoneJobs(['read', 'unread', 'clear'], sessions, new Map(), new Map(), new Map(), new Set(['read', 'unread']));
+    expect(jobs.map((j) => [j.id, j.state, j.followUp])).toEqual([
+      ['read', 'follow-up', true],
+      ['unread', 'review', false],
+      ['clear', 'done', false],
+    ]);
   });
 
   it('dates each job by its start when the computer says it, so its chip keeps its place', () => {
@@ -270,3 +303,40 @@ describe('Started by on the phone (board 16)', () => {
   });
 });
 
+
+describe('the job in a message’s header and the tray’s dots on the phone (board 17)', () => {
+  type Row = { key: string; kind: string };
+  const row = (key: string, about: string[], kind = 'text') => ({ kind: 'row' as const, row: { key, kind } as Row, job: about[0] ?? null, about });
+  const isText = (r: Row) => r.kind === 'text';
+
+  it('gives a message about jobs a header, and groups consecutive ones about the same jobs', () => {
+    const headers = phoneMessageHeaders([row('a1', ['job-a']), row('a2', ['job-a']), row('a3', ['job-a', 'job-b']), row('p1', ['job-a'], 'message'), row('a4', ['job-a']), row('a5', [])], isText);
+    expect(headers.get('a1')).toEqual({ jobs: ['job-a'], first: true });
+    expect(headers.get('a2')?.first).toBe(false);
+    expect(headers.get('a3')).toEqual({ jobs: ['job-a', 'job-b'], first: true });
+    // Your message between them starts a new run; a message about no job has no header.
+    expect(headers.get('a4')?.first).toBe(true);
+    expect(headers.has('p1')).toBe(false);
+    expect(headers.has('a5')).toBe(false);
+  });
+
+  it('starts a new run after a job’s card', () => {
+    const headers = phoneMessageHeaders([row('a1', ['job-a']), { kind: 'job-card', key: 'job-card:job-a', job: 'job-a', count: 1, latest: null, lastAt: null, fresh: false }, row('a2', ['job-a'])], isText);
+    expect(headers.get('a2')?.first).toBe(true);
+  });
+
+  it('shows two chips and folds the rest into +n', () => {
+    expect(phoneHeaderChips(['a'])).toEqual({ shown: ['a'], more: 0 });
+    expect(phoneHeaderChips(['a', 'b', 'c'])).toEqual({ shown: ['a', 'b'], more: 1 });
+  });
+
+  it('puts a NEW dot on the jobs with something unseen and on their states, in place of Since you looked', () => {
+    const jobs = [
+      { id: 'a', state: 'running' as const },
+      { id: 'b', state: 'review' as const },
+    ];
+    const news = phoneTrayNews(jobs, new Map([['a', 10], ['b', 30]]), { a: 10 });
+    expect([...news.jobs]).toEqual(['b']);
+    expect([...news.states]).toEqual(['review']);
+  });
+});

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { remoteContract, RemoteCompanion, RemoteOrchestrator, RemotePrompt, RemoteRunState, RemoteSession, type ComputerMethod } from '@seshboard/protocol';
+import { remoteContract, RemoteCompanion, RemoteOrchestrator, RemotePrompt, RemoteRunState, RemoteSession, RemoteWaiting, type ComputerMethod } from '@seshboard/protocol';
 
 /**
  * What another computer sends, checked against the remote contract before a window sees it. That computer may run
@@ -9,7 +9,7 @@ import { remoteContract, RemoteCompanion, RemoteOrchestrator, RemotePrompt, Remo
  */
 export type CheckedData = { ok: true; value: unknown; dropped: number } | { ok: false; issue: string };
 
-const ListShape = z.object({ sessions: z.array(z.unknown()), prompts: z.array(z.unknown()), runs: z.array(z.unknown()).optional(), orchestrators: z.array(z.unknown()).optional(), companions: z.array(z.unknown()).optional() });
+const ListShape = z.object({ sessions: z.array(z.unknown()), prompts: z.array(z.unknown()), waiting: z.array(z.unknown()).optional(), runs: z.array(z.unknown()).optional(), orchestrators: z.array(z.unknown()).optional(), companions: z.array(z.unknown()).optional() });
 
 function keep<T>(schema: z.ZodType<T>, items: readonly unknown[]): T[] {
   return items.flatMap((item) => {
@@ -39,11 +39,12 @@ function keepCompanions(items: readonly unknown[]): RemoteCompanion[] {
 export function checkSessions(value: unknown): CheckedData {
   const shape = ListShape.safeParse(value);
   if (!shape.success) return { ok: false, issue: issueOf(shape.error) };
-  const { sessions, prompts, runs, orchestrators, companions } = shape.data;
+  const { sessions, prompts, waiting, runs, orchestrators, companions } = shape.data;
   // Every part the windows read must be passed on here: one left out never reaches them (the companions were, before #424's fix).
   const list = {
     sessions: keep(RemoteSession, sessions),
     prompts: keep(RemotePrompt, prompts),
+    ...(waiting ? { waiting: keep(RemoteWaiting, waiting) } : {}),
     ...(runs ? { runs: keep(RemoteRunState, runs) } : {}),
     ...(orchestrators ? { orchestrators: keep(RemoteOrchestrator, orchestrators) } : {}),
     ...(companions ? { companions: keepCompanions(companions) } : {}),

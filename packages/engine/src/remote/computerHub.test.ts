@@ -50,6 +50,7 @@ async function otherComputer(name = 'Studio Mac') {
         'sessions.list': () => ({ sessions: [], prompts: [{ requestId: 'r1', sessionId: 's1', toolName: 'Bash', input: { command: device.name }, title: null, description: null, alwaysLabel: null, createdAt: 1 }] }),
         // What this computer does to a session there that makes it mine (`mineOf`).
         'session.send': () => ({ queued: true }),
+        'session.markRead': () => ({}),
         'session.respond': () => ({}),
         'limits.resume': () => ({}),
         'limits.arm': () => ({}),
@@ -346,6 +347,17 @@ describe('Other computers', () => {
     expect(first.db.prepare('SELECT COUNT(*) AS n FROM agent_access WHERE peer_id = ?').get(id)).toEqual({ n: 0 });
   });
 
+  it('lets no agent or companion here answer a card there, only a window', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { id } = (await a.until((s) => s.computers[0]?.state === 'connected')).computers[0]!;
+    for (const method of ['session.respond', 'session.approvalText', 'companion.question'] as const) await expect(a.hub.callForAgent(id, method as never, { requestId: 'r1', decision: { behavior: 'allow' } })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(a.hub.callForAgent(id, 'sessions.list', {})).resolves.toBeDefined();
+    await expect(a.hub.call(id, 'session.respond', { requestId: 'r1', decision: { behavior: 'allow' } })).resolves.toEqual({});
+  });
+
   it('makes a session mine when this computer acts on it there: a message, an answer, a resume', async () => {
     const b = await otherComputer();
     const a = thisComputer();
@@ -496,6 +508,30 @@ describe('Other computers', () => {
     await a.until((s) => s.computers[0]?.state === 'offline');
     // Away: the state it last had, not nothing.
     expect(a.hub.lastSessionOf(id, 'x1')).toMatchObject({ offline: true, asking: true, session: { status: 'working' } });
+  });
+
+  it('turns a session there unread here when the turn you sent from here ends, whatever that computer says', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { computers } = await a.until((s) => s.computers[0]?.state === 'connected');
+    const id = computers[0]!.id;
+    const session = (status: string) => ({ id: 'x1', title: 'Get PR', projectId: '0123456789abcdef', projectName: 'app', branch: null, status, updatedAt: 5, unread: false, pinned: false, model: null, permissionMode: null, profile: null });
+    const lists = () => a.events.filter((e) => e.name === 'sessions.changed').map((e) => (e.payload as { sessions: Array<{ unread: boolean; status: string }> }).sessions[0]);
+    b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [session('idle')], prompts: [] } as never));
+    await a.until(() => lists().length === 1);
+    await a.hub.call(id, 'session.send', { sessionId: 'x1', text: 'go on', mode: 'queue', images: [] });
+    b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [session('working')], prompts: [] } as never));
+    await a.until(() => lists().length === 2);
+    // That computer says it is read (an older version, or read there): here it is unread, and Mark as read here reads it.
+    b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [session('idle')], prompts: [] } as never));
+    await a.until(() => lists().length === 3);
+    expect(lists()[2]).toMatchObject({ unread: true, status: 'unread' });
+    expect(a.hub.lastSessionOf(id, 'x1')?.session).toMatchObject({ unread: true });
+    await a.hub.call(id, 'session.markRead', { sessionId: 'x1' });
+    await a.until(() => lists().length === 4);
+    expect(lists()[3]).toMatchObject({ unread: false, status: 'idle' });
   });
 
   it('says it can’t reach a computer that is off, and tries again later', async () => {

@@ -159,37 +159,12 @@ export function UpcomingView() {
   return (
     <div className="@container flex h-full min-h-0 flex-col" data-upcoming>
       {filterList}
-      <ViewHeader title="Upcoming">
-        <div className="no-drag ml-auto flex shrink-0 items-center gap-2">
-          <OffSwitch label="schedules" framed on={schedulesSwitch.on} busy={schedulesBusy} onTurnOn={() => void turnSchedulesOn()} onTurnOff={(choice) => void turnSchedulesOff(choice)} hook="schedules" />
-          <Button icon={<ListEnd size={13} aria-hidden />} onClick={() => addToQueue(project)} data-upcoming-add-queue>
-            Add to queue
-          </Button>
-          <Button variant="primary" icon={<Repeat size={13} aria-hidden />} onClick={() => openToSchedule(project)} data-upcoming-add-schedule>
-            Schedule a session
-          </Button>
-        </div>
-      </ViewHeader>
-      {!schedulesSwitch.on && (
-        <div className="shrink-0 px-6 pt-3 @max-[860px]:px-4">
-          <Notice
-            tone="accent"
-            icon={<Repeat size={15} aria-hidden />}
-            actions={
-              <Button variant="primary" size="md" icon={schedulesBusy ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden /> : undefined} aria-busy={schedulesBusy || undefined} onClick={() => void turnSchedulesOn()} data-schedules-turn-on>
-                {schedulesBusy ? 'Turning on…' : 'Turn on now'}
-              </Button>
-            }
-            data-schedules-off-banner
-          >
-            {schedulesSwitch.offUntil === null ? 'Schedules are off. No schedule starts until you turn them on.' : `Schedules are off until ${untilClock(schedulesSwitch.offUntil, now)}. No schedule starts until then.`}
-          </Notice>
-        </div>
-      )}
-      {/* What to show, under the header as Usage's tabs are. */}
-      {!nothing && (
-        <div className="shrink-0 border-b border-border px-6 pb-2.5 @max-[860px]:px-4">
-            <div className="no-drag flex flex-wrap items-center gap-2">
+      <ViewHeader
+        title="Upcoming"
+        toolbar={
+          // What to show and which project: the header's second row, under the one line with the title.
+          nothing ? undefined : (
+            <>
               <SegmentedControl
                 mode="radio"
                 label="Show"
@@ -217,7 +192,35 @@ export function UpcomingView() {
                 <span className="min-w-0 truncate">{project ? projectName(project) : 'All projects'}</span>
                 <ChevronDown size={13} className="shrink-0 text-muted" aria-hidden />
               </button>
-            </div>
+            </>
+          )
+        }
+      >
+        <div className="no-drag ml-auto flex shrink-0 items-center gap-2">
+          <OffSwitch label="schedules" framed on={schedulesSwitch.on} busy={schedulesBusy} onTurnOn={() => void turnSchedulesOn()} onTurnOff={(choice) => void turnSchedulesOff(choice)} hook="schedules" />
+          {/* In a narrow view only its icon, so the title keeps its room. */}
+          <Button icon={<ListEnd size={13} aria-hidden />} aria-label="Add to queue" data-tooltip="Add to queue" onClick={() => addToQueue(project)} data-upcoming-add-queue>
+            <span className="@max-[860px]:hidden">Add to queue</span>
+          </Button>
+          <Button variant="primary" icon={<Repeat size={13} aria-hidden />} onClick={() => openToSchedule(project)} data-upcoming-add-schedule>
+            Schedule a session
+          </Button>
+        </div>
+      </ViewHeader>
+      {!schedulesSwitch.on && (
+        <div className="shrink-0 px-6 pt-3 @max-[860px]:px-4">
+          <Notice
+            tone="accent"
+            icon={<Repeat size={15} aria-hidden />}
+            actions={
+              <Button variant="primary" size="md" icon={schedulesBusy ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden /> : undefined} aria-busy={schedulesBusy || undefined} onClick={() => void turnSchedulesOn()} data-schedules-turn-on>
+                {schedulesBusy ? 'Turning on…' : 'Turn on now'}
+              </Button>
+            }
+            data-schedules-off-banner
+          >
+            {schedulesSwitch.offUntil === null ? 'Schedules are off. No schedule starts until you turn them on.' : `Schedules are off until ${untilClock(schedulesSwitch.offUntil, now)}. No schedule starts until then.`}
+          </Notice>
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">

@@ -1,0 +1,147 @@
+---
+title: The Triggers view
+description: Every trigger of all your projects in one list, with switches to turn them off for a while, what each one did and cost, limits, priorities and copies.
+sidebar:
+  badge: New
+---
+
+import Kbd from '../../../components/Kbd.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+import { Aside } from '@astrojs/starlight/components';
+import Related from '../../../components/Related.astro';
+
+The Triggers view lists the [triggers](/projects/triggers/) of all your projects. Turn them off for a while, see what each one did, and copy a trigger to another project.
+
+Choose **Triggers** on the [activity bar](/sessions/rail/), or press <Kbd shortcut="triggers" />. In the command palette it is *Open Triggers*.
+
+<Screenshot name="triggers-view" alt="The Triggers view: the switch for all triggers in the header, a search field with filter chips, the triggers grouped by project with a switch per project, and Recent activity under the list" eager />
+
+The header says how many triggers are on, paused and off, and how many need you. A trigger needs you when Seshboard paused it, when its checks fail, or when GitHub asked it to slow down. The icon on the activity bar has a dot while one needs you, and shows when all triggers are off.
+
+## The list
+
+Each trigger is a row:
+
+- its own switch, which pauses and resumes it;
+- its name and what it watches;
+- **Starts with**: the account and model, or the pipeline;
+- **Priority**;
+- **Status**: when it last checked and how busy it is, or why it doesn't run, such as "Off: triggers of this project are off" or "Quiet until tomorrow 08:00";
+- **Last started**, and how many events it found in **7 days**;
+- **⋯**, the menu of the trigger.
+
+Click a row to open its card, with its events, its cost and its outcome. It is the same card as on [the project's Triggers tab](/projects/triggers/#the-triggers-tab).
+
+**New trigger** asks which project it is for.
+
+### Find, filter and group
+
+- **Find a trigger** searches the list.
+- The chips filter it: **Status**, **Priority**, **Source**, **Account**, **Provider**, **Model**, **Starts** and **Repository**. **Provider** and **Repository** show when there is more than one. **Clear filters** shows everything again.
+- The sidebar picks a status or one project.
+- **Group by** is **Project** at first. You can also group by repository, source, account, provider, model, starts, priority or status, or pick **None**.
+- **Sort** is **Priority** at first. The others are **Name**, **Last started**, **Last checked** and **Most events**.
+
+Seshboard remembers the filters, the grouping and the sort.
+
+### Several at once
+
+Tick the rows, or **Select all**, then choose **Pause**, **Resume**, **Check now** or **Delete**. While a filter or another grouping is on, a group has **Pause all** and **Resume all** for the triggers it shows. Pausing, resuming and deleting have **Undo**.
+
+## Turn triggers off for a while
+
+Three switches decide whether a trigger runs: the one for all triggers, the one of its project, and its own.
+
+- **All triggers** is in the view's header.
+- A project's switch is in its group header, and at the top of its **Triggers** tab.
+
+Click a switch to turn the triggers off until you turn them on. The arrow beside it has **Off for 1 hour**, **Off until tomorrow morning** (08:00) and **Off until I turn it on**.
+
+While they are off, nothing is checked or started. Sessions that already run keep going. A trigger's own switch stays as you set it and looks dimmed, so turning triggers back on restores what ran before.
+
+The switch for all triggers is also in the menu bar or system tray, and on [your phone](/remote-access/). In the command palette, use *Turn all triggers off*, *Turn all triggers off for 1 hour* or *Turn all triggers on*. *Turn all automation off* also turns off [schedules](/new-session/schedules/#turn-schedules-off-for-a-while).
+
+### When turned on again
+
+**Settings › Triggers › When turned on again** decides what happens with what came in while triggers were off. It also counts when you resume one trigger and when active hours begin.
+
+| Choice | What it does |
+|---|---|
+| **Start oldest first** (the default) | Starts what came in, within each trigger's limits. |
+| **Ask** | Asks when you turn them on: **Start it, oldest first** or **Skip it**. It says how much came in. |
+| **Skip** | Marks what came in as seen. Only what comes in after starts. |
+
+With **Ask**, nobody may be there to answer: a timed off that ends, the phone or the menu bar. Then what came in starts. A trigger with [its own choice](/projects/triggers/#after-a-pause-time-off-or-quiet-hours) follows that.
+
+When you resume a trigger under a switch that is off, Seshboard asks whether to turn that switch on too, or **Only this trigger**. Then it runs once the switch is on.
+
+## GitHub CLI
+
+A line under the header says who `gh` is signed in as, and whether its rate limit is fine. It also says when the limit is low or used up, when `gh` is signed out or missing, and when GitHub can't be reached.
+
+A trigger never pauses because `gh` can't be reached. It says why and checks again at the next check. When GitHub asks two or more triggers to slow down, one message says so and when they check again.
+
+<Aside>
+Before 1.6.0, a trigger paused when `gh` was signed out or missing. One that was paused this way needs **Resume** once.
+</Aside>
+
+## Recent activity
+
+Under the list, **Recent activity** shows what every trigger started, held back, skipped or failed to start, and which ones are paused, newest first. Click a line to open the session or the pipeline run it started, or else the trigger.
+
+## Limits over all triggers
+
+**Settings › Triggers › Limits** holds for all triggers together. All of them are off until you turn them on.
+
+| Limit | What it does |
+|---|---|
+| **Most at once across triggers and schedules** | Each trigger's own limit still holds. A schedule counts as High, and waits in the queue when it is full. **Run now** still starts it. |
+| **Most starts per day** | All triggers together, by the local day. |
+| **Active hours** | Triggers only check and start in this window. A trigger with [its own hours](/projects/triggers/#when-may-it-run) follows those. |
+| **Usage guard** | No new work above this share of the 5-hour or weekly limit of the trigger's account. |
+
+An event that one of these holds says why, such as "waits: day limit reached" or "waits: usage above 80%".
+
+## Priority
+
+A trigger is **High**, **Normal** or **Low**. Set it in the editor under **Limits**, or with **⋯ › Priority**. It matters only when something is short: the limit over all triggers, the starts per day or the usage guard. High goes first.
+
+Between triggers of the same priority, the order of their projects decides. Set it in **Settings › Triggers › Projects in order**: drag a project, use its arrows, or press <Kbd shortcut="triggers.project-move" /> on them.
+
+**Keep slots for High** keeps some of **Most at once** free for High triggers. Normal and Low keep at least one.
+
+## Copy a trigger to other projects
+
+**⋯ › Duplicate to…** copies a trigger to one or more projects.
+
+1. Tick the projects.
+2. Seshboard checks each one. It marks what doesn't exist there, such as a label, a workflow, a branch or a pipeline, and you pick one that does.
+3. Read what the copy will do: what it starts, where it works and its mode.
+4. Choose **Duplicate**. The copy is always saved paused. Check it, then resume it.
+
+A copy remembers its original. The original says how many copies it has and how many are behind. When you change the original:
+
+- **Sync copies** on the original goes through the copies that are behind, one at a time.
+- **Sync from…** on a copy does only that one.
+
+Both show what differs per field, with a checkbox. The copy's own name, priority, choice after a pause, limits and state labels stay unless you tick them. Its switch always stays. Choose **Mark as synced** when you want to take nothing.
+
+### Fit with AI
+
+A prompt written for one project may not fit another. **Fit with AI** in both dialogs has a short helper read the project and rewrite the prompt, branch, workflows and labels for it. It is optional and costs a few tokens, which show in [Usage](/usage/).
+
+You see what it changes per field, and nothing it wrote is ticked until you tick it. A copy that takes any of it is paused, so you can read it before it runs.
+
+It runs on a Claude Code or GitHub Copilot profile. Pick the profile and model in the dialog, or set the default in **Settings › Triggers › Fit with AI**. Codex, Antigravity and Mistral Vibe profiles can't run it.
+
+## Undo and History
+
+Saving a trigger, duplicating, syncing, pausing, resuming, a new priority and deleting each end in a message with **Undo**.
+
+**⋯ › History…** lists the last 20 versions of a trigger: when each was saved, who saved it (you, an agent, sync, an import or a restore) and what changed. Pick one to see what restoring it changes, then choose **Restore this version**. Its switch, priority and copy link stay as they are, and a restore never resumes a trigger.
+
+**Clear history…** removes the versions.
+
+## Related
+
+<Related pages={['projects/triggers', 'new-session/schedules', 'sessions/upcoming', 'sessions/pipelines', 'focus-limit', 'usage']} />

@@ -2,7 +2,12 @@
 
 /** `initialize`: who is asking. Every other request before the `initialized` notification fails with `not_initialized`. */
 export interface InitializeParams {
-  clientInfo: { name: string; version: string };
+  /**
+   * `entrypoint` says what kind of client this is. Vibe lets only `cli`, `acp` and `programmatic` connections use the
+   * login `vibe --setup` made (Keychain, Mistral sign-in); without it (`unknown`) it reads an API key and nothing else.
+   * `programmatic` is the headless host: no titles, no terminal-specific prompt, as with `unknown`.
+   */
+  clientInfo: { name: string; version: string; entrypoint?: 'cli' | 'acp' | 'desktop' | 'programmatic' | 'unknown' };
   /**
    * What this client takes part in. Vibe delivers nothing it wasn't told the client can take: without
    * `callbackKinds` it refuses its approval and question callbacks outright (a turn then goes on without them).
@@ -33,15 +38,22 @@ export interface VibeSessionItem {
   updatedAt: number;
   /** The session's own model, which can differ from `setup/status`'s `activeModel`. */
   model: string | null;
-  /** Set on a subagent's session: it opens from its parent, and stays out of the list. */
+  /** Set on a subagent's session and on a fork of one: a subagent is told by `subagent_spawn_key` in its `listing-summary.json` (`vibeSubagentCheck`). */
   parentSessionId: string | null;
   rootSessionId: string | null;
   /** Set once Vibe archived it: left out of the list. */
   archivedAt: number | null;
+  /** The policy the session runs (a start's or resume's state; left out by older Vibe versions). */
+  approvalPolicy?: { name?: string } | null;
   /** What the session has spent so far (`token_usage`): its prompt and completion tokens, cached ones named. */
   tokenUsage: TokenUsage | null;
   /** What the session's context window holds (`context_usage`): what a later `session/context/read` answers too. */
   contextUsage?: TokenUsage | null;
+  /**
+   * Where the session is now, for a session held by any process (a turn another Vibe is running shows here too):
+   * between turns, a turn under way, a turn waiting on an approval or a question, or failed.
+   */
+  status?: { type: 'idle' | 'running' | 'blocked' | 'failed' | 'archived'; activeTurnId?: string; message?: string };
 }
 
 /** What a session's tokens are, as `tokenUsage` and `contextUsage` have them. */
@@ -74,16 +86,35 @@ export interface HistoryItem {
   createdAt: number;
   type: 'message' | 'effect';
   /** For `type: 'message'`. */
-  role?: 'user' | 'assistant';
+  role?: 'user' | 'assistant' | 'system';
   content?: TextBlock[];
   /** For `type: 'effect'`: the tool call (`toolName` like `file_system.bash`) and how it went. */
   detail?: { toolName?: string; input?: unknown };
-  state?: { status?: string; outputText?: string };
+  /** `error.message` is on a failed call, `reason` on a cancelled or skipped one. */
+  state?: { status?: string; outputText?: string; error?: { message?: string }; reason?: string };
+}
+
+/** One of a session's MCP sources: a server (config's or the session's own) or one of Mistral's connectors. */
+export interface VibeMcpSource {
+  name: string;
+  kind?: string;
+  status?: string;
+  tools?: Array<{ name: string; description?: string | null; enabled?: boolean }>;
+  error?: string | null;
+  pluginName?: string | null;
+}
+
+/** A skill as `skills/list` has it (its text left out). */
+export interface VibeSkill {
+  name: string;
+  description?: string;
+  userInvocable?: boolean;
+  enabled?: boolean;
 }
 
 export interface Methods {
   'setup/status': { params: Record<string, never>; result: SetupStatus };
-  'session/list': { params: { cursor?: string | null; limit?: number; cwd?: string; includeArchived?: boolean }; result: { items: VibeSessionItem[]; nextCursor: string | null } };
+  'session/list': { params: { cursor?: string | null; limit?: number; cwd?: string; includeArchived?: boolean; sessionIds?: string[] }; result: { items: VibeSessionItem[]; nextCursor: string | null } };
   'session/history/list': { params: { sessionId: string; page?: HistoryPage }; result: { items: HistoryItem[]; nextCursor: string | null } };
   /** Starts a new session. `sessionOnly: true` keeps Seshboard from changing the user's default model. */
   'session/start': { params: SessionStartParams; result: { state: SessionState } };
@@ -109,7 +140,17 @@ export interface Methods {
    * next one on is dropped. `attach: false` leaves the copy unattached: Seshboard only reads it back through
    * `session/list`. Its answer's `state.session.id` is the fork's id.
    */
-  'session/fork': { params: { sourceSessionId: string; entryId?: string; afterTurnId?: string; attach?: boolean; agentConfig?: { cwd?: string; approvalPolicy?: string } }; result: { sourceSessionId: string; state: SessionState } };
+  'session/fork': { params: { sourceSessionId: string; entryId?: string; afterTurnId?: string; attach?: boolean; agentConfig?: { cwd?: string; approvalPolicy?: string; disabledTools?: string[]; mcpServers?: VibeSessionServer[] } }; result: { sourceSessionId: string; state: SessionState } };
+  /** What a session's MCP servers publish: each source's `name` is the alias, its tools' `name` the server's own (Vibe publishes `<alias>_<name>`). */
+  'mcp/read': { params: { sessionId: string }; result: { mcp: { sources: VibeMcpSource[] } } };
+  /** Turns one of the config's servers on or off: Vibe saves `disabled` into its config.toml, so it is not for this session alone. */
+  'mcp/toggle': { params: { sessionId: string; name: string; source: 'server'; disabled: boolean }; result: Record<string, unknown> };
+  /** Starts the session's MCP servers again. */
+  'mcp/refresh': { params: { sessionId: string }; result: Record<string, unknown> };
+  /** The skills a session (or, with `cwd`, a folder) has. */
+  'skills/list': { params: { sessionId?: string; cwd?: string }; result: { skills: VibeSkill[] } };
+  /** Summarises the conversation in place: the session keeps its id and gets a compaction checkpoint. */
+  'session/compact': { params: { sessionId: string; extraInstructions?: string }; result: Record<string, unknown> };
   /** What rewinding to one of your messages would restore (`hasFileChanges` and which paths). */
   'session/rewind/read': { params: { sessionId: string; entryId: string }; result: { hasFileChanges: boolean; paths: string[] } };
   /**
@@ -118,6 +159,15 @@ export interface Methods {
    * Vibe serves a rewind (`session/fork` is its non-in-place kind). `restoreErrors` names what couldn't be restored.
    */
   'session/rewind': { params: { sessionId: string; entryId: string; restoreFiles?: boolean; inplace?: boolean; stopBackgroundProcesses?: boolean }; result: { message: string; restoreErrors: string[]; restoredPaths: string[]; state: SessionState; sessionLog: unknown } };
+  /**
+   * The sessions a process holds right now, as a snapshot (it also subscribes the connection to changes, which
+   * Seshboard ignores): which one holds each (`leaseHolder.processId`). A session nobody holds is not listed.
+   */
+  'session/lease/subscribe': { params: Record<string, never>; result: { held: Array<{ sessionId: string; leaseHolder: { processId?: number | null } | null }> } };
+  /** The account behind the session: its plan and monthly budget (`vibeAccount.ts` reads it loosely). Needs an open session. */
+  'account/read': { params: { sessionId: string }; result: { account: unknown } };
+  /** Who is signed in. Needs an open session. */
+  'identity/read': { params: { sessionId: string }; result: { identity: unknown } };
   /** A card's answer, after `callback/call` was acknowledged. */
   'callback/result': { params: { sessionId: string; result: { callbackId: string; output: CallbackOutput } }; result: Record<string, unknown> };
 }
@@ -138,7 +188,8 @@ export interface VibeSessionServer {
 }
 
 export interface SessionStartParams {
-  agentConfig: { cwd: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[] };
+  /** `disabledTools`: names (globs) of Vibe's tools the session doesn't offer, added to the config's own `disabled_tools`. */
+  agentConfig: { cwd: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[]; accessRoots?: string[]; disabledTools?: string[] };
   model?: string;
   reasoningEffort?: string;
   /** Always true from Seshboard: a model picked here never becomes the user's default. */
@@ -148,7 +199,7 @@ export interface SessionStartParams {
 /** `session/resume`'s params. */
 export interface SessionResumeParams {
   sessionId: string;
-  agentConfig?: { cwd?: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[] };
+  agentConfig?: { cwd?: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[]; accessRoots?: string[]; disabledTools?: string[] };
 }
 
 /** A turn as the notifications carry it. */

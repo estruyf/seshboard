@@ -9,10 +9,10 @@ const S = '[data-current-session]';
 const q = (selector: string) => `document.querySelector(${JSON.stringify(`${S} ${selector}`)})`;
 
 /** The visual's frame, from main: its page is sandboxed on another origin, so the window's own scripts can't reach it. */
-async function visualFrame(win: BrowserWindow, timeoutMs = 5_000): Promise<WebFrameMain | null> {
+async function visualFrame(win: BrowserWindow, timeoutMs = 5_000, isFrame: (url: string) => boolean = isVisualFrameUrl): Promise<WebFrameMain | null> {
   const started = performance.now();
   while (performance.now() - started < timeoutMs) {
-    const frame = win.webContents.mainFrame.framesInSubtree.find((f) => isVisualFrameUrl(f.url));
+    const frame = win.webContents.mainFrame.framesInSubtree.find((f) => isFrame(f.url));
     if (frame) return frame;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
@@ -56,6 +56,7 @@ export async function runVisualsStep(win: BrowserWindow, options: { demo: boolea
     if (draftBefore === null) return 'the session has no message box';
     // Without a click it does nothing; a click (a user gesture) puts the text in.
     await frame.executeJavaScript("sendPrompt('Not from a click'); true");
+    await js(`${q('[data-visual-frame]')}.focus()`);
     await frame.executeJavaScript("document.getElementById('ask').click()", true);
     if (!(await waitInPage(win, `${q('[data-composer]')}.value.includes('Why does the payment step retry 4 times?')`, 3_000))) return "the visual's button did not put its prompt in the message box";
     if (await js(`${q('[data-composer]')}.value.includes('Not from a click')`)) return 'sendPrompt worked without a click';
@@ -95,6 +96,55 @@ export async function runVisualsStep(win: BrowserWindow, options: { demo: boolea
     options.restoreScheme(scheme);
     if (options.back) await js(`document.querySelector('[data-session-id="${options.back}"]')?.click()`);
   }
+}
+
+/**
+ * The made-up computer's chart (`scripts/remote-demo.ts`, `SESHBOARD_DEMO_VISUAL`) in a conversation read from here:
+ * drawn in the sandboxed frame, its script ran, it can't reach the page around it, and its button puts its text in
+ * `box` without sending it. `root` holds the one visual and `box` is the message box, as expressions in the page; `box`
+ * is emptied again. `hook` is the name of the `data-` hooks: the desktop app's or the phone app's. Null when it works.
+ */
+export async function checkRemoteVisual(win: BrowserWindow, options: { root: string; box: string; hook: 'desktop' | 'phone'; shot?: () => Promise<void> }): Promise<string | null> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const { root, box } = options;
+  const phone = options.hook === 'phone';
+  const frameSelector = phone ? '[data-remote-visual-frame]' : '[data-visual-frame]';
+  const visual = `${root}?.querySelector('[data-remote-visual]')`;
+  if (!(await waitInPage(win, `Boolean(${visual})`, 5_000))) return 'the conversation has no chart where Claude drew it';
+  await js(`${visual}.scrollIntoView({ block: 'center' })`);
+  if (!(await waitInPage(win, `Boolean(${visual}?.querySelector('${phone ? '[data-remote-visual-drawn="drawn"]' : '[data-visual-state="drawn"]'}'))`, 10_000))) return `the chart did not draw (${String(await js(`${visual}?.innerText.slice(0, 160) ?? 'gone'`))})`;
+  if (!(await js(`${visual}.innerText.includes('Requests per day')`))) return 'the chart has no title';
+  const seen = (await js(`(() => { const f = ${visual}.querySelector('${frameSelector}'); return { sandbox: f.getAttribute('sandbox'), height: f.getBoundingClientRect().height, width: f.getBoundingClientRect().width }; })()`)) as { sandbox: string; height: number; width: number };
+  if (seen.sandbox !== 'allow-scripts') return `the chart’s frame is sandboxed with "${seen.sandbox}"`;
+  if (seen.height < 100) return `the chart’s frame is ${seen.height}px high`;
+  const frame = await visualFrame(win, 5_000, phone ? (url) => url.endsWith('/remote/visual.html') : isVisualFrameUrl);
+  if (!frame) return 'the chart has no frame on the visual page';
+  const inside = (await frame.executeJavaScript(`(() => {
+    const blocked = (read) => { try { read(); return false; } catch { return true; } };
+    const root = document.getElementById('root');
+    return { scripted: document.body.dataset.scripted ?? null, origin: self.origin, parent: blocked(() => parent.document.body), storage: blocked(() => localStorage.length), db: blocked(() => indexedDB.open('x')), text: getComputedStyle(document.documentElement).getPropertyValue('--text-primary').trim(), scrolls: root.scrollWidth > root.clientWidth };
+  })()`)) as { scripted: string | null; origin: string; parent: boolean; storage: boolean; db: boolean; text: string; scrolls: boolean };
+  if (inside.scripted !== 'yes') return 'the chart’s script did not run';
+  if (inside.origin !== 'null' || !inside.parent || !inside.storage || !inside.db) return `the chart’s frame is not cut off from the app (${JSON.stringify(inside)})`;
+  if (!inside.text) return 'the chart has no theme colours';
+  if (phone && (!inside.scrolls || (await js('document.documentElement.scrollWidth > innerWidth')))) return 'a chart wider than the phone does not scroll inside its own frame';
+
+  const before = (await js(`${box}?.value ?? null`)) as string | null;
+  if (before === null) return 'the conversation has no message box';
+  const messages = (await js(`${root}.innerText.split('Why was Saturday').length`)) as number;
+  // Posted by its own code while you are in the message box: the app drops it.
+  await js(`${box}.focus()`);
+  await frame.executeJavaScript("parent.postMessage({ type: 'prompt', text: 'Not from a click' }, '*'); sendPrompt('Not from a click'); true");
+  await settle(win);
+  if (await js(`${box}.value.includes('Not from a click')`)) return 'the chart put text in the message box without a click';
+  await js(`${visual}.querySelector('${frameSelector}').focus()`);
+  await frame.executeJavaScript("document.getElementById('ask').click()", true);
+  if (!(await waitInPage(win, `${box}.value.includes('Why was Saturday the busiest day?')`, 3_000))) return 'the chart’s button did not put its text in the message box';
+  if (await js(`${box}.value.includes('> Why')`)) return 'the chart’s text went in the message box as a quote';
+  await settle(win);
+  if ((await js(`${root}.innerText.split('Why was Saturday').length`)) !== messages) return 'the chart’s button sent a message';
+  await options.shot?.();
+  return null;
 }
 
 /**
@@ -145,10 +195,10 @@ export async function runVisualizeServerStep(
 
     // The switch, on by default, saved when turned off.
     await win.webContents.executeJavaScript("document.querySelector('[data-settings]') || document.querySelector('[data-open-settings]')?.click()");
-    if (!(await waitInPage(win, "document.querySelector('[data-settings-nav] [data-settings-section=\"general\"]')", 3_000))) return 'no General page in Settings';
-    await win.webContents.executeJavaScript("document.querySelector('[data-settings-nav] [data-settings-section=\"general\"]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-settings-nav] [data-settings-section=\"newSessions\"]')", 3_000))) return 'no New sessions page in Settings';
+    await win.webContents.executeJavaScript("document.querySelector('[data-settings-nav] [data-settings-section=\"newSessions\"]').click()");
     const toggle = "document.querySelector('[data-agent-visuals-setting] [role=switch]') ?? document.querySelector('[data-agent-visuals-setting]')";
-    if (!(await waitInPage(win, `!!(${toggle})`, 3_000))) return 'no Visuals in replies switch in Settings › General';
+    if (!(await waitInPage(win, `!!(${toggle})`, 3_000))) return 'no Visuals in replies switch in Settings › New sessions';
     if (!was) return 'Visuals in replies is off by default';
     await win.webContents.executeJavaScript(`(${toggle}).click()`);
     const started = performance.now();

@@ -223,9 +223,18 @@ describe('shellReachesOutside', () => {
     expect(outside('gh repo list estruyf')).toBe('gh repo list');
     expect(outside('gh status')).toBe('gh status across repositories');
     expect(outside('gh api search/issues?q=bug')).toBe('gh api search');
+    expect(outside('gh api search/issues?q=repo:estruyf/app+bug')).toBeNull();
+    expect(outside('gh search prs --repo estruyf/app,octo/thing')).toBe('gh on octo/thing');
+    expect(outside('gh search prs bug repo:octo/thing')).toBe('gh on octo/thing');
     expect(outside('gh api user/repos')).toBe('gh api across repositories');
     expect(outside('gh api /orgs/acme/repos')).toBe('gh api across repositories');
     expect(outside('cd /work/app && gh pr list && gh pr checks 3')).toBeNull();
+  });
+
+  it('reads which repositories a GraphQL query names', () => {
+    expect(outside(`gh api graphql -f query='{ repository(owner: "estruyf", name: "app") { issues(first: 5) { nodes { title } } } }'`)).toBeNull();
+    expect(outside(`gh api graphql -f query='query($o: String!, $n: String!) { repository(owner: $o, name: $n) { id } }' -f o=octo -f n=thing`)).toBe('gh on octo/thing');
+    expect(outside(`gh api graphql -f query='{ viewer { repositories(first: 9) { nodes { name } } } }'`)).toBe('gh api graphql');
   });
 
   it('reads Windows paths for PowerShell', () => {
@@ -248,6 +257,7 @@ describe('shellCommands and repoOfArg', () => {
     expect(repoOfArg('github.com/octo/thing')).toBe('octo/thing');
     expect(repoOfArg('https://github.com/octo/thing.git')).toBe('octo/thing');
     expect(repoOfArg('git@github.com:octo/thing.git')).toBe('octo/thing');
+    expect(repoOfArg('ghe.example/octo/thing')).toBe('ghe.example/octo/thing');
     expect(repoOfArg('thing')).toBeNull();
   });
 });

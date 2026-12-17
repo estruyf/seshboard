@@ -7,6 +7,8 @@ import { useCloneEnabled } from '../../state/cloneStore.ts';
 import { useHomeFolder } from '../../state/homeStore.ts';
 import { githubRepoOf } from '../../state/syncView.ts';
 import { Button } from '../ui/Button.tsx';
+import { blockedIn, type BlockedReason } from '@seshboard/protocol/bridge';
+import { BlockedError } from '../blocked/BlockedFix.tsx';
 
 /** The engine's client while it is connected. */
 export function useSyncClient() {
@@ -17,7 +19,7 @@ export type SyncClient = NonNullable<ReturnType<typeof useSyncClient>>;
 
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** A titled block of Settings › Sync (or a setup step): the heading, a line under it, and its content. */
+/** A titled block of Settings › Sync and backup (or a setup step): the heading, a line under it, and its content. */
 export function SyncBlock({ title, description, action, children, attr }: { title: string; description?: ReactNode; action?: ReactNode; children?: ReactNode; attr?: `data-${string}` }) {
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-3 py-5" {...(attr ? { [attr]: true } : {})}>
@@ -33,7 +35,7 @@ export function SyncBlock({ title, description, action, children, attr }: { titl
   );
 }
 
-/** A row of a list in Settings › Sync: a label, what is under it, and actions on the right (they wrap in a narrow pane). */
+/** A row of a list in Settings › Sync and backup: a label, what is under it, and actions on the right (they wrap in a narrow pane). */
 export function SyncRow({ title, detail, actions, children, attr }: { title: ReactNode; detail?: ReactNode; actions?: ReactNode; children?: ReactNode; attr?: Record<`data-${string}`, string | boolean | undefined> }) {
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-1.5 hover:bg-border/45" {...attr}>
@@ -105,6 +107,8 @@ export function ProjectFixActions({ project, client, onChanged, ignore = true, s
   const cloneEnabled = useCloneEnabled();
   const [busy, setBusy] = useState<'clone' | 'locate' | 'ignore' | null>(null);
   const [ownError, setError] = useState<string | null>(null);
+  /** Clone from GitHub was turned off meanwhile: its switch shows with the row. */
+  const [refused, setRefused] = useState<BlockedReason | null>(null);
   const error = ownError ?? settle?.error(project.projectId) ?? null;
   const repo = githubRepoOf(project.projectId);
   const id = project.projectId;
@@ -113,11 +117,14 @@ export function ProjectFixActions({ project, client, onChanged, ignore = true, s
     if (!client || busy) return;
     setBusy(kind);
     setError(null);
+    setRefused(null);
     try {
       if (await work()) settle?.hide(id);
       onChanged();
     } catch (e) {
-      setError(message(e));
+      const reason = blockedIn(e);
+      if (reason) setRefused(reason);
+      else setError(message(e));
     } finally {
       setBusy(null);
     }
@@ -168,6 +175,7 @@ export function ProjectFixActions({ project, client, onChanged, ignore = true, s
           </Button>
         )}
       </div>
+      {refused && <BlockedError reason={refused} again="Clone here" onAgain={() => void clone()} onDismiss={() => setRefused(null)} className="max-w-md" />}
       {error && (
         <p role="alert" className="max-w-md text-right text-meta text-error" data-sync-project-error>
           {error}

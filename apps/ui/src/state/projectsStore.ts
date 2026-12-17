@@ -14,8 +14,10 @@ interface ProjectsState {
   projects: Map<string, ProjectInfo>;
   /** The list as the engine sent it. */
   listed: ProjectInfo[];
-  /** The scratch folder quick questions run in; null until the engine has said. */
+  /** The folder New session starts quick questions in (each gets a folder of its own inside it); null until the engine has said. */
   questionsDir: string | null;
+  /** Every questions folder: `questionsDir` and the one questions shared before, whose sessions stay there. */
+  questionsDirs: string[];
   /** The companions' folders and names (`companionsStore` keeps them here). */
   companionFolders: Array<{ folder: string; name: string }>;
   /** The first list has arrived. */
@@ -29,26 +31,26 @@ interface ProjectsState {
   adding: boolean;
   /** A folder the New session view should switch to when it opens (from the palette or the Projects view). */
   newSessionIn: string | null;
-  /** ...and start in a new worktree there (a session header's "New worktree…"). */
-  newSessionWorktree: boolean;
+  /** ...and in a new worktree there (a session header's "New worktree…"), or in the folder as it is (New session in this worktree); null: as the defaults say. */
+  newSessionWorkspace: 'worktree' | 'current' | null;
   /** A prompt New session should fill in with that folder (Home's start box), or null. */
   newSessionPrompt: string | null;
   /** A profile New session should pick for one session when it opens (Copilot is ready's Start a Copilot session). */
   newSessionProfile: string | null;
   setProjects(projects: ProjectInfo[]): void;
-  setQuestionsDir(dir: string): void;
+  setQuestionsDir(dir: string, legacy?: string | null): void;
   setCompanionFolders(companions: Array<{ folder: string; name: string }>): void;
   setFilter(root: string | null): void;
   toggleArchived(): void;
   reload(): void;
   showAdd(open: boolean): void;
-  startIn(root: string | null, options?: { worktree?: boolean; prompt?: string }): void;
+  startIn(root: string | null, options?: { worktree?: boolean; current?: boolean; prompt?: string }): void;
   startWith(profileId: string | null): void;
 }
 
 /** The projects map: the engine's list, the quick questions folder, and the companions' folders. */
-function projectsMap(listed: readonly ProjectInfo[], questionsDir: string | null, companions: ReadonlyArray<{ folder: string; name: string }>): Map<string, ProjectInfo> {
-  const map = withQuestions(listed, questionsDir);
+function projectsMap(listed: readonly ProjectInfo[], questionsDirs: readonly string[], companions: ReadonlyArray<{ folder: string; name: string }>): Map<string, ProjectInfo> {
+  const map = withQuestions(listed, questionsDirs);
   for (const entry of companionEntries(companions)) map.set(entry.root, entry);
   return map;
 }
@@ -59,6 +61,7 @@ export const useProjects = create<ProjectsState>()((set) => ({
   projects: new Map(),
   listed: [],
   questionsDir: null,
+  questionsDirs: [],
   companionFolders: [],
   loaded: false,
   filter: null,
@@ -66,18 +69,22 @@ export const useProjects = create<ProjectsState>()((set) => ({
   version: 0,
   adding: false,
   newSessionIn: null,
-  newSessionWorktree: false,
+  newSessionWorkspace: null,
   newSessionPrompt: null,
   newSessionProfile: null,
-  setProjects: (listed) => set((s) => ({ listed, projects: projectsMap(listed, s.questionsDir, s.companionFolders), loaded: true })),
-  setQuestionsDir: (questionsDir) => set((s) => ({ questionsDir, projects: projectsMap(s.listed, questionsDir, s.companionFolders) })),
+  setProjects: (listed) => set((s) => ({ listed, projects: projectsMap(listed, s.questionsDirs, s.companionFolders), loaded: true })),
+  setQuestionsDir: (questionsDir, legacy = null) =>
+    set((s) => {
+      const questionsDirs = legacy && legacy !== questionsDir ? [questionsDir, legacy] : [questionsDir];
+      return { questionsDir, questionsDirs, projects: projectsMap(s.listed, questionsDirs, s.companionFolders) };
+    }),
   setCompanionFolders: (companionFolders) =>
-    set((s) => (sameFolders(s.companionFolders, companionFolders) ? {} : { companionFolders, projects: projectsMap(s.listed, s.questionsDir, companionFolders) })),
+    set((s) => (sameFolders(s.companionFolders, companionFolders) ? {} : { companionFolders, projects: projectsMap(s.listed, s.questionsDirs, companionFolders) })),
   setFilter: (filter) => set({ filter }),
   toggleArchived: () => set((s) => ({ archivedOpen: !s.archivedOpen })),
   reload: () => set((s) => ({ version: s.version + 1 })),
   showAdd: (adding) => set({ adding }),
-  startIn: (newSessionIn, options = {}) => set({ newSessionIn, newSessionWorktree: options.worktree ?? false, newSessionPrompt: options.prompt || null }),
+  startIn: (newSessionIn, options = {}) => set({ newSessionIn, newSessionWorkspace: options.worktree ? 'worktree' : options.current ? 'current' : null, newSessionPrompt: options.prompt || null }),
   startWith: (newSessionProfile) => set({ newSessionProfile }),
 }));
 
@@ -107,7 +114,7 @@ export function useProjectsSync(): void {
   // Where quick questions run (the engine makes the folder).
   useEffect(() => {
     if (!client) return;
-    void client.call('questions.folder', {}).then(({ path }) => useProjects.getState().setQuestionsDir(path), () => {});
+    void client.call('questions.folder', {}).then(({ path, legacy }) => useProjects.getState().setQuestionsDir(path, legacy), () => {});
   }, [client]);
 
   // An import (in any window) can add, remove and reorder projects.

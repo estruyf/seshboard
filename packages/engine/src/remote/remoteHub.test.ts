@@ -1,10 +1,12 @@
+import { execFileSync } from 'node:child_process';
 import { createDecipheriv, createECDH, hkdfSync } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  APPROVAL_KINDS,
   BUILT_IN_PIPELINES,
   REMOTE_DESKTOP_ORIGIN,
   generateKeyPair,
@@ -33,7 +35,7 @@ import {
   type TranscriptMessage,
   writeStub,
 } from '@seshboard/protocol';
-import type { RemoteAppUpdate, RemoteLimitStanding, TranscriptUpdate } from '@seshboard/protocol';
+import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges } from '../git/gitChanges.ts';
 import { openCacheDatabase } from '../db/database.ts';
@@ -110,7 +112,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; followed?: Record<string, string> } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -132,9 +134,12 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
   /** Each watched session's listener, to send it updates as the transcript hub would. */
   const transcriptListeners = new Map<string, (update: TranscriptUpdate) => void>();
   const answered: string[] = [];
+  const decisions: unknown[] = [];
   const created: Array<{ root: string; prompt: string; model: string | null; choice?: SessionChoice; images?: RemoteImage[]; orchestrator?: boolean; title?: string }> = [];
   const queued: Array<{ root: string; prompt: string; choice: SessionChoice }> = [];
   const calls: string[] = [];
+  /** Sessions listed from now on (a cleared session's new transcript turning up). */
+  const late: SessionSummary[] = [];
   /** Agent links the fake orchestrator keeps: `<session here>\n<session there>`. */
   const linked = new Set<string>();
   /** How often the triggers list was built for a phone. */
@@ -183,7 +188,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     filesDir: join(dir, 'remote-files'),
     logFile: join(dir, 'remote.log'),
     identity: async () => identity,
-    sources: () => ({ summaries: [summary(SESSION, true), summary(HIDDEN, false)].map((s) => (options.archived?.has(s.id) ? { ...s, archivedAt: Date.now() } : s)), live: [], hosts: options.hosts ?? [], permissions }),
+    sources: () => ({ summaries: [summary(SESSION, true), summary(HIDDEN, false), ...late].map((s) => (options.archived?.has(s.id) ? { ...s, archivedAt: Date.now() } : s)), live: [], hosts: options.hosts ?? [], permissions }),
     archiveAfterDays: () => 7,
     scope: () => 'switchboard',
     projects: () => [
@@ -218,13 +223,13 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     interrupt: async () => {},
     stopTask: async (sessionId, taskId) => void calls.push(`stop ${sessionId} ${taskId}`),
     commands: async (sessionId) => [{ name: 'review', description: `Review ${sessionId}`, argumentHint: '[pr]' }],
-    respond: (requestId) => void answered.push(requestId),
+    respond: (requestId, decision) => (answered.push(requestId), void decisions.push(decision)),
     create: async (root, prompt, choice, images, orchestrator, title) => (created.push({ root, prompt, model: choice.model, choice, images, orchestrator: orchestrator ?? false, ...(title ? { title } : {}) }), { sessionId: 'new' }),
     // Another computer finds a project by its GitHub repository; this one has none.
     repoOf: async (root) => (root === ROOT ? 'me/web' : null),
     // The Copilot profile is GitHub Copilot's, with its own modes.
     providerOfProfile: (profileId) => (profileId === 'copilot' ? { id: 'copilot', name: 'GitHub Copilot', modes: [{ value: 'default', label: 'Ask before edits', description: '' }, { value: 'auto', label: 'Autopilot', description: '' }], supports: [] } : null),
-    providerReady: async () => ({ problem: null, models: [{ value: 'gpt-5-mini', displayName: 'GPT-5 mini', description: '', supportsEffort: false }] }),
+    providerReady: async () => ({ problem: null, models: [{ value: 'gpt-5-mini', displayName: 'GPT-5 mini', description: '', supportsEffort: true, efforts: ['low', 'high'] }], hidden: [{ value: 'gpt-4', displayName: 'GPT-4', description: '', supportsEffort: false }] }),
     branches: async (root) => (root === ROOT ? { current: 'main', branches: ['main', 'feat/login', 'taken'], checkedOutElsewhere: ['taken'], remoteBranches: ['origin/main', 'origin/dev'], remote: 'origin', baseBranch: 'main' } : { current: null, branches: [], checkedOutElsewhere: [] }),
     queue: (root, prompt, choice) => (queued.push({ root, prompt, choice }), { id: 'later-1' }),
     automation: {
@@ -290,7 +295,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     findSessions: async (root, query, limit) => (calls.push(`find ${root} ${query ?? '-'} ${limit}`), [{ id: SESSION, title: 'Add a line', updatedAt: 5 }]),
     companions: {
       list: () => [
-        { id: 'c1', name: 'Nova', projects: [ROOT, FIRST], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: options.companionChat ?? 'own', paused: false, folder: '/home/.seshboard/companions/c1', createdAt: 1, started: [], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', reach: 'projects', folders: [], pinnedToRail: false, railOrder: null },
+        { id: 'c1', name: 'Nova', projects: [ROOT, FIRST], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: options.companionChat ?? 'own', paused: false, folder: '/home/.seshboard/companions/c1', createdAt: 1, started: [], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' }, work: defaultWork(), usage: { wakes: 0, tokens: 0 }, sources: [], duties: [], lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], questions: [], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', reach: 'projects', folders: [], pinnedToRail: false, railOrder: null },
       ],
       start: async () => 'own',
       rename: () => {},
@@ -298,10 +303,12 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       notes: () => '',
       activity: () => ({ today: 0, week: 0 }),
       answer: async () => {},
+      answerQuestion: async () => {},
       asks: (sessionId) => [{ id: 'a1', companionId: 'c1', companionName: 'Nova', fromSessionId: sessionId, text: 'Is it green?', attachments: 0, at: 1, state: 'answered', answer: 'Yes.', error: null, doneAt: 2 }],
     },
     brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
     agentMessage: async (sessionId, text) => void calls.push(`agent message to ${sessionId}: ${text}`),
+    followedSession: (id) => options.followed?.[id] ?? id,
     lastReply: async () => 'myapp://auth/callback',
     ...(options.links ? { links: () => options.links! } : {}),
     pairBack: async (link) => (calls.push(`pair back ${link}`), link !== 'known'),
@@ -362,7 +369,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
   });
   const port = await freePort();
   const on = (change: Partial<RemoteSettings> = {}) => hub.configure({ enabled: true, port, ...change });
-  return { hub, db: cache.db, dir, port, updateRuns, on, watching, transcriptListeners, sent, sentImages, answered, created, queued, calls, reads: () => automationReads, limitOf, repo, appState, pushes, pushBodies, permissions, fromDevice, ran };
+  return { hub, late, db: cache.db, dir, port, updateRuns, on, watching, transcriptListeners, sent, sentImages, answered, decisions, created, queued, calls, reads: () => automationReads, limitOf, repo, appState, pushes, pushBodies, permissions, fromDevice, ran };
 }
 
 /** Pairs a phone through the hub, as Settings › Remote and the phone would. */
@@ -543,7 +550,8 @@ describe('Remote hub', () => {
     const options = await remote.call('options.get', {});
     expect(options.profiles.find((p) => p.id === 'copilot')?.provider).toEqual({ id: 'copilot', name: 'GitHub Copilot', modes: [expect.objectContaining({ value: 'default' }), expect.objectContaining({ value: 'auto', label: 'Autopilot' })], supports: [] });
     expect(options.profiles.find((p) => p.id === 'work')?.provider).toBeUndefined();
-    expect(await remote.call('providers.ready', { profileId: 'copilot' })).toEqual({ problem: null, models: [expect.objectContaining({ value: 'gpt-5-mini' })] });
+    // Each model's effort levels and the hidden models come through, for the phone's chips.
+    expect(await remote.call('providers.ready', { profileId: 'copilot' })).toEqual({ problem: null, models: [expect.objectContaining({ value: 'gpt-5-mini', efforts: ['low', 'high'] })], hidden: [expect.objectContaining({ value: 'gpt-4' })] });
     await expect(remote.call('providers.ready', { profileId: 'work' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
     // The profile decides: the engine starts Copilot for it (`createSession`).
     await remote.call('session.create', { projectId: projectIdOf(ROOT), prompt: 'add a test', profileId: 'copilot', model: 'gpt-5-mini', permissionMode: 'auto' });
@@ -577,6 +585,163 @@ describe('Remote hub', () => {
     expect(created.at(-1)?.choice).toMatchObject({ profileId: 'copilot', model: null, effort: null });
     await remote.call('session.create', { projectId: projectIdOf(FIRST), prompt: 'add a test', profileId: 'default' });
     expect(created.at(-1)?.choice).toMatchObject({ profileId: 'default', model: 'haiku', effort: 'high' });
+  });
+
+  it("lists an approval card that has a picker, with it, never one without, and passes the phone's picks to the computer as sent", async () => {
+    const { hub, port, on, permissions, decisions } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const card = (choices: ApprovalChoice[] | null): ApprovalCard => ({ kind: 'pipeline', allowLabel: 'Run', lines: [], blocks: [], options: [], ...(choices ? { choices } : {}), editor: null, draft: null });
+    const runOn = [{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'work-copilot', label: 'GitHub Copilot', detail: null }] }];
+    const base = permissions[0]!;
+    permissions.push({ ...base, requestId: 'run', toolName: 'mcp__seshboard__run_pipeline', input: { pipeline: 'p', task: 'Add dark mode' }, approval: card(runOn) }, { ...base, requestId: 'save', toolName: 'mcp__seshboard__save_pipeline', input: {}, approval: card(null) });
+    // A phone that doesn't declare it handles pickers is sent no approval card.
+    expect((await remote.call('sessions.list', {})).prompts.map((p) => p.requestId)).toEqual(['r1']);
+    await remote.call('hello', { client: { version: '1', features: ['approval.choices'] } });
+    const list = await remote.call('sessions.list', {});
+    expect(list.prompts.map((p) => p.requestId)).toEqual(['r1', 'run']);
+    expect(list.prompts[1]).toMatchObject({ toolName: 'mcp__seshboard__run_pipeline', choices: runOn });
+    expect(list.prompts[0]).not.toHaveProperty('choices');
+    const decision = { behavior: 'allow' as const, updatedInput: { choices: { runOn: 'work-copilot' } } };
+    await remote.call('session.respond', { requestId: 'run', decision });
+    // The computer checks the pick against what it offered, as it does for its own card: the hub only hands it on.
+    expect(decisions.at(-1)).toMatchObject(decision);
+    await expect(remote.call('session.respond', { requestId: 'save', decision: { behavior: 'allow' } })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('sends an approval card with a picker only to the connection that declares it, in sessions.changed and for an answer too, also when another connection of the same device declared', async () => {
+    const { hub, port, on, permissions, decisions } = await setup();
+    await on();
+    const { remote, reconnect } = await pair(hub, port);
+    const old = (await reconnect()).remote;
+    await remote.call('hello', { client: { version: '1', features: ['approval.choices'] } });
+    const heard = (phone: typeof remote) => {
+      const lists: string[][] = [];
+      phone.on('sessions.changed', (event) => lists.push(event.prompts.map((p) => p.requestId)));
+      return lists;
+    };
+    const [newLists, oldLists] = [heard(remote), heard(old)];
+    const runOn = [{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'work-copilot', label: 'GitHub Copilot', detail: null }] }];
+    permissions.push({ ...permissions[0]!, requestId: 'run', toolName: 'mcp__seshboard__run_pipeline', input: {}, approval: { kind: 'pipeline', allowLabel: 'Run', lines: [], blocks: [], options: [], choices: runOn, editor: null, draft: null } });
+    hub.sessionsChanged();
+    await until(() => newLists.length >= 1 && oldLists.length >= 1);
+    expect(newLists.at(-1)).toEqual(['r1', 'run']);
+    expect(oldLists.at(-1)).toEqual(['r1']);
+    // The one that was never shown the card can't answer it either.
+    await expect(old.call('session.respond', { requestId: 'run', decision: { behavior: 'allow' } })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(decisions).toEqual([]);
+    await remote.call('session.respond', { requestId: 'run', decision: { behavior: 'allow' } });
+    expect(decisions).toHaveLength(1);
+  });
+
+  describe('approval cards on another device', () => {
+    const CARDS = { client: { version: '1', features: ['approval.choices', 'approval.cards', 'elicitation.forms'] } };
+    const cardOf = (over: Partial<ApprovalCard> = {}): ApprovalCard => ({ kind: 'schedule', allowLabel: 'Save', lines: [{ text: 'Every day at 9:00', detail: 'This project', depth: 0 }], blocks: [{ label: 'Prompt', text: 'Look at upstream' }], options: [{ key: 'enabled', label: 'Turn it on', detail: null, checked: true }], editor: 'schedule', draft: { name: 'Upstream watch' }, ...over });
+    const runOn = [{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'work-copilot', label: 'GitHub Copilot', detail: null }] }];
+    const asks = (base: PermissionRequest, approval: ApprovalCard, requestId = 'card'): PermissionRequest => ({ ...base, requestId, toolName: 'mcp__seshboard__save_schedule', input: { secret: 'what the agent passed' }, title: 'Claude Code wants to save a schedule: “Upstream watch”', description: 'Seshboard runs it without asking again.', approval });
+
+    it.each(APPROVAL_KINDS)('shows a %s card as it is here, and takes Allow with its ticks and picks, and Deny with what to do instead', async (kind) => {
+      const { hub, port, on, permissions, decisions } = await setup();
+      await on();
+      const { remote } = await pair(hub, port);
+      await remote.call('hello', CARDS);
+      const card = cardOf({ kind, choices: runOn });
+      permissions.push(asks(permissions[0]!, card));
+      const list = await remote.call('sessions.list', {});
+      const shown = list.prompts.find((p) => p.requestId === 'card')!;
+      expect(shown).toMatchObject({ title: 'Claude Code wants to save a schedule: “Upstream watch”', approval: { kind, description: 'Seshboard runs it without asking again.', allowLabel: 'Save', lines: card.lines, blocks: [{ label: 'Prompt', length: 16, text: 'Look at upstream' }], options: card.options, choices: runOn, editor: true } });
+      // Seshboard's words only: neither the tool's arguments nor the editor's draft go along.
+      expect(JSON.stringify(shown)).not.toMatch(/what the agent passed|"draft"/);
+      expect(list.waiting ?? []).toEqual([]);
+      await remote.call('session.respond', { requestId: 'card', decision: { behavior: 'allow', updatedInput: { options: { enabled: false }, choices: { runOn: 'work-copilot' } } } });
+      expect(decisions.at(-1)).toEqual({ behavior: 'allow', always: false, updatedInput: { options: { enabled: false }, choices: { runOn: 'work-copilot' } } });
+      await remote.call('session.respond', { requestId: 'card', decision: { behavior: 'deny', message: 'Weekly instead', interrupt: false } });
+      expect(decisions.at(-1)).toMatchObject({ behavior: 'deny', message: 'Weekly instead' });
+    });
+
+    it('keeps long texts for when the card opens, and allows nothing before this device has all of them', async () => {
+      const { hub, port, on, permissions, decisions } = await setup();
+      await on();
+      const { remote } = await pair(hub, port);
+      await remote.call('hello', CARDS);
+      const long = ['a', 'b'].map((c) => c.repeat(40_000));
+      permissions.push(asks(permissions[0]!, cardOf({ blocks: [{ label: 'One', text: long[0]! }, { label: 'Short', text: 'short' }, { label: 'Two', text: long[1]! }] })));
+      const shown = (await remote.call('sessions.list', {})).prompts.find((p) => p.requestId === 'card')!;
+      expect(shown.approval!.blocks).toEqual([{ label: 'One', length: 40_000, text: null }, { label: 'Short', length: 5, text: 'short' }, { label: 'Two', length: 40_000, text: null }]);
+      const allow = () => remote.call('session.respond', { requestId: 'card', decision: { behavior: 'allow' } });
+      await expect(allow()).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/Nothing was approved/) });
+      expect((await remote.call('session.approvalText', { requestId: 'card', block: 0 })).text).toBe(long[0]);
+      await expect(allow()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect((await remote.call('session.approvalText', { requestId: 'card', block: 2 })).text).toBe(long[1]);
+      await expect(remote.call('session.approvalText', { requestId: 'card', block: 9 })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      // What one device loaded says nothing about another.
+      const other = (await pair(hub, port)).remote;
+      await other.call('hello', CARDS);
+      await expect(other.call('session.respond', { requestId: 'card', decision: { behavior: 'allow' } })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(decisions).toEqual([]);
+      await allow();
+      expect(decisions).toHaveLength(1);
+    });
+
+    it('takes the first answer of two devices, and says to the second that it was answered', async () => {
+      const { hub, port, on, permissions, decisions } = await setup();
+      await on();
+      const [one, two] = [(await pair(hub, port)).remote, (await pair(hub, port)).remote];
+      for (const remote of [one, two]) await remote.call('hello', CARDS);
+      permissions.push(asks(permissions[0]!, cardOf()));
+      await one.call('session.respond', { requestId: 'card', decision: { behavior: 'allow' } });
+      permissions.splice(permissions.findIndex((p) => p.requestId === 'card'), 1);
+      await expect(two.call('session.respond', { requestId: 'card', decision: { behavior: 'deny' } })).rejects.toMatchObject({ code: 'NOT_FOUND', message: expect.stringMatching(/already answered/) });
+      expect(decisions).toHaveLength(1);
+    });
+
+    it('takes no answer for an agent, whatever agents may do here, nor what only the editor here or no card offered', async () => {
+      const { hub, port, on, permissions, decisions } = await setup();
+      await on();
+      const { remote } = await pair(hub, port);
+      await remote.call('hello', CARDS);
+      const deviceId = hub.status().devices[0]!.id;
+      permissions.push(asks(permissions[0]!, cardOf()));
+      const agent = { sessionId: 'agent-session', title: 'Nova' };
+      for (const level of ['off', 'start', 'read', 'message'] as const) {
+        hub.agentAccess.set('in', deviceId, { level, projects: 'all', modeCap: 'auto', relayApprovals: true, companionWork: true });
+        await expect(remote.call('session.respond', { requestId: 'card', decision: { behavior: 'allow' }, agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+        await expect(remote.call('session.respond', { requestId: 'r1', decision: { behavior: 'allow' }, agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      }
+      expect(decisions).toEqual([]);
+      // A person's click counts at each of those levels: they only say what agents may do.
+      hub.agentAccess.set('in', deviceId, { level: 'off', projects: 'all', modeCap: 'default' });
+      await remote.call('session.respond', { requestId: 'card', decision: { behavior: 'allow', always: true, updatedInput: { saved: { id: 'x' }, options: { enabled: true, never: true } } } });
+      expect(decisions).toEqual([{ behavior: 'allow', always: false, updatedInput: { options: { enabled: true } } }]);
+    });
+
+    it('says what waits to a device that can’t show it, and sends an MCP form only to one that can', async () => {
+      const { hub, port, on, permissions } = await setup();
+      await on();
+      const { remote, reconnect } = await pair(hub, port);
+      const computer = (await reconnect()).remote;
+      await computer.call('hello', CARDS);
+      const elicitation = { server: 'tickets', source: 'mcp' as const, message: 'Which project?', mode: 'form' as const, fields: [], url: null, host: null, refused: null };
+      permissions.push(asks(permissions[0]!, cardOf()), { ...permissions[0]!, requestId: 'form', toolName: 'McpElicitation', input: {}, elicitation } as PermissionRequest, { ...permissions[0]!, requestId: 'page', toolName: 'McpElicitation', input: {}, elicitation: { ...elicitation, mode: 'url', url: 'https://example.com/' } } as PermissionRequest);
+      const old = await remote.call('sessions.list', {});
+      expect(old.prompts.map((p) => p.requestId)).toEqual(['r1']);
+      expect(old.waiting?.map((w) => w.what)).toEqual(['save a schedule: “Upstream watch”', 'answer an MCP server’s question', 'open a page for an MCP server']);
+      expect(old.sessions.find((s) => s.id === SESSION)!.status).toBe('needs-you');
+      const list = await computer.call('sessions.list', {});
+      expect(list.prompts.map((p) => p.requestId).sort()).toEqual(['card', 'form', 'r1']);
+      expect(list.waiting?.map((w) => w.requestId)).toEqual(['page']);
+    });
+
+    it('lets a remote app from before whole cards deny a cut one, not allow it', async () => {
+      const { hub, port, on, permissions, decisions } = await setup();
+      await on();
+      const { remote } = await pair(hub, port);
+      await remote.call('hello', { client: { version: '1', features: ['approval.choices'] } });
+      permissions.push(asks(permissions[0]!, cardOf({ kind: 'run', choices: runOn, blocks: [{ label: 'Task', text: 'x'.repeat(9_000) }] })));
+      await expect(remote.call('session.respond', { requestId: 'card', decision: { behavior: 'allow' } })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await remote.call('session.respond', { requestId: 'card', decision: { behavior: 'deny' } });
+      expect(decisions.map((d) => (d as { behavior: string }).behavior)).toEqual(['deny']);
+    });
   });
 
   it('says which device sent a prompt, answered or started a session, by its id', async () => {
@@ -1044,6 +1209,42 @@ describe('Remote hub', () => {
     expect(calls.at(-1)).toBe('archive run-1 false');
   });
 
+  it('reads and takes messages for a companion’s chat in Done, and keeps it out of Done (#424)', async () => {
+    // The chat idle past the archive days, or marked done: before the fix, out of the list, so refused as no such session.
+    const { hub, port, on, sent } = await setup({ companionChat: SESSION, archived: new Set([SESSION]) });
+    await on();
+    const { remote } = await pair(hub, port);
+    expect((await remote.call('hello', { client: { version: '1' } })).features).toContain('companion.chats');
+    expect((await remote.call('sessions.list', {})).sessions.map((s) => s.id)).toContain(SESSION);
+    expect((await remote.call('sessions.archived', {})).sessions.map((s) => s.id)).not.toContain(SESSION);
+    expect((await remote.call('transcript.get', { sessionId: SESSION, limit: 50 })).messages.length).toBeGreaterThan(0);
+    await remote.call('session.send', { sessionId: SESSION, text: 'How did the worklog go?', mode: 'queue', images: [], files: [] });
+    expect(sent.at(-1)).toContain('How did the worklog go?');
+  });
+
+  it('keeps a page with many visuals small, and gives one’s code when asked', async () => {
+    const chart = (n: number): TranscriptMessage => ({ ...message(`v${n}`), role: 'assistant', blocks: [{ type: 'tool_use', id: `c${n}`, name: 'mcp__visualize__show_widget', input: { title: `day_${n}`, widget_code: `${n}`.repeat(190_000) }, truncated: false }, { type: 'tool_use', id: `b${n}`, name: 'Bash', input: { command: 'ls' }, truncated: false }] });
+    const { hub, port, on, transcriptListeners } = await setup({ transcript: Array.from({ length: 9 }, (_, i) => chart(i + 1)) });
+    await on();
+    const { remote } = await pair(hub, port);
+    const whole = (messages: ReadonlyArray<{ blocks: ReadonlyArray<unknown> }>) => messages.filter((m) => 'widget_code' in (m.blocks[0] as { input: object }).input).length;
+    const page = await remote.call('transcript.get', { sessionId: SESSION, limit: 100 });
+    expect([page.messages.length, whole(page.messages)]).toEqual([9, 3]);
+    expect(page.messages[0]!.blocks[0]).toMatchObject({ id: 'c1', input: { title: 'day_1' }, truncated: true });
+    const full = await remote.call('session.visual', { sessionId: SESSION, toolUseId: 'c1' });
+    expect(full).toEqual({ input: { title: 'day_1', widget_code: '1'.repeat(190_000) }, truncated: false });
+    // Only a visual, and only in a session this device sees.
+    await expect(remote.call('session.visual', { sessionId: SESSION, toolUseId: 'b1' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(remote.call('session.visual', { sessionId: HIDDEN, toolUseId: 'c1' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    // Live, the same: one that comes now is whole.
+    const updates: Array<{ messages: Array<{ blocks: unknown[] }> }> = [];
+    remote.on('transcript.updated', (u) => void updates.push(u));
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    transcriptListeners.get(SESSION)!({ sessionId: SESSION, mode: 'append', messages: [chart(1)] });
+    await until(() => updates.length === 1);
+    expect(whole(updates[0]!.messages)).toBe(1);
+  });
+
   it('sends a phone a splice as the whole list, since phones only know append and replace', async () => {
     const { hub, port, on, transcriptListeners } = await setup();
     await on();
@@ -1363,6 +1564,31 @@ describe('Remote hub', () => {
     await expect(remote.call('files.read', { sessionId: HIDDEN, path: report })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'No such session' });
   });
 
+  it('opens an ignored page the session wrote, and no .env or other ignored file', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-remote-ignored-')));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    mkdirSync(join(dir, 'dist'));
+    writeFileSync(join(dir, '.gitignore'), 'dist/\n.env*\n');
+    const page = join(dir, 'dist', 'page.html');
+    const other = join(dir, 'dist', 'other.html');
+    const env = join(dir, '.env');
+    const local = join(dir, '.env.local');
+    for (const path of [page, other]) writeFileSync(path, '<p>Hi</p>');
+    for (const path of [env, local]) writeFileSync(path, 'MADE_UP_KEY=not-a-secret');
+    const wrote = (id: string, path: string): TranscriptMessage[] => [
+      { uuid: `${id}-call`, role: 'assistant', timestamp: 1, parentToolUseId: null, model: null, blocks: [{ type: 'tool_use', id, name: 'Write', input: { file_path: path, content: '' }, truncated: false }] },
+      { uuid: `${id}-done`, role: 'user', timestamp: 2, parentToolUseId: null, model: null, blocks: [{ type: 'tool_result', toolUseId: id, isError: false, text: '', truncated: false, images: [] }] },
+    ];
+    const { hub, port, on } = await setup({ transcript: [...wrote('t1', page), ...wrote('t2', env)] });
+    await on();
+    const { remote } = await pair(hub, port);
+    expect(await remote.call('files.read', { sessionId: SESSION, path: page })).toMatchObject({ kind: 'html' });
+    // Written by the session, but not a kind a phone shows; the others it did not write.
+    await expect(remote.call('files.read', { sessionId: SESSION, path: env })).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    for (const path of [local, other]) await expect(remote.call('files.read', { sessionId: SESSION, path })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
   it('lists changes, diffs only listed files with a cap, and commits without a terminal', async () => {
     const { hub, port, on, repo } = await setup();
     await on();
@@ -1400,6 +1626,60 @@ describe('Remote hub', () => {
     await until(() => heard.length >= 2);
     expect(heard).toEqual([`${SESSION}:Then the tests`, `${SESSION}:Then the tests`]);
     expect(calls).toContain(`dequeue ${SESSION} gone`);
+  });
+
+  it('sends an agent elsewhere\'s message for a session that /clear left to the session it went on as', async () => {
+    const cleared = '33333333-3333-4333-8333-333333333333';
+    const { hub, db, port, on, calls, late } = await setup({ followed: { [SESSION]: cleared } });
+    await on();
+    const { remote } = await pair(hub, port);
+    const device = hub.status().devices[0]!;
+    hub.agentAccess.set('in', device.id, { level: 'message', projects: 'all', modeCap: 'acceptEdits' });
+    // The engine moved what it keeps for the session to the new id (its origin row, here).
+    late.push(summary(cleared, true));
+    db.prepare('INSERT INTO remote_session_origins (session_id, device_id, device_name, started_at, agent_session_id, agent_title) VALUES (?, ?, ?, 1, ?, ?)').run(cleared, device.id, device.name, 'a1', 'Windows login fix');
+    await remote.call('session.message', { sessionId: SESSION, text: 'Still there?', agent: { sessionId: 'a1', title: 'Windows login fix' } });
+    expect(calls.at(-1)).toContain(`agent message to ${cleared}:`);
+  });
+
+  it('points a phone that has not heard of a first /clear at the session of a second one', async () => {
+    const { hub, port, on, late } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const heard: string[] = [];
+    remote.on('session.idChanged', (event) => heard.push(`${event.from}>${event.to}`));
+    const b = '33333333-3333-4333-8333-333333333333';
+    const c = '44444444-4444-4444-8444-444444444444';
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    hub.sessionIdChanged(SESSION, b);
+    hub.sessionIdChanged(b, c);
+    late.push(summary(c, true));
+    hub.sessionsChanged();
+    await until(() => heard.length >= 1);
+    expect(heard).toEqual([`${SESSION}>${c}`]);
+  });
+
+  it('tells a phone that watches a session that /clear moved it to a new id once that is listed, and no other phone', async () => {
+    const { hub, port, on, late } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const heard: string[] = [];
+    remote.on('session.idChanged', (event) => heard.push(`${event.from}>${event.to}`));
+    const cleared = '33333333-3333-4333-8333-333333333333';
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    hub.sessionIdChanged('somebody-else', 'x');
+    // The new transcript isn't in the phone's list yet: it would ask for a session it can't see, so nothing is sent.
+    hub.sessionIdChanged(SESSION, cleared);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(heard).toEqual([]);
+    late.push(summary(cleared, true));
+    hub.sessionsChanged();
+    await until(() => heard.length >= 1);
+    expect(heard).toEqual([`${SESSION}>${cleared}`]);
+    // And only once.
+    hub.sessionsChanged();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(heard).toHaveLength(1);
   });
 
   it('sends a message from Up next now, only for a session in the list', async () => {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
@@ -231,7 +231,7 @@ describe('engine over a MessagePort', () => {
     expect((await client.call('providers.models', { profileId })).models).toEqual([{ value: 'gpt-5-mini', displayName: 'GPT-5 mini', description: '', supportsEffort: true, efforts: ['low'] }]);
     // Sending resumes the thread here, in the mode's sandbox.
     await client.call('session.send', { sessionId: id, text: 'hi', attachments: [], fork: false });
-    expect(server.calls.filter((c) => c.method !== 'thread/list' && c.method !== 'thread/read' && c.method !== 'account/read' && c.method !== 'model/list').map((c) => c.method)).toEqual(['thread/resume', 'turn/start']);
+    expect(server.calls.filter((c) => c.method !== 'thread/list' && c.method !== 'thread/read' && c.method !== 'account/read' && c.method !== 'model/list' && c.method !== 'config/read').map((c) => c.method)).toEqual(['thread/resume', 'turn/start']);
     expect(server.calls.find((c) => c.method === 'turn/start')!.params).toMatchObject({ threadId: id, input: [{ type: 'text', text: 'hi' }], sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'on-request' });
 
     // New session with the Codex profile starts a thread in the folder, with the model picked.
@@ -313,12 +313,12 @@ describe('engine over a MessagePort', () => {
       createSession: async (o) => ((options = o), session),
       resumeSession: async (_id, o) => ((options = o), session),
     };
-    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const hostStates: string[] = [];
     rpc.on('session.host', (info) => info.sessionId === COPILOT_ID && hostStates.push(info.state));
 
     const { id: profileId } = await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
-    expect(await rpc.call('providers.status', { profileId })).toEqual({ binary: '/fake/copilot', version: '1.0.90', signedIn: true, account: 'octocat (via gh)', login: null, problem: null });
+    expect(await rpc.call('providers.status', { profileId })).toEqual({ binary: '/fake/copilot', version: '1.0.125', signedIn: true, account: 'octocat (via gh)', login: null, problem: null });
     // A Copilot without the quota call says nothing about premium requests, rather than failing.
     expect(await rpc.call('providers.quota', { profileId })).toEqual({ quota: null });
     expect((await rpc.call('providers.models', { profileId })).models).toEqual([{ value: 'gpt-5-mini', displayName: 'GPT-5 mini', description: '', supportsEffort: true, efforts: ['low', 'medium', 'high'] }]);
@@ -382,7 +382,7 @@ describe('engine over a MessagePort', () => {
         },
       },
     };
-    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const copilotHome = join(dataDir, 'copilot');
     mkdirSync(join(copilotHome, 'session-state', id), { recursive: true });
     const events = [
@@ -437,7 +437,7 @@ describe('engine over a MessagePort', () => {
       createSession: async (o) => (calls.push(`create:${o.model ?? '-'}:${o.reasoningEffort ?? '-'}`), sessionFor(ids[made++]!)),
       resumeSession: async (id) => (calls.push(`resume:${id}`), sessionFor(id)),
     };
-    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const copilotHome = join(dataDir, 'copilot');
     const { id: profileId } = await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotHome, provider: 'copilot' });
 
@@ -493,7 +493,7 @@ describe('engine over a MessagePort', () => {
       resumeSession: () => Promise.reject(new Error('not here')),
     };
     // git runs with the login shell's PATH: this machine's here.
-    const { client: rpc, dataDir } = connect({ path: process.env.PATH ?? '', copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { client: rpc, dataDir } = connect({ path: process.env.PATH ?? '', copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-copilot-git-')));
     cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
     await git(repo, ['init', '-q', '-b', 'main']);
@@ -519,7 +519,8 @@ describe('engine over a MessagePort', () => {
       'session/list': () => ({ items: [], nextCursor: null }),
       'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' }),
       // Seshboard's git steps make the worktree (or switch the branch) and start the session in that folder.
-      'session/start': ({ agentConfig }) => (starts.push(agentConfig as { cwd?: string }), { state: { session: { id: NEW, title: null, preview: null, cwd: (agentConfig as { cwd?: string }).cwd ?? '', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: NEW, archivedAt: null, tokenUsage: null }, history: [], turns: [] } }),
+      // The account read starts a throwaway session with no policy: it is not one of Seshboard's.
+      'session/start': ({ agentConfig }) => ((agentConfig as { approvalPolicy?: string }).approvalPolicy ? starts.push(agentConfig as { cwd?: string }) : 0, { state: { session: { id: NEW, title: null, preview: null, cwd: (agentConfig as { cwd?: string }).cwd ?? '', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: NEW, archivedAt: null, tokenUsage: null }, history: [], turns: [] } }),
       'turn/start': () => ({ turn: { id: 't1', sessionId: NEW, status: 'in_progress', inputEntryId: 'e1', startedAt: 3, completedAt: null, error: null } }),
       'session/stop': () => ({ closed: true }),
     });
@@ -554,8 +555,9 @@ describe('engine over a MessagePort', () => {
       'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' }),
       'config/read': () => ({ config: { models: [{ name: 'Large', alias: 'mistral-large-latest', displayName: 'Large', thinkingLevels: ['off', 'low', 'medium', 'high'] }], activeModel: null } }),
       'session/start': ({ agentConfig, model, reasoningEffort }) => {
-        const id = ids[made++]!;
-        starts.push({ model, reasoningEffort, agentConfig: agentConfig as { cwd?: string; approvalPolicy?: string } });
+        // The account read starts a throwaway session with no policy: it is not one of Seshboard's.
+        const id = (agentConfig as { approvalPolicy?: string }).approvalPolicy ? ids[made++]! : '019a0000-0000-7000-8000-0000000000aa';
+        if ((agentConfig as { approvalPolicy?: string }).approvalPolicy) starts.push({ model, reasoningEffort, agentConfig: agentConfig as { cwd?: string; approvalPolicy?: string } });
         return { state: { session: { id, title: null, preview: null, cwd: (agentConfig as { cwd?: string }).cwd ?? '', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: id, archivedAt: null, tokenUsage: null }, history: [], turns: [] } };
       },
       'turn/start': ({ sessionId }) => ({ turn: { id: `t-${sessionId}`, sessionId, status: 'in_progress', inputEntryId: 'e1', startedAt: 3, completedAt: null, error: null } }),
@@ -607,7 +609,7 @@ describe('engine over a MessagePort', () => {
       },
       resumeSession: () => Promise.reject(new Error('not here')),
     };
-    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const step = { kind: 'claude' as const, name: 'Review', provider: 'copilot' as const, readOnly: true, prompt: 'Review this: {{task}}' };
     const { pipeline } = await rpc.call('pipelines.save', { pipeline: { name: 'Copilot review', scope: { kind: 'all' }, steps: [step] } });
 
@@ -615,11 +617,66 @@ describe('engine over a MessagePort', () => {
     const first = await rpc.call('pipelines.run', { pipelineId: pipeline.id, task: 'the parser', project: dataDir });
     await vi.waitFor(async () => expect((await rpc.call('runs.get', { runId: first.state.run.id })).state?.run.reason).toMatch(/Add a GitHub Copilot profile/));
 
-    await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
+    const { id: copilotId } = await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
     await rpc.call('pipelines.run', { pipelineId: pipeline.id, task: 'the parser', project: dataDir });
     await vi.waitFor(() => expect(prompts).toHaveLength(1));
     expect(created[0]).toMatchObject({ workingDirectory: dataDir });
     expect(prompts[0]).toContain('Review this: the parser');
+
+    // A step that names no tool runs on Copilot when the user put the run there (New session on the Copilot profile), with the profile's model default.
+    const plain = { kind: 'claude' as const, name: 'Look', model: 'opus', readOnly: true, prompt: 'Look at this: {{task}}' };
+    const { pipeline: plainPipeline } = await rpc.call('pipelines.save', { pipeline: { name: 'Plain', scope: { kind: 'all' }, steps: [plain] } });
+    await rpc.call('pipelines.run', { pipelineId: plainPipeline.id, task: 'the lexer', project: dataDir, profileId: copilotId, runOn: 'copilot' });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2));
+    expect(prompts[1]).toContain('Look at this: the lexer');
+    expect(created[1]?.model).toBeUndefined();
+  });
+
+  it("keeps a run an agent starts under a Copilot session on Claude Code, with a Claude Code profile", async () => {
+    const prompts: string[] = [];
+    const client: CopilotSdkClient = {
+      start: async () => {},
+      stop: async () => {},
+      getAuthStatus: async () => ({ isAuthenticated: true }),
+      listModels: async () => [],
+      createSession: async () => ({
+        sessionId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+        on: () => () => {},
+        send: async ({ prompt }) => (prompts.push(prompt), 'm1'),
+        abort: async () => {},
+        setModel: async () => {},
+        disconnect: async () => {},
+        rpc: {
+          mode: { set: async () => {} },
+          commands: { list: async () => ({ commands: [] }), invoke: async () => ({}) },
+          mcp: { list: async () => ({ servers: [] }), enable: async () => {}, disable: async () => {}, restartServer: async () => {} },
+          skills: { list: async () => ({ skills: [] }) },
+          agent: { list: async () => ({ agents: [] }) },
+          name: { set: async () => {} },
+          history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', result: null }) } as never,
+          tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
+        },
+      }),
+      resumeSession: () => Promise.reject(new Error('not here')),
+    };
+    const created: Array<{ cwd?: string }> = [];
+    const { client: rpc, dataDir } = connect({ sdk: fakeSdk(created), copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
+    const { id: copilotId } = await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
+    const parent = await rpc.call('session.create', { cwd: dataDir, prompt: 'Hi', profileId: copilotId });
+    // Copilot's file for the parent session, so the engine knows it as a session.
+    const folder = join(dataDir, 'copilot', 'session-state', parent.sessionId);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'events.jsonl'), [{ type: 'session.start', id: 'e1', timestamp: '2026-10-30T10:00:00.000Z', data: { context: { cwd: dataDir } } }, { type: 'user.message', id: 'u1', timestamp: '2026-10-30T10:00:01.000Z', data: { content: 'Hi' } }].map((e) => JSON.stringify(e)).join('\n'));
+    await rpc.call('sessions.refresh', {});
+    const { pipeline } = await rpc.call('pipelines.save', { pipeline: { name: 'Look', scope: { kind: 'all' }, steps: [{ kind: 'claude', name: 'Look', readOnly: true, prompt: 'Look at {{task}}' }] } });
+    // The agent's run_pipeline, the phone and another computer send no runOn.
+    await rpc.call('pipelines.run', { pipelineId: pipeline.id, parentSessionId: parent.sessionId, task: 'the parser' });
+    // The step is Claude Code's, on a Claude Code profile, never the parent's Copilot one.
+    await vi.waitFor(() => expect(created.some((c) => c.cwd === dataDir)).toBe(true));
+    const steps = (await rpc.call('hosts.list', {})).hosts.filter((h) => h.sessionId !== parent.sessionId);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]!.profileId).not.toBe(copilotId);
+    expect(prompts).toEqual(['Hi']);
   });
 
   it('keeps a Copilot slash command and its answer, which Copilot doesn\'t write, for the next read', async () => {
@@ -650,7 +707,7 @@ describe('engine over a MessagePort', () => {
       }),
       resumeSession: () => Promise.reject(new Error('not here')),
     };
-    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { client: rpc, dataDir } = connect({ copilot: { createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const copilotHome = join(dataDir, 'copilot');
     const { id: profileId } = await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotHome, provider: 'copilot' });
     await rpc.call('session.create', { cwd: dataDir, prompt: 'Hi', profileId });
@@ -742,6 +799,121 @@ describe('engine over a MessagePort', () => {
     const usage = await client.call('usage.breakdown', { period: 'day', groupBy: 'model' });
     expect(usage.rows).toContainEqual(expect.objectContaining({ key: 'auto-routing', label: 'Auto routing', model: 'claude-haiku-4-5', autoRouting: { picks: 1 } }));
     expect(usage.totals.tokens.input).toBe(1_000);
+  });
+
+  it('stops the background tasks of a session that is archived, so none keeps running where no session shows it', async () => {
+    const stopped: string[] = [];
+    const base = fakeSdk([]);
+    const sdk: SdkRuntime = {
+      ...base,
+      query: (args) => {
+        if (args.options.persistSession === false) return base.query(args);
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'sleep 30' }], session_id: 's' };
+            await new Promise(() => {});
+          },
+          interrupt: async () => {},
+          stopTask: async (taskId: string) => void stopped.push(taskId),
+          close: () => {},
+          setPermissionMode: async () => {},
+          setModel: async () => {},
+          supportedCommands: async () => [],
+          supportedModels: async () => [],
+        } as never;
+      },
+    };
+    const { client, dataDir } = connect({ sdk });
+    const { item } = await client.call('later.add', { draft: { cwd: dataDir, prompt: 'Start the dev server' } });
+    const { sessionId } = await client.call('later.start', { id: item.id });
+    await vi.waitFor(async () => expect((await client.call('hosts.list', {})).hosts.find((h) => h.sessionId === sessionId)?.backgroundTasks).toHaveLength(1));
+    await client.call('sessions.setFlags', { sessionId, pinned: true });
+    expect(stopped).toEqual([]);
+    await client.call('sessions.setFlags', { sessionId, archived: true });
+    await vi.waitFor(() => expect(stopped).toEqual(['b1']));
+  });
+
+  it('goes on under the new id after /clear: the windows are told, Keep awake moves, and the old id has no host', async () => {
+    let clear: () => void = () => {};
+    const cleared = new Promise<void>((resolve) => (clear = resolve));
+    const base = fakeSdk([]);
+    const sdk: SdkRuntime = {
+      ...base,
+      query: (args) => {
+        if (args.options.persistSession === false) return base.query(args);
+        return {
+          async *[Symbol.asyncIterator]() {
+            await cleared;
+            yield { type: 'conversation_reset', new_conversation_id: 'not-the-session', trigger: 'clear', session_id: 'x' };
+            yield { type: 'system', subtype: 'init', session_id: 'after-clear', cwd: '/w', model: 'opus', permissionMode: 'default' };
+            await new Promise(() => {});
+          },
+          interrupt: async () => {},
+          close: () => {},
+          setPermissionMode: async () => {},
+          setModel: async () => {},
+          supportedCommands: async () => [],
+          supportedModels: async () => [],
+        } as never;
+      },
+    };
+    const { client, dataDir } = connect({ sdk, onKeepAwake: () => {} });
+    const moved: Array<{ from: string; to: string }> = [];
+    client.on('session.idChanged', (event) => void moved.push(event));
+    const { item } = await client.call('later.add', { draft: { cwd: dataDir, prompt: 'Work' } });
+    const { sessionId } = await client.call('later.start', { id: item.id });
+    await client.call('session.keepAwake', { sessionId, on: true });
+    clear();
+    await vi.waitFor(() => expect(moved).toEqual([{ from: sessionId, to: 'after-clear' }]));
+    const hosts = (await client.call('hosts.list', {})).hosts;
+    expect(hosts.map((h) => h.sessionId)).toEqual(['after-clear']);
+    expect(hosts[0]?.keepAwake).toBe(true);
+    // The old id has no process, so the flag can't be set there any more.
+    await expect(client.call('session.keepAwake', { sessionId, on: true })).rejects.toThrow("isn't running here");
+  });
+
+  it('still goes on under the new id and tells the windows when moving what the database keeps fails', async () => {
+    let clear: () => void = () => {};
+    const cleared = new Promise<void>((resolve) => (clear = resolve));
+    const base = fakeSdk([]);
+    const sdk: SdkRuntime = {
+      ...base,
+      query: (args) => {
+        if (args.options.persistSession === false) return base.query(args);
+        return {
+          async *[Symbol.asyncIterator]() {
+            await cleared;
+            yield { type: 'conversation_reset', new_conversation_id: 'not-the-session', trigger: 'clear', session_id: 'x' };
+            yield { type: 'system', subtype: 'init', session_id: 'after-clear', cwd: '/w', model: 'opus', permissionMode: 'default' };
+            await new Promise(() => {});
+          },
+          interrupt: async () => {},
+          close: () => {},
+          setPermissionMode: async () => {},
+          setModel: async () => {},
+          supportedCommands: async () => [],
+          supportedModels: async () => [],
+        } as never;
+      },
+    };
+    const { client, dataDir } = connect({ sdk, onKeepAwake: () => {}, spawnPty: async () => () => ({ pid: 999_996_001, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write() {}, resize() {}, kill() {} }) });
+    const moved: Array<{ from: string; to: string }> = [];
+    client.on('session.idChanged', (event) => void moved.push(event));
+    const { item } = await client.call('later.add', { draft: { cwd: dataDir, prompt: 'Work' } });
+    const { sessionId } = await client.call('later.start', { id: item.id });
+    await client.call('terminal.run', { sessionId, cwd: dataDir, command: 'npm run dev' });
+    // Something the move touches refuses: the database says no.
+    const other = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    other.exec(`INSERT INTO trigger_sessions (session_id, trigger_id, event_id, trigger_name, kind, ref, url, at) VALUES ('${sessionId}', 't', 'e', 'T', 'issue', '#1', 'u', 1); CREATE TRIGGER refuse BEFORE UPDATE ON trigger_sessions BEGIN SELECT RAISE(ABORT, 'refused'); END;`);
+    other.close();
+    clear();
+    await vi.waitFor(() => expect(moved).toEqual([{ from: sessionId, to: 'after-clear' }]));
+    const hosts = (await client.call('hosts.list', {})).hosts;
+    expect(hosts.map((h) => h.sessionId)).toEqual(['after-clear']);
+    // What lives in memory moved all the same.
+    expect((await client.call('terminal.list', {})).terminals[0]).toMatchObject({ sessionId: 'after-clear' });
+    // The old id has no process, so the flag can't be set there any more.
+    await expect(client.call('session.keepAwake', { sessionId, on: true })).rejects.toThrow("isn't running here");
   });
 
   it('keeps the computer awake while a flagged session works, and lets go when it stops', async () => {
@@ -1375,7 +1547,7 @@ describe('engine over a MessagePort', () => {
       deleteSession: async (id: string) => void calls.push(`delete:${id}`),
     } as unknown as CopilotSdkClient;
     const created: Array<{ cwd?: string; model?: string }> = [];
-    const { client, dataDir } = connect({ sdk: fakeSdk(created), copilot: { createClient: async () => copilotClient, binary: async () => ({ path: '/fake/copilot', version: '1.0.105' }) } });
+    const { client, dataDir } = connect({ sdk: fakeSdk(created), copilot: { createClient: async () => copilotClient, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const target = join(dataDir, 'api');
     mkdirSync(target);
     const copilotHome = join(dataDir, 'copilot');
@@ -1413,7 +1585,7 @@ describe('engine over a MessagePort', () => {
       getAuthStatus: async () => ({ isAuthenticated: true }),
       listModels: () => new Promise(() => {}),
     } as unknown as CopilotSdkClient;
-    const { client, dataDir } = connect({ fitModelsWaitMs: 20, copilot: { createClient: async () => copilotClient, binary: async () => ({ path: '/fake/copilot', version: '1.0.105' }) } });
+    const { client, dataDir } = connect({ fitModelsWaitMs: 20, copilot: { createClient: async () => copilotClient, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     const copilotHome = join(dataDir, 'copilot');
     mkdirSync(copilotHome);
     const { id: profileId } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotHome, provider: 'copilot' });
@@ -1455,8 +1627,12 @@ describe('engine over a MessagePort', () => {
     const { client, projectDir } = connect({ trashed });
     await new Promise((resolve) => client.on('sessions.changed', resolve));
     await client.call('sessions.setFlags', { sessionId: SESSION_ID, pinned: true });
+    // A file of the same session in another project folder (it moved to another worktree) goes too.
+    const other = join(projectDir, '..', '-work-parser-moved');
+    mkdirSync(other);
+    writeFileSync(join(other, `${SESSION_ID}.jsonl`), `${JSON.stringify({ type: 'last-prompt', sessionId: SESSION_ID })}\n`);
     await client.call('session.delete', { sessionId: SESSION_ID });
-    expect(trashed).toEqual([[join(projectDir, `${SESSION_ID}.jsonl`), join(projectDir, SESSION_ID)]]);
+    expect(trashed).toEqual([[join(projectDir, `${SESSION_ID}.jsonl`), join(projectDir, SESSION_ID), join(other, `${SESSION_ID}.jsonl`)]]);
     expect((await client.call('sessions.list', {})).sessions).toEqual([]);
     await expect(client.call('session.delete', { sessionId: SESSION_ID })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
@@ -1471,6 +1647,56 @@ describe('engine over a MessagePort', () => {
     await client.call('sessions.refresh', {});
     await expect(client.call('session.delete', { sessionId: SESSION_ID })).rejects.toMatchObject({ code: 'SESSION_BUSY_ELSEWHERE' });
     expect(trashed).toEqual([]);
+  });
+
+  it('closes a companion’s questions about a session once that session goes to Done', async () => {
+    const { client, dataDir } = connect({ sdk: fakeSdk([]) });
+    await new Promise((resolve) => client.on('sessions.changed', resolve));
+    const { id } = await client.call('companions.create', { draft: { name: 'Nova', projects: null, profileId: null, model: null, effort: null, instructions: '' } });
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    db.prepare("INSERT INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at) VALUES (?, ?, ?, 'Fix it', 'started', 1)").run(id, SESSION_ID, PARSER);
+    const ask = db.prepare("INSERT INTO companion_questions (id, companion_id, job, question, choices_json, state, asked_at) VALUES (?, ?, ?, ?, '[\"Yes\"]', ?, ?)");
+    ask.run('q1', id, SESSION_ID, 'Merge it?', 'later', Date.now() - 1_000);
+    ask.run('q2', id, null, 'What next?', 'later', Date.now() - 1_000);
+    db.close();
+    const left = async () => (await client.call('companions.list', {})).companions[0]!.questions.map((q) => q.id);
+    await client.call('sessions.setFlags', { sessionId: SESSION_ID, pinned: true });
+    expect(await left()).toEqual(['q1', 'q2']);
+    await client.call('sessions.setFlags', { sessionId: SESSION_ID, archived: true });
+    expect(await left()).toEqual(['q2']);
+  });
+
+  it('marks a companion’s chat unread for a card it put there on its own, for the windows and the phone, until you look or put it away', async () => {
+    const chats: string[] = [];
+    // Its chat, quiet since long ago: only the cards can make it unread.
+    const source: SessionSource = { ...fakeSource, list: async () => [...(await fakeSource.list()), ...chats.map((sessionId) => ({ sessionId, summary: 'Nova', lastModified: 1_000, cwd: PARSER }) as never)] };
+    const { client, dataDir } = connect({ sdk: fakeSdk([]), source });
+    await new Promise((resolve) => client.on('sessions.changed', resolve));
+    const { id, sessionId } = await client.call('companions.create', { draft: { name: 'Nova', projects: null, profileId: null, model: null, effort: null, instructions: '' } });
+    chats.push(sessionId!);
+    await client.call('sessions.refresh', {});
+    const chat = async () => (await client.call('sessions.list', {})).sessions.find((s) => s.id === sessionId)!;
+    expect((await chat()).unread).toBe(false);
+    const post = (card: string, kind: string) => {
+      const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+      const json = { icon: 'info', title: 'Brief', line: 'Two things', items: [], footer: null, actions: [{ kind: 'later', label: 'Later' }], tokens: null };
+      db.prepare("INSERT INTO companion_cards (id, companion_id, at, kind, card_json, state, ref) VALUES (?, ?, ?, ?, ?, 'open', NULL)").run(card, id, Date.now(), kind, JSON.stringify(json));
+      db.close();
+    };
+    post('c1', 'brief');
+    expect(await chat()).toMatchObject({ unread: true, companionNews: 'new', unreadCardOnly: true });
+    const [nova] = (await client.call('companions.list', {})).companions;
+    expect(nova!.newsAt).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await client.call('sessions.markViewed', { sessionId: sessionId! });
+    expect((await chat()).unread).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    post('c2', 'event');
+    expect((await chat()).unread).toBe(true);
+    // Put away: the windows hear that the chat has nothing new.
+    const told = new Promise<boolean>((resolve) => client.on('sessions.changed', ({ upserted }) => upserted.filter((s) => s.id === sessionId).forEach((s) => resolve(s.unread))));
+    await client.call('companions.cardAction', { id, cardId: 'c2', action: 'later' });
+    expect(await told).toBe(false);
   });
 
   it('refuses to delete sessions when nothing can move them to the Trash', async () => {
@@ -1686,6 +1912,79 @@ describe('engine over a MessagePort', () => {
     expect(await reached('echo quiet')).toBe(false);
   });
 
+  it('sends the output of a run that reports back to the session\'s new id when /clear started a new transcript meanwhile', async () => {
+    const ptys: Array<{ emit: (data: string) => void; exit: (event: { exitCode: number }) => void }> = [];
+    const prompts: string[] = [];
+    const resumed: string[] = [];
+    const project = mkdtempSync(join(tmpdir(), 'seshboard-project-'));
+    const sdk: SdkRuntime = {
+      query: ({ prompt, options }) => {
+        if (options.resume) resumed.push(options.resume);
+        return {
+          async *[Symbol.asyncIterator]() {
+            for await (const message of prompt as AsyncIterable<SDKUserMessage>) {
+              const text = (message.message.content as Array<{ text?: string }>).map((c) => c.text ?? '').join('');
+              if (text === '/clear') {
+                yield { type: 'conversation_reset', new_conversation_id: 'not-the-session', trigger: 'clear', session_id: SESSION_ID };
+                yield { type: 'system', subtype: 'init', session_id: 'after-clear', cwd: project, model: 'opus', permissionMode: 'default' };
+              } else prompts.push(text);
+            }
+          },
+          interrupt: async () => {},
+          close: () => {},
+          setPermissionMode: async () => {},
+          setModel: async () => {},
+          supportedCommands: async () => [],
+          supportedModels: async () => [],
+        } as never;
+      },
+      startup: async () => ({ query: () => ({}) as never, close: () => {} }) as never,
+    };
+    const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
+    const projectDir = join(dataDir, 'claude', 'projects', '-work-parser');
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(join(projectDir, `${SESSION_ID}.jsonl`), '{"entrypoint":"cli"}\n');
+    const engine = createEngine({
+      dataDir,
+      claudeConfigDir: join(dataDir, 'claude'),
+      shellEnv: Promise.resolve({ shell: '/bin/zsh', env: { PATH: '', SHELL: '/bin/zsh' }, resolved: false, durationMs: 0 }),
+      claudeBinary: '/nonexistent/claude',
+      sessionSource: fakeSource,
+      sdk: async () => sdk,
+      spawnPty: async () => () => {
+        const entry: (typeof ptys)[number] = { emit: () => {}, exit: () => {} };
+        ptys.push(entry);
+        return { pid: 999_997_000 + ptys.length, onData: (l) => ((entry.emit = l), { dispose() {} }), onExit: (l) => ((entry.exit = l), { dispose() {} }), write() {}, resize() {}, kill() {} };
+      },
+    });
+    const { port1, port2 } = new MessageChannel();
+    const detach = engine.attach(messagePortTransport(asDomPort(port1)));
+    const client = createRpcClient<Contract>(messagePortTransport(asDomPort(port2)));
+    cleanups.push(() => {
+      client.dispose();
+      detach();
+      engine.close();
+      port1.close();
+      port2.close();
+      rmSync(dataDir, { recursive: true, force: true });
+      rmSync(project, { recursive: true, force: true });
+    });
+    await new Promise((resolve) => client.on('sessions.changed', resolve));
+    await client.call('session.send', { sessionId: SESSION_ID, text: 'hello', attachments: [], fork: false });
+    await vi.waitFor(() => expect(prompts).toEqual(['hello']));
+    await client.call('terminal.run', { sessionId: SESSION_ID, cwd: project, command: 'npm test', sendOutput: true });
+    await client.call('session.send', { sessionId: SESSION_ID, text: '/clear', attachments: [], fork: false });
+    await vi.waitFor(async () => expect((await client.call('hosts.list', {})).hosts.map((h) => h.sessionId)).toEqual(['after-clear']));
+    // The terminal belongs to the new id now.
+    expect((await client.call('terminal.list', {})).terminals[0]).toMatchObject({ sessionId: 'after-clear' });
+    ptys[0]!.emit('1 failed\r\n');
+    ptys[0]!.exit({ exitCode: 1 });
+    await vi.waitFor(() => expect(prompts.some((p) => p.includes('npm test'))).toBe(true));
+    // It went to the running session, not to a second process resuming the old transcript.
+    expect(resumed).toEqual([SESSION_ID]);
+    expect((await client.call('hosts.list', {})).hosts.map((h) => h.sessionId)).toEqual(['after-clear']);
+  });
+
   it('stops an action terminal and restarts it in the same tab, checking the action again', async () => {
     const spawned: Array<{ args: string[]; exit: (event: { exitCode: number; signal?: number }) => void; written: string[] }> = [];
     const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
@@ -1868,7 +2167,7 @@ describe('events each window gets', () => {
 });
 
 describe('quick questions', () => {
-  /** A session in /work/parser and one in the questions folder (known once the engine has a data folder). */
+  /** A session in /work/parser and one from before, in the folder questions used to share (known once the engine has a data folder). */
   function connectWithQuestion(sdk?: SdkRuntime) {
     const source = (dataDir: string): SessionSource => ({
       ...fakeSource,
@@ -1878,40 +2177,126 @@ describe('quick questions', () => {
       ],
     });
     const connected = connect({ source, ...(sdk ? { sdk } : {}) });
-    return { ...connected, questions: join(connected.dataDir, 'questions') };
+    // No `seshboardHome` given: the engine uses a folder in its (temporary) data folder, never the real `~/.seshboard`.
+    return { ...connected, questions: join(connected.dataDir, 'seshboard-home', 'questions'), legacy: join(connected.dataDir, 'questions') };
   }
+  const today = () => {
+    const at = new Date();
+    return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+  };
 
-  it('runs every question in one folder in the data folder, made when it is needed', async () => {
+  it('gives each new question a folder of its own in Seshboard\'s home folder, and leaves the old shared one alone', async () => {
     const created: Array<{ cwd?: string; model?: string; permissionMode?: string }> = [];
-    const { client, questions } = connectWithQuestion(fakeSdk(created));
+    const { client, questions, legacy } = connectWithQuestion(fakeSdk(created));
     expect(existsSync(questions)).toBe(false);
-    await expect(client.call('questions.folder', {})).resolves.toEqual({ path: questions });
+    await expect(client.call('questions.folder', {})).resolves.toEqual({ path: questions, legacy });
     expect(existsSync(questions)).toBe(true);
     // Deleted while the app runs: the next question makes it again.
     rmSync(questions, { recursive: true });
-    await client.call('session.create', { cwd: questions, prompt: 'What is a monad?' });
-    expect(existsSync(questions)).toBe(true);
-    expect(created).toEqual([expect.objectContaining({ cwd: questions, permissionMode: 'default' })]);
-    // No checkout to branch from or switch.
+    await client.call('session.create', { cwd: questions, prompt: 'How do I change the lighting on my NuPhy keyboard?' });
+    await client.call('session.create', { cwd: questions, prompt: 'How do I change the lighting on my NuPhy keyboard?' });
+    const first = join(questions, `${today()}-change-lighting-nuphy-keyboard`);
+    expect(created.map((c) => c.cwd)).toEqual([first, `${first}-2`]);
+    expect(existsSync(first) && existsSync(`${first}-2`)).toBe(true);
+    expect(created[0]).toMatchObject({ permissionMode: 'default' });
+    // The old shared folder is never made, moved or linked.
+    expect(existsSync(legacy)).toBe(false);
+    // No checkout to branch from or switch, and no folder is made for a start that is refused.
     await expect(client.call('session.create', { cwd: questions, prompt: 'hi', worktree: { name: 'x', baseRef: 'fresh' } })).rejects.toMatchObject({ code: 'INVALID' });
     await expect(client.call('session.create', { cwd: questions, prompt: 'hi', checkoutBranch: 'main' })).rejects.toMatchObject({ code: 'INVALID' });
+    expect(readdirSync(questions).sort()).toEqual([`${today()}-change-lighting-nuphy-keyboard`, `${today()}-change-lighting-nuphy-keyboard-2`]);
   });
 
-  it('never lists the folder as a project or lets it become one', async () => {
-    const { client, questions } = connectWithQuestion();
+  it('tells a question to ask before it builds a project in its folder', async () => {
+    const created: Array<{ cwd?: string }> = [];
+    const sdk = fakeSdk(created);
+    // What each session reads after Claude Code's system prompt.
+    const appended: string[] = [];
+    const { client, questions } = connectWithQuestion({
+      ...sdk,
+      query: (args) => {
+        const prompt = args.options?.systemPrompt;
+        appended.push(typeof prompt === 'object' && !Array.isArray(prompt) && prompt.type === 'preset' ? (prompt.append ?? '') : '');
+        return sdk.query(args);
+      },
+    });
+    await client.call('session.create', { cwd: questions, prompt: 'Build me a CLI' });
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-project-')));
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
+    await client.call('session.create', { cwd: folder, prompt: 'Refactor' });
+    await vi.waitFor(() => expect(appended).toHaveLength(2));
+    expect(appended[0]).toContain('ask where it should live before you create files');
+    expect(appended[1]).not.toContain('scratch folder');
+  });
+
+  it('keeps old and new questions under one Questions entry, never a project', async () => {
+    const { client, questions, legacy } = connectWithQuestion(fakeSdk([]));
     const scanned = new Promise((resolve) => client.on('sessions.changed', resolve));
     await client.call('questions.folder', {});
     await scanned;
     const { sessions } = await client.call('sessions.list', {});
-    // The session is listed like any other, in the questions folder.
+    // The question from before stays in its folder, filed under the questions folder.
+    expect(sessions.find((s) => s.id === '44444444-4444-4444-8444-444444444444')).toMatchObject({ cwd: legacy, projectRoot: questions });
     expect(sessions.map((s) => s.projectRoot).sort()).toEqual([PARSER, questions].sort());
     expect((await client.call('projects.list', {})).projects.map((p) => p.root)).toEqual([PARSER]);
-    await expect(client.call('projects.add', { path: questions })).rejects.toMatchObject({ code: 'INVALID' });
+    for (const root of [questions, legacy, join(questions, '2026-12-14-x')]) {
+      await expect(client.call('projects.add', { path: root })).rejects.toMatchObject({ code: 'INVALID' });
+    }
     await expect(client.call('projects.rename', { root: questions, name: 'Questions' })).rejects.toMatchObject({ code: 'INVALID' });
     await expect(client.call('projects.setIcon', { root: questions, icon: { kind: 'emoji', value: '❓' } })).rejects.toMatchObject({ code: 'INVALID' });
-    await expect(client.call('projects.setProfile', { root: questions, profileId: null })).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(client.call('projects.setProfile', { root: legacy, profileId: null })).rejects.toMatchObject({ code: 'INVALID' });
     await expect(client.call('projects.setDefaults', { root: questions, defaults: {} })).rejects.toMatchObject({ code: 'INVALID' });
     expect((await client.call('projects.list', {})).projects.map((p) => p.root)).toEqual([PARSER]);
+    // A question from before has no folder of its own: no hint, nothing to move.
+    await expect(client.call('questions.hint', { sessionId: '44444444-4444-4444-8444-444444444444' })).resolves.toBeNull();
+  });
+
+  it('hints at a project once the folder has one, and Move takes it, the project and the session along', async () => {
+    const created: Array<{ cwd?: string }> = [];
+    const { client, questions } = connectWithQuestion(fakeSdk(created));
+    const { sessionId } = await client.call('session.create', { cwd: questions, prompt: 'NuPhy lighting tool' });
+    const folder = created[0]!.cwd!;
+    // Notes only: no hint yet.
+    writeFileSync(join(folder, 'notes.md'), '# Lighting');
+    await expect(client.call('questions.hint', { sessionId })).resolves.toMatchObject({ folder, name: 'nuphy-lighting-tool', looksLikeProject: false });
+    // A package.json in a folder Claude made: it looks like a project.
+    mkdirSync(join(folder, 'nuphy-light'));
+    writeFileSync(join(folder, 'nuphy-light', 'package.json'), '{}');
+    const hint = await client.call('questions.hint', { sessionId });
+    expect(hint).toMatchObject({ looksLikeProject: true });
+    expect(hint!.suggested.startsWith(join(homedir(), 'Developer', 'nuphy-lighting-tool'))).toBe(true);
+    // Refused inside the questions folder, and onto something that is there.
+    await expect(client.call('questions.move', { sessionId, to: join(questions, 'elsewhere') })).rejects.toMatchObject({ code: 'INVALID' });
+    const place = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-move-')));
+    cleanups.push(() => rmSync(place, { recursive: true, force: true }));
+    await expect(client.call('questions.move', { sessionId, to: place })).rejects.toMatchObject({ code: 'INVALID' });
+    // Not while Claude works in it.
+    const to = join(place, 'Developer', 'nuphy-lighting');
+    await expect(client.call('questions.move', { sessionId, to })).rejects.toMatchObject({ code: 'SESSION_BUSY' });
+    expect(existsSync(folder)).toBe(true);
+    await client.call('session.close', { sessionId });
+    await vi.waitFor(async () => expect((await client.call('hosts.list', {})).hosts.find((h) => h.sessionId === sessionId)?.state ?? 'closed').toBe('closed'));
+    // Moved: the folder with what it had, a project, and the session goes on there.
+    await expect(client.call('questions.move', { sessionId, to, gitInit: false })).resolves.toEqual({ path: to, gitInit: 'skipped' });
+    expect(existsSync(folder)).toBe(false);
+    expect(readFileSync(join(to, 'nuphy-light', 'package.json'), 'utf8')).toBe('{}');
+    expect((await client.call('projects.list', {})).projects.map((p) => p.root)).toContain(to);
+    await vi.waitFor(async () => expect((await client.call('hosts.list', {})).hosts.find((h) => h.sessionId === sessionId)?.cwd).toBe(to));
+    // Moved once: no hint, nothing more to move.
+    await expect(client.call('questions.hint', { sessionId })).resolves.toBeNull();
+    await expect(client.call('questions.move', { sessionId, to: join(place, 'again') })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('turns the hint off for one question when asked', async () => {
+    const created: Array<{ cwd?: string }> = [];
+    const { client, questions } = connectWithQuestion(fakeSdk(created));
+    const { sessionId } = await client.call('session.create', { cwd: questions, prompt: 'A script' });
+    writeFileSync(join(created[0]!.cwd!, 'run.py'), 'print(1)');
+    await expect(client.call('questions.hint', { sessionId })).resolves.toMatchObject({ looksLikeProject: true });
+    await client.call('questions.dismissHint', { sessionId });
+    await expect(client.call('questions.hint', { sessionId })).resolves.toBeNull();
+    // The folder stays where it is.
+    expect(existsSync(join(created[0]!.cwd!, 'run.py'))).toBe(true);
   });
 });
 
@@ -2317,7 +2702,7 @@ function bridgeCall(env: Record<string, string>, tool: string, args: Record<stri
 describe('a companion on another agent (#424), end to end', () => {
   it('runs on Copilot: its role and server, @Nova, a message behind a card, start_session under its rules, Activity, Pause and the phone', async () => {
     const copilot = copilotSessions();
-    const { engine, client: rpc, dataDir } = connect({ path: process.env.PATH ?? '', sdk: fakeSdk([]), copilot: { createClient: async () => copilot.client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    const { engine, client: rpc, dataDir } = connect({ path: process.env.PATH ?? '', sdk: fakeSdk([]), copilot: { createClient: async () => copilot.client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
     engine.setOrchestratorServer({ command: '/Apps/Seshboard', args: ['/Apps/orchestrator-mcp.js'], env: {} });
     const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-')));
     cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
@@ -2339,7 +2724,7 @@ describe('a companion on another agent (#424), end to end', () => {
     expect(own.options.systemMessage?.content).toContain('Keep pull requests small.');
     expect(own.options.mcpServers?.seshboard?.env.SESHBOARD_ORCHESTRATOR_ROLE).toBe('companion');
     const novaEnv = own.options.mcpServers!.seshboard!.env;
-    expect((await rpc.call('companions.list', {})).companions[0]).toMatchObject({ id, agent: 'GitHub Copilot', lookAvailable: false, sessionId });
+    expect((await rpc.call('companions.list', {})).companions[0]).toMatchObject({ id, agent: 'GitHub Copilot', lookAvailable: true, sessionId });
     idle(sessionId!);
 
     // @Nova from another session: it reaches Nova's chat, with that session linked.

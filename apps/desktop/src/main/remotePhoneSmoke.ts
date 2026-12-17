@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { BrowserWindow } from 'electron';
-import { settle, until, waitInPage } from './pageDriver.ts';
+import { checkRemoteVisual } from './visualsSmoke.ts';
+import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 
 /**
  * The smoke steps of the remote app on a phone: the real app from apps/remote, served by Vite, in a hidden 390×844
@@ -205,6 +206,30 @@ export function runPhoneTriggerStep(shot?: (win: BrowserWindow, name: string) =>
 }
 
 /**
+ * Seshboard's approval card on the phone ("Publish the beta" asks to save a schedule): its card in the list opens the
+ * session, never allows from there; the docked card has its lines, its whole prompt and Save, which answers it.
+ */
+export function runPhoneApprovalStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  return onPhone(async (js, win) => {
+    const listed = "document.querySelector('[data-remote-prompt-card$=\"r-schedule\"]')";
+    if (!(await waitInPage(win, `Boolean(${listed})`, 5_000))) return 'the schedule’s card is not under Needs you';
+    if (await js(`Boolean(${listed}.querySelector('[data-remote-allow]'))`)) return 'the list offers Allow on an approval card';
+    await js(`${listed}.click()`);
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-prompt] [data-remote-prompt-pager] [aria-label=\"Next prompt\"]')", 5_000))) return 'the session does not show both of its questions';
+    if (!(await js("Boolean(document.querySelector('[data-remote-approval]'))"))) await js("document.querySelector('[data-remote-prompt-pager] [aria-label=\"Next prompt\"]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-approval=\"schedule\"]')?.dataset.remoteApprovalReady === 'true'", 5_000))) return 'the schedule’s card did not show with all of its text';
+    const seen = (await js("(() => { const c = document.querySelector('[data-remote-approval]'); return { lines: c.querySelectorAll('[data-remote-approval-line]').length, text: c.querySelector('[data-remote-approval-block=\"Prompt\"] pre').textContent.length, allow: c.querySelector('[data-remote-allow]').innerText.trim() }; })()")) as { lines: number; text: number; allow: string };
+    if (seen.lines !== 2 || seen.text < 20_000 || seen.allow !== 'Save') return `the card has ${seen.lines} lines, ${seen.text} characters and "${seen.allow}"`;
+    await shot?.(win, 'phone-approval-card.png');
+    await js("document.querySelector('[data-remote-approval-option=\"now\"]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-approval-option=\"now\"]')?.getAttribute('aria-checked') === 'true'", 2_000))) return 'its option could not be ticked';
+    await js("document.querySelector('[data-remote-approval] [data-remote-allow]').click()");
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-approval]') && document.querySelector('[data-remote-prompt]')", 5_000))) return 'Save did not take the card away, or took the other question too';
+    return `ok: the schedule’s card with ${seen.lines} lines and ${seen.text} characters, its option ticked, Save answered it`;
+  });
+}
+
+/**
  * An orchestrator on the computer (Tidy up the release notes, scripts/remote-demo.ts): a bar under its header says
  * "1 waiting on you" and opens the overview, which groups Publish the beta under Waiting on you and a queued start under
  * Queued. A tap on a session opens it, with a bar back to the orchestrator.
@@ -244,6 +269,8 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     const first = (await js(`document.querySelector('[data-remote-companions="chips"] [data-remote-companion]').dataset.remoteCompanion`)) as string;
     if (first !== 'Nova') return `the strip starts with ${first}, not Nova, whose session asks`;
     if (!(await js(`${chip('Nova')}.querySelector('[data-remote-companion-badge]')?.innerText === '2'`))) return 'Nova’s badge does not count the question in its session and its suggestion';
+    // Something unread in its chat (a reply, its brief), and an open question of its own.
+    if (!(await js(`Boolean(${chip('Nova')}.querySelector('[data-remote-companion-unread]')) && ${chip('Nova')}.innerText.includes('Needs you') && !${chip('Atlas')}.querySelector('[data-remote-companion-unread]')`))) return `Nova’s chip has no unread dot or does not say Needs you (${String(await js(`${chip('Nova')}.innerText`))})`;
     if (await js("[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].some((r) => r.innerText.startsWith('Nova'))")) return 'Nova’s chat is in the session list too';
     const card = await js("[...document.querySelectorAll('[data-remote-prompt-card]')].some((c) => c.querySelector('[data-remote-prompt-companion=\"Nova\"]') && c.innerText.includes('Pick a cache'))");
     if (!card) return 'the Needs you card of the session Nova started does not name Nova';
@@ -264,32 +291,62 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await shot?.(win, 'phone-companion-activity.png');
     await js(`document.querySelector('[data-remote-sheet="companion-activity"] button[aria-label="Close"]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-activity"]')`, 3_000);
-    // Its job row (#424): All and chips only for live jobs, wrapping instead of scrolling sideways; Jobs ▾ is a sheet that
-    // finds a job by typing, and a tap filters to it; All brings everything back.
-    const chips = `[...document.querySelectorAll('[data-remote-session-view] [data-job-chips] [data-job-chip]')].map((c) => c.dataset.jobChip + ':' + (c.dataset.jobChipStatus ?? ''))`;
-    const liveRow = `${chips}[0] === 'all:' && ${chips}.length >= 2 && ${chips}.slice(1).every((c) => /:(needs-you|unread|error|working|background)$/.test(c)) && document.querySelector('[data-remote-session-view] [data-job-picker-open]')?.innerText.includes('2')`;
-    if (!(await waitInPage(win, `${liveRow} && (() => { const r = document.querySelector('[data-remote-session-view] [data-job-chips]'); return r.scrollWidth <= r.clientWidth + 1; })()`, 5_000))) return `Nova's job row is not All, live chips and Jobs 2, or it scrolls sideways (${await js(`JSON.stringify(${chips})`)})`;
+    // Its job tray (#424, board 17): a row of states with counts above the box, no job filter row, no Since you looked
+    // and no About rows; a state opens a sheet with its cards, and a card's Open thread opens the job's own chat.
+    const tabs = `[...document.querySelectorAll('[data-remote-session-view] [data-job-tray-tab]')].map((c) => c.dataset.jobTrayTab + ':' + c.dataset.jobTrayCount)`;
+    if (!(await waitInPage(win, `${tabs}.length >= 4 && ${tabs}[0].startsWith('needs-you:') && !document.querySelector('[data-remote-session-view] [data-job-filter], [data-remote-session-view] [data-since-you-looked], [data-remote-session-view] [data-about-chips]') && (() => { const r = document.querySelector('[data-remote-session-view] [data-job-tray-states]'); return !!r && r.scrollWidth <= r.clientWidth + 1; })()`, 5_000))) return `Nova's job tray is not its states with counts above the box, or the old rows are still there (${await js(`JSON.stringify(${tabs})`)})`;
     // Just above the message box, at its edges.
     const place = (await js(
-      `(() => { const row = document.querySelector('[data-remote-session-view] [data-job-filter]'); const form = row?.nextElementSibling; const box = form?.tagName === 'FORM' ? form.querySelector('textarea[data-remote-message]')?.closest('.bg-card') : null; const col = row?.querySelector('[data-job-filter-column]')?.getBoundingClientRect(); const b = box?.getBoundingClientRect(); return b && col ? [col.left, col.right, b.left, b.right].map((n) => Math.round(n * 10) / 10) : null; })()`,
+      `(() => { const tray = document.querySelector('[data-remote-session-view] [data-job-tray]'); const form = tray?.nextElementSibling; const box = form?.tagName === 'FORM' ? form.querySelector('textarea[data-remote-message]')?.closest('.bg-card') : null; const col = tray?.querySelector('[data-job-tray-states]')?.getBoundingClientRect(); const b = box?.getBoundingClientRect(); return b && col ? [col.left, col.right, b.left, b.right].map((n) => Math.round(n * 10) / 10) : null; })()`,
     )) as number[] | null;
-    if (!place) return 'Nova’s job row is not just above the message box';
-    if (Math.abs(place[0]! - place[2]!) > 1 || Math.abs(place[1]! - place[3]!) > 1) return `Nova’s job row (${place[0]}–${place[1]}) is not at the message box's edges (${place[2]}–${place[3]})`;
-    await shot?.(win, 'phone-companion-job-row.png');
-    await js(`document.querySelector('[data-remote-session-view] [data-job-picker-open]').click()`);
-    if (!(await waitInPage(win, `!!document.querySelector('[data-remote-sheet="companion-jobs"] [data-job-picker-group="live"] [data-job-picker-option]')`, 5_000))) return 'Jobs ▾ did not open a sheet with Nova’s live jobs';
-    const search = `document.querySelector('[data-remote-sheet="companion-jobs"] [data-job-picker-search]')`;
-    await js(`(() => { const el = ${search}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'login form'); el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    const options = `document.querySelectorAll('[data-remote-sheet="companion-jobs"] [data-job-picker-option]')`;
-    if (!(await waitInPage(win, `${options}.length === 1 && ${options}[0].innerText.includes('Move the login form')`, 3_000))) return `typing in Jobs ▾ did not find the job alone (${await js(`document.querySelector('[data-remote-sheet="companion-jobs"] [role=listbox]')?.innerText ?? 'no list'`)})`;
-    await shot?.(win, 'phone-companion-jobs.png');
-    await js(`${options}[0].click()`);
+    if (!place) return 'Nova’s job tray is not just above the message box';
+    if (Math.abs(place[0]! - place[2]!) > 1 || Math.abs(place[1]! - place[3]!) > 1) return `Nova’s job tray (${place[0]}–${place[1]}) is not at the message box's edges (${place[2]}–${place[3]})`;
+    await shot?.(win, 'phone-companion-job-tray.png');
+    // The state that holds "Move the login form": its sheet lists it with Open thread.
+    const loginCard = `[...document.querySelectorAll('[data-remote-sheet="companion-tray"] [data-job-tray-card]')].find((c) => c.innerText.includes('Move the login form'))`;
+    let found = false;
+    for (const state of ['needs-you', 'running', 'review', 'follow-up', 'done']) {
+      if (!(await js(`!!document.querySelector('[data-remote-session-view] [data-job-tray-tab="${state}"]')`))) continue;
+      await js(`document.querySelector('[data-remote-session-view] [data-job-tray-tab="${state}"]').click()`);
+      if (!(await waitInPage(win, `!!document.querySelector('[data-remote-sheet="companion-tray"] [data-job-tray-list="${state}"]')`, 3_000))) return `the tray's ${state} did not open its sheet`;
+      if (await js(`!!${loginCard}`)) {
+        found = true;
+        break;
+      }
+      await js(`document.querySelector('[data-remote-sheet="companion-tray"] button[aria-label="Close"]')?.click()`);
+      await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-tray"]')`, 3_000);
+    }
+    if (!found) return 'no state of the tray lists Move the login form';
+    await shot?.(win, 'phone-companion-tray-sheet.png');
+    // Its question, under Needs you: a tap opens it in place with all of it, its job's chip and an answer of your own.
+    const sheet = `document.querySelector('[data-remote-sheet="companion-tray"]')`;
+    const pickState = async (state: string) => {
+      await js(`${sheet}?.querySelector('button[aria-label="Close"]')?.click()`);
+      await waitInPage(win, `!${sheet}`, 3_000);
+      await js(`document.querySelector('[data-remote-session-view] [data-job-tray-tab="${state}"]').click()`);
+      return waitInPage(win, `!!${sheet}?.querySelector('[data-job-tray-list="${state}"]')`, 3_000);
+    };
+    const loginState = (await js(`${sheet}.querySelector('[data-job-tray-list]').dataset.jobTrayList`)) as string;
+    const question = `${sheet}?.querySelector('[data-job-tray-question="demo-question-1"]')`;
+    const toggle = `${question}?.querySelector('[data-job-tray-question-open]')`;
+    if (!(await pickState('needs-you'))) return 'Needs you did not open its sheet';
+    if (!(await waitInPage(win, `${toggle}?.getAttribute('aria-expanded') === 'false' && ${question}.querySelector('[data-job-tray-question-text]').scrollHeight > ${question}.querySelector('[data-job-tray-question-text]').clientHeight + 1`, 3_000))) return 'Nova’s question is not a closed card with two lines of it';
+    await js(`${toggle}.click()`);
+    if (!(await waitInPage(win, `${toggle}?.getAttribute('aria-expanded') === 'true' && ${question}.querySelector('[data-job-tray-question-text]').scrollHeight <= ${question}.querySelector('[data-job-tray-question-text]').clientHeight + 1 && ${question}.querySelector('[data-header-job]')?.innerText === 'Move the login form to the new API' && !!${question}.querySelector('[data-job-tray-question-field]')`, 3_000))) return `a tap did not open Nova’s question with all of it, its job and an answer field (${await js(`${question}?.innerText ?? 'no card'`)})`;
+    await shot?.(win, 'phone-companion-question.png');
+    await setFieldValue(win, '[data-job-tray-question-field]', 'Friday, with the mobile release');
+    await js(`${question}.querySelector('[data-job-tray-question-send]').click()`);
+    if (!(await waitInPage(win, `!!${sheet} && !${question}`, 5_000))) return 'an answer in your own words did not take Nova’s question away';
+    if (!(await pickState(loginState)) || !(await js(`!!${loginCard}`))) return 'the sheet with Move the login form did not open again';
+    // A tap anywhere on the card opens its thread: one button covers it, "Open thread: <title>".
+    if (!(await js(`${loginCard}.querySelector('[data-job-tray-open]')?.getAttribute('aria-label') === 'Open thread: ' + ${loginCard}.querySelector('[data-job-tray-open]').closest('li').querySelector('.font-semibold').innerText`))) return 'the tray card for Move the login form has no button over it labelled Open thread: <title>';
+    await js(`${loginCard}.querySelector('[data-job-tray-open]').click()`);
     // Its thread is the job's own chat, full screen (board 16): Started by Nova over it, and its box sends to the session
     // or, with the switch, to Nova.
     const box = `document.querySelector('[data-remote-session-view] textarea[data-remote-message]')`;
     const target = (which: string) => `document.querySelector('[data-remote-session-view] [data-job-thread-target="${which}"]')`;
-    if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-jobs"]') && !!document.querySelector('[data-remote-started-by-companion="Nova"]') && ${target('session')}?.getAttribute('aria-checked') === 'true' && ['Message the session', 'Add to Up next'].includes(${box}?.placeholder) && (document.querySelector('[data-remote-session-view] [data-job-thread-sees]')?.innerText ?? '') === 'Nova sees what you send here'`, 5_000)))
-      return `picking a job in Jobs ▾ did not open its own chat with Started by Nova and the switch on The session (${await js(`JSON.stringify({ title: document.querySelector('[data-remote-session-view] h1')?.innerText ?? null, placeholder: ${box}?.placeholder ?? null, switch: !!${target('session')} })`)})`;
+    if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-tray"]') && !!document.querySelector('[data-remote-started-by-companion="Nova"]') && ${target('session')}?.getAttribute('aria-checked') === 'true' && ['Message the session', 'Add to Up next'].includes(${box}?.placeholder) && (document.querySelector('[data-remote-session-view] [data-job-thread-sees]')?.innerText ?? '') === 'Nova sees what you send here'`, 5_000)))
+      return `a tap on the job's card in the tray did not open the job's own chat with Started by Nova and the switch on The session (${await js(`JSON.stringify({ title: document.querySelector('[data-remote-session-view] h1')?.innerText ?? null, placeholder: ${box}?.placeholder ?? null, switch: !!${target('session')} })`)})`;
     await js(`${target('companion')}.click()`);
     if (!(await waitInPage(win, `${target('companion')}?.getAttribute('aria-checked') === 'true' && ${box}?.placeholder === 'Ask Nova about this job'`, 3_000))) return 'Ask Nova instead did not switch the box to Nova';
     await shot?.(win, 'phone-companion-thread.png');
@@ -305,6 +362,8 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js(`document.querySelector('[data-remote-sheet="companion-notes"] [data-remote-companion-note="people/elio.md"]').click()`);
     if (!(await waitInPage(win, `document.querySelector('[data-remote-sheet="companion-notes"] [data-remote-companion-notes="people/elio.md"]')?.innerText.includes('small pull requests')`, 5_000))) return 'a line of the index did not open its notes file';
     await js(`document.querySelector('[data-remote-sheet="companion-notes"] button[aria-label="Close"], [data-remote-sheet="companion-notes"] [data-remote-sheet-done]')?.click()`);
+    // Closed by its button, a sheet takes its history entry back a moment later: a reload before that lands on Nova's chat.
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-sheet]') && !history.state?.sheet", 3_000))) return 'Notes did not close';
     await js("history.replaceState({ kind: 'list' }, ''); location.reload()");
     if (!(await waitInPage(win, `document.querySelector('[data-remote-computer-title][data-remote-connection="connected"]')`, 15_000))) return 'the phone did not come back to Home';
     const row = `[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].find((r) => r.innerText.includes('Move the login form'))`;
@@ -317,7 +376,7 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js("history.replaceState({ kind: 'settings' }, ''); location.reload()");
     if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-settings-switch="companion:Nova"]')) && Boolean(document.querySelector('[data-remote-settings-switch="companion:Atlas"]'))`, 15_000))) return 'Settings has no notifications switch per companion';
     await js("document.querySelector('[data-remote-settings-back]')?.click()");
-    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its job row had chips for its live jobs and Jobs ▾ found one by typing and opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
+    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its job tray had its states with counts above the box (no job row, Since you looked or About rows), its question opened on a tap with all of it, its job and your own answer, which sent, a state’s sheet listed a job whose card opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
   });
 }
 
@@ -328,8 +387,8 @@ export async function closeRemotePhone(): Promise<void> {
   phone = null;
 }
 
-/** Opens the demo's finished session from Home ("Add rate limits to the webhooks"), on its catch-up. */
-async function openFinished(js: (code: string) => Promise<unknown>, win: BrowserWindow, card = true): Promise<string | null> {
+/** Opens the demo's finished session from Home ("Add rate limits to the webhooks"), with its catch-up: the line over the conversation, or the card. */
+async function openFinished(js: (code: string) => Promise<unknown>, win: BrowserWindow): Promise<string | null> {
   if (!(await waitInPage(win, "document.querySelector('[data-remote-list] [data-remote-session]')", 10_000))) return 'the list has no sessions';
   // Tap it as a finger does: the list holds its rows while touched (#261), so marking it read can't move it under the tap.
   await js(`(() => {
@@ -341,7 +400,7 @@ async function openFinished(js: (code: string) => Promise<unknown>, win: Browser
   })()`);
   const opened = await waitInPage(win, "document.querySelector('[data-remote-session-view]')", 5_000);
   if (!opened) return 'the finished session did not open';
-  if (card && !(await waitInPage(win, "document.querySelector('[data-remote-catchup-title]')", 5_000))) return 'the finished session has no catch-up';
+  if (!(await waitInPage(win, "document.querySelector('[data-remote-catchup-title], [data-remote-catchup-strip]')", 5_000))) return 'the finished session has no catch-up';
   return null;
 }
 
@@ -395,18 +454,27 @@ export function runPhoneComposerStep(): Promise<string> {
 }
 
 /**
- * A finished session's catch-up says what you asked as the prompt's title, without its Markdown `#`, over the folded
- * conversation. With Settings › Sessions › Show catch-up first off, the session opens on the whole conversation at its
- * end, with the catch-up's one line on top, which opens the card. The switch is put back on after.
+ * Show catch-up first is off by default: a finished session opens on the whole conversation at its end, with the
+ * catch-up's one line on top, which opens the card; the card says what you asked as the prompt's title, without its
+ * Markdown `#`. Turned on in Settings, it opens on the card with the conversation folded under it. Put back after.
  */
 export function runPhoneCatchUpStep(): Promise<string> {
   return onPhone(async (js, win) => {
+    const view = '[data-remote-session-view]';
     const failed = await openFinished(js, win);
     if (failed) return failed;
+    if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-catchup-strip]')`, 5_000))) return 'by default, no catch-up line over the conversation';
+    if (await js(`Boolean(document.querySelector('${view} [data-remote-catchup], ${view} [data-remote-unfold]'))`)) return 'by default, the card or the folded conversation shows';
+    const atEnd = `(() => { const item = [...document.querySelectorAll('${view} [data-remote-item]')].at(-1); let el = item?.parentElement; while (el && getComputedStyle(el).overflowY !== 'auto') el = el.parentElement; return Boolean(el) && el.scrollHeight - el.scrollTop - el.clientHeight < 80; })()`;
+    if (!(await waitInPage(win, atEnd, 5_000))) return 'by default, the conversation is not shown at its end';
+    if (!(await js(`Boolean(document.querySelector('${view} [data-remote-message]'))`))) return 'by default, no message box';
+    const line = (await js(`document.querySelector('${view} [data-remote-catchup-strip]').innerText.replace(/\\s+/g, ' ')`)) as string;
+    await js(`document.querySelector('${view} [data-remote-catchup-strip]').click()`);
+    if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-catchup-title]')`, 3_000))) return 'the catch-up line did not open the card';
+    if (await js(`Boolean(document.querySelector('${view} [data-remote-unfold]'))`)) return 'opening the card folded the conversation';
     const title = (await js("document.querySelector('[data-remote-catchup-title]').textContent")) as string;
     if (title.includes('#')) return `the catch-up shows the prompt's Markdown: "${title}"`;
     if (title !== 'Rate limits for the webhooks') return `the catch-up's title is "${title}", not the prompt's heading`;
-    if (!(await js("Boolean(document.querySelector('[data-remote-unfold]')) && !document.querySelector('[data-remote-catchup-strip]')"))) return 'with Show catch-up first on, the conversation is not folded under the card';
     await js("document.querySelector('[data-remote-catchup-prompt]').click()");
     if (!(await waitInPage(win, "document.querySelector('[data-remote-sheet=\"prompt\"] h1, [data-remote-sheet=\"prompt\"] h2')", 3_000))) return 'Show the prompt did not show it as Markdown';
 
@@ -420,27 +488,20 @@ export function runPhoneCatchUpStep(): Promise<string> {
       if (!(await waitInPage(win, "document.querySelector('[data-remote-drawer=\"open\"] [data-remote-drawer-settings]')", 3_000))) return 'the drawer did not open';
       await js("document.querySelector('[data-remote-drawer-settings]').click()");
       const toggle = "document.querySelector('[data-remote-settings-switch=\"catch-up-first\"]')";
-      if (!(await waitInPage(win, `${toggle}?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'Settings has no Show catch-up first switch, on';
+      if (!(await waitInPage(win, `${toggle}?.getAttribute('aria-checked') === 'false'`, 3_000))) return 'Settings has no Show catch-up first switch, off';
       await js(`${toggle}.click()`);
-      if (!(await waitInPage(win, `${toggle}.getAttribute('aria-checked') === 'false'`, 2_000))) return 'Show catch-up first did not turn off';
+      if (!(await waitInPage(win, `${toggle}.getAttribute('aria-checked') === 'true'`, 2_000))) return 'Show catch-up first did not turn on';
       await js("document.querySelector('[data-remote-settings-back]').click()");
       if (!(await waitInPage(win, "!document.querySelector('[data-remote-settings]')", 3_000))) return 'Back did not leave Settings';
+      // The choice is kept over a reload.
+      if (!(await home())) return 'the phone did not come back to Home with Show catch-up first on';
 
-      const off = await openFinished(js, win, false);
-      if (off) return off;
-      const view = '[data-remote-session-view]';
-      if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-catchup-strip]')`, 5_000))) return 'with Show catch-up first off, no catch-up line over the conversation';
-      if (await js(`Boolean(document.querySelector('${view} [data-remote-catchup], ${view} [data-remote-unfold]'))`)) return 'with Show catch-up first off, the card or the folded conversation still shows';
-      const atEnd = `(() => { const item = [...document.querySelectorAll('${view} [data-remote-item]')].at(-1); let el = item?.parentElement; while (el && getComputedStyle(el).overflowY !== 'auto') el = el.parentElement; return Boolean(el) && el.scrollHeight - el.scrollTop - el.clientHeight < 80; })()`;
-      if (!(await waitInPage(win, atEnd, 5_000))) return 'with Show catch-up first off, the conversation is not shown at its end';
-      if (!(await js(`Boolean(document.querySelector('${view} [data-remote-message]'))`))) return 'with Show catch-up first off, no message box';
-      const line = (await js(`document.querySelector('${view} [data-remote-catchup-strip]').innerText.replace(/\\s+/g, ' ')`)) as string;
-      await js(`document.querySelector('${view} [data-remote-catchup-strip]').click()`);
-      if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-catchup-title]')`, 3_000))) return 'the catch-up line did not open the card';
-      if (await js(`Boolean(document.querySelector('${view} [data-remote-unfold]'))`)) return 'opening the card folded the conversation';
-      return `ok: "${title}" over the folded conversation, Show the prompt renders it; off, "${line}" over the whole conversation at its end, and it opens the card`;
+      const on = await openFinished(js, win);
+      if (on) return on;
+      if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-catchup-title]') && document.querySelector('${view} [data-remote-unfold]') && !document.querySelector('${view} [data-remote-catchup-strip]')`, 5_000))) return 'with Show catch-up first on, the session does not open on the card with the conversation folded';
+      return `ok: "${line}" over the whole conversation at its end, and it opens the card "${title}", Show the prompt renders it; on, the card over the folded conversation`;
     } finally {
-      // Back to the default for the steps after: on.
+      // Back to the default for the steps after: off.
       await js("localStorage.removeItem('switchboard-remote:catch-up-first')");
       await home();
     }
@@ -518,6 +579,27 @@ export function runPhoneQuoteStep(): Promise<string> {
 }
 
 /**
+ * A call Seshboard stopped (scripts in pages off, scripts/remote-demo.ts) has a card in the session: what the agent
+ * wanted, what to turn on at the computer, and no switch, since a phone can't change the computer's settings.
+ */
+export function runPhoneBlockedStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  return onPhone(async (js, win) => {
+    const row = "[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].find((r) => r.innerText.includes('Explain the tile renderer'))";
+    if (!(await waitInPage(win, `Boolean(${row})`, 10_000))) return 'the session with the stopped call is not in the list';
+    await js(`${row}.click()`);
+    const card = "document.querySelector('[data-remote-session-view] [data-remote-blocked=\"scripts-off\"][data-blocked-state=\"open\"]')";
+    if (!(await waitInPage(win, `Boolean(${card})`, 5_000))) return 'the stopped call has no card';
+    await js(`${card}.scrollIntoView({ block: 'center' })`);
+    const text = ((await js(`${card}.innerText`)) as string).replace(/\s+/g, ' ');
+    if (!text.includes('Do this on the computer: turn on Settings › Browser › Allow scripts in pages.')) return `the card says "${text}"`;
+    if (await js(`Boolean(${card}.querySelector('button, [role=switch]'))`)) return 'the card has a button, which a phone cannot back up';
+    if (await js("document.querySelector('[data-remote-session-view]').innerText.includes('[seshboard:')")) return 'the marker shows in the conversation';
+    await shot?.(win, 'phone-blocked.png');
+    return `ok: "${text}"`;
+  });
+}
+
+/**
  * A path in a finished reply to a file Claude wrote on the computer (scripts/remote-demo.ts writes `review.md`) is a
  * link: a tap opens the file in a sheet, read by the computer (`files.read`), and the back gesture closes it.
  */
@@ -536,7 +618,33 @@ export function runPhoneFileStep(): Promise<string> {
     }
     await js('history.back()');
     if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'the back gesture did not close the file';
-    return 'ok: the path in the reply opened review.md in a sheet, read by the computer, and Back closed it';
+    // The address in your own prompt is a link too, without its full stop, and opens outside the app.
+    const issue = `document.querySelector('${view} [data-quote-source] a[data-text-link]')`;
+    if (!(await waitInPage(win, `${issue}?.getAttribute('href') === 'https://github.com/acme/webhooks/issues/42' && ${issue}.target === '_blank'`, 3_000))) {
+      return `the address in your prompt is not a link: ${await js(`document.querySelector('${view} [data-quote-source]')?.innerHTML.slice(0, 300) ?? 'no prompt'`)}`;
+    }
+    return 'ok: the path in the reply opened review.md in a sheet, read by the computer, and Back closed it; the address in the prompt is a link';
+  });
+}
+
+/**
+ * The chart Claude drew on the made-up computer (`SESHBOARD_DEMO_VISUAL`) draws in the phone's conversation, in a frame
+ * of its own that can't reach the app's storage; it is wider than the phone and scrolls inside that frame. Its button
+ * writes in the message box, and Source shows its code.
+ */
+export function runPhoneVisualStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  return onPhone(async (js, win) => {
+    const failed = await openFinished(js, win);
+    if (failed) return failed;
+    const view = "document.querySelector('[data-remote-session-view]')";
+    await js(`${view}.querySelector('[data-remote-unfold]')?.click()`);
+    const box = `${view}.querySelector('textarea')`;
+    const wrong = await checkRemoteVisual(win, { root: view, box, hook: 'phone', shot: async () => shot?.(win, 'phone-visual.png') });
+    if (wrong) return wrong;
+    await setFieldValue(win, '[data-remote-session-view] textarea', '');
+    await js(`${view}.querySelector('[data-remote-visual-view="source"]').click()`);
+    if (!(await waitInPage(win, `${view}.querySelector('[data-remote-visual-source]')?.textContent.includes('sendPrompt')`, 3_000))) return 'Source did not show the chart’s code';
+    return 'ok: the chart drew in a sandboxed frame, cut off from the app’s storage, scrolls sideways inside it, its button only wrote in the message box, and Source shows its code';
   });
 }
 
@@ -625,7 +733,7 @@ export function runPhoneStartStep(): Promise<string> {
 /**
  * New session with a provider profile (#199): picking the demo computer's Copilot profile in Options leaves Copilot's
  * models and modes (Auto mode), the box asks Copilot, Start gets ready with a task; its Codex profile (#276) leaves
- * Codex's (Plan mode), and the box asks Codex; its Vibe profile leaves Mistral Vibe's (Accept edits: the phone offers no
+ * Codex's (Plan mode, and an effort at the levels its model has), and the box asks Codex; its Vibe profile leaves Mistral Vibe's (Accept edits: the phone offers no
  * Bypass permissions), and the box asks Vibe. Reset goes back to the project's Claude Code profile. Nothing is started.
  */
 export function runPhoneProviderStep(): Promise<string> {
@@ -668,12 +776,17 @@ export function runPhoneProviderStep(): Promise<string> {
     if (codexRows !== 'run-as,profile,model,mode,worktree,branch') return `with the Codex profile, Options has ${codexRows}`;
     const codexModel = await pick('model', 'GPT-5.3 Codex Mini');
     if (codexModel) return codexModel;
+    // The model takes an effort at the levels Codex lists for it (Medium and High here): an Effort row, with just those.
+    const withEffort = (await js(`[...document.querySelectorAll('${sheet} [data-remote-choice]')].map((el) => el.dataset.remoteChoice).join(',')`)) as string;
+    if (withEffort !== 'run-as,profile,model,effort,mode,worktree,branch') return `with a Codex model that takes an effort, Options has ${withEffort}`;
+    const codexEffort = await pick('effort', 'High');
+    if (codexEffort) return codexEffort;
     const codexMode = await pick('mode', 'Plan mode');
     if (codexMode) return codexMode;
     await js("document.querySelector('[data-remote-sheet-done]').click()");
     if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'Done did not close Options';
     const codexSummary = (await js("document.querySelector('[data-remote-new-options]').getAttribute('aria-label')")) as string;
-    if (!codexSummary.includes('OpenAI Codex') || !codexSummary.includes('Plan mode')) return `with Codex, the summary reads "${codexSummary}"`;
+    if (!codexSummary.includes('OpenAI Codex') || !codexSummary.includes('High') || !codexSummary.includes('Plan mode')) return `with Codex, the summary reads "${codexSummary}"`;
     if ((await js("document.querySelector('[data-remote-new-prompt]').placeholder")) !== 'What should OpenAI Codex do?') return "the box doesn't ask Codex";
     // The Vibe profile: Mistral Vibe's modes (Bypass permissions is beyond the phone's four, as the engine filters it),
     // worktree and branch rows like Codex's, and a box that asks Vibe.

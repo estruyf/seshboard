@@ -4,12 +4,12 @@ import type { Methods, VibeSessionItem } from './vibeProtocol.ts';
 type Handlers = { [M in keyof Methods]?: (params: Methods[M]['params']) => Methods[M]['result'] | Promise<Methods[M]['result']> };
 
 export type FakeVibeServer = VibeAppServer & {
-  calls: Array<{ method: string; params: unknown }>;
+  calls: Array<{ method: string; params: unknown; options?: unknown }>;
   disposed: number;
   /** A notification (a running session's events) sent to the listeners, as the real process would. */
   notify(notification: VibeNotification): void;
   /** A request from the process (a card to show) put to the handler, or refused when there is none. */
-  ask(request: VibeServerRequest): Promise<unknown>;
+  ask(request: VibeServerRequest, signal?: AbortSignal): Promise<unknown>;
   /** Replaces one handler mid-test (a rewind that fails the second time). */
   setHandler<M extends keyof Handlers>(method: M, handler: NonNullable<Handlers[M]>): void;
   /** Ends the process: the exit listeners run, what still waits on a request fails. */
@@ -20,14 +20,14 @@ export type FakeVibeServer = VibeAppServer & {
 };
 
 /** What Vibe sends to the connection's attached session only. */
-const SESSION_SCOPED = new Set<string>(['turn/start', 'turn/steer', 'turn/interrupt', 'callback/result', 'config/model/write', 'session/approvalPolicy/update', 'session/rewind', 'session/rewind/read', 'session/stop', 'session/context/read']);
+const SESSION_SCOPED = new Set<string>(['turn/start', 'turn/steer', 'turn/interrupt', 'callback/result', 'config/model/write', 'session/approvalPolicy/update', 'session/rewind', 'session/rewind/read', 'mcp/read', 'session/stop', 'session/context/read', 'session/compact', 'mcp/toggle', 'mcp/refresh']);
 
 /**
  * An in-memory `vibe-app-server` for tests (the client itself is tested on its own): answers with `handlers`, records
  * each request, and fails what it has no handler for.
  */
 export function fakeVibeServer(handlers: Handlers, { oneSession = false }: { oneSession?: boolean } = {}): FakeVibeServer {
-  const calls: Array<{ method: string; params: unknown }> = [];
+  const calls: Array<{ method: string; params: unknown; options?: unknown }> = [];
   const notifications = new Set<(notification: VibeNotification) => void>();
   const exits = new Set<() => void>();
   let handler: ((request: VibeServerRequest, signal: AbortSignal) => Promise<unknown>) | null = null;
@@ -36,8 +36,8 @@ export function fakeVibeServer(handlers: Handlers, { oneSession = false }: { one
   const server = {
     calls,
     disposed: 0,
-    async request(method: keyof Methods, params: never) {
-      calls.push({ method, params });
+    async request(method: keyof Methods, params: never, options?: { timeoutMs?: number }) {
+      calls.push({ method, params, ...(options ? { options } : {}) });
       const handle = handlers[method] as ((params: unknown) => unknown) | undefined;
       if (!handle) throw new Error(`No handler for ${method}`);
       const p = (params ?? {}) as { sessionId?: string; attach?: boolean };
@@ -71,9 +71,9 @@ export function fakeVibeServer(handlers: Handlers, { oneSession = false }: { one
     notify(notification: VibeNotification) {
       for (const listener of notifications) listener(notification);
     },
-    async ask(request: VibeServerRequest) {
+    async ask(request: VibeServerRequest, signal: AbortSignal = new AbortController().signal) {
       if (!handler) throw new Error('No handler for the server’s requests');
-      return handler(request, new AbortController().signal);
+      return handler(request, signal);
     },
     setHandler(method: string, set: unknown) {
       (handlers as Record<string, unknown>)[method] = set;

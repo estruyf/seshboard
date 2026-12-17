@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Lightbulb } from 'lucide-react';
-import { lookScheduleLine, type CompanionSuggestion, type NamedCompanion, type SuggestionAction } from '@seshboard/protocol/client';
+import { lookScheduleLine, lookSkipLine, type CompanionSuggestion, type NamedCompanion, type SuggestionAction } from '@seshboard/protocol/client';
 import { shortAge } from '../../lib/format.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
@@ -16,6 +16,7 @@ import { useRows } from '../../state/rowsStore.ts';
 import { rowStatus, type RowStatus } from '../../state/sidebarRows.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { openCompanionQuestion } from '../../state/companionViewActions.ts';
+import { useJobReviews } from '../../state/useJobReview.ts';
 import { formatTokens } from '../usage/usageModel.ts';
 import { OrchestratorIcon } from '../orchestrator/OrchestratorOverview.tsx';
 
@@ -59,7 +60,9 @@ function ActivityCard({ companion, suggestions, compact }: { companion: NamedCom
     return (id: string) => map.get(id) ?? undefined;
   }, [rows]);
   const titleOf = useMemo(() => new Map(rows.map((r) => [r.id, r.title])), [rows]);
-  const activity = useMemo(() => companionActivity(companion, statusOf, [...permissions.values()].map((p) => ({ sessionId: p.sessionId, createdAt: p.createdAt }))), [companion, statusOf, permissions]);
+  // To review and To follow up, as the panel and the cards say them.
+  const reviews = useJobReviews(companion, statusOf);
+  const activity = useMemo(() => companionActivity(companion, statusOf, [...permissions.values()].map((p) => ({ sessionId: p.sessionId, createdAt: p.createdAt })), (id) => reviews.get(id)?.review), [companion, statusOf, permissions, reviews]);
   const tokens = useActivityTokens(companion);
   // Only the sessions that need attention unless you ask for all, per companion.
   const filter: ActivityFilter = useCompanions((s) => s.showingAll.has(companion.id)) ? 'all' : 'active';
@@ -146,7 +149,7 @@ function ActivityCard({ companion, suggestions, compact }: { companion: NamedCom
                   {row.kind === 'orchestrator' && <OrchestratorIcon size={15} />}
                   <span className="min-w-0 flex-1 truncate text-ui font-semibold text-text">{titleOf.get(row.sessionId) ?? row.title}</span>
                   <span className="shrink-0 truncate text-meta text-muted">
-                    {nameOf(row.projectRoot)} · <span className={row.state === 'waiting' ? 'text-warn' : row.state === 'failed' ? 'text-error' : ''}>{ACTIVITY_WORD[row.state]}</span>
+                    {nameOf(row.projectRoot)} · <span className={row.state === 'waiting' ? 'text-warn' : row.state === 'failed' ? 'text-error' : row.state === 'review' || row.state === 'follow-up' ? 'text-unread' : ''}>{ACTIVITY_WORD[row.state]}</span>
                   </span>
                 </button>
               </li>
@@ -190,12 +193,13 @@ function Suggestions({ companion }: { companion: NamedCompanion }) {
   const lookNow = async () => {
     if (!client) return;
     const { held } = await client.call('companions.lookNow', { id: companion.id }).catch((e: Error) => ({ held: e.message }));
-    if (held) toast(`${companion.name} can’t look now. ${held}`);
+    if (held) toast(`${companion.name} can’t write its brief now. ${held}`);
   };
   const last = companion.looks[0];
   const lookLine = [
-    `Looks: ${lookScheduleLine(companion.look)}`,
+    `Brief: ${companion.work.mode === 'on-demand' ? 'off (on demand)' : lookScheduleLine(companion.look)}`,
     last ? `last ${shortAge(last.at) === 'now' ? 'just now' : `${shortAge(last.at)} ago`}, ${last.error ? 'failed' : `${last.tokens === null ? 'tokens unknown' : `${formatTokens(last.tokens)} tokens`}, ${last.suggestions} ${last.suggestions === 1 ? 'suggestion' : 'suggestions'}`}` : null,
+    companion.lookSkip ? lookSkipLine(companion.lookSkip, (at) => new Date(at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })) : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -230,9 +234,9 @@ function Suggestions({ companion }: { companion: NamedCompanion }) {
         </>
       )}
       <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-meta text-muted" data-companion-look-line>
-        <span className="tabular-nums">{companion.looking ? 'Looking for work…' : lookLine}</span>
+        <span className="tabular-nums">{companion.looking ? 'Writing its brief…' : lookLine}</span>
         <button type="button" className="text-link hover:underline disabled:opacity-60" disabled={companion.looking || !client} onClick={() => void lookNow()} data-companion-look-now>
-          Look now
+          Brief now
         </button>
       </p>
     </div>

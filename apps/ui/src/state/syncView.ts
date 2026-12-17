@@ -1,7 +1,7 @@
 import { isSameOrInside, SYNC_PASSPHRASE_MIN, type SessionHostInfo, type SyncApplied, type SyncDevice, type SyncGroup, type SyncIssue, type SyncProject, type SyncStatus } from '@seshboard/protocol/client';
 
 /**
- * What Settings › Sync, the sidebar footer, Home and a session's banner say about device sync (docs/device-sync.md).
+ * What Settings › Sync and backup, the sidebar footer, Home and a session's banner say about device sync (docs/device-sync.md).
  * Pure, so each wording and rule is a unit test.
  */
 
@@ -34,7 +34,7 @@ export function namesText(names: readonly string[]): string {
 
 /**
  * The issues as people see them: synced projects that aren't on this device are one issue ("4 projects are not on this
- * device") rather than one each, so they notify once; the list in Settings › Sync shows each one.
+ * device") rather than one each, so they notify once; the list in Settings › Sync and backup shows each one.
  */
 export function displayIssues(issues: readonly SyncIssue[]): SyncIssue[] {
   const missing = issues.filter((i) => i.kind === 'projectNotHere');
@@ -72,7 +72,7 @@ export function footerView(status: SyncStatus | null, now = Date.now()): FooterV
   return { kind: 'synced', label: 'Synced', tone: 'muted', tooltip: status.lastSyncAt ? `Synced ${syncedAgo(status.lastSyncAt, now)}` : 'Synced' };
 }
 
-/** The status line at the top of Settings › Sync: "Up to date · synced 2 min ago · github.com/me/sync". */
+/** The status line at the top of Settings › Sync and backup: "Up to date · synced 2 min ago · github.com/me/sync". */
 export function statusLine(status: SyncStatus, now = Date.now()): string {
   const where = status.backend?.location.replace(/^(?:https?:\/\/|ssh:\/\/)?(?:[^@/]+@)?/, '').replace(/\.git$/, '').replace(':', '/') ?? '';
   const when = status.lastSyncAt ? `synced ${syncedAgo(status.lastSyncAt, now)}` : 'not synced yet';
@@ -253,7 +253,7 @@ export function isProjectToFix(project: Pick<SyncProject, 'state' | 'how'>): boo
 }
 
 /**
- * The projects in Settings › Sync's Overview that a fix just went out for (Ignore, Locate…, Clone here), and why one
+ * The projects in Settings › Sync and backup's Overview that a fix just went out for (Ignore, Locate…, Clone here), and why one
  * came back. They leave the list at once, before the engine's next status, so several Ignores in a row each take effect
  * without waiting for the sync each one starts.
  */
@@ -303,7 +303,7 @@ const PROJECT_STATE: Record<SyncProject['state'], string | null> = {
   noRemote: 'no remote, stays on this device',
 };
 
-/** How a synced project stands on this device, for its row in Settings › Sync › Projects; null for a linked one. */
+/** How a synced project stands on this device, for its row in Settings › Sync and backup › Projects; null for a linked one. */
 export function projectStateText(project: Pick<SyncProject, 'state' | 'how'>): string | null {
   return isProjectIgnored(project) ? 'ignored on this device' : PROJECT_STATE[project.state];
 }

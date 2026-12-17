@@ -350,6 +350,12 @@ describe('when(): a session is open', () => {
     expect(api.sessionRequest).toHaveBeenCalledWith('ask');
   });
 
+  it('offers to run in the background only while Claude Code runs a command or an agent', () => {
+    const host = { state: 'running' as const, contextTokens: 10, supportsEffort: true };
+    expect(ids(inSession({ running: true, host }))).not.toContain('background');
+    expect(ids(inSession({ running: true, host: { ...host, canBackground: true } }))).toContain('background');
+  });
+
   it('stops Claude only while it runs here, and goes to what it waits for', () => {
     expect(ids(inSession({ running: true }))).not.toContain('stop');
     const running = inSession({ running: true, host: { state: 'running', contextTokens: 10, supportsEffort: true } });
@@ -466,7 +472,7 @@ describe('when(): New session and Settings', () => {
   it('jumps to every other Settings page while Settings is open', () => {
     expect(groupIds(context(), 'settings')).toEqual([]);
     const pages = groupIds(context({ view: 'settings', settingsSection: 'theme' }), 'settings');
-    expect(pages).toEqual(expect.arrayContaining(['settings-general', 'settings-sidebar', 'settings-profiles', 'settings-focus', 'settings-backup', 'settings-diagnostics']));
+    expect(pages).toEqual(expect.arrayContaining(['settings-overview', 'settings-general', 'settings-profiles', 'settings-notifications', 'settings-sync', 'settings-diagnostics']));
     expect(pages).not.toContain('settings-theme');
   });
 });

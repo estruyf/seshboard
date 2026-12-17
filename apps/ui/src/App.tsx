@@ -28,7 +28,7 @@ import { FilePreviewDialog } from './components/filePreview/FilePreviewDialog.ts
 import { PaletteDialogs } from './components/palette/PaletteDialogs.tsx';
 import { CompanionDialogHost } from './components/companions/CompanionDialog.tsx';
 import { useCompanionsSync, useRemoteRailPinsSync } from './state/companionsStore.ts';
-import { useCompanionSeenSync } from './state/companionSeenStore.ts';
+import { useCompanionSeenSync, useJobReadWatch } from './state/companionSeenStore.ts';
 import { useCompanionAsksSync } from './state/companionAsksStore.ts';
 import { useCompanionPace } from './components/companions/useCompanionFace.ts';
 import { RailRoomDialog } from './components/companions/RailCompanions.tsx';
@@ -278,6 +278,7 @@ export function App() {
   useOrchestratorSync();
   useCompanionsSync();
   useCompanionSeenSync();
+  useJobReadWatch();
   useRemoteRailPinsSync();
   useCompanionAsksSync();
   useCompanionPace();

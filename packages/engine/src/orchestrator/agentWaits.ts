@@ -56,6 +56,14 @@ export class AgentWaits {
     return heard;
   }
 
+  /** A session went on under another id (/clear): its turn ends under the new one, so the waits on it and by it follow. */
+  moved(from: string, to: string): void {
+    for (const wait of this.waits) {
+      if (wait.from === from) wait.from = to;
+      if (wait.to === from) wait.to = to;
+    }
+  }
+
   /** Someone waits for `sessionId`'s turn to end. */
   waitedOn(sessionId: string): boolean {
     for (const wait of this.waits) if (node(wait.to) === node(sessionId)) return true;

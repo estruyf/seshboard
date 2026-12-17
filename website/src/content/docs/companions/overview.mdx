@@ -1,0 +1,145 @@
+---
+title: Companions
+description: A companion is an agent you name that stays in Seshboard. It starts and follows sessions in your projects and keeps notes across jobs.
+sidebar:
+  badge: New
+---
+
+import Kbd from '../../../components/Kbd.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+import { Aside, Steps } from '@astrojs/starlight/components';
+import Related from '../../../components/Related.astro';
+
+A companion is an agent you name, such as Nova. It has one chat that stays, and it works across your projects. Ask it for something and it starts a session in the right project, follows it, and tells you what came out. It keeps notes, so it still knows next month what you decided today.
+
+- A normal session does one job in one folder. A companion stays, and starts sessions for the jobs.
+- An [orchestrator](/sessions/orchestrator/) splits one list of tasks in one project. A companion works in several projects, has notes, and can start an orchestrator for you.
+
+These pages go with this one: [Jobs](/companions/jobs/) is about following what it started, and [On its own](/companions/on-its-own/) about its daily brief, events and duties.
+
+## Create a companion
+
+Run *New companion…* in the [command palette](/command-palette/) (<Kbd shortcut="palette.commands" />), or click **New companion** in **Settings › Companions**. Once you have one, **+** on the **Companions** heading in the sidebar does the same.
+
+<Screenshot name="companion-new" alt="The New companion dialog on its first step, with a name filled in and an empty Persona field" width={640} eager />
+
+<Steps>
+
+1. **Name.** Pick a suggested name or type your own: one word, at most 24 characters. **Persona** is optional: a few lines on how it writes and the angle it takes, such as "Blunt reviewer who asks for tests first". It never changes what the companion may do.
+
+2. **Projects.** Pick **All projects, also ones you add later** or **Only the ones I pick**, and its [reach](#reach). With more than one profile, **Agent** is the profile it runs on. **Instructions** are optional: what it should always know about how you work.
+
+3. **Look.** Pick **Playful face** or **Plain initial**, then a body, a colour and a voice: **Calm**, **Cheerful** or **Terse**.
+
+4. **How much on its own.** Pick what it may do [without asking](#what-it-may-do). **Ask me every time** is picked from the start.
+
+5. **How it works for you.** Pick **On demand**, **Check in** or **Proactive**. With the last two it gives you a [daily brief](/companions/on-its-own/). Choose the days and the time.
+
+</Steps>
+
+Press **Create** and its chat opens. You can change all of this later in **Settings › Companions**.
+
+A companion runs on a Claude Code, GitHub Copilot, OpenAI Codex, Google Antigravity or Mistral Vibe [profile](/settings/other-agents/). It uses that profile's login and limits. When you change the agent later, your next message starts a new chat on the new agent, with its notes and a brief of the old chat.
+
+## Where it lives
+
+Companions are at the top of the sidebar. Click one to open its chat. When a session it started needs you, a line under its name says so, and a click on that line opens the question.
+
+Right-click a companion, or use its ⋯ menu:
+
+| Choice | What it does |
+|---|---|
+| **Open Nova** | Opens [its own view](/companions/jobs/#its-view), with its jobs beside its chat. |
+| **Message Nova** | Opens its chat with the cursor in the message box. |
+| **Edit…** | Opens its page in **Settings › Companions**. |
+| **Pause** | It starts no sessions until you press **Resume**. |
+| **Pin to rail** | Puts its face on the [rail](/sessions/rail/), at most three. A click there opens its view. |
+| **Open notes** | Opens its [notes](#notes) folder in your editor. |
+| **Delete…** | Removes the companion. See [Pause or delete](#pause-or-delete). |
+
+Its face shows how it is doing: a turning ring while it or one of its sessions works (with a count from two sessions), the attention ring when it needs you, and a dot when its chat has something new. That is a reply, or something it posted on its own, such as its [brief](/companions/on-its-own/#the-brief).
+
+Companions of your [other computers](/other-computers/) are in the same list, with the computer's name. They are dimmed while that computer is offline.
+
+## Talk to it
+
+Write in its chat as in any session. From elsewhere:
+
+- **From a session:** start a message with `@` and its name, such as "@Nova is this ready to merge?". The message goes to Nova, with that session linked so it can read what happened there. The session's own agent doesn't get it. The answer comes back under your question, in Nova's own box.
+- **From Quick start:** your companions are in the list, after the actions. Pick one, type a message, and send it in the background or send it and open the chat.
+- **From the command palette:** *Message Nova* and *Go to Nova*.
+- **From a link:** `seshboard://companion?name=Nova`. See [Links](/links/#open-a-companion).
+- **From another session's agent:** it can find your companions and message one, after you allow it on a card.
+
+For a companion on another computer, pick it in the `@` list. Its mention has the computer's name, such as `@Innie@studio`.
+
+### On your phone
+
+Companions are on top of **Home** in the [remote app](/remote-access/), with a count of what waits for you. Tap one for its chat. There you can also answer its sessions' questions, read its notes, rename or pause it, and turn its duties on and off. Create companions and change their rules on the computer.
+
+## Reach
+
+Reach is where a companion reads files and runs commands itself, in its own chat:
+
+| Reach | What it means |
+|---|---|
+| **Its projects** | The folders of the projects you picked. This is the default. |
+| **Its projects and these folders** | The same, plus folders you add, such as a folder with notes. |
+| **Anywhere on this computer** | Any folder, within its rules. Settings asks you to confirm, and its header shows **Anywhere**. |
+
+When it wants something outside its reach, it asks you on a card. **Always allow** on that card adds the folder to its reach. Folders that hold logins and keys, such as `~/.ssh`, are never added this way.
+
+The sessions it starts always run in one of your projects in Seshboard, never in a plain folder.
+
+## What it may do
+
+Pick one of three presets, in the dialog or later under **What it may do** in its settings:
+
+| Preset | What it means |
+|---|---|
+| **Ask me every time** | Each start, message, shell command and automation change waits for your Allow on a card. |
+| **Start and steer sessions on its own** | It starts sessions and messages them without a card. Its shell commands follow its chat's mode. Automation still asks. |
+| **Also run automation** | It also runs and saves pipelines, triggers, schedules and actions without a card. |
+
+For anything in between, click **Add rule** and pick a tool, a project or all of them, and **Ask**, **Allow** or **Block**. For example: allow starting sessions in your blog, and block it in the project of a client. The list shows the rules that differ from the preset and when each was last used. **×** puts a rule back to the preset.
+
+Some things stay the same whatever you pick:
+
+- Deleting automation and cleaning up worktrees always ask. You can only block them.
+- A companion never starts a session that bypasses permission prompts.
+- The sessions it starts use the project's own permission mode and ask in their own [permission cards](/permissions/).
+
+## Change it later
+
+**Settings › Companions** lists your companions. Click one for its page.
+
+<Screenshot name="companion-settings" alt="Settings, Companions, with one companion open: its face and status line on top with the On switch, and the sections for its profile, reach and rules" width={760} />
+
+- **Who it is:** its name, look, voice, persona, agent, model, effort and instructions, and whether it shows on the rail.
+- **Where it works:** its projects, its reach and its [sources](/companions/on-its-own/#sources).
+- **What it may do:** the preset and its rules.
+- **How it works for you** and **Duties:** see [On its own](/companions/on-its-own/).
+
+Changes to who it is and to its projects wait for **Save**. The rest applies at once.
+
+**Animations** on top of the page sets how much the faces move: **Lively**, **Calm** or **Off**. With Reduce motion on in your system, they stay still.
+
+## Notes
+
+A companion writes down what it should remember, such as decisions, people and where a project stands. It has one index and a file per topic. The index comes with each start of its chat, and it opens a topic when it needs it.
+
+Choose **Open notes** in its menu to read and change them. They are plain Markdown files in `~/.seshboard/companions/`.
+
+<Aside>
+A companion's chat and notes are sent to the agent it runs on, as any session is. Leave passwords and keys out of them.
+</Aside>
+
+## Pause or delete
+
+**Pause** stops it from starting sessions and from working on its own. Its running sessions go on.
+
+**Delete…** removes the companion from Seshboard. Its conversation, its notes and the sessions it started stay where they are.
+
+## Related
+
+<Related pages={['companions/jobs', 'companions/on-its-own', 'sessions/orchestrator', 'settings/other-agents', 'remote-access', 'links']} />

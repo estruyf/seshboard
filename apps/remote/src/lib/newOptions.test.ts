@@ -79,6 +79,7 @@ describe('Start', () => {
 describe('another provider', () => {
   it('sums up who runs it, its model and its mode, in the folder as it is', () => {
     expect(providerSummary({ provider: 'GitHub Copilot', model: 'GPT-5 mini', mode: 'Autopilot' }).label).toBe('GitHub Copilot · GPT-5 mini · Autopilot, This folder · one session');
+    expect(providerSummary({ provider: 'GitHub Copilot', model: 'GPT-5 mini', effort: 'High', mode: 'Autopilot' }).label).toBe('GitHub Copilot · GPT-5 mini · High · Autopilot, This folder · one session');
   });
 
   it('waits with the provider\'s own reason', () => {

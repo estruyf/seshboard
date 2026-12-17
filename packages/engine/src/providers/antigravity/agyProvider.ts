@@ -8,6 +8,7 @@ import { findAgy, type AgyBinary } from './agyBinary.ts';
 import { agyDriver } from './agyDriver.ts';
 import { agyBrainDir, agyFiles, agyLogFile, agyPresenceLock, agyTrashPaths } from './agyFiles.ts';
 import { agySessionSource } from './agySource.ts';
+import { runAgyUsage } from './agyUsage.ts';
 
 /** Continues a session in Antigravity CLI. */
 export const AGY_RESUME = 'agy --conversation {sessionId}';
@@ -33,6 +34,8 @@ export interface AgyProviderOptions {
   shellEnv?: () => Promise<Record<string, string | undefined>>;
   /** Where `agy` is (tests and the demo); found on PATH and in the usual places otherwise. */
   binary?: () => Promise<AgyBinary | null>;
+  /** A fake `agy usage --json` (tests and the demo). */
+  readUsage?: () => Promise<unknown>;
   /** A fake `agy acp` (tests and the demo). */
   createConnection?: (options: AcpConnectionOptions) => AcpConnection;
   /** Who has Antigravity's presence locks open (tests); the system's answer otherwise. */
@@ -60,7 +63,7 @@ function logChanges(files: ProviderFiles): string {
  * `--gemini-dir` (none for the default folder) on the first request, and stop when idle unless a session runs. Each
  * conversation's step log (`brain/<id>/.system_generated/logs/transcript.jsonl`) is watched for changes.
  */
-export function agyProvider({ profileId, geminiDir, userHome, shellEnv = async () => process.env, binary, createConnection = createAcpConnection, lockHolders, discard, log = () => {}, onSessionChanged }: AgyProviderOptions): ProviderAdapter {
+export function agyProvider({ profileId, geminiDir, userHome, shellEnv = async () => process.env, binary, readUsage, createConnection = createAcpConnection, lockHolders, discard, log = () => {}, onSessionChanged }: AgyProviderOptions): ProviderAdapter {
   const lookup = binary ?? (async () => findAgy(await shellEnv(), userHome));
   // Kept once found (`agy --version` is a process of its own), and looked up again until then: installing it works
   // without restarting Seshboard.
@@ -84,6 +87,19 @@ export function agyProvider({ profileId, geminiDir, userHome, shellEnv = async (
     connection: runner,
     geminiDir,
     binary: findBinary,
+    // The quota is the account's: `agy usage` takes no `--gemini-dir`, and its login is the system's. Another folder's
+    // profile would show the same numbers as its own, so only the profile on `~/.gemini` has them.
+    ...(own
+      ? {
+          readUsage:
+            readUsage ??
+            (async () => {
+              const agy = await findBinary();
+              if (!agy) throw new Error("Antigravity CLI isn't installed.");
+              return runAgyUsage(agy.path, await shellEnv());
+            }),
+        }
+      : {}),
     has: (sessionId) => source.has(sessionId),
     transcript: (sessionId) => source.messages(sessionId),
     ...(discard ? { discard: (sessionId: string) => discard(agyTrashPaths(geminiDir, sessionId)) } : {}),

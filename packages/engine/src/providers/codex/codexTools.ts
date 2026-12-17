@@ -1,5 +1,5 @@
-import type { Capabilities, HookInfo, McpServerInfo, SlashCommand } from '@seshboard/protocol';
-import type { HookMetadata, McpServerConnectionStatus, McpServerStatus, SkillMetadata } from './protocol.ts';
+import type { BackgroundTask, Capabilities, HookInfo, McpServerInfo, SlashCommand } from '@seshboard/protocol';
+import type { BackgroundTerminal, HookMetadata, McpServerConnectionStatus, McpServerStatus, ReviewTarget, SkillMetadata } from './protocol.ts';
 
 const STATUS: Record<McpServerConnectionStatus, McpServerInfo['status']> = {
   connected: 'connected',
@@ -70,6 +70,38 @@ export const MCP_TOGGLE_REFUSED =
 
 /** Compact: Seshboard's Compact sends `/compact`, which Codex's driver runs as `thread/compact/start`. */
 export const COMPACT_COMMAND: SlashCommand = { name: 'compact', description: 'Summarise the conversation so far, so each message carries less', argumentHint: '' };
+
+/**
+ * Codex's background terminals (a command still running after its turn) as the pill and the panel show a shell task.
+ * `startedAt`: when each one's item started, by item id; a terminal first seen now starts now.
+ */
+export function codexBackgroundTasks(terminals: readonly BackgroundTerminal[], startedAt: ReadonlyMap<string, number>, now = Date.now()): BackgroundTask[] {
+  return terminals.map((t) => ({ taskId: t.processId, type: 'local_bash', description: t.command.trim() || 'Terminal', startedAt: startedAt.get(t.itemId) ?? now }));
+}
+
+/** Review: Codex's `review/start` reads the uncommitted changes, a branch's, a commit's, or what your words ask for. */
+export const REVIEW_COMMAND: SlashCommand = { name: 'review', description: 'Review the changes: uncommitted ones, a branch (branch main), a commit (commit abc123) or your own words', argumentHint: '[branch <name> | commit <sha> | what to look for]' };
+
+/**
+ * What `/review ...` asks Codex to review; null for a message that isn't `/review`. Nothing after it reviews the
+ * uncommitted changes (staged, unstaged and untracked), `branch <name>` the branch's changes against it, `commit <sha>`
+ * one commit, and anything else is the instructions of a review of your own.
+ */
+export function reviewTarget(text: string): ReviewTarget | null {
+  const match = /^\/review(?:\s+([\s\S]*\S))?\s*$/i.exec(text.trim());
+  if (!match) return null;
+  const rest = match[1]?.trim();
+  if (!rest) return { type: 'uncommittedChanges' };
+  const branch = /^branch\s+(\S+)$/i.exec(rest);
+  if (branch) return { type: 'baseBranch', branch: branch[1]! };
+  const commit = /^commit\s+(\S+)$/i.exec(rest);
+  if (commit) return { type: 'commit', sha: commit[1]! };
+  return { type: 'custom', instructions: rest };
+}
+
+export const REVIEW_NO_IMAGES = "Codex's review takes no images. Send /review on its own, or with words.";
+
+export const REVIEW_NOT_STEERED = 'Codex reviews between turns: send /review when this turn ends, or add it to Up next.';
 
 /** Whether a message is `/compact` (nothing after it: Codex's compaction takes no instructions). */
 export const isCompact = (text: string) => /^\/compact\s*$/i.test(text.trim());

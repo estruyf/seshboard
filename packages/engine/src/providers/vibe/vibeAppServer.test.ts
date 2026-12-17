@@ -35,11 +35,19 @@ afterEach(async () => {
 });
 
 describe('createVibeAppServer', () => {
+  it('lets one request take longer than the default, and times out one that takes longer than its own', async () => {
+    const server = fakeServer({ timeoutMs: 100 });
+    await expect(server.request('session/compact' as never, {} as never)).rejects.toMatchObject({ code: 'timeout' });
+    const second = fakeServer({ timeoutMs: 100 });
+    await expect(second.request('session/compact' as never, {} as never, { timeoutMs: 3000 })).resolves.toEqual({});
+  });
+
+
   it('starts on the first request with initialize, then the initialized notification, then the request', async () => {
     const server = fakeServer({ clientVersion: '1.2.3' });
     expect(server.pid()).toBeNull();
     const result = await seen(server);
-    expect(result.initialize).toEqual({ clientInfo: { name: 'seshboard', version: '1.2.3' } });
+    expect(result.initialize).toEqual({ clientInfo: { name: 'seshboard', version: '1.2.3', entrypoint: 'programmatic' } });
     expect(result.initialized).toBe(true);
     expect(result.beforeInitialized).toEqual([]);
     expect(server.pid()).toEqual(expect.any(Number));
@@ -94,7 +102,7 @@ describe('createVibeAppServer', () => {
     const withCallbacks = fakeServer({ capabilities: { callbackKinds: ['approval', 'user_input'] } });
     expect(((await seen(withCallbacks)).initialize as { capabilities?: unknown }).capabilities).toEqual({ callbackKinds: ['approval', 'user_input'] });
     const plain = fakeServer();
-    expect((await seen(plain)).initialize).toEqual({ clientInfo: { name: 'seshboard', version: '0' } });
+    expect((await seen(plain)).initialize).toEqual({ clientInfo: { name: 'seshboard', version: '0', entrypoint: 'programmatic' } });
   });
 
   it('keeps the process from stopping for being idle while it is held', async () => {

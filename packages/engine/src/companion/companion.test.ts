@@ -19,7 +19,7 @@ import {
 } from '@seshboard/protocol';
 import type { SessionSource } from '../claude/sessionSource.ts';
 import { createEngine } from '../engine.ts';
-import type { PermissionDecision, PermissionRequest, SessionSummary } from '@seshboard/protocol';
+import type { ApprovalCard, ApprovalChoice, PermissionDecision, PermissionRequest, SessionSummary } from '@seshboard/protocol';
 import { CompanionHub } from './companionHub.ts';
 import { companionSessions, doneSessions, githubRepoOfPage, inFolders, isWithin, promptsFor, sessionsFor } from './companionSessions.ts';
 
@@ -51,7 +51,7 @@ async function until<T>(read: () => T | Promise<T>, ok: (value: T) => boolean, t
 }
 
 /** An engine listening for the companion, and a window attached to it. */
-async function start() {
+async function start(withBrowser = false) {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-companion-'));
   const engine = createEngine({
     dataDir,
@@ -60,7 +60,13 @@ async function start() {
     claudeBinary: '/nonexistent/claude',
     sessionSource: source,
     companion: { appVersion: '9.9.9' },
+    ...(withBrowser ? { stubQueueStarts: true, browser: async () => ({ text: 'ok' }) } : {}),
   });
+  if (withBrowser) {
+    engine.smokeStubCreate(true);
+    engine.smokeProject(dataDir, true);
+    engine.setBrowserControl({ command: 'test', args: [], env: {} });
+  }
   const { port1, port2 } = new MessageChannel();
   const detach = engine.attach(messagePortTransport(asDomPort(port1)));
   const window = createRpcClient<Contract>(messagePortTransport(asDomPort(port2)));
@@ -102,7 +108,85 @@ function editor(info: CompanionInfo): { client: RpcClient<CompanionContract>; so
 
 const hello = (client: RpcClient<CompanionContract>, token: string) => client.call('hello', { token, protocol: COMPANION_PROTOCOL, client: { name: 'test', version: '0' } });
 
+it('shares a live tab only through its browser connection and stops answering after revocation', async () => {
+  const changes: unknown[] = [];
+  const infoDir = mkdtempSync(join(tmpdir(), 'seshboard-tabs-'));
+  const hub = new CompanionHub({
+    infoDir, appVersion: '9.9.9', browserEnabled: () => true,
+    sharedTabsChanged: (event) => changes.push(event),
+    sources: () => ({ summaries: [], live: [], hosts: [{
+      sessionId: SESSION_ID, cwd: WEB, state: 'idle', model: null, permissionMode: 'default', effort: null,
+      costUsd: 0, contextPercent: null, contextTokens: null, contextMax: null, error: null, startedAt: 1,
+      promptedAt: null, queue: [], queueHold: null, profileId: 'default', backgroundTasks: [],
+    }] }),
+    archiveAfterDays: () => 3, windows: () => 1, projects: () => [], checkoutOf: async () => null, respond() {}, log() {},
+  });
+  cleanups.push(() => {
+    hub.stop();
+    rmSync(infoDir, { recursive: true, force: true });
+  });
+  await hub.start();
+  const info = JSON.parse(readFileSync(hub.infoFile, 'utf8')) as CompanionInfo;
+  const extension = editor(info).client;
+  const other = editor(info).client;
+  await hello(other, info.token);
+  await extension.call('hello', { token: info.token, protocol: COMPANION_PROTOCOL, client: { name: 'browser', version: '0' } });
+  const share = { id: crypto.randomUUID(), sessionId: SESSION_ID, origin: 'https://example.org' };
+  await expect(other.call('tabs.share', share)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  await expect(extension.call('tabs.share', { ...share, sessionId: 'missing' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  await expect(extension.call('tabs.share', share)).resolves.toEqual({ mode: 'read' });
+  await expect(hub.tabs.run(SESSION_ID, share.id, { tool: 'click', ref: 'e1' })).resolves.toMatchObject({ error: true });
+  extension.on('tabs.read', ({ requestId }) => {
+    void extension.call('tabs.result', { requestId, text: 'live draft', error: false });
+  });
+  await expect(hub.tabs.run(SESSION_ID, share.id, { tool: 'snapshot', offset: 0 })).resolves.toMatchObject({ text: 'live draft' });
+  await expect(other.call('tabs.level', { id: share.id, mode: 'control' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  await extension.call('tabs.level', { id: share.id, mode: 'control' });
+  await extension.call('tabs.level', { id: share.id, mode: 'read' });
+  await expect(hub.tabs.run(SESSION_ID, share.id, { tool: 'click', ref: 'e1' })).resolves.toMatchObject({ error: true });
+  await extension.call('tabs.stop', { id: share.id });
+  await expect(extension.call('tabs.level', { id: share.id, mode: 'control' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  expect(changes).toEqual([
+    { sessionId: SESSION_ID, tabs: [{ origin: share.origin, mode: 'read' }] },
+    { sessionId: SESSION_ID, tabs: [{ origin: share.origin, mode: 'control' }] },
+    { sessionId: SESSION_ID, tabs: [{ origin: share.origin, mode: 'read' }] },
+    { sessionId: SESSION_ID, tabs: [] },
+  ]);
+  await expect(hub.tabs.run(SESSION_ID, share.id, { tool: 'snapshot', offset: 0 })).resolves.toMatchObject({ error: true });
+});
+
 describe('companion socket', () => {
+  it('links only the selected New session draft, once, never other starts in the same project', async () => {
+    const { info, dataDir, window } = await start(true);
+    const extension = editor(info).client;
+    await extension.call('hello', { token: info.token, protocol: COMPANION_PROTOCOL, client: { name: 'browser', version: '0' } });
+    await window.call('companion.focus', { sessionId: SESSION_ID });
+    const draft = { id: crypto.randomUUID(), cwd: dataDir, origin: 'https://example.org', mode: 'control' as const };
+    const notices: unknown[] = [];
+    const linked: string[] = [];
+    window.on('companion.tabDraft', (tab) => notices.push(tab));
+    extension.on('tabs.linked', ({ sessionId }) => linked.push(sessionId));
+    await extension.call('tabs.prepare', draft);
+    await until(() => notices.length, (n) => n === 1);
+    expect(notices[0]).toEqual(draft);
+    const params = { cwd: dataDir, prompt: 'test' };
+    const other = await window.call('session.create', params);
+    expect(await window.call('companion.sharedTabs', other)).toEqual([]);
+    const startDraft = { ...params, sharedTabDraft: draft.id };
+    await expect(window.call('session.create', { ...startDraft, cwd: WEB })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const created = await window.call('session.create', startDraft);
+    await until(() => linked.length, (n) => n === 1);
+    expect(linked).toEqual([created.sessionId]);
+    expect(await window.call('companion.sharedTabs', created)).toEqual([{ origin: draft.origin, mode: draft.mode }]);
+    await expect(window.call('session.create', startDraft)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await window.call('companion.stopSharing', created);
+    expect(await window.call('companion.sharedTabs', created)).toEqual([]);
+    const cancelled = { ...draft, id: crypto.randomUUID() };
+    await extension.call('tabs.prepare', cancelled);
+    await window.call('companion.cancelTabDraft', { id: cancelled.id });
+    await expect(window.call('session.create', { ...params, sharedTabDraft: cancelled.id })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
   it('writes where it listens to a file only you can read', async () => {
     const { info, infoFile } = await start();
     if (process.platform === 'win32') {
@@ -226,6 +310,14 @@ describe('prompts', () => {
     expect(promptsFor([prompt('a', 's1', 1), card], [{ id: 's1' }]).map((p) => p.requestId)).toEqual(['a']);
   });
 
+  it('keeps every card for the remote contract, which sends each device what it can show, and none for the editor companion', () => {
+    const card = (choices?: ApprovalChoice[]): ApprovalCard => ({ kind: 'pipeline', allowLabel: 'Run', lines: [], blocks: [], options: [], ...(choices ? { choices } : {}), editor: null, draft: null });
+    const picker = { key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }] };
+    const prompts = [prompt('a', 's1', 1), { ...prompt('run', 's1', 2), approval: card([picker]) }, { ...prompt('save', 's1', 3), approval: card() }];
+    expect(promptsFor(prompts, [{ id: 's1' }], { cards: true }).map((p) => p.requestId)).toEqual(['a', 'run', 'save']);
+    expect(promptsFor(prompts, [{ id: 's1' }]).map((p) => p.requestId)).toEqual(['a']);
+  });
+
   it('hands an editor the prompts of its folders, and its answers to the engine', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-companion-'));
     const answers: Array<[string, PermissionDecision, boolean]> = [];
@@ -344,7 +436,7 @@ describe('which sessions are listed', () => {
     expect(ids(list)).toEqual(['recent', 'news-since-archived', 'old-unread', 'old-pinned', 'old-unarchived']);
   });
 
-  it('archives after the days set in Settings › Sessions, like the sidebar', () => {
+  it('archives after the days set in Settings › Projects and sessions, like the sidebar', () => {
     const day = 24 * 60 * 60 * 1000;
     const list = [summary('two-days', { updatedAt: now - 2 * day }), summary('five-days', { updatedAt: now - 5 * day })];
     expect(ids(list, { archiveAfterDays: 1 })).toEqual([]);

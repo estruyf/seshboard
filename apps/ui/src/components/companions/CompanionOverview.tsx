@@ -16,7 +16,8 @@ import { jobCardLine, jobCardWord, startedLine, type StartedFrom } from './jobTh
 import { liveLine } from '@seshboard/protocol/client';
 import { useHosts } from '../../state/hostsStore.ts';
 import { PanelResizeEdge, sidePanelClass } from '../transcript/PanelSize.tsx';
-import type { JobCardRow, JobEchoRow } from './companionChatLayout.ts';
+import { headerChips, type JobCardRow, type JobEchoRow, type MessageHeader } from './companionChatLayout.ts';
+import { Popover } from '../ui/Popover.tsx';
 export { threadBeside, THREAD_SIDE_BY_SIDE } from './companionChatLayout.ts';
 import { CHIP_DOT, PR_TONE, type ChatJob } from './companionReplyState.ts';
 import { Pill } from '../ui/Pill.tsx';
@@ -25,11 +26,15 @@ import { jobPrLabel } from '@seshboard/protocol/client';
 import type { FollowUpAction } from '../../state/jobReview.ts';
 import { answersOnCard, jobAskLine } from './jobAsk.ts';
 import { useAnswerJobAsk, useJobAsk } from './JobQuestionCard.tsx';
+import { useQueuedCount } from './ThreadUpNext.tsx';
+import { opensFromFrame } from './TrayCardFrame.tsx';
+import { useRemoteJob } from './useRemoteJob.ts';
+import { useSteadyValue } from '../../lib/useSteadyValue.ts';
 
 /*
- * A companion's overview and a job's thread (#424, boards 14 and 15): each job as one card where it started, a one-line
- * echo at the bottom when something new came in, "Since you looked" above the message box, and the job's thread in a
- * pane beside the overview. The lane colour shows only in the card's and echo's stripe, the thread's bar and the chip's
+ * A companion's overview and a job's thread (#424, boards 14, 15 and 17): each job as one card where it started, a
+ * one-line echo at the bottom when something new came in, the job in the header of the companion's messages about it,
+ * and the job's thread in a pane beside the overview. The lane colour shows only in the card's and echo's stripe, the thread's bar and the chip's
  * square.
  */
 
@@ -68,13 +73,16 @@ export const CompanionOverviewContext = createContext<CompanionOverviewValue | n
 export const REVIEW_DOT = 'bg-unread';
 export const REVIEW_TEXT = 'text-unread';
 
-/** A job's state dot: the sessions view's review colour while it is in review, else its row status's. */
-export const jobDot = (job: Pick<ChatJob, 'state' | 'status'>): string => (job.state === 'review' ? REVIEW_DOT : CHIP_DOT[job.status ?? 'none']);
+/** Whether a job waits for a look from you once finished: in review, or to follow up (read, with work pending). */
+export const awaitsYou = (job: Pick<ChatJob, 'state'>): boolean => job.state === 'review' || job.state === 'follow-up';
+
+/** A job's state dot: the sessions view's review colour while it is in review or to follow up, else its row status's. */
+export const jobDot = (job: Pick<ChatJob, 'state' | 'status'>): string => (awaitsYou(job) ? REVIEW_DOT : CHIP_DOT[job.status ?? 'none']);
 
 /** The job's state: the dot in the state colour and its word (In review, Working, Needs you…). */
 function JobState({ job }: { job: ChatJob }) {
   return (
-    <span className={`flex shrink-0 items-center gap-1.5 text-meta ${job.state === 'review' ? REVIEW_TEXT : 'text-muted'}`} data-job-state={job.state} data-job-follow-up={job.followUp || undefined}>
+    <span className={`flex shrink-0 items-center gap-1.5 text-meta ${awaitsYou(job) ? REVIEW_TEXT : 'text-muted'}`} data-job-state={job.state} data-job-follow-up={job.followUp || undefined}>
       <span aria-hidden className={`size-1.5 rounded-full ${jobDot(job)}`} />
       {jobCardWord(job)}
     </span>
@@ -85,18 +93,27 @@ function JobState({ job }: { job: ChatJob }) {
  * A job's line on its card and echo (board 16), from its session: what it does now while it runs (`liveLine`, the words
  * of its thread's "now" row), else its own end-of-turn summary.
  */
-function useJobLine(job: ChatJob | undefined, overview: CompanionOverviewValue | null): string {
-  const step = useHosts((s) => (job ? s.hosts.get(job.id)?.step : undefined));
+export function useJobLine(job: ChatJob | undefined, overview: CompanionOverviewValue | null): string {
+  const localStep = useHosts((s) => (job ? s.hosts.get(job.id)?.step : undefined));
+  // A job on a paired computer: its step and note as that computer lists it, and the catch-up it wrote there.
+  const remote = useRemoteJob(job?.id);
+  const step = remote.session ? remote.session.step : localStep;
+  // What it does now, once it holds: a step of a few ms never flickers through the line.
+  const live = useSteadyValue(job?.state === 'running' ? liveLine({ step }) : null);
   if (!job || !overview) return '';
-  return jobCardLine({ state: job.state, status: job.status, live: job.state === 'running' ? liveLine({ step }) : null, card: overview.cardOf(job.id), fallback: overview.nowLine(job.id) });
+  const card = remote.session ? remote.card : overview.cardOf(job.id);
+  const fallback = overview.nowLine(job.id) ?? firstLine(remote.session?.note);
+  return jobCardLine({ state: job.state, status: job.status, live, card, fallback });
 }
 
+const firstLine = (text: string | undefined): string | null => text?.split('\n').find((l) => l.trim())?.trim() ?? null;
+
 /**
- * Under a job to review (its card, its thread's header): the step still pending ("Not pushed") with the app's action
- * for it, Review later once read, and Done, which moves it to Done today at once.
+ * Under a job to review or to follow up (its card, its thread's header): the step still pending ("Not pushed") with the
+ * app's action for it, Review later once read, and Done, which moves it to Done today at once.
  */
 export function JobReviewBar({ job, actions, className = '' }: { job: ChatJob; actions: JobReviewActions; className?: string }) {
-  if (job.state !== 'review') return null;
+  if (!awaitsYou(job)) return null;
   const read = job.status !== 'unread';
   return (
     <div className={`flex min-w-0 flex-wrap items-center gap-1.5 ${className}`} data-job-review={job.id}>
@@ -150,6 +167,8 @@ export function JobCard({ row }: { row: JobCardRow }) {
   // What its session asks you: its title on the line, and Answer (or Allow and Not now) at the card's foot.
   const ask = useJobAsk(job ? row.job : null, job?.status === 'needs-you');
   const sessionLine = useJobLine(job, overview);
+  // What waits in its session's Up next, from its thread, the session view or the phone.
+  const queued = useQueuedCount(row.job);
   if (row.queued !== undefined) return <QueuedCard title={row.queued} />;
   if (!overview || !job) return null;
   // Its session's own line, never the companion's write-up: a later message from the companion doesn't change it.
@@ -162,7 +181,10 @@ export function JobCard({ row }: { row: JobCardRow }) {
     <div
       style={laneVars(job.lane)}
       data-lane={job.lane}
-      className={`group/job relative my-0.5 flex min-w-0 flex-col rounded-xl ${open ? 'bg-selected' : 'bg-text/6 hover:bg-text/10'}`}
+      className={`group/job relative my-0.5 flex min-w-0 cursor-pointer flex-col rounded-xl ${open ? 'bg-selected' : 'bg-text/6 hover:bg-text/10'}`}
+      // A click anywhere on the card opens its thread, the foot around its buttons too; its buttons do their own thing.
+      // The keyboard reaches the thread through the card's button.
+      onClick={(event) => opensFromFrame(event.target) && overview.open(row.job)}
       data-job-card-frame={row.job}
       data-companion-job-wrap={row.job}
       data-job-card-state={job.state}
@@ -197,6 +219,7 @@ export function JobCard({ row }: { row: JobCardRow }) {
             {row.count} {row.count === 1 ? 'message' : 'messages'}
             {row.lastAt !== null && ` · last ${shortAge(row.lastAt, overview.now)}`} · <span className="text-link">{inReview ? 'Open thread to review' : 'Open thread'}</span>
             {job.state === 'running' && <span data-job-card-live> · live</span>}
+            {queued > 0 && <span data-job-card-queued={queued}> · {queued} queued</span>}
           </span>
           {row.fresh && (
             <span className="ml-auto shrink-0 rounded bg-warn/15 px-1.5 text-meta font-semibold text-warn" data-job-card-new-tag>
@@ -208,12 +231,8 @@ export function JobCard({ row }: { row: JobCardRow }) {
       <JobReplyButton job={row.job} title={job.title} onReply={overview.reply} />
       {/* Its session's pull request, under its line: opens it, as the session's header does. */}
       {job.pr && <JobPrChip job={row.job} pr={job.pr} />}
-      {/* A job that asks you shows its answer, never To review's buttons as well. */}
-      {ask ? (
-        <JobCardAnswer job={row.job} ask={ask} onAnswer={() => overview.openAtQuestion(row.job)} />
-      ) : (
-        overview.review && <JobReviewBar job={job} actions={overview.review} className="-mt-1 pr-2 pb-2 pl-4" />
-      )}
+      {/* A job that asks you shows its answer; To review's and To follow up's actions are on its card in the job tray. */}
+      {ask && <JobCardAnswer job={row.job} ask={ask} onAnswer={() => overview.openAtQuestion(row.job)} />}
     </div>
   );
 }
@@ -304,20 +323,18 @@ export function JobEcho({ row }: { row: JobEchoRow }) {
       <ProjectIcon project={project} root={job.root} size={14} />
       <span className="min-w-0 flex-1 truncate text-muted">
         <span className="font-semibold text-text">{job.title}</span>
-        {/* A finished job is ready for review (or a Follow-up); the others say what they are doing. */}
-        {job.state === 'review' ? (
-          job.followUp && job.status !== 'unread' ? (
-            <>
-              {' · '}
-              <span className={REVIEW_TEXT} data-job-echo-state="review">
-                {jobCardWord(job)}
-              </span>
-            </>
-          ) : (
-            <span className={REVIEW_TEXT} data-job-echo-state="review">
-              {' is ready for review'}
+        {/* A finished job is ready for review (or to follow up); the others say what they are doing. */}
+        {job.state === 'follow-up' ? (
+          <>
+            {' · '}
+            <span className={REVIEW_TEXT} data-job-echo-state="follow-up">
+              {jobCardWord(job)}
             </span>
-          )
+          </>
+        ) : job.state === 'review' ? (
+          <span className={REVIEW_TEXT} data-job-echo-state="review">
+            {' is ready for review'}
+          </span>
         ) : (
           ` is ${jobCardWord(job).toLowerCase()}`
         )}
@@ -331,67 +348,104 @@ export function JobEcho({ row }: { row: JobEchoRow }) {
   );
 }
 
-/**
- * Under a companion's message about jobs (board 16): "About" and a small chip per job it is about, its lane square and
- * title. A click opens that job's thread.
- */
-export function AboutChips({ jobs }: { jobs: readonly string[] }) {
-  const overview = useContext(CompanionOverviewContext);
-  const known = jobs.flatMap((id) => {
-    const job = overview?.jobs.get(id);
-    return job ? [job] : [];
-  });
-  if (!overview || !known.length) return null;
+/** A clock time for a message's header ("9:44"). */
+const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+/** One job's chip in a message's header (board 17): a light lane tint and edge, the project icon, the title cut short. */
+export function HeaderJobChip({ job, maxWidth, onOpen }: { job: ChatJob; maxWidth: number; onOpen(job: string): void }) {
+  const project = useProjects((s) => s.projects.get(job.root));
   return (
-    <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="About" data-about-chips={known.length}>
-      <span className="text-meta text-muted">About</span>
-      {known.map((job) => (
-        <button
-          key={job.id}
-          type="button"
-          onClick={() => overview.open(job.id)}
-          style={laneVars(job.lane)}
-          data-lane={job.lane}
-          className="flex h-6 max-w-[14rem] min-w-0 items-center gap-1.5 rounded-md bg-text/6 px-2 text-ui hover:bg-text/10"
-          data-tooltip={`Open the thread: ${job.title}`}
-          data-about-chip={job.id}
-        >
-          <span aria-hidden className="lane-fill size-2 shrink-0 rounded-[2px]" />
-          <span className="min-w-0 truncate text-text">{job.title}</span>
-        </button>
-      ))}
-    </div>
+    <button
+      type="button"
+      onClick={() => onOpen(job.id)}
+      style={{ ...laneVars(job.lane), maxWidth }}
+      data-lane={job.lane}
+      aria-label={`About ${job.title}`}
+      data-tooltip={job.title}
+      className="flex h-6 min-w-0 items-center gap-1.5 rounded-md border border-[color-mix(in_srgb,var(--lane)_45%,transparent)] bg-[color-mix(in_srgb,var(--lane)_12%,transparent)] px-1.5 text-ui font-normal hover:bg-[color-mix(in_srgb,var(--lane)_22%,transparent)]"
+      data-header-job={job.id}
+    >
+      <ProjectIcon project={project} root={job.root} size={16} />
+      <span className="min-w-0 truncate text-text">{job.title}</span>
+    </button>
+  );
+}
+
+/** "+n" in a header about three jobs or more: a small list of the others, each opening its thread. */
+function HeaderMoreJobs({ jobs, onOpen }: { jobs: readonly ChatJob[]; onOpen(job: string): void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  const rect = open ? ref.current?.getBoundingClientRect() : undefined;
+  return (
+    <>
+      <button
+        ref={ref}
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label={`${jobs.length} more ${jobs.length === 1 ? 'job' : 'jobs'}`}
+        className="flex h-6 shrink-0 items-center rounded-md bg-text/6 px-1.5 text-ui text-muted hover:bg-text/10 hover:text-text"
+        data-header-more={jobs.length}
+      >
+        +{jobs.length}
+      </button>
+      {open && rect && (
+        <Popover x={rect.left} y={rect.bottom + 4} width={280} anchor={ref} onClose={() => setOpen(false)} role="dialog" aria-label="More jobs" data-header-more-list>
+          <ul className="p-1">
+            {jobs.map((job) => (
+              <li key={job.id}>
+                <button
+                  type="button"
+                  onClick={() => (setOpen(false), onOpen(job.id))}
+                  style={laneVars(job.lane)}
+                  data-lane={job.lane}
+                  aria-label={`About ${job.title}`}
+                  className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui hover:bg-border/45"
+                  data-header-more-job={job.id}
+                >
+                  <span aria-hidden className="lane-fill size-2 shrink-0 rounded-[2px]" />
+                  <span className="min-w-0 truncate">{job.title}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Popover>
+      )}
+    </>
   );
 }
 
 /**
- * "Since you looked" (board 14): a slim row above the message box while something changed, one chip per job (its lane
- * square, title and state in the state colour), Needs you first, then the newest. A click opens its thread. Wraps, never
- * scrolls sideways.
+ * The header of a companion's message about jobs (board 17): "Nova on [job] 9:44", one chip per job (two, then "+n"),
+ * each opening its thread. A later message in the same run about the same jobs shows only its time, on hover.
  */
-export function SinceYouLooked({ jobs, onOpen }: { jobs: readonly ChatJob[]; onOpen(job: string): void }) {
-  if (!jobs.length) return null;
+export function MessageJobHeader({ header, name, at }: { header: MessageHeader; name: string; at: number | null }) {
+  const overview = useContext(CompanionOverviewContext);
+  const known = header.jobs.flatMap((id) => {
+    const job = overview?.jobs.get(id);
+    return job ? [job] : [];
+  });
+  if (!overview || !known.length) return null;
+  if (!header.first) {
+    return at === null ? null : (
+      <span className="pointer-events-none absolute top-0.5 right-full mr-2 text-meta whitespace-nowrap text-faint tabular-nums opacity-0 group-hover/reply-frame:opacity-100" data-message-time>
+        {clock(at)}
+      </span>
+    );
+  }
+  const { shown, more, maxWidth } = headerChips(known.map((j) => j.id));
+  const byId = new Map(known.map((j) => [j.id, j]));
   return (
-    // In the composer's column (TranscriptView), as the job filter row: its edges are the message box's and the notes'.
-    <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5" role="group" aria-label="Since you looked" data-since-you-looked>
-      <span className="text-meta text-muted">Since you looked</span>
-      {jobs.map((job) => (
-        <button
-          key={job.id}
-          type="button"
-          onClick={() => onOpen(job.id)}
-          style={laneVars(job.lane)}
-          data-lane={job.lane}
-          className="flex h-6 max-w-[14rem] min-w-0 items-center gap-1.5 rounded-md bg-text/6 px-2 text-ui hover:bg-text/10"
-          data-tooltip={`${job.title} · ${jobCardWord(job)}`}
-          data-since-chip={job.id}
-        >
-          <span aria-hidden className="lane-fill size-2 shrink-0 rounded-[2px]" />
-          <span className="min-w-0 truncate text-text">{job.title}</span>
-          <span className={`shrink-0 text-meta ${job.state === 'needs-you' ? 'text-warn' : job.state === 'review' ? REVIEW_TEXT : job.state === 'running' ? 'text-accent-ink' : 'text-muted'}`}>{jobCardWord(job)}</span>
-        </button>
+    <p className="mb-1 flex min-w-0 items-center gap-1.5 text-meta" data-message-job-header={known.length}>
+      <span className="shrink-0 font-semibold text-text">{name}</span>
+      <span className="shrink-0 text-muted">on</span>
+      {shown.map((id) => (
+        <HeaderJobChip key={id} job={byId.get(id)!} maxWidth={maxWidth} onOpen={overview.open} />
       ))}
-    </div>
+      {more.length > 0 && <HeaderMoreJobs jobs={more.map((id) => byId.get(id)!)} onOpen={overview.open} />}
+      {at !== null && <span className="shrink-0 text-faint tabular-nums">{clock(at)}</span>}
+    </p>
   );
 }
 
@@ -490,6 +544,7 @@ export function ThreadPane({
   onTarget,
   composer,
   question,
+  upNext,
   onOpenSession,
   onSee,
   onClose,
@@ -508,6 +563,8 @@ export function ThreadPane({
   composer: ReactNode;
   /** What the job's session asks you (`JobQuestionCard`), above the message box; null when nothing. */
   question?: ReactNode;
+  /** The session's Up next (`ThreadUpNext`), just above the message box. */
+  upNext?: ReactNode;
   onOpenSession(): void;
   /** See: closes the thread and scrolls the overview to the message with this key. */
   onSee(key: string): void;
@@ -532,6 +589,7 @@ export function ThreadPane({
           {question}
         </div>
       )}
+      {upNext && <div className="shrink-0 px-3 pt-1">{upNext}</div>}
       <div className="shrink-0 px-3 pt-1 pb-3" data-companion-thread-composer>
         <SendToSwitch companion={companion} value={target} onChange={onTarget} />
         {composer}

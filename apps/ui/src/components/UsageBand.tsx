@@ -33,8 +33,8 @@ export const useUsage = create<UsageState>()((set) => ({
 }));
 
 /** Asks the engine for a profile's usage (`refresh`: fetch now rather than from its cache) and stores the answer, or why there is none. */
-export function fetchUsage(client: EngineClient, profileId: string, refresh = false, maxAgeMs?: number): Promise<void> {
-  return client.call('usage.get', { refresh, profileId, ...(maxAgeMs ? { maxAgeMs } : {}) }).then(
+export function fetchUsage(client: EngineClient, profileId: string, refresh = false, maxAgeMs?: number, open = false): Promise<void> {
+  return client.call('usage.get', { refresh, profileId, ...(maxAgeMs ? { maxAgeMs } : {}), ...(open ? { open } : {}) }).then(
     (result) => useUsage.getState().set(profileId, result),
     (error: unknown) => useUsage.getState().set(profileId, { usage: null, error: error instanceof Error ? error.message : String(error) }),
   );
@@ -70,6 +70,18 @@ export function useUsageFor(profileId: string | null): UsageEntry | undefined {
     return () => clearTimeout(timer);
   }, [client, profileId]);
   return useUsage((s) => (profileId === null ? undefined : s.usage.get(profileId)));
+}
+
+/**
+ * The Usage view is open on a profile: asks the engine for its usage with `open`, which is what makes Vibe read its plan
+ * (a read starts the config's MCP servers, so nothing else does, and a band elsewhere shows the last read).
+ */
+export function useUsageOpen(profileId: string | null): void {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  useEffect(() => {
+    if (client && profileId) void fetchUsage(client, profileId, false, undefined, true);
+  }, [client, profileId]);
 }
 
 /** `useUsageFor` for several Claude profiles at once (Home's usage column): each one's entry, loaded the first time it shows. */

@@ -11,6 +11,7 @@ export function toMcpInfo(server: McpServerStatus): McpServerInfo {
     status: (STATUSES.has(server.status) ? server.status : 'pending') as McpServerInfo['status'],
     scope: server.source ?? server.scope ?? null,
     tools: (server.tools ?? []).map((t) => t.name),
+    toolInfo: (server.tools ?? []).map((t) => ({ name: t.name, description: t.description ?? null, ...(t.annotations?.readOnly !== undefined ? { readOnly: t.annotations.readOnly } : {}), ...(t.annotations?.destructive !== undefined ? { destructive: t.annotations.destructive } : {}) })),
     error: server.error ?? null,
     version: server.serverInfo?.version ?? null,
   };

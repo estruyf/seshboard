@@ -1,3 +1,4 @@
+import { toolStepLabel, VISUAL_GUIDE_TOOL, VISUAL_TOOL } from '@seshboard/protocol/client';
 import type { Computer, RemoteMessage, RemoteSession, RemoteSessions, RemoteTranscriptUpdate, StreamDelta, TranscriptMessage } from '@seshboard/protocol/client';
 import { basename } from '../../lib/format.ts';
 import { buildDisplayItems, type DisplayItem } from '../transcript/displayItems.ts';
@@ -58,6 +59,8 @@ export interface RemoteTool {
   id: string;
   name: string;
   input: unknown;
+  /** That computer cut what it was given, or left a visual's code out (`remoteVisualCall`). */
+  truncated?: boolean;
   /** Its result said it failed. */
   failed: boolean;
   /** What it gave back, as that computer sent it (`truncated`: cut short there); null while it runs. */
@@ -70,6 +73,8 @@ export type RemoteItem =
   /** A line from Claude Code itself: a background task finishing, command output, an interrupt, a compaction. */
   | { kind: 'notice'; key: string; text: string }
   | { kind: 'text'; key: string; text: string }
+  /** A visual Claude drew (`VISUAL_TOOL`), where it made it: never folded into the calls around it. */
+  | { kind: 'visual'; key: string; tool: RemoteTool }
   | { kind: 'tools'; key: string; tools: RemoteTool[] };
 
 /**
@@ -97,7 +102,11 @@ export function remoteItems(messages: readonly RemoteMessage[]): RemoteItem[] {
         if (block.text.trim()) items.push({ kind: 'text', key: `${message.uuid}:${index}`, text: block.text });
       } else if (block.type === 'tool_use') {
         const result = results.get(block.id) ?? null;
-        const tool = { id: block.id, name: block.name, input: block.input, failed: result?.isError === true, result };
+        const tool = { id: block.id, name: block.name, input: block.input, truncated: block.truncated, failed: result?.isError === true, result };
+        if (block.name === VISUAL_TOOL) {
+          items.push({ kind: 'visual', key: `${message.uuid}:${index}`, tool });
+          return;
+        }
         const last = items.at(-1);
         if (last?.kind === 'tools') last.tools.push(tool);
         else items.push({ kind: 'tools', key: `${message.uuid}:${index}`, tools: [tool] });
@@ -198,6 +207,9 @@ function describeCalls(kind: string, calls: readonly ToolCall[]): string {
       return one && line ? `Ran an agent: ${line}` : `Ran ${plural(calls.length, 'agent', 'agents')}`;
     case 'TodoWrite':
       return 'Updated the to-do list';
+    case VISUAL_TOOL:
+    case VISUAL_GUIDE_TOOL:
+      return toolStepLabel(kind, {}, null).past;
     default:
       return one ? `Used ${first.name}` : `Used ${first.name} ${plural(calls.length, 'time', 'times')}`;
   }
@@ -283,7 +295,16 @@ export function awayBanner(computer: Pick<Computer, 'name' | 'state' | 'retryAt'
  * Its replies' items keep the keys the remote items use, so a turn's line and Read find their reply.
  */
 export function remoteDisplay(messages: readonly RemoteMessage[]): { items: DisplayItem[]; turns: Turn[] } {
-  const transcript: TranscriptMessage[] = messages.map((m) => ({
+  const items = buildDisplayItems(remoteTranscript(messages));
+  return { items, turns: buildTurns(items) };
+}
+
+/**
+ * Another computer's messages as this computer's transcript messages, so code that reads a local transcript (a job's
+ * thread, `buildDisplayItems`) reads them too. Its images are placeholders: the other computer sends none.
+ */
+export function remoteTranscript(messages: readonly RemoteMessage[]): TranscriptMessage[] {
+  return messages.map((m) => ({
     uuid: m.uuid,
     role: m.role,
     timestamp: m.timestamp,
@@ -292,8 +313,6 @@ export function remoteDisplay(messages: readonly RemoteMessage[]): { items: Disp
     usage: m.usage ? { id: m.usage.id, input: m.usage.input, output: m.usage.output, cacheRead: m.usage.cacheRead, cacheCreation: m.usage.cacheWrite } : null,
     blocks: m.blocks.map((b) => (b.type === 'tool_result' ? { ...b, images: [] } : b.type === 'image' ? { type: 'image' as const, mediaType: null, ref: null } : b)),
   }));
-  const items = buildDisplayItems(transcript);
-  return { items, turns: buildTurns(items) };
 }
 
 /** The turns of `remoteDisplay`. */

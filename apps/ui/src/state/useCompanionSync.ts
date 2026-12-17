@@ -28,6 +28,11 @@ export function useCompanionSync(): void {
   useEffect(() => {
     if (!client) return;
     const offs = [
+      client.on('companion.tabDraft', (draft) => {
+        if (!draft) return useLinks.setState({ tabDraft: null });
+        void useLinks.getState().open({ action: 'new-session', cwd: draft.cwd, prompt: null, project: null, repo: null, autostart: false, question: false }, draft);
+        window.seshboard?.focusWindow();
+      }),
       client.on('companion.context', ({ deliveryId, target, items, images, reveal }) => {
         let error: string | null = null;
         try {
@@ -55,6 +60,9 @@ export function useCompanionSync(): void {
         window.seshboard?.focusWindow();
       }),
     ];
-    return () => offs.forEach((off) => off());
+    return () => {
+      offs.forEach((off) => off());
+      useLinks.setState({ tabDraft: null });
+    };
   }, [client]);
 }

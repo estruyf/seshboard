@@ -56,7 +56,7 @@ export function SyncRestartNotice({ sessionId }: { sessionId: string }) {
 
 /**
  * Home's Sync needs you: what to fix on this device (projects not here count as one), until it is fixed. Each opens
- * Settings › Sync, where its fix is.
+ * Settings › Sync and backup, where its fix is.
  */
 export function SyncNeedsYouCard() {
   const status = useSync((s) => s.status);
@@ -92,7 +92,7 @@ export function SyncNeedsYouCard() {
 
 const TONE = { muted: 'text-muted', caution: 'text-caution', error: 'text-error' } as const;
 
-/** The sidebar footer's sync state (Synced, Syncing, Offline, N to fix, Sync paused): hover says why, click opens Settings › Sync. */
+/** The sidebar footer's sync state (Synced, Syncing, Offline, N to fix, Sync paused): hover says why, click opens Settings › Sync and backup. */
 export function SyncFooterState() {
   const status = useSync((s) => s.status);
   const now = useMinute();

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Order desk | Seshboard demo</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; padding: 32px 20px; max-width: 1060px; background: #f6f5ef; color: #1c3631; font: 16px/1.5 system-ui, sans-serif; }
+  header, .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  header { border-bottom: 1px solid #ccd5cd; padding-bottom: 16px; }
+  small, dt { color: #526761; font-weight: 600; }
+  h1 { font-size: clamp(32px, 5vw, 50px); letter-spacing: -.05em; margin: 24px 0 12px; }
+  h2 { font-size: 19px; margin: 0; }
+  main { display: grid; grid-template-columns: 1.2fr 1fr; gap: 20px; align-items: start; }
+  section { background: white; border: 1px solid #d9dfd8; border-radius: 16px; padding: 22px; margin-bottom: 16px; }
+  textarea, button { font: inherit; border-radius: 8px; padding: 9px 14px; border: 1px solid #acbbb6; background: white; color: inherit; }
+  textarea { display: block; width: 100%; margin: 6px 0 12px; resize: vertical; }
+  button { cursor: pointer; font-weight: 600; font-size: 14px; }
+  button:hover { border-color: #15604d; background: #eff6ef; }
+  button.primary { background: #155644; color: white; }
+  output { display: block; margin-top: 12px; color: #155644; }
+  ol { padding-left: 22px; margin-bottom: 0; }
+  li + li { margin-top: 16px; }
+  code { overflow-wrap: anywhere; font-size: .9em; }
+  mark { background: #ffedbc; padding: 3px 9px; border-radius: 6px; }
+  [hidden] { display: none; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; gap: 0; } }
+</style>
+<header><strong>Seshboard / Browser demo</strong><small>Local only · Fictional data · Nothing is saved</small></header>
+<div id="warehouse" hidden>
+  <h1>Warehouse</h1>
+  <section><h2>Order #1042</h2><p>Pickup location: Bay C, shelf 12.</p></section>
+</div>
+<div id="desk">
+  <h1>Order desk</h1>
+  <main>
+    <div>
+      <section>
+        <div class="row"><h2>Order #1042</h2><mark id="state">Packing</mark></div>
+        <p id="summary">Mira ordered three field notebooks for pickup on Friday.</p>
+        <p>3 × €12.00 <strong> · €36.00</strong></p>
+        <form>
+          <label for="note">Packing note</label>
+          <textarea id="note" rows="3" required></textarea>
+          <div class="row">
+            <button class="primary">Send note</button>
+            <button type="button" id="ready">Mark ready</button>
+          </div>
+          <output id="receipt" aria-live="polite"></output>
+        </form>
+      </section>
+      <section>
+        <h2>Request log</h2>
+        <p>Start Full control first. Run the checks as often as you like without reloading the tab.</p>
+        <div class="row">
+          <button id="checks" class="primary">Run checks</button>
+          <button id="error">Log console error</button>
+          <button id="reset">Reset desk</button>
+        </div>
+        <ol id="log" aria-live="polite"></ol>
+        <small>Reset clears this page, not the browser’s console or network history.</small>
+      </section>
+    </div>
+    <section>
+      <h2>Try it in Seshboard</h2>
+      <ol>
+        <li><strong>Send once.</strong> Click Log console error, select Mira’s sentence and open the extension. Send all four items. Check the message box before sending to the agent.</li>
+        <li><strong>Read only.</strong> Edit the note without submitting it. Ask: “Read the shared Order desk. What’s the draft note? Can you mark it ready?” The draft should match and the order should stay in Packing.</li>
+        <li><strong>Full control.</strong> Upgrade the share. Ask: “Replace the packing note with Gift wrap, send it and mark the order ready.” Expect a 201 and a Ready badge.</li>
+        <li><strong>Network · Chrome or Edge.</strong> “Click Run checks, then use shared_network to list the requests and their status codes. Also GET <code>/api/health</code> and report the queue size.” Compare with the log. The shipping failure is intentional.</li>
+        <li><strong>Script.</strong> “Use shared_script to count the characters in the packing note and give the order summary a gold background.”</li>
+        <li><strong>New tab.</strong> Enable Share tabs the agent opens. Ask: “From the shared Order desk, open <code id="url"></code> in a new shared tab and read the pickup location.”</li>
+        <li><strong>Stop sharing.</strong> Stop both shares. Ask the agent to list shared tabs again. Neither demo tab should appear.</li>
+      </ol>
+    </section>
+  </main>
+</div>
+<script>
+  const byId = id => document.getElementById(id);
+  if (location.pathname === '/warehouse') {
+    document.title = 'Warehouse | Seshboard demo';
+    byId('desk').remove();
+    byId('warehouse').hidden = false;
+  } else {
+    byId('warehouse').remove();
+    byId('url').textContent = location.origin + '/warehouse';
+    function log(message) {
+      const row = document.createElement('li');
+      row.textContent = message;
+      byId('log').prepend(row);
+    }
+    async function request(path, method = 'GET', body) {
+      try {
+        const response = await fetch(path, { method, body });
+        const data = await response.json();
+        log(`${method} ${path} · ${response.status} · ${data.error ?? data.message ?? data.available + ' in stock'}`);
+        return response.ok;
+      } catch (error) {
+        log(`${method} ${path} · ${error.message}`);
+        return false;
+      }
+    }
+    document.querySelector('form').onsubmit = async event => {
+      event.preventDefault();
+      const note = byId('note').value;
+      byId('receipt').textContent = await request('/api/notes', 'POST', note) ? `Sent: ${note}` : 'Note not sent';
+    };
+    byId('ready').onclick = () => byId('state').textContent = 'Ready';
+    byId('checks').onclick = async () => {
+      await request('/api/stock');
+      await request('/api/shipping');
+    };
+    byId('error').onclick = () => {
+      console.error('Demo: label printer out of paper');
+      log('Logged a sample error to the console.');
+    };
+    function reset() {
+      byId('note').value = 'Use the blue paper sleeve.';
+      byId('state').textContent = 'Packing';
+      byId('summary').removeAttribute('style');
+      byId('receipt').textContent = '';
+      byId('log').replaceChildren();
+    }
+    byId('reset').onclick = reset;
+    reset();
+  }
+</script>
+</html>

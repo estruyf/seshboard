@@ -23,7 +23,7 @@ export function reportAppSettings(client: { call(method: 'sync.setAppSettings', 
 }
 
 /**
- * Mirrors device sync into `useSync` (`sync.changed`, `sync.applied`), for Settings › Sync, the sidebar footer, Home
+ * Mirrors device sync into `useSync` (`sync.changed`, `sync.applied`), for Settings › Sync and backup, the sidebar footer, Home
  * and the restart banner. The main window also hands Seshboard's preferences and imported themes to the engine, which
  * syncs them, and applies the ones another device synced (`sync.appSettings`); a session told to restart after its
  * turn restarts once the turn ends.

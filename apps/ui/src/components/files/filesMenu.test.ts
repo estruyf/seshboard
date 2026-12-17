@@ -5,6 +5,8 @@ describe('the Files menu', () => {
   it('adds a file or a folder to the message first', () => {
     expect(filesMenu({ kind: 'file', path: 'src/a.ts' })[0]).toBe('add-file');
     expect(filesMenu({ kind: 'folder', path: 'src' }).slice(0, 2)).toEqual(['add-folder', 'search-folder']);
+    // Search in files leaves out what git ignores.
+    expect(filesMenu({ kind: 'folder', path: 'dist', unsearched: true })).not.toContain('search-folder');
   });
 
   it('offers the selected lines in the viewer only when lines are picked', () => {

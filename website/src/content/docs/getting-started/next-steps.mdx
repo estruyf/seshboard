@@ -1,6 +1,6 @@
 ---
 title: Things to try next
-description: A dozen features that are easy to miss after your first session, each with the page that covers it.
+description: Features that are easy to miss after your first session, each with the page that covers it.
 sidebar:
   label: Things to try next
 ---
@@ -9,7 +9,7 @@ import Kbd from '../../../components/Kbd.astro';
 import Screenshot from '../../../components/Screenshot.astro';
 import Related from '../../../components/Related.astro';
 
-Your first session runs. Seshboard can do a lot more than start and follow sessions, and some of the most useful parts are easy to miss. Here are a dozen to try, each with the page that tells you more.
+Your first session runs. Seshboard can do a lot more than start and follow sessions, and some of the most useful parts are easy to miss. Here are some to try, each with the page that tells you more.
 
 ## Jump to the session that needs you
 
@@ -19,7 +19,7 @@ Press <Kbd shortcut="session.next-needs-you" /> from anywhere in the app. It goe
 
 <Kbd shortcut="palette.commands" /> opens the command palette, with every command that fits where you are. <Kbd shortcut="palette.goto" /> jumps to any session or project, and <Kbd shortcut="search" /> searches every conversation. See [Command palette](/command-palette/) and [Search](/sessions/search/).
 
-<Screenshot name="palette-goto" alt="The palette in Go to mode: sessions grouped as in the sidebar, with Needs you and Working on top" width={720} />
+<Screenshot name="palette-goto" alt="The palette in Go to mode: sessions grouped as in the sidebar, with Waiting for you and Working on top" width={720} />
 
 ## Ask something without picking a project
 
@@ -31,7 +31,7 @@ Click **Ask**, next to **Send** (or **Stop** while Claude works), and ask "What 
 
 ## Know what a finished session did, in seconds
 
-When a session finishes, its catch-up says what Claude did, whether the tests passed, how much changed and the one thing it needs from you, such as **Commit** or **Reply**. Choose **Quickest to unblock** in the sidebar's **View** menu to see first what takes least time to review. See [Catch-up](/sessions/catch-up/).
+A catch-up over a finished session says what Claude did, whether the tests passed, how much changed and the one thing it needs from you, such as **Commit** or **Reply**. Turn it on with **Write catch-up summaries with the helper model** in **Settings › Conversation**. Choose **Quickest to unblock** in the sidebar's **View** menu to see first what takes least time to review. See [Catch-up](/sessions/catch-up/).
 
 ## Keep an idea for later
 
@@ -55,11 +55,27 @@ Press <Kbd shortcut="changes.toggle" /> to open **Changes**: Claude's diff, with
 
 ## Answer Claude from your phone
 
-In Settings → Remote (<Kbd shortcut="settings" />), choose a tunnel, click **Turn on Remote** and **Pair a device**. Your phone then shows your sessions, and you allow, deny or answer what Claude asks from there. See [Remote on your phone](/remote-access/).
+In Settings › Remote (<Kbd shortcut="settings" />), choose a tunnel, click **Turn on Remote** and **Pair a device**. Your phone then shows your sessions, and you allow, deny or answer what Claude asks from there. See [Remote on your phone](/remote-access/).
 
 ## Use a work and a personal account side by side
 
-Add a profile for each Claude account in Settings → **Claude profiles**. Seshboard lists the sessions of all profiles together, shows which account each one runs on, and keeps their usage apart. See [Claude profiles](/settings/claude-profiles/).
+Add a profile for each Claude account in Settings › **Profiles**. Seshboard lists the sessions of all profiles together, shows which account each one runs on, and keeps their usage apart. See [Profiles](/settings/claude-profiles/). A profile can also be another agent: Copilot, Codex, Antigravity or Mistral Vibe. See [Other agents](/settings/other-agents/).
+
+## Give the routine work to a companion
+
+A companion is an agent you name that stays in Seshboard. It starts and follows sessions in your projects, keeps notes, can give you a daily brief and takes on regular duties. Run *New companion…* in the command palette. See [Companions](/companions/overview/).
+
+## Build a small tool of your own
+
+Type `/create-canvas` in a message box and say what you need, such as a dashboard of your open pull requests. An agent builds it, and it opens inside Seshboard. See [Canvases](/canvases/overview/).
+
+## Choose how much Seshboard may call you
+
+Click the chip in the title bar and pick **All**, **Push**, **Quiet** or **Pull**. In a meeting, <Kbd shortcut="dnd.toggle" /> holds every notification for an hour. See [Attention](/settings/notifications/).
+
+## Keep your setup the same on every computer
+
+**Set up sync…** in Settings › Sync and backup keeps your settings, skills, memory and more the same on your computers, through a private Git repository of your own. With one computer, it is a backup. See [Sync](/settings/sync/).
 
 ## Related
 

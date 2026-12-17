@@ -44,6 +44,7 @@ export const COMPUTER_METHODS = [
   'transcript.get',
   'transcript.watch',
   'transcript.unwatch',
+  'session.visual',
   'session.send',
   'session.queue.remove',
   'session.queue.sendNow',
@@ -51,6 +52,7 @@ export const COMPUTER_METHODS = [
   'session.interrupt',
   'session.stopTask',
   'session.respond',
+  'session.approvalText',
   'session.create',
   'later.add',
   'session.ask',
@@ -104,5 +106,33 @@ export const COMPUTER_METHODS = [
   'app.update.check',
   'app.update.install',
   'app.update.cancel',
+  // A companion's cards in its chat there (#424, board 23), with `REMOTE_FEATURE_COMPANION_CARDS`: Review tries and saves a proposed duty.
+  'companion.cards',
+  'companion.cardAction',
+  'companion.tryDuty',
+  'companion.saveDuty',
 ] as const satisfies ReadonlyArray<MethodName<RemoteContract>>;
 export type ComputerMethod = (typeof COMPUTER_METHODS)[number];
+
+/**
+ * The only methods the engine calls for an agent or a companion here (`ComputerHub.callForAgent`). Answering a card
+ * (`session.respond`), its text and what a person does in a window are left out on purpose: only a click there sends them.
+ */
+export const AGENT_COMPUTER_METHODS: ReadonlySet<ComputerMethod> = new Set<ComputerMethod>([
+  'agents.policy',
+  'agents.companions',
+  'catchup.get',
+  'links.create',
+  'links.remove',
+  'links.update',
+  'options.get',
+  'projects.clone',
+  'projects.clonePlan',
+  'projects.list',
+  'session.brief',
+  'session.create',
+  'session.message',
+  'session.reply',
+  'sessions.find',
+  'sessions.list',
+]);

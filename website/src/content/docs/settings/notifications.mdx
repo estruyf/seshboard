@@ -12,12 +12,13 @@ import Related from '../../../components/Related.astro';
 
 **Settings › Attention** sets how Seshboard tells you that a session waits for you: a colour in the list, a <Os mac="macOS" windows="Windows" /> notification, a sound and the <Os mac="Dock badge" windows="taskbar dot" />. Agents can wait. You choose when to look. You never get a notification or a sound for the session you are looking at in a focused window.
 
-<Screenshot name="settings-notifications" alt="Settings on Attention: the four mode cards All, Push, Quiet and Pull, the Per state table with a row for each state and a column for the colour, the banner, the sound and the Dock count, and below it the Notifications and Sounds cards" />
+<Screenshot name="settings-attention" alt="Settings on Attention: the four mode cards All, Push, Quiet and Pull, and the Per state table with a row for each state and a column for the colour in the list, the banner, the sound and the Dock count" eager />
 
 ## Open it
 
 - In Settings, choose **Attention** in the list on the left.
 - Click the attention chip in the title bar and choose **Attention settings…**.
+- Run *Attention: All*, *Push*, *Quiet* or *Pull* in the command palette (<Kbd shortcut="palette.commands" />) to pick a mode without opening Settings.
 
 ## Modes
 
@@ -65,6 +66,8 @@ The chip in the title bar shows your mode and when you last looked ("looked 18m 
 
 ## Notifications
 
+<Screenshot name="settings-notifications" alt="The Notifications and sounds section of Attention: the Notifications switch, Send a test notification, Reminders, Do not disturb, and a sound for each moment with its volume" />
+
 On by default. This switch is over every banner: the Banner column in Per state picks which states show one. A notification also shows when a [project action](/projects/actions/) ends. Click it to open the session. See [Session states](/sessions/states/#notifications-and-the-badge) for what each one says.
 
 Turn the switch off to stop every notification. <Os mac="The Dock badge still counts the sessions that wait for you, and the Dock icon still bounces." windows="The dot on the taskbar button still says sessions wait for you, and the button still flashes." />
@@ -92,6 +95,16 @@ Seshboard's own short messages, such as "Path copied" or what a git command did,
 Do not disturb holds Seshboard's notifications for a while. Sessions keep running. It holds the banners, the sounds, <Os mac="the Dock bounce" windows="the taskbar flash" /> and pushes to your phone. The badge still counts what needs you.
 
 Turn it on for 30 minutes, 1 hour, 2 hours, until tomorrow morning or until you turn it off. Use the switch in Settings, the attention chip, <Kbd shortcut="dnd.toggle" />, the <Os mac="Dock" windows="taskbar" /> or <Os mac="menu bar" windows="notification area" /> menu, or the command palette, where you can also type a time (14:30, 45m). A moon in the title bar shows the time left: click it to add time or turn it off. When it ends, one notification says what came in meanwhile.
+
+## While you're in a companion's view
+
+While you work with a [companion](/companions/overview/), news from other sessions can wait. **While you're in a companion's view** sets what Seshboard holds back until you leave its view:
+
+- **Hold everything but questions** (the default): a question or a needed OK still comes through.
+- **Hold everything**: nothing from other sessions shows.
+- **Hold nothing**: notifications come as everywhere else.
+
+It holds the notifications and sounds of sessions the companion doesn't look after. The companion's own questions always come through. When you leave the view, one notification says what came in meanwhile.
 
 ## Sounds
 
@@ -131,4 +144,4 @@ Sounds you pick on one computer move with an [exported backup](/settings/backup/
 
 ## Related
 
-<Related pages={['sessions/states', 'sessions/activity', 'remote-access', 'projects/actions', 'settings/backup']} />
+<Related pages={['sessions/states', 'sessions/activity', 'focus-limit', 'remote-access', 'projects/actions']} />

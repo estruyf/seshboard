@@ -319,7 +319,9 @@ export function CatchUpSlot({ card, show, cwd, changes, active, changesOpen, rem
   }, [active, card, remote]);
 
   return (
-    <div ref={ref} className="shrink-0" data-catchup-slot={show === 'full' ? 'banner' : 'strip'}>
+    // A short column (three panes, a terminal below): the open banner gives way first and scrolls, so the message box and
+    // the terminal stay in the pane. The room under it, taken back by the margin, keeps its shadow from being cut off.
+    <div ref={ref} className={show === 'full' ? '-mb-6 min-h-28 shrink-[99] overflow-y-auto pb-6' : 'shrink-0'} data-catchup-slot={show === 'full' ? 'banner' : 'strip'}>
       {show === 'strip' ? <CatchUpStrip {...shared} /> : <CatchUpBanner {...shared} details={details} />}
       {actions.overlays}
     </div>

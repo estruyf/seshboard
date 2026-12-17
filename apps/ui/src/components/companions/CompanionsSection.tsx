@@ -16,7 +16,7 @@ import { enterCompanionView, openCompanionQuestion } from '../../state/companion
 import { editCompanion, openCompanion, pinCompanion, pinRemoteCompanion, unpinCompanion, unpinRemoteCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
-import { useCompanionIndicator, useCompanionMotionMode, useStatusOf } from './useCompanionFace.ts';
+import { useAsksOf, useCompanionIndicator, useCompanionMotionMode, useStatusOf } from './useCompanionFace.ts';
 import { CompanionIndicatorView } from './CompanionIndicatorView.tsx';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -37,6 +37,7 @@ export function CompanionsSection() {
   const companions = useCompanions((s) => s.companions);
   // Its own chat is not in the list: its status comes from its host and cards (`useStatusOf`).
   const statusOf = useStatusOf();
+  const asksOf = useAsksOf();
   // Other computers' companions, under this computer's: those of the computers the sidebar follows (#424).
   const computers = useComputers((s) => s.status?.computers ?? NO_COMPUTERS);
   const lists = useComputers((s) => s.lists);
@@ -48,10 +49,10 @@ export function CompanionsSection() {
   const summary = useMemo(
     () =>
       companionsFoldSummary([
-        ...companions.map((c) => ({ own: c.sessionId ? statusOf(c.sessionId) : undefined, hasSession: c.sessionId !== null, started: c.started.map((s) => statusOf(s.sessionId)) })),
-        ...remote.map((entry) => ({ own: entry.own, hasSession: entry.rowId !== null, started: entry.started, offline: entry.offline })),
+        ...companions.map((c) => ({ own: c.sessionId ? statusOf(c.sessionId) : undefined, hasSession: c.sessionId !== null, started: c.started.map((s) => statusOf(s.sessionId)), asks: asksOf(c) })),
+        ...remote.map((entry) => ({ own: entry.own, hasSession: entry.rowId !== null, started: entry.started, asks: entry.asks, offline: entry.offline })),
       ]),
-    [companions, remote, statusOf],
+    [companions, remote, statusOf, asksOf],
   );
   if (!companions.length && !remote.length) return null;
   const toggle = (all: boolean) => {
@@ -234,16 +235,18 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
   const openIn = useOpenIn();
   const menu = useMenu();
   const [confirm, setConfirm] = useState(false);
+  const asks = useAsksOf()(companion);
   const state = companionRowState(
     companion.sessionId ? statusOf(companion.sessionId) : undefined,
     companion.sessionId !== null,
     [...companion.started].sort((a, b) => a.startedAt - b.startedAt).map((s) => ({ sessionId: s.sessionId, title: s.title, status: statusOf(s.sessionId) })),
+    asks,
   );
   // A renamed session goes by its name now; only the waiting ones' titles are read, so other sessions don't redraw it.
   const needTitles = useSessions((s) => state.needs.map((n) => s.sessions.get(n.sessionId)?.title ?? n.title).join('\n')).split('\n');
   const where = companionProjectsLine(companion.projects, (root) => projects.get(root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root);
   const line = starting ? 'Starting…' : companion.paused ? `Paused · ${state.line}` : state.line;
-  const face = companionAvatarState(companion, statusOf, starting);
+  const face = companionAvatarState(companion, statusOf, starting, asks);
   const indicator = useCompanionIndicator(companion, statusOf);
   const openMenu = (event: MouseEvent) => {
     event.preventDefault();

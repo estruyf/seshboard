@@ -9,6 +9,7 @@ import {
   focusNext,
   focusPane,
   focusWay,
+  followSession,
   NO_PANES,
   openBeside,
   planDrop,
@@ -129,6 +130,21 @@ describe('closePane', () => {
     expect(closeOthers(at(row([L('a'), col([L('b'), L('c')])]), 'c'))).toEqual(at(L('c'), 'c'));
     const lone = at(L('a'), 'a');
     expect(closeOthers(lone)).toBe(lone);
+  });
+});
+
+describe('followSession', () => {
+  it('shows the new id in the pane of the old one, and keeps it active when it was', () => {
+    expect(view(followSession(at(row([L('a'), L('b')]), 'b'), 'b', 'b2'))).toBe('a,b2 @b2');
+    expect(view(followSession(at(row([L('a'), L('b')]), 'a'), 'b', 'b2'))).toBe('a,b2 @a');
+    expect(view(followSession(at(L('a'), 'a'), 'a', 'a2'))).toBe('a2 @a2');
+  });
+
+  it('changes nothing when no pane shows it, or the new id is open already', () => {
+    const s = at(row([L('a'), L('b')]), 'a');
+    expect(followSession(s, 'x', 'y')).toBe(s);
+    expect(followSession(s, 'a', 'b')).toBe(s);
+    expect(followSession(NO_PANES, 'a', 'b')).toBe(NO_PANES);
   });
 });
 

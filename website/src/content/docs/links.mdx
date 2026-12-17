@@ -1,6 +1,6 @@
 ---
 title: Links
-description: Open Seshboard from a seshboard:// link, to start a session with a prompt, jump to an existing one or open a web page.
+description: Open Seshboard from a seshboard:// link, to start a session with a prompt, jump to an existing one, message a companion or open a web page.
 ---
 
 import Kbd from '../../components/Kbd.astro';
@@ -10,7 +10,7 @@ import Screenshot from '../../components/Screenshot.astro';
 import { Aside } from '@astrojs/starlight/components';
 import Related from '../../components/Related.astro';
 
-A `seshboard://` link opens Seshboard on New session with the project and prompt filled in, jumps to a session, or opens a web page in Seshboard's browser. Put links in runbooks, alerts, READMEs, issue templates, or Raycast and Alfred scripts, or open them from a shell.
+A `seshboard://` link opens Seshboard on New session with the project and prompt filled in, jumps to a session, opens a [companion](/companions/overview/), or opens a web page in Seshboard's browser. Put links in runbooks, alerts, READMEs, issue templates, or Raycast and Alfred scripts, or open them from a shell.
 
 <Screenshot name="new-session" alt="New session with a project picked and a prompt in the message box, the way a link leaves it for you to read before you start" eager />
 
@@ -87,17 +87,17 @@ This shows that session, as if you picked it in the sidebar. To get a session's 
 ```text
 seshboard://companion?name=Nova
 seshboard://companion?id=6f1c2a8e-5b7d-4e3a-9c10-2d4e6f8a0b1c
-seshboard://companion?name=Innie&computer=involv-elio&message=Ship%20it
+seshboard://companion?name=Atlas&computer=studio&message=Ship%20it
 ```
 
-This opens the [companion](/sessions/orchestrator/) as a click on its face on the rail does: its own view for one on this computer, or its chat on the other computer for one on a [paired computer](/other-computers/).
+This opens the [companion](/companions/overview/) as a click on its face on the rail does: its own view for one on this computer, or its chat on the other computer for one on a [paired computer](/other-computers/).
 
 | Parameter | What it does |
 |---|---|
 | `name` | The companion's name, ignoring case. If a companion here and one on a paired computer share the name, the one here opens. |
 | `id` | The companion's ID, for a link that keeps working after a rename. A link needs `name` or `id`. |
 | `computer` | A paired computer, by its name (ignoring case): the companion on that computer. |
-| `message` | Text for the companion's message box, URL-encoded. It is never sent: you read it and press Enter. |
+| `message` | Text for the companion's message box, URL-encoded, at most 5,000 characters. It is never sent: you read it and press <Kbd keys="enter" />. |
 
 If no companion has that name or ID, or its computer is offline, Seshboard comes to the front and says so. Nothing else changes.
 
@@ -229,14 +229,15 @@ seshboard://new-session?repo=acme/payments&prompt=Alert%3A%20p95%20latency%20abo
 
 Links can come from any web page or chat message, so Seshboard checks each one before it changes anything. A link it refuses shows a short message at the bottom of the window saying why, and nothing else happens. That covers:
 
-- an action other than `new-session`, `session` or `open`;
-- a prompt longer than 5,000 characters, or with control characters or invisible characters (such as zero-width spaces) that can hide text;
+- an action other than `new-session`, `session`, `companion` or `open`;
+- a prompt, or a message for a companion, longer than 5,000 characters, or with control characters or invisible characters (such as zero-width spaces) that can hide text;
 - a `cwd` that isn't an absolute path, is a network location, or contains `.` or `..`; on Windows also a folder without a drive letter (`\dev\payments`) or with a colon after the drive;
 - a `project` that isn't one of your projects;
 - a `repo` that isn't `owner/name`;
 - an `autostart` value other than `1`, `true`, `yes`, `0`, `false` or `no`;
 - an `issue` or `pr` that isn't a number, `#123` or its link on GitHub; both in one link; or one without `project`, `repo` or `cwd`;
 - a session ID that isn't one, or a session that isn't on this computer;
+- a `companion` link without a `name` or `id`;
 - an `open` link without a `url`, with an address that isn't `http` or `https` (such as `file:` or `javascript:`), or with a user name or password in the address.
 
 Parameters Seshboard doesn't know are ignored, so a link made for a newer version still opens.
@@ -255,4 +256,4 @@ Links have no settings. What a started session uses comes from the [project's se
 
 ## Related
 
-<Related pages={['new-session/form', 'browser/overview', 'projects/clone-from-github', 'sessions/github-issues', 'sessions/saved-prompts', 'projects/settings']} />
+<Related pages={['new-session/form', 'companions/overview', 'browser/overview', 'projects/clone-from-github', 'sessions/github-issues', 'sessions/saved-prompts', 'projects/settings']} />

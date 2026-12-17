@@ -228,6 +228,8 @@ export interface ShortcutContext {
   session: boolean;
   /** Claude is working, or waiting for you, in that session. */
   running: boolean;
+  /** Claude Code has a command or an agent in the foreground that Run in background can send away. */
+  canBackground?: boolean;
   /** A permission or question card is waiting for an answer. */
   pending: "permission" | "question" | null;
   /** The open session's catch-up: in full (the banner), folded into its strip, or none. */
@@ -1170,9 +1172,9 @@ export const SHORTCUTS = [
   {
     id: "triggers.project-move",
     keys: ["alt+arrowup", "alt+arrowdown"],
-    action: "Move a project in Settings › Triggers › Projects in order",
+    action: "Move a project in Settings › Triggers › Projects in order, or a model in Settings › Profiles › Models in the menu",
     section: "settings",
-    context: "On a project's arrows in the list",
+    context: "On a project's or a model's arrows in the list",
     note: "Or drag it",
     when: (ctx) => ctx.view === "settings",
     where: "order",
@@ -1390,6 +1392,19 @@ export const SHORTCUTS = [
     where: "composer",
   },
   {
+    id: "claude.background",
+    // Ctrl+B as in the CLI on a Mac, where ⌘B is the sidebar; on Windows and Linux Ctrl+B is the sidebar (`mod+b`).
+    get keys() {
+      return isMac() ? ["ctrl+b"] : ["ctrl+alt+b"];
+    },
+    action: "Run in background",
+    section: "session",
+    context: "While Claude runs a command or an agent",
+    note: "Sends it to the background and goes on, as Ctrl+B does in the terminal",
+    when: (ctx) => inSession(ctx) && ctx.running && ctx.canBackground === true,
+    where: "composer",
+  },
+  {
     id: "composer.send-now",
     keys: ["mod+shift+enter"],
     action: "Send now",
@@ -1562,10 +1577,10 @@ export const SHORTCUTS = [
   {
     id: "companion.find-job",
     keys: ["mod+alt+j"],
-    action: "Find a job to filter the chat by",
+    action: "Find a job",
     section: "composer",
     context: "In a companion's chat",
-    note: "Opens Jobs ▾ with its search. ⌘J is the terminal",
+    note: "Opens Done in the job tray with its search. ⌘J is the terminal",
     when: inSession,
   },
 

@@ -245,8 +245,9 @@ const ACCOUNT_MS = 60 * 60_000;
  * issue in step with its session.
  *
  * The first check of a new or resumed trigger marks what is there as seen and starts nothing. A rate limit stops a
- * trigger's checks for an hour; five other failures in a row pause it, with the reason. Nothing is written to GitHub
- * but state labels and Assign to me when picked up, and only when they are on.
+ * trigger's checks for an hour; five other failures in a row pause it, with the reason, unless gh couldn't be reached
+ * at all (missing, signed out, offline). Nothing is written to GitHub but state labels and Assign to me when picked up,
+ * and only when they are on.
  */
 export class TriggerWatcher {
   private running: Promise<void> | null = null;
@@ -285,6 +286,8 @@ export class TriggerWatcher {
   private readonly usageAsking = new Set<string>();
   /** gh's answers to reads, for a minute (Check now asks again). */
   private readonly reads = new Map<string, { at: number; result: Awaited<ReturnType<GhRun>> }>();
+  /** Moves on each time the cached reads are dropped, so a read that started before can't fill the cache after. */
+  private readsEpoch = 0;
   private readonly accounts = new Map<string, { at: number; login: string | null; defaultBranch: string | null }>();
   private nudgeTimer: ReturnType<typeof setTimeout> | undefined;
   /** Looks again once a finished session's transcript has been quiet long enough to move to Done. */
@@ -387,12 +390,13 @@ export class TriggerWatcher {
 
   /** Checks one trigger now, due or not (Check now). Its source is read again, not from the last minute's answer. */
   checkNow(id: string): Promise<void> {
-    const trigger = this.deps.store.get(id);
-    if (trigger) {
-      for (const key of [...this.reads.keys()]) if (key.startsWith(`${trigger.projectRoot}\u0000`)) this.reads.delete(key);
-      this.forced.add(id);
-    }
+    if (this.deps.store.get(id)) this.forced.add(id);
     return this.check();
+  }
+
+  private forgetReads(root: string): void {
+    this.readsEpoch++;
+    for (const key of [...this.reads.keys()]) if (key.startsWith(`${root}\u0000`)) this.reads.delete(key);
   }
 
   /** A session's state changed (it finished, it waits for you): a slot may be free, a label may move. */
@@ -661,6 +665,9 @@ export class TriggerWatcher {
       const hours = triggerHours(trigger, budget.hours);
       if (!forced && (!inActiveHours(hours, now) || !triggerDue(trigger, now))) continue;
       checked.add(trigger.id);
+      // Dropped here, as the check starts, not when Check now was called: a read already under way (the first look a
+      // save starts) can fill the cache after that with an answer from before, and the check would take it as fresh.
+      if (forced) this.forgetReads(trigger.projectRoot);
       await this.checkOne(trigger, found);
     }
     await this.fill(found, checked);
@@ -1019,7 +1026,7 @@ export class TriggerWatcher {
 
   /**
    * Reads a trigger's source: what is skipped is recorded, what is new goes to `found` for the line, and the rest is
-   * marked as seen. A failure is counted, and five pause it.
+   * marked as seen. A failure is counted, and five pause it (not gh missing, signed out or offline).
    */
   private async checkOne(trigger: Trigger, found: Map<string, Found[]>): Promise<void> {
     const { store } = this.deps;
@@ -1186,8 +1193,10 @@ export class TriggerWatcher {
     const key = `${cwd}\u0000${args.join('\u0000')}`;
     const hit = this.reads.get(key);
     if (hit && this.now() - hit.at < GITHUB_CACHE_MS) return hit.result;
+    const epoch = this.readsEpoch;
     const result = await this.deps.gh(args, cwd, timeout);
-    if (result.code === 0 && !result.missing) this.reads.set(key, { at: this.now(), result });
+    // Not after the cache was dropped meanwhile (Check now): this answer is from before, and the check wants a fresh one.
+    if (result.code === 0 && !result.missing && epoch === this.readsEpoch) this.reads.set(key, { at: this.now(), result });
     return result;
   };
 
@@ -1216,7 +1225,7 @@ export class TriggerWatcher {
     return { ok: true, value };
   }
 
-  private failed(trigger: Trigger, failure: { message: string; rateLimited: boolean }, at: number): void {
+  private failed(trigger: Trigger, failure: { message: string; rateLimited: boolean; unreachable?: boolean }, at: number): void {
     if (failure.rateLimited) {
       this.rateLimited = true;
       this.deps.store.blocked(trigger.id, at, at + TRIGGER_RATE_LIMIT_MS, failure.message);
@@ -1225,7 +1234,9 @@ export class TriggerWatcher {
     }
     const after = this.deps.store.checked(trigger.id, { at, error: failure.message });
     this.deps.log('warn', `Triggers: “${trigger.name}” couldn't check (${after?.failures ?? '?'} in a row): ${failure.message}`);
-    if (after && after.failures >= TRIGGER_FAILURES_TO_PAUSE) this.pause(after, failure.message, `${after.failures} failed checks in a row: ${failure.message}`);
+    // gh missing, signed out or offline is the same for every trigger and passes by itself (gh installed again, a
+    // sign-in, the network back): it is counted and shown, but never pauses the trigger, since nothing would resume it.
+    if (after && after.failures >= TRIGGER_FAILURES_TO_PAUSE && !failure.unreachable) this.pause(after, failure.message, `${after.failures} failed checks in a row: ${failure.message}`);
   }
 
   /** Pauses a trigger with the reason its card shows; the notification may say more (`told`). */

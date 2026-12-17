@@ -19,7 +19,7 @@ function Row({ label, detail, button, icon: Icon, onClick, attr }: { label: stri
 }
 
 /**
- * Settings → Backup: export to and import from a settings file, and sync as the backup that keeps itself: it works
+ * Settings → Sync and backup: export to and import from a settings file, and sync as the backup that keeps itself: it works
  * with one device too, and its repo keeps every version.
  */
 export function BackupSettings() {

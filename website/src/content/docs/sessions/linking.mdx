@@ -1,13 +1,15 @@
 ---
 title: Link sessions
-description: Mention another session with @ in the message box, and Claude gets its folder, branch, pull request, what it did and its last reply. Stack a pull request on another one without copying anything over.
+description: Mention another session with @ to give the agent its branch, pull request and last reply, or link two sessions so their agents can message each other.
 ---
 
 import Kbd from '../../../components/Kbd.astro';
 import { Aside } from '@astrojs/starlight/components';
 import Related from '../../../components/Related.astro';
 
-Mention another session in the message box, and Claude gets what it needs to know about it: its folder, its branch, its pull request, what it did and its last reply. You don't copy a branch name or a link from one session to the other.
+Mention another session in the message box, and Claude gets what it needs to know about it: its folder, its branch, its pull request, what it did and its last reply. You don't copy a branch name or a link from one session to the other. It works in a session of any agent.
+
+Two sessions can also [message each other](#let-two-sessions-message-each-other) while they work.
 
 The case it was made for is stacking work:
 
@@ -15,23 +17,23 @@ The case it was made for is stacking work:
 
 Claude sees that **Usage cost toggle** worked on the branch `worktree-usage-cost` and opened pull request #148 against `main`. It starts from that branch and opens the new pull request with `worktree-usage-cost` as its base.
 
-## Link a session
+## Mention a session
 
-Type <Kbd shortcut="composer.mention" /> in the message box. The list has two groups:
+Type <Kbd shortcut="composer.mention" /> in the message box. The list has these groups:
 
 - **Sessions:** the sessions you can link, with their status, branch and how long ago they were active. With only `@`, it shows the four most recent sessions of this project. Type a word to look for a title, a branch or a first prompt. This project's sessions come first; once you type, up to three of other projects follow.
 - **Files:** as before. A search with a `/` or `.` in it is a path, so it only lists files.
+- **Companions:** your [companions](/companions/overview/), at the start of a message. Picking one sends your message to it, not to this session.
 
-Pick a session with <Kbd keys="arrowdown" /> and <Kbd keys="enter" />, or click it. Its name stays in your text, such as `@Usage cost toggle`, so the sentence still reads. The session also shows as a chip above the message, with its branch and pull request after the name.
+Pick a session with <Kbd keys="arrowdown" /> and <Kbd keys="enter" />, or click it. It shows as a tag in your text, where you put it, such as `@Usage cost toggle`, so the sentence still reads.
 
-- Click the chip to open the session beside this one.
-- Click × on the chip to remove the link. Removing the name from your text keeps the link; the chip is what counts.
+- To remove the link, point at the tag and click its **×**, or press <Kbd keys="backspace" /> right after it. The link goes with the tag.
 - You can link up to five sessions in one message. Two sessions with the same title get `(2)` after the second one's name.
 - The session you are in isn't listed. Sessions in Done only show when you type their full title.
 
 ### Start a new session linked to another
 
-Right-click a session in the sidebar and choose **New session linked to this one**, or run *New session linked to this one* from the command palette for the session you are in. New session opens on that session's project with the chip in place and its name in the box, ready for the rest of your prompt.
+Right-click a session in the sidebar and choose **New session linked to this one**, or run *New session linked to this one* from the command palette for the session you are in. New session opens on that session's project with the tag in the box, ready for the rest of your prompt.
 
 ### Steps of a pipeline
 
@@ -64,15 +66,34 @@ The pull request comes from the GitHub CLI (`gh`). Without it, or when you aren'
 
 Your message shows what you typed. Under it, a **Linked:** row for each session has its name, branch and pull request. Click the name to open the session beside this one. **What Claude got** shows the brief as Claude read it.
 
-When you edit a message and send it again, or take one back from Up next, its links come back as chips. The brief is written again when you send it, with what is true then.
+When you edit a message and send it again, or take one back from Up next, its links come back as tags. The brief is written again when you send it, with what is true then.
+
+## Let two sessions message each other
+
+A mention gives the agent a brief once. A link lets the agents of two sessions send each other messages and wait for each other's replies. Use it when two sessions build two halves of one thing.
+
+Choose **Link with a session…** in a session's **⋯** menu, or run it from the command palette. It lists the other sessions of this project, also those on your [connected computers](/other-computers/#agents-across-computers), which show the computer's name. Pick one, and both are linked.
+
+Each header then says *Linked with* and the other session's title. Click it for:
+
+- **Open**: go to the other session.
+- **Pause**, and later **Resume**: neither agent can message the other meanwhile.
+- **Unlink**: remove the link.
+
+Then say in your prompt what to ask, such as "agree on the response format with the session you're linked with". The messages show as rows in both conversations, so you can follow what they said. The agent that gets one is told it came from an agent, not from you.
+
+- **The sessions an agent starts** don't need a link. The agent hears back each time their turn ends, and can send them a follow-up.
+- **An agent can ask for a link** itself. You then get a card to allow it.
+- **On two computers**, both have to allow **Message**. When only one does, the link works one way, and the tooltip says so. See [Choose what agents may do](/other-computers/#choose-what-agents-may-do).
+- **A limit stops them** from going on for long without you: 20 messages an hour, and 8 before you write again. Change both in **Settings › Remote**, under **Messages between sessions**.
 
 ## Good to know
 
-- **Sessions that are gone:** a chip whose session was deleted is dashed and says **This session is gone**. Claude then only gets its name.
+- **Sessions that are gone:** when a linked session was deleted, Claude only gets its name, and you can't open it from the row under your message.
 - **Other repositories:** you can link a session of another project. Claude Code asks before it reads files outside the session's folder, as it always does.
 - **Search and titles:** search finds the words of a brief only in the session it is about, and a new session's title comes from what you typed, not from a brief.
-- **Your phone:** the remote app shows the links of a message, but you can't link sessions from it yet.
+- **Your phone:** the remote app shows the links of a message, and *Linked with…* under a session's title opens the other one. You can't make or change links from it.
 
 ## Related
 
-<Related pages={['sessions/conversation', 'sessions/catch-up', 'sessions/ask', 'new-session/queue', 'terminal-changes-git/git']} />
+<Related pages={['sessions/conversation', 'other-computers', 'sessions/seshboard-tools', 'sessions/catch-up', 'new-session/queue', 'terminal-changes-git/git']} />

@@ -92,7 +92,7 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
     detected: () => useProviders.getState().detected,
     claude: (state: ClaudeUpdateState | null) => useClaudeUpdate.setState({ state }),
     claudeState: () => useClaudeUpdate.getState().state,
-    /** The projects added (Settings › Projects' list), as the window has them. */
+    /** The projects added (Settings › Projects and sessions' list), as the window has them. */
     addedProjects: () => [...useProjects.getState().projects.values()].filter((p) => p.added).map((p) => p.root),
     profiles: () => useProfiles.getState().profiles.map((p) => ({ id: p.id, provider: p.provider ?? 'claude' })),
   };

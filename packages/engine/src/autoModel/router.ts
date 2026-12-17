@@ -4,7 +4,10 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { AUTO_TIERS, estimateVsOpus, isAutoEffort, isAutoTier, type AutoEffort, type AutoModelPrefs, type AutoTier, type LogLevel, type RouteResult, type TokenCounts } from '@seshboard/protocol';
 import type { SdkRuntime } from '../host/hostManager.ts';
+import { SDK_DELIVERY } from '../host/sdkDelivery.ts';
+import type { PreferredAnswer } from '../catchUp/providerFallback.ts';
 import { routingSystemPrompt, routingUserMessage } from './routingRules.ts';
+import { declineElicitation } from '../host/elicitation.ts';
 
 /** Why picking failed, as the first-turn line says it: "Auto couldn't pick a model (<reason>)". */
 export const ROUTE_FAILURES = {
@@ -122,7 +125,7 @@ export interface ModelRouterOptions {
   env: (profileId: string) => Promise<Record<string, string>>;
   claudePath: () => Promise<string | undefined>;
   ephemeral: { add(id: string): void; delete(id: string): void };
-  /** Settings › Conversation › Auto model, as main last sent them. */
+  /** Settings › New sessions › Auto model, as main last sent them. */
   prefs: () => AutoModelPrefs;
   /** Keeps a call's tokens for Usage, on the profile it ran on. */
   record: (profileId: string, entry: Omit<RoutingRecord, 'scope'>) => void;
@@ -133,6 +136,14 @@ export interface ModelRouterOptions {
   startMs?: number;
   /** Smoke runs and screenshots: answer from this instead of calling a model; `hold` never answers. */
   stub?: (prompt: string, allowed: readonly AutoTier[]) => Route | 'hold' | null;
+  /**
+   * The model picked in Settings › Conversation › Helper model, asked in place of Haiku (same system text and message).
+   * Null when none is picked or it wasn't asked; an unusable or missing answer falls through to Haiku. Its tokens are
+   * recorded on its own profile.
+   */
+  preferred?: (sessionId: string, input: string, system: string, timeoutMs: number, accept?: (text: string) => boolean) => Promise<PreferredAnswer | null>;
+  /** How long the picked model has in all (5 seconds: the session waits for the pick, and Haiku still has its turn after). */
+  preferredMs?: number;
 }
 
 export interface RouteParams {
@@ -170,6 +181,9 @@ export class ModelRouter {
       return done(null, answer ?? { failure: ROUTE_FAILURES.unusable }, 0);
     }
 
+    const picked = await this.askPreferred(params, allowed, lean);
+    if (picked) return done(picked.routeId, picked.route, picked.tokens);
+
     const sessionId = randomUUID();
     this.options.ephemeral.add(sessionId);
     let query: ReturnType<SdkRuntime['query']> | undefined;
@@ -200,8 +214,10 @@ export class ModelRouter {
           cwd: homedir(),
           env,
           pathToClaudeCodeExecutable: claudePath,
+          ...SDK_DELIVERY,
           sessionId,
           persistSession: false,
+          onElicitation: declineElicitation,
           model: 'haiku',
           systemPrompt: routingSystemPrompt(allowed, lean),
           // Only the prompt: no tools, no MCP servers, no settings files (and so no CLAUDE.md or memory).
@@ -242,6 +258,36 @@ export class ModelRouter {
     if (sum(tokens) > 0) this.options.record(params.profileId, { id: routeId, at: Date.now(), model, picked: parsed?.model ?? null, tokens });
     if (parsed) return done(routeId, parsed, sum(tokens));
     return done(sum(tokens) > 0 ? routeId : null, { failure: timedOut ? ROUTE_FAILURES.timeout : text !== null ? ROUTE_FAILURES.unusable : ROUTE_FAILURES.failed }, sum(tokens));
+  }
+
+  /** The picked helper model routes instead of Haiku. Null when it didn't give a usable pick: Haiku asks next. Never throws. */
+  private async askPreferred(params: RouteParams, allowed: readonly AutoTier[], lean: AutoModelPrefs['lean']): Promise<{ routeId: string; route: Route; tokens: number } | null> {
+    if (!this.options.preferred) return null;
+    try {
+      const result = await this.options.preferred('auto-model', routingUserMessage(params.prompt, params.imageCount), routingSystemPrompt(allowed, lean), this.options.preferredMs ?? 5_000, (text) => parseRoute(text, allowed) !== null);
+      if (!result) return null;
+      const route = result.answer === null ? null : parseRoute(result.answer, allowed);
+      const tokens = emptyTokens();
+      for (const usage of result.usage) for (const key of Object.keys(tokens) as Array<keyof TokenCounts>) tokens[key] += usage.tokens[key];
+      const routeId = randomUUID();
+      // A row that can't be kept must not throw away a good pick.
+      try {
+        // The pick, on the session's own profile with no tokens, so "by Auto" in Usage finds it there; the tokens go
+        // to the profile that spent them, one row per model.
+        if (route) this.options.record(params.profileId, { id: routeId, at: Date.now(), model: result.usage[0]?.model ?? 'unknown', picked: route.model, tokens: emptyTokens() });
+        for (const usage of result.usage) if (sum(usage.tokens) > 0) this.options.record(result.profileId, { id: randomUUID(), at: Date.now(), model: usage.model, picked: null, tokens: usage.tokens });
+      } catch (error) {
+        this.options.log('debug', `Auto model routing: the helper model's usage was not recorded (${(error as Error).message})`);
+      }
+      if (!route) {
+        this.options.log('debug', `Auto model routing: the helper model gave no usable pick, Haiku asks instead`);
+        return null;
+      }
+      return { routeId, route, tokens: sum(tokens) };
+    } catch (error) {
+      this.options.log('debug', `Auto model routing: the helper model failed (${(error as Error).message}), Haiku asks instead`);
+      return null;
+    }
   }
 }
 

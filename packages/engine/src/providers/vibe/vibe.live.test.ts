@@ -41,8 +41,12 @@ describe.skipIf(!cwd)('Mistral Vibe, live', () => {
       // The journal is written as it works: give the last step a moment.
       await new Promise((resolve) => setTimeout(resolve, 1500));
       const read = await adapter.source.messages(session.sessionId);
-      // The live messages are the ones the read gives, in the same order, under the same ids.
-      expect(live.map((m) => m.uuid)).toEqual(read.map((m) => m.uuid));
+      // The live messages are the ones the read gives, in the same order, under the same ids. The turn's end sends the
+      // whole turn again, and the transcript keeps the first message of each id: that is what is compared.
+      const kept = new Map<string, RawSessionMessage>();
+      for (const m of live) if (!kept.has(m.uuid)) kept.set(m.uuid, m);
+      expect([...kept.keys()]).toEqual(read.map((m) => m.uuid));
+      expect([...kept.values()].map((m) => m.message)).toEqual(read.map((m) => m.message));
       expect(read.some((m) => JSON.stringify(m.message).includes('"name":"Bash"'))).toBe(true);
       expect((await adapter.source.list()).map((s) => s.sessionId)).toContain(session.sessionId);
       expect(adapter.files.files().has(session.sessionId)).toBe(true);

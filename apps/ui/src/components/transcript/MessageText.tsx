@@ -17,6 +17,8 @@ export interface SkimValue {
   latest: { turn: Turn; tests: CatchUpTests } | null;
   /** Find is open: it works on the whole text, as Full shows it. The text only changes colour, so nothing moves. */
   finding: boolean;
+  /** Thinking Skim folds (a finished turn's): Show thinking doesn't open it, also where each step is a row. */
+  foldedThinking: ReadonlySet<string>;
 }
 
 export const SkimContext = createContext<SkimValue | null>(null);

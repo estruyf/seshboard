@@ -110,7 +110,7 @@ function SettingRow({ label, detail, children }: { label: string; detail: string
 type Asking = { mode: 'turn-on' | 'shorter' | 'archive'; afterDays: number; due: ManagerRow[]; apply(): void };
 
 /**
- * Settings › Sessions: how long finished sessions stay in the sidebar, whether archived ones go to the Trash and when,
+ * Settings › Projects and sessions: how long finished sessions stay in the sidebar, whether archived ones go to the Trash and when,
  * Claude Code's own clean-up per profile, and every session in one table to find, unarchive and delete.
  */
 export function SessionsSettings({ scrollRef }: { scrollRef: RefObject<HTMLDivElement | null> }) {
@@ -380,7 +380,14 @@ function SessionOverview({ rows, now, scrollRef }: { rows: readonly ManagerRow[]
     const list = listRef.current;
     const scroller = scrollRef.current;
     if (!list || !scroller) return;
-    setScrollMargin(list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
+    const measure = () => setScrollMargin(list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
+    measure();
+    // The settings above the table change height by themselves (Clone from GitHub's folder, once it has loaded).
+    const page = list.closest('[data-settings-page]');
+    if (!page) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(page);
+    return () => observer.disconnect();
   }, [scrollRef, lines.length, filters.review]);
   const virtualizer = useVirtualizer({
     count: lines.length,

@@ -4,6 +4,8 @@ import { mcpAppToolPolicy } from './mcpApps.ts';
 describe('mcpAppToolPolicy', () => {
   it('lets apps call a tool unless its visibility leaves them out', () => {
     expect(mcpAppToolPolicy('refresh', { name: 'refresh' })?.callable).toBe(true);
+    // Copilot's normalised copy of `_meta.ui`.
+    expect(mcpAppToolPolicy('internal', { name: 'internal', ui: { visibility: ['model'] } })?.callable).toBe(false);
     expect(mcpAppToolPolicy('refresh', { _meta: { ui: { visibility: ['model', 'app'] } } })?.callable).toBe(true);
     expect(mcpAppToolPolicy('refresh', { _meta: { ui: { visibility: ['app'] } } })?.callable).toBe(true);
     expect(mcpAppToolPolicy('delete_all', { _meta: { ui: { visibility: ['model'] } } })?.callable).toBe(false);

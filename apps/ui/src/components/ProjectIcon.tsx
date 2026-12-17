@@ -54,7 +54,7 @@ function sampleIcon(icon: Icon): Promise<string | null> {
  * without a folder, and for quick questions, which have no project colour.
  */
 export function useProjectColor(project: ProjectInfo | undefined, root: string | null): string | null {
-  const question = useProjects((s) => isQuestionsFolder(root, s.questionsDir) || companionOfFolder(root, s.companionFolders) !== null);
+  const question = useProjects((s) => isQuestionsFolder(root, s.questionsDirs) || companionOfFolder(root, s.companionFolders) !== null);
   const icon = project?.icon ?? null;
   // Compared by key: the projects list comes back as new objects on every reload.
   const key = icon ? iconKey(icon) : null;
@@ -102,11 +102,11 @@ function RemoteProjectIcon({ root, size, name, letters, computerId }: { root: st
 }
 
 function ProjectTile({ project, root, size, name: given, letters }: { project: ProjectInfo | undefined; root: string; size: number; name?: string; letters: 1 | 2 }) {
-  const question = useProjects((s) => given === undefined && isQuestionsFolder(root, s.questionsDir));
+  const question = useProjects((s) => given === undefined && isQuestionsFolder(root, s.questionsDirs));
   // A companion's folder: its mark and its name, never the folder's id.
   const companion = useProjects((s) => (given === undefined ? (companionOfFolder(root, s.companionFolders)?.name ?? null) : null));
   const name = given ?? companion ?? project?.name ?? basename(root);
-  // Project colours off (Settings › Theme): pictures and emoji in grey, letters in grey on a neutral tile.
+  // Project colours off (Settings › Appearance): pictures and emoji in grey, letters in grey on a neutral tile.
   const colored = usePreferences((s) => s.prefs.projectColors);
   if (companion !== null) return <CompanionFolderAvatar root={root} size={size} fallback={<ProjectTileView project={project} name={name} size={size} letters={letters} colored={colored} companion />} />;
   return <ProjectTileView project={project} name={name} size={size} letters={letters} colored={colored} question={question} />;

@@ -124,6 +124,19 @@ describe('catch-up cards', () => {
     expect(card).toMatchObject({ source: 'fallback', did: ['Edited a.ts', 'Ran the tests'] });
   });
 
+  it('gives companions, the sidebar and briefs their lines when Haiku is off', async () => {
+    useModel = false;
+    const catchUp = service();
+    playTurn(catchUp);
+    catchUp.messages(SESSION, [assistant('a9', [{ type: 'text', text: 'The helper a.ts shouts now.\n\nShould I also update the docs?\n\n<!-- keep: "Should I" -->' }])]);
+    const card = (await catchUp.turnEnded(SESSION, { ok: true, error: null }))!;
+    expect(asked).toEqual([]);
+    // Skim's keep line is not the end of the reply: the question is.
+    expect(card.need).toEqual({ kind: 'reply', title: 'Answer Claude’s question', text: 'Should I also update the docs?' });
+    expect(card.did[0]).toBe('The helper a.ts shouts now.');
+    expect(card.reviewMinutes).toBeGreaterThan(0);
+  });
+
   it('never sends what was in a file to the summary', async () => {
     const catchUp = service();
     playTurn(catchUp);

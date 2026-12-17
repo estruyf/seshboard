@@ -17,4 +17,11 @@ describe('workingLabel', () => {
     expect(workingLabel({ waiting: true, compacting: false, block: undefined, retry })).toBe('Waiting for you');
     expect(workingLabel({ waiting: false, compacting: false, block: undefined, retry: null })).toBe('Working');
   });
+
+  it('says what the agent waits on of its own after a retry, before what it is doing', () => {
+    const waitLine = 'Starting MCP servers';
+    expect(workingLabel({ waiting: false, compacting: false, block: { kind: 'thinking', text: '' }, waitLine })).toBe(waitLine);
+    expect(workingLabel({ waiting: false, compacting: false, block: undefined, retry: 'API error, retrying', waitLine })).toBe('API error, retrying');
+    expect(workingLabel({ waiting: true, compacting: false, block: undefined, waitLine })).toBe('Waiting for you');
+  });
 });

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { BUILTIN_PROFILE_ID, RpcError, SESSION_PROVIDERS, type ClaudeProfile, type OptionalProvider, type ProfileColor, type ProfileDefaults, type ProfilesSnapshot, type SessionProvider } from '@seshboard/protocol';
+import { BUILTIN_PROFILE_ID, ModelMenu, RpcError, SESSION_PROVIDERS, type ClaudeProfile, type OptionalProvider, type ProfileColor, type ProfileDefaults, type ProfilesSnapshot, type SessionProvider } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import { parseDefaults } from '../projects/projectRegistry.ts';
 
@@ -70,8 +70,10 @@ export function readProfileDefaults(json: string | null): ProfileDefaults {
     raw = json ? JSON.parse(json) : {};
   } catch {}
   const { branch: _branch, defaultBranch: _defaultBranch, baseRef, ...defaults } = parseDefaults(raw);
+  // A project has no model menu: it is read on its own.
+  const menu = ModelMenu.safeParse((raw as Record<string, unknown> | null)?.modelMenu);
   // A branch to start a worktree from belongs to a repository, as `branch` does.
-  return { ...defaults, baseRef: baseRef === 'fresh' || baseRef === 'head' ? baseRef : null };
+  return { ...defaults, baseRef: baseRef === 'fresh' || baseRef === 'head' ? baseRef : null, ...(menu.success ? { modelMenu: menu.data } : {}) };
 }
 
 const COLORS: readonly ProfileColor[] = ['yellow', 'blue', 'green', 'purple', 'red', 'orange', 'gray'];

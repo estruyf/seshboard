@@ -32,11 +32,13 @@ export interface NotifierOptions {
   /** The session the user is looking at in the window in front (reported by its renderer). */
   focusedSession: () => string | null;
   openSession: (sessionId: string) => void;
+  /** A session went on under another id (/clear): main keeps what it holds by id (pop-outs, browser windows) under the new one. */
+  sessionMoved?: (from: string, to: string) => void;
   /** Upcoming, with a schedule's run in view (a scheduled run that went to the queue, was skipped or didn't start). */
   openUpcoming?: (scheduleId: string) => void;
   /** A trigger's project on its Triggers tab (an issue picked up, a trigger that paused). */
   openTriggers?: (projectRoot: string) => void;
-  /** Settings › Sync (a sync issue to fix). */
+  /** Settings › Sync and backup (a sync issue to fix). */
   openSyncSettings?: () => void;
   /** Device sync's issues notified once each: read at start and kept (main keeps them in its data folder). */
   syncNotified?: { load(): string[]; save(keys: string[]): void };
@@ -44,13 +46,13 @@ export interface NotifierOptions {
   showAllSessions: () => boolean;
   /** Where companions keep their folders (`~/.seshboard/companions`): their chats are named without the folder. */
   companionsFolder?: () => string | null;
-  /** Settings › Notifications: notifications on or off, and the sounds. */
+  /** Settings › Attention: notifications on or off, and the sounds. */
   alerts: () => AlertPrefs;
   /** Settings › Usage: Large context, and how a cost reads. */
   cachePrefs: () => CacheReminderPrefs;
   sounds: SoundPlayer;
   /**
-   * Settings › Theme › App icon on Windows and Linux: the colourway's file for the notification's icon, or undefined for
+   * Settings › Appearance › App icon on Windows and Linux: the colourway's file for the notification's icon, or undefined for
    * the app's own. macOS always shows the bundle's icon on notifications.
    */
   notificationIcon?: () => string | undefined;
@@ -236,6 +238,7 @@ export class Notifier {
       this.handle(this.attention.onHost(info));
       this.cache.onHost(info);
     });
+    on('session.idChanged', ({ from, to }) => this.options.sessionMoved?.(from, to));
     on('session.permission', (request) => this.handle(this.attention.onPermission(request)));
     on('session.permissionResolved', ({ requestId }) => {
       this.attention.onPermissionResolved(requestId);
@@ -378,7 +381,7 @@ export class Notifier {
   }
 
   /**
-   * Settings › Notifications' "Send a test notification": one like a Needs you notification, with its sound when
+   * Settings › Attention's "Send a test notification": one like a Needs you notification, with its sound when
    * sounds are on. It is never for the session on screen, so it always shows.
    */
   test(): void {
@@ -401,7 +404,7 @@ export class Notifier {
       // A session's event goes by its state's row in Settings › Attention; the test is a Needs you as Push shows it.
       const state = test ? null : attentionStateOf(event);
       const alert = alertFor(event.kind, suppressed, prefs, Date.now(), state);
-      // A companion's view holds what comes from outside its world (Settings › Notifications); leaving sums it up.
+      // A companion's view holds what comes from outside its world (Settings › Attention); leaving sums it up.
       const held = !test && !suppressed && heldByCompanionView(event, this.companionView, prefs.companionViewHold ?? 'questions');
       if (held && (alert.notify || alert.sound)) this.viewHeld++;
       // Do not disturb held what would have shown or played: the summary at its end counts it.
@@ -519,7 +522,7 @@ export class Notifier {
     this.options.working?.(this.attention.working());
     const needsYou = this.attention.badge();
     this.options.counts?.({ working: this.attention.workingCount(), needsYou });
-    // Settings › Attention: each waiting session whose state counts in the Dock. Settings › Notifications: due reminders
+    // Settings › Attention: each waiting session whose state counts in the Dock. Its Reminders: due reminders
     // can count too (off by default).
     const prefs = this.options.alerts();
     const waiting = prefs.attention ? badgeCount(this.waits(), prefs.attention) : needsYou;

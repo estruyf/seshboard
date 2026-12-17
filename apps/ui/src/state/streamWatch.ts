@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { clearStreaming } from './streamingStore.ts';
+import { clearToolOutputs } from './toolOutputStore.ts';
 import { canSee, createWatchCounts } from './streamWatchCounts.ts';
 
 /**
@@ -51,6 +52,7 @@ export function useStreamWatch(sessionId: string | null): void {
       if (!counts.remove(sessionId)) return;
       void client.call('stream.unwatch', { sessionId }).catch(() => {});
       clearStreaming(sessionId);
+      clearToolOutputs(sessionId);
     };
   }, [client, sessionId, visible]);
 }

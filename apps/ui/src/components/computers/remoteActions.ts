@@ -58,11 +58,11 @@ export async function reopenRemote(client: RpcClient<Contract> | null, target: P
 }
 
 /** Stop on another computer: the run that goes on in its tree, and Claude's turn in the session (a run row has none). */
-export async function stopRemote(client: RpcClient<Contract> | null, target: RemoteTarget): Promise<void> {
+export async function stopRemote(client: RpcClient<Contract> | null, target: RemoteTarget, tasks = false): Promise<void> {
   if (!client) return;
   const run = target.treeRunId ? remoteRunState(target.computerId, target.treeRunId) : null;
   if (run && runIsActive(run)) await callComputer(client, target.computerId, 'runs.stop', { runId: run.run.id });
-  if (!target.runRow) await callComputer(client, target.computerId, 'session.interrupt', { sessionId: target.sessionId });
+  if (!target.runRow) await callComputer(client, target.computerId, 'session.interrupt', { sessionId: target.sessionId, ...(tasks ? { stopTasks: true } : {}) });
 }
 
 /**
@@ -78,6 +78,12 @@ export async function respondRemote(client: RpcClient<Contract>, computerId: str
     return false;
   }
 }
+
+/** Loads one text of an approval card on another computer in full, for `ComputerPrompt`. */
+export const approvalTextOf =
+  (client: RpcClient<Contract>, computerId: string, requestId: string) =>
+  async (block: number): Promise<string> =>
+    (await callComputer(client, computerId, 'session.approvalText', { requestId, block })).text;
 
 /** Opens New session with another computer picked in Run on, and one of its projects when given. */
 export function newSessionOn(computerId: string, projectId?: string | null): void {

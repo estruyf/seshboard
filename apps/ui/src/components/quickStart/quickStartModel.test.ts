@@ -24,6 +24,7 @@ import {
   lastSession,
   quickListSection,
   firstActive,
+  pointerMoved,
   startProblem,
   tokenLabel,
   whereLabel,
@@ -221,6 +222,13 @@ describe('the sections', () => {
     expect(firstActive(rows, { typed: true, attached: false })).toBe(0);
     expect(firstActive(rows, { typed: true, attached: true })).toBe(0);
     expect(firstActive(rows.filter((r) => r.kind !== 'project'), { typed: false, attached: true })).toBe(0);
+  });
+
+  it('selects a row under the pointer only once the pointer moves, not when the panel opens under it', () => {
+    const rest = { x: 960, y: 600 };
+    expect(pointerMoved(null, rest)).toBe(false);
+    expect(pointerMoved(rest, { ...rest })).toBe(false);
+    expect(pointerMoved(rest, { x: 960, y: 601 })).toBe(true);
   });
 
   it('moves with ↑ and ↓, staying at the ends', () => {

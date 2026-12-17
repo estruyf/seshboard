@@ -1,0 +1,119 @@
+---
+title: Build a canvas
+description: Type /create-canvas, say what it should do, and an agent builds the canvas. What a canvas can do, its files, its icon and its colours.
+sidebar:
+  badge: New
+---
+
+import Kbd from '../../../components/Kbd.astro';
+import { Aside, FileTree, Steps } from '@astrojs/starlight/components';
+import Related from '../../../components/Related.astro';
+
+An agent can build a [canvas](/canvases/overview/) for you from one sentence. It works with every agent Seshboard runs. You can also write one by hand: it is a small Node program that shows a web page.
+
+## Ask an agent
+
+<Steps>
+
+1. Type `/create-canvas` in the message box, in a session or in [New session](/new-session/form/), and press <Kbd keys="enter" />. Or run *Create a canvas…* in the [command palette](/command-palette/).
+
+2. Choose who it is for: **this project** or **all my projects**. The first saves it in the repository, the second in your own canvases.
+
+3. Say what it should do, such as "list the open pull requests that wait for my review, oldest first, with a button to start a review".
+
+4. Send. Seshboard adds the steps for the agent: how to write a canvas, where to put it, and which colours to use.
+
+5. The agent opens the canvas when it is done. Read what it made and press **Trust and run**.
+
+</Steps>
+
+For one of your own canvases, the agent asks which projects it works on and shows its settings on a card before it saves them.
+
+## Change it
+
+Choose **Change with an agent…** in the canvas's ⋯ menu and say what should be different.
+
+- For one of your own canvases, the message box beside it starts a session in the canvas's folder.
+- For a project's canvas, the text goes in the message box of the session you are in.
+
+Nothing is sent until you press Send. If the canvas failed, its error and log go along. When the agent is done, choose **Restart with its latest code**. Seshboard asks for your trust again, because the code changed.
+
+## What a canvas can do
+
+| What | How it shows |
+|---|---|
+| **Fill a message** | Puts text, files, lines of a file, a pull request or an issue in the message box. It never sends. |
+| **Work on another project** | Opens New session on the project of a pull request, or offers to clone it when you don't have it. |
+| **Hand work to a companion** | Puts the message in the chat of a [companion](/companions/overview/) you attached to it. |
+| **Start sessions** | Up to 10 at once, after you say yes in a dialog that lists them. |
+| **Read your sessions** | Lists them with their state, project and branch, and brings one to the front. |
+| **Read your numbers** | Your plan's [usage](/usage/), your tokens and your [activity](/sessions/activity/) per day. |
+| **Open things** | A web page in Seshboard's [browser](/browser/overview/), or a file in your editor. |
+| **Get your attention** | A count or a short word on its icon, and a notification: at most one a minute and ten an hour. |
+| **Give the agent actions** | Such as "open this item" or "what is selected now", so the agent beside it can use the canvas. |
+| **Have settings** | Seshboard shows them as a form in **Settings › Canvases**. |
+
+Because it runs on your computer, a canvas can also read files and call tools such as `gh`, as any script can.
+
+## The files
+
+A canvas is a folder with a `canvas.mjs` in it. The folder's name is its ID: lowercase letters, digits and dashes.
+
+<FileTree>
+
+- .seshboard
+  - canvases
+    - release-board
+      - canvas.mjs the canvas, required
+      - icon.svg its own icon
+      - settings.json only for your own canvases
+      - web
+        - index.html the page, or any files you like
+
+</FileTree>
+
+Seshboard starts `canvas.mjs` with Node. There is no install step: `@seshboard/canvas` is there when Seshboard runs it. This is the smallest canvas that works:
+
+```js
+import { createServer } from 'node:http';
+import { canvas, serve } from '@seshboard/canvas';
+
+let server;
+
+serve(canvas({
+  api: 1,
+  name: 'Hello',
+  description: 'Says hello',
+  icon: 'rocket',
+  async open() {
+    if (!server) {
+      server = createServer((request, response) => {
+        response.setHeader('content-type', 'text/html');
+        response.end('<!doctype html><body style="background: var(--sb-bg); color: var(--sb-text)">Hello</body>');
+      });
+      await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
+    }
+    return { url: `http://127.0.0.1:${server.address().port}/` };
+  },
+}));
+```
+
+The page has to come from your own computer (`127.0.0.1` or `localhost`). Keep data out of the canvas's folder: each canvas gets a data folder of its own.
+
+## Icon
+
+Give a canvas an icon by name, as `icon: 'rocket'` above, or put an `icon.svg` next to `canvas.mjs`. Your own icon is a line drawing in a 24 by 24 box, without colours: Seshboard draws it in the text colour, so it fits light and dark. Without an icon, a canvas shows its first letter.
+
+You can ask the agent: "make an icon for this canvas".
+
+## Colours and fonts
+
+Seshboard gives each canvas the colours of your [theme](/themes/built-in/) as CSS variables, such as `--sb-bg`, `--sb-text` and `--sb-accent`, and its fonts as `--sb-font-sans` and `--sb-font-mono`. They follow light and dark, and change when you pick another theme. An agent uses them unless you ask for other colours.
+
+<Aside type="tip">
+The full description of the SDK, with every call and setting, is in [Canvases](https://github.com/estruyf/seshboard/blob/main/docs/canvases.md) on GitHub. An agent reads the same rules before it starts, so you don't have to paste them.
+</Aside>
+
+## Related
+
+<Related pages={['canvases/overview', 'sessions/saved-prompts', 'sessions/seshboard-tools', 'themes/custom', 'companions/overview']} />

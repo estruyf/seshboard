@@ -1,5 +1,5 @@
 import { randomUUID, type UUID } from 'node:crypto';
-import type { CanUseTool, HookCallback, ModelInfo, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, HookCallback, ModelInfo, OnElicitation, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, liveStepOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, type CacheTtl } from '@seshboard/protocol';
 import type {
   Effort,
@@ -20,9 +20,10 @@ import type {
 import type { RawSessionMessage } from '../claude/transcript.ts';
 import { pluginsFromInit, readCapabilities } from './capabilities.ts';
 import { apiRetryOf, refusalOf, supersededBy } from './apiRetry.ts';
+import { systemNoticeOf } from './systemNotice.ts';
 import { commandEcho } from './commandEcho.ts';
 import { FAST_CREDITS_NOTIFICATION, FAST_CREDITS_OUT, fastModeReport } from './fastMode.ts';
-import { isReadOnlyTool, READ_ONLY_STEP_REASON } from './sideQuestions.ts';
+import { isReadOnlyTool, READ_ONLY_STEP_REASON, refusalFor } from './sideQuestions.ts';
 import { InputQueue } from './inputQueue.ts';
 import { sessionFolder } from './sessionFolder.ts';
 import { modsBridge } from './modsBridge.ts';
@@ -32,6 +33,11 @@ import { limitStop, type LimitStop, type RateLimitUpdate } from '../usageLimit/u
 import { isSignInError } from '../signIn/signInError.ts';
 import type { McpStdioServer } from '../providers/provider.ts';
 import { applyTaskMessage, endWorkflows } from './workflowRuns.ts';
+import { SDK_DELIVERY } from './sdkDelivery.ts';
+import { declineElicitation } from './elicitation.ts';
+
+/** The calls Claude Code can send to the background (Ctrl+B): a command and an agent. */
+const BACKGROUNDABLE_TOOLS: ReadonlySet<string> = new Set(['Bash', 'Task', 'Agent']);
 
 /** Starts the Claude Code process for a host. Real hosts use the SDK's `query()` (or a pre-warmed one). */
 export type StartQuery = (args: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | Promise<Query>;
@@ -111,13 +117,15 @@ export interface HostConfig {
   env: Record<string, string>;
   claudePath: string | undefined;
   canUseTool: CanUseTool;
+  /** An MCP server asks you something mid-call (docs/providers.md#mcp-elicitations): a card. Without it, declined. */
+  onElicitation?: OnElicitation;
   /** The SDK's messages for a usage limit that was reached (`limitPrefixes`); empty when this SDK has none. */
   limitPrefixes?: readonly string[];
   /** Show mods (Settings › Mods): attach when Claude Code can draw mods. On unless said otherwise. */
   showMods?: boolean;
-  /** Use Claude in Chrome (Settings › General): start Claude Code with `--chrome`. Off unless said otherwise. */
+  /** Use Claude in Chrome (Settings › New sessions): start Claude Code with `--chrome`. Off unless said otherwise. */
   chrome?: boolean;
-  /** Visuals in replies (Settings › General): Seshboard's `visualize` MCP server, with its two tools allowed. */
+  /** Visuals in replies (Settings › New sessions): Seshboard's `visualize` MCP server, with its two tools allowed. */
   visualize?: McpStdioServer | null;
   /** The browser tools: Seshboard's `browser` MCP server, tied to this session. Its bridge checks sites and asks. */
   browser?: McpStdioServer | null;
@@ -130,6 +138,8 @@ export interface HostConfig {
   scopeGuard?: (toolName: string, input: Record<string, unknown>, toolUseId: string | null) => { decision: 'deny' | 'ask'; reason: string } | null;
   /** Let the agent mark its key sentences (Settings › Conversation): `SKIM_MARKS_PROMPT` goes after Claude Code's prompt. */
   skimMarks?: boolean;
+  /** Show thinking (Settings › Conversation): Claude Code sends its thinking as text, whatever `showThinkingSummaries` says. */
+  showThinking?: boolean;
   /** The orchestrator's tools (docs/orchestrator.md): Seshboard's `orchestrator` MCP server, tied to this session. */
   orchestrator?: McpStdioServer | null;
   /** Any other session's start_session (docs/orchestrator.md): Seshboard's `seshboard` MCP server, tied to this session. */
@@ -153,6 +163,9 @@ export const systemPromptFor = (skimMarks: boolean | undefined, extra?: string |
   const append = [skimMarks ? SKIM_MARKS_PROMPT : null, extra?.trim() || null].filter(Boolean).join('\n\n');
   return append ? { type: 'preset', preset: 'claude_code', append } : { type: 'preset', preset: 'claude_code' };
 };
+
+/** A level Claude Code has: its own list never has `minimal` (Codex's), so a stray one runs as low. */
+export const claudeEffort = (effort: Effort): Exclude<Effort, 'minimal'> => (effort === 'minimal' ? 'low' : effort);
 
 /** Said instead of the SDK's own error when no `claude` was found, so the fix is clear. */
 export const CLAUDE_MISSING_MESSAGE = 'Claude Code isn’t installed, or Seshboard can’t find it. Install it, then try again.';
@@ -192,15 +205,24 @@ export interface TurnOutcome {
 /** How a turn ended, from its `result`: Claude Code's first error, or its text when it flagged the result as one. */
 export function resultOutcome(message: Extract<SDKMessage, { type: 'result' }>): { ok: boolean; error: string | null } {
   if (message.subtype === 'success' && !message.is_error) return { ok: true, error: null };
+  // Auto mode could not check an action: the result is an error whose `result` is Claude's last text, not a reason.
+  const unchecked = uncheckedTools(message);
+  if (unchecked.length > 0) return { ok: false, error: `Auto mode could not check ${unchecked.join(', ')}, so Claude Code did not run it.` };
   const errors = (message as { errors?: unknown }).errors;
   const first = Array.isArray(errors) ? errors.find((e): e is string => typeof e === 'string' && e.trim() !== '') : undefined;
   const text = message.subtype === 'success' ? message.result : undefined;
   return { ok: false, error: (first ?? text ?? null)?.trim().slice(0, 300) || null };
 }
+
+/** The tools of the actions auto mode could not check in a turn (`permission_denials` with `auto_mode_unchecked`), once each. */
+export function uncheckedTools(message: Extract<SDKMessage, { type: 'result' }>): string[] {
+  const denials = (message as { permission_denials?: Array<{ tool_name?: unknown; auto_mode_unchecked?: unknown }> }).permission_denials ?? [];
+  return [...new Set(denials.flatMap((d) => (d.auto_mode_unchecked && typeof d.tool_name === 'string' ? [d.tool_name] : [])))];
+}
 const STREAM_FLUSH_MS = 30;
 
 /** The longest suggested reply kept: a predicted next message is short, and a long one is no quick reply. */
-const SUGGESTION_MAX = 500;
+export const SUGGESTION_MAX = 500;
 
 /** The tools of Seshboard's `visualize` server, as Claude Code names them: allowed without asking. */
 const VISUALIZE_TOOLS = ['mcp__visualize__read_me', 'mcp__visualize__show_widget'];
@@ -209,8 +231,12 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
   const options: Options = {
     cwd: config.cwd,
     // Session state events drive the status dot; they are opt-in.
-    env: { ...config.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
+    // Auto mode's check can be out (a gateway that drops it): since SDK 0.3.337 Claude Code then ends the run with an error
+    // and exits, which would end the session. The opt-out keeps the session alive; the refused call is still in the result's
+    // `permission_denials`. Whether a streaming session exits too can't be told from the SDK's types or notes.
+    env: { ...config.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1' },
     pathToClaudeCodeExecutable: config.claudePath,
+    ...SDK_DELIVERY,
     systemPrompt: systemPromptFor(config.skimMarks, config.appendSystem),
     ...(config.title ? { title: config.title } : {}),
     settingSources: ['user', 'project', 'local'],
@@ -219,12 +245,23 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     // Claude Code predicts your next message after each turn ("go", "yes, run it"): the message box offers it to send.
     // It reuses the turn's prompt cache, so it costs next to nothing. A read-only step has nobody to answer it.
     ...(config.readOnly ? {} : { promptSuggestions: true }),
+    // A background agent's row says what it does now ("Analyzing the login module"): a short question in a fork of the agent.
+    ...(config.readOnly ? {} : { agentProgressSummaries: true }),
     permissionMode: config.permissionMode,
     canUseTool: config.canUseTool,
+    // A read-only step has nobody to answer an MCP server's question.
+    onElicitation: !config.readOnly && config.onElicitation ? config.onElicitation : declineElicitation,
+    // Where auto mode can't check an action (behind a gateway that drops its check), the call comes to canUseTool as a
+    // card instead of being refused: a person answers every session's cards, and a pipeline's autoAnswer stands in.
+    askWhenAutoModeCannotCheck: true,
+    // Stop aborts the turn and spares what runs in the background (agents, workflows, shell commands): the background
+    // list has a Stop for each task, and the places that must end everything stop the tasks too (`interrupt('stop')`).
+    // Without this Claude Code kills them all with every Stop.
+    perTaskStopAffordance: true,
     stderr: (data) => log('debug', `[claude] ${data.trimEnd()}`),
   };
   if (config.model) options.model = config.model;
-  if (config.effort) options.effort = config.effort;
+  if (config.effort) options.effort = claudeEffort(config.effort);
   const fallback = usableFallback(config.fallbackModel, config.model);
   if (fallback) options.fallbackModel = fallback;
   if (config.planModeInstructions?.trim()) options.planModeInstructions = config.planModeInstructions.trim();
@@ -232,8 +269,8 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     // Every tool call goes through it, whatever the mode or the settings allow.
     const guard: HookCallback = async (hook) => {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
-      const allowed = isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
-      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: READ_ONLY_STEP_REASON }) } };
+      const allowed = isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, config.cwd);
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: refusalFor(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, READ_ONLY_STEP_REASON) }) } };
     };
     options.hooks = { PreToolUse: [{ hooks: [guard] }] };
   } else if (config.scopeGuard) {
@@ -474,6 +511,18 @@ export class SessionHost {
         this.loop(query).catch((error: unknown) => this.events.log('error', `Session ${this.sessionId} broke: ${(error as Error).message}`));
         this.mods.setBridge(modsBridge(query));
         void this.readInitCapabilities(query);
+        // Show thinking: only how thinking is sent, never whether it happens (`thinking` in the options would turn it on for
+        // a user who set it off). The SDK doc says null lifts a limit, but checked live (Haiku 4.5, Sonnet 4.6, Opus 4.6) a
+        // session with thinking off (MAX_THINKING_TOKENS=0, or alwaysThinkingEnabled false) stayed off, and one that thinks
+        // sent summarised text. The display lasts for the rest of the session. A new, a resumed and a pre-warmed process
+        // all start here, so all get it.
+        // shortcut: the query only exists after startQuery, so this reaches Claude Code right behind the first prompt, not
+        // before it; in the check it was in time, and a turn that beat it shows its thinking folded, as before.
+        if (this.config.showThinking) {
+          Promise.resolve()
+            .then(() => query.setMaxThinkingTokens(null, 'summarized'))
+            .catch((error: unknown) => this.events.log('debug', `Show thinking: summarised thinking was not set (${(error as Error).message})`));
+        }
         return query;
       },
       (error: unknown) => {
@@ -488,6 +537,14 @@ export class SessionHost {
   /** Whether Claude is in the middle of a turn (working, or waiting on you). */
   get busy(): boolean {
     return this.info.state === 'running' || this.info.state === 'needs-you';
+  }
+
+  /**
+   * Whether a Stop would stop a turn: one is starting or working. A turn that ended on its own while background tasks run
+   * (Claude Code says no `idle` then) is not one, so a Stop there has no end to report.
+   */
+  get inTurn(): boolean {
+    return this.info.state === 'starting' || (this.busy && (this.turnOpen || this.info.backgroundTasks.length === 0));
   }
 
   /**
@@ -541,6 +598,11 @@ export class SessionHost {
   /** `uuid`: a message sent again keeps the one it had, so the transcript shows it once. */
   private push(typed: string, attachments: readonly ImageAttachment[], after?: Promise<unknown>, uuid: UUID = randomUUID()): string {
     this.early?.push({ uuid, text: typed, attachments });
+    this.turnOpen = true;
+    // Idle only because a stopped turn's tasks still run (Claude Code says no `idle` then): the message starts a turn.
+    if (this.info.state === 'idle' && this.info.backgroundTasks.length > 0) this.update({ state: 'running' });
+    // A new turn: what the last one ended with is old news if the process fails now.
+    this.uncheckedError = null;
     const text = this.events.expand ? this.expandSafely(typed) : typed;
     const content = [
       ...attachments.map((a) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: a.mediaType, data: a.data } })),
@@ -571,6 +633,8 @@ export class SessionHost {
 
   /** You stopped Claude in this turn: its end is a stop, whatever the result says. */
   private stopRequested = false;
+  /** A turn has started and its result has not come yet: a turn of Claude's own after a task ended counts too. */
+  private turnOpen = false;
   /** Why the queue isn't sending by itself (see `SessionHostInfo.queueHold`). */
   private queueHold: SessionHostInfo['queueHold'] = null;
   /**
@@ -704,10 +768,19 @@ export class SessionHost {
   /**
    * Stops Claude's turn. `hold`: stopping Claude is not a reason to fire off what is queued, so it waits for you.
    * `continue`: Up next moves on once the turn has ended (Stop on a phone, where Send next is out of reach).
+   * `background`: a plain stop spares the background tasks (`perTaskStopAffordance`); `stop` ends them too, first, so a
+   * task that ends cannot start a turn of Claude's own before the interrupt reaches it.
    */
-  async interrupt(upNext: 'hold' | 'continue' = 'hold'): Promise<void> {
+  async interrupt(upNext: 'hold' | 'continue' = 'hold', background: 'spare' | 'stop' = 'spare'): Promise<void> {
+    // A turn that ended on its own while tasks run (Claude Code says no `idle` then): there is no turn to stop, so no
+    // result will come for this interrupt, and the session is idle as far as you are concerned.
+    const hadTasks = this.info.backgroundTasks.length > 0;
+    if (background === 'stop') await this.stopBackground();
+    // Worked out after the tasks are stopped: one that ended meanwhile may have started a turn of Claude's own.
+    const noTurn = hadTasks && this.busy && !this.turnOpen;
     if (this.busy) {
-      this.stopRequested = true;
+      // With no turn to stop, a flag set here would make Claude's next turn of its own end as stopped.
+      if (!noTurn) this.stopRequested = true;
       if (upNext === 'hold') this.holdQueue('stopped');
       else if (this.queueHold) {
         this.queueHold = null;
@@ -715,11 +788,33 @@ export class SessionHost {
       }
     }
     await (await this.query)?.interrupt();
+    if (noTurn && !this.turnOpen && this.info.state === 'running') {
+      this.update({ state: 'idle' });
+      this.becameIdle();
+    }
+  }
+
+  /**
+   * Ctrl+B: sends the shell commands and subagents the turn waits for to the background, each by its call's id (the SDK
+   * says false only for an id that matched nothing in the foreground). The SDK throws when background tasks are turned
+   * off for the session (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`): that goes up as it says.
+   */
+  async background(): Promise<boolean> {
+    const query = await this.query;
+    if (!query) return false;
+    const sent = await Promise.all([...this.foregroundCalls].map((id) => query.backgroundTasks(id)));
+    return sent.some(Boolean);
   }
 
   /** Stops one background task; the next `background_tasks_changed` drops it from the list. */
   async stopTask(taskId: string): Promise<void> {
     await (await this.query)?.stopTask(taskId);
+  }
+
+  /** Stops every background task. One that ended meanwhile doesn't fail the rest, and one that hangs doesn't hold them up. */
+  async stopBackground(): Promise<void> {
+    const timeout = () => new Promise<void>((resolve) => setTimeout(resolve, 3_000).unref?.());
+    await Promise.allSettled(this.info.backgroundTasks.map((task) => Promise.race([this.stopTask(task.taskId), timeout()])));
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
@@ -728,7 +823,7 @@ export class SessionHost {
   }
 
   async setEffort(effort: Effort | null): Promise<void> {
-    await (await this.query)?.applyFlagSettings({ effortLevel: effort });
+    await (await this.query)?.applyFlagSettings({ effortLevel: effort && claudeEffort(effort) });
     this.update({ effort });
   }
 
@@ -836,9 +931,15 @@ export class SessionHost {
    * as Claude Code's own prompts do, and goes back to working after.
    */
   waitingOnYou(on: boolean): void {
+    this.ownCards = Math.max(0, this.ownCards + (on ? 1 : -1));
     if (on && this.info.state === 'running') this.update({ state: 'needs-you' });
-    else if (!on && this.info.state === 'needs-you') this.update({ state: 'running' });
+    else if (this.ownCards === 0 && !this.sdkAsks && this.info.state === 'needs-you') this.update({ state: 'running' });
   }
+
+  /** How many of Seshboard's own cards are open: parallel calls can raise more than one. */
+  private ownCards = 0;
+  /** Claude Code's own state is a prompt of its own. */
+  private sdkAsks = false;
 
   /**
    * The session goes on in another folder (its own was removed, or the agent asked to move): the header, the terminal
@@ -852,13 +953,15 @@ export class SessionHost {
   private update(patch: Partial<SessionHostInfo>): void {
     const ended = patch.state === 'closed' || patch.state === 'error';
     if (ended && this.closedAt === undefined) this.closedAt = Date.now();
+    // Nothing runs in the foreground of a process that ended: Run in background has nothing to send.
+    if (ended) this.foregroundCalls.clear();
     // Background tasks die with the process.
     // A retry belongs to the turn it happened in: the next turn starts without it.
     const turnStarts = patch.state === 'running' && this.info.state !== 'running' && this.info.state !== 'needs-you';
     this.info = {
       ...this.info,
       ...patch,
-      ...(ended ? { backgroundTasks: [], compacting: false, step: undefined } : {}),
+      ...(ended ? { backgroundTasks: [], compacting: false, step: undefined, canBackground: undefined } : {}),
       ...(ended && this.info.workflows ? { workflows: endWorkflows(patch.workflows ?? this.info.workflows, Date.now()) } : {}),
       ...(ended || (turnStarts && !('apiRetry' in patch)) ? { apiRetry: undefined } : {}),
       // A suggestion answers the turn before: a new turn, or the end of the process, leaves nothing to answer.
@@ -893,6 +996,9 @@ export class SessionHost {
     this.update({ state: 'error', error: message, ...(this.early?.length ? { unsent: this.early.length } : {}), ...(this.pending.length > 0 ? { queueHold: 'error' as const } : {}) });
   }
 
+  /** Why the last turn ended unchecked by auto mode, until another turn ends. */
+  private uncheckedError: string | null = null;
+
   private async loop(query: Query): Promise<void> {
     try {
       for await (const message of query) {
@@ -908,8 +1014,9 @@ export class SessionHost {
       }
     } catch (error) {
       if (this.closing) return;
-      this.fail(error);
+      this.fail(this.uncheckedError ? new Error(this.uncheckedError) : error);
     } finally {
+      this.foregroundCalls.clear();
       this.flushStream();
       this.initReject(new Error('Session ended before it started'));
       // The process has ended (or failed); make sure the SDK has cleaned up after it before letting go.
@@ -931,6 +1038,7 @@ export class SessionHost {
       case 'stream_event':
         // Tokens are coming (from Claude or a subagent: `api_retry` doesn't say which one retried): it got through.
         this.clearApiRetry();
+        if (message.parent_tool_use_id === null) this.turnOpen = true;
         if (message.parent_tool_use_id === null) this.handleStreamEvent(message.event as { type: string; [key: string]: unknown });
         return;
       // Subagent messages live in their own transcript file (shown inside the Task card),
@@ -938,6 +1046,8 @@ export class SessionHost {
       case 'assistant':
         this.clearApiRetry();
         if (message.parent_tool_use_id !== null) return;
+        // Claude answering is a turn, also one of its own after a task ended.
+        this.turnOpen = true;
         // A reply that replaces what a refusal took back.
         this.retract(supersededBy(message));
         // Claude answering after Send now's message went means its turn has started (Claude Code doesn't always say `running` in between).
@@ -960,7 +1070,11 @@ export class SessionHost {
         this.events.messages(this.sessionId, [toRaw(message)]);
         return;
       case 'result': {
+        // While Send now's message waits for its turn, this result is the stopped turn's: that turn is not open.
+        if (this.nowPhase !== 'sent') this.turnOpen = false;
         const outcome = resultOutcome(message);
+        // Claude Code may then end the process with an error (0.3.337): the turn's own words say why, not its exit code.
+        this.uncheckedError = !outcome.ok && uncheckedTools(message).length > 0 ? outcome.error : null;
         this.clearApiRetry();
         const stop = outcome.ok
           ? null
@@ -983,12 +1097,24 @@ export class SessionHost {
         const stopped = this.stopRequested;
         this.stopRequested = false;
         this.events.turnEnded?.(this.sessionId, { ...outcome, stopped, superseded: this.nowPhase !== null });
+        // A stopped turn with background tasks still running: Claude Code says `idle` only when they end (live-checked),
+        // and until then the session would show as working with a Stop that does nothing more. It is idle: the turn is
+        // over. When a task ends Claude starts a turn of its own, and that says `running` again.
+        if (stopped && this.info.state === 'running' && this.info.backgroundTasks.length > 0) {
+          this.update({ state: 'idle' });
+          this.becameIdle();
+        }
         return;
       }
       case 'prompt_suggestion':
         // It comes after the turn's result. If your next message has started a turn already, it answers nothing.
         if (this.info.state === 'running' || this.info.state === 'needs-you' || !message.suggestion.trim()) return;
         this.update({ suggestion: message.suggestion.trim().slice(0, SUGGESTION_MAX) });
+        return;
+      // /clear (and leaving plan mode with a clean context) starts a new transcript under a new session id. Its
+      // `new_conversation_id` is not that id (live-checked): the messages and the next init name it, and the init
+      // moves the host (`HostManager.onInfo`). Nothing to do here.
+      case 'conversation_reset':
         return;
       case 'rate_limit_event':
         {
@@ -1003,13 +1129,40 @@ export class SessionHost {
         }
         return;
       default:
+        this.logIgnored(message.type);
         return;
     }
   }
 
+  /** What follows the session going idle: the stream ends, owed plugin reloads run, and Up next moves on. */
+  private becameIdle(): void {
+    this.clearApiRetry();
+    this.pushStream('clear', '');
+    if (this.pluginsReloadOwed) void this.reloadPlugins();
+    this.drain();
+  }
+
+  /** Message kinds already named in the log this session. */
+  private readonly ignoredKinds = new Set<string>();
+
+  /** A message kind Seshboard doesn't use, said once per session at debug level, so a new one from the SDK shows in the log. */
+  private logIgnored(type: string, subtype?: unknown): void {
+    const kind = typeof subtype === 'string' ? `${type}/${subtype}` : type;
+    if (this.ignoredKinds.has(kind)) return;
+    this.ignoredKinds.add(kind);
+    this.events.log('debug', `Session ${this.sessionId}: ignored a ${kind} message from Claude Code`);
+  }
+
   private trackToolCalls(message: SDKMessage): void {
+    const before = this.foregroundCalls.size > 0;
+    this.trackCalls(message);
+    if (this.foregroundCalls.size > 0 !== before) this.update({ canBackground: this.foregroundCalls.size > 0 ? true : undefined });
+  }
+
+  private trackCalls(message: SDKMessage): void {
     if (message.type === 'result') {
       this.openToolCalls.clear();
+      this.foregroundCalls.clear();
       return this.setStep(null);
     }
     if (message.type !== 'assistant' && message.type !== 'user') return;
@@ -1020,12 +1173,26 @@ export class SessionHost {
     for (const block of content as Array<{ type?: string; id?: unknown; tool_use_id?: unknown; name?: unknown; input?: unknown }>) {
       if (block.type === 'tool_use' && typeof block.id === 'string') {
         this.openToolCalls.add(block.id);
+        if (own && typeof block.name === 'string' && BACKGROUNDABLE_TOOLS.has(block.name)) this.foregroundCalls.add(block.id);
         if (own && typeof block.name === 'string') this.setStep({ id: block.id, name: block.name, input: block.input });
       } else if (block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
         this.openToolCalls.delete(block.tool_use_id);
+        this.foregroundCalls.delete(block.tool_use_id);
         if (own && block.tool_use_id === this.stepId) this.setStep(null);
       }
     }
+  }
+
+  /** The commands and agents the turn waits for now, by call id: what Ctrl+B can send to the background (`canBackground`). */
+  private readonly foregroundCalls = new Set<string>();
+
+  /** The latest progress summary of each background task, kept for the next `background_tasks_changed`. */
+  private readonly summaries = new Map<string, string>();
+
+  private progressOf(taskId: string, summary: string): void {
+    this.summaries.set(taskId, summary);
+    if (this.closing || !this.info.backgroundTasks.some((t) => t.taskId === taskId)) return;
+    this.update({ backgroundTasks: this.info.backgroundTasks.map((t) => (t.taskId === taskId ? { ...t, summary } : t)) });
   }
 
   /** The call whose step the host info shows (`SessionHostInfo.step`), by its id. */
@@ -1113,6 +1280,15 @@ export class SessionHost {
       }
       return;
     }
+    if (message.subtype === 'informational' || message.subtype === 'local_command_output') {
+      const notice = systemNoticeOf(message as { subtype?: unknown }, Date.now());
+      if (!notice || this.closing) return;
+      // A command's output is in the file too (a user line in `<local-command-stdout>`): shown live only, so the file
+      // decides after a reload. An informational line the file has no text for stays.
+      if (message.subtype === 'local_command_output') this.events.messages(this.sessionId, [notice]);
+      else this.events.notice?.(this.sessionId, notice);
+      return;
+    }
     if (message.subtype === 'notification') {
       if ((message as { key?: unknown }).key === FAST_CREDITS_NOTIFICATION) this.update({ fastModeBlocked: FAST_CREDITS_OUT });
       return;
@@ -1120,6 +1296,8 @@ export class SessionHost {
     if (message.subtype === 'task_started' || message.subtype === 'task_progress' || message.subtype === 'task_updated' || message.subtype === 'task_notification') {
       // Only workflows are kept (their phases and agents, for the Agents panel); other tasks come with background_tasks_changed.
       if (this.closing) return;
+      const summary = (message as { summary?: unknown }).summary;
+      if (message.subtype === 'task_progress' && typeof summary === 'string' && summary.trim()) this.progressOf(String((message as { task_id?: unknown }).task_id), summary.trim());
       const workflows = applyTaskMessage(this.info.workflows ?? [], message as unknown as Record<string, unknown>, Date.now());
       if (workflows) this.update({ workflows });
       return;
@@ -1127,7 +1305,7 @@ export class SessionHost {
     if (message.subtype === 'background_tasks_changed') {
       // The full set every time (replace, don't pair start/finish events). Ambient tasks such as
       // live-update watchers aren't activity, so they don't count as background work.
-      const tasks = (message as { tasks?: Array<{ task_id: string; task_type: string; description: string; ambient?: boolean }> }).tasks ?? [];
+      const tasks = (message as { tasks?: Array<{ task_id: string; task_type: string; description: string; ambient?: boolean; parent_task_id?: string }> }).tasks ?? [];
       if (this.closing) return;
       // Keep the time a task was first seen, so its running time doesn't restart with every change.
       const seen = new Map(this.info.backgroundTasks.map((t) => [t.taskId, t.startedAt]));
@@ -1135,8 +1313,9 @@ export class SessionHost {
       this.update({
         backgroundTasks: tasks
           .filter((t) => !t.ambient)
-          .map((t) => ({ taskId: t.task_id, type: t.task_type, description: t.description, startedAt: seen.get(t.task_id) ?? now })),
+          .map((t) => ({ taskId: t.task_id, type: t.task_type, description: t.description, startedAt: seen.get(t.task_id) ?? now, ...(this.summaries.has(t.task_id) ? { summary: this.summaries.get(t.task_id) } : {}), ...(t.parent_task_id ? { parentTaskId: t.parent_task_id } : {}) })),
       });
+      for (const taskId of this.summaries.keys()) if (!tasks.some((t) => t.task_id === taskId)) this.summaries.delete(taskId);
       return;
     }
     if (message.subtype === 'commands_changed') {
@@ -1147,15 +1326,15 @@ export class SessionHost {
     if (message.subtype === 'session_state_changed') {
       const state = STATE_FROM_SDK[(message as { state: string }).state];
       if (!state || this.closing) return;
-      this.update({ state, ...(state === 'idle' && this.info.compacting ? { compacting: false } : {}) });
+      this.sdkAsks = state === 'needs-you';
+      // Claude Code doesn't know about Seshboard's own cards: its "running" must not hide that one is open.
+      this.update({ state: state === 'running' && this.ownCards > 0 ? 'needs-you' : state, ...(state === 'idle' && this.info.compacting ? { compacting: false } : {}) });
+      if (state !== 'idle') this.turnOpen = true;
       if (state === 'running' && this.nowPhase === 'sent') this.nowStarted();
-      if (state === 'idle') {
-        this.clearApiRetry();
-        this.pushStream('clear', '');
-        if (this.pluginsReloadOwed) void this.reloadPlugins();
-        this.drain();
-      }
+      if (state === 'idle') this.becameIdle();
+      return;
     }
+    this.logIgnored(message.type, message.subtype);
   }
 
   private handleStreamEvent(event: { type: string; [key: string]: unknown }): void {

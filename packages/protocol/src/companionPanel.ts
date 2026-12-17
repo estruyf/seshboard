@@ -52,11 +52,10 @@ export interface CompanionPanelSections {
   own: OwnRequest[];
   /** Sessions it started that wait for you: an approval or a question, a failure. */
   needs: PanelSession[];
-  /**
-   * Sessions it started that finished and wait for a look: not read yet, read while you look at it (it stays until you
-   * leave it), or read with work still pending (a follow-up).
-   */
+  /** Sessions it started that finished and wait for a look: not read yet, or read while you look at it (it stays until you leave it). */
   toReview: PanelSession[];
+  /** Sessions it started that you have read, with work still pending (`followUpOf`): until it clears, or Done. */
+  toFollowUp: PanelSession[];
   /** Sessions it started that run now. */
   running: PanelSession[];
   /** Sessions it started that finished today and that you have read. Each section in its own order (`compareInGroup`). */
@@ -106,10 +105,10 @@ export function startOfDay(now: number): number {
 
 /**
  * The companion's world in the panel's sections. `statusOf` gives each session's state as its row does; `updatedAtOf`
- * when something last happened in it (null when it isn't listed yet). `reviewOf` keeps a finished one in To review
- * though it is read (held while open, or a follow-up); without it, only an unread one is. `entries` pins when each job
- * entered its group (`enteredGroup`), so Needs you, To review and Done today keep their order while the jobs change; keep
- * it between calls.
+ * when something last happened in it (null when it isn't listed yet). `reviewOf` keeps a finished one that is read in
+ * To review (`'review'`: held while open) or puts it in To follow up (`'follow-up'`: work still pending); without it,
+ * only an unread one is to review. `entries` pins when each job entered its group (`enteredGroup`), so Needs you, To
+ * review, To follow up and Done today keep their order while the jobs change; keep it between calls.
  */
 export function companionPanel(
   companion: { sessionId: string | null; started: readonly StartedLike[] },
@@ -117,7 +116,7 @@ export function companionPanel(
   updatedAtOf: (sessionId: string) => number | null,
   requests: Iterable<RequestLike>,
   now: number,
-  reviewOf?: (sessionId: string) => boolean,
+  reviewOf?: (sessionId: string) => 'review' | 'follow-up' | null,
   entries?: GroupEntries,
 ): CompanionPanelSections {
   const own: OwnRequest[] = [];
@@ -130,6 +129,7 @@ export function companionPanel(
   const day = startOfDay(now);
   const needs: PanelSession[] = [];
   const toReview: PanelSession[] = [];
+  const toFollowUp: PanelSession[] = [];
   const running: PanelSession[] = [];
   const doneToday: PanelSession[] = [];
   for (const s of companion.started) {
@@ -138,18 +138,23 @@ export function companionPanel(
     const entry: PanelSession = { sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, status, at: updatedAtOf(s.sessionId) ?? s.startedAt, startedAt: s.startedAt, computerId: startedComputerOf(s.sessionId) };
     if (status === 'needs-you' || status === 'error') needs.push(entry);
     else if (status === 'running' || status === 'background') running.push(entry);
-    else if (status === 'unread' || reviewOf?.(s.sessionId)) toReview.push(entry);
-    else if (entry.at >= day) doneToday.push(entry);
+    else {
+      // Unread is to review, whatever it has pending; read, its review state says where it waits.
+      const review = status === 'unread' ? 'review' : (reviewOf?.(s.sessionId) ?? null);
+      if (review === 'review') toReview.push(entry);
+      else if (review === 'follow-up') toFollowUp.push(entry);
+      else if (entry.at >= day) doneToday.push(entry);
+    }
   }
   // Each group in its own order (`companionJobOrder.ts`): never by the last activity, so a row stays put while its job
-  // works. Needs you and To review: longest waiting first, from when it entered the group (pinned in `entries`).
+  // works. Needs you, To review and To follow up: longest waiting first, from when it entered the group (pinned in `entries`).
   const order = (group: JobGroup, list: PanelSession[]) =>
     inGroupOrder(
       group,
       list.map((s) => (entries ? { ...s, at: enteredGroup(entries, s.sessionId, group, s.at) } : s)),
       (s) => ({ id: s.sessionId, startedAt: s.startedAt, since: s.at }),
     );
-  return { own, needs: order('needs-you', needs), toReview: order('review', toReview), running: order('running', running), doneToday: order('done', doneToday) };
+  return { own, needs: order('needs-you', needs), toReview: order('review', toReview), toFollowUp: order('follow-up', toFollowUp), running: order('running', running), doneToday: order('done', doneToday) };
 }
 
 /** "Working · 2 running", "Has a question", "Paused": the header's first line. */

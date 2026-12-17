@@ -11,7 +11,7 @@ import Related from '../../../components/Related.astro';
 
 The sidebar is the panel next to the [rail](/sessions/rail/) while **Sessions** is picked. It lists your sessions across every project, grouped by what needs attention first and then by what is still yours to finish. It is where you see at a glance which sessions are working, which wait for you, and which you still have to look at.
 
-<Screenshot name="sidebar" alt="The sidebar: Needs you and Working at the top, the Queue under them, then Pinned, To review and Open, with Done docked at the bottom" width={480} eager />
+<Screenshot name="sidebar" alt="The sidebar: Waiting for you and Working at the top, the Queue under them, then Pinned and Open, with Done docked at the bottom" width={480} eager />
 
 ## Open it
 
@@ -24,16 +24,22 @@ With the panel closed, rest the pointer on **Sessions** to [peek at your session
 At the top, the panel's header has:
 
 - **All projects**, which filters the list to one project. Its menu lists your projects with their session count, plus **Manage projects…** and **Add a project folder…**. The ⋯ next to a project (or → on it) opens its options: icon, rename, open the project's page, Worktrees, Branches and more.
-- The **View** button, which says how the list is grouped: **State** or **Project**. See [View](#view). In Minimal mode, it holds the project filter too.
+- The **View** button, which says how the list is grouped: **State**, **Project** or **Computer**. See [View](#view). In Minimal mode, it holds the project filter too.
 - **Filter sessions** (the magnifier), which shows a field to filter the list by title, project or branch. <Kbd keys="escape" /> clears it and hides it. The field stays while it has text. To search inside conversations, use [Search](/sessions/search/) (<Kbd shortcut="search" />).
 
 A session you ran a [pipeline](/sessions/pipelines/) from shows where the run is, such as *Validate · 3 of 4*, with the pipeline icon. Its steps sit under it, closed at first: open them with the arrow. A run you started from New session has a row of its own with the pipeline icon instead of a project icon.
 
-Sessions a session started sit under it the same way: ones you started [from a reply](/sessions/conversation/#start-a-session-from-a-reply), and ones the session [asked to start](/sessions/conversation/#sessions-that-start-sessions). They show there right away, with their titles, while they start. A sub-session with sessions of its own has an arrow to show them too, and when one of them needs you, the top row says so.
+Above the sessions, **Companions** lists the [companions](/companions/overview/) you made, with their chats and their state. Click its heading to fold it. Folded, it still says when one needs you, works or has a new reply. The sessions a companion starts are its [jobs](/companions/jobs/): they show with its face on the row.
+
+### Sub-sessions
+
+Sessions a session started sit under it the same way: ones you started [from a reply](/sessions/conversation/#start-a-session-from-a-reply), ones the session [asked to start](/sessions/conversation/#sessions-that-start-sessions), and ones the Claude app started from it. A fork sits under the session it was forked from. The sub-session's own page says **Started by** or **Forked from** and links back. They show there right away, with their titles, while they start. A sub-session with sessions of its own has an arrow to show them too, and when one of them needs you, the top row says so.
+
+### The footer
 
 At the bottom, the footer counts your sessions ("12 sessions · 2 running · 1 queued · 1 waiting") and your [unsent messages](/sessions/unsent-drafts/). **Projects**, **Settings** and the [focus limit](/focus-limit/) are on the [rail](/sessions/rail/).
 
-**N open** in the footer counts what is still yours to finish: To review, Open and reminders that came due. Click it to [go through them one by one](/sessions/catch-up/#go-through-your-sessions).
+**N open** in the footer counts what is still yours to finish: finished sessions you haven't read, the ones under Open and reminders that came due. Click it to [go through them one by one](/sessions/catch-up/#go-through-your-sessions).
 
 ### Star on GitHub
 
@@ -45,11 +51,11 @@ The button shows only until you star Seshboard or click it. Click **×** to hide
 
 The **View** button holds how the list looks:
 
-- **Group by**: **State** (the default) puts sessions in the [sections](#sections) below, such as Needs you and Working. **Project** puts them under their project. See [Group by project](#group-by-project).
+- **Group by**: **State** (the default) puts sessions in the [sections](#sections) below, such as Waiting for you and Working. **Project** puts them under their project. See [Group by project](#group-by-project). **Computer** puts them under the computer they run on. See [Group by computer](#group-by-computer).
 - **Sort**: **Recent** or **Quickest to unblock**. Recent lists sessions as below; Quickest to unblock puts what needs you or a review first, the quickest at the top. See [Catch-up](/sessions/catch-up/#quickest-to-unblock).
 - **Show**: **Done** shows the [Done](#close-a-section) section. Off, Done is gone from the list, but a search still finds what is in it. **Compact rows** shows one line per session, as the Compact style in [Settings](#settings).
 
-The command palette has *Group sessions by project*, *Group sessions by state* and *Compact rows*.
+The command palette has *Group sessions by project*, *Group sessions by state*, *Group sessions by computer* and *Compact rows*.
 
 ### Group by project
 
@@ -64,22 +70,36 @@ A project on [another computer](/other-computers/) has its own header, with the 
 
 Grouping by project works with **All projects**. With one project picked in the filter, the list is grouped by state, and the View button says so in a paler colour.
 
+### Group by computer
+
+With [another computer paired](/other-computers/), **Computer** gives each computer a header: this computer first, then the others by name. A dot says whether the computer is online. Under the header, its sessions by state: what needs you, what is working, the queue (on this computer), what to review and what is open.
+
+- Click a header to fold it. Folded, it keeps one line that says what is in it, such as "1 needs you · 2 working". <Kbd keys="alt+click" /> folds or unfolds every computer, and so does **Collapse all computers** in the View menu.
+- Point at a header for **+**, which opens New session on that computer. An offline computer has none.
+
+To leave a computer out of the list, use [its filter](/other-computers/#filter-by-computer).
+
 ## Sections
 
 When the list is grouped by state, it is split into sections. Empty sections don't show.
 
 | Section | What's in it |
 |---|---|
-| **Needs you** | Sessions waiting for a permission, an answer or a plan review. The second line says what it asks for, such as "Permission: Bash" or "Question". |
+| **Waiting for you** | Sessions that wait for a permission, an answer or a plan review, finished sessions you haven't read yet, and sessions that stopped with an error. The one that waited longest comes first. The second line says what it needs, such as "Permission: Bash" or "Question". |
 | **Working** | Sessions Claude is working on, the one you last sent a message to at the top. |
 | **Queue** | Prompts waiting to start, right under Working. See [Queue](/new-session/queue/). |
 | **Pinned** | Sessions you pinned. See [Pinned sessions](/sessions/pinned/). |
 | **Reminders** | Sessions you asked to be [reminded about](/sessions/upcoming/#remind-me-later), once it is time. They stay here until you open them. |
-| **To review** | Finished sessions you haven't read yet, and sessions that failed, newest first. |
 | **Open** | Sessions you read but haven't marked done, newest first. |
-| **Done** | Sessions you marked done, and sessions that were quiet for the days set in [Settings › Sessions](/settings/sessions/) (3 by default). See [Done](/sessions/archived/). |
+| **Done** | Sessions you marked done, and sessions that were quiet for the days set in [Settings › Projects and sessions](/settings/sessions/) (3 by default). See [Done](/sessions/archived/). |
 
-A pinned session that needs you or is working shows in Needs you or Working, and goes back to Pinned when it is done. A session with an [unsent message](/sessions/unsent-drafts/) or a queued prompt stays listed however old it is, so it never slips into Done.
+A pinned session that needs you or is working shows in Waiting for you or Working, and goes back to Pinned when it is done. A session with an [unsent message](/sessions/unsent-drafts/) or a queued prompt stays listed however old it is, so it never slips into Done.
+
+A session you read keeps its place until you leave it, so the row doesn't jump away while you read.
+
+### How long they waited
+
+Each waiting session has a timer, and the header of **Waiting for you** has the total. With colours on in [Settings › Attention](/settings/notifications/), each also shows why it waits in its own colour, with an icon and a word: **Question**, **Needs OK**, **To review** or **Error**. Turn the timer off with **Show how long each session waited** there.
 
 [Quick questions](/new-session/quick-questions/) are sessions like any other: they sit in the same sections, with their own icon and *Questions* where a project name would be.
 
@@ -99,15 +119,15 @@ Such a session never goes to Done by itself after the days you set. You can stil
 
 ### Close a section
 
-Every section but Needs you, Reminders and To review closes from its header: click it, or press <Kbd shortcut="sidebar.section-toggle" /> on it. <Kbd shortcut="sidebar.sections-all" /> on a header closes or opens every section at once. The chevron in each header points right while the section is closed and down while it is open.
+Every section but Waiting for you and Reminders closes from its header: click it, or press <Kbd shortcut="sidebar.section-toggle" /> on it. <Kbd shortcut="sidebar.sections-all" /> on a header closes or opens every section at once. The chevron in each header points right while the section is closed and down while it is open.
 
 A closed section keeps its count and says what matters inside, such as "2 unread" or, for the Queue, "1 ready". The session you have open stays visible under its closed section, with "+N hidden" under it. Going to a session in a closed section opens it again. While you search or filter by project, every section shows.
 
-**Done** sits docked at the bottom of the sidebar while it is closed. Click it to open it: it slides up right under your other sessions. Its **⋯** has **Manage sessions…** and **Done settings…**, which open [Settings › Sessions](/settings/sessions/). To leave Done out of the list, uncheck **Done** in the [View](#view) menu.
+**Done** sits docked at the bottom of the sidebar while it is closed. Click it to open it: it slides up right under your other sessions. Its **⋯** has **Manage sessions…** and **Done settings…**, which open [Settings › Projects and sessions](/settings/sessions/). To leave Done out of the list, uncheck **Done** in the [View](#view) menu.
 
 Done also lists the sessions marked done on your [other computers](/other-computers/#done-on-another-computer), and the ones that went quiet there, with the computer's chip.
 
-The session count at the bottom of the sidebar opens [Settings › Sessions](/settings/sessions/) too, with every session you have.
+The session count at the bottom of the sidebar opens [Settings › Projects and sessions](/settings/sessions/) too, with every session you have.
 
 ## Work with sessions
 
@@ -124,13 +144,15 @@ The session count at the bottom of the sidebar opens [Settings › Sessions](/se
 
 Hover a session and buttons show at the end of its row, so you can tidy the list in one click:
 
-- **+** (**New session here**) opens [New session](/new-session/form/) in that session's folder. For a session in a worktree, the new one starts in the same worktree. It isn't there for a session on another computer or a pipeline's run row.
+- **+** (**New session in** and the project's name) opens [New session](/new-session/form/) in that session's project, with the project's defaults, also for a session in a worktree. On a quick question it starts a new quick question. It isn't there for a session on another computer or a pipeline's run row.
 - **Mark as read** or **Mark as unread**, **Pin** or **Unpin**, and **Done** on a finished session.
 - **Pin**, **Stop** and **Done** on a session that is working or needs you.
 - **Reopen** on a session under Done.
 - On a row with sub-sessions or [pipeline](/sessions/pipelines/) steps, the arrow that shows or hides them is the last button, on the right, where the row's own arrow was. **Done** sits one place to its left, so a click aimed at the arrow never marks the session done.
 
-Each button does the same as its item in the session menu. A toast then says what it did, such as "Pinned", with **Undo**. <Kbd shortcut="sidebar.undo" /> in the sidebar undoes it too, while the toast is up.
+To start in a session's worktree instead, choose **New session in this worktree** in its right-click menu, or in the **⋯** menu of the open session. It's there while the worktree's folder exists. New session tells you when another session is working in that worktree, since two agents in one folder can overwrite each other's work.
+
+Each of the other buttons does the same as its item in the session menu. A toast then says what it did, such as "Pinned", with **Undo**. <Kbd shortcut="sidebar.undo" /> in the sidebar undoes it too, while the toast is up.
 
 **Done** on a session that is still working or waits for you asks first: **Stop and mark done** stops it, then marks it done. A session that runs in another app keeps running there after you mark it done.
 
@@ -188,14 +210,14 @@ With the panel closed, the session takes the room. The badge on **Sessions** sti
 
 ## Settings
 
-In [Settings, Sidebar](/settings/#sidebar):
+In [Settings › Appearance](/settings/#appearance):
 
 - **Sidebar style:** **Large icons** (each project easy to spot), **Standard** (the default) or **Compact** (one line per session). The command palette has *Sidebar: Large icons*, *Sidebar: Standard* and *Sidebar: Compact*.
 - **Show sessions from other apps:** also list sessions from your terminal, Claude desktop and your editor. Off (the default) shows only sessions you started or continued in Seshboard.
 - **Quick actions on hover:** show the [buttons on a row under the pointer](#quick-actions-on-hover) (on by default). **Show** picks **Done only** or **New · Read · Pin · Done** (the default). The **+** for a new session in the same folder shows only with the second. Working sessions show Stop too.
 
-<Screenshot name="settings-sidebar" alt="Settings open on Sidebar: the three sidebar styles, the Show sessions from other apps switch and Quick actions on hover" />
+<Screenshot name="settings-sidebar" alt="Settings open on Appearance: the three sidebar styles, the Show sessions from other apps switch and Quick actions on hover" />
 
 ## Related
 
-<Related pages={['sessions/rail', 'sessions/states', 'sessions/pinned', 'sessions/split-view', 'command-palette']} />
+<Related pages={['sessions/rail', 'sessions/states', 'sessions/pinned', 'companions/overview', 'other-computers', 'sessions/split-view']} />

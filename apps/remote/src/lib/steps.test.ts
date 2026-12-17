@@ -10,6 +10,11 @@ const text = (t: string): RemoteBlock => ({ type: 'text', text: t });
 const thinking = (t: string): RemoteBlock => ({ type: 'thinking', text: t });
 
 describe('transcriptItems', () => {
+  it('keeps a visual out of the runs around it', () => {
+    const items = transcriptItems([msg('assistant', call('Read'), thinking('a chart'), call('mcp__visualize__show_widget', { title: 'steps', widget_code: '<svg></svg>' }), call('Bash'))]);
+    expect(items.map((i) => i.kind)).toEqual(['run', 'thinking', 'visual', 'run']);
+  });
+
   it('folds tool calls in a row into one run, across messages and the results between them', () => {
     const items = transcriptItems([
       msg('user', text('Add limits')),

@@ -2,6 +2,11 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   toBase64Url,
+  type CardActionKind,
+  type CompanionCard,
+  type RemoteCompanionCard,
+  type RemoteDuty,
+  type RemoteDutyRun,
   type AgentLevel,
   agentName,
   agentRefusal,
@@ -90,10 +95,13 @@ import {
   type StartedChild,
   remoteOnlyBranches,
   NOTE_FILE_MAX,
+  VISUAL_TOOL,
   type NamedCompanion,
   type CompanionAsk,
   type CompanionRelay,
   type GitLooseEnd,
+  type RemotePrompt,
+  approvalReplyOf,
 } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
@@ -112,7 +120,7 @@ import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type Vapid
 import { SessionOrigins } from './sessionOrigins.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
-import { capDiff, lastSegment, projectIdOf, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
+import { capDiff, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
 
 const SETTINGS_KEY = 'remote.settings';
 /** The app's theme, kept so a phone that connects before a window opened gets it too. */
@@ -122,6 +130,8 @@ const VAPID_KEY = 'remote.vapid';
 /** Each paired device's push subscription and the moments it wants, by device id. */
 const PUSH_KEY = 'remote.push';
 const CATCH_UP_WAIT_MS = 8_000;
+/** How long a phone waits for a cleared session's new transcript to be listed before it stays on the old one. */
+const MOVE_WAIT_MS = 60_000;
 
 type PushEntry = {
   deviceId: string;
@@ -259,6 +269,8 @@ export interface RemoteHubOptions {
     notes(id: string, path?: string): string;
     activity(id: string): { today: number; week: number };
     answer(id: string, suggestionId: string, action: 'start' | 'not-now' | 'never'): Promise<void>;
+    /** Answers one of its questions (ask_user): a choice, your own words (`text`), or Not now. */
+    answerQuestion(id: string, questionId: string, action: 'answer' | 'not-now', choice?: string, text?: string): Promise<void>;
     /** What you asked companions from a session (`@Nova …`) and their answers. */
     asks?(sessionId: string): readonly CompanionAsk[];
     /** A companion chat's replies sent straight to its sessions (To the session). */
@@ -268,6 +280,14 @@ export interface RemoteHubOptions {
     markSeen?(id: string, seen: Readonly<Record<string, number>>): void;
     /** Sends a reply from a companion's chat straight to one of its sessions, and keeps the chat's row of it. */
     relay?(id: string, sessionId: string, text: string, quote?: { key: string; excerpt: string }): Promise<void>;
+    /** Its cards in its chat (#424, board 23), and a button on one. */
+    cards?(id: string): readonly CompanionCard[];
+    cardAction?(id: string, cardId: string, action: CardActionKind, item?: number): Promise<void>;
+    /** Its duties, turning one on or off, trying a proposed one and saving it. */
+    duties?(id: string): readonly RemoteDuty[];
+    setDutyOn?(id: string, dutyId: string, on: boolean): void;
+    tryDuty?(id: string, proposal: string): Promise<RemoteDutyRun>;
+    saveDuty?(id: string, proposal: string): string;
   };
   archiveAfterDays(): number;
   /** The sidebar's scope, so the phone lists what the sidebar lists. */
@@ -313,7 +333,7 @@ export interface RemoteHubOptions {
   /** Providers whose sessions are read-only here (Codex), with the command that continues one in its own CLI. */
   readOnlyProviders?(): ReadonlyMap<string, string>;
   /** Whether a provider profile can start a session now, and its models. */
-  providerReady?(profileId: string): Promise<{ problem: string | null; models: Array<Pick<ModelOption, 'value' | 'displayName' | 'description' | 'supportsEffort'>> }>;
+  providerReady?(profileId: string): Promise<{ problem: string | null; models: Array<Pick<ModelOption, 'value' | 'displayName' | 'description' | 'supportsEffort' | 'efforts'>>; hidden?: Array<Pick<ModelOption, 'value' | 'displayName' | 'description' | 'supportsEffort' | 'efforts'>> }>;
   /** The local branches of the folder `root`, as `git.branches` on the computer (none outside a git repository). */
   branches(root: string): Promise<RemoteBranches>;
   /** Puts a prompt in the queue (Later) for `root`. */
@@ -327,11 +347,11 @@ export interface RemoteHubOptions {
   setEffort(sessionId: string, effort: Effort | null): Promise<void>;
   setPermissionMode(sessionId: string, mode: PermissionMode): Promise<void>;
   models(): ModelOption[];
-  /** Settings › Conversation › Auto model: whether New session offers Auto, and the models it may pick. */
+  /** Settings › New sessions › Auto model: whether New session offers Auto, and the models it may pick. */
   autoModel(): { enabled: boolean; allowed: AutoTier[] };
-  /** Settings › General › Global permission mode: what a session starts in where its profile and project set none. */
+  /** Settings › New sessions › Global permission mode: what a session starts in where its profile and project set none. */
   globalPermissionMode(): PermissionMode;
-  /** Settings › General › Global model and Global effort: what a session starts with where its profile and project set none. */
+  /** Settings › New sessions › Global model and Global effort: what a session starts with where its profile and project set none. */
   globalModel(): GlobalModel;
   /**
    * A profile's plan usage, as `usage.get` on the computer (`refresh`: check now). Null for a profile without plan usage
@@ -356,6 +376,8 @@ export interface RemoteHubOptions {
   brief?(sessionId: string, label: string): Promise<string>;
   /** Puts an agent's message in a session's Up next (`session.message`), as a message of its own, not a person's. */
   agentMessage?(sessionId: string, text: string): Promise<void>;
+  /** The session an id went on as after /clear (itself when it didn't): an agent elsewhere still messages the id its link knows. */
+  followedSession?(sessionId: string): string;
   /** A session's last reply (`session.reply`). */
   lastReply?(sessionId: string): Promise<string | null>;
   /**
@@ -475,6 +497,8 @@ export class RemoteHub {
   private readonly askedBy = new Map<string, Set<HandlerContext<RemoteContract>>>();
   /** Messages sent from a phone, by session, for the label (kept while the engine runs). */
   private readonly sentFrom = new Map<string, Map<string, string>>();
+  /** Sessions that went on under another id (/clear), by the old id, until the new one is listed for the phones. */
+  private readonly moved = new Map<string, { to: string; at: number }>();
   /**
    * Sessions and runs a phone archived, by which phone and when: that phone may take it back (Undo) for a while,
    * although an archived session has left its list and nothing else may touch it. Another phone may not.
@@ -487,7 +511,7 @@ export class RemoteHub {
     return archived !== undefined && archived.deviceId === device.id && Date.now() - archived.at < UNDO_ARCHIVE_MS;
   }
   private applying: Promise<void> = Promise.resolve();
-  /** Settings › Theme › App icon's colourway for phones, from main (`setAppIcon`). */
+  /** Settings › Appearance › App icon's colourway for phones, from main (`setAppIcon`). */
   private appIcon: string = DEFAULT_APP_ICON;
   /** The theme the app shows (`remote.setTheme`), for phones that look like this computer. */
   private theme: RemoteTheme | null;
@@ -557,7 +581,7 @@ export class RemoteHub {
       address: () => this.address,
       cloudflare: () => this.settings.tunnel === 'cloudflare',
       log: this.log,
-      handlers: (device) => this.handlers(device),
+      handlers: (device, features) => this.handlers(device, features),
       onConnections: () => {
         // The last phone went away: the next one asks for the list (`automation.get`), so what was sent last says nothing.
         if (this.server.connectionCount() === 0) this.lastAutomation = '';
@@ -674,6 +698,38 @@ export class RemoteHub {
     this.statusChanged();
   }
 
+  /** What one connection is sent: the cards it said it shows, and what else waits for you (`promptsForClient`). */
+  private forClient(snapshot: RemoteSessions, features: ReadonlySet<string>): RemoteSessions {
+    const { prompts, waiting } = promptsForClient(snapshot.prompts, features);
+    return { ...snapshot, prompts, ...(waiting.length ? { waiting } : {}) };
+  }
+
+  /** The long texts of an approval card each device loaded, by request: Allow from it is taken once it has them all. */
+  private readonly approvalTexts = new Map<string, Map<string, Set<number>>>();
+
+  /** The open request itself, behind what a device was sent of it. */
+  private openRequest(requestId: string): PermissionRequest | undefined {
+    const open = this.options.sources().permissions ?? [];
+    for (const id of this.approvalTexts.keys()) if (!open.some((p) => p.requestId === id)) this.approvalTexts.delete(id);
+    return open.find((p) => p.requestId === requestId);
+  }
+
+  /**
+   * A device's answer to an approval card, checked before it counts as a click on the card here: nothing is approved
+   * that wasn't all sent to it, only what the card offered is ticked, and `saved` (the editor's answer) only comes from
+   * a window here. The tool then checks the picks, as it does for this computer's own card.
+   */
+  private approvalDecision(deviceId: string, request: PermissionRequest, shown: RemotePrompt, decision: PermissionDecision): PermissionDecision {
+    if (decision.behavior !== 'allow' || !request.approval) return decision;
+    const loaded = this.approvalTexts.get(request.requestId)?.get(deviceId);
+    if (shown.approval?.blocks.some((b, i) => b.text === null && !loaded?.has(i))) throw new RpcError('FORBIDDEN', 'Some of this card’s text hasn’t arrived on your device yet. Nothing was approved.');
+    // A remote app from before whole cards got this one cut: it can deny it, not allow what it can't show.
+    if (!shown.approval && shown.truncated) throw new RpcError('FORBIDDEN', 'This card is too long to show in full here. Reload the remote app, or answer it on your computer. Nothing was approved.');
+    const { options = {}, choices } = approvalReplyOf(decision.updatedInput);
+    const offered = Object.fromEntries(request.approval.options.filter((o) => o.key in options).map((o) => [o.key, options[o.key]!]));
+    return { behavior: 'allow', always: false, updatedInput: { options: offered, ...(choices ? { choices } : {}) } };
+  }
+
   /** Sessions changed somewhere: phones hear about it shortly, when their list changed. */
   sessionsChanged(): void {
     if (this.changeTimer || !this.server.listening) return;
@@ -685,6 +741,7 @@ export class RemoteHub {
       // A session that left the list (archived, out of scope) is no longer a phone's to follow: its watch ends, so
       // nothing more of it is sent.
       const listed = new Set(snapshot.sessions.map((s) => s.id));
+      this.announceMoves(listed);
       for (const [phone, watch] of this.watches) {
         if (listed.has(watch.sessionId)) continue;
         watch.stop();
@@ -693,7 +750,7 @@ export class RemoteHub {
       const json = JSON.stringify(snapshot);
       if (json === this.lastSessions) return;
       this.lastSessions = json;
-      this.server.each((rpc) => rpc.emit('sessions.changed', snapshot));
+      this.server.each((rpc, _deviceId, features) => rpc.emit('sessions.changed', this.forClient(snapshot, features)));
     }, 300);
     this.changeTimer.unref?.();
   }
@@ -707,6 +764,37 @@ export class RemoteHub {
     for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('upNext.changed', { sessionId, queue });
   }
 
+  /**
+   * A session went on under another id (/clear): phones watching it are told, so they show the new one (and watch it) and
+   * never send to the old transcript. What the hub keeps for it moves.
+   */
+  sessionIdChanged(from: string, to: string): void {
+    const labels = this.sentFrom.get(from);
+    if (labels) {
+      this.sentFrom.delete(from);
+      this.sentFrom.set(to, labels);
+    }
+    // A second /clear before the phones heard of the first: they go to the last one.
+    for (const entry of this.moved.values()) if (entry.to === from) entry.to = to;
+    this.moved.set(from, { to, at: Date.now() });
+    this.announceMoves(new Set(this.list().sessions.map((s) => s.id)));
+    // The new transcript is listed a moment later: the phones hear then.
+    this.sessionsChanged();
+  }
+
+  /**
+   * Tells the phones watching a session that went on under another id, once the new one is in their list: before that
+   * they would ask for a session they can't see yet (NOT_FOUND). One that doesn't show up in a minute is dropped.
+   */
+  private announceMoves(listed: ReadonlySet<string>): void {
+    for (const [from, { to, at }] of this.moved) {
+      if (listed.has(to)) {
+        for (const [phone, watch] of this.watches) if (watch.sessionId === from) phone.emit('session.idChanged', { from, to });
+        this.moved.delete(from);
+      } else if (Date.now() - at > MOVE_WAIT_MS) this.moved.delete(from);
+    }
+  }
+
   /** An answer to Ask about this session: to phones watching the session, and to the one that asked. */
   askEvent(event: AskEvent): void {
     const phones = new Set(this.askedBy.get(event.id));
@@ -715,7 +803,7 @@ export class RemoteHub {
     if (event.done) this.askedBy.delete(event.id);
   }
 
-  /** Settings › Theme › App icon changed (Graphite with "Use it on your phone too" off): connected phones swap their icons. */
+  /** Settings › Appearance › App icon changed (Graphite with "Use it on your phone too" off): connected phones swap their icons. */
   setAppIcon(key: string): void {
     if (key === this.appIcon) return;
     this.appIcon = key;
@@ -819,6 +907,12 @@ export class RemoteHub {
   /** A companion chat's relays changed: the phones watching it hear. */
   companionRelaysChanged(sessionId: string, relays: readonly CompanionRelay[]): void {
     for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('companion.relays', { sessionId, relays: relays.map(remoteRelay) });
+  }
+
+  /** A companion's cards changed: every paired phone hears (text only, without what ties them to the computer). */
+  companionCardsChanged(id: string, cards: readonly CompanionCard[]): void {
+    const remote = cards.map(remoteCard);
+    this.server.each((rpc) => rpc.emit('companion.cards', { id, cards: remote }));
   }
 
   /** What you have seen of a companion's jobs changed: every paired phone hears, so its NEW and echoes follow. */
@@ -1094,14 +1188,15 @@ export class RemoteHub {
     const companions = this.options.companions?.list();
     const links = this.options.links?.();
     const looseEnds = this.options.looseEnds?.();
-    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(looseEnds ? { looseEnds } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
+    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions, catchUp: (id: string) => this.options.catchUp(id), ...(this.options.companions?.seen ? { companionSeen: (id: string) => this.options.companions!.seen!(id) } : {}) } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(looseEnds ? { looseEnds } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
   }
 
   /** The sessions in Done, which a phone may list and reopen (nothing else). */
   private archived(): RemoteArchivedSession[] {
     const projectNames = this.projectNames();
     const runs = this.options.pipelines?.runs();
-    return remoteArchived(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, ...(runs ? { runs } : {}) });
+    const companions = this.options.companions?.list();
+    return remoteArchived(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, ...(runs ? { runs } : {}), ...(companions ? { companions } : {}) });
   }
 
   /**
@@ -1175,7 +1270,7 @@ export class RemoteHub {
    */
   private async choiceFor(project: RemoteProject, options: RemoteSessionOptions): Promise<SessionChoice> {
     const profile = this.profileFor(project, options.profileId);
-    // Settings › General's model and effort are Claude Code's: another provider's profile starts on its own default.
+    // Settings › New sessions's model and effort are Claude Code's: another provider's profile starts on its own default.
     const globals = this.options.providerOfProfile?.(profile.id) ? NO_GLOBAL_MODEL : this.options.globalModel();
     const choice = sessionChoice(options, project.defaults, profile, this.options.globalPermissionMode(), globals);
     const base = options.worktreeBase;
@@ -1333,19 +1428,19 @@ export class RemoteHub {
     return run;
   }
 
-  private handlers(device: RemoteDevice): Omit<Handlers<RemoteContract>, 'hello'> {
+  private handlers(device: RemoteDevice, features: () => ReadonlySet<string>): Omit<Handlers<RemoteContract>, 'hello'> {
     const label = (sessionId: string, uuid: string) => {
       let map = this.sentFrom.get(sessionId);
       if (!map) this.sentFrom.set(sessionId, (map = new Map()));
       map.set(uuid, device.name);
     };
-    const toRemote = (sessionId: string, messages: TranscriptMessage[]) => messages.map((m) => remoteMessage(m, this.sentFrom.get(sessionId)?.get(m.uuid)));
+    const toRemote = (sessionId: string, messages: TranscriptMessage[]) => leaveOutVisuals(messages.map((m) => remoteMessage(m, this.sentFrom.get(sessionId)?.get(m.uuid))));
     const unwatch = (phone: HandlerContext<RemoteContract>) => {
       this.watches.get(phone)?.stop();
       this.watches.delete(phone);
     };
     return {
-      'sessions.list': () => this.list(),
+      'sessions.list': () => this.forClient(this.list(), features()),
       'sessions.archived': () => ({ sessions: this.archived() }),
       'projects.list': async () => ({
         projects: await Promise.all(this.yourProjects().map(async (p) => ({ id: projectIdOf(p.root), name: p.name, repo: (await this.options.repoOf?.(p.root).catch(() => null)) ?? null }))),
@@ -1376,6 +1471,12 @@ export class RemoteHub {
       'transcript.unwatch': ({ sessionId }, phone) => {
         if (this.watches.get(phone)?.sessionId === sessionId) unwatch(phone);
         return {};
+      },
+      'session.visual': async ({ sessionId, toolUseId }) => {
+        this.checkSession(sessionId);
+        for (const message of await this.options.readTranscript(sessionId))
+          for (const block of message.blocks) if (block.type === 'tool_use' && block.id === toolUseId && block.name === VISUAL_TOOL) return { input: block.input, truncated: block.truncated };
+        throw new RpcError('NOT_FOUND', 'That visual is no longer in the conversation');
       },
       'session.send': async ({ sessionId, text, mode, images, files }) => {
         this.checkSession(sessionId);
@@ -1425,12 +1526,27 @@ export class RemoteHub {
         await this.options.stopTask(sessionId, taskId);
         return {};
       },
-      'session.respond': ({ requestId, decision }) => {
-        const prompt = this.list().prompts.find((p) => p.requestId === requestId);
+      'session.respond': ({ requestId, decision, agent }) => {
+        if (agent) {
+          this.log('warn', `Remote: refused an answer to a card from "${agent.title}" on ${device.name}: only a person answers it`);
+          throw new RpcError('FORBIDDEN', 'Only the user can answer this, in Seshboard.');
+        }
+        // Only a prompt this connection was shown: one it can't show is not its to answer.
+        const prompt = this.forClient(this.list(), features()).prompts.find((p) => p.requestId === requestId);
         if (!prompt) throw new RpcError('NOT_FOUND', 'That was already answered');
-        this.options.respond(requestId, decision);
+        const request = this.openRequest(requestId);
+        this.options.respond(requestId, request ? this.approvalDecision(device.id, request, prompt, decision) : decision);
+        if (prompt.approval) this.log('info', `Remote: ${device.name} ${decision.behavior === 'allow' ? 'allowed' : 'denied'} an approval card (${prompt.approval.kind})`);
         this.options.onFromDevice?.({ sessionId: prompt.sessionId, messageUuid: null, requestId, device: device.name, deviceId: device.id, answer: { toolName: prompt.toolName, allowed: decision.behavior === 'allow' } });
         return {};
+      },
+      'session.approvalText': ({ requestId, block }) => {
+        const shown = this.forClient(this.list(), features()).prompts.find((p) => p.requestId === requestId);
+        const text = shown?.approval ? this.openRequest(requestId)?.approval?.blocks[block]?.text : undefined;
+        if (text === undefined) throw new RpcError('NOT_FOUND', 'That was already answered');
+        const devices = this.approvalTexts.get(requestId) ?? new Map<string, Set<number>>();
+        this.approvalTexts.set(requestId, devices.set(device.id, (devices.get(device.id) ?? new Set<number>()).add(block)));
+        return { text };
       },
       'session.create': async ({ projectId, prompt, images, files, orchestrator, title, agent, ...options }) => {
         const project = this.project(projectId);
@@ -1706,7 +1822,8 @@ export class RemoteHub {
         this.log('info', `Remote: "${agent.title}" on ${device.name} looked for sessions in ${project.name}`);
         return { sessions: found.map((s) => ({ ...s, did: this.options.catchUp(s.id)?.did[0]?.replace(/\s+/g, ' ').slice(0, 200) ?? null })) };
       },
-      'session.message': async ({ sessionId, text, agent, waits, approval }) => {
+      'session.message': async ({ sessionId: asked, text, agent, waits, approval }) => {
+        const sessionId = this.options.followedSession?.(asked) ?? asked;
         const listed = this.agentTarget(device, agent, sessionId);
         // A relayed approval: refused unless this computer's own records and settings allow it, never sent as an agent's.
         if (approval) this.checkRelay(device, agent, sessionId, listed);
@@ -1826,6 +1943,15 @@ export class RemoteHub {
         return {};
       },
       'companion.activity': ({ id }) => this.companions().activity(id),
+      'companion.question': async ({ id, questionId, action, choice, text }) => {
+        try {
+          await this.companions().answerQuestion(id, questionId, action, choice, text);
+        } catch (error) {
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
+        this.log('info', `Remote: ${device.name} answered a companion's question`);
+        return {};
+      },
       'companion.suggestion': async ({ id, suggestionId, action }) => {
         try {
           await this.companions().answer(id, suggestionId, action);
@@ -1874,6 +2000,62 @@ export class RemoteHub {
         }
         this.log('info', `Remote: ${device.name} replied straight to a companion's session`);
         return {};
+      },
+      'companion.cards': ({ id }) => {
+        const cards = this.companions().cards;
+        if (!cards) throw new RpcError('NOT_FOUND', 'This computer keeps no cards for companions');
+        try {
+          return { cards: cards(id).map(remoteCard) };
+        } catch (error) {
+          throw new RpcError('NOT_FOUND', (error as Error).message);
+        }
+      },
+      'companion.cardAction': async ({ id, cardId, action, item }) => {
+        const act = this.companions().cardAction;
+        if (!act) throw new RpcError('NOT_FOUND', 'This computer keeps no cards for companions');
+        try {
+          await act(id, cardId, action, item);
+        } catch (error) {
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
+        this.log('info', `Remote: ${device.name} pressed ${action} on a companion's card`);
+        return {};
+      },
+      'companion.duties': ({ id }) => {
+        const duties = this.companions().duties;
+        if (!duties) throw new RpcError('NOT_FOUND', 'This computer keeps no duties for companions');
+        return { duties: [...duties(id)] };
+      },
+      'companion.dutyOn': ({ id, dutyId, on }) => {
+        const set = this.companions().setDutyOn;
+        if (!set) throw new RpcError('NOT_FOUND', 'This computer keeps no duties for companions');
+        try {
+          set(id, dutyId, on);
+        } catch (error) {
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
+        this.log('info', `Remote: ${device.name} turned a companion's duty ${on ? 'on' : 'off'}`);
+        return {};
+      },
+      'companion.tryDuty': async ({ id, proposal }) => {
+        const tryDuty = this.companions().tryDuty;
+        if (!tryDuty) throw new RpcError('NOT_FOUND', 'This computer keeps no duties for companions');
+        try {
+          return { run: await tryDuty(id, proposal) };
+        } catch (error) {
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
+      },
+      'companion.saveDuty': ({ id, proposal }) => {
+        const save = this.companions().saveDuty;
+        if (!save) throw new RpcError('NOT_FOUND', 'This computer keeps no duties for companions');
+        try {
+          const dutyId = save(id, proposal);
+          this.log('info', `Remote: ${device.name} saved a companion's duty`);
+          return { dutyId };
+        } catch (error) {
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
       },
       'companion.notes': ({ id, path }) => {
         try {
@@ -1960,3 +2142,8 @@ const profileOf = (session: RemoteSession): { profile?: string } => (session.pro
 
 /** How long a phone may unarchive a session it archived (Undo), after it left its list. */
 const UNDO_ARCHIVE_MS = 10 * 60_000;
+
+/** A companion's card as a phone gets it: its words and buttons, without what ties it to the computer. */
+function remoteCard(card: CompanionCard): RemoteCompanionCard {
+  return { id: card.id, at: card.at, kind: card.kind, icon: card.icon, title: card.title, line: card.line, items: card.items.slice(0, 30).map((i) => ({ icon: i.icon, title: i.title, line: i.line, actions: i.actions.slice(0, 3), ...(i.before ? { before: i.before } : {}) })), footer: card.footer, actions: card.actions.slice(0, 4), state: card.state, tokens: card.tokens };
+}

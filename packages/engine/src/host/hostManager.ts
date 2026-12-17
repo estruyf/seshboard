@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import type { CanUseTool, HookCallback, Options, PermissionResult, PermissionUpdate, Query, SDKUserMessage, WarmQuery } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, ElicitationRequest, HookCallback, OnElicitation, Options, PermissionResult, PermissionUpdate, Query, SDKUserMessage, WarmQuery } from '@anthropic-ai/claude-agent-sdk';
 import {
   RpcError,
   type Capabilities,
@@ -37,20 +37,24 @@ import {
   type ApprovalAnswer,
   type ApprovalAsk,
   type ApprovalCard,
+  ELICITATION_TOOL,
+  type ElicitationCard,
   type SessionStartAsk,
 } from '@seshboard/protocol';
 import { clipJson } from '../claude/transcript.ts';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 import { describeSuggestions, RECHECK_MESSAGE, recheckAfterModeChange } from './permissions.ts';
 import { readCapabilities } from './capabilities.ts';
+import { declineElicitation, elicitationCard, elicitationReply, elicitationText, type ElicitationReply } from './elicitation.ts';
 import type { ModsEvents, ModsSurface } from './modsSurface.ts';
-import { buildOptions, SessionHost, systemPromptFor, toModelOption, usableFallback, type HostConfig, type StartQuery, type TurnOutcome } from './sessionHost.ts';
-import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, readUsage, READ_ONLY_REASON, sumByModel, type AskResult, type AskText, type AskUsage } from './sideQuestions.ts';
+import { buildOptions, claudeEffort, SessionHost, systemPromptFor, toModelOption, usableFallback, type HostConfig, type StartQuery, type TurnOutcome } from './sessionHost.ts';
+import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, readUsage, READ_ONLY_REASON, refusalFor, sumByModel, type AskResult, type AskText, type AskUsage, type WorkToolCall } from './sideQuestions.ts';
 import { createMemorySessionSettings, type SessionSettingsStore } from './sessionSettings.ts';
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitPrefixes, type LimitStop } from '../usageLimit/usageLimit.ts';
 import type { McpStdioServer } from '../providers/provider.ts';
-import { lookAllows, LOOK_REASON } from '../companions/lookGuard.ts';
+import { SDK_DELIVERY } from './sdkDelivery.ts';
+import { lookCheck, workBuiltins, workCheck, type RunScope } from '../companions/lookGuard.ts';
 
 /** A background look's most steps and time (#424): reading several projects takes more than a side question. */
 const LOOK_MAX_TURNS = 30;
@@ -69,6 +73,8 @@ export interface HostManagerDeps {
   /** The full login-shell environment for Claude Code processes, pointed at a profile's config folder. */
   env: (profileId: string) => Promise<Record<string, string>>;
   claudePath: () => Promise<string | undefined>;
+  /** What stops a session from starting with the Claude Code found: it is older than Seshboard needs (`MIN_AGENT_VERSIONS`). Null to go on. */
+  claudeProblem?: () => Promise<string | null>;
   /** True when a Claude Code process outside this app has the session open. */
   isOpenElsewhere: (sessionId: string) => boolean;
   /** Stops the process an earlier run of the engine left holding the session, when that is what has it open. True when it did. */
@@ -100,6 +106,8 @@ export interface HostManagerDeps {
   onCreated: (sessionId: string) => void;
   /** You sent a message to an existing session from this app (it now counts as a Seshboard session). */
   onContinued?: (sessionId: string) => void;
+  /** A session went on under another id (/clear starts a new transcript): what was kept for `from` moves to `to`. */
+  onIdChanged?: (from: string, to: string) => void;
   log: (level: LogLevel, message: string) => void;
   /** Close processes idle for longer than this (default 30 min). The transcript stays; sending resumes. */
   idleTimeoutMs?: number;
@@ -127,7 +135,7 @@ export interface HostManagerDeps {
   /** What each session last ran with; without it, resumes only remember it until the engine restarts. */
   sessionSettings?: SessionSettingsStore;
   /**
-   * The fallback model for a session in `cwd` under `profileId` (project, then profile, then Settings › General), or
+   * The fallback model for a session in `cwd` under `profileId` (project, then profile, then Settings › New sessions), or
    * null for none. Asked each time a Claude Code process starts, whoever starts it (a window, a phone, a schedule, a
    * pipeline step, an orchestrator): they all come through here.
    */
@@ -225,9 +233,11 @@ const keyOf = ({ profileId, cwd }: CommandKey) => `${profileId}\0${cwd}`;
 
 /**
  * Whether a session's process may start again in a new folder now (`HostManager.move`): it is idle and Up next has
- * nothing it is about to send (the next message goes as the session goes idle; a held queue waits for you).
+ * nothing it is about to send (the next message goes as the session goes idle; a held queue waits for you), and no
+ * background task runs: restarting the process would end what Stop spared.
  */
-export const settledForMove = (info: Pick<SessionHostInfo, 'state' | 'queue' | 'queueHold'>): boolean => info.state === 'idle' && (info.queue.length === 0 || info.queueHold !== null);
+export const settledForMove = (info: Pick<SessionHostInfo, 'state' | 'queue' | 'queueHold' | 'backgroundTasks'>): boolean =>
+  info.state === 'idle' && info.backgroundTasks.length === 0 && (info.queue.length === 0 || info.queueHold !== null);
 
 /** Commands that only work in the terminal UI; Claude Code reports more at init. */
 const TERMINAL_ONLY = new Set(['doctor', 'color', 'focus', 'reload-plugins']);
@@ -243,6 +253,8 @@ interface OwnCard {
   answer?: (picked: BrowserAnswer) => void;
   /** An approval card of one of Seshboard's own tools: what it shows instead of the input. */
   approval?: ApprovalCard;
+  /** An MCP server's question: its form or page instead of the input. */
+  elicitation?: ElicitationCard;
 }
 
 interface Pending {
@@ -268,7 +280,7 @@ interface Warm {
   sessionId: string;
   warm: Promise<WarmQuery>;
   /** canUseTool is fixed at startup, so it forwards to whichever host adopts this process, as do the browser tools. */
-  route: { canUseTool: CanUseTool | null; sessionId: (() => string) | null };
+  route: { canUseTool: CanUseTool | null; onElicitation?: OnElicitation | null; sessionId: (() => string) | null };
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -353,11 +365,12 @@ export class HostManager {
 
   /** Show mods (Settings › Mods); every session follows it, without a restart. */
   private showMods = true;
-  /** Use Claude in Chrome (Settings › General): sessions, and the pre-warmed process, start with `--chrome`. */
+  /** Use Claude in Chrome (Settings › New sessions): sessions, and the pre-warmed process, start with `--chrome`. */
   private chrome = false;
-  /** Visuals in replies (Settings › General): the `visualize` server sessions, and the pre-warmed process, start with. */
+  /** Visuals in replies (Settings › New sessions): the `visualize` server sessions, and the pre-warmed process, start with. */
   private visualize: McpStdioServer | null = null;
-  private skimMarks = true;
+  private skimMarks = false;
+  private showThinking = false;
   private readonly modAsks = new Map<string, (answer: ModPromptAnswer | null) => void>();
 
   constructor(private readonly deps: HostManagerDeps) {
@@ -389,6 +402,8 @@ export class HostManager {
   }
 
   async create(params: CreateParams): Promise<string> {
+    // Before a warm process is taken: an old Claude Code would fail a session that has no way back to a new process.
+    await this.assertClaudeNewEnough();
     await this.deps.links?.warm(params.prompt);
     // A warm process started without the read-only hook, the orchestrator's tools and any text after the prompt, and
     // in another folder than a worktree still being made.
@@ -630,10 +645,23 @@ export class HostManager {
     }
   }
 
-  /** Stops Claude's turn; `upNext` says whether the queue waits for you after it (see `SessionHost.interrupt`). */
-  async interrupt(sessionId: string, upNext: 'hold' | 'continue' = 'hold'): Promise<void> {
+  /**
+   * Stops Claude's turn; `upNext` says whether the queue waits for you after it, and `background` whether its background
+   * tasks go too or are spared (see `SessionHost.interrupt`).
+   */
+  async interrupt(sessionId: string, upNext: 'hold' | 'continue' = 'hold', background: 'spare' | 'stop' = 'spare'): Promise<void> {
     this.denyPending(sessionId, 'Interrupted by the user.');
-    await this.require(sessionId).interrupt(upNext);
+    await this.require(sessionId).interrupt(upNext, background);
+  }
+
+  /** Whether a Stop would stop a turn of this session (see `SessionHost.inTurn`); false for a session that doesn't run here. */
+  inTurn(sessionId: string): boolean {
+    return this.hosts.get(sessionId)?.inTurn ?? false;
+  }
+
+  /** Stops the background tasks of a session that runs here, if any (a run that ends or redoes its step). */
+  async stopBackground(sessionId: string): Promise<void> {
+    await this.hosts.get(sessionId)?.stopBackground();
   }
 
   /**
@@ -657,6 +685,11 @@ export class HostManager {
     for (const [requestId, pending] of this.pending) {
       if (pending.request.sessionId === sessionId) this.settle(requestId, { behavior: 'deny', message, interrupt: true });
     }
+  }
+
+  /** Ctrl+B for a session that runs here (see `SessionHost.background`). */
+  background(sessionId: string): Promise<boolean> {
+    return this.require(sessionId).background();
   }
 
   stopTask(sessionId: string, taskId: string): Promise<void> {
@@ -836,7 +869,9 @@ export class HostManager {
     if (decision.behavior === 'allow') {
       const result: PermissionResult = {
         behavior: 'allow',
-        updatedInput: decision.updatedInput ?? pending.input,
+        // An approval card's input is the agent's own arguments: a bare Allow (the phone's, the menu bar's, another computer's)
+        // takes the card's defaults, never what the agent put there for its ticks and choices.
+        updatedInput: decision.updatedInput ?? (pending.request.approval ? {} : pending.input),
       };
       if (decision.always && pending.suggestions && !pending.own) result.updatedPermissions = pending.suggestions;
       // The folder joins the companion's folders before the call goes on, so its next calls there don't ask.
@@ -986,8 +1021,8 @@ export class HostManager {
     })();
     const guard: HookCallback = async (hook) => {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
-      const allowed = isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
-      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: READ_ONLY_REASON }) } };
+      const allowed = isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, cwd);
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: refusalFor(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, READ_ONLY_REASON) }) } };
     };
     const query = sdk.query({
       prompt: input,
@@ -997,9 +1032,12 @@ export class HostManager {
         // Claude Code takes a custom id with --resume only together with --fork-session; the engine hides it by this id.
         sessionId: helperId,
         persistSession: false,
+        // Nobody answers a helper's MCP server questions.
+        onElicitation: declineElicitation,
         cwd,
         env,
         pathToClaudeCodeExecutable: claudePath,
+        ...SDK_DELIVERY,
         settingSources: ['user', 'project', 'local'],
         systemPrompt: systemPromptFor(this.skimMarks, this.deps.appendSystemFor?.(sessionId)),
         includePartialMessages: true,
@@ -1007,9 +1045,9 @@ export class HostManager {
         permissionMode: 'default',
         hooks: { PreToolUse: [{ hooks: [guard] }] },
         // The hook already allowed or denied; this only answers what it let through that would otherwise prompt.
-        canUseTool: async (name, toolInput) => (isReadOnlyTool(name, toolInput) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: READ_ONLY_REASON }),
+        canUseTool: async (name, toolInput) => (isReadOnlyTool(name, toolInput, cwd) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: refusalFor(name, toolInput, READ_ONLY_REASON) }),
         ...(model ? { model } : {}),
-        ...(effort ? { effort } : {}),
+        ...(effort ? { effort: claudeEffort(effort) } : {}),
         // So the question is answered while the main model is overloaded.
         ...(fallback ? { fallbackModel: fallback } : {}),
         stderr: (data) => this.deps.log('debug', `[claude ask] ${data.trimEnd()}`),
@@ -1052,12 +1090,15 @@ export class HostManager {
   }
 
   /**
-   * A companion's background look (#424, section 5): one turn in a short-lived fork of its session, as Ask about this
-   * session forks one (`forkSession`, `persistSession: false`, an ephemeral id), with its `seshboard` server in the
-   * `look` role. A PreToolUse hook lets only reading and the look's own tools through (`lookAllows`): it suggests work,
-   * writes notes and notifies, and nothing else. Its tokens come back per model, for the caller to record.
+   * A companion's run of its own (#424): its background look, or with `allowed` a brief, event or duty run. A fresh,
+   * short-lived session in its folder, not a fork of its chat: it starts from its system text (who it is, its scope, its
+   * notes index) and the run's prompt, so it costs tens of thousands of tokens, not the whole chat on every step. Its
+   * `seshboard` server is in the `look` or `work` role; a PreToolUse hook lets through reading, ToolSearch (to load a
+   * deferred tool) and the look's tools (`lookCheck`) or the tools the run names (`workCheck`), both in `scope`: its
+   * folders and its GitHub repositories (nothing but its own folder without one). It persists nothing.
+   * Its tokens come back per model, with what it tried that the hook refused and its last tool call.
    */
-  async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs = LOOK_TIMEOUT_MS): Promise<AskResult> {
+  async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs = LOOK_TIMEOUT_MS, allowed?: readonly string[], scope?: RunScope): Promise<AskResult> {
     const cwd = this.deps.sessionCwd(sessionId);
     if (!cwd) throw new RpcError('NOT_FOUND', 'Unknown session, or its folder is not recorded');
     const profileId = this.deps.sessionProfile(sessionId);
@@ -1069,28 +1110,41 @@ export class HostManager {
     const input: AsyncIterable<SDKUserMessage> = (async function* () {
       yield { type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] }, parent_tool_use_id: null } satisfies SDKUserMessage;
     })();
+    const check = allowed ? workCheck(allowed, scope) : lookCheck(scope);
+    const refused: WorkToolCall[] = [];
+    let lastTool: WorkToolCall | null = null;
     const guard: HookCallback = async (hook) => {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
-      const allowed = lookAllows(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
-      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: LOOK_REASON }) } };
+      const name = tool.tool_name ?? '';
+      const toolInput = (tool.tool_input ?? {}) as Record<string, unknown>;
+      const why = check(name, toolInput, cwd);
+      if (why) refused.push({ name, input: toolInput });
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: why ? 'deny' : 'allow', ...(why ? { permissionDecisionReason: refusalFor(name, toolInput, why) } : {}) } };
     };
     const query = sdk.query({
       prompt: input,
       options: {
-        resume: sessionId,
-        forkSession: true,
+        // A fresh session, not `resume` with `forkSession`: a fork carries the whole chat into every step of the run.
         sessionId: helperId,
         persistSession: false,
+        // Nobody answers a helper's MCP server questions.
+        onElicitation: declineElicitation,
         cwd,
         env,
         pathToClaudeCodeExecutable: claudePath,
+        ...SDK_DELIVERY,
         settingSources: ['user', 'project', 'local'],
         systemPrompt: systemPromptFor(this.skimMarks, this.deps.appendSystemFor?.(sessionId)),
+        // Only the built-in tools a run can use: each other one's definition is context it would carry for nothing.
+        tools: workBuiltins(allowed),
         mcpServers: { [SESSIONS_SERVER]: { type: 'stdio', ...server } },
         maxTurns: LOOK_MAX_TURNS,
         permissionMode: 'default',
         hooks: { PreToolUse: [{ hooks: [guard] }] },
-        canUseTool: async (name, toolInput) => (lookAllows(name, toolInput) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: LOOK_REASON }),
+        canUseTool: async (name, toolInput) => {
+          const why = check(name, toolInput, cwd);
+          return why ? { behavior: 'deny', message: refusalFor(name, toolInput, why) } : { behavior: 'allow', updatedInput: toolInput };
+        },
         ...(model ? { model } : {}),
         stderr: (data) => this.deps.log('debug', `[claude look] ${data.trimEnd()}`),
       },
@@ -1103,10 +1157,13 @@ export class HostManager {
         if (event.type === 'assistant') {
           const usage = readUsage(event.message);
           if (usage) responses.set(usage.key, { model: usage.model, tokens: usage.tokens });
+          if (event.parent_tool_use_id === null) {
+            for (const block of event.message.content as Array<{ type: string; name?: string; input?: unknown }>) if (block.type === 'tool_use' && block.name) lastTool = { name: block.name, input: (block.input ?? {}) as Record<string, unknown> };
+          }
         } else if (event.type === 'result') {
           if (event.subtype === 'success' && !event.is_error && event.num_turns === 0 && !event.result) continue;
           if (event.subtype === 'success' && !event.is_error) answer = event.result;
-          else error = event.subtype === 'error_max_turns' ? 'The look needed more steps than it gets.' : (('errors' in event && event.errors[0]) || 'The look failed.');
+          else error = event.subtype === 'error_max_turns' ? 'It needed more steps than a run gets.' : (('errors' in event && event.errors[0]) || 'The look failed.');
           break;
         }
       }
@@ -1119,7 +1176,7 @@ export class HostManager {
       query.close();
       setTimeout(() => this.deps.ephemeral?.delete(helperId), 30_000).unref?.();
     }
-    return { answer, ...(error ? { error } : {}), usage: sumByModel([...responses.values()]) };
+    return { answer, ...(error ? { error } : {}), usage: sumByModel([...responses.values()]), refused, lastTool };
   }
 
   /**
@@ -1141,9 +1198,12 @@ export class HostManager {
       options: {
         sessionId: helperId,
         persistSession: false,
+        // Nobody answers a helper's MCP server questions.
+        onElicitation: declineElicitation,
         cwd: homedir(),
         env,
         pathToClaudeCodeExecutable: claudePath,
+        ...SDK_DELIVERY,
         systemPrompt: params.system,
         tools: [],
         mcpServers: {},
@@ -1208,9 +1268,12 @@ export class HostManager {
       options: {
         sessionId: helperId,
         persistSession: false,
+        // Nobody answers a helper's MCP server questions.
+        onElicitation: declineElicitation,
         cwd,
         env,
         pathToClaudeCodeExecutable: claudePath,
+        ...SDK_DELIVERY,
         settingSources: ['user', 'project', 'local'],
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         ...more.extra,
@@ -1275,6 +1338,16 @@ export class HostManager {
   setSkimMarks(enabled: boolean): void {
     if (enabled === this.skimMarks) return;
     this.skimMarks = enabled;
+    this.discardWarm();
+  }
+
+  /**
+   * Show thinking, on or off. Claude Code takes the thinking display at startup, so running sessions keep what they
+   * started with, and the warm process is dropped.
+   */
+  setShowThinking(enabled: boolean): void {
+    if (enabled === this.showThinking) return;
+    this.showThinking = enabled;
     this.discardWarm();
   }
 
@@ -1349,18 +1422,20 @@ export class HostManager {
     this.discardWarm();
     const generation = this.warmGeneration;
     this.warming = { cwd, profileId, effort, fallbackModel, planInstructions };
-    let env: Record<string, string>, claudePath: string | undefined, sdk: SdkRuntime;
+    let env: Record<string, string>, claudePath: string | undefined, sdk: SdkRuntime, tooOld: string | null | undefined;
     try {
-      [env, claudePath, sdk] = await Promise.all([this.deps.env(profileId), this.deps.claudePath(), this.deps.sdk()]);
+      [env, claudePath, sdk, tooOld] = await Promise.all([this.deps.env(profileId), this.deps.claudePath(), this.deps.sdk(), this.deps.claudeProblem?.()]);
     } finally {
       if (generation === this.warmGeneration) this.warming = undefined;
     }
     // Another pre-warm (or a shutdown) took over while this one waited: start nothing, or its process would leak.
     if (generation !== this.warmGeneration) return;
+    // A process an old Claude Code would fail is no use to a session: the start says why.
+    if (tooOld) return;
     const sessionId = randomUUID();
     // Until a new session takes it over, the waiting process is no session: keep its registry entry out of the list.
     this.deps.ephemeral?.add(sessionId);
-    const route: Warm['route'] = { canUseTool: null, sessionId: null };
+    const route: Warm['route'] = { canUseTool: null, onElicitation: null, sessionId: null };
     const browser = (await this.deps.browserServer?.(() => route.sessionId?.() ?? null)) ?? null;
     const sessions = (await this.deps.sessionsServer?.(() => route.sessionId?.() ?? null, cwd)) ?? null;
     // Settings changed while the server started: this process would start with the old ones.
@@ -1382,9 +1457,11 @@ export class HostManager {
         browser,
         sessions,
         skimMarks: this.skimMarks,
+        showThinking: this.showThinking,
         env,
         claudePath,
         canUseTool: (...args) => (route.canUseTool ? route.canUseTool(...args) : Promise.resolve({ behavior: 'deny', message: 'Not ready' })),
+        onElicitation: (...args) => (route.onElicitation ? route.onElicitation(...args) : declineElicitation()),
       },
       this.deps.log,
     );
@@ -1457,15 +1534,25 @@ export class HostManager {
     setTimeout(() => this.deps.ephemeral?.delete(warm.sessionId), 30_000).unref?.();
   }
 
+  /** Throws `CLAUDE_TOO_OLD` when the Claude Code found is older than Seshboard needs (`claudeProblem`). */
+  private async assertClaudeNewEnough(): Promise<void> {
+    const problem = await this.deps.claudeProblem?.();
+    if (problem) throw new RpcError('CLAUDE_TOO_OLD', problem);
+  }
+
   private async spawn({ orchestrate, ...config }: Omit<HostConfig, 'env' | 'claudePath' | 'canUseTool' | 'orchestrator'> & { orchestrate?: boolean }, warm?: Warm): Promise<SessionHost> {
     this.deps.assertTrusted?.(config.cwd);
+    // Before the path is read: the check looks Claude Code up again when it finds it too old.
+    await this.assertClaudeNewEnough();
     const [env, claudePath, sdk] = await Promise.all([this.deps.env(config.profileId), this.deps.claudePath(), this.deps.sdk()]);
     // The session id can change (forks), so permission prompts look it up through the host.
     let hostRef: SessionHost | undefined;
     const canUseTool: CanUseTool = (toolName, input, options) => this.ask(hostRef!.sessionId, toolName, input, options);
+    const onElicitation: OnElicitation = (request, options) => this.elicit(hostRef!.sessionId, request, options.signal);
     const startQuery: StartQuery = warm
       ? async (args) => {
           warm.route.canUseTool = canUseTool;
+          warm.route.onElicitation = onElicitation;
           warm.route.sessionId = () => hostRef!.sessionId;
           // It failed after this session took it: start a fresh process, which fails with its own reason if Claude Code can't run.
           const started = await warm.warm.catch((error: Error) => {
@@ -1483,6 +1570,7 @@ export class HostManager {
         env,
         claudePath,
         canUseTool,
+        onElicitation,
         limitPrefixes: limitPrefixes(sdk),
         showMods: this.showMods,
         chrome: this.chrome,
@@ -1493,6 +1581,7 @@ export class HostManager {
         // Any other session asks before it starts one; a pre-warmed process has the server already, a read-only one gets none.
         sessions: warm || orchestrate || config.readOnly ? null : ((await this.deps.sessionsServer?.(() => hostRef?.sessionId ?? null, config.cwd)) ?? null),
         skimMarks: this.skimMarks,
+        showThinking: this.showThinking,
         planModeInstructions: this.deps.planModeInstructionsFor?.(config.cwd) ?? null,
         ...this.scopeGuardOf(config.cwd),
       },
@@ -1534,12 +1623,67 @@ export class HostManager {
     return host;
   }
 
+  /**
+   * The session went on under a new id (/clear): what this manager kept for the old one (its settings, Up next and the
+   * rest) follows, and the engine moves what it keeps (pipelines, links, flags). The old id stays a session of its own.
+   */
+  private rekeyed(from: string, to: string): void {
+    const settings = this.settings.get(from);
+    if (settings) this.settings.set(to, settings);
+    for (const map of [this.startedSystem, this.lastMode, this.picks, this.callsBeforeMode] as Array<Map<string, unknown>>) {
+      if (map.has(from)) {
+        map.set(to, map.get(from));
+        map.delete(from);
+      }
+    }
+    const queue = this.deps.upNext?.list(from) ?? [];
+    if (queue.length > 0) {
+      this.saveQueue(to, queue);
+      this.saveQueue(from, []);
+    }
+    if (this.moveWhenIdle.delete(from)) this.moveWhenIdle.add(to);
+    const starting = this.starting.get(from);
+    if (starting) {
+      // Its own cleanup deletes the old key; this one is for the new.
+      this.starting.delete(from);
+      this.starting.set(to, starting);
+      void starting.finally(() => this.starting.delete(to)).catch(() => undefined);
+    }
+    // The engine moves what it keeps. A failure there must not stop the session from going on under its new id.
+    try {
+      this.deps.onIdChanged?.(from, to);
+    } catch (error) {
+      this.deps.log('warn', `Moving what is kept for ${from} to ${to} failed: ${(error as Error).message}`);
+    }
+  }
+
   private onInfo(host: SessionHost, info: SessionHostInfo): void {
     // Re-key when Claude Code reports a different id (forks get a new one at startup).
     for (const [key, value] of this.hosts) {
       if (value === host && key !== info.sessionId) {
         this.hosts.delete(key);
         this.hosts.set(info.sessionId, host);
+        this.rekeyed(key, info.sessionId);
+        // The old id has no process now: one closing update lets everything that tracks it (running turns, streams, the phone) let go.
+        this.deps.onInfo({
+          sessionId: key,
+          cwd: info.cwd,
+          state: 'closed',
+          model: info.model,
+          permissionMode: info.permissionMode,
+          effort: info.effort,
+          costUsd: 0,
+          contextPercent: null,
+          contextTokens: null,
+          contextMax: null,
+          error: null,
+          startedAt: info.startedAt,
+          promptedAt: null,
+          queue: [],
+          queueHold: null,
+          profileId: info.profileId,
+          backgroundTasks: [],
+        });
       }
     }
     if (host.commands.length) {
@@ -1599,6 +1743,16 @@ export class HostManager {
     return result.behavior === 'allow' ? { allowed: true, message: null, reply: approvalReplyOf(result.updatedInput) } : { allowed: false, message: result.message || null, reply: {} };
   }
 
+  /**
+   * An MCP server asks you something mid-call (an elicitation): its form or page on the session's card. The card goes
+   * when Claude Code withdraws it (`signal`) or the session stops. Never answered for you, except a pipeline's decline.
+   */
+  async elicit(sessionId: string, request: ElicitationRequest, signal: AbortSignal): Promise<ElicitationReply> {
+    const card = elicitationCard({ server: request.serverName, message: request.message, mode: request.mode, url: request.url, schema: request.requestedSchema });
+    const result = await this.askOwnResult(sessionId, ELICITATION_TOOL, {}, { ...elicitationText(this.asker(sessionId), card), alwaysLabel: null, sessionAllow: false, elicitation: card }, signal);
+    return elicitationReply(card, result.behavior === 'allow' ? { behavior: 'allow', updatedInput: result.updatedInput } : { behavior: 'deny', interrupt: result.interrupt ?? false });
+  }
+
   /** Who its own cards say asks: Claude Code, or the companion whose chat this is. */
   private asker(sessionId: string): string {
     return this.deps.askerFor?.(sessionId) ?? 'Claude Code';
@@ -1609,11 +1763,11 @@ export class HostManager {
     return (await this.askOwnResult(sessionId, toolName, input, own)).behavior === 'allow';
   }
 
-  private async askOwnResult(sessionId: string, toolName: string, input: Record<string, unknown>, own: OwnCard): Promise<PermissionResult> {
+  private async askOwnResult(sessionId: string, toolName: string, input: Record<string, unknown>, own: OwnCard, signal = new AbortController().signal): Promise<PermissionResult> {
     const host = this.hosts.get(sessionId);
     host?.waitingOnYou(true);
     try {
-      return await this.prompt(sessionId, toolName, input, { signal: new AbortController().signal, toolUseID: randomUUID() } as Parameters<CanUseTool>[2], own);
+      return await this.prompt(sessionId, toolName, input, { signal, toolUseID: randomUUID() } as Parameters<CanUseTool>[2], own);
     } finally {
       host?.waitingOnYou(false);
     }
@@ -1649,7 +1803,9 @@ export class HostManager {
       const requestId = randomUUID();
       const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
       const clipped = clipJson(input, 20_000);
-      const always = own ? null : describeSuggestions(options.suggestions);
+      // Auto mode could not check this call: the card says so, and allowing covers this call only (the SDK drops the rest).
+      const unchecked = options.autoModeUnchecked === true;
+      const always = own || unchecked ? null : describeSuggestions(options.suggestions);
       const folder = own ? undefined : this.folderOffers.get(options.toolUseID);
       if (folder) this.folderOffers.delete(options.toolUseID);
       const request: PermissionRequest = {
@@ -1661,7 +1817,7 @@ export class HostManager {
         ...(clipped.truncated ? { truncated: true } : {}),
         title: str((options as { title?: unknown }).title),
         description: str((options as { description?: unknown }).description),
-        decisionReason: str(options.decisionReason),
+        decisionReason: str(options.decisionReason) ?? (unchecked ? 'Auto mode could not check this action. Allowing it covers this call only.' : null),
         blockedPath: str(options.blockedPath),
         alwaysLabel: always?.label ?? null,
         ...(always ? { alwaysDetail: always.detail } : {}),
@@ -1669,7 +1825,7 @@ export class HostManager {
         agentId: str(options.agentID),
         createdAt: Date.now(),
         // Seshboard's own card (a browser site, a session to start): its words, and Allow for this session when it has one.
-        ...(own ? { title: own.title, description: own.description, alwaysLabel: own.alwaysLabel, ...(own.sessionAllow ? { sessionAllow: true } : {}), ...(own.detail ? { detail: own.detail } : {}), ...(own.approval ? { approval: own.approval } : {}) } : {}),
+        ...(own ? { title: own.title, description: own.description, alwaysLabel: own.alwaysLabel, ...(own.sessionAllow ? { sessionAllow: true } : {}), ...(own.detail ? { detail: own.detail } : {}), ...(own.approval ? { approval: own.approval } : {}), ...(own.elicitation ? { elicitation: own.elicitation } : {}) } : {}),
       };
       this.pending.set(requestId, { request, input, suggestions: options.suggestions, matchedAskRule: Boolean(options.matchedAskRule), ...(own ? { own: own.answer ?? (() => {}) } : {}), resolve });
       options.signal.addEventListener('abort', () => this.settle(requestId, { behavior: 'deny', message: 'Cancelled.' }), { once: true });

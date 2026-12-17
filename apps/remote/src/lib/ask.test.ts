@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AskThread } from '@seshboard/protocol/remote-client';
-import { answering, asQuote, closed, currentThread, EMPTY_ASK, lastQuestion, newThread, opened, pickedThread, threadRows, withAsked, withEvent, withoutItem, withQuote, withThreads, type SessionAsk } from './ask.ts';
+import { answering, asQuote, closed, currentThread, EMPTY_ASK, lastQuestion, newThread, opened, pickedThread, threadRows, withAsked, withEvent, withoutItem, withQuote, withText, withThreads, type SessionAsk } from './ask.ts';
 
 const thread = (id: string, createdAt: number, questions: string[]): AskThread => ({
   id,
@@ -103,6 +103,9 @@ describe('Ask panel state', () => {
 
   it('quotes an answer at the end of the message box, with a line for your words', () => {
     expect(asQuote('Two files.\n\n\n\nBoth tests.  ')).toBe('> Two files.\n>\n> Both tests.');
+    // A visual's button: the text itself, after what is in the box.
+    expect(withText('', 'Why Saturday?')).toBe('Why Saturday?');
+    expect(withText('Look:', 'Why Saturday?')).toBe('Look:\n\nWhy Saturday?');
     expect(withQuote('', 'Two files.')).toBe('> Two files.\n\n');
     expect(withQuote('Fix this:', 'Two files.')).toBe('Fix this:\n\n> Two files.\n\n');
     expect(withQuote('Fix this:\n', 'Two files.')).toBe('Fix this:\n\n> Two files.\n\n');

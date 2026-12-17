@@ -1,5 +1,5 @@
 import { joinPath, type GitChanges } from '@seshboard/protocol/client';
-import { ChevronLeft, PanelLeft, X } from 'lucide-react';
+import { ChevronLeft, Eye, EyeOff, PanelLeft, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { formatKeys, keysFor } from '../../lib/shortcuts.ts';
@@ -18,6 +18,7 @@ import { useFilesMenu } from './FilesMenu.tsx';
 import { FileTree } from './FileTree.tsx';
 import { FileViewer, type ViewerMatch } from './FileViewer.tsx';
 import { insideFolder } from './touchedFiles.ts';
+import { useProjectTree } from './useProjectTree.ts';
 import { changedLines } from './viewerModel.ts';
 
 /** Under this width the tree and the viewer (or Search's list and the viewer) take turns. */
@@ -39,9 +40,6 @@ interface FilesPanelProps {
   /** A companion's chat: `switcher` changes the folder in the header, `picker` asks for the first one. */
   place?: { switcher: ReactNode; picker: ReactNode | null };
 }
-
-/** The project's files, cached per folder for this window so switching sessions or panels shows them at once. */
-const listCache = new Map<string, { files: string[]; truncated: boolean }>();
 
 /**
  * Files on the session's rail: the project's tree and a viewer for any text file, or Search in files. Read-only on
@@ -65,30 +63,8 @@ export function FilesPanel({ sessionId, cwd: folder, width, onWidth, changes, ch
   // Right-click and Shift+F10: Add to message (the session's), Open, Copy path, on the tree, the viewer and the tabs.
   const filesMenu = useFilesMenu(sessionId, cwd);
 
-  // The tree's files: read when the panel opens, again when Claude adds or changes files, and when the window comes back.
-  const [list, setList] = useState<{ files: string[]; truncated: boolean } | null>((folder && listCache.get(folder)) || null);
-  const [listError, setListError] = useState<string | null>(null);
-  const touchedCount = touched.changed.size;
-  useEffect(() => {
-    if (!client || !folder) return;
-    let cancelled = false;
-    const load = () =>
-      void client.call('files.list', { cwd }).then(
-        (result) => {
-          if (cancelled) return;
-          listCache.set(cwd, result);
-          setList(result);
-          setListError(null);
-        },
-        (error: unknown) => !cancelled && setListError(error instanceof Error ? error.message : String(error)),
-      );
-    load();
-    window.addEventListener('focus', load);
-    return () => {
-      cancelled = true;
-      window.removeEventListener('focus', load);
-    };
-  }, [client, cwd, touchedCount]);
+  const showIgnored = useFilesPanel((s) => s.showIgnored);
+  const project = useProjectTree(client, folder, { showIgnored, open: state.folders, changes: touched.changed.size });
 
   // At Side, the tree and the viewer take turns: the viewer while a file is open, the tree from its ‹ Files.
   const [narrowTree, setNarrowTree] = useState(front === null);
@@ -212,15 +188,15 @@ export function FilesPanel({ sessionId, cwd: folder, width, onWidth, changes, ch
 
   const tree = (
     <FileTree
-      files={list?.files ?? null}
-      truncated={list?.truncated ?? false}
-      error={listError}
+      root={project.root}
+      truncated={project.truncated}
+      error={project.error}
       open={state.folders}
       filter={state.filter}
       onFilter={(filter) => panel.setFilter(sessionId, filter)}
       onToggle={(path, open) => {
         const next = new Set(state.folders);
-        if (open) next.add(path);
+        if (open) (next.add(path), project.forget(path));
         else next.delete(path);
         useFilesPanel.getState().setFolders(sessionId, next);
       }}
@@ -231,6 +207,8 @@ export function FilesPanel({ sessionId, cwd: folder, width, onWidth, changes, ch
       onContextMenu={filesMenu.open}
     />
   );
+
+  const treeShown = folder !== null && state.mode === 'files' && (narrow ? narrowTree || !front : !(full && treeHidden));
 
   const emptyViewer = (
     <div className="flex min-w-0 flex-1 items-center justify-center bg-code px-6 text-center text-ui text-muted" data-files-viewer-empty="">
@@ -343,6 +321,19 @@ export function FilesPanel({ sessionId, cwd: folder, width, onWidth, changes, ch
         )}
         {place?.switcher}
         <span className="flex-1" />
+        {treeShown && (
+          <Button
+            variant="quiet"
+            size="sm"
+            iconOnly
+            icon={showIgnored ? <Eye size={14} aria-hidden /> : <EyeOff size={14} aria-hidden />}
+            aria-label="Show ignored files"
+            aria-pressed={showIgnored}
+            selected={showIgnored}
+            onClick={() => useFilesPanel.getState().setShowIgnored(!showIgnored)}
+            data-files-ignored-toggle=""
+          />
+        )}
         <PanelSize full={full} onChange={setFull} />
         <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label="Close files" shortcut="files.toggle" onClick={close} data-files-close="" />
       </header>

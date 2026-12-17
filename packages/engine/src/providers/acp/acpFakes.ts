@@ -8,7 +8,7 @@ type Answer = unknown | ((params: Record<string, unknown>) => unknown);
  * An `AcpConnection` for tests: requests are answered from `answers` by method (unknown ones fail), every request and
  * notification is recorded, and the test sends the agent's notifications (`update`) and requests (`ask`) itself.
  */
-export function fakeAcpConnection(answers: Record<string, Answer> = {}) {
+export function fakeAcpConnection(answers: Record<string, Answer> = {}, init: AcpInitializeResponse | null = null) {
   const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
   const notified: Array<{ method: string; params: Record<string, unknown> }> = [];
   const listeners = new Set<(method: string, params: unknown) => void>();
@@ -26,7 +26,8 @@ export function fakeAcpConnection(answers: Record<string, Answer> = {}) {
     notify(method, params) {
       notified.push({ method, params: params as Record<string, unknown> });
     },
-    initialized: (): AcpInitializeResponse | null => null,
+    initialized: (): AcpInitializeResponse | null => init,
+    ready: async (): Promise<AcpInitializeResponse> => init ?? {},
     onNotification(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

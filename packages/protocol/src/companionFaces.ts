@@ -242,7 +242,7 @@ export function faceSvg(body: CompanionBody, state: AvatarState | 'default', siz
 
 /**
  * A job's lane colour (#424, board 14): everything about one job a companion started lines up in it (its card's and
- * echo's stripe, its panel row's bar, its thread's header, its "Since you looked" chip). Kept clear of the state
+ * echo's stripe, its panel row's bar, its thread's header, its chip in a message's header). Kept clear of the state
  * colours (pink needs you, yellow working, green background, blue unread, red failed): the lane says which job, the
  * state's dot says how it is doing. Each has a value for light mode and one for dark mode, 3:1 against the app's
  * surfaces (checked in the tests).

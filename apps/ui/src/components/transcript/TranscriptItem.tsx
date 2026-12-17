@@ -1,19 +1,23 @@
 import { CompanionQuestionView } from '../companions/CompanionQuestionCard.tsx';
 import { Bot, ChevronRight, ClipboardList, Info, MessagesSquare } from 'lucide-react';
 import { useThemes } from '../../state/themeStore.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
 import { languageFromPath } from '../../lib/highlight.ts';
 import type { HookableComponent } from '@seshboard/protocol/client';
 import { useMods } from '../../state/modsStore.ts';
 import { ModReplaced, useExpectedHooked } from '../mods/ModReplaced.tsx';
 import { replaceableOf } from '../mods/modReplace.ts';
-import { memo, useId, useMemo, useState, type ReactNode } from 'react';
+import { memo, useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { isAbsolutePath, parseAgentMessage, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
+import { BlockedCard } from './BlockedCard.tsx';
 import { promptParts } from './promptParts.ts';
 import { SessionUpdateNote } from '../orchestrator/OrchestratorOverview.tsx';
 import { AgentMessageNote } from './AgentMessageNote.tsx';
 import { CompanionAskView } from '../companions/CompanionReplies.tsx';
 import { RelayRow, ReplyQuoteOf } from '../companions/CompanionReplyParts.tsx';
 import { JobCard, JobEcho } from '../companions/CompanionOverview.tsx';
+import { CompanionCardView } from '../companions/CompanionCardView.tsx';
+import { useCompanions } from '../../state/companionsStore.ts';
 import { LinkedSessions } from './LinkedSessions.tsx';
 import { GithubAttached } from './GithubAttached.tsx';
 import { ActionResults, LinkedRuns } from '../pipelines/RunPromptRows.tsx';
@@ -24,22 +28,25 @@ import { ActivityGroupView } from './ActivityGroup.tsx';
 import { AnsweredQuestions } from './AnsweredQuestions.tsx';
 import { answeredQuestions } from './questionAnswers.ts';
 import { ClampedPrompt } from './ClampedPrompt.tsx';
-import type { DisplayItem, RenderItem } from './displayItems.ts';
+import { isOwnThinking, type DisplayItem, type RenderItem } from './displayItems.ts';
 import { Markdown } from './Markdown.tsx';
 import { MessageToolbar, messageUuid } from './messageActions.tsx';
-import { MessageText, Speaker } from './MessageText.tsx';
+import { MessageText, SkimContext, Speaker } from './MessageText.tsx';
 import { sentLine } from './turnFormat.ts';
 import type { LiveTurnInfo } from './TurnMeta.tsx';
 import { useRemote } from '../../state/remoteStore.ts';
 import { StartedSessionLine } from './StartedSessionLine.tsx';
+import { LiveToolOutput } from './LiveToolOutput.tsx';
 import { ToolDetails, ToolImages, type ToolItem } from './ToolDetails.tsx';
 import { messageImageSlots } from './imageLayout.ts';
 import { TranscriptImage } from './TranscriptImage.tsx';
+import { RemoteVisual } from './RemoteVisual.tsx';
 import { VisualBlock } from './VisualBlock.tsx';
+import { useVisualHost } from './visualHost.ts';
 import { McpAppBlock } from './McpAppBlock.tsx';
 import { visualOf } from './visuals.ts';
 import { parseTodos, TodoList } from './TodoList.tsx';
-import { editHunks, toolSummary } from './toolSummary.ts';
+import { editHunks, thinkingHeading, thinkingShown, toolSummary } from './toolSummary.ts';
 import { memoryWriteOf } from './memoryWrites.ts';
 import { SavedMemoryLine } from '../memory/SavedMemoryLine.tsx';
 import { useKnownMemoryFolders } from '../memory/useMemoryFolders.ts';
@@ -160,6 +167,12 @@ function ToolCard({ item, cwd, sessionId }: { item: ToolItem; cwd: string | null
           <ToolDetails item={item} cwd={cwd} sessionId={sessionId} />
         </div>
       )}
+      {/* While it runs, the last lines it printed. */}
+      {!open && item.result === null && (
+        <div className="mt-0.5 ml-6">
+          <LiveToolOutput sessionId={sessionId} toolUseId={item.id} lines={4} />
+        </div>
+      )}
       {!open && failed && item.result && (
         <p className="mt-0.5 ml-6 line-clamp-2 font-mono text-meta text-error select-text">
           <span className="sr-only">Failed: </span>
@@ -229,17 +242,38 @@ function TodoRow({ item, className }: { item: ToolItem; className: string }) {
   );
 }
 
-function Thinking({ text }: { text: string }) {
+/** Thinking lines shown before Show more, when Show thinking has it open. */
+const THINKING_LINES = 8;
+
+/** The thinking as it is: folded behind its heading, or (Show thinking) open as a faint italic block of its own. */
+function Thinking({ item }: { item: Extract<DisplayItem, { kind: 'thinking' }> }) {
+  const skim = useContext(SkimContext);
+  const shown = usePreferences((s) => s.prefs.showThinking) && isOwnThinking(item) && !skim?.foldedThinking.has(item.key);
+  if (shown) {
+    return (
+      <div data-thinking-block>
+        <ClampedPrompt itemKey={item.key} lines={THINKING_LINES} className="text-ui whitespace-pre-wrap text-faint italic select-text [overflow-wrap:anywhere]">
+          {thinkingShown(item.text)}
+        </ClampedPrompt>
+      </div>
+    );
+  }
+  return <FoldedThinking text={item.text} />;
+}
+
+function FoldedThinking({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const thoughtsId = useId();
+  // A thought with a heading of its own (Copilot's) shows it in place of the bare word.
+  const titled = thinkingHeading(text);
   return (
     <div className="text-ui text-muted">
       <Disclosure open={open} onToggle={() => setOpen((o) => !o)} controls={thoughtsId} mark={<span className="size-1.5 rounded-full bg-faint/70" aria-hidden />}>
-        <span className="italic">Thinking</span>
+        <span className="italic">{titled?.heading ?? 'Thinking'}</span>
       </Disclosure>
       {open && (
         <p id={thoughtsId} className={`${below} whitespace-pre-wrap text-muted italic select-text`}>
-          {text}
+          {titled?.rest || text}
         </p>
       )}
     </div>
@@ -392,14 +426,20 @@ function BuiltInItem({
   live?: LiveTurnInfo | null;
   reveal?: boolean;
 }) {
+  // In a conversation from another computer: its visuals draw through that computer.
+  const visualHost = useVisualHost();
   // `@Nova …` from here: your question, and the companion's answer under it (#424). Never a prompt to this session.
   if (item.kind === 'companion-ask') return <CompanionAskView ask={item.ask} />;
   // A companion's question in its own chat: its card while it waits, then one line (#424).
   if (item.kind === 'companion-question') return <CompanionQuestionView item={item} cwd={cwd} />;
   // A reply from a companion's chat that went straight to one of its sessions (#424, board 10).
   if (item.kind === 'companion-relay') return <RelayRow relay={item.relay} />;
+  // A companion's card in its own chat: the brief, an event, what it did on its own, a draft, a proposed duty (#424).
+  if (item.kind === 'companion-card') return <CompanionCardRow card={item.card} />;
   // A job's card or echo in a companion's overview (#424, board 14).
   if (item.kind === 'companion-job') return item.row.kind === 'job-card' ? <JobCard row={item.row} /> : <JobEcho row={item.row} />;
+  // Seshboard stopped the agent's call above: what fixes it.
+  if (item.kind === 'blocked') return <BlockedCard notice={item.notice} sessionId={sessionId} />;
   if (item.kind === 'activity') return <ActivityGroupView group={item} cwd={cwd} sessionId={sessionId} active={active} activeLabel={activeLabel} live={live} reveal={reveal} />;
   if (item.kind === 'user') return item.peer ? <PeerMessageItem item={item} peer={item.peer} /> : <PromptItem item={item} sessionId={sessionId} />;
   const indent = 'subagent' in item && item.subagent ? 'ml-6 border-l border-border pl-3' : '';
@@ -421,13 +461,14 @@ function BuiltInItem({
     case 'text':
       return <MessageText item={item} className={indent} />;
     case 'thinking':
-      return <Thinking text={item.text} />;
+      return <Thinking item={item} />;
     case 'tool':
       if (item.name === 'TodoWrite') return <TodoRow item={item} className={indent} />;
       if (item.name === 'ExitPlanMode') return <PlanCard item={item} />;
       // A visual draws from the call's own code, also when its server is an MCP App (Seshboard's `visualize`, in Codex):
       // that needs no server, so it shows in a session that has ended too. One cut short, or whose call failed, is a step.
       if (item.name === VISUAL_TOOL) {
+        if (visualHost?.computer) return <RemoteVisual id={item.id} input={item.input} truncated={item.inputTruncated} failed={item.result?.isError === true} sessionId={sessionId} />;
         const visual = item.inputTruncated || item.result?.isError ? null : visualOf(item.input);
         if (visual) return <VisualBlock id={item.id} visual={visual} sessionId={sessionId} />;
       }
@@ -447,4 +488,10 @@ function BuiltInItem({
     case 'notice':
       return <p className="text-center text-meta whitespace-pre-wrap text-muted">{item.text}</p>;
   }
+}
+
+/** A companion's card, with its companion (found by the card's companion id). */
+function CompanionCardRow({ card }: { card: import('@seshboard/protocol/client').CompanionCard }) {
+  const companion = useCompanions((s) => s.companions.find((c) => c.id === card.companionId) ?? null);
+  return companion ? <CompanionCardView companion={companion} card={card} /> : null;
 }

@@ -45,6 +45,8 @@ import {
   changedOptions,
   EMPTY_FIELD,
   firstActive,
+  pointerMoved,
+  type PointerAt,
   lastSession,
   LIST_TITLES,
   quickListSection,
@@ -221,8 +223,17 @@ export function QuickStartPanel() {
   );
   const rows = useMemo(() => sections.flatMap((s) => s.rows), [sections]);
   const activeIndex = Math.min(active, Math.max(0, rows.length - 1));
+  // Where the pointer last was over the list, forgotten each time the panel shows: only one that moves picks a row.
+  const pointer = useRef<PointerAt | null>(null);
+  const hoverRow = (index: number, event: ReactMouseEvent) => {
+    const now = { x: event.screenX, y: event.screenY };
+    const moved = pointerMoved(pointer.current, now);
+    pointer.current = now;
+    if (moved) setActive(index);
+  };
   // Typing a name puts the best match first: it is the one ↩ picks. After a screenshot, a project is what comes next.
   useEffect(() => {
+    pointer.current = null;
     setActive(firstActive(rows, { typed: !!field.query.trim(), attached }));
     // Each new screenshot goes back to the first project.
   }, [field.query, attachedCount, list]);
@@ -255,6 +266,7 @@ export function QuickStartPanel() {
     focusField();
     loadActionScores();
     const off = bridge()?.onQuickStartShown((keepDraft) => {
+      pointer.current = null;
       // Projects added or changed in the main window since the panel last showed.
       useProjects.getState().reload();
       if (!keepDraft) {
@@ -864,7 +876,7 @@ export function QuickStartPanel() {
                       </div>
                       {section.rows.map((row) => {
                         const index = rows.indexOf(row);
-                        return <Row key={row.id} row={row} index={index} active={index === activeIndex} onHover={() => setActive(index)} onPick={() => choose(row)} questionsDir={questionsDir} faces={companionFaces} />;
+                        return <Row key={row.id} row={row} index={index} active={index === activeIndex} onHover={(event) => hoverRow(index, event)} onPick={() => choose(row)} questionsDir={questionsDir} faces={companionFaces} />;
                       })}
                     </div>
                   ))}
@@ -978,7 +990,7 @@ function actionVerb(action: QuickAction, shooting: boolean): string {
 }
 
 /** One row of the first screen (an action, a session waiting on you, a project, or Quick question), or of a list. */
-function Row({ row, index, active, onHover, onPick, questionsDir, faces }: { row: QuickRow; index: number; active: boolean; onHover(): void; onPick(): void; questionsDir: string | null; faces: ReadonlyMap<string, QuickCompanionFace> }) {
+function Row({ row, index, active, onHover, onPick, questionsDir, faces }: { row: QuickRow; index: number; active: boolean; onHover(event: ReactMouseEvent): void; onPick(): void; questionsDir: string | null; faces: ReadonlyMap<string, QuickCompanionFace> }) {
   const projects = useProjects((s) => s.projects);
   const base = `mx-2 flex h-10 cursor-default items-center gap-3 rounded-lg px-2.5 text-body ${active ? 'bg-selected' : ''}`;
   const common = { id: `quick-start-row-${index}`, role: 'option', 'aria-selected': active, onMouseMove: onHover, onMouseDown: (e: ReactMouseEvent) => e.preventDefault(), onClick: onPick, className: base };

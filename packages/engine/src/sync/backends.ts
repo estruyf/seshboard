@@ -2,6 +2,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, watch, 
 import { dirname, join } from 'node:path';
 import { git as runGit, GitError } from '../git/gitChanges.ts';
 import { firstUsefulLine, runGh, type GhCommand } from '../git/pullRequest.ts';
+import { removeTree } from '../util/removeTree.ts';
 import { normaliseRemote } from './projectIds.ts';
 
 /**
@@ -434,7 +435,7 @@ export function moveClone(from: string, to: string): boolean {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
     cpSync(from, to, { recursive: true, verbatimSymlinks: true });
-    rmSync(from, { recursive: true, force: true });
+    removeTree(from);
   }
   return true;
 }

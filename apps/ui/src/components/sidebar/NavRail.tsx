@@ -40,7 +40,7 @@ import { canvasMarks, canvasOn, navCanvasIds, removeFromBar, showOnBar } from '.
 import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
 import { useMyCanvases } from '../canvas/useMyCanvases.ts';
 import { openCanvasView, useCanvasView } from '../../state/canvasViewStore.ts';
-import { bottomStart, isCanvasSlot, isCompanionSlot, moveNavItem, NAV_RAIL_NAMES, navClick, navItemSelected, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases, withCompanions } from './navRail.ts';
+import { bottomStart, isCanvasSlot, isCompanionSlot, moveNavItem, NAV_RAIL_NAMES, navClick, navItemSelected, navPageStep, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases, withCompanions } from './navRail.ts';
 import { NavPeek, usePeek } from './NavPeek.tsx';
 import { railPinned } from '@seshboard/protocol/client';
 import { useCompanions } from '../../state/companionsStore.ts';
@@ -206,25 +206,33 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
     if (useCompanionView.getState().id !== null) {
       leaveCompanionView({ restore: item === 'sessions' });
       if (item === 'sessions') {
-        if (useSessions.getState().view !== 'session' && useSessions.getState().view !== 'settings') useSessions.getState().setView('session');
+        // What comes back can be Settings (the view was entered from it): Sessions shows the sessions, never Settings.
+        if (useSessions.getState().view !== 'session') useSessions.getState().setView('session');
         useSidebarList.getState().setList('sessions');
         useSidebar.getState().setState('open');
         return;
       }
     }
     const step = navClick(item, { panelOpen, list });
-    // Settings is a sheet over the view: its second click closes it, and the panel shows that view's list again.
-    if (step === 'close' && item === 'settings') return useSessions.getState().closeSettings();
+    // Read now, not from the render: leaving a companion's view above may have changed it.
+    const page = navPageStep(item, useSessions.getState());
+    // Settings is a sheet over the view: its second click closes it, and the panel shows that view's list again. An
+    // item whose list is already in the panel closes Settings over its page before it closes the panel.
+    if (step === 'close' && (item === 'settings' || page === 'close-settings')) return useSessions.getState().closeSettings();
     if (step === 'close') return useSidebar.getState().setState('closed');
     if (item === 'browser') openBrowserView({ toggle: false });
-    // The projects list goes with a project's page: the one open last, or the first (the `projects` view picks it).
-    else if (item === 'projects' && behind !== 'projects' && behind !== 'project') useSessions.getState().setView('projects');
-    else if (item === 'upcoming' && view !== 'upcoming') openUpcoming();
-    else if (item === 'triggers' && view !== 'triggers') openTriggers();
-    else if (item === 'activity' && view !== 'activity') openActivity();
-    else if (item === 'settings' && view !== 'settings') useSessions.getState().openSettings();
-    // Sessions goes with the session view: the session open last, or Home without one (Settings closes too).
-    else if (item === 'sessions' && view !== 'session') useSessions.getState().setView('session');
+    // Settings over the item's own page: closing it shows the page as it was.
+    else if (page === 'close-settings') useSessions.getState().closeSettings();
+    else if (page === 'show') {
+      // The projects list goes with a project's page: the one open last, or the first (the `projects` view picks it).
+      if (item === 'projects') useSessions.getState().setView('projects');
+      else if (item === 'upcoming') openUpcoming();
+      else if (item === 'triggers') openTriggers();
+      else if (item === 'activity') openActivity();
+      else if (item === 'settings') useSessions.getState().openSettings();
+      // Sessions goes with the session view: the session open last, or Home without one.
+      else if (item === 'sessions') useSessions.getState().setView('session');
+    }
     useSidebarList.getState().setList(item);
     if (step === 'open') useSidebar.getState().setState('open');
   };

@@ -73,6 +73,15 @@ if (insideClaude && !process.argv.includes('--demo') && !only) console.log('note
 
 let world: DemoWorld | null = null;
 if (process.argv.includes('--demo')) {
+  if (process.platform !== 'win32' && (!only || new RegExp(only, 'i').test('browser extension'))) {
+    const { build } = await import('esbuild');
+    mkdirSync(outDir, { recursive: true });
+    await build({
+      entryPoints: [join(appDir, '../../tests/fixtures/browser-popup.mjs')],
+      outfile: join(outDir, 'popup.js'), bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+    });
+    writeFileSync(join(outDir, 'popup.html'), `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'"><div id="root"></div><script src="popup.js"></script>`);
+  }
   world = createDemoWorld();
   linkClaude(world.home);
   // The home folder is HOME on macOS and USERPROFILE on Windows; with CLAUDE_CONFIG_DIR, neither the app nor
@@ -88,7 +97,7 @@ if (process.argv.includes('--demo')) {
   const demoUsage = join(world.home, 'smoke-demo-usage.json');
   // One session a phone started, for Activity's Started by.
   const fromPhone = world.history['Write a getting started guide']?.id;
-  writeFileSync(demoUsage, JSON.stringify({ profiles: [], autoPicks: autoSuggest.autoPicks, remoteStarts: fromPhone ? [{ sessionId: fromPhone, deviceId: 'smoke-phone', deviceName: 'Smoke phone' }] : [] }));
+  writeFileSync(demoUsage, JSON.stringify({ profiles: [], limitFile: join(world.home, 'smoke-demo-limit.json'), autoPicks: autoSuggest.autoPicks, remoteStarts: fromPhone ? [{ sessionId: fromPhone, deviceId: 'smoke-phone', deviceName: 'Smoke phone' }] : [] }));
   Object.assign(childEnv, { SESHBOARD_DEMO_USAGE: demoUsage, SESHBOARD_SMOKE_AUTO_SUGGEST: JSON.stringify({ effort: autoSuggest.effort, model: autoSuggest.model }) });
 }
 
@@ -124,7 +133,7 @@ const computerDir = mkdtempSync(join(tmpdir(), 'seshboard-smoke-computer-'));
 const computerLink = join(computerDir, 'link.txt');
 const otherComputer = spawn(process.execPath, ['--experimental-transform-types', '--no-warnings', join(appDir, '..', '..', 'scripts', 'remote-demo.ts')], {
   // An older Seshboard than this app's, so Settings › Remote offers to update it.
-  env: { ...process.env, SESHBOARD_DEMO_DIR: computerDir, SESHBOARD_DEMO_NAME: 'Smoke Mac', SESHBOARD_DEMO_LINK_FILE: computerLink, SESHBOARD_DEMO_VERSION: '1.0.0', PORT: String(freePort) },
+  env: { ...process.env, SESHBOARD_DEMO_DIR: computerDir, SESHBOARD_DEMO_NAME: 'Smoke Mac', SESHBOARD_DEMO_LINK_FILE: computerLink, SESHBOARD_DEMO_VERSION: '1.0.0', SESHBOARD_DEMO_APPROVAL: '1', SESHBOARD_DEMO_VISUAL: '1', PORT: String(freePort) },
   stdio: 'ignore',
 });
 childEnv.SESHBOARD_SMOKE_COMPUTER_LINK = computerLink;
@@ -152,7 +161,7 @@ const remoteApp = spawn(process.execPath, [join(appDir, '..', '..', 'node_module
 const phoneDir = mkdtempSync(join(tmpdir(), 'seshboard-smoke-phone-'));
 const phoneLink = join(phoneDir, 'link.txt');
 const phoneComputer = spawn(process.execPath, ['--experimental-transform-types', '--no-warnings', join(appDir, '..', '..', 'scripts', 'remote-demo.ts')], {
-  env: { ...process.env, SESHBOARD_DEMO_DIR: phoneDir, SESHBOARD_DEMO_NAME: 'Phone Mac', SESHBOARD_DEMO_LINK_FILE: phoneLink, SESHBOARD_REMOTE_APP_URL: phoneAppUrl, PORT: String(phoneHubPort) },
+  env: { ...process.env, SESHBOARD_DEMO_DIR: phoneDir, SESHBOARD_DEMO_NAME: 'Phone Mac', SESHBOARD_DEMO_APPROVAL: '1', SESHBOARD_DEMO_VISUAL: '1', SESHBOARD_DEMO_LINK_FILE: phoneLink, SESHBOARD_REMOTE_APP_URL: phoneAppUrl, PORT: String(phoneHubPort) },
   stdio: 'ignore',
 });
 childEnv.SESHBOARD_SMOKE_PHONE_LINK = phoneLink;
@@ -167,27 +176,45 @@ childEnv.SESHBOARD_SMOKE_MODS = JSON.stringify({ pluginDir: join(modsDir, 'smoke
 // Canvases: the fixture canvas the step copies into the demo session's folder (docs/canvases.md).
 childEnv.SESHBOARD_SMOKE_CANVAS = join(appDir, '..', '..', 'tests', 'fixtures', 'smoke-canvas', 'canvas.mjs');
 
+// The app's throwaway profile, named here so it can be removed once the app has exited.
+const profileDir = mkdtempSync(join(tmpdir(), 'seshboard-smoke-profile-'));
 const child = spawn(command, packaged ? [] : [appDir], {
-  env: { ...childEnv, SESHBOARD_SMOKE_OUT: outDir, ELECTRON_ENABLE_LOGGING: '0' },
+  env: { ...childEnv, SESHBOARD_SMOKE_OUT: outDir, SESHBOARD_DRIVEN_PROFILE: profileDir, ELECTRON_ENABLE_LOGGING: '0' },
   stdio: 'inherit',
 });
 
 const code: number = await new Promise((resolve) => child.on('exit', (c) => resolve(c ?? 1)));
-otherComputer.kill();
-for (const c of stripComputers) c.proc.kill();
-phoneComputer.kill();
-remoteApp.kill();
-rmSync(computerDir, { recursive: true, force: true, maxRetries: 5 });
-for (const c of stripComputers) rmSync(c.dir, { recursive: true, force: true, maxRetries: 5 });
-rmSync(phoneDir, { recursive: true, force: true, maxRetries: 5 });
-rmSync(modsDir, { recursive: true, force: true, maxRetries: 5 });
+// On Windows a process keeps its files (the made-up computers' caches) locked until it has exited, and kill() returns
+// before that: wait for each to exit before their folders are removed.
+const helpers = [otherComputer, ...stripComputers.map((c) => c.proc), phoneComputer, remoteApp];
+for (const p of helpers) p.kill();
+await Promise.all(helpers.map((p) => (p.pid === undefined || p.exitCode !== null || p.signalCode !== null ? null : new Promise((resolve) => p.once('exit', resolve)))));
+// A folder that can't be removed (on Windows a process can still hold a file in it for a moment) leaves a temp folder
+// behind, not a failed run: say so and go on to the results and the rest of the cleanup.
+function removeQuietly(dir: string, what: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  } catch (error) {
+    console.log(`  could not remove ${what} ${dir}: ${(error as Error).message}`);
+  }
+}
+removeQuietly(computerDir, 'the made-up computer');
+for (const c of stripComputers) removeQuietly(c.dir, 'the made-up computer');
+removeQuietly(phoneDir, "the phone's computer");
+removeQuietly(modsDir, 'the mods folder');
 if (world) {
   world.stop();
-  rmSync(world.home, { recursive: true, force: true, maxRetries: 5 });
+  removeQuietly(world.home, 'the demo home');
+}
+// The app's profile holds its logs (logs/main.log): a failed run keeps it to look at.
+function settleProfile(failed: boolean): void {
+  if (failed) console.log(`  app profile kept: ${profileDir}`);
+  else removeQuietly(profileDir, 'the app profile');
 }
 const resultFile = join(outDir, 'result.json');
 if (!existsSync(resultFile)) {
   console.error(`✗ smoke test failed: app exited with code ${code} before writing any results`);
+  settleProfile(true);
   process.exit(1);
 }
 if (code !== 0) {
@@ -223,3 +250,4 @@ if (noMatch) {
 }
 if (insideClaude && !world && failed.length) console.log('  (started from Claude Code: failures about running sessions or their folders come from that; rerun from a terminal)');
 if (!noMatch) console.log(`${failed.length ? `✗ ${failed.length} of ${steps.length} steps failed` : `✓ all ${steps.length} steps passed`} in ${seconds(performance.now() - started)}, screenshots in ${outDir}`);
+settleProfile(process.exitCode === 1);

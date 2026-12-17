@@ -85,6 +85,12 @@ describe('vibeAnswer', () => {
   it('cancels a question that is denied', () => {
     const ask = question([{ question: 'Which framework?', options: [{ label: 'React' }] }]) as never;
     expect(vibeAnswer(ask, { behavior: 'deny', interrupt: false })).toEqual({ type: 'user_input', result: { answers: [], cancelled: true } });
+    expect(vibeAnswer(ask, { behavior: 'deny', message: 'Stopped.', interrupt: true })).toEqual({ type: 'user_input', result: { answers: [], cancelled: true } });
+  });
+
+  it("answers a question declined with words (a pipeline's decide yourself) with those words", () => {
+    const ask = question([{ question: 'Which framework?', options: [{ label: 'React' }] }]) as never;
+    expect(vibeAnswer(ask, { behavior: 'deny', message: 'Decide yourself.', interrupt: false })).toEqual({ type: 'user_input', result: { answers: [{ question: 'Which framework?', answer: 'Decide yourself.', isOther: true }] } });
   });
 
   it('is null for a callback it does not show', () => {

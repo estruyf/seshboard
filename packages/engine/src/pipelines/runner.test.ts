@@ -2,8 +2,10 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BUILT_IN_PIPELINES, parseActionResults, parseBriefs, type CatchUp, type ImageAttachment, type Pipeline, type PipelineNotice, type PipelineStep, type SessionSummary, type StepActionResult } from '@seshboard/protocol';
+import { BUILT_IN_PIPELINES, parseActionResults, parseBriefs, type CatchUp, type ImageAttachment, type PermissionDecision, type Pipeline, type PipelineNotice, type PipelineStep, type SessionSummary, type StepActionResult } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
+import type { DriverEvents, DriverSession, ProviderAdapter, ProviderDriver } from '../providers/provider.ts';
+import { ProviderHosts } from '../providers/providerHosts.ts';
 import { removeDir } from '../util/removeDir.ts';
 import { builtInPipelines, PipelineStore } from './pipelineStore.ts';
 import { PipelineRunner, PLAN_APPROVED_MESSAGE, RESUME_STEP_PROMPT, UNATTENDED_ANSWER, type StepHold, type StepSettings } from './runner.ts';
@@ -89,11 +91,14 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
    * The checkout as Push sees it, how many previews were written, whether it has nothing to commit or push, and the
    * name Push gives the branch when the remote's rules refuse it.
    */
-  const checkout: { stamp: string; previews: number; nothing: boolean; renamed: { from: string; to: string } | null } = { stamp: 'a', previews: 0, nothing: false, renamed: null };
+  const checkout: { stamp: string; previews: number; nothing: boolean; renamed: { from: string; to: string } | null; message: string } = { stamp: 'a', previews: 0, nothing: false, renamed: null, message: 'feat(usage): add a toggle' };
   /** Sessions with a question or permission waiting for an answer. */
   const asking = new Set<string>();
   const titles = new Map<string, string>();
   const interrupted: string[] = [];
+  /** Sessions whose background tasks were stopped, and the order of these and interrupts. */
+  const backgroundStopped: string[] = [];
+  const stopOrder: string[] = [];
   const pushed: Array<{ message: string; title: string; body: string }> = [];
   /** What the session index was told: archived and hidden sessions, deleted runs. */
   const archived = new Set<string>();
@@ -127,7 +132,12 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
     },
     interrupt: async (sessionId) => {
       interrupted.push(sessionId);
+      stopOrder.push(`interrupt ${sessionId}`);
       busy.delete(sessionId);
+    },
+    stopBackground: async (sessionId) => {
+      backgroundStopped.push(sessionId);
+      stopOrder.push(`tasks ${sessionId}`);
     },
     title: (sessionId, title) => titles.set(sessionId, title),
     reparented: () => {},
@@ -144,7 +154,7 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
     checkoutStamp: async () => checkout.stamp,
     pushPreview: async () => {
       checkout.previews++;
-      return { message: 'feat(usage): add a toggle', files: 6, branch: 'worktree-run-1', base: 'main', problem: null };
+      return { message: checkout.message, files: 6, branch: 'worktree-run-1', base: 'main', problem: null };
     },
     push: async (_run, request) => {
       pushed.push(request);
@@ -165,6 +175,8 @@ function world(options: { hold?: () => StepHold | null; actions?: StepActionResu
     notices,
     titles,
     interrupted,
+    backgroundStopped,
+    stopOrder,
     pushed,
     replies,
     busy,
@@ -222,6 +234,68 @@ describe('PipelineRunner', () => {
     expect(w.last().settings).not.toHaveProperty('provider');
     await w.end(w.last().id);
     expect(w.last()).toMatchObject({ kind: 'fresh', settings: { provider: 'copilot' } });
+  });
+
+  it("runs the steps on the provider the user put the run on, except a step that names another, and drops their Claude models", async () => {
+    const [plan, execute, ...rest] = builtInPipelines()[0]!.steps;
+    const steps = [plan!, { ...execute!, provider: 'codex' as const, model: 'gpt-5', start: 'fresh' as const }, ...rest];
+    const pipelines = [{ ...builtInPipelines()[0]!, id: 'mixed', name: 'Mixed', builtIn: false, steps }];
+    const w = world({ pipelines });
+    await w.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, profileId: 'work-copilot', provider: 'copilot', choices: { model: 'gpt-5-mini', effort: null, permissionMode: null } });
+    // The built-in Plan step set Opus: that is Claude's, so the box's choice takes its place.
+    expect(w.last()).toMatchObject({ kind: 'fresh', settings: { provider: 'copilot', model: 'gpt-5-mini', effort: null } });
+    await w.end(w.last().id);
+    expect(w.last()).toMatchObject({ settings: { provider: 'codex', model: 'gpt-5' } });
+    // Without choices the provider's own default goes.
+    const bare = world({ pipelines });
+    await bare.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, provider: 'copilot' });
+    expect(bare.last()).toMatchObject({ settings: { provider: 'copilot', model: null, effort: null } });
+  });
+
+  it("runs a plan step read-only on a provider with no plan card, and keeps its last reply as the plan", async () => {
+    const [plan, execute] = builtInPipelines()[0]!.steps;
+    const run = async (provider: 'vibe' | 'codex') => {
+      const steps = [{ ...plan!, provider }, { ...execute!, provider, start: 'fresh' as const }];
+      const w = world({ pipelines: [{ ...builtInPipelines()[0]!, id: 'mixed', name: 'Mixed', builtIn: false, steps }] });
+      const started = await w.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, provider });
+      return { w, started, first: w.last() };
+    };
+    const vibe = await run('vibe');
+    expect(vibe.first).toMatchObject({ settings: { provider: 'vibe', readOnly: true } });
+    expect(vibe.w.runner.isReadOnly(vibe.first.id)).toBe(true);
+    await vibe.w.end(vibe.first.id, 'clean', '1. Add the toggle\n2. Save it');
+    // There is no card to approve it, so the run waits for you to review the plan, and Continue starts Execute.
+    expect(vibe.w.state(vibe.started.run.id)).toMatchObject({ run: { status: 'waiting', waitingFor: 'you', reason: 'Plan waits for you to review the plan.' } });
+    expect(vibe.w.state(vibe.started.run.id).steps.find((s) => s.step === 'Plan')).toMatchObject({ status: 'waiting', plan: '1. Add the toggle\n2. Save it' });
+    expect(vibe.w.started).toHaveLength(1);
+    await vibe.w.runner.continue(vibe.started.run.id);
+    expect(vibe.w.started).toHaveLength(2);
+    expect(vibe.w.runner.isReadOnly(vibe.w.last().id)).toBe(false);
+    // A plan whose text could not be read still waits for you: Execute must not write unreviewed.
+    const unread = await run('vibe');
+    await unread.w.end(unread.first.id, 'clean');
+    expect(unread.w.state(unread.started.run.id)).toMatchObject({ run: { status: 'waiting', waitingFor: 'you', reason: 'Plan waits for you to review the plan.' } });
+    expect(unread.w.started).toHaveLength(1);
+    // A step that approves its plan, and a run without you, go straight on.
+    for (const [name, change] of [['approvePlan', { approvePlan: true }], ['unattended', {}]] as const) {
+      const steps = [{ ...plan!, provider: 'vibe' as const, ...change }, { ...execute!, provider: 'vibe' as const, start: 'fresh' as const }];
+      const w = world({ pipelines: [{ ...builtInPipelines()[0]!, id: 'mixed', name: 'Mixed', builtIn: false, steps }] });
+      await w.runner.start({ pipelineId: 'mixed', task: 'Add dark mode', projectRoot: ROOT, provider: 'vibe', ...(name === 'unattended' ? { trigger: { title: 'T', context: null, unattended: true } } : {}) });
+      await w.end(w.last().id, 'clean', 'A plan');
+      expect(w.started, name).toHaveLength(2);
+    }
+    // Codex raises a plan card of its own: its plan step stays a plan step.
+    const codex = await run('codex');
+    expect(codex.first).toMatchObject({ settings: { provider: 'codex', permissionMode: 'plan', readOnly: false } });
+    expect(codex.w.runner.isReadOnly(codex.first.id)).toBe(false);
+  });
+
+  it("keeps the profile a run was put on under a session of another tool, else the session's", async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent', profileId: 'cop2', provider: 'copilot' });
+    expect(run.profileId).toBe('cop2');
+    const plain = await world().runner.start({ pipelineId: planExecute, parentSessionId: 'parent', profileId: 'cop2' });
+    expect(plain.run.profileId).not.toBe('cop2');
   });
 
   it('links @parent and @<step> as sessions, with the labels in the text', async () => {
@@ -477,6 +551,143 @@ describe('PipelineRunner', () => {
     expect(w.runner.planApproved('parent', 'x')).toBeNull();
   });
 
+  /**
+   * The engine's real wiring around a fake Codex driver: ProviderHosts feeds the runner as `engine.ts` does (host changes,
+   * the card, its answer, the turn's end after the catch-up) and a card answered with no turn after it ends in idle.
+   */
+  async function codexPlanStep(ended = true) {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
+    const id = w.last().id;
+    let events!: DriverEvents;
+    const decided: PermissionDecision[] = [];
+    const session = {
+      sessionId: id,
+      send: async () => 'm',
+      interrupt: async () => events.state('idle'),
+      setModel: async () => {},
+      setMode: async () => {},
+      commands: async () => [],
+      capabilities: async () => ({ live: true, mcp: [], agents: [], commands: [], plugins: [] }),
+      // Codex's own plan card: the answer takes the card away and sends no turn (it never sends Seshboard's own words).
+      respond: (requestId: string, decision: PermissionDecision) => {
+        decided.push(decision);
+        events.permissionDone(requestId);
+      },
+      close: async () => {},
+    } as unknown as DriverSession;
+    const driver = { modes: [], status: async () => ({}), models: async () => [], commands: async () => [], start: async (_c: unknown, e: DriverEvents) => ((events = e), session), dispose: async () => {} } as unknown as ProviderDriver;
+    const hosts = new ProviderHosts({
+      providers: () => [{ id: 'codex', profileId: 'codex-p', home: '/c', driver } as unknown as ProviderAdapter],
+      profileOf: () => 'codex-p',
+      sessionCwd: () => WORKTREE,
+      openElsewhere: async () => false,
+      settings: { get: () => null, set: () => {} },
+      upNext: { list: () => [], save: () => {} },
+      onInfo: (info) => w.runner.onHost(info),
+      onStream: () => {},
+      onMessages: () => {},
+      onPermission: (request) => (w.asking.add(request.sessionId), w.runner.needsYou(request.sessionId, request.toolName)),
+      onPermissionResolved: (_requestId, sessionId) => (w.asking.delete(sessionId), w.runner.answered(sessionId)),
+      onTurnEnd: () => {},
+      onCreated: () => {},
+      planApproved: (sessionId, plan) => w.runner.planApproved(sessionId, plan),
+      log: () => {},
+    });
+    await hosts.create({ profileId: 'codex-p', cwd: WORKTREE, prompt: 'Plan it', attachments: [], model: null });
+    // Its plan turn ends (the catch-up is made later), and then the plan card goes up.
+    events.state('running');
+    events.state('idle');
+    events.permission({ requestId: 'plan1', toolName: 'ExitPlanMode', input: { plan: '1. Add the setting' }, toolUseId: null, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 0 });
+    if (ended) await w.end(id);
+    expect(w.state(run.id).run).toMatchObject({ step: 0, status: 'waiting' });
+    return { w, run, id, hosts, decided };
+  }
+
+  it('moves a plan step on once when its Codex plan card is approved by hand, in the engine’s order (answered, then idle)', async () => {
+    const { w, run, id, hosts, decided } = await codexPlanStep();
+    hosts.respond('plan1', { behavior: 'allow' });
+    // Seshboard's own words are what the driver gets, and it sends no turn for them.
+    expect(decided[0]).toMatchObject({ behavior: 'deny', message: PLAN_APPROVED_MESSAGE });
+    await vi.waitFor(() => expect(w.state(run.id).run.step).toBe(1));
+    expect(w.started).toHaveLength(2);
+    expect(w.runs.planOf(id)).toBe('1. Add the setting');
+    // A late end of the same turn doesn't move it a second time.
+    await w.end(id);
+    expect(w.state(run.id).run.step).toBe(1);
+    expect(w.started).toHaveLength(2);
+  });
+
+  it('leaves a plan step waiting for you when its Codex plan card is declined, in the engine’s order', async () => {
+    const { w, run, hosts } = await codexPlanStep();
+    hosts.respond('plan1', { behavior: 'deny', message: 'The user declined this action.' });
+    await vi.waitFor(() => expect(w.state(run.id).run.reason).toBe('Plan plan declined'));
+    expect(w.state(run.id).run).toMatchObject({ step: 0, status: 'waiting', waitingFor: 'you' });
+    expect(w.started).toHaveLength(1);
+  });
+
+  it('moves a plan step on once when its Codex plan card is approved before the turn end arrives (a slow catch-up)', async () => {
+    const { w, run, id, hosts } = await codexPlanStep(false);
+    hosts.respond('plan1', { behavior: 'allow' });
+    expect(w.state(run.id).run.step).toBe(0);
+    await w.end(id);
+    expect(w.state(run.id).run.step).toBe(1);
+    expect(w.started).toHaveLength(2);
+  });
+
+  it('leaves a plan step waiting for you when its Codex plan card is declined before the turn end arrives', async () => {
+    const { w, run, id, hosts } = await codexPlanStep(false);
+    hosts.respond('plan1', { behavior: 'deny', message: 'The user declined this action.' });
+    await w.end(id);
+    expect(w.state(run.id).run).toMatchObject({ step: 0, status: 'waiting', waitingFor: 'you', reason: 'Plan plan declined' });
+    expect(w.started).toHaveLength(1);
+  });
+
+  it('does not call a Claude plan step declined when Stop ends it while its card is open', async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
+    const plan = w.last();
+    w.runner.needsYou(plan.id, 'ExitPlanMode');
+    w.runner.onHost({ sessionId: plan.id, state: 'needs-you' });
+    // Stop: the card goes and the turn ends stopped while it was asked, then the session is idle.
+    await w.end(plan.id, 'stopped');
+    w.runner.onHost({ sessionId: plan.id, state: 'idle' });
+    await w.runner.stop(run.id);
+    expect(w.state(run.id).run.status).toBe('stopped');
+    expect(w.state(run.id).run.reason).not.toContain('declined');
+  });
+
+  it('lets a fast Claude error after an approved plan win: it goes needs-you, then running, and nothing makes up a clean turn', async () => {
+    vi.useFakeTimers();
+    try {
+      const w = world();
+      const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
+      const plan = w.last();
+      w.runner.onHost({ sessionId: plan.id, state: 'needs-you' });
+      expect(w.runner.planApproved(plan.id, '1. Add the setting')).toBe(PLAN_APPROVED_MESSAGE);
+      w.runner.onHost({ sessionId: plan.id, state: 'running' });
+      await w.end(plan.id, 'error');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(w.state(run.id).run).toMatchObject({ step: 0, status: 'waiting' });
+      expect(w.started).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves a plan step alone when Claude takes a turn for the approval', async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
+    const plan = w.last();
+    w.runner.onHost({ sessionId: plan.id, state: 'needs-you' });
+    expect(w.runner.planApproved(plan.id, '1. Add the setting')).toBe(PLAN_APPROVED_MESSAGE);
+    w.runner.onHost({ sessionId: plan.id, state: 'running' });
+    expect(w.state(run.id).run.step).toBe(0);
+    await w.end(plan.id);
+    expect(w.state(run.id).run.step).toBe(1);
+    expect(w.started).toHaveLength(2);
+  });
+
   it('sends changes back with @Validate linked, runs a new round, then waits at Push', async () => {
     const w = world();
     const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
@@ -709,6 +920,17 @@ describe('PipelineRunner', () => {
     expect(w.state(run.id).run).toMatchObject({ status: 'done', pr: { number: 152 } });
   });
 
+  it("commits with the run's title when nothing could write the message (no Claude login on a Copilot-only machine)", async () => {
+    const steps: PipelineStep[] = [builtInPipelines()[1]!.steps[0]!, { kind: 'push', name: 'Push', draft: false }];
+    const w = world({ pipelines: [{ ...builtInPipelines()[1]!, id: 'mine', name: 'Mine', builtIn: false, steps }] });
+    w.checkout.message = '';
+    await w.runner.start({ pipelineId: 'mine', task: 'Fix #7', projectRoot: ROOT, trigger: { title: '#7 Fix it', context: null, unattended: true, autoPush: true } });
+    await w.end(w.last().id);
+    expect(w.pushed).toHaveLength(1);
+    expect(w.pushed[0]!.message).toBe(w.pushed[0]!.title);
+    expect(w.pushed[0]!.message).not.toBe('');
+  });
+
   it('keeps Push waiting in a run without stopping, unless the trigger opens the pull request', async () => {
     const withPush: Pipeline = { ...builtInPipelines()[1]!, id: 'mine', name: 'Mine', builtIn: false, autoPush: true, steps: [...builtInPipelines()[1]!.steps, { kind: 'push', name: 'Push', draft: false }] };
     const w = world({ pipelines: [withPush] });
@@ -791,6 +1013,47 @@ describe('PipelineRunner', () => {
     expect(execute.sent).toEqual([RESUME_STEP_PROMPT]);
     await next.turnEnded(execute.id, 'clean', card());
     expect(next.state(run.id)!.run.step).toBe(1);
+  });
+
+  it('stops the background tasks of the step’s session when the run is stopped, or the step is run again or skipped', async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: planExecute, parentSessionId: 'parent' });
+    const plan = w.last();
+    // Plan has ended its turn, but an agent it started still runs: Run this step again ends it too, before the turn.
+    w.busy.delete(plan.id);
+    await w.runner.retryStep(run.id);
+    expect(w.backgroundStopped).toEqual([plan.id]);
+    // Even when no turn works: a notice that a task was stopped could wake Claude after the run left.
+    expect(w.stopOrder).toEqual([`tasks ${plan.id}`, `interrupt ${plan.id}`]);
+    const round2 = w.last();
+    w.busy.set(round2.id, 'working');
+    await w.runner.skipStep(run.id);
+    expect(w.backgroundStopped).toEqual([plan.id, round2.id]);
+    expect(w.stopOrder.slice(-2)).toEqual([`tasks ${round2.id}`, `interrupt ${round2.id}`]);
+    const next = w.last();
+    await w.runner.stop(run.id);
+    expect(w.backgroundStopped.at(-1)).toBe(next.id);
+  });
+
+  it('follows a step’s session that went on under another id (/clear): the run waits on the new one', async () => {
+    const w = world();
+    const { run } = await w.runner.start({ pipelineId: executeValidate, parentSessionId: 'parent' });
+    const execute = w.last();
+    // The rows move first (the engine's transaction), the windows hear once that committed.
+    const touched = w.runner.moveSession(execute.id, 'cleared');
+    expect(w.republished.at(-1)).not.toEqual([execute.id, 'cleared']);
+    w.runner.sessionMoved(execute.id, 'cleared', touched);
+    expect(w.runs.stepOf('cleared')).toMatchObject({ runId: run.id, step: 'Execute' });
+    expect(w.runs.stepOf(execute.id)).toBeNull();
+    expect(w.runs.parentOf('cleared')).toBe('parent');
+    expect(w.republished.at(-1)).toEqual([execute.id, 'cleared']);
+    // The turn that ends is the new session's: the run goes on to the next step.
+    await w.end('cleared');
+    expect(w.state(run.id).steps.find((s) => s.step === 'Execute')?.status).toBe('done');
+    // Not a session of any run: nothing moves.
+    const count = w.republished.length;
+    w.runner.sessionMoved('stranger', 'other', w.runner.moveSession('stranger', 'other'));
+    expect(w.republished).toHaveLength(count);
   });
 
   it('stops when a step’s session is closed in the middle of a turn', async () => {

@@ -101,7 +101,7 @@ export function WhyPanel({ request, cwd }: { request: PermissionRequest; cwd: st
           <p className="text-meta text-muted" data-why-summaries-off>
             Turn on{' '}
             <button type="button" className="text-link hover:underline" onClick={() => useSessions.getState().openSettings('conversation')}>
-              Write catch-up summaries with Haiku
+              Write catch-up summaries with the helper model
             </button>{' '}
             for a plain explanation of the request.
           </p>

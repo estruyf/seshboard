@@ -94,6 +94,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     reply(message.id, {});
     continue;
   }
+  // A request that answers once its work is done (`session/compact`), after 300 ms.
+  if (message.method === 'session/compact') {
+    setTimeout(() => reply(message.id, {}), 300);
+    continue;
+  }
   if (message.method === 'boom') {
     fail(message.id, -32601, `Method not found: ${message.method}`);
     continue;

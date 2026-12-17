@@ -1,4 +1,5 @@
 import { parsePeerMessage, skimMarks, VISUAL_TOOL, type CompanionAsk, type CompanionRelay, type ImageRef, type McpAppCall, type PeerMessage, type PermissionRequest, type TranscriptMessage } from '@seshboard/protocol/client';
+import { withBlocked, type BlockedNotice } from '@seshboard/protocol/bridge';
 import type { AnsweredQuestion } from '../../state/companionQuestions.ts';
 import { answeredQuestions } from './questionAnswers.ts';
 
@@ -36,7 +37,7 @@ export type DisplayItem =
   | { kind: 'user'; key: string; at: number | null; text: string; images: ImageRef[]; subagent: boolean; peer?: Pick<PeerMessage, 'from' | 'name' | 'relaysOthersContent'> }
   | { kind: 'command'; key: string; at: number | null; name: string; args: string }
   | { kind: 'text'; key: string; at: number | null; text: string; subagent: boolean; usage?: ReplyUsage; failed?: true; /** What the reply's keep line quoted (Skim's marks); `text` is without the line. */ marks?: string[] }
-  | { kind: 'thinking'; key: string; at: number | null; text: string; usage?: ReplyUsage }
+  | { kind: 'thinking'; key: string; at: number | null; text: string; /** A subagent's: its message carries the Agent call it belongs to. */ subagent: boolean; usage?: ReplyUsage }
   | {
       kind: 'tool';
       key: string;
@@ -56,7 +57,7 @@ export type DisplayItem =
    * A background agent or task finishing: its report, handed back to the session. `toolUseId`
    * ties it to the call that started it (task notifications carry it; agent hand-backs don't).
    */
-  | { kind: 'agent-report'; key: string; at: number | null; agentId: string; toolUseId: string | null; status: string; title: string; text: string; progress?: true };
+  | { kind: 'agent-report'; key: string; at: number | null; agentId: string; toolUseId: string | null; status: string; title: string; text: string; progress?: true; outputFile?: string };
 
 const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 const tag = (text: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1]?.trim() ?? null;
@@ -65,12 +66,14 @@ const NOTICE_LABELS: Record<string, string> = {
   compact_boundary: 'Conversation compacted',
   compact_boundary_idle: 'Compacted while idle',
   informational: 'Information',
+  // Copilot's shell command asked for a password, which Seshboard never types (copilotDriver.ts).
+  shell_password: 'A command asked for a password. Seshboard never types one: run the command in a terminal.',
 };
 
 const AGENT_MESSAGE = /<agent-message from="([^"]+)">([\s\S]*?)<\/agent-message>/;
 
 /** `progress`: a note from a task that still runs (a monitor's event), not its end. */
-type Report = { agentId: string; toolUseId: string | null; status: string; title: string; text: string; progress?: true };
+type Report = { agentId: string; toolUseId: string | null; status: string; title: string; text: string; progress?: true; /** The task's output file, when the notification names it. */ outputFile?: string };
 
 /**
  * A background agent or task reporting back, in either of Claude Code's forms: an agent hand-back
@@ -85,7 +88,8 @@ export function agentReport(text: string): Report | null {
     if (!taskId) return null;
     const summary = field('summary') ?? 'Background task finished';
     const status = field('status');
-    return { agentId: taskId, toolUseId: field('tool-use-id'), status: status ?? 'completed', title: summary, text: field('result') ?? summary, ...(status === null ? { progress: true as const } : {}) };
+    const outputFile = field('output-file');
+    return { agentId: taskId, toolUseId: field('tool-use-id'), status: status ?? 'completed', title: summary, text: field('result') ?? summary, ...(status === null ? { progress: true as const } : {}), ...(outputFile ? { outputFile } : {}) };
   }
   // The saved transcript puts a line before the tag; the live stream sends the tag on its own.
   if (!/^(Another Claude session sent a message:\s*)?<agent-message from="/.test(trimmed)) return null;
@@ -185,7 +189,7 @@ export function buildDisplayItems(messages: readonly TranscriptMessage[]): Displ
           }
           break;
         case 'thinking':
-          if (block.text.trim()) items.push({ kind: 'thinking', key, at, text: block.text, ...extra });
+          if (block.text.trim()) items.push({ kind: 'thinking', key, at, text: block.text, subagent, ...extra });
           break;
         case 'tool_use':
           items.push({
@@ -229,7 +233,23 @@ export type CompanionQuestionItem = { kind: 'companion-question'; key: string; a
 export type CompanionRelayItem = { kind: 'companion-relay'; key: string; at: number; relay: CompanionRelay };
 /** A job's card or echo in a companion's overview (#424, board 14): it stands for the job's items, which are in its thread. */
 export type CompanionJobItem = { kind: 'companion-job'; key: string; at: number | null; row: import('../companions/companionChatLayout.ts').JobCardRow | import('../companions/companionChatLayout.ts').JobEchoRow };
-export type RenderItem = DisplayItem | ActivityGroup | CompanionAskItem | CompanionQuestionItem | CompanionRelayItem | CompanionJobItem;
+/**
+ * One of a companion's cards in its own chat (#424, boards 17, 18, 22): the brief, an event, what it did on its own, a
+ * draft, a notice, a proposed duty or a change to one. Kept apart from its transcript, drawn where it happened.
+ */
+export type CompanionCardItem = { kind: 'companion-card'; key: string; at: number; card: import('@seshboard/protocol/client').CompanionCard };
+/** Seshboard stopped a call of the agent's (`blocked.ts`): the card that fixes it, under the call (`withBlockedCards`). */
+export type BlockedItem = { kind: 'blocked'; key: string; at: number | null; notice: BlockedNotice };
+export type RenderItem = DisplayItem | ActivityGroup | BlockedItem | CompanionAskItem | CompanionQuestionItem | CompanionRelayItem | CompanionJobItem | CompanionCardItem;
+
+/** The items with each reason's card right under the call (or the run of steps) it stopped, whichever way the steps show. */
+export const withBlockedCards = (items: readonly RenderItem[], notices: readonly BlockedNotice[]): RenderItem[] =>
+  withBlocked(
+    items,
+    notices,
+    (item) => (item.kind === 'tool' ? [item.id] : item.kind === 'activity' ? item.items.flatMap((i) => (i.kind === 'tool' ? [i.id] : [])) : []),
+    (notice): BlockedItem => ({ kind: 'blocked', key: `blocked:${notice.key}`, at: notice.at, notice }),
+  );
 
 /** When an item was written (an activity group: its first step), or null when it isn't known. */
 const renderAt = (item: RenderItem): number | null => (item.kind === 'activity' ? (item.items.find((i) => i.at !== null)?.at ?? null) : item.at);
@@ -268,6 +288,12 @@ const isActivity = (item: DisplayItem) =>
   item.kind === 'agent-report' ||
   (item.kind === 'tool' && item.name !== 'ExitPlanMode' && item.name !== VISUAL_TOOL && !(item.app && !item.subagent) && answeredQuestions(item) === null) ||
   ((item.kind === 'text' || item.kind === 'user') && item.subagent);
+
+/**
+ * Show thinking (Settings › Conversation): the agent's own thinking stays in the conversation, open, outside the
+ * activity line. A subagent's thinking stays a step of the line.
+ */
+export const isOwnThinking = (item: DisplayItem): boolean => item.kind === 'thinking' && !item.subagent;
 
 const NO_FOLDED: ReadonlySet<string> = new Set();
 

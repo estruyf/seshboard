@@ -125,7 +125,7 @@ export async function runMinimalLayoutStep(win: BrowserWindow, deps: MinimalSmok
 }
 
 /**
- * minimal: theme. Settings › Theme has three cards: Seshboard, Black and white, and Black and white, light. The two
+ * minimal: theme. Settings › Appearance has three cards: Seshboard, Black and white, and Black and white, light. The two
  * Black and white cards pick the theme in dark (#111111) and in light (#ffffff); Seshboard goes back to the colour theme.
  */
 export async function runMinimalThemeStep(win: BrowserWindow, deps: MinimalSmoke): Promise<string> {
@@ -139,13 +139,13 @@ export async function runMinimalThemeStep(win: BrowserWindow, deps: MinimalSmoke
     return waitInPage(win, `!!${card('bw-dark')}`, 3_000);
   };
   try {
-    if (!(await openTheme())) return 'Settings › Theme has no Black and white card';
+    if (!(await openTheme())) return 'Settings › Appearance has no Black and white card';
     const cards = await js(win, `[...document.querySelectorAll('[data-appearance-card]')].map((c) => c.dataset.appearanceCard).join(',')`);
     if (cards !== 'seshboard,bw-dark,bw-light') return `the theme cards are ${String(cards)}`;
     if (!(await js(win, `!!document.querySelector('[data-theme-picker]') && !document.querySelector('[data-theme-card="black-and-white"]')`))) return 'with Seshboard picked, its themes do not show (or list Black and white)';
     const seen: string[] = [];
     for (const [value, scheme, want] of [['bw-dark', 'dark', '#111111'], ['bw-light', 'light', '#ffffff']] as const) {
-      if (!(await openTheme())) return 'Settings › Theme did not open again';
+      if (!(await openTheme())) return 'Settings › Appearance did not open again';
       await js(win, `${card(value)}.click()`);
       if (!(await waitInPage(win, `document.documentElement.hasAttribute('data-monochrome') && ${bg} === '${want}' && !!${card(value)}?.dataset.appearanceSelected`, 3_000))) return `${value} did not apply (canvas ${String(await js(win, bg))})`;
       if (deps.prefs().colorScheme !== scheme) return `${value} did not set ${scheme}`;
@@ -156,7 +156,7 @@ export async function runMinimalThemeStep(win: BrowserWindow, deps: MinimalSmoke
       seen.push(`${scheme} ${want}`);
       await deps.shot(`minimal-theme-${scheme}.png`);
     }
-    if (!(await openTheme())) return 'Settings › Theme did not open again';
+    if (!(await openTheme())) return 'Settings › Appearance did not open again';
     await js(win, `${card('seshboard')}.click()`);
     if (!(await waitInPage(win, `!document.documentElement.hasAttribute('data-monochrome') && !!document.querySelector('[data-theme-picker]')`, 3_000))) return 'Seshboard did not bring the colour themes back';
     if (deps.prefs().themeId !== was.themeId && was.themeId !== 'black-and-white') return `Seshboard picked ${deps.prefs().themeId}, not the last colour theme ${was.themeId}`;
@@ -221,13 +221,13 @@ export async function runMinimalCodeHighlightingStep(win: BrowserWindow, deps: M
   }
 }
 
-/** minimal: settings. Settings › Theme has the three switches (role=switch, aria-checked) and the Black and white card. */
+/** minimal: settings. Settings › Appearance has the three switches (role=switch, aria-checked) and the Black and white card. */
 export async function runMinimalSettingsStep(win: BrowserWindow, deps: MinimalSmoke): Promise<string> {
   try {
     await js(win, `document.querySelector('[data-open-settings]')?.click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-settings]')`, 3_000))) return 'Settings did not open';
     await js(win, `document.querySelector('[data-settings-section="theme"]').click()`);
-    if (!(await waitInPage(win, `!!document.querySelector('[data-settings-page="theme"] [data-appearance-card="bw-dark"]')`, 3_000))) return 'Settings › Theme has no Black and white card';
+    if (!(await waitInPage(win, `!!document.querySelector('[data-settings-page="theme"] [data-appearance-card="bw-dark"]')`, 3_000))) return 'Settings › Appearance has no Black and white card';
     const switches = JSON.parse(
       (await js(
         win,
@@ -243,7 +243,7 @@ export async function runMinimalSettingsStep(win: BrowserWindow, deps: MinimalSm
       win,
       `(() => { const top = (sel) => document.querySelector('[data-settings-page="theme"] ' + sel)?.getBoundingClientRect().top ?? -1; return [top('[data-minimal-mode]'), top('[data-appearance-card]'), top('[data-color-scheme]'), top('[data-code-highlighting]'), top('[data-project-colors]')].every((t, i, all) => t >= 0 && (i === 0 || t > all[i - 1])); })()`,
     );
-    if (!order) return `Settings › Theme is not in order: Minimal mode, Theme, Appearance, Code highlighting, Project colours (${String(await js(win, `['[data-minimal-mode]', '[data-appearance-card]', '[data-color-scheme]', '[data-code-highlighting]', '[data-project-colors]'].map((sel) => Math.round(document.querySelector('[data-settings-page="theme"] ' + sel)?.getBoundingClientRect().top ?? -1)).join(', ')`))})`;
+    if (!order) return `Settings › Appearance is not in order: Minimal mode, Theme, Appearance, Code highlighting, Project colours (${String(await js(win, `['[data-minimal-mode]', '[data-appearance-card]', '[data-color-scheme]', '[data-code-highlighting]', '[data-project-colors]'].map((sel) => Math.round(document.querySelector('[data-settings-page="theme"] ' + sel)?.getBoundingClientRect().top ?? -1)).join(', ')`))})`;
     await deps.shot('minimal-settings.png');
     return `ok: ${switches.map((s) => `${s.name} ${s.checked}`).join(', ')}, and the Black and white card`;
   } finally {

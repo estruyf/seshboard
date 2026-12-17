@@ -1,6 +1,6 @@
 import { AlertTriangle, CircleDot, CircleX, Folder, GitBranch, GitPullRequest, ListTree, MessageSquareDiff, Pencil, SquareTerminal, Zap } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BUILT_IN_PIPELINES, describeHours, notWithYet, pipelineProblem, stateLabelKeys, TRIGGER_LIMITS, type ProviderFeature, type StateLabelKey, type TriggerRepoInfo } from '@seshboard/protocol/client';
+import { BUILT_IN_PIPELINES, menuChoices, describeHours, notWithYet, pipelineProblem, stateLabelKeys, TRIGGER_LIMITS, type ProviderFeature, type StateLabelKey, type TriggerRepoInfo } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
 import { basename } from '../../lib/format.ts';
 import { MODE_CHOICES, MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
@@ -196,7 +196,6 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
   const runWithInfo = useProvider(runWith);
   const readiness = useProviderReadiness(runWith ? (form.profileId ?? project?.profileId ?? defaultProfile) : null);
   const lacks = (feature: ProviderFeature) => runWith !== null && !(runWithInfo?.supports.includes(feature) ?? false);
-  /** The form as it can run: another provider's in the project's folder, as one session, until it has worktrees and pipelines. */
   // A review starts a session on the pull request's code; a pipeline's run would start from the default branch.
   const runnable = (f: TriggerForm): TriggerForm => ({ ...f, ...(lacks('worktree') ? { workspace: 'current' as const } : {}), ...(lacks('pipeline') || f.kind === 'reviews' ? { start: 'session' as const } : {}) });
   const shown = runnable(form);
@@ -646,7 +645,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
                     onChange={(value) => update({ model: value || null })}
                     options={
                       runWith
-                        ? [{ value: '', label: 'Default model' }, ...(readiness?.models ?? []).map((m) => ({ value: m.value, label: m.displayName })), ...(form.model && !readiness?.models.some((m) => m.value === form.model) ? [{ value: form.model, label: form.model }] : [])]
+                        ? [{ value: '', label: 'Default model' }, ...menuChoices(readiness?.models ?? [], form.model).map((m) => ({ value: m.value, label: m.displayName })), ...(form.model && !readiness?.models.some((m) => m.value === form.model) ? [{ value: form.model, label: form.model }] : [])]
                         : [{ value: '', label: 'Default model' }, ...models.filter((m) => m.value !== 'default').map((m) => ({ value: m.value, label: m.displayName })), ...(form.model && !models.some((m) => m.value === form.model) ? [{ value: form.model, label: modelLabel(models, form.model) }] : [])]
                     }
                     dataAttrs={{ 'data-trigger-model': true }}

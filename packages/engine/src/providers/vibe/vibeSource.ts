@@ -15,9 +15,9 @@ const MAX_PAGES = 200;
 /** A list is asked again at least this often, even when no journal file changed. */
 const MAX_LIST_AGE_MS = 10 * 60_000;
 
-/** A session as a session in the sidebar; undefined for a subagent's, an archived one, or one without a prompt yet. */
+/** A session as a session in the sidebar; undefined for an archived one, or one without a prompt yet. A subagent's is left out by the caller (`VibeSourceOptions.subagent`). */
 export function vibeSessionInfo(item: VibeSessionItem): RawSessionInfo | undefined {
-  if (item.parentSessionId || item.archivedAt !== null && item.archivedAt !== undefined) return undefined;
+  if (item.archivedAt !== null && item.archivedAt !== undefined) return undefined;
   const title = item.title?.trim() || undefined;
   const preview = item.preview?.trim() || undefined;
   if (!title && !preview) return undefined;
@@ -43,6 +43,12 @@ export interface VibeSourceOptions {
    */
   changes?: () => string;
   maxListAgeMs?: number;
+  /**
+   * Whether a session that has a parent is a subagent's (it opens from its parent, and stays out of the list). A fork
+   * has a parent too, so `parentSessionId` alone says nothing: Vibe marks a subagent with `subagent_spawn_key` in its
+   * `listing-summary.json` (`vibeSubagentCheck`). Without it, or when it can't tell, a session stays in the list.
+   */
+  subagent?: (sessionId: string) => boolean;
   now?: () => number;
 }
 
@@ -52,7 +58,7 @@ export interface VibeSourceOptions {
  * leaves the sessions as they were last listed (none before the first list) and is logged once until it works again.
  * A transcript that can't be read throws, so the view says so rather than show nothing.
  */
-export function vibeSessionSource(server: VibeAppServer, { log = () => {}, changes, maxListAgeMs = MAX_LIST_AGE_MS, now = Date.now }: VibeSourceOptions = {}): SessionSource {
+export function vibeSessionSource(server: VibeAppServer, { log = () => {}, changes, maxListAgeMs = MAX_LIST_AGE_MS, subagent, now = Date.now }: VibeSourceOptions = {}): SessionSource {
   /** What failed and was logged: logged again only after it worked once. */
   const failing = new Set<string>();
   const attempt = async <T>(what: string, run: () => Promise<T>, fallback: T): Promise<T> => {
@@ -93,6 +99,8 @@ export function vibeSessionSource(server: VibeAppServer, { log = () => {}, chang
     }
   };
 
+  const isSubagent = (item: VibeSessionItem) => !!item.parentSessionId && !!subagent?.(item.id);
+
   /** The list, asked again when a journal file changed or it is old; what failed keeps the last one. */
   const refresh = async (): Promise<boolean> => {
     const current = changesNow();
@@ -104,7 +112,7 @@ export function vibeSessionSource(server: VibeAppServer, { log = () => {}, chang
     const seen = new Set<string>();
     for (const item of items) {
       // A subagent's session opens from its parent's tool call; an archived one stays archived.
-      if (item.parentSessionId || (item.archivedAt !== null && item.archivedAt !== undefined)) continue;
+      if (isSubagent(item) || (item.archivedAt !== null && item.archivedAt !== undefined)) continue;
       // The same session twice (a cursor that repeats): once.
       if (seen.has(item.id)) continue;
       seen.add(item.id);
@@ -149,7 +157,7 @@ export function vibeSessionSource(server: VibeAppServer, { log = () => {}, chang
     },
     async info(sessionId) {
       const item = await session(sessionId);
-      return item ? vibeSessionInfo(item) : undefined;
+      return item && !isSubagent(item) ? vibeSessionInfo(item) : undefined;
     },
     async messages(sessionId): Promise<RawSessionMessage[]> {
       // The session's own model stands above `setup/status`'s `activeModel`: they can differ.

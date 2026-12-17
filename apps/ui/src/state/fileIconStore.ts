@@ -6,7 +6,7 @@ import { useEngineConnection } from '../engine/useEngine.ts';
 import { usePreferences } from './preferencesStore.ts';
 
 /**
- * The file icon theme of Settings › Theme › File icons, loaded once for every tree, and its icons as data URLs,
+ * The file icon theme of Settings › Appearance › File icons, loaded once for every tree, and its icons as data URLs,
  * fetched as rows ask for them. The engine reads them from VS Code's extensions folder (`fileIcons.*`).
  */
 interface FileIconsState {

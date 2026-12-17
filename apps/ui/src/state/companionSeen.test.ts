@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applySeen, baselineSeen, markSeen, SEEN_DWELL_MS, seenNow, sinceYouLooked, trackHalf } from './companionSeen.ts';
+import { applySeen, baselineSeen, markSeen, SEEN_DWELL_MS, seenNow, sinceYouLooked, trackHalf, trayNews } from './companionSeen.ts';
 
 describe('what you have seen of a companion’s jobs', () => {
   it('marks a job seen up to a time, never back', () => {
@@ -74,5 +74,19 @@ describe('a card in view (Nova, 10 December)', () => {
     expect(sinceYouLooked(jobs, seen).map((j) => j.id)).toEqual(['a']);
     // Its thread open: seen up to the reply.
     expect(sinceYouLooked(jobs, applySeen(seen, ['a'], new Map([['a', 105]])))).toEqual([]);
+  });
+});
+
+describe('the tray’s NEW dots (board 17)', () => {
+  it('marks each job with something unseen, and the states that hold one', () => {
+    const jobs = [
+      { id: 'a', state: 'review' as const, lastAt: 30 },
+      { id: 'b', state: 'running' as const, lastAt: 10 },
+      { id: 'c', state: 'needs-you' as const, lastAt: null },
+    ];
+    const news = trayNews(jobs, { b: 10 });
+    expect([...news.jobs]).toEqual(['a']);
+    expect([...news.states]).toEqual(['review']);
+    expect(trayNews(jobs, { a: 30, b: 10 }).jobs.size).toBe(0);
   });
 });

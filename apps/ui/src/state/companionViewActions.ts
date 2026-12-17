@@ -78,7 +78,7 @@ export function openJobThread(chatSessionId: string, job: string): void {
 }
 
 /**
- * A job's thread at what it asks you (Needs you, Waiting for you, a Since you looked chip, the job card's Answer): the
+ * A job's thread at what it asks you (Needs you, Waiting for you, a tray card, the job card's Answer): the
  * chat comes back with the thread open, its question card scrolled into view and focused, never the job's session.
  */
 export function openJobAtQuestion(chatSessionId: string, job: string): void {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { LogOut, MoreHorizontal, NotebookPen, Settings } from 'lucide-react';
-import type { NamedCompanion } from '@seshboard/protocol/client';
+import { jobTouchedAt, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename, shortAge } from '../../lib/format.ts';
 import { companionPanel, needsCount, panelRows, panelStateLine, reachLine } from '../../state/companionPanel.ts';
@@ -81,9 +81,12 @@ export function useCompanionMenu(companion: NamedCompanion): { openBelow(el: HTM
   };
 }
 
+/** A job's review state as the panel's sections take it: To review, To follow up, or neither. */
+const PANEL_REVIEW = { 'to-review': 'review', 'follow-up': 'follow-up', none: null } as const;
+
 /**
  * The panel of a companion's view (#424, board 8): its face and state (a click opens its chat), and its world in
- * sections (Needs you, To review, Running, Done today), with Notes, Settings and Leave at the foot. The sidebar's rows and group
+ * sections (Needs you, To review, To follow up, Running, Done today), with Notes, Settings and Leave at the foot. The sidebar's rows and group
  * headers, so it reads as one of the lists; the companion's colour shows only in its face.
  */
 export function CompanionPanel() {
@@ -108,13 +111,15 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   const [doneOpen, setDoneOpen] = useState(false);
   // Its sessions on paired computers too, from their last lists (offline ones keep theirs), whatever their Mine / All filter.
   const rowOf = useMemo(() => panelRows(companion.started, localRows, [...remoteSplit.shown, ...remoteSplit.hidden], computers, basename), [companion.started, localRows, remoteSplit, computers]);
-  // A finished job waits in To review until read; read while open, or with work pending (a follow-up), it stays there.
+  // A finished job waits in To review until read (held there while open); read with work pending, in To follow up.
   const reviews = useJobReviews(companion, statusOf);
+  const seen = useCompanionSeen(companion.id);
   const sections = useMemo(
-    () => companionPanel(companion, statusOf, (sid) => rowOf.get(sid)?.updatedAt ?? null, permissions.values(), now, (sid) => !!reviews.get(sid)?.review, jobGroupEntries),
-    [companion, statusOf, rowOf, permissions, now, reviews],
+    // A job read today (or closed with Done) counts as touched today: Done today lists it (`jobTouchedAt`).
+    () => companionPanel(companion, statusOf, (sid) => jobTouchedAt(seen, sid, rowOf.get(sid)?.updatedAt ?? null), permissions.values(), now, (sid) => PANEL_REVIEW[reviews.get(sid)?.review ?? 'none'], jobGroupEntries),
+    [companion, statusOf, rowOf, permissions, now, reviews, seen],
   );
-  const order = useMemo(() => [...sections.needs, ...sections.toReview, ...sections.running, ...sections.doneToday].map((s) => s.sessionId), [sections]);
+  const order = useMemo(() => [...sections.needs, ...sections.toReview, ...sections.toFollowUp, ...sections.running, ...sections.doneToday].map((s) => s.sessionId), [sections]);
   const menus = useSessionMenu(order);
   const waitingTool = useMemo(() => new Map([...permissions.values()].map((p) => [p.sessionId, p.toolName])), [permissions]);
   const needs = needsCount(sections);
@@ -122,7 +127,6 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   // A job's thread open beside the chat: its row is the selected one. NEW: something in it you haven't seen.
   const openJob = useCompanionThread((s) => (companion.sessionId && chatShown ? (s.open[companion.sessionId] ?? null) : null));
   const jobLastAt = useCompanionThread((s) => (companion.sessionId ? s.lastAt[companion.sessionId] : undefined));
-  const seen = useCompanionSeen(companion.id);
   const laneOf = useMemo(() => new Map(companion.started.map((s) => [s.sessionId, s.lane])), [companion.started]);
 
   const sessionRows = (list: typeof sections.needs, section: string) =>
@@ -133,11 +137,9 @@ function Panel({ companion }: { companion: NamedCompanion }) {
       const data = row.summary ? row : { ...row, title: s.title };
       const fresh = (jobLastAt?.[s.sessionId] ?? 0) > (seen[s.sessionId] ?? 0);
       const lane = laneOf.get(s.sessionId) ?? 0;
-      const review = section === 'to-review' ? reviews.get(s.sessionId) : undefined;
+      const pending = section === 'to-follow-up' ? (reviews.get(s.sessionId)?.followUp ?? null) : null;
       return [
-        <li key={s.sessionId} className="relative" style={laneVars(lane)} data-lane={lane} data-companion-panel-session={s.sessionId} data-companion-panel-section={section} data-companion-panel-new={fresh || undefined} data-companion-panel-follow-up={review?.review === 'follow-up' || undefined}>
-          {/* Its lane colour, the same as its card's and its thread's. */}
-          <span aria-hidden className="lane-fill pointer-events-none absolute top-1.5 right-0 bottom-1.5 z-[1] w-[3px] rounded-l" data-lane-bar />
+        <li key={s.sessionId} className="relative" style={laneVars(lane)} data-lane={lane} data-companion-panel-session={s.sessionId} data-companion-panel-section={section} data-companion-panel-new={fresh || undefined} data-companion-panel-follow-up={pending ? true : undefined}>
           {fresh && <span aria-hidden className="pointer-events-none absolute top-1/2 right-2 z-[1] size-1.5 -translate-y-1/2 rounded-full bg-warn" data-companion-panel-new-dot />}
           <SessionRow
             data={data}
@@ -153,13 +155,11 @@ function Panel({ companion }: { companion: NamedCompanion }) {
             onTogglePick={() => {}}
             onMenu={menus.openSessionMenu}
             onMiddleClick={menus.middleClick}
+            // Its lane colour at the right edge, the same as its card's and its thread's.
+            endBar="lane-fill"
+            // A follow-up says what is still pending, on a line inside its row: "Not pushed", "Uncommitted changes".
+            extraLine={pending ? { label: `Follow-up: ${pending.label}`, content: <span data-companion-panel-pending={pending.kind}><span className={REVIEW_TEXT}>Follow-up</span> · {pending.label}</span> } : undefined}
           />
-          {/* A follow-up says what is still pending under its row: "Not pushed", "Next: commit the changes". */}
-          {review?.review === 'follow-up' && review.followUp && (
-            <p className={`truncate pb-1 pl-9 text-meta ${REVIEW_TEXT}`} data-companion-panel-pending={review.followUp.kind}>
-              Follow-up · {review.followUp.label}
-            </p>
-          )}
         </li>,
       ];
     });
@@ -230,6 +230,16 @@ function Panel({ companion }: { companion: NamedCompanion }) {
             {header('To review', sections.toReview.length, 'unread', 'to-review')}
             <ul className="flex flex-col" data-companion-panel-to-review>
               {sessionRows(sections.toReview, 'to-review')}
+            </ul>
+          </>
+        )}
+
+        {/* Read, with work still pending: until it clears (a commit, a push, a merge) or you close it with Done. */}
+        {sections.toFollowUp.length > 0 && (
+          <>
+            {header('To follow up', sections.toFollowUp.length, 'neutral', 'to-follow-up')}
+            <ul className="flex flex-col" data-companion-panel-to-follow-up>
+              {sessionRows(sections.toFollowUp, 'to-follow-up')}
             </ul>
           </>
         )}

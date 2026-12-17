@@ -3,7 +3,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { Clipboard, Copy, MessageSquareText, Wrench } from 'lucide-react';
+import { Clipboard, Copy, ExternalLink, Globe, Link, MessageSquareText, Wrench } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useThemes } from '../../state/themeStore.ts';
@@ -11,7 +11,10 @@ import { appKeyInTerminal, matches } from '../../lib/shortcuts.ts';
 import { currentPlatform } from '../../lib/platform.ts';
 import { contextMenuPoint, isContextMenuKey, type ContextMenuPoint } from '../../lib/contextMenu.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
+import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Menu, type MenuEntry } from '../Menu.tsx';
+import { clickOpensLink, fromPointer, inAppAddress, linkAddress, misleadingLink, PLAIN_LINK, shownText, wantsSystemBrowser, wholeAddress, type LinkRange, type TerminalLink } from './linkRules.ts';
 import { openTerminalLink } from './terminalLinks.ts';
 import { terminalPrompt } from './terminalPrompt.ts';
 import { releaseWebglContexts } from './releaseWebgl.ts';
@@ -71,13 +74,45 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
   exitedRef.current = exited;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const sessionIdRef = useRef(sessionId);
-  sessionIdRef.current = sessionId;
-  const [menu, setMenu] = useState<(ContextMenuPoint & { selection: string }) | null>(null);
+  const [menu, setMenu] = useState<(ContextMenuPoint & { selection: string; link: TerminalLink | null }) | null>(null);
+  // The link under the pointer, for its address at the terminal's edge (`top`: the link itself is at the bottom) and the menu.
+  const [hovered, setHovered] = useState<(TerminalLink & { top: boolean }) | null>(null);
+  const hoveredRef = useRef<TerminalLink | null>(null);
+  // A link that shows one address and opens another, waiting for an answer.
+  const [asking, setAsking] = useState<{ address: string; system: boolean; shown: string; opens: string } | null>(null);
+  const browserEnabled = usePreferences((s) => s.prefs.browserEnabled);
+
+  const openLink = (link: TerminalLink, system: boolean) => {
+    const misleading = misleadingLink(link);
+    if (misleading) setAsking({ address: link.address, system, ...misleading });
+    else openTerminalLink(link.address, sessionId, system);
+  };
+  const openLinkRef = useRef(openLink);
+  openLinkRef.current = openLink;
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host || !client) return;
+    // Where the button went down, to tell a click on a link from a drag that selects its text.
+    let pressed: { clientX: number; clientY: number } | null = null;
+    const onPress = (event: MouseEvent) => (pressed = { clientX: event.clientX, clientY: event.clientY });
+    host.addEventListener('mousedown', onPress, true);
+    const linkAt = (uri: string, range: LinkRange, marked: boolean): TerminalLink | null => {
+      const address = linkAddress(marked ? uri : wholeAddress(term.buffer.active, uri, range));
+      return address ? { address, text: marked ? shownText(term.buffer.active, range) : null } : null;
+    };
+    const hoverLink = (link: TerminalLink | null, range: LinkRange) => {
+      hoveredRef.current = link;
+      setHovered(link && { ...link, top: range.end.y - 1 - term.buffer.active.viewportY >= term.rows / 2 });
+    };
+    const leaveLink = () => {
+      hoveredRef.current = null;
+      setHovered(null);
+    };
+    // xterm calls this for every button it sees released on the link.
+    const activateLink = (event: MouseEvent, link: TerminalLink | null) => {
+      if (link && clickOpensLink(event, pressed, term.hasSelection())) openLinkRef.current(link, wantsSystemBrowser(event));
+    };
     const term = new Terminal({
       fontFamily: FALLBACK_FONTS,
       fontSize: 12,
@@ -89,10 +124,25 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
       // A right-click keeps the selection it opens the menu on.
       rightClickSelectsWord: false,
       theme: terminalTheme(),
+      // Links the program marked itself (OSC 8). Without a handler xterm asks with a dialog of its own. Anything but
+      // http and https is no link at all (`allowNonHttpProtocols` stays off).
+      linkHandler: {
+        activate: (event, uri, range) => activateLink(event, linkAt(uri, range, true)),
+        hover: (_event, uri, range) => hoverLink(linkAt(uri, range, true), range),
+        leave: leaveLink,
+      },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
-    term.loadAddon(new WebLinksAddon((event, uri) => openTerminalLink(event, uri, sessionIdRef.current)));
+    // Addresses written out as text. A click comes without its place: the link under the pointer is the one clicked.
+    term.loadAddon(
+      new WebLinksAddon((event) => activateLink(event, hoveredRef.current), {
+        urlRegex: PLAIN_LINK,
+        // Typed as a viewport range, but it is the link's range in the buffer, as for a link handler.
+        hover: (_event, uri, range) => hoverLink(linkAt(uri, range, false), range),
+        leave: leaveLink,
+      }),
+    );
     term.open(host);
     host.dataset.renderer = 'dom';
     // For the smoke test, which checks a row's width against its cells.
@@ -168,7 +218,7 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
       }
       // Shift+F10 and the menu key open the same menu as a right-click, at the terminal's top left.
       if (isContextMenuKey(event)) {
-        if (event.type === 'keydown') setMenu({ ...contextMenuPoint(null, host.getBoundingClientRect(), window.innerHeight), selection: term.getSelection() });
+        if (event.type === 'keydown') setMenu({ ...contextMenuPoint(null, host.getBoundingClientRect(), window.innerHeight), selection: term.getSelection(), link: null });
         return false;
       }
       // ⌃⇥ and ⌃⇧⇥ move between sessions, as everywhere else in the window; ⌃` hides the terminal, as in VS Code.
@@ -276,6 +326,8 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
 
     return () => {
       disposed = true;
+      host.removeEventListener('mousedown', onPress, true);
+      leaveLink();
       clearTimeout(resizeTimer);
       clearTimeout(spacingTimer);
       cancelAnimationFrame(spacingFrame);
@@ -318,9 +370,19 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
   const askClaude = (ask: 'explain' | 'fix', selection: string) => {
     if (sessionId) useDrafts.getState().requestQuote(sessionId, terminalPrompt(ask, selection), { plain: true });
   };
-  const entries = (selection: string): MenuEntry[] => {
+  const entries = (selection: string, link: TerminalLink | null): MenuEntry[] => {
     const has = selection.trim().length > 0;
     return [
+      ...(link
+        ? ([
+            { label: 'Open link', icon: <Globe size={14} />, onSelect: () => openLink(link, false), data: { 'data-terminal-open-link': true } },
+            { label: 'Copy link', icon: <Link size={14} />, onSelect: () => copy(link.address), data: { 'data-terminal-copy-link': true } },
+            ...(inAppAddress(link.address, browserEnabled)
+              ? [{ label: 'Open in the system browser', icon: <ExternalLink size={14} />, onSelect: () => openLink(link, true), data: { 'data-terminal-open-link-system': true } }]
+              : []),
+            'separator',
+          ] satisfies MenuEntry[])
+        : []),
       { label: 'Copy', icon: <Copy size={14} />, disabled: !has, onSelect: () => copy(selection) },
       { label: 'Paste', icon: <Clipboard size={14} />, disabled: exited, onSelect: paste },
       { label: 'Select all', onSelect: () => termRef.current?.selectAll() },
@@ -340,13 +402,22 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
   return (
     <>
       <div
-        className="isolate h-full w-full px-4 py-2.5"
+        className="relative isolate h-full w-full px-4 py-2.5"
         onContextMenu={(event) => {
           event.preventDefault();
-          setMenu({ x: event.clientX, y: event.clientY, above: event.clientY > window.innerHeight / 2, selection: termRef.current?.getSelection() ?? '' });
+          setMenu({ x: event.clientX, y: event.clientY, above: event.clientY > window.innerHeight / 2, selection: termRef.current?.getSelection() ?? '', link: fromPointer(event) ? hoveredRef.current : null });
         }}
       >
         <div ref={hostRef} className="h-full w-full" data-terminal={id} />
+        {/* Where the link goes, at the edge away from it, as a browser shows it. Above xterm's own layers. */}
+        {hovered && (
+          <div
+            className={`overlay pointer-events-none absolute left-2 z-20 max-w-[calc(100%-1rem)] rounded-md border px-2 py-1 font-mono text-meta text-muted ${hovered.top ? 'top-2' : 'bottom-2'}`}
+            data-terminal-link-address={hovered.address}
+          >
+            <span className="line-clamp-3 break-all">{hovered.address}</span>
+          </div>
+        )}
       </div>
       {menu && (
         <Menu
@@ -354,11 +425,38 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
           y={menu.y}
           above={menu.above}
           label="Terminal"
-          entries={entries(menu.selection)}
+          entries={entries(menu.selection, menu.link)}
           onClose={() => {
             setMenu(null);
             termRef.current?.focus();
           }}
+        />
+      )}
+      {asking && (
+        <ConfirmDialog
+          title="This link opens another site"
+          body={
+            <>
+              The terminal shows <b className="text-text [overflow-wrap:anywhere]">{asking.shown}</b>, but the link opens <b className="text-text [overflow-wrap:anywhere]">{asking.opens}</b>.
+            </>
+          }
+          details={
+            <p className="max-h-40 overflow-y-auto rounded-md bg-code p-2.5 font-mono text-meta break-all select-text" data-terminal-link-target>
+              {asking.address}
+            </p>
+          }
+          confirmLabel="Open"
+          secondary={{
+            label: 'Copy link',
+            onSelect: () => {
+              copy(asking.address);
+              setAsking(null);
+            },
+            data: { 'data-terminal-link-copy': true },
+          }}
+          data={{ 'data-terminal-link-question': true }}
+          onConfirm={async () => openTerminalLink(asking.address, sessionId, asking.system)}
+          onClose={() => setAsking(null)}
         />
       )}
     </>

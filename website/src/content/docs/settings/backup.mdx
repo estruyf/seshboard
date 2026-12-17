@@ -11,13 +11,15 @@ import Related from '../../../components/Related.astro';
 import Screenshot from '../../../components/Screenshot.astro';
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-Backup saves your Seshboard setup to one `.json` file: preferences, themes, Claude profiles, projects and project actions. Use it to move to a new computer, from a Mac to a Windows PC or the other way round, restore your setup after a reset, or share a set of actions with someone. Your sessions stay in Claude Code's folder (`~/.claude`) and are never in the file.
+Backup saves your Seshboard setup to one `.json` file: preferences, themes, profiles, projects, actions, schedules, triggers and more. Use it to move to a new computer, from a Mac to a Windows PC or the other way round, restore your setup after a reset, or share a set of actions with someone. Your sessions stay in each agent's own folder, such as `~/.claude`, and are never in the file.
 
-<Screenshot name="settings-backup" alt="Settings on Backup: Export settings with an Export settings… button, and Import settings with an Import settings… button" eager />
+To keep two computers the same all the time, use [sync](/settings/sync/) instead.
+
+<Screenshot name="settings-backup" alt="Settings on Sync and backup, the Backup section: Export settings with an Export settings… button, Import settings with an Import settings… button, and Automatic backups" eager />
 
 ## Open it
 
-- Press <Kbd shortcut="settings" /> and choose **Backup**.
+- Press <Kbd shortcut="settings" /> and choose **Sync and backup**. **Backup** is the last section on the page.
 - Or run *Export settings…* or *Import settings…* in the command palette (<Kbd shortcut="palette.commands" />).
 
 ## Export your settings
@@ -28,17 +30,22 @@ Backup saves your Seshboard setup to one `.json` file: preferences, themes, Clau
 2. Tick what to include:
    - **Preferences**: appearance and theme choice, sidebar, tool activity, startup and quitting, updates.
    - **Themes**: themes you imported or duplicated. The built-in ones are always there.
-   - **Claude profiles**: your profiles with their folders, colours and defaults for new sessions, the default profile and which projects use which. Logins are never in the file, so sign in again on the new computer.
+   - **Claude profiles**: your profiles, also those of other agents, with their folders, colours and defaults for new sessions, the default profile and which projects use which. Logins are never in the file, so sign in again on the new computer.
    - **Projects**: your projects in order, with their names, icons and defaults for new sessions.
-   - **Project actions**: global and per-project actions, with their shortcuts and worktree setup.
-   - **Schedules**: your [scheduled sessions](/new-session/schedules/), with their prompts and choices.
-   - **Triggers**: your [triggers](/projects/triggers/), with their sources, prompts and choices. What their checks found stays on this computer.
+   - **Project actions**: global and per-project actions, with their shortcuts, their order and worktree setup, and the commands you approved.
+   - **Schedules**: your [scheduled sessions](/new-session/schedules/), with their prompts and choices, and the switch for all schedules.
+   - **Triggers**: your [triggers](/projects/triggers/), with their sources, prompts, choices and history, the Triggers settings and the switches. What their checks found stays on this computer.
    - **Pipelines**: your [pipelines](/sessions/pipelines/) with their steps. The built-in ones are always there, and runs stay on this computer.
-   - **App choices**: default editor, New session defaults, Claude Code update checks.
+   - **Saved prompts**: your [prompts](/sessions/saved-prompts/) for every project and for one project. Those shared in a project's `.seshboard.json` stay with the project.
+   - **Queue**: your [queued sessions](/new-session/queue/).
+   - **Browser**: browser profiles, bookmarks and favourites. Logins and page data stay on this computer.
+   - **App choices**: default editor, New session defaults, Claude Code update checks, the Clone from GitHub settings.
    - **Pinned and Done sessions**: off at first. Only useful on this computer, or when you copy `~/.claude` too.
-3. Click **Export…** and choose where to save the file. It is named like `seshboard-settings-2026-10-11.json`.
+3. Click **Export…** and choose where to save the file. It is named like `seshboard-settings-2026-12-16.json`.
 
 </Steps>
+
+[Canvases](/canvases/overview/), [companions](/companions/overview/), [memory](/memory/overview/) and the agents' own settings aren't in the file. Canvases, memory and the agents' settings go with [sync](/settings/sync/).
 
 ## Import settings
 
@@ -60,7 +67,7 @@ Nothing changes until you click that button.
 
 A project folder from the file that doesn't exist here (because your user name is different, say) is listed under **Folders** as *not found*. Click **Choose folder…** to point it at the right folder on this computer; the preview updates. Leave it to skip that project and its actions. The undo button next to a new folder takes the choice back.
 
-A schedule for a folder that isn't here is imported paused, with "Folder not found", so it doesn't run until you resume it.
+A schedule for a folder that isn't here is imported paused, with "Folder not found", so it doesn't run until you resume it. A queued session for a folder that isn't here is skipped.
 
 Triggers always come in paused, with "Imported. Check it, then resume.", so none starts a session on this computer before you have looked at it. A trigger for a folder that isn't here is skipped. Resumed, a trigger's first check marks what is there as seen.
 
@@ -72,7 +79,9 @@ Action shortcuts move too. One set with ⌘ on a Mac uses Ctrl on Windows. One s
 
 ### Shell actions need your approval
 
-Imported project actions that run a shell command ask for your approval the first time they run, even if you approved them on the other computer. A settings file can't run a command you haven't seen.
+An imported action that runs a shell command asks for your approval the first time it runs, unless the file has it as approved. The commands you approved travel with **Project actions**, and they run without asking once you import them. **What changes** lists how many there are.
+
+So import a file from someone else only when you trust it, or untick **Project actions**.
 
 ## Undo an import
 
@@ -84,19 +93,14 @@ A settings file holds your project folders' paths and your actions' commands and
 
 ## Automatic backups with sync
 
-An export is a backup of one moment. For a backup that keeps itself up to date, set up sync. You don't need a second device for it.
+An export is a backup of one moment. For a backup that keeps itself up to date, set up [sync](/settings/sync/). It sends your setup to a private Git repo of your own after every change, and keeps the earlier versions. You don't need a second computer for it.
 
-- Sync sends your setup to a private Git repo of your own after every change: Seshboard's settings, your canvases, and the settings, instructions, skills and memory of Claude Code, Codex and Copilot.
-- The repo keeps earlier versions: each change is a commit in its Git history, and sync keeps the newest 20 versions of each item as well.
-- After a reset or on a new computer, set up sync with the same repo and choose **Replace with synced**.
-- Logins, transcripts and tokens never sync.
-
-Click **Set up sync…** under **Automatic backups** in Settings → Backup. Once sync is on, the button is **Open Sync**.
+Click **Set up sync…** next to **Automatic backups**. Once sync is on, the button is **Open Sync**. See [Use it as a backup](/settings/sync/#use-it-as-a-backup).
 
 ## Settings
 
-Export, import and automatic backups are in [Settings → Backup](/settings/#backup).
+Export, import and automatic backups are in **Settings › Sync and backup**.
 
 ## Related
 
-<Related pages={['settings/claude-profiles', 'projects/actions', 'themes/custom', 'getting-started/windows']} />
+<Related pages={['settings/sync', 'settings/claude-profiles', 'projects/actions', 'themes/custom', 'getting-started/windows']} />

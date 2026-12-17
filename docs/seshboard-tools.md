@@ -8,7 +8,7 @@ The same server serves Claude Code, Copilot, Codex and Antigravity: it is the or
 
 | Tool | Card | What it does | Built on |
 |---|---|---|---|
-| `start_session` | Yes | A new session for a separate task, here or on another paired computer (`computer`). With `report_back`, a Session update each time its turn ends | `createSession`, `computers.call` → `session.create` |
+| `start_session` | Yes | A new session for a separate task, here or on another paired computer (`computer`). A Session update each time its turn ends, unless `report_back` is false | `createSession`, `computers.call` → `session.create` |
 | `list_computers` | No | The paired computers, whether each is connected and has this project, and what agents here may do there (what both computers allow, #419) | `computers.status`, `projects.list` and `agents.policy` there |
 | `usage` | No | What is left of the plan's limits for the session's profile, and whether a limit stops sessions now | `usage.get`, `limits.state` |
 | `start_later` | Yes | A start after the usage limit resets (the queue, by itself) or at a time (a one-time schedule) | `later.add` (`queueHeld`), `schedules.save` |
@@ -25,7 +25,7 @@ The same server serves Claude Code, Copilot, Codex and Antigravity: it is the or
 | `list_pipelines`, `get_run` | No | The pipelines the project can run (as `save_pipeline` takes them), and a run's state | `pipelines.list`, `runs.get` |
 | `check_pipeline`, `check_trigger` | No | The editor's checks on a draft, without saving | `PipelineSave`, `TriggerSave`, `triggerProblem`, `pipelineProblem` |
 | `save_pipeline` | Yes | A new pipeline or a change to one of yours. Built-ins are only copied | `pipelines.save` |
-| `run_pipeline` | Yes | A run with a task, under this session or as a run row | `pipelines.run` |
+| `run_pipeline` | Yes | A run with a task, under this session or as a run row; its card has a **Steps run with** picker (Claude Code, then each provider profile that runs pipelines) | `pipelines.run` |
 | `list_triggers`, `list_schedules`, `list_actions` | No | `list_triggers`: lines on the switches (all triggers and until when, this project's, and the quiet hours and usage guard when they hold triggers back), then each trigger with `why` (what holds it back now: paused by you, paused by Seshboard and why, a switch off, outside its hours, a GitHub rate limit, the usage guard; null when none does, though it can still wait for the day limit or the cap on starts at once), its last events, its own `activeHours` and `quietUntil` while outside them. `list_schedules`: the next run, the rule in words and the runs left. `list_actions`: the project's actions | `triggers.list`, `schedules.list`, `actions.list` |
 | `repo_info` | No | What a trigger needs: the gh login, default branch, workflows, collaborators and labels | `triggers.repoInfo`, `gh label list` |
 | `save_trigger` | Yes | A trigger, saved paused unless you tick Start watching now. `activeHours` (`{ days, from, to }`, or null) sets its own window of the week; left out of a change, the trigger keeps its own | `triggers.save` |
@@ -60,7 +60,9 @@ An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of i
 - **Open in editor** opens the pipeline editor (in a dialog), the trigger editor, the schedule dialog or the action editor, filled in from `card.draft` (`{ root, isNew, value }`, the value shaped as the editor reads a saved one). Saving there answers the card with `{ saved: { id, name } }`, and the tool returns what you saved; closing it denies the card. While it is open the card's buttons wait.
 - **The editor starts where the card does:** with the risky choices off (`applyPipelineOptions` and `applyTriggerOptions` with nothing ticked), so turning one on is your own edit.
 - The answer goes back as the decision's `updatedInput` (`ApprovalReply`); `approvalReplyOf` reads it.
-- **Only in the session, on the computer, for now.** Phones, other computers and the VS Code companion don't list the card (`promptsFor` leaves out a request with `approval`), a push about it has no Allow (`promptAnswers`), and the menu bar has no Allow for it (`canAllow`). The session shows Needs you everywhere, so you know to go to it.
+- **On your other computers and your phone too.** A paired Seshboard and the remote app get the whole card (`RemotePrompt.approval`, [remote-access.md](remote-access.md#approval-cards-on-another-device)), drawn there with the same `ApprovalBody`, and any person's answer counts: the first one wins. Open in editor stays on the computer the session runs on, and the card says so. A push about a card still has no Allow (`promptAnswers`), the menu bar has none for it (`canAllow`), and the VS Code companion isn't sent it.
+- **An agent never answers one.** `session.respond` refuses a call with `agent`, the engine's path for agents across computers takes only `AGENT_COMPUTER_METHODS`, and the VS Code companion's socket refuses a request with `approval` or `elicitation`.
+- **The session needs you while a card is open**, whatever Claude Code says about its turn (`SessionHost.waitingOnYou` counts them: parallel calls can raise more than one).
 
 ## Session folders
 

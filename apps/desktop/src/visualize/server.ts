@@ -1,5 +1,5 @@
 import { MCP_APP_MIME_TYPE } from '@seshboard/protocol/client';
-import { VISUAL_APP_CSP, visualAppHtml } from '../main/visualFrame.ts';
+import { VISUAL_APP_CSP, visualAppHtml } from '@seshboard/protocol/visual-page';
 import { VISUAL_MODULES, visualGuide } from './guide.ts';
 
 /**

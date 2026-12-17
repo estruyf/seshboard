@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GitLooseEnd } from '@seshboard/protocol';
-import { attributeLooseEnds, changedOwners, isCandidate, mergeLooseEnds, type BranchSession, type RepoFacts } from './looseEnds.ts';
+import { attributeLooseEnds, changedOwners, isCandidate, mergeLooseEnds, pushSettled, type BranchSession, type RepoFacts } from './looseEnds.ts';
 
 const ROOT = '/work/app';
 const WT = '/work/app/.claude/worktrees/feat-x';
@@ -64,6 +64,26 @@ describe('mergeLooseEnds', () => {
   it('says whose loose ends changed', () => {
     expect(changedOwners(before, mergeLooseEnds(before, found, ['a', 'b'], { git: true, github: true })).sort()).toEqual(['a', 'b']);
     expect(changedOwners(before, before)).toEqual([]);
+  });
+});
+
+describe('pushSettled', () => {
+  const sessions = [session('a', WT, 'feat/x', 2)];
+  const had = new Map<string, GitLooseEnd[]>([['a', [{ kind: 'unpushed', commits: 1 }]], ['on-main', [{ kind: 'uncommitted', files: 1 }]]]);
+  const checkout = (uncommitted: number, unpushed: number) => [{ path: WT, branch: 'feat/x', uncommitted, unpushed }];
+
+  it('names a session whose changes and commits are gone from its own branch’s checkout', () => {
+    expect(pushSettled(repo(), sessions, had).map((s) => s.id)).toEqual(['a']);
+    // A squash merge leaves the branch’s own commits on no remote.
+    expect(pushSettled(repo({ checkouts: checkout(0, 2), pullRequests: new Map([['feat/x', { number: 1, state: 'merged' }]]) }), sessions, had)).toHaveLength(1);
+  });
+
+  it('says nothing while anything is left, when nothing was, on the default branch, or once the worktree is gone', () => {
+    expect(pushSettled(repo({ checkouts: checkout(1, 0) }), sessions, had)).toEqual([]);
+    expect(pushSettled(repo({ checkouts: checkout(0, 1) }), sessions, had)).toEqual([]);
+    expect(pushSettled(repo(), sessions, new Map())).toEqual([]);
+    expect(pushSettled(repo(), [session('on-main', ROOT, 'main', 2)], had)).toEqual([]);
+    expect(pushSettled(repo({ checkouts: [] }), sessions, had)).toEqual([]);
   });
 });
 

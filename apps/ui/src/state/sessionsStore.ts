@@ -17,8 +17,8 @@ import { toast } from './toastStore.ts';
  * scheduled (`useUpcoming` has its filters).
  */
 export type MainView = 'session' | 'new' | 'settings' | 'projects' | 'project' | 'usage' | 'remote' | 'upcoming' | 'triggers' | 'activity' | 'browser' | 'canvas';
-/** The pages of Settings, listed in its own sidebar. */
-export type SettingsSection = 'general' | 'browser' | 'theme' | 'sidebar' | 'sessions' | 'projects' | 'conversation' | 'mods' | 'notifications' | 'focus' | 'profiles' | 'companions' | 'usage' | 'memory' | 'prompts' | 'pipelines' | 'triggers' | 'vscode' | 'browserExtension' | 'remote' | 'canvases' | 'backup' | 'sync' | 'diagnostics' | 'about';
+/** The pages of Settings, listed in its own sidebar (`settingsSections.ts`). */
+export type SettingsSection = 'overview' | 'general' | 'theme' | 'notifications' | 'browser' | 'sessions' | 'profiles' | 'newSessions' | 'conversation' | 'usage' | 'memory' | 'remote' | 'extensions' | 'sync' | 'prompts' | 'pipelines' | 'triggers' | 'companions' | 'canvases' | 'mods' | 'diagnostics' | 'about';
 
 /** Shown when there is no room for another pane (a session opened beside, or a pane dropped where it doesn't fit). */
 const NO_ROOM = 'There is no room for that. Make the window larger or close a pane first.';
@@ -85,6 +85,8 @@ interface SessionsState {
   closeSession(): void;
   /** Closes the panes showing any of these sessions (after archiving them); the others take the space, and with none left, Home shows. */
   closeSessions(ids: readonly string[]): void;
+  /** A session went on under another id (/clear): its pane shows the new one. */
+  followSession(from: string, to: string): void;
   /** Shows Home: what needs you, what is working, and your projects. */
   goHome(): void;
   /** Makes the pane showing a session the active one. */
@@ -134,7 +136,7 @@ export const useSessions = create<SessionsState>()((set) => ({
   layout: null,
   paneIds: [],
   view: 'session',
-  settingsSection: 'general',
+  settingsSection: 'overview',
   settingsFrom: 'session',
   newSessionRequest: 0,
   filter: '',
@@ -180,6 +182,7 @@ export const useSessions = create<SessionsState>()((set) => ({
   closeOtherPanes: () => set((s) => apply(s, panes.closeOthers(now(s)))),
   closeSession: () => set((s) => ({ ...apply(s, panes.NO_PANES), view: 'session' })),
   closeSessions: (ids) => set((s) => apply(s, panes.closeSessions(now(s), ids))),
+  followSession: (from, to) => set((s) => apply(s, panes.followSession(now(s), from, to))),
   goHome: () => set((s) => ({ ...apply(s, panes.NO_PANES), view: 'session' })),
   focusPane: (id) => set((s) => apply(s, panes.focusPane(now(s), id))),
   focusWay: (way) => set((s) => apply(s, panes.focusWay(now(s), way))),

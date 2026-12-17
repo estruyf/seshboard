@@ -1,3 +1,5 @@
+import { BLOCKED, blockedResult, type BrowserToolResult } from '@seshboard/protocol/bridge';
+
 /*
  * The browser tool `screenshot` (docs/browser.md, Agents in the browser): what to try, in order, and what to say when
  * nothing gave a picture. Pure, so it is tested without Electron.
@@ -44,13 +46,19 @@ export function shotFailure(message: string): ShotFailure {
   return 'other';
 }
 
+/** The panel itself is what is missing: the conversation's card can show it (`blocked.ts`). A window that is hidden, or a page that went away, is not. */
+const panelHidden = (place: ShotPlace, errors: readonly string[]): boolean => place.onScreen === false && !place.windowHidden && !errors.map(shotFailure).includes('gone');
+
+/** What the agent gets when no attempt gave a picture: the panel's card, or only a sentence. */
+export const shotRefusal = (place: ShotPlace, errors: readonly string[]): BrowserToolResult => (panelHidden(place, errors) ? blockedResult('browser-hidden') : { text: shotFailureText(place, errors), error: true });
+
 /** The sentence the agent gets when no attempt gave a picture. `errors` are the attempts' messages, in order. */
 export function shotFailureText(place: ShotPlace, errors: readonly string[]): string {
   const failures = errors.map(shotFailure);
   const fallback = 'snapshot and read still read the page.';
   if (failures.includes('gone')) return 'The page went away while Seshboard took the picture. Use open to load it again.';
   if (place.windowHidden) return `Seshboard’s window is minimized or hidden, so the page is not drawn. Show the window and try again. ${fallback}`;
-  if (place.onScreen === false) return `The Browser panel is not on screen, so there is nothing to capture. Open this session and its Browser panel in Seshboard, then try again. ${fallback}`;
+  if (panelHidden(place, errors)) return BLOCKED['browser-hidden'].agentText;
   // A cause the agent may act on, as Electron said it; the compositor's own names never.
   const other = errors.find((error) => shotFailure(error) === 'other');
   if (other) return `The screenshot failed: ${other.trim()}. ${fallback}`;

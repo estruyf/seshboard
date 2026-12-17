@@ -24,7 +24,7 @@ export function welcome(): Highlight[] {
   return [
     { title: 'All your sessions in one place', text: 'Every Claude Code session on this computer shows in the sidebar. The ones that need you come first.', image: 'home' },
     { title: 'Start a session', text: 'New session picks the project, the model and whether it gets its own worktree. Type what you want, and Claude starts.', image: 'new-session' },
-    { title: 'Catch up at a glance', text: 'When Claude ends a turn, a short card says what it did and what it needs from you.', image: 'catch-up-banner' },
+    { title: 'Review what finished', text: 'When Claude ends a turn, the session waits under To review. Open it to read the reply, see what changed and commit. For a short summary on top, turn on catch-up summaries in Settings › Conversation.', image: 'main-window' },
     { title: 'Everything from the keyboard', text: `${formatKeys(keysFor('palette.commands'))} opens the command palette. Every action is in it.`, image: 'palette' },
   ];
 }

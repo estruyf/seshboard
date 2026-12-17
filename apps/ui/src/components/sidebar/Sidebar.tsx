@@ -3,6 +3,7 @@ import { CanvasList } from '../canvas/CanvasList.tsx';
 import type { SidebarSort, SidebarStyle } from '@seshboard/protocol/bridge';
 import { isOtherProviderSession, startedBy as companionStarter, PROVIDER_NAMES, providerOf, runOfParent as protocolRunOfParent, type CatchUp, type RunView } from '@seshboard/protocol/client';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { basename, shortAge } from '../../lib/format.ts';
 import { openUnsentList } from '../drafts/UnsentList.tsx';
 import { useDraftPreview, useUnsentCount } from '../drafts/useUnsent.ts';
@@ -45,14 +46,14 @@ import { useTriggers } from '../../state/triggersStore.ts';
 import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
 import { useLimits } from '../../state/limitsStore.ts';
 import { rowLimitLabel, stoppedBy } from '../../lib/usageLimit.ts';
-import { useSidebar } from '../../state/sidebarStore.ts';
+import { useShownSidebar, useSidebar } from '../../state/sidebarStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { openSessionManager } from '../../state/sessionManagerStore.ts';
 import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, groupLabel, doneReason, doneReasonLabel, headerSummary, inScope, isActive, rowStatus, sessionsByHeader, triageOrder, waitingLabel, type HeaderKey, type RowStatus, type SidebarListRow } from '../../state/sidebarRows.ts';
 import { NO_PICKS, pickGroup, rangePick, stepPick, togglePick, visiblePicks, type Picks } from '../../state/sessionPicks.ts';
 import type { MenuEntry } from '../Menu.tsx';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
-import { RAIL_TONE, railShape } from './rail.ts';
+import { laneBarShape, RAIL_TONE, railShape } from './rail.ts';
 import { useRowProfile } from '../../state/profilesStore.ts';
 import { usePopouts } from '../../state/popoutsStore.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
@@ -258,7 +259,7 @@ function ArchivedHeader({ count, open, onToggle, onMenu, action }: { count: numb
   );
 }
 
-/** The Done header's menu: every session in Settings › Sessions (showing Done), or the settings for Done. */
+/** The Done header's menu: every session in Settings › Projects and sessions (showing Done), or the settings for Done. */
 const archivedMenu = (at: { x: number; y: number }): { x: number; y: number; entries: MenuEntry[]; label: string } => ({
   ...at,
   label: 'Done',
@@ -345,7 +346,13 @@ export const SessionRow = memo(function SessionRow({
   onMiddleClick,
   onQuickAction,
   attention = null,
+  endBar,
+  extraLine,
 }: {
+  /** A bar at the row's right edge in this fill (a companion job's lane colour, `lane-fill`), the rail's mirror. */
+  endBar?: string;
+  /** A line of its own under the row's lines, inside the row (a companion job's "Follow-up · Uncommitted changes"). `label` is its words for the row's name. */
+  extraLine?: { content: ReactNode; label: string };
   /** Settings › Attention: why it waits, how long (null while the time is off), and the detail for its second line. */
   attention?: RowAttention | null;
   data: SessionRowData;
@@ -381,7 +388,7 @@ export const SessionRow = memo(function SessionRow({
   onTogglePick(id: string): void;
   onMenu(at: { x: number; y: number }, data: SessionRowData): void;
   onMiddleClick(data: SessionRowData): void;
-  /** Quick actions on hover (Settings › Sidebar): without it, the row has no buttons. */
+  /** Quick actions on hover (Settings › Appearance): without it, the row has no buttons. */
   onQuickAction?(method: QuickActionMethod, data: SessionRowData): void;
 }) {
   if (RENDER_COUNTS) countRender('SessionRow');
@@ -429,14 +436,16 @@ export const SessionRow = memo(function SessionRow({
   const runShown = run && (runRow || expanded !== undefined || runIsActive(run)) ? run : null;
   // An orchestrator (docs/orchestrator.md) says so on its second line, with how many sessions it started.
   const orchestrated = useOrchestrators((s) => (remote ? null : orchestratorInfo(s.orchestrators, data.id)));
-  // Quick actions on hover (Settings › Sidebar): small buttons take the age's place while the pointer is on the row, or
+  // Quick actions on hover (Settings › Appearance): small buttons take the age's place while the pointer is on the row, or
   // once Tab moves into them, and the lines make room for them only then, so titles don't jump. None while picking.
   const quickOn = usePreferences((s) => s.prefs.quickActions);
   const quickShow = usePreferences((s) => s.prefs.quickActionsShow);
   const hosted = useHosts((s) => isActiveHost(s.hosts.get(data.id)));
+  // Where its + starts, as one object that only changes with the projects.
+  const places = useProjects(useShallow((s) => ({ projects: s.projects, questionsDir: s.questionsDir, questionsDirs: s.questionsDirs })));
   const actions = useMemo(
-    () => (onQuickAction && !picking && !remote?.offline ? quickActionsFor(quickRowOf(data, archived, { hosted, runs: runs.values() }), { quickActions: quickOn, quickActionsShow: quickShow }) : []),
-    [onQuickAction, picking, remote, data, archived, hosted, runs, quickOn, quickShow],
+    () => (onQuickAction && !picking && !remote?.offline ? quickActionsFor(quickRowOf(data, archived, { hosted, runs: runs.values(), places }), { quickActions: quickOn, quickActionsShow: quickShow }) : []),
+    [onQuickAction, picking, remote, data, archived, hosted, runs, places, quickOn, quickShow],
   );
   const hideForActions = actions.length ? 'group-hover/row:hidden group-has-[:focus-visible]/row:hidden' : '';
   /** A schedule started it (#173): the repeat icon before its second line. */
@@ -494,6 +503,11 @@ export const SessionRow = memo(function SessionRow({
       aria-hidden
     />
   );
+  // The rail's mirror at the right edge: on the fill while the row is selected, a short bar of its own otherwise.
+  const end = endBar && <span aria-hidden className={`pointer-events-none z-[1] ${laneBarShape(!picked && (selected || beside))} ${endBar}`} data-lane-bar />;
+  // A line under the others, inside the row, so its hover, selection and click are the row's. Compact and minimal rows
+  // wrap onto it.
+  const extra = (indent: string) => extraLine && <span className={`min-w-0 basis-full truncate text-meta leading-4 text-muted ${indent}`} data-row-extra-line>{extraLine.content}</span>;
   const pin = data.pinned && <Pin size={11} className="shrink-0 text-faint" aria-hidden />;
   // A companion started it (#424): its head says so, wherever the row is listed.
   const companionMark = starterCompanion && (
@@ -584,7 +598,7 @@ export const SessionRow = memo(function SessionRow({
     'data-attention': att?.state,
     // A session a companion started (#424): it turns unread to review like any other, without a notification of its own.
     'data-companion-started': data.summary?.startedByCompanion ? true : undefined,
-    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
+    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, extraLine?.label, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
     onClick: (e: MouseEvent) => onClick(e, data),
     // A middle-click archives a finished session, as closing a tab would.
     onAuxClick: (e: MouseEvent) => {
@@ -679,7 +693,8 @@ export const SessionRow = memo(function SessionRow({
     const tone = status === 'needs-you' ? 'font-semibold text-text' : selected ? 'text-text' : archived ? 'text-muted' : 'text-text/85';
     return withActions(
       // Tight on the left: the mark sits near the row's edge and the title right after it.
-      <button {...common} data-tooltip={tooltip} data-row-minimal style={roomStyle} className={`relative flex h-8 w-full items-center gap-1.5 rounded-md pr-2.5 pl-1.5 text-left text-meta ${surface} ${dim} ${room}`}>
+      <button {...common} data-tooltip={tooltip} data-row-minimal style={roomStyle} className={`relative flex w-full items-center gap-1.5 rounded-md pr-2.5 pl-1.5 text-left text-meta ${extraLine ? 'min-h-8 flex-wrap gap-y-0 py-1.5' : 'h-8'} ${surface} ${dim} ${room}`}>
+        {end}
         {picking ? icon(14) : rowLeading(runRow ? 'run' : 'session', { minimal }) === 'state' ? <StatusIcon status={status} agent={agent} variant="minimal" tone={look ? STATE_TEXT[look.state] : undefined} label={look ? ATTENTION_LABEL[look.state] : undefined} /> : icon(14)}
         <span className={`min-w-0 flex-1 truncate text-body ${tone}`} data-row-title>
           {data.title}
@@ -689,6 +704,7 @@ export const SessionRow = memo(function SessionRow({
         {warning}
         {att && att.ms !== null ? age : <span className={`shrink-0 text-meta text-faint tabular-nums ${hideForActions}`}>{shortAge(status === 'running' && data.workingSince != null ? data.workingSince : data.updatedAt, now)}</span>}
         {chevron}
+        {extra('pl-5')}
       </button>,
     );
   }
@@ -696,8 +712,9 @@ export const SessionRow = memo(function SessionRow({
   if (style === 'compact') {
     return withActions(
       // One line: the state dot, the title and the age. The branch, what it waits for and its computer are in the tooltip.
-      <button {...common} style={roomStyle} className={`relative flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-meta ${surface} ${dim} ${room}`}>
+      <button {...common} style={roomStyle} className={`relative flex w-full items-center gap-2 rounded-md px-2.5 text-left text-meta ${extraLine ? 'min-h-8 flex-wrap gap-y-0 py-1.5' : 'h-8'} ${surface} ${dim} ${room}`}>
         {rail}
+        {end}
         {picking ? icon(16) : look ? <StateSquare state={look.state} size={16} /> : dot(inProject ? 18 : 16)}
         <span className={`min-w-0 flex-1 truncate text-body ${titleTone}`}>{data.title}</span>
         {companionMark}
@@ -710,6 +727,7 @@ export const SessionRow = memo(function SessionRow({
         {status === 'error' && <span className={`flex shrink-0 ${hideForActions}`}><StatusIcon status={status} agent={agent} /></span>}
         {age}
         {chevron}
+        {extra('pl-6')}
       </button>,
     );
   }
@@ -836,6 +854,7 @@ export const SessionRow = memo(function SessionRow({
             status its empty slot gives way to the terminal and browser marks, so they end under the age. */}
         {!statusRail && !look && (status || opened.length === 0) && <StatusIcon status={status} agent={agent} />}
       </span>
+      {extra('')}
     </span>
   );
 
@@ -843,9 +862,10 @@ export const SessionRow = memo(function SessionRow({
     <button
       {...common}
       style={roomStyle}
-      className={`relative flex w-full items-center gap-2.5 rounded-lg pr-2.5 pl-3 text-left ${style === 'large' ? 'h-12' : 'h-11'} ${surface} ${dim} ${room}`}
+      className={`relative flex w-full items-center gap-2.5 rounded-lg pr-2.5 pl-3 text-left ${extraLine ? `py-1.5 ${style === 'large' ? 'min-h-12' : 'min-h-11'}` : style === 'large' ? 'h-12' : 'h-11'} ${surface} ${dim} ${room}`}
     >
       {rail}
+      {end}
       {/* The project's icon tells rows from different projects apart inside a status group. */}
       {icon(style === 'large' ? 24 : 18)}
       {lines}
@@ -927,7 +947,12 @@ export function Sidebar() {
   const projectMap = useProjects((s) => s.projects);
   const catchUps = useCatchUp((s) => s.cards);
   const quick = useMemo(() => quickInfoOf(catchUps), [catchUps]);
-  const width = useSidebar((s) => s.width);
+  const savedWidth = useSidebar((s) => s.width);
+  // Drawn at the open width while the frame eases open or closed, so it slides rather than reflows. In a small window the
+  // frame is fitted narrower: the panel takes that width, or its rows would be cut at the frame's edge (the selected row
+  // a grey strip beside the view, the counts gone).
+  const fitted = useShownSidebar();
+  const width = fitted.state === 'open' ? fitted.width : savedWidth;
   // Unsent messages: a pen (and the draft's start) on their rows, the count in the footer (New session's pen is on the nav rail).
   // Only the count: each row selects the start of its own draft (`useDraftPreview`), so a keystroke re-renders one row.
   const unsentCount = useUnsentCount();
@@ -1358,7 +1383,7 @@ export function Sidebar() {
         scrollRef.current?.querySelector<HTMLElement>('[data-row-wrap]:hover > [data-session-id]')?.dataset.sessionId;
       const listed = rows.find((r) => r.kind === 'session' && r.data.id === id);
       if (listed?.kind !== 'session') return;
-      const action = quickActionForKey(quickKey, quickRowOf(listed.data, listed.archived, { hosted: isActiveHost(useHosts.getState().hosts.get(listed.data.id)), runs: runs.values() }));
+      const action = quickActionForKey(quickKey, quickRowOf(listed.data, listed.archived, { hosted: isActiveHost(useHosts.getState().hosts.get(listed.data.id)), runs: runs.values(), places: useProjects.getState() }));
       if (!action) return;
       event.preventDefault();
       menus.quickAction(action.method, listed.data);
@@ -1543,7 +1568,7 @@ export function Sidebar() {
   const setSlot = usePanelSlot((s) => s.setSlot);
 
   return (
-    // Drawn at the open width even while the frame around it eases narrower or wider, so it slides rather than reflows.
+    // `width`: the open width while the frame eases, the fitted one in a small window (see above).
     <aside aria-label="Sidebar" className="relative flex h-full shrink-0 flex-col bg-sidebar forced-colors:border-r" style={{ width }} data-sidebar-open>
       {/* The panel's header: the list's name and, for the sessions, the project, the order and the filter. */}
       <div className={`h-10 shrink-0 items-center gap-0.5 px-2 ${otherList ? 'hidden' : 'flex'}`} data-panel-header>
@@ -1839,7 +1864,7 @@ export function Sidebar() {
 
       <footer className="flex h-10 shrink-0 items-center gap-2 px-3 text-meta text-muted">
         <div className={showTabs ? 'hidden' : 'contents'}>
-        {/* The count opens every session, in Settings › Sessions. */}
+        {/* The count opens every session, in Settings › Projects and sessions. */}
         <button type="button" onClick={() => openSessionManager()} className="min-w-0 flex-1 truncate rounded text-left hover:text-text" data-tooltip="Manage sessions" data-footer-sessions>
           {all.length} {all.length === 1 ? 'session' : 'sessions'}{liveCount > 0 && ` · ${liveCount} running`}
           {running && <span data-footer-pipelines>{` · ${running}`}</span>}

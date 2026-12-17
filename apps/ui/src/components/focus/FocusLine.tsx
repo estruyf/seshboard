@@ -40,7 +40,7 @@ export function FocusLine({ focus, now, queues, expandable }: { focus: FocusSumm
                     <ChevronDown size={12} aria-hidden className={shown ? 'rotate-180' : ''} />
                   </Button>
                 )}
-                <Button variant="quiet" size="sm" onClick={() => useSessions.getState().openSettings('focus')} data-focus-change-limit>
+                <Button variant="quiet" size="sm" onClick={() => useSessions.getState().openSettings('notifications')} data-focus-change-limit>
                   Change limit
                 </Button>
               </>

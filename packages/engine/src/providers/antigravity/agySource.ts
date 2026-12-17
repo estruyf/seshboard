@@ -4,8 +4,9 @@ import type { LogLevel } from '@seshboard/protocol';
 import type { RawSessionInfo, SessionSource } from '../../claude/sessionSource.ts';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { AcpConnection } from '../acp/acpConnection.ts';
-import { agyMessages } from './agyEvents.ts';
+import { agyMessages, agyTurnOf, agyTurnSteps } from './agyEvents.ts';
 import { agyDataDir, agyLogFile, agyPromptTimes, SESSION_ID } from './agyFiles.ts';
+import { agyAbilities } from './agyInit.ts';
 
 /** A conversation as `session/list` gives it. */
 export interface AgyListed {
@@ -199,6 +200,28 @@ export function agySessionSource(connection: AcpConnection, { geminiDir, log = (
       if (stamp) cache.set(sessionId, { stamp, messages });
       if (cache.size > 8) cache.delete(cache.keys().next().value!);
       return messages;
+    },
+    async fork(sessionId, upToMessageId, options) {
+      const entry = (await find(sessionId)) ?? (await find(sessionId, true));
+      if (!entry) throw new Error("Antigravity doesn't have this session any more.");
+      // Antigravity forks after a turn: the turn the message is in, or for Edit and resend the one before the prompt's own.
+      const picked = options?.editing ? agyTurnOf(sessionId, options.editing) : agyTurnOf(sessionId, upToMessageId);
+      if (picked === null) throw new Error('Antigravity can only fork at one of its own messages');
+      const turn = options?.editing ? picked - 1 : picked;
+      if (turn < 1) throw new Error('There is nothing before the first message to keep: start a new session instead.');
+      const abilities = agyAbilities(await connection.ready());
+      if (!abilities.turnFork) throw new Error('Forking at a message needs Antigravity CLI 1.5.28 or newer. Update it in Settings › About.');
+      const step = agyTurnSteps(await replay(sessionId, entry.cwd ?? geminiDir)).get(turn);
+      if (!step) throw new Error('Antigravity can only fork after a turn that has a reply. Fork from a later message.');
+      const forked = await connection.request<{ sessionId?: unknown }>('session/fork', { sessionId, cwd: entry.cwd ?? geminiDir, mcpServers: [], _meta: { jetbrains: { air: { fork: { messageId: step } } } } });
+      const id = str(forked.sessionId);
+      if (!id) throw new Error('Antigravity made no fork');
+      // Only made, not run: let go of it here, and list again so it shows (it has no step log until its first prompt).
+      await connection.request('session/close', { sessionId: id }).catch(() => {});
+      // This process now keeps the fork as it was made, and replays that for every later read, never the turns it gets once it runs in the driver's: the next read starts a fresh one.
+      await oneAtATime(async () => connection.restart?.());
+      listed = null;
+      return id.toLowerCase();
     },
     named(sessionId, title) {
       titles.set(sessionId, title);

@@ -283,6 +283,13 @@ export function dropOwner(state: TabsState, owner: string): TabsState {
   return { tabs: state.tabs.filter((t) => t.owner !== owner), active: withActive(state.active, owner, null) };
 }
 
+/** A session went on under another id (/clear): its tabs, and the one in front, are the new id's. */
+export function moveOwner(state: TabsState, from: string, to: string): TabsState {
+  if (!state.tabs.some((t) => t.owner === from) && !state.active.has(from)) return state;
+  const front = state.active.get(from) ?? null;
+  return { tabs: state.tabs.map((t) => (t.owner === from ? { ...t, owner: to } : t)), active: withActive(withActive(state.active, from, null), to, front) };
+}
+
 /** Which tabs `livePages` may give a page, and which it must. */
 export interface LiveOptions {
   /** Tabs on screen now (each open panel's tab in front): live first, whenever they were last picked. */

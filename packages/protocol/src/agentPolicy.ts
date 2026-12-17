@@ -55,21 +55,37 @@ export const DEFAULT_AGENT_POLICY: AgentPolicy = { level: 'start', projects: 'al
 const rank = (level: AgentLevel) => AGENT_LEVELS.indexOf(level);
 
 /**
- * Why an agent's call is refused, as a sentence the tool passes on to the agent; null when it may go. `projectId` is
- * the project it is about (null: none, such as `agents.policy`). `enabled` is the switch over all computers. `side`:
- * `in` checks a call that came from `computer`'s agents, on this computer; `out` one that agents here would make there.
+ * A refusal: the sentence the tool passes on to the agent, and what would change it (`blocked.ts`), on the computer
+ * that `side` says: `in` the one that was asked, `out` this one.
  */
-export function agentRefusal(policy: AgentPolicy, need: AgentNeed, projectId: string | null, enabled: boolean, computer: string, side: 'in' | 'out' = 'in'): string | null {
-  if (!enabled) return side === 'in' ? `Agents across computers are off on ${computer}. The user turns them on in Settings › Remote there.` : 'Agents across computers are off on this computer. The user turns them on in Settings › Remote.';
-  if (rank(policy.level) < rank(levelOf(need))) {
+export interface AgentRefusal {
+  text: string;
+  side: 'in' | 'out';
+  fix: 'switch' | Exclude<AgentLevel, 'off'> | 'companions' | 'projects' | 'approvals';
+}
+
+/**
+ * Why an agent's call is refused; null when it may go. `projectId` is the project it is about (null: none, such as
+ * `agents.policy`). `enabled` is the switch over all computers. `side`: `in` checks a call that came from `computer`'s
+ * agents, on this computer; `out` one that agents here would make there.
+ */
+export function agentRefusalOf(policy: AgentPolicy, need: AgentNeed, projectId: string | null, enabled: boolean, computer: string, side: 'in' | 'out' = 'in'): AgentRefusal | null {
+  const refuse = (fix: AgentRefusal['fix'], text: string): AgentRefusal => ({ text, side, fix });
+  if (!enabled) return refuse('switch', side === 'in' ? `Agents across computers are off on ${computer}. The user turns them on in Settings › Remote there.` : 'Agents across computers are off on this computer. The user turns them on in Settings › Remote.');
+  const level = levelOf(need);
+  if (rank(policy.level) < rank(level)) {
     const what = need === 'start' ? 'start sessions' : need === 'readOwn' ? 'read the sessions they started' : need === 'read' ? 'find or read sessions' : need === 'companion' ? 'hand work to companions' : 'message sessions';
-    return side === 'in' ? `Agents may not ${what} on ${computer}. The user allows it in Settings › Remote › Paired devices there.` : `Agents here may not ${what} on ${computer}. The user allows it in Settings › Remote › Other computers.`;
+    // Handing work over takes Message and Companions take work: the fix names both at once.
+    return refuse(need === 'companion' ? 'companions' : (level as Exclude<AgentLevel, 'off'>), side === 'in' ? `Agents may not ${what} on ${computer}. The user allows it in Settings › Remote › Paired devices there.` : `Agents here may not ${what} on ${computer}. The user allows it in Settings › Remote › Other computers.`);
   }
   // The level allows messages, but handing work to a companion is its own choice, made where the work is done.
-  if (need === 'companion' && policy.companionWork !== true) return side === 'in' ? `Companions on ${computer} don’t take work from this computer’s agents. The user allows it in Settings › Remote › Paired devices there (Companions take work).` : `Companions on ${computer} don’t take work from agents here.`;
-  if (projectId !== null && policy.projects !== 'all' && !policy.projects.includes(projectId)) return `Agents may not use this project on ${computer}. The user picks the projects in Settings › Remote › Paired devices there.`;
+  if (need === 'companion' && policy.companionWork !== true) return refuse('companions', side === 'in' ? `Companions on ${computer} don’t take work from this computer’s agents. The user allows it in Settings › Remote › Paired devices there (Companions take work).` : `Companions on ${computer} don’t take work from agents here.`);
+  if (projectId !== null && policy.projects !== 'all' && !policy.projects.includes(projectId)) return refuse('projects', `Agents may not use this project on ${computer}. The user picks the projects in Settings › Remote › Paired devices there.`);
   return null;
 }
+
+/** `agentRefusalOf`'s sentence alone, for whoever only passes it on. */
+export const agentRefusal = (...args: Parameters<typeof agentRefusalOf>): string | null => agentRefusalOf(...args)?.text ?? null;
 
 /**
  * Why a relayed approval (`on_behalf_of_user`) from a paired computer's agents is refused on `computer`, by its policy
@@ -77,13 +93,16 @@ export function agentRefusal(policy: AgentPolicy, need: AgentNeed, projectId: st
  * `computer` knows it; null when the sending computer checks ahead, by what `agents.policy` said. Whether the asking
  * agent started the session is the receiving computer's own check, from its records.
  */
-export function relayRefusal(policy: AgentPolicy, projectId: string | null, enabled: boolean, computer: string, from: string | null): string | null {
-  const refused = agentRefusal(policy, 'message', projectId, enabled, computer);
-  if (refused) return refused;
+export function relayRefusalOf(policy: AgentPolicy, projectId: string | null, enabled: boolean, computer: string, from: string | null): AgentRefusal | null {
+  const refused = agentRefusalOf(policy, 'message', projectId, enabled, computer);
+  // It takes the Message level too, so the fix for approvals names both.
+  if (refused) return refused.fix === 'message' ? { ...refused, fix: 'approvals' } : refused;
   if (policy.relayApprovals === true) return null;
   const setting = from ? `Accept your approvals passed on from ${from}` : 'Accept your approvals passed on from …, for this computer';
-  return `${computer} doesn’t take your approvals passed on from ${from ?? 'this computer'}. The user turns on ${setting} in Settings › Remote › Paired devices on ${computer}, or tells that session themselves.`;
+  return { side: 'in', fix: 'approvals', text: `${computer} doesn’t take your approvals passed on from ${from ?? 'this computer'}. The user turns on ${setting} in Settings › Remote › Paired devices on ${computer}, or tells that session themselves.` };
 }
+
+export const relayRefusal = (...args: Parameters<typeof relayRefusalOf>): string | null => relayRefusalOf(...args)?.text ?? null;
 
 /** The lower of two levels: what agents here may do there is what both computers allow. */
 export const lowerLevel = (a: AgentLevel, b: AgentLevel): AgentLevel => (rank(a) <= rank(b) ? a : b);

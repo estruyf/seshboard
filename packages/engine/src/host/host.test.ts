@@ -1,4 +1,5 @@
 import type { Options, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { NO_SCOPE } from '../companions/lookGuard.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -7,10 +8,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { SKIM_MARKS_PROMPT, RpcError, type ModelOption, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type StreamDelta } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 import { openCacheDatabase } from '../db/database.ts';
-import { HostManager, type HostManagerDeps, type SdkRuntime } from './hostManager.ts';
+import { HostManager, settledForMove, type HostManagerDeps, type SdkRuntime } from './hostManager.ts';
 import type { LimitStop } from '../usageLimit/usageLimit.ts';
 import { commandPrograms, describeSuggestions, RECHECK_MESSAGE } from './permissions.ts';
-import { buildOptions, CLAUDE_MISSING_MESSAGE, failureMessage, isFallbackModel, toModelOption, type HostConfig } from './sessionHost.ts';
+import { plainRepo } from '../system/testing.ts';
+import { buildOptions, CLAUDE_MISSING_MESSAGE, failureMessage, isFallbackModel, resultOutcome, toModelOption, type HostConfig } from './sessionHost.ts';
 import { createMemorySessionSettings, createSessionSettingsStore, type SessionSettingsStore } from './sessionSettings.ts';
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 
@@ -92,6 +94,11 @@ class FakeQuery {
       state('running');
       if (this.options.maxTurns === 1 && Array.isArray(this.options.tools) && !this.options.tools.length) {
         await this.answerOnce(sessionId, text);
+        state('idle');
+        continue;
+      }
+      if (text.startsWith('work:')) {
+        await this.workRun(sessionId, text);
         state('idle');
         continue;
       }
@@ -180,11 +187,25 @@ class FakeQuery {
   async stopTask(taskId: string) {
     this.stoppedTasks.push(taskId);
   }
+  /** The calls that run in the foreground, as the SDK knows them; Ctrl+B takes them out. */
+  foreground = new Set<string>();
+  backgrounded: Array<string | undefined> = [];
+  /** As the SDK answers: true when something was backgrounded, false only for an id that matched no foreground task. */
+  async backgroundTasks(toolUseId?: string) {
+    this.backgrounded.push(toolUseId);
+    if (toolUseId === undefined) return this.foreground.size > 0;
+    return this.foreground.delete(toolUseId);
+  }
   async setPermissionMode(mode: string) {
     this.mode = mode;
   }
   async setModel(model?: string) {
     this.model = model ?? 'default';
+  }
+  /** What the host sent through setMaxThinkingTokens. */
+  thinkingCalls: Array<[number | null, string | null | undefined]> = [];
+  async setMaxThinkingTokens(tokens: number | null, display?: string | null) {
+    this.thinkingCalls.push([tokens, display]);
   }
   /** What the host sent through applyFlagSettings. */
   flagSettings: Array<Record<string, unknown>> = [];
@@ -252,6 +273,21 @@ class FakeQuery {
     for (const chunk of ['Answer to ', question]) delta(chunk!);
     this.out.push({ type: 'assistant', parent_tool_use_id: null, session_id: sessionId, message: { id: 'msg-2', model: 'fake', usage, content: [{ type: 'text', text: `Answer to ${question}` }] } });
     this.out.push({ type: 'result', subtype: 'success', is_error: false, result: `Answer to ${question}`, session_id: sessionId });
+  }
+  /**
+   * A companion's run of its own (`lookAround`): `work:` then the tool calls as JSON. Each call is a response of its own
+   * (with its usage) that goes through the PreToolUse hook; then the run ends with “Done.”.
+   */
+  private async workRun(sessionId: string, text: string) {
+    const calls = JSON.parse(text.slice('work:'.length)) as Array<{ name: string; input: Record<string, unknown> }>;
+    const hook = this.options.hooks?.PreToolUse?.[0]?.hooks[0];
+    const usage = { input_tokens: 4_000, output_tokens: 100, cache_read_input_tokens: 12_000, cache_creation_input_tokens: 0 };
+    for (const [i, call] of calls.entries()) {
+      this.out.push({ type: 'assistant', parent_tool_use_id: null, session_id: sessionId, message: { id: `msg-work-${i}`, model: 'fake', usage, content: [{ type: 'tool_use', name: call.name, input: call.input }] } });
+      const out = (await hook?.({ hook_event_name: 'PreToolUse', tool_name: call.name, tool_input: call.input } as never, undefined, { signal: new AbortController().signal })) as { hookSpecificOutput?: { permissionDecision?: string } } | undefined;
+      this.hookDecisions.push({ tool: call.name, decision: out?.hookSpecificOutput?.permissionDecision ?? 'none' });
+    }
+    this.out.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done.', num_turns: calls.length + 1, session_id: sessionId });
   }
   /**
    * A question without a session (`answerOnce`): tries a tool (the hook refuses it), then answers with the prompt
@@ -323,6 +359,8 @@ function setup(
     allowFolder?: HostManagerDeps['allowFolder'];
     fallbackModel?: HostManagerDeps['fallbackModel'];
     planModeInstructionsFor?: HostManagerDeps['planModeInstructionsFor'];
+    claudeProblem?: HostManagerDeps['claudeProblem'];
+    onIdChanged?: HostManagerDeps['onIdChanged'];
   } = {},
 ) {
   const upNextEvents: Array<{ sessionId: string; queue: QueuedMessage[] }> = [];
@@ -339,6 +377,7 @@ function setup(
   const turns: Array<{ sessionId: string; ok: boolean; error: string | null; stopped?: boolean; superseded?: boolean }> = [];
   const warmups: Array<{ options: Options; closed: boolean }> = [];
   const ephemeral = new Set<string>();
+  const logs: string[] = [];
   const sdk: SdkRuntime = {
     query: ({ prompt, options }) => {
       if (opts.startFails) throw new Error(opts.startFails);
@@ -409,13 +448,15 @@ function setup(
     allowFolder: opts.allowFolder,
     fallbackModel: opts.fallbackModel,
     planModeInstructionsFor: opts.planModeInstructionsFor,
+    claudeProblem: opts.claudeProblem,
+    onIdChanged: opts.onIdChanged,
     upNext: opts.upNext,
     onUpNext: (sessionId, queue) => upNextEvents.push({ sessionId, queue }),
     onModels: (m) => models.push(m),
     ephemeral,
-    log: () => {},
+    log: (level, message) => void logs.push(`${level}: ${message}`),
   });
-  return { manager, queries, infos, streams, messages, notices, retracted, permissions, resolved, created, models, warmups, ephemeral, upNextEvents, turns };
+  return { logs, manager, queries, infos, streams, messages, notices, retracted, permissions, resolved, created, models, warmups, ephemeral, upNextEvents, turns };
 }
 
 /** Up next kept in memory, as the engine keeps it in SQLite. */
@@ -747,6 +788,82 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it('takes an approval card’s defaults on a bare Allow, never the options the agent put in its arguments', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const ask = {
+      tool: 'mcp__seshboard__save_pipeline',
+      // What the agent passes to the tool: it can name a tick or a choice, but only the user's answer counts.
+      input: { pipeline: { name: 'P' }, options: { autoPush: true } },
+      title: 'wants to save a pipeline',
+      description: '',
+      card: { kind: 'pipeline' as const, allowLabel: 'Save', lines: [], blocks: [], options: [{ key: 'autoPush', label: 'Open the pull request without me', detail: null, checked: false }], editor: null, draft: null },
+    };
+    const bare = t.manager.askApproval(id, ask);
+    await until(() => t.permissions.length === 1);
+    t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow' });
+    await expect(bare).resolves.toEqual({ allowed: true, message: null, reply: { options: {} } });
+    // What the card sends back is the user's: ticks and picks count.
+    const answered = t.manager.askApproval(id, ask);
+    await until(() => t.permissions.length === 2);
+    t.manager.respond(t.permissions[1]!.requestId, { behavior: 'allow', updatedInput: { options: { autoPush: true } } });
+    await expect(answered).resolves.toEqual({ allowed: true, message: null, reply: { options: { autoPush: true } } });
+    t.manager.closeAll();
+  });
+
+  it('says it needs you until the last of its approval cards is answered, whatever Claude Code says meanwhile', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    // A turn that goes on, as while its tool waits for your answer.
+    const running = () => void (t.queries[0] as unknown as { out: { push(message: unknown): void } }).out.push({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: id });
+    running();
+    await until(() => lastState(t.infos, id) === 'running');
+    const ask = { tool: 'mcp__seshboard__save_schedule', input: {}, title: 'wants to save a schedule', description: '', card: { kind: 'schedule' as const, allowLabel: 'Save', lines: [], blocks: [], options: [], editor: null, draft: null } };
+    const both = [t.manager.askApproval(id, ask), t.manager.askApproval(id, ask)];
+    await until(() => t.permissions.length === 2);
+    expect(lastState(t.infos, id)).toBe('needs-you');
+    t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow' });
+    await both[0];
+    running();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(lastState(t.infos, id)).toBe('needs-you');
+    t.manager.respond(t.permissions[1]!.requestId, { behavior: 'deny' });
+    await both[1];
+    expect(lastState(t.infos, id)).toBe('running');
+    t.manager.closeAll();
+  });
+
+  it('shows an MCP server’s form on the session’s card through onElicitation, and takes it away when Claude Code withdraws it', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const onElicitation = t.queries[0]!.options.onElicitation!;
+    const schema = { type: 'object', properties: { project: { type: 'string', title: 'Project' } }, required: ['project'] };
+    const accepted = onElicitation({ serverName: 'tickets', message: 'Which project?', mode: 'form', requestedSchema: schema }, { signal: new AbortController().signal, requestId: 'r1' });
+    await until(() => t.permissions.length === 1);
+    expect(t.permissions[0]).toMatchObject({ sessionId: id, toolName: 'McpElicitation', title: 'tickets asks for some details', elicitation: { server: 'tickets', message: 'Which project?', mode: 'form', refused: null } });
+    t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow', updatedInput: { project: 'seshboard' } });
+    await expect(accepted).resolves.toEqual({ action: 'accept', content: { project: 'seshboard' } });
+    // Claude Code withdrew it (the call timed out): the card goes.
+    const withdraw = new AbortController();
+    const withdrawn = onElicitation({ serverName: 'tickets', message: 'Which project?', requestedSchema: schema }, { signal: withdraw.signal, requestId: 'r2' });
+    await until(() => t.permissions.length === 2);
+    withdraw.abort();
+    await expect(withdrawn).resolves.toEqual({ action: 'decline' });
+    expect(t.manager.list().permissions).toEqual([]);
+    t.manager.closeAll();
+  });
+
+  it('declines an MCP server’s question at once in a read-only step', async () => {
+    const t = setup();
+    await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi', readOnly: true });
+    await expect(t.queries[0]!.options.onElicitation!({ serverName: 'tickets', message: 'Which project?' }, { signal: new AbortController().signal, requestId: 'r1' })).resolves.toEqual({ action: 'decline' });
+    expect(t.permissions).toEqual([]);
+    t.manager.closeAll();
+  });
+
   it('gives every other session the seshboard server, with start_session allowed, and none to an orchestrator', async () => {
     const owners: Array<() => string | null> = [];
     const server = { command: '/app/Seshboard', args: ['orchestrator-mcp.js'], env: { SESHBOARD_ORCHESTRATOR_ROLE: 'session' } };
@@ -939,6 +1056,25 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it('names an SDK message it ignores once per kind, in the debug log', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const push = (m: object) => t.queries[0]!.out.push({ ...m, session_id: id });
+    push({ type: 'system', subtype: 'brand_new' });
+    push({ type: 'system', subtype: 'brand_new' });
+    push({ type: 'tool_progress' });
+    push({ type: 'tool_progress' });
+    // A kind Seshboard handles is not named.
+    push({ type: 'system', subtype: 'api_retry', attempt: 1 });
+    await until(() => t.logs.some((l) => l.includes('tool_progress')));
+    expect(t.logs.filter((l) => l.includes('ignored a'))).toEqual([
+      `debug: Session ${id}: ignored a system/brand_new message from Claude Code`,
+      `debug: Session ${id}: ignored a tool_progress message from Claude Code`,
+    ]);
+    t.manager.closeAll();
+  });
+
   it('sends now by stopping the current turn: the message goes first and the waiting prompt is denied', async () => {
     const t = setup();
     const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'bash:npm run build' });
@@ -1036,7 +1172,8 @@ describe('HostManager', () => {
     });
 
     it('answers a question from a fork that writes nothing, with read-only tools, streaming, and its tokens', async () => {
-      const t = setup({ cwds: { 'old-1': '/work/app' }, openElsewhere: ['old-1'] });
+      const repo = plainRepo();
+      const t = setup({ cwds: { 'old-1': repo }, openElsewhere: ['old-1'] });
       const texts: unknown[] = [];
       const result = await t.manager.askAbout('old-1', '<side-question>\nframing\n</side-question>\n\nWhat changed?', (text) => texts.push(text));
       expect(result).toEqual({ answer: 'Answer to What changed?', usage: [{ model: 'fake', tokens: { input: 6, output: 40, cacheRead: 10_000, cacheWrite: 200 } }] });
@@ -1046,7 +1183,7 @@ describe('HostManager', () => {
       expect(t.manager.has('old-1')).toBe(false);
       expect(t.queries).toHaveLength(1);
       const q = t.queries[0]!;
-      expect(q.options).toMatchObject({ resume: 'old-1', forkSession: true, persistSession: false, cwd: '/work/app', includePartialMessages: true });
+      expect(q.options).toMatchObject({ resume: 'old-1', forkSession: true, persistSession: false, cwd: repo, includePartialMessages: true });
       expect(q.options.sessionId).not.toBe('old-1');
       expect(q.options.tools).toBeUndefined();
       // Reading goes through; anything else is denied by the hook.
@@ -1057,6 +1194,36 @@ describe('HostManager', () => {
       await expect(q.options.canUseTool!('Edit', { file_path: 'x' }, {} as never)).resolves.toMatchObject({ behavior: 'deny' });
       await expect(q.options.canUseTool!('Bash', { command: 'git diff HEAD~1' }, {} as never)).resolves.toMatchObject({ behavior: 'allow' });
       expect(q.closed).toBe(true);
+      expect(t.ephemeral.has(q.options.sessionId!)).toBe(true);
+      t.manager.closeAll();
+    });
+
+    it('runs a companion’s duty in a fresh session, not a fork of its chat, with its system text and only the tools it needs', async () => {
+      const t = setup({ cwds: { 'companion-chat': '/home/.seshboard/companions/c1' }, appendSystemFor: (id) => (id === 'companion-chat' ? 'You are Pointy. Your notes index: github.md' : null) });
+      const calls = [
+        { name: 'ToolSearch', input: { query: 'select:mcp__seshboard__duty_result' } },
+        { name: 'Bash', input: { command: 'gh pr list --repo estruyf/seshboard --json number,title' } },
+        { name: 'Bash', input: { command: 'gh pr list | head -5' } },
+        { name: 'mcp__seshboard__duty_result', input: { found: false, summary: 'nothing new' } },
+      ];
+      const server = { command: 'node', args: ['mcp.js'], env: {} };
+      const result = await t.manager.lookAround('companion-chat', `work:${JSON.stringify(calls)}`, server, 2_000, ['Bash(gh:read)', 'duty_result'], { ...NO_SCOPE, github: { repos: ['estruyf/seshboard'], readAll: false } });
+      const q = t.queries[0]!;
+      // Not resumed and not forked: none of the companion's chat rides along, so each step costs its prompt, not the chat.
+      expect(q.options.resume).toBeUndefined();
+      expect(q.options.forkSession).toBeUndefined();
+      expect(q.options.sessionId).not.toBe('companion-chat');
+      expect(q.options).toMatchObject({ persistSession: false, cwd: '/home/.seshboard/companions/c1', tools: ['Read', 'Grep', 'Glob', 'Bash', 'ToolSearch'], mcpServers: { seshboard: { type: 'stdio', ...server } } });
+      expect(JSON.stringify(q.options.systemPrompt)).toContain('You are Pointy.');
+      // ToolSearch loads duty_result; gh reads go through; a pipe is refused, and kept for the failure message.
+      expect(q.hookDecisions).toEqual([
+        { tool: 'ToolSearch', decision: 'allow' },
+        { tool: 'Bash', decision: 'allow' },
+        { tool: 'Bash', decision: 'deny' },
+        { tool: 'mcp__seshboard__duty_result', decision: 'allow' },
+      ]);
+      expect(result).toMatchObject({ answer: 'Done.', refused: [calls[2]], lastTool: calls[3] });
+      expect(result.usage).toEqual([{ model: 'fake', tokens: { input: 16_000, output: 400, cacheRead: 48_000, cacheWrite: 0 } }]);
       expect(t.ephemeral.has(q.options.sessionId!)).toBe(true);
       t.manager.closeAll();
     });
@@ -1393,6 +1560,29 @@ describe('HostManager', () => {
     expect(lastState(t.infos, id)).toBe('error');
     await expect(t.manager.context(id)).rejects.toMatchObject({ code: 'NOT_RUNNING' });
     t.manager.closeAll();
+  });
+
+  it("shows why an unchecked turn ended when the process then exits, but not after a new message", async () => {
+    const unchecked = (id: string) => ({ type: 'result', subtype: 'success', is_error: true, result: 'x', permission_denials: [{ tool_name: 'Bash', tool_use_id: 'a', tool_input: {}, auto_mode_unchecked: 'no_verdict' }], session_id: id, num_turns: 1, total_cost_usd: 0, usage: {} });
+    const first = setup();
+    const a = await first.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(first.infos, a) === 'idle');
+    first.queries[0]!.out.push(unchecked(a));
+    first.queries[0]!.out.fail(new Error('Claude Code process exited with code 1'));
+    await until(() => lastState(first.infos, a) === 'error');
+    expect(first.infos.at(-1)!.error).toBe('Auto mode could not check Bash, so Claude Code did not run it.');
+    // A message sent after it: a crash in that turn says its own reason.
+    const second = setup();
+    const b = await second.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(second.infos, b) === 'idle');
+    second.queries[0]!.out.push(unchecked(b));
+    await until(() => second.turns.some((turn) => !turn.ok));
+    await second.manager.send({ sessionId: b, text: 'again', attachments: [], fork: false });
+    second.queries[0]!.out.fail(new Error('Claude Code process exited with code 1'));
+    await until(() => lastState(second.infos, b) === 'error');
+    expect(second.infos.at(-1)!.error).toBe('Claude Code process exited with code 1');
+    first.manager.closeAll();
+    second.manager.closeAll();
   });
 
   it('ignores a startup message without a session id, so the session list keeps working', async () => {
@@ -2277,6 +2467,25 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it('keeps what Claude Code says as informational and local command output in the conversation, except the info level', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const out = t.queries[0]!.out;
+    out.push({ type: 'system', subtype: 'informational', level: 'info', content: 'quiet', uuid: randomUUID(), session_id: id });
+    out.push({ type: 'system', subtype: 'informational', level: 'warning', content: 'Context is nearly full', uuid: randomUUID(), session_id: id });
+    out.push({ type: 'system', subtype: 'local_command_output', content: 'Done', uuid: randomUUID(), session_id: id });
+    // One call's progress lines share a uuid, so the next replaces the last.
+    out.push({ type: 'system', subtype: 'informational', level: 'notice', content: 'Step 1', tool_use_id: 'tu1', uuid: randomUUID(), session_id: id });
+    out.push({ type: 'system', subtype: 'informational', level: 'notice', content: 'Step 2', tool_use_id: 'tu1', uuid: randomUUID(), session_id: id });
+    await until(() => t.notices.length === 3);
+    expect(t.notices.map((m) => (m.message as { content?: string }).content)).toEqual(['Context is nearly full', 'Step 1', 'Step 2']);
+    expect(t.notices[1]!.uuid).toBe(t.notices[2]!.uuid);
+    // The command's output is a live line only: the file has it as a user line, and decides after a reload.
+    await until(() => t.messages.some((m) => m.messages.some((x) => (x.message as { content?: string }).content === 'Done')));
+    t.manager.closeAll();
+  });
+
   it('does not show the overload fallback for the model a refusal moved the session to', async () => {
     const t = setup({ fallbackModel: () => 'sonnet', onQuery: (q) => void (q.replyModel = 'claude-sonnet-5-5') });
     const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello', model: 'opus' });
@@ -2341,6 +2550,83 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it('sends what Claude waits for to the background (Ctrl+B), and says when nothing ran in the foreground', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const query = t.queries[0]!;
+    const call = (toolId: string, name: string) => query.out.push({ type: 'assistant', uuid: randomUUID(), parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'tool_use', id: toolId, name, input: {} }] }, session_id: id });
+    const done = (toolId: string) => query.out.push({ type: 'user', uuid: randomUUID(), parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolId, content: 'ok' }] }, session_id: id });
+    // Nothing runs: nothing is asked of the SDK, and nothing is sent.
+    expect(await t.manager.background(id)).toBe(false);
+    expect(query.backgrounded).toEqual([]);
+    // A command and a read run side by side: the read starting and ending does not take the button away.
+    call('b1', 'Bash');
+    await until(() => t.infos.at(-1)!.canBackground === true);
+    call('r1', 'Read');
+    done('r1');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(t.infos.at(-1)!.canBackground).toBe(true);
+    query.foreground.add('b1');
+    expect(await t.manager.background(id)).toBe(true);
+    expect(query.backgrounded).toEqual(['b1']);
+    // The SDK has none left for that id (it ended meanwhile): false, as it says.
+    expect(await t.manager.background(id)).toBe(false);
+    done('b1');
+    await until(() => t.infos.at(-1)!.canBackground === undefined);
+    t.manager.closeAll();
+  });
+
+  it("counts only the session's own commands and agents for Run in background, one call per id, and drops them when a turn ends or the process fails", async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const query = t.queries[0]!;
+    const call = (toolId: string, name: string, parent: string | null = null) => query.out.push({ type: 'assistant', uuid: randomUUID(), parent_tool_use_id: parent, message: { role: 'assistant', content: [{ type: 'tool_use', id: toolId, name, input: {} }] }, session_id: id });
+    // A subagent's Bash is the agent's, not a foreground call of the session.
+    call('sub1', 'Bash', 'agent1');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(t.infos.at(-1)!.canBackground).toBeUndefined();
+    expect(await t.manager.background(id)).toBe(false);
+    expect(query.backgrounded).toEqual([]);
+    // Two commands in parallel: each is sent by its own id.
+    call('b1', 'Bash');
+    call('b2', 'Bash');
+    await until(() => t.infos.at(-1)!.canBackground === true);
+    query.foreground.add('b1');
+    query.foreground.add('b2');
+    expect(await t.manager.background(id)).toBe(true);
+    expect([...query.backgrounded].sort()).toEqual(['b1', 'b2']);
+    // A result with a command still open ends the turn: nothing is left to send.
+    call('b3', 'Bash');
+    await until(() => t.infos.at(-1)!.canBackground === true);
+    query.out.push({ type: 'result', subtype: 'success', is_error: false, result: '', total_cost_usd: 0, session_id: id });
+    await until(() => t.infos.at(-1)!.canBackground === undefined);
+    expect(await t.manager.background(id)).toBe(false);
+    t.manager.closeAll();
+  });
+
+  it("shows a background agent's progress summary on its task, and keeps it through the next change", async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    expect(t.queries[0]!.options).toMatchObject({ agentProgressSummaries: true });
+    const out = t.queries[0]!.out;
+    const agent = { task_id: 'a1', task_type: 'local_agent', description: 'Review the diff' };
+    out.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [agent], session_id: id });
+    await until(() => t.infos.at(-1)!.backgroundTasks.length === 1);
+    expect(t.infos.at(-1)!.backgroundTasks[0]!.summary).toBeUndefined();
+    out.push({ type: 'system', subtype: 'task_progress', task_id: 'a1', description: 'Review the diff', summary: 'Reading the login module', usage: { total_tokens: 1, tool_uses: 1, duration_ms: 1 }, uuid: randomUUID(), session_id: id });
+    await until(() => t.infos.at(-1)!.backgroundTasks[0]?.summary === 'Reading the login module');
+    // The next full list does not lose it.
+    out.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [agent, { task_id: 'b1', task_type: 'local_bash', description: 'npm test', parent_task_id: 'a1' }], session_id: id });
+    await until(() => t.infos.at(-1)!.backgroundTasks.length === 2);
+    expect(t.infos.at(-1)!.backgroundTasks.map((x) => x.summary)).toEqual(['Reading the login module', undefined]);
+    // A command the agent started knows its agent.
+    expect(t.infos.at(-1)!.backgroundTasks.map((x) => x.parentTaskId)).toEqual([undefined, 'a1']);
+    t.manager.closeAll();
+  });
+
   it('tracks background tasks and keeps their session open while they run', async () => {
     const t = setup();
     const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
@@ -2378,6 +2664,172 @@ describe('HostManager', () => {
     expect(lastState(t.infos, id)).toBe('closed');
     t.manager.closeAll();
   });
+
+  describe('/clear', () => {
+    it('goes on under the new id: the host, its settings and its Up next follow, and the engine is told once', async () => {
+      const changes: Array<[string, string]> = [];
+      const store = memoryUpNext();
+      const settings = createMemorySessionSettings();
+      const t = setup({ upNext: store, settings, onIdChanged: (from, to) => void changes.push([from, to]) });
+      const id = await t.manager.create({ ...base, cwd: '/w', model: 'opus', prompt: 'hello' });
+      await until(() => lastState(t.infos, id) === 'idle');
+      store.save(id, [{ id: 'q1', text: 'next', attachments: [], createdAt: 1 }]);
+      // Claude Code's /clear: the reset, then everything after it under a new session id.
+      const out = t.queries[0]!.out;
+      out.push({ type: 'conversation_reset', new_conversation_id: 'not-the-session', trigger: 'clear', session_id: id });
+      out.push({ type: 'system', subtype: 'init', session_id: 'cleared', cwd: '/w', model: 'opus', permissionMode: 'default' });
+      await until(() => changes.length === 1);
+      expect(changes).toEqual([[id, 'cleared']]);
+      expect(settings.get('cleared')).toMatchObject({ model: 'opus' });
+      expect(store.list('cleared').map((m) => m.text)).toEqual(['next']);
+      expect(store.list(id)).toEqual([]);
+      expect(t.manager.list().hosts.map((h) => h.sessionId)).toEqual(['cleared']);
+      // A message to the new id reaches the running session, not a second process on the old transcript.
+      expect(t.manager.has('cleared')).toBe(true);
+      expect(t.manager.has(id)).toBe(false);
+      // One closing update for the old id, so what tracks it (running turns, streams, the phone) lets go.
+      const closing = t.infos.filter((i) => i.sessionId === id).at(-1)!;
+      expect(closing.state).toBe('closed');
+      expect(t.infos.at(-1)).toMatchObject({ sessionId: 'cleared' });
+      t.manager.closeAll();
+    });
+
+    it('still goes on when moving what is kept for the old id fails', async () => {
+      const t = setup({
+        onIdChanged: () => {
+          throw new Error('disk full');
+        },
+      });
+      const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+      await until(() => lastState(t.infos, id) === 'idle');
+      const out = t.queries[0]!.out;
+      out.push({ type: 'system', subtype: 'init', session_id: 'cleared', cwd: '/w', model: 'opus', permissionMode: 'default' });
+      await until(() => t.manager.has('cleared'));
+      // The windows still hear of the host under its new id.
+      await until(() => t.infos.some((i) => i.sessionId === 'cleared'));
+      t.manager.closeAll();
+    });
+  });
+
+  describe('Stop with background tasks', () => {
+    /** A session in the middle of a turn with two background tasks, as Claude Code reports them. */
+    async function working() {
+      const t = setup();
+      const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+      await until(() => lastState(t.infos, id) === 'idle');
+      const out = t.queries[0]!.out;
+      out.push({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: id });
+      out.push({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [
+          { task_id: 'b1', task_type: 'local_bash', description: 'npm run dev' },
+          { task_id: 'a1', task_type: 'local_agent', description: 'Review the diff' },
+        ],
+        session_id: id,
+      });
+      await until(() => lastState(t.infos, id) === 'running' && t.infos.at(-1)!.backgroundTasks.length === 2);
+      return { t, id, out };
+    }
+
+    it('spares the background tasks with a plain Stop, and ends them with the tasks too', async () => {
+      const { t, id } = await working();
+      await t.manager.interrupt(id);
+      expect(t.queries[0]!.interrupts).toBe(1);
+      expect(t.queries[0]!.stoppedTasks).toEqual([]);
+      await t.manager.interrupt(id, 'hold', 'stop');
+      expect(t.queries[0]!.interrupts).toBe(2);
+      expect(t.queries[0]!.stoppedTasks.sort()).toEqual(['a1', 'b1']);
+      t.manager.closeAll();
+    });
+
+    it('stops the tasks of a session that is not in a turn, with no turn to interrupt', async () => {
+      const { t, id } = await working();
+      await t.manager.stopBackground(id);
+      expect(t.queries[0]!.stoppedTasks.sort()).toEqual(['a1', 'b1']);
+      expect(t.queries[0]!.interrupts).toBe(0);
+      await t.manager.stopBackground('not-hosted');
+      t.manager.closeAll();
+    });
+
+    it('is idle when a stopped turn ends with tasks still running, and working again when Claude starts a turn of its own', async () => {
+      const { t, id, out } = await working();
+      await t.manager.interrupt(id);
+      // Claude Code ends the turn but says no `idle` until the tasks are done.
+      out.push({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 0.01, session_id: id });
+      await until(() => lastState(t.infos, id) === 'idle');
+      expect(t.infos.at(-1)!.backgroundTasks).toHaveLength(2);
+      out.push({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: id });
+      await until(() => lastState(t.infos, id) === 'running');
+      t.manager.closeAll();
+    });
+
+    it('goes idle on Stop when a turn ended on its own with tasks running, and a later turn of Claude’s own is not a stopped one', async () => {
+      const { t, id, out } = await working();
+      out.push({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.01, session_id: id });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(lastState(t.infos, id)).toBe('running');
+      await t.manager.interrupt(id);
+      expect(lastState(t.infos, id)).toBe('idle');
+      // The task ends and Claude takes up a turn by itself: it ends as the turn it is, not as one you stopped.
+      out.push({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: id });
+      await until(() => lastState(t.infos, id) === 'running');
+      out.push({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.02, session_id: id });
+      await until(() => t.turns.length >= 2);
+      expect(t.turns.at(-1)!.stopped).toBe(false);
+      t.manager.closeAll();
+    });
+
+    it('does not move a session while background tasks run, as restarting it would end them', async () => {
+      const { t, id } = await working();
+      await t.manager.interrupt(id);
+      const info = t.infos.at(-1)!;
+      expect(info.backgroundTasks).toHaveLength(2);
+      expect(settledForMove({ ...info, state: 'idle' })).toBe(false);
+      expect(settledForMove({ ...info, state: 'idle', backgroundTasks: [] })).toBe(true);
+      t.manager.closeAll();
+    });
+
+    it('does not let a task that hangs on stop hold up the others or the interrupt', async () => {
+      const { t, id } = await working();
+      const query = t.queries[0]!;
+      query.stopTask = (taskId: string) => (taskId === 'b1' ? new Promise<void>(() => {}) : Promise.resolve(void query.stoppedTasks.push(taskId)));
+      await t.manager.interrupt(id, 'hold', 'stop');
+      expect(query.stoppedTasks).toEqual(['a1']);
+      expect(query.interrupts).toBe(1);
+      t.manager.closeAll();
+    }, 10_000);
+
+    it('says there is a turn to stop only while one is open: a turn of Claude’s own after a task ended counts, and so does a message sent to a host that shows idle', async () => {
+      const { t, id, out } = await working();
+      expect(t.manager.inTurn(id)).toBe(true);
+      out.push({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.01, session_id: id });
+      await until(() => !t.manager.inTurn(id));
+      expect(lastState(t.infos, id)).toBe('running');
+      // Claude answers by itself (no `running` first): that is a turn.
+      out.push({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'the task ended' }] }, parent_tool_use_id: null, uuid: randomUUID(), session_id: id });
+      await until(() => t.manager.inTurn(id));
+      out.push({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.02, session_id: id });
+      await until(() => !t.manager.inTurn(id));
+      await t.manager.interrupt(id);
+      await until(() => lastState(t.infos, id) === 'idle');
+      expect(t.manager.inTurn(id)).toBe(false);
+      // A message to the idle host starts a turn, so it shows as working at once.
+      await t.manager.send({ sessionId: id, text: 'go on', attachments: [], fork: false });
+      await until(() => lastState(t.infos, id) === 'running');
+      expect(t.manager.inTurn(id)).toBe(true);
+      expect(t.manager.inTurn('not-hosted')).toBe(false);
+      t.manager.closeAll();
+    });
+
+    it('does not call a turn that ended on its own idle before Claude Code says so', async () => {
+      const { t, id, out } = await working();
+      out.push({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.01, session_id: id });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(lastState(t.infos, id)).toBe('running');
+      t.manager.closeAll();
+    });
+  });
 });
 
 describe('buildOptions', () => {
@@ -2403,6 +2855,51 @@ describe('buildOptions', () => {
     expect(buildOptions(config, () => {}).mcpServers).toBeUndefined();
   });
 
+  it('sets how MCP servers and settings reach Claude Code, and asks when auto mode cannot check', () => {
+    const options = buildOptions(config, () => {});
+    expect(options).toMatchObject({ mcpServersDelivery: 'initialize', settingsDelivery: 'argv', askWhenAutoModeCannotCheck: true, perTaskStopAffordance: true });
+    expect(options.env).toMatchObject({ CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1' });
+  });
+
+  it('ends a turn auto mode could not check as a failed turn that names the tool, and shows its card', async () => {
+    const result = { type: 'result', subtype: 'success', is_error: true, result: 'I could not run it.', permission_denials: [{ tool_name: 'Bash', tool_use_id: 'a', tool_input: {}, auto_mode_unchecked: 'no_verdict' }, { tool_name: 'Bash', tool_use_id: 'b', tool_input: {}, auto_mode_unchecked: 'no_verdict' }] };
+    expect(resultOutcome(result as never)).toEqual({ ok: false, error: 'Auto mode could not check Bash, so Claude Code did not run it.' });
+    // A turn that failed for another reason keeps its own text.
+    expect(resultOutcome({ type: 'result', subtype: 'success', is_error: true, result: 'API error', permission_denials: [{ tool_name: 'Bash', tool_use_id: 'a', tool_input: {} }] } as never)).toEqual({ ok: false, error: 'API error' });
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const card = t.queries[0]!.options.canUseTool!('Bash', { command: 'rm x' }, { signal: new AbortController().signal, toolUseID: 'tu-9', autoModeUnchecked: true, suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'session' }] } as never);
+    await until(() => t.permissions.length === 1);
+    expect(t.permissions[0]).toMatchObject({ toolName: 'Bash', alwaysLabel: null, decisionReason: 'Auto mode could not check this action. Allowing it covers this call only.' });
+    t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow' });
+    await expect(card).resolves.toMatchObject({ behavior: 'allow' });
+    t.manager.closeAll();
+  });
+
+  it('refuses to start a session with a Claude Code that is older than Seshboard needs', async () => {
+    const problem = 'Seshboard needs Claude Code 2.1.326 or newer. You have 2.1.300. Update it in Settings › About.';
+    const t = setup({ claudeProblem: async () => problem });
+    await expect(t.manager.create({ ...base, cwd: '/w', prompt: 'hello' })).rejects.toMatchObject({ code: 'CLAUDE_TOO_OLD', message: problem });
+    expect(t.queries).toHaveLength(0);
+  });
+
+  it('starts no pre-warmed process with a Claude Code that is too old', async () => {
+    const t = setup({ claudeProblem: async () => 'Seshboard needs Claude Code 2.1.326 or newer. You have 2.1.300. Update it in Settings › About.' });
+    await t.manager.prewarm('/w', 'default');
+    expect(t.warmups).toHaveLength(0);
+  });
+
+  it('refuses a session on a Claude Code that is too old before it takes the waiting pre-warmed process', async () => {
+    let problem: string | null = null;
+    const t = setup({ claudeProblem: async () => problem });
+    await t.manager.prewarm('/w', 'default');
+    expect(t.warmups).toHaveLength(1);
+    problem = 'Seshboard needs Claude Code 2.1.326 or newer. You have 2.1.300. Update it in Settings › About.';
+    await expect(t.manager.create({ ...base, cwd: '/w', prompt: 'hello' })).rejects.toMatchObject({ code: 'CLAUDE_TOO_OLD' });
+    expect(t.warmups[0]!.closed).toBe(false);
+  });
+
   it("starts with the title it was given (a companion's name), so Claude Code makes none from the first message", () => {
     expect(buildOptions({ ...config, title: 'Nova' }, () => {}).title).toBe('Nova');
     expect(buildOptions(config, () => {})).not.toHaveProperty('title');
@@ -2411,6 +2908,27 @@ describe('buildOptions', () => {
   it("appends Skim's instruction to Claude Code's prompt only when it is on", () => {
     expect(buildOptions({ ...config, skimMarks: true }, () => {}).systemPrompt).toEqual({ type: 'preset', preset: 'claude_code', append: SKIM_MARKS_PROMPT });
     expect(buildOptions(config, () => {}).systemPrompt).toEqual({ type: 'preset', preset: 'claude_code' });
+  });
+
+  it("never sets `thinking` in the options for Show thinking: that would turn thinking on for a user who set it off", () => {
+    expect(buildOptions({ ...config, showThinking: true }, () => {})).not.toHaveProperty('thinking');
+    expect(buildOptions(config, () => {})).not.toHaveProperty('thinking');
+  });
+
+  it('asks Claude Code for summarised thinking after it starts, only while Show thinking is on, for a new and a resumed session', async () => {
+    const off = setup();
+    await off.manager.create({ ...base, cwd: '/work/app', prompt: 'Say hi' });
+    await until(() => off.queries.length === 1);
+    expect(off.queries[0]!.thinkingCalls).toEqual([]);
+    off.manager.closeAll();
+
+    const on = setup();
+    on.manager.setShowThinking(true);
+    await on.manager.create({ ...base, cwd: '/work/app', prompt: 'Say hi' });
+    await until(() => on.queries.length === 1 && on.queries[0]!.thinkingCalls.length > 0);
+    // null keeps the session's own thinking limit; only the display is set.
+    expect(on.queries[0]!.thinkingCalls).toEqual([[null, 'summarized']]);
+    on.manager.closeAll();
   });
 
   it("gives an orchestrator Seshboard's orchestrator server with its tools allowed, and its role after the prompt", () => {
@@ -2462,7 +2980,7 @@ describe('buildOptions', () => {
       systemPrompt: { type: 'preset', preset: 'claude_code' },
       pathToClaudeCodeExecutable: '/bin/claude',
     });
-    expect(options.env).toEqual({ PATH: '/bin', CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' });
+    expect(options.env).toEqual({ PATH: '/bin', CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1' });
     expect(options.resume).toBeUndefined();
   });
   it('resumes or forks instead of assigning an id', () => {
@@ -2546,15 +3064,16 @@ describe('failureMessage', () => {
     };
 
     it('starts a read-only step behind the read-only hook, and keeps it on a resume', async () => {
-      const t = setup({ cwds: { s1: '/work/app' }, readOnly: (id) => id === 's1' });
-      await t.manager.prewarm('/work/app', 'default');
-      const id = await t.manager.create({ ...base, cwd: '/work/app', prompt: 'Check it', readOnly: true });
+      const repo = plainRepo();
+      const t = setup({ cwds: { s1: repo }, readOnly: (id) => id === 's1' });
+      await t.manager.prewarm(repo, 'default');
+      const id = await t.manager.create({ ...base, cwd: repo, prompt: 'Check it', readOnly: true });
       await until(() => lastState(t.infos, id) === 'idle');
       // Not the pre-warmed process: that one started without the hook.
       expect(t.queries[0]!.options.sessionId).toBe(id);
-      expect(await decide(t.queries[0]!, 'Read', { file_path: '/work/app/a.ts' })).toBe('allow');
+      expect(await decide(t.queries[0]!, 'Read', { file_path: join(repo, 'a.ts') })).toBe('allow');
       expect(await decide(t.queries[0]!, 'Bash', { command: 'git diff main' })).toBe('allow');
-      expect(await decide(t.queries[0]!, 'Write', { file_path: '/work/app/a.ts' })).toBe('deny');
+      expect(await decide(t.queries[0]!, 'Write', { file_path: join(repo, 'a.ts') })).toBe('deny');
       expect(await decide(t.queries[0]!, 'Bash', { command: 'rm -rf .' })).toBe('deny');
 
       await t.manager.send({ sessionId: 's1', text: 'And this?', attachments: [], fork: false });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { SESHBOARD_TOOLS, SESSION_CORE_TOOLS } from '@seshboard/protocol';
+import { SESHBOARD_TOOLS, SESSION_CORE_TOOLS, type OrchestratorToolResult } from '@seshboard/protocol';
+import { blockedOf, type BlockedReason } from '@seshboard/protocol/bridge';
 import { handleOrchestratorMessage, orchestratorMcpServer } from './server.ts';
 
 describe('the orchestrator MCP server', () => {
@@ -51,5 +52,13 @@ describe('the orchestrator MCP server', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(out).toHaveLength(1);
     expect(JSON.parse(out[0]!)).toMatchObject({ id: 5, result: { isError: true, content: [{ text: 'Seshboard could not do that: no engine' }] } });
+  });
+
+  it('marks what stopped a call for the conversation’s card, and takes apart a marker that it only quotes', async () => {
+    const call = async (result: OrchestratorToolResult) => ((await handleOrchestratorMessage({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'start_session', arguments: {} } }, async () => result, 'session')) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text;
+    const blocked: BlockedReason = { code: 'refused-there', about: { computer: 'Windows box', here: 'laptop', fix: 'start' } };
+    expect(blockedOf('mcp__seshboard__start_session', await call({ text: 'No.', error: true, blocked }))).toEqual(blocked);
+    const quoted = await call({ text: 'It said [seshboard:blocked agents-off]' });
+    expect(blockedOf('mcp__seshboard__start_session', quoted)).toBeNull();
   });
 });

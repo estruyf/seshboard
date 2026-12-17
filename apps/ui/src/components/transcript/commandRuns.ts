@@ -1,12 +1,16 @@
 import type { BackgroundTask } from '@seshboard/protocol/client';
 import type { DisplayItem } from './displayItems.ts';
 import type { ToolItem } from './ToolDetails.tsx';
+import { backgroundKind } from './backgroundTasks.ts';
 
 /** How a background command ended, as Claude Code reports it. */
 export type CommandState = 'running' | 'completed' | 'failed' | 'stopped' | 'unknown';
 
 export interface CommandRun {
-  item: ToolItem;
+  /** The call that started it; null for one only the live task list knows (an agent started it, so its call is in the agent's transcript). */
+  item: ToolItem | null;
+  /** When it started: its call's time, else when Seshboard first saw its task. */
+  startedAt: number | null;
   /** Claude Code's id for it: the id its background task has too. */
   taskId: string;
   kind: 'shell' | 'monitor';
@@ -55,7 +59,7 @@ function siblingOutput(known: string | null, taskId: string): string | null {
 
 /**
  * The commands Claude ran in the background in this session (shell commands and monitors), in the order they started,
- * and how each ended. One counts as running until Claude Code reports its end; the session's live task list, when
+ * then the running ones its agents started (only the live list has those), and how each ended. One counts as running until Claude Code reports its end; the session's live task list, when
  * there is one, has the last word (a command that ended while nothing listened leaves it). Nothing runs in a closed session.
  */
 export function commandRuns(items: readonly DisplayItem[], sessionOpen: boolean, live: readonly BackgroundTask[] | null): CommandRun[] {
@@ -63,7 +67,7 @@ export function commandRuns(items: readonly DisplayItem[], sessionOpen: boolean,
   for (const item of items) if (item.kind === 'agent-report' && !item.progress) ends.set(item.agentId, item);
   const liveIds = live ? new Set(live.map((t) => t.taskId)) : null;
 
-  const found: Array<Pick<CommandRun, 'item' | 'taskId' | 'kind' | 'command' | 'what' | 'outputFile'>> = [];
+  const found: Array<Pick<CommandRun, 'item' | 'startedAt' | 'taskId' | 'kind' | 'command' | 'what' | 'outputFile'>> = [];
   for (const item of items) {
     if (item.kind !== 'tool' || item.subagent) continue;
     const taskId = backgroundTaskOf(item);
@@ -73,6 +77,7 @@ export function commandRuns(items: readonly DisplayItem[], sessionOpen: boolean,
     const monitor = item.name === 'Monitor';
     found.push({
       item,
+      startedAt: item.at,
       taskId,
       kind: monitor ? 'monitor' : 'shell',
       command,
@@ -80,7 +85,15 @@ export function commandRuns(items: readonly DisplayItem[], sessionOpen: boolean,
       outputFile: monitor ? null : (OUTPUT_FILE.exec(item.result!.text)?.[1] ?? null),
     });
   }
-  const knownFile = found.find((f) => f.outputFile)?.outputFile ?? null;
+  // Commands an agent started: their calls are in the agent's transcript, not this one, so only the live list has them.
+  // shortcut: such a row goes when its task ends (nothing in this transcript records the end), read the agent's transcript to keep it.
+  for (const task of live ?? []) {
+    const kind = backgroundKind(task.type);
+    if ((kind !== 'shell' && kind !== 'monitor') || found.some((f) => f.taskId === task.taskId)) continue;
+    found.push({ item: null, startedAt: task.startedAt, taskId: task.taskId, kind, command: null, what: task.description || (kind === 'monitor' ? 'Monitor' : 'Shell command'), outputFile: null });
+  }
+  // Every task of a session writes to the same folder: any path Claude Code named (a call's result, the newest notification) finds the rest.
+  const knownFile = found.find((f) => f.outputFile)?.outputFile ?? items.findLast((i): i is Extract<DisplayItem, { kind: 'agent-report' }> => i.kind === 'agent-report' && !!i.outputFile)?.outputFile ?? null;
 
   return found.map((run) => {
     const end = ends.get(run.taskId);

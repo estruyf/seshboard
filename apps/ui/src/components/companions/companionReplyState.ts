@@ -149,10 +149,18 @@ export interface ChatJob extends JobFilterItem {
 
 /**
  * Where a job stands for the filter: waiting for you (a question, an approval, an error), to review (finished and not
- * read yet; `review` keeps a read one there: open now, or a follow-up), working, or done.
+ * read yet, or read while open), to follow up (read, with work still pending), working, or done.
  */
 export const jobStateOf = (status: RowStatus | undefined, review: JobReview = null): JobFilterState =>
-  status === 'needs-you' || status === 'error' ? 'needs-you' : status === 'running' || status === 'background' ? 'running' : status === 'unread' || review ? 'review' : 'done';
+  status === 'needs-you' || status === 'error'
+    ? 'needs-you'
+    : status === 'running' || status === 'background'
+      ? 'running'
+      : status === 'unread' || review === 'to-review'
+        ? 'review'
+        : review === 'follow-up'
+          ? 'follow-up'
+          : 'done';
 
 /**
  * Every job the companion started, for the filter. `at` is when something last happened in it; `nameOf` names its
@@ -174,7 +182,7 @@ export function chatJobs(
     const at = atOf(s.sessionId) ?? s.startedAt;
     // When it entered its state, pinned (`enteredGroup`): the chips keep the panel's order while the jobs change.
     const since = entries ? enteredGroup(entries, s.sessionId, state, at) : undefined;
-    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state, at, startedAt: s.startedAt, ...(since !== undefined ? { since } : {}), lane: s.lane ?? 0, followUp: review?.review === 'follow-up', pending: review?.followUp ?? null, pr: s.pr ?? null };
+    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state, at, startedAt: s.startedAt, ...(since !== undefined ? { since } : {}), lane: s.lane ?? 0, followUp: state === 'follow-up', pending: review?.followUp ?? null, pr: s.pr ?? null };
   });
 }
 

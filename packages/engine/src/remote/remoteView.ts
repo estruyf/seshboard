@@ -1,16 +1,18 @@
 import { createHash } from 'node:crypto';
-import { looseEndText, type GitLooseEnd, skimMarks,
+import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenuOrder, type ModelOption, type RemoteModel, skimMarks,
   parsePeerMessage,
   peerName,
   inheritedDefault,
   inheritedPermissionMode,
   isAbsolutePath,
   listedInMainList,
+  type ApprovalCard,
   type OrchestratorInfo,
   type AgentLinkInfo,
   type RemoteAgentLink,
   type NamedCompanion,
   type RemoteCompanion,
+  companionAsks,
   companionProjectsLine,
   type PipelineRunState,
   type RemoteRunState,
@@ -24,7 +26,12 @@ import { looseEndText, type GitLooseEnd, skimMarks,
   type RemoteOrchestrator,
   type RemoteBlock,
   type RemoteMessage,
+  type RemoteApproval,
   type RemotePrompt,
+  type RemoteWaiting,
+  REMOTE_FEATURE_APPROVAL_CARDS,
+  REMOTE_FEATURE_APPROVAL_CHOICES,
+  REMOTE_FEATURE_ELICITATION_FORMS,
   type RemoteSession,
   type RemoteSessionProfile,
   type RemoteSessionOptions,
@@ -39,6 +46,10 @@ import { looseEndText, type GitLooseEnd, skimMarks,
   type UsageBreakdown,
   type WorktreeBase,
   otherProviderOf,
+  VISUAL_TOOL,
+  doneAtOf,
+  followUpOf,
+  type SessionSummary,
 } from '@seshboard/protocol';
 import { companionSessions, doneSessions, promptsFor, sessionsFor, type SessionSources } from '../companion/companionSessions.ts';
 
@@ -74,6 +85,10 @@ export interface ListOptions {
   started?: readonly StartedChild[];
   /** Every companion (#424): the strip on the phone's Home, and "Started by" on the sessions they started. */
   companions?: readonly NamedCompanion[];
+  /** A session's latest briefing, for what a companion's job still has pending (`followUpOf`). */
+  catchUp?: (sessionId: string) => CatchUp | null;
+  /** What you have seen of a companion's jobs, with when you closed each with Done (`doneKey`). */
+  companionSeen?: (companionId: string) => Readonly<Record<string, number>>;
   /**
    * What this computer last heard of a session a companion started on a paired computer, by its key there
    * (`remote:<computer>:<id>`, `ComputerHub.lastSessionOf`): for its panel on the phone. Null when nothing is known.
@@ -114,8 +129,11 @@ export function triggerOrigins(links: readonly TriggerSession[] = []): Map<strin
 
 /** The sidebar's sessions (needs you first, then working, then the most recent) and their prompts. */
 export function remoteSessions(sources: SessionSources, options: ListOptions): RemoteSessions {
-  const all = companionSessions(sources, { scope: options.scope, archiveAfterDays: options.archiveAfterDays, ...(options.now ? { now: options.now } : {}) });
-  const listed = sessionsFor(all, [], REMOTE_SESSION_LIMIT);
+  // A companion's chat is listed however long it was idle (`REMOTE_FEATURE_COMPANION_CHATS`): a paired computer or a
+  // phone opens it from the companion, and this computer reads or sends to nothing it doesn't list (`checkSession`).
+  const chats = companionChatIds(options.companions);
+  const all = companionSessions(sources, { scope: options.scope, archiveAfterDays: options.archiveAfterDays, keepAll: chats, ...(options.now ? { now: options.now } : {}) });
+  const listed = [...sessionsFor(all.filter((s) => !chats.has(s.id)), [], REMOTE_SESSION_LIMIT), ...all.filter((s) => chats.has(s.id))];
   const flags = new Map(sources.summaries.map((s) => [s.id, s]));
   const running = new Map(sources.hosts.filter((h) => h.state !== 'closed' && h.state !== 'error').map((h) => [h.sessionId, h]));
   const live = new Map(sources.live.map((l) => [l.sessionId, l]));
@@ -159,6 +177,7 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
     ...(running.get(s.id)?.suggestion ? { suggestion: running.get(s.id)!.suggestion } : {}),
     ...(running.get(s.id)?.step ? { step: running.get(s.id)!.step } : {}),
     parentId: flags.get(s.id)?.parentId ?? stepParent.get(s.id) ?? null,
+    startedByCompanion: flags.get(s.id)?.startedByCompanion ?? null,
   }));
   // Who started it: the device that did, or the one that started what it sits under (a pipeline's step, an agent).
   for (const session of sessions) {
@@ -182,7 +201,10 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
       if (links.length) session.agentLinks = links.slice(0, 20);
     }
   }
-  const prompts = promptsFor(sources.permissions ?? [], listed).map(remotePrompt);
+  const prompts = promptsFor(sources.permissions ?? [], listed, { cards: true }).map(remotePrompt);
+  // A card not every device can be sent: its session says it needs you, whatever its process last said.
+  const asking = new Set(prompts.filter((p) => p.approval || p.elicitation).map((p) => p.sessionId));
+  for (const session of sessions) if (asking.has(session.id)) session.status = 'needs-you';
   const origins = triggerOrigins(options.triggers);
   for (const session of sessions) {
     const origin = origins.get(session.id);
@@ -191,7 +213,7 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
   const listedIds = new Set(sessions.map((s) => s.id));
   const orchestrators = {
     ...(options.orchestrators ? { orchestrators: remoteOrchestrators(options.orchestrators, listedIds) } : {}),
-    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames, options.remoteStarted, prompts) } : {}),
+    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames, options.remoteStarted, prompts, jobFollowUps(options, flags), (id) => flags.get(id)?.companionNews === 'decision') } : {}),
   };
   if (!options.runs) return { sessions, prompts, ...orchestrators };
   const now = options.now ?? Date.now();
@@ -210,9 +232,34 @@ export interface RemoteStarted {
   asking: boolean;
 }
 
+/** What a companion's job on this computer still has pending, by companion and session id: its To follow up on the phone. */
+export type JobFollowUps = (companionId: string, sessionId: string) => { kind: 'question' | 'uncommitted' | 'unpushed' | 'next'; label: string } | null;
+
+/**
+ * Each job's pending work as the app works it out for its panel (`followUpOf`): what git found it left, its latest
+ * briefing, and Done in the companion's seen map. Only a session this computer indexed has one.
+ */
+export function jobFollowUps(options: Pick<ListOptions, 'looseEnds' | 'catchUp' | 'companionSeen'>, summaries: ReadonlyMap<string, Pick<SessionSummary, 'updatedAt' | 'mergedPr'>>): JobFollowUps {
+  const seen = new Map<string, Readonly<Record<string, number>>>();
+  return (companionId, sessionId) => {
+    const summary = summaries.get(sessionId);
+    if (!summary) return null;
+    if (!seen.has(companionId)) seen.set(companionId, options.companionSeen?.(companionId) ?? {});
+    const found = followUpOf({
+      looseEnds: options.looseEnds?.get(sessionId) ?? [],
+      catchUp: options.catchUp?.(sessionId) ?? null,
+      doneAt: doneAtOf(seen.get(companionId)!, sessionId),
+      updatedAt: summary.updatedAt,
+      merged: summary.mergedPr != null,
+    });
+    return found ? { kind: found.kind, label: found.label.slice(0, 300) } : null;
+  };
+}
+
 /**
  * The companions as a phone gets them: their projects by name, their own session's state lifted by what the sessions
- * they started need of you, and those sessions' ids. No folders.
+ * they started need of you, and those sessions' ids. No folders. `followUps`: what each job here still has pending.
+ * `decides`: whether a companion's chat has an unread card that asks you to decide.
  */
 export function remoteCompanions(
   companions: readonly NamedCompanion[],
@@ -220,6 +267,8 @@ export function remoteCompanions(
   projectNames: ReadonlyMap<string, string>,
   remoteStarted?: (key: string) => RemoteStarted | null,
   prompts: readonly Pick<RemotePrompt, 'sessionId'>[] = [],
+  followUps: JobFollowUps = () => null,
+  decides: (chatId: string) => boolean = () => false,
 ): RemoteCompanion[] {
   const local = new Map(sessions.map((s) => [s.id, s.status]));
   const asking = new Set(prompts.map((p) => p.sessionId));
@@ -238,7 +287,8 @@ export function remoteCompanions(
     const working = started.filter((id) => statusOf(id) === 'working').length;
     const needsYou = started.filter((id) => statusOf(id) === 'needs-you').length;
     const own = c.sessionId ? local.get(c.sessionId) : undefined;
-    const state = own === 'needs-you' || needsYou ? 'needs-you' : own === 'working' ? 'working' : 'idle';
+    const asks = companionAsks(c, c.sessionId !== null && decides(c.sessionId));
+    const state = own === 'needs-you' || needsYou || asks ? 'needs-you' : own === 'working' ? 'working' : 'idle';
     return {
       id: c.id,
       name: c.name,
@@ -263,9 +313,13 @@ export function remoteCompanions(
               updatedAt: known?.session?.updatedAt ?? null,
             }
           : undefined;
-        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.pr ? { pr: s.pr } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
+        const followUp = s.sessionId.startsWith('remote:') ? null : followUps(c.id, s.sessionId);
+        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.pr ? { pr: s.pr } : {}), ...(followUp ? { followUp } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
       }),
       suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
+      questions: (c.questions ?? []).slice(-50).map((q) => ({ id: q.id, job: q.job, question: q.question, choices: q.choices, askedAt: q.askedAt, later: q.state === 'later' })),
+      ...(asks ? { asks } : {}),
+      newsAt: c.newsAt ?? null,
       appearance: c.appearance,
       body: c.body,
       color: c.color,
@@ -280,6 +334,11 @@ export function remoteOrchestrators(orchestrators: readonly OrchestratorInfo[], 
     .map((o) => ({ sessionId: o.sessionId, createdAt: o.createdAt, workers: o.workers.map((w) => ({ sessionId: w.sessionId, itemId: w.itemId, title: w.title, startedAt: w.startedAt, pr: w.pr ?? null })) }));
 }
 
+/** The companions' own chats, which `sessions.list` always has and Done never does. */
+export function companionChatIds(companions: readonly Pick<NamedCompanion, 'sessionId'>[] | undefined): Set<string> {
+  return new Set((companions ?? []).flatMap((c) => (c.sessionId ? [c.sessionId] : [])));
+}
+
 /** The most sessions in Done a phone gets. */
 export const REMOTE_ARCHIVED_LIMIT = 50;
 
@@ -287,8 +346,10 @@ export const REMOTE_ARCHIVED_LIMIT = 50;
  * The sessions in Done (the sidebar's Archived), most recently done first, so a phone can reopen one it archived by
  * mistake. A pipeline step's session whose parent is in Done too goes with it: reopening the parent brings it back.
  */
-export function remoteArchived(sources: SessionSources, options: Pick<ListOptions, 'archiveAfterDays' | 'scope' | 'projectNames' | 'profiles' | 'runs' | 'now'>): RemoteArchivedSession[] {
-  const done = doneSessions(sources, { scope: options.scope, archiveAfterDays: options.archiveAfterDays, ...(options.now ? { now: options.now } : {}) });
+export function remoteArchived(sources: SessionSources, options: Pick<ListOptions, 'archiveAfterDays' | 'scope' | 'projectNames' | 'profiles' | 'runs' | 'now' | 'companions'>): RemoteArchivedSession[] {
+  // A companion's chat is in the list instead, however long it was idle (`remoteSessions`).
+  const chats = companionChatIds(options.companions);
+  const done = doneSessions(sources, { scope: options.scope, archiveAfterDays: options.archiveAfterDays, ...(options.now ? { now: options.now } : {}) }).filter((d) => !chats.has(d.summary.id));
   const ids = new Set(done.map((d) => d.summary.id));
   const stepParent = new Map<string, string>();
   const steps = new Map<string, Set<string>>();
@@ -363,18 +424,93 @@ export function autoOf(host: Pick<SessionHostInfo, 'autoPick' | 'autoChoosing'> 
   return pick && !pick.left ? { picked: pick.model, choosing: false } : null;
 }
 
-export const remotePrompt = (p: PermissionRequest): RemotePrompt => ({
-  requestId: p.requestId,
-  sessionId: p.sessionId,
-  toolName: p.toolName,
-  input: p.input,
-  ...(p.truncated ? { truncated: true } : {}),
-  title: p.title,
-  description: p.description,
-  alwaysLabel: p.alwaysLabel,
-  ...(p.detail ? { detail: p.detail } : {}),
-  createdAt: p.createdAt,
-});
+/**
+ * What an approval card says, as one text: its lines (what runs, the steps) and then its blocks (the task and the
+ * prompts), written by Seshboard from the card, never the agent's own arguments, which could say anything on a phone's
+ * Allow. The lines come first: the text is cut at a limit, and long prompts must not cut the summary away.
+ */
+export function approvalText(card: ApprovalCard): string {
+  return [...card.lines.map((l) => `${'  '.repeat(l.depth)}${l.text}${l.detail ? ` (${l.detail})` : ''}`), ...card.blocks.map((b) => `${b.label}: ${b.text}`)].join('\n');
+}
+
+/** The text cut for a phone from before `REMOTE_FEATURE_APPROVAL_CARDS`, and how much of a card's texts goes with the list. */
+const APPROVAL_TEXT_MAX = 8_000;
+
+/** An approval card for another device: whole, but for the texts past the first 8,000 characters, which it loads (`session.approvalText`). */
+export function remoteApproval(card: ApprovalCard, description: string | null): RemoteApproval {
+  let room = APPROVAL_TEXT_MAX;
+  return {
+    kind: card.kind,
+    description,
+    allowLabel: card.allowLabel,
+    lines: card.lines,
+    blocks: card.blocks.map(({ label, text }) => {
+      const fits = text.length <= room;
+      if (fits) room -= text.length;
+      return { label, length: text.length, text: fits ? text : null };
+    }),
+    options: card.options,
+    ...(card.choices?.length ? { choices: card.choices } : {}),
+    ...(card.icon ? { icon: card.icon } : {}),
+    editor: card.editor !== null && card.draft !== null,
+  };
+}
+
+/** What a request waits for, for a device that can't show it: "save a schedule: “Upstream watch”". Seshboard's words, never the server's or the agent's. */
+function waitingWords(p: RemotePrompt): string {
+  if (p.elicitation) return p.elicitation.mode === 'url' ? 'open a page for an MCP server' : 'answer an MCP server’s question';
+  return p.title?.replace(/^.*? wants to /, '') ?? 'answer a card';
+}
+
+/**
+ * What one connection is sent, by what it said it shows: the approval cards and forms it can draw, the Run pipeline
+ * card with its picker as one text to a phone from before, and the rest as `waiting`, so it never waits silently.
+ */
+export function promptsForClient(prompts: readonly RemotePrompt[], features: ReadonlySet<string>): { prompts: RemotePrompt[]; waiting: RemoteWaiting[] } {
+  const shown: RemotePrompt[] = [];
+  const waiting: RemoteWaiting[] = [];
+  for (const prompt of prompts) {
+    const { approval, elicitation, choices, truncated, ...rest } = prompt;
+    if (approval && features.has(REMOTE_FEATURE_APPROVAL_CARDS)) shown.push({ ...rest, input: {}, approval });
+    else if (approval && choices && features.has(REMOTE_FEATURE_APPROVAL_CHOICES)) shown.push({ ...rest, ...(truncated ? { truncated } : {}), choices });
+    else if (elicitation && (elicitation.mode === 'form' || elicitation.refused) && features.has(REMOTE_FEATURE_ELICITATION_FORMS)) shown.push(prompt);
+    else if (approval || elicitation) waiting.push({ requestId: prompt.requestId, sessionId: prompt.sessionId, what: waitingWords(prompt), createdAt: prompt.createdAt });
+    else shown.push(prompt);
+  }
+  return { prompts: shown, waiting };
+}
+
+/** A request as `promptsForClient` takes it: with everything any device can show, so it is never sent as it is. */
+export const remotePrompt = (p: PermissionRequest): RemotePrompt => {
+  const text = p.approval ? approvalText(p.approval) : null;
+  return {
+    requestId: p.requestId,
+    sessionId: p.sessionId,
+    toolName: p.toolName,
+    input: text === null ? p.input : { task: text.slice(0, APPROVAL_TEXT_MAX) },
+    ...(p.truncated || (text !== null && text.length > APPROVAL_TEXT_MAX) ? { truncated: true } : {}),
+    title: p.title,
+    // The agent's own description of the call is as untrusted as its arguments: a card has its own text.
+    description: text === null ? p.description : null,
+    alwaysLabel: p.alwaysLabel,
+    ...(p.detail ? { detail: p.detail } : {}),
+    ...(p.approval?.choices?.length ? { choices: p.approval.choices } : {}),
+    ...(p.approval ? { approval: remoteApproval(p.approval, p.description) } : {}),
+    ...(p.elicitation ? { elicitation: p.elicitation } : {}),
+    createdAt: p.createdAt,
+  };
+};
+
+/**
+ * A provider's models for a phone (`providers.ready`), as the profile's menu shows them: yours in your order without the
+ * hidden ones (`models`, what New session lists), and the hidden ones apart (`hidden`), so a session already running on
+ * one keeps its chips. Each carries its own effort levels when the provider says them.
+ */
+export function providerModelLists(models: readonly ModelOption[], menu: ModelMenuOrder | null | undefined): { models: RemoteModel[]; hidden: RemoteModel[] } {
+  const ordered = markHidden(models, menu);
+  const remote = ({ value, displayName, description, supportsEffort, efforts }: ModelOption): RemoteModel => ({ value, displayName, description, supportsEffort, ...(efforts ? { efforts } : {}) });
+  return { models: menuChoices(ordered).map(remote), hidden: ordered.filter((m) => m.hidden).map(remote) };
+}
 
 export const lastSegment = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
@@ -398,6 +534,42 @@ export const remoteMessage = (message: TranscriptMessage, device?: string): Remo
   ...(device ? { device } : {}),
   ...(message.usage ? { usage: { id: message.usage.id ?? message.uuid, input: message.usage.input, output: message.usage.output, cacheRead: message.usage.cacheRead, cacheWrite: message.usage.cacheCreation } } : {}),
 });
+
+/** The most code of visuals one answer or update carries: with the rest of a page, it stays far under the channel's 8 MB line. */
+export const REMOTE_VISUALS_MAX = 600_000;
+
+const visualCode = (block: RemoteBlock): string | null => {
+  if (block.type !== 'tool_use' || block.name !== VISUAL_TOOL || !block.input || typeof block.input !== 'object' || Array.isArray(block.input)) return null;
+  return typeof block.input.widget_code === 'string' ? block.input.widget_code : null;
+};
+
+/**
+ * The messages with the code of older visuals left out once they hold more than `max` characters of it, the newest
+ * kept: a brief that draws charts every day would grow past what one message may be, which ends the connection. The
+ * other side asks for one it shows (`session.visual`); until then the call says `truncated` and keeps its title.
+ */
+export function leaveOutVisuals(messages: RemoteMessage[], max = REMOTE_VISUALS_MAX): RemoteMessage[] {
+  let room = max;
+  let full = false;
+  const out = [...messages];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const message = out[i]!;
+    if (!message.blocks.some((b) => visualCode(b) !== null)) continue;
+    const blocks = [...message.blocks];
+    for (let j = blocks.length - 1; j >= 0; j--) {
+      const block = blocks[j]!;
+      const code = visualCode(block);
+      if (code === null || block.type !== 'tool_use') continue;
+      room -= code.length;
+      full ||= room < 0;
+      if (!full) continue;
+      const { widget_code: _code, ...input } = block.input as Record<string, typeof block.input>;
+      blocks[j] = { ...block, input, truncated: true };
+    }
+    out[i] = { ...message, blocks };
+  }
+  return out;
+}
 
 const tag = (text: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1]?.trim() ?? null;
 const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
@@ -498,7 +670,7 @@ export interface SessionChoice {
   checkoutBranch: string | null;
 }
 
-/** Settings › General › Global model and Global effort: null leaves them to Claude Code. */
+/** Settings › New sessions › Global model and Global effort: null leaves them to Claude Code. */
 export interface GlobalModel {
   model: string | null;
   effort: Effort | null;

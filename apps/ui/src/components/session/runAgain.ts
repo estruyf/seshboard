@@ -16,7 +16,7 @@ export interface RunAgainDeps {
     effort: Effort | null;
     profileId: string | null;
   }): Promise<{ sessionId: string }>;
-  /** Stops the original's turn, when it is working. */
+  /** Stops the original's turn, when it is working, and its background tasks. */
   interrupt(): void;
   /** Shows the new session. */
   open(sessionId: string): void;

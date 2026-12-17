@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
-import type { ClaudeProfile, ModelOption, OptionalProvider, ProviderDetection, ProviderInfo, ProviderQuota, ProvidersSnapshot, ProviderStatus, SessionProvider, SlashCommand } from '@seshboard/protocol/client';
+import { markHidden, type ClaudeProfile, type ModelOption, type OptionalProvider, type ProviderDetection, type ProviderInfo, type ProviderQuota, type ProvidersSnapshot, type ProviderStatus, type SessionProvider, type SlashCommand } from '@seshboard/protocol/client';
 import type { EngineClient } from '../engine/connection.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { providerCanStart, startableProfiles } from '../components/providers/startable.ts';
 import { useProfiles } from './profilesStore.ts';
+import { useBlocked } from './blockedStore.ts';
 
 interface ProvidersState {
   /** The providers besides Claude Code that a profile can use: what each is (its modes, its resume command, its folder). */
@@ -127,9 +128,11 @@ export function useProvidersSync(): void {
 
 /**
  * The models of several provider profiles at once (a pipeline step's other tools), by profile id: asked once each is
- * ready to run (`providers.status` without a problem). Empty until then.
+ * ready to run (`providers.status` without a problem). Empty until then. In each profile's menu order, which follows a
+ * change in Settings without asking again. Hidden models stay in the list, flagged (`hidden`), so a saved one still has
+ * its name and effort: a picker lists them with `menuChoices`.
  */
-export function useProviderModels(profileIds: readonly string[]): ReadonlyMap<string, ModelOption[]> {
+export function useProviderModels(profileIds: readonly string[]): ReadonlyMap<string, Array<ModelOption & { hidden?: true }>> {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [models, setModels] = useState<ReadonlyMap<string, ModelOption[]>>(new Map());
@@ -147,13 +150,15 @@ export function useProviderModels(profileIds: readonly string[]): ReadonlyMap<st
       current = false;
     };
   }, [client, key]);
-  return models;
+  const profiles = useProfiles((s) => s.profiles);
+  return useMemo(() => new Map([...models].map(([id, list]) => [id, markHidden(list, profiles.find((p) => p.id === id)?.defaults.modelMenu)])), [models, profiles]);
 }
 
 export interface ProviderReadiness {
   /** Null while it is being asked (it starts the profile's runtime the first time). */
   status: ProviderStatus | null;
-  models: ModelOption[];
+  /** In the profile's menu order; the ones it hides are flagged `hidden`. */
+  models: Array<ModelOption & { hidden?: true }>;
   /** Its slash commands, for the message box's `/` list. */
   commands: SlashCommand[];
   /** Asking failed (not the provider saying it can't run: that is `status.problem`). */
@@ -162,12 +167,16 @@ export interface ProviderReadiness {
 
 /**
  * Whether a provider profile can run a session here (installed, signed in with its own CLI) and its models and
- * commands, asked when it is picked. Null profile: Claude Code's, nothing to ask.
+ * commands, asked when it is picked. Null profile: Claude Code's, nothing to ask. The models are in the profile's menu
+ * order, which follows a change in Settings without asking again. Hidden models stay in it, flagged (`hidden`), so a saved
+ * one still has its name and effort: a picker lists them with `menuChoices`.
  */
 export function useProviderReadiness(profileId: string | null): ProviderReadiness | null {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [state, setState] = useState<{ profileId: string; readiness: ProviderReadiness } | null>(null);
+  // Signed in from where it was refused (`blockedStore.ts`): asked again, so it can start at once.
+  const signedIn = useBlocked((s) => (profileId ? s.signedIn[profileId] === true : false));
   useEffect(() => {
     if (!client || !profileId) return;
     let current = true;
@@ -184,6 +193,9 @@ export function useProviderReadiness(profileId: string | null): ProviderReadines
     return () => {
       current = false;
     };
-  }, [client, profileId]);
-  return profileId && state?.profileId === profileId ? state.readiness : profileId ? { status: null, models: [], commands: [], error: null } : null;
+  }, [client, profileId, signedIn]);
+  const menu = useProfiles((s) => (profileId ? s.profiles.find((p) => p.id === profileId)?.defaults.modelMenu : null));
+  const readiness = profileId && state?.profileId === profileId ? state.readiness : null;
+  const ordered = useMemo(() => readiness && { ...readiness, models: markHidden(readiness.models, menu) }, [readiness, menu]);
+  return ordered ?? (profileId ? { status: null, models: [], commands: [], error: null } : null);
 }

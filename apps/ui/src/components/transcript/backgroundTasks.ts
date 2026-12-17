@@ -35,3 +35,5 @@ export function backgroundSummary(types: string[]): string {
   }
   return n === 1 ? '1 background task' : `${n} background tasks`;
 }
+
+export { nestedTasks } from '@seshboard/protocol/client';

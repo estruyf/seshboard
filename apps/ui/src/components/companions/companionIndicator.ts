@@ -33,6 +33,8 @@ export interface IndicatorSignals {
   own: RowStatus | undefined;
   /** The statuses of the sessions it started. */
   started: ReadonlyArray<RowStatus | undefined>;
+  /** It waits for your answer itself, on a question's card or a card that asks you to decide (`companionAsks`). */
+  asks?: boolean;
   /** Its session is starting. */
   starting?: boolean;
   /** Its background look runs now. */
@@ -42,10 +44,11 @@ export interface IndicatorSignals {
 }
 
 /** A companion's signals, from its sessions' statuses (`useStatusOf`). */
-export function indicatorSignals(companion: Pick<NamedCompanion, 'sessionId' | 'started' | 'looking' | 'looks'>, statusOf: (sessionId: string) => RowStatus | undefined, starting = false): IndicatorSignals {
+export function indicatorSignals(companion: Pick<NamedCompanion, 'sessionId' | 'started' | 'looking' | 'looks'>, statusOf: (sessionId: string) => RowStatus | undefined, starting = false, asks = false): IndicatorSignals {
   return {
     own: companion.sessionId ? statusOf(companion.sessionId) : undefined,
     started: companion.started.map((s) => statusOf(s.sessionId)),
+    asks,
     starting,
     looking: companion.looking,
     failed: !!companion.looks[0]?.error,
@@ -58,7 +61,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export function companionIndicator(signals: IndicatorSignals, mode: CompanionAnimations): CompanionIndicator {
   const running = signals.started.filter((s) => s === 'running' || s === 'background').length;
   const waiting = signals.started.filter((s) => s === 'needs-you').length;
-  const needsYou = signals.own === 'needs-you' || waiting > 0;
+  const needsYou = !!signals.asks || signals.own === 'needs-you' || waiting > 0;
   const working = !needsYou && (!!signals.starting || signals.own === 'running' || running > 0 || !!signals.looking);
   const unread = signals.own === 'unread';
   const ring: IndicatorRing = needsYou ? 'needs-you' : working ? 'working' : 'none';

@@ -11,11 +11,14 @@ const HOST_NAME = 'app.seshboard.companion';
 if (process.platform === 'win32') process.exit(0);
 
 const appData = process.platform === 'darwin' ? join(homedir(), 'Library', 'Application Support') : join(homedir(), '.config');
-// A development build's host first: that is the app running next to this.
-const source = ['Seshboard Dev', 'Seshboard'].map((name) => join(appData, name, 'browser-extension', 'chromium.json')).find((file) => existsSync(file));
-if (!source) {
-  console.warn('Seshboard has not connected the browsers yet: open Settings › Browser extension and press Connect browsers, then run this again.');
-  process.exit(0);
+// The installed host prefers the released engine, even when the development app is also running.
+const dev = join(appData, 'Seshboard Dev');
+const devManifest = join(dev, 'browser-extension', 'chromium.json');
+const useDev = existsSync(devManifest) || existsSync(join(dev, 'companion', 'engine.json'));
+const source = useDev ? devManifest : join(appData, 'Seshboard', 'browser-extension', 'chromium.json');
+if (!existsSync(source)) {
+  console.error(`In ${useDev ? 'Seshboard Dev' : 'Seshboard'}, open Settings › Browser extension and press Connect browsers, then run this again.`);
+  process.exit(1);
 }
 const target = resolve(import.meta.dirname, '..', 'dist', `extension-profile-${browser}`, 'NativeMessagingHosts');
 mkdirSync(target, { recursive: true });

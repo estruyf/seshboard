@@ -69,6 +69,8 @@ export function liveLine(session: { step?: LiveStep | null; question?: string | 
       return file ? `Writing ${file}` : 'Writing';
     case 'Read':
       return file ? `Reading ${file}` : 'Reading';
+    case 'LS':
+      return file ? `Listing ${file}` : 'Listing';
     case 'Bash':
     case 'PowerShell': {
       const command = step.command ? firstLine(step.command) : '';

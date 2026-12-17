@@ -221,7 +221,7 @@ export function CapabilitiesDialog({ sessionId, cwd, profileId, agent = 'Claude 
                     </button>
                   )}
                   {/* The switch's state (aria-checked) says on or off; its name says which server. */}
-                  {toggles && <Switch
+                  {toggles && server.switchable !== false && <Switch
                     checked={server.status !== 'disabled'}
                     label={server.name}
                     disabled={busy === server.name}

@@ -22,13 +22,33 @@ export function readLookSchedule(value: unknown): LookSchedule {
 
 /**
  * When the next look is due: `every` from the last look (or from when the schedule was set), `at` the rule's next time
- * after the last look. Null when off.
+ * after the last look, or after the time it last skipped (`skippedAt`: an `at` look that couldn't run at its time is
+ * skipped, so the next is the rule's time after it). Null when off.
  */
-export function nextLook(schedule: LookSchedule, last: number | null, since: number): number | null {
+export function nextLook(schedule: LookSchedule, last: number | null, since: number, skippedAt: number | null = null): number | null {
   if (schedule.kind === 'off') return null;
   const from = last ?? since;
   if (schedule.kind === 'every') return from + schedule.hours * 3_600_000;
-  return nextRuns(schedule.rule, from + 1, 1)[0]?.getTime() ?? null;
+  return nextRuns(schedule.rule, Math.max(from, skippedAt ?? -Infinity) + 1, 1)[0]?.getTime() ?? null;
+}
+
+/**
+ * What a minute's check does with a companion's look: nothing (not due yet, or one runs), run it, or note why it can't.
+ * A held look at a time (`at`) is skipped: it runs at the rule's next time, not hours late when the hold ends. A held
+ * look every few hours waits and runs once it can. Either way the reason is kept, so Settings and the Activity say why.
+ */
+export type LookStep = { kind: 'none' } | { kind: 'run' } | { kind: 'skip'; due: number; reason: string } | { kind: 'wait'; due: number; reason: string };
+
+export function lookStep(schedule: LookSchedule, state: { last: number | null; since: number; skippedAt: number | null; held: string | null; running: boolean }, now: number): LookStep {
+  const due = nextLook(schedule, state.last, state.since, state.skippedAt);
+  if (due === null || due > now || state.running) return { kind: 'none' };
+  if (!state.held) return { kind: 'run' };
+  return schedule.kind === 'at' ? { kind: 'skip', due, reason: state.held } : { kind: 'wait', due, reason: state.held };
+}
+
+/** "Skipped Fri 16:00: Do not disturb is on." or "Waiting since Fri 16:00: It is paused.", in the reader's own words for the day and time. */
+export function lookSkipLine(skip: { at: number; reason: string; waiting: boolean }, format: (at: number) => string): string {
+  return `${skip.waiting ? 'Waiting since' : 'Skipped'} ${format(skip.at)}: ${skip.reason}`;
 }
 
 /** Why a due look waits, or null when it may run now. It never runs while paused, under Do not disturb, or at a usage limit. */

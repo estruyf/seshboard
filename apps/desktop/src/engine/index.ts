@@ -6,8 +6,8 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createEngine, demoAntigravity, demoCodex, demoCopilot, demoVibe, type DemoUsage, type TrashScope } from '@seshboard/engine';
-import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
-import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
+import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type OptionalProvider, type BrowserToolResult } from '@seshboard/protocol';
+import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, sanitizeHelperModel, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
 
@@ -165,14 +165,14 @@ process.on('unhandledRejection', (reason) =>
 
 process.parentPort.on('message', (event) => {
   const data = event.data as { type?: unknown; id?: number; error?: string; archiveAfterDays?: unknown; deleteArchived?: { enabled?: unknown; afterDays?: unknown }; prefs?: unknown } | null;
-  // Settings › Conversation › Auto model, from main's preferences.
+  // Settings › New sessions › Auto model, from main's preferences.
   if (data?.type === 'autoModel') {
     engine.setAutoModel(sanitizeAutoModel(data.prefs) ?? DEFAULT_AUTO_MODEL);
     return;
   }
   // Settings › Conversation › Catch-up's "Write catch-up summaries with Haiku".
   if (data?.type === 'catchUp') {
-    engine.setCatchUpSummaries((data as { summaries?: unknown }).summaries !== false);
+    engine.setCatchUpSummaries((data as { summaries?: unknown }).summaries === true);
     return;
   }
   // Settings › Conversation › Activity's "Write the day in short with Haiku".
@@ -230,10 +230,35 @@ process.parentPort.on('message', (event) => {
     if (typeof sessionId === 'string' && typeof tool === 'string') void engine.smokeSessionTool({ sessionId, tool, args: args && typeof args === 'object' ? (args as Record<string, unknown>) : {} });
     return;
   }
+  // The smoke run's seshboard tools step: a profile of another provider is there for a card to offer, or gone.
+  if (data?.type === 'smokeProviderProfile') {
+    const { on, provider, dir } = data as { on?: unknown; provider?: unknown; dir?: unknown };
+    if (typeof on === 'boolean' && typeof provider === 'string' && typeof dir === 'string') void engine.smokeProviderProfile({ on, provider: provider as OptionalProvider, dir });
+    return;
+  }
+  // The smoke run's MCP elicitation step: an MCP server asks a stand-in session something; the answer goes to a file.
+  if (data?.type === 'smokeElicitation') {
+    const { sessionId, request } = data as { sessionId?: unknown; request?: unknown };
+    if (typeof sessionId === 'string' && request && typeof request === 'object') void engine.smokeElicitation({ sessionId, request: request as Record<string, unknown> });
+    return;
+  }
+  // The smoke run's companions step: one event a companion wakes on happens now (Wakes on).
+  if (data?.type === 'smokeCompanionEvent') {
+    const { companionId, event } = data as { companionId?: unknown; event?: unknown };
+    if (typeof companionId === 'string' && typeof event === 'string') void engine.smokeCompanionEvent({ companionId, event });
+    return;
+  }
   // The smoke run's companions step: messages in a stand-in's conversation, as its agent would have written them.
   if (data?.type === 'smokeLive') {
     const { sessionId, messages } = data as { sessionId?: unknown; messages?: unknown };
     if (typeof sessionId === 'string' && Array.isArray(messages)) engine.smokeLive({ sessionId, messages: messages as Parameters<typeof engine.smokeLive>[0]['messages'] });
+    return;
+  }
+  // The smoke run's other computers step: a companion with jobs on a paired computer, or that companion removed.
+  if (data?.type === 'smokeCompanionJobs') {
+    const { name, remove, jobs } = data as { name?: unknown; remove?: unknown; jobs?: unknown };
+    const valid = (j: unknown): j is { sessionId: string; title: string } => !!j && typeof (j as { sessionId?: unknown }).sessionId === 'string' && typeof (j as { title?: unknown }).title === 'string';
+    if (typeof name === 'string') void engine.smokeCompanionJobs({ name, remove: remove === true, jobs: Array.isArray(jobs) ? jobs.filter(valid) : [] });
     return;
   }
   // The smoke run's pipeline step: a step's turn ends, with the reply its verdict is read from.
@@ -279,7 +304,7 @@ process.parentPort.on('message', (event) => {
     engine.setShowMods((data as { show?: unknown }).show !== false);
     return;
   }
-  // Settings › Theme › App icon, for paired phones.
+  // Settings › Appearance › App icon, for paired phones.
   if (data?.type === 'appIcon') {
     engine.setAppIcon(appIconKey((data as { key?: unknown }).key));
     return;
@@ -295,7 +320,7 @@ process.parentPort.on('message', (event) => {
     engine.setRemotePreview((data as { enabled?: unknown }).enabled === true);
     return;
   }
-  // Settings › General › Visuals in replies: the `visualize` server to start, or null.
+  // Settings › New sessions › Visuals in replies: the `visualize` server to start, or null.
   if (data?.type === 'visuals') {
     const server = (data as { server?: { command?: unknown; args?: unknown; env?: unknown } | null }).server;
     const valid = server && typeof server.command === 'string' && Array.isArray(server.args) && server.args.every((a) => typeof a === 'string') && server.env && typeof server.env === 'object';
@@ -304,14 +329,24 @@ process.parentPort.on('message', (event) => {
   }
   // Settings › Conversation › Let the agent mark its key sentences.
   if (data?.type === 'skimMarks') {
-    engine.setSkimMarks((data as { enabled?: unknown }).enabled !== false);
+    engine.setSkimMarks((data as { enabled?: unknown }).enabled === true);
     return;
   }
-  // Settings › Browser › Allow Seshboard to control the browser: the `browser` server to start, or null.
+  // Settings › Conversation › Show thinking.
+  if (data?.type === 'showThinking') {
+    engine.setShowThinking((data as { enabled?: unknown }).enabled === true);
+    return;
+  }
+  // Settings › Conversation › Helper model.
+  if (data?.type === 'helperModel') {
+    engine.setHelperModel(sanitizeHelperModel((data as { choice?: unknown }).choice));
+    return;
+  }
+  // Settings › Browser › Allow Seshboard to control the browser: the `browser` server to start, or null; and Allow scripts in pages.
   if (data?.type === 'browserControl') {
     const server = (data as { server?: { command?: unknown; args?: unknown; env?: unknown } | null }).server;
     const valid = server && typeof server.command === 'string' && Array.isArray(server.args) && server.args.every((a) => typeof a === 'string') && server.env && typeof server.env === 'object';
-    engine.setBrowserControl(valid ? { command: server.command as string, args: server.args as string[], env: server.env as Record<string, string> } : null);
+    engine.setBrowserControl(valid ? { command: server.command as string, args: server.args as string[], env: server.env as Record<string, string> } : null, (data as { scripts?: unknown }).scripts === true);
     return;
   }
   // The orchestrator's `orchestrator` server (docs/orchestrator.md), for sessions started or resumed as one.
@@ -344,12 +379,12 @@ process.parentPort.on('message', (event) => {
     pendingBrowser.delete(data.id);
     return;
   }
-  // Settings › General › Use Claude in Chrome.
+  // Settings › New sessions › Use Claude in Chrome.
   if (data?.type === 'chrome') {
     engine.setChrome((data as { enabled?: unknown }).enabled === true);
     return;
   }
-  // Settings › General › Global model and Global effort, for sessions started from a phone.
+  // Settings › New sessions › Global model and Global effort, for sessions started from a phone.
   if (data?.type === 'globalModel') {
     const { model, effort } = data as { model?: unknown; effort?: unknown };
     engine.setGlobalModel({
@@ -358,13 +393,13 @@ process.parentPort.on('message', (event) => {
     });
     return;
   }
-  // Settings › General › Global fallback model: Claude Code sessions use it where their project and profile set none.
+  // Settings › New sessions › Global fallback model: Claude Code sessions use it where their project and profile set none.
   if (data?.type === 'fallbackModel') {
     const model = (data as { model?: unknown }).model;
     engine.setGlobalFallbackModel(typeof model === 'string' && model ? model : null);
     return;
   }
-  // Settings › General › Global permission mode, for sessions started from a phone.
+  // Settings › New sessions › Global permission mode, for sessions started from a phone.
   if (data?.type === 'permissionMode') {
     const mode = (data as { mode?: unknown }).mode;
     engine.setGlobalPermissionMode(mode === 'acceptEdits' || mode === 'plan' || mode === 'auto' ? mode : 'default');
@@ -375,13 +410,13 @@ process.parentPort.on('message', (event) => {
     engine.setResumeAtLimit((data as { resume?: unknown }).resume === 'always' ? 'always' : 'ask');
     return;
   }
-  // Settings › Focus: a queued item that starts by itself waits for a free slot at the limit.
+  // Settings › Attention: a queued item that starts by itself waits for a free slot at the limit.
   if (data?.type === 'focus') {
     const { limit, countExternal } = data as { limit?: unknown; countExternal?: unknown };
     engine.setQueueFocus({ limit: typeof limit === 'number' && Number.isFinite(limit) && limit >= 1 ? Math.round(limit) : null, countExternal: countExternal === true });
     return;
   }
-  // Settings › Sessions, from main's preferences (sent at start and after each change).
+  // Settings › Projects and sessions, from main's preferences (sent at start and after each change).
   if (data?.type === 'retention') {
     const archiveAfterDays = clampDays(data.archiveAfterDays, ARCHIVE_AFTER_DAYS) ?? ARCHIVE_AFTER_DAYS.default;
     const afterDays = clampDays(data.deleteArchived?.afterDays, DELETE_AFTER_DAYS) ?? DELETE_AFTER_DAYS.default;

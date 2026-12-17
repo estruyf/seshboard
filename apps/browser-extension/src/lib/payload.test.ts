@@ -52,6 +52,11 @@ describe('targets', () => {
     expect(filterTargets(options, 'nothing like it')).toEqual([]);
   });
 
+  it('finds a session by agent, project and activity together', () => {
+    const options = targetOptions([{ ...session('a', 'working'), agent: 'GitHub Copilot' }, session('b')], null, projects, null);
+    expect(filterTargets(options, 'copilot WEB workING').map((o) => o.value)).toEqual(['session:a']);
+  });
+
   it('starts on the page’s project, else the session on screen, else the first', () => {
     const options = targetOptions([session('a')], null, projects, null);
     expect(defaultTarget(options, session('a'), '/work/web')).toBe('new:/work/web');

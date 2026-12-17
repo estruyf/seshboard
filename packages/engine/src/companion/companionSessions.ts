@@ -1,4 +1,4 @@
-import { archivedSince, isSameOrInside, listedInMainList, type CompanionSession, type CompanionStatus, type LiveSession, type PermissionRequest, type SessionHostInfo, type SessionSummary } from '@seshboard/protocol';
+import { PROVIDER_NAMES, archivedSince, isSameOrInside, listedInMainList, type CompanionSession, type CompanionStatus, type LiveSession, type PermissionRequest, type SessionHostInfo, type SessionSummary } from '@seshboard/protocol';
 
 /** What the engine knows about sessions: transcripts, running processes, and the ones this app runs. */
 export interface SessionSources {
@@ -49,7 +49,7 @@ interface Listing {
 
 /**
  * Whether Seshboard's sidebar shows the session in its main list rather than under Archived: the sidebar's own rule
- * (`listedInMainList`, which its `isActive` uses too), with the archive days from Settings › Sessions.
+ * (`listedInMainList`, which its `isActive` uses too), with the archive days from Settings › Projects and sessions.
  */
 export function listedInSidebar(s: Listing, now: number, archiveAfterDays: number): boolean {
   return listedInMainList(
@@ -73,9 +73,11 @@ export interface ListingOptions {
   now?: number;
   /** The session open in Seshboard: listed even when archived or out of scope, as the sidebar keeps it. */
   keep?: string | null;
+  /** More sessions listed however old or done, as `keep` is: the companions' chats a paired computer opens (#424). */
+  keepAll?: ReadonlySet<string>;
   /** The sidebar's choice: only sessions from Seshboard (the default), or every session. */
   scope?: 'switchboard' | 'all';
-  /** Settings › Sessions: finished sessions are archived after this many days. */
+  /** Settings › Projects and sessions: finished sessions are archived after this many days. */
   archiveAfterDays: number;
 }
 
@@ -129,7 +131,8 @@ export function doneSessions(sources: SessionSources, { now = Date.now(), scope 
  * The sessions Seshboard's sidebar lists outside Archived, under its scope: indexed ones, and running ones that
  * haven't written a transcript yet.
  */
-export function companionSessions(sources: SessionSources, { now = Date.now(), keep = null, scope = 'all', archiveAfterDays }: ListingOptions): CompanionSession[] {
+export function companionSessions(sources: SessionSources, { now = Date.now(), keep = null, keepAll, scope = 'all', archiveAfterDays }: ListingOptions): CompanionSession[] {
+  const kept = (id: string) => id === keep || (keepAll?.has(id) ?? false);
   const live = new Map(sources.live.map((l) => [l.sessionId, l]));
   const hosts = new Map(sources.hosts.map((h) => [h.sessionId, h]));
   const out: CompanionSession[] = [];
@@ -142,13 +145,14 @@ export function companionSessions(sources: SessionSources, { now = Date.now(), k
     const updatedAt = Math.max(summary.updatedAt, l && l.status !== 'idle' ? (l.updatedAt ?? 0) : 0);
     const openInApp = activeHost(host) || l?.origin === 'app';
     const inApp = summary.inApp || l?.origin === 'app';
-    if (summary.id !== keep) {
+    if (!kept(summary.id)) {
       if (scope === 'switchboard' && !inApp) continue;
       const listing = { status, pinned: summary.pinned, archivedAt: summary.archivedAt, restoredAt: summary.restoredAt, unread: summary.unread, updatedAt, openInApp, keep: sources.kept?.has(summary.id) ?? false };
       if (!listedInSidebar(listing, now, archiveAfterDays)) continue;
     }
     out.push({
       id: summary.id,
+      agent: PROVIDER_NAMES[summary.provider ?? 'claude'],
       title: summary.customTitle ?? (l?.name || summary.title),
       cwd: (activeHost(host) ? host.cwd : null) ?? summary.cwd,
       projectRoot: summary.projectRoot,
@@ -166,12 +170,13 @@ export function companionSessions(sources: SessionSources, { now = Date.now(), k
     const host = hosts.get(p.id);
     const l = live.get(p.id) ?? null;
     const status = companionStatus(null, l, host);
-    if (p.id !== keep) {
+    if (!kept(p.id)) {
       if (scope === 'switchboard' && p.origin !== 'app') continue;
       if (!listedInSidebar({ status, pinned: false, archivedAt: null, restoredAt: null, unread: false, updatedAt: p.at, openInApp: p.origin === 'app' }, now, archiveAfterDays)) continue;
     }
     out.push({
       id: p.id,
+      agent: PROVIDER_NAMES[host?.provider ?? 'claude'],
       title: p.name ?? 'New session',
       cwd: p.cwd,
       projectRoot: l?.projectRoot ?? p.cwd?.replace(/\/\.claude\/worktrees\/[^/]+.*$/, '') ?? 'Unknown folder',
@@ -211,11 +216,13 @@ export function sessionsFor(all: readonly CompanionSession[], folders: readonly 
 }
 
 /** The prompts of these sessions, oldest first. */
-export function promptsFor(permissions: readonly PermissionRequest[], sessions: readonly Pick<CompanionSession, 'id'>[]): PermissionRequest[] {
+export function promptsFor(permissions: readonly PermissionRequest[], sessions: readonly Pick<CompanionSession, 'id'>[], { cards = false }: { cards?: boolean } = {}): PermissionRequest[] {
   const ids = new Set(sessions.map((s) => s.id));
-  // An approval card (docs/seshboard-tools.md) is answered in the session's own card on the computer only, for now:
-  // elsewhere there is no room for every prompt in full, Open in editor or the ticks.
-  return permissions.filter((p) => ids.has(p.sessionId) && !p.approval).sort((a, b) => a.createdAt - b.createdAt);
+  // Phones and other computers: all of them. `RemoteHub.forClient` then sends each connection what it can show.
+  if (cards) return permissions.filter((p) => ids.has(p.sessionId)).sort((a, b) => a.createdAt - b.createdAt);
+  // The VS Code companion draws no approval card (docs/seshboard-tools.md) and no MCP server's form: those are answered
+  // in Seshboard. Its session still says it needs you.
+  return permissions.filter((p) => ids.has(p.sessionId) && !p.approval && !p.elicitation).sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /** GitHub's own pages under `github.com/<first>/…` that are not a repository's owner. */

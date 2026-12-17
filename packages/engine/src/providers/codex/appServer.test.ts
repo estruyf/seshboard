@@ -150,6 +150,33 @@ describe('createAppServer', () => {
     expect(server.pid()).toBe(pid);
   });
 
+  it('restarts its process and keeps every listener, with the binary found again', async () => {
+    let lookups = 0;
+    const server = fakeServer({ binary: async () => (lookups++, { path: process.execPath, args: [fake], version: '0.0.0' }) });
+    const notifications: string[] = [];
+    let exits = 0;
+    server.onNotification((n) => notifications.push(n.method));
+    server.onExit(() => exits++);
+    await server.request('thread/list', {});
+    const first = server.pid()!;
+    const release = server.hold();
+    await server.restart();
+    expect(server.pid()).toBeNull();
+    expect(alive(first)).toBe(false);
+    // The process held threads: they went with it, and the holder is told.
+    expect(exits).toBe(1);
+    release();
+    notifications.length = 0;
+    await server.request('thread/list', {});
+    expect(server.pid()).not.toBe(first);
+    expect(lookups).toBe(2);
+    // The same listener hears the new process.
+    await until(() => notifications.includes('remoteControl/status/changed'));
+    // Nothing to restart is no error.
+    await server.restart();
+    await server.restart();
+  });
+
   it('kills a process that ignores the idle stop', async () => {
     const server = fakeServer({ idleMs: 50, killGraceMs: 200, fakeEnv: { FAKE_CODEX_STUBBORN: '1' } });
     const notifications: string[] = [];

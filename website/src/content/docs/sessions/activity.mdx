@@ -24,7 +24,7 @@ Activity opens on today. A strip at the top has the days from Monday to Sunday, 
 
 For the day you picked, you see:
 
-- **The day in short**: a few lines by Haiku on what you did, from the catch-ups of the day's sessions. **Regenerate** writes it again, and **Try again** shows when it couldn't be written.
+- **The day in short**: a few lines by the [helper model](/new-session/auto-model/#the-helper-model) on what you did, from the catch-ups of the day's sessions. **Regenerate** writes it again, and **Try again** shows when it couldn't be written.
 - The numbers: sessions, turns, **Claude working** (the time Claude worked), commits, pull requests, tokens and, with costs shown, what it would [cost at API prices](/usage/#estimated-cost).
 - **When**: the 24 hours of the day, darker for the hours you worked most. Point at an hour for its time.
 - **Projects**: the time per project, as bars. See [One project](#one-project).
@@ -68,6 +68,19 @@ A session that a [paired phone or computer](/remote-access/) started shows that 
 
 When anyone but you started a session on screen, the **Started by** card lists each of them with its sessions, tokens and time, the most tokens first. Sessions you started at the computer itself are **You, at this computer**. It shows who uses a shared computer the most.
 
+## Waiting
+
+**Sessions | Waiting** at the top switches the page. **Waiting** shows how long agents waited for you in the day, week or range you picked, and how often you checked in:
+
+- **Agents waited for you:** all the waits added up, and how many there were.
+- **You checked in:** how often you opened the list and answered at least one session, and about how often that was.
+- **Typical wait** and **Longest wait**. Half the waits were shorter than the typical one.
+- **Waiting per hour:** a bar per hour of the day, coloured by why they waited: **Question**, **Needs OK**, **Review** or **Error**. A dot under an hour is a check-in. Point at an hour for its time.
+- **Your rhythm:** the two or three times of day you check in most.
+- **Longest waits:** the sessions that waited longest.
+
+It is a mirror, not a score. Seshboard keeps the waits for 90 days, on this computer. How a waiting session reaches you is up to you: see [Attention](/settings/notifications/).
+
 ## Copy for standup
 
 **Copy for standup** gives you your sessions as text, one line per session. Pick which days: the last day you worked (such as **Yesterday**), **Today**, **This week**, or **This range** while Range is on. With a project picked, it holds only that project. The button next to **Copy** switches between **Markdown** and **Plain text**.
@@ -82,9 +95,9 @@ Home has a **Yesterday** card (or the weekday of the last day you worked): your 
 
 ## Settings
 
-The day in short is written by Haiku. It reads your session titles, the catch-ups and your prompts, never your files, and nothing else leaves your computer. Each summary uses a few thousand Haiku tokens, which count toward your plan and show in [Usage](/usage/) as Catch-up summaries.
+The day in short is written by the [helper model](/new-session/auto-model/#the-helper-model): Claude Haiku, unless you picked another. It reads your session titles, the catch-ups and your prompts, never your files, and nothing else leaves your computer. Each summary uses a few thousand tokens, which count toward your plan and show in [Usage](/usage/) as Catch-up summaries.
 
-To turn it off, switch off **Write the day in short with Haiku** in [Settings › Conversation](/settings/#conversation). Activity and Home then show the numbers and the list only.
+To turn it off, switch off **Write the day in short with the helper model** in [Settings › Conversation](/settings/#conversation). Activity and Home then show the numbers and the list only.
 
 <Aside>
 While Seshboard is still reading your transcripts, Activity says so, and the days fill up as it goes.
@@ -92,4 +105,4 @@ While Seshboard is still reading your transcripts, Activity says so, and the day
 
 ## Related
 
-<Related pages={['sessions/upcoming', 'sessions/home', 'sessions/catch-up', 'usage', 'other-computers']} />
+<Related pages={['sessions/upcoming', 'sessions/home', 'sessions/catch-up', 'settings/notifications', 'usage', 'other-computers']} />

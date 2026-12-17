@@ -10,7 +10,7 @@ import { useHosts } from '../../state/hostsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { ComputerPrompt } from '../computers/ComputerPrompt.tsx';
 import { promptTitle } from '../computers/computerPrompts.ts';
-import { respondRemote } from '../computers/remoteActions.ts';
+import { approvalTextOf, respondRemote } from '../computers/remoteActions.ts';
 import { CardLookContext, PermissionBody, permissionTitle, useAgentName, Waiting, type CardLook } from '../session/PermissionCard.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -162,7 +162,12 @@ function RemoteBody({ job, computerId, computerName, prompt }: { job: string; co
       <p className="text-meta text-remote" data-job-question-computer>
         On {computerName}
       </p>
-      <ComputerPrompt prompt={prompt} respond={respond} />
+      <ComputerPrompt
+        prompt={prompt}
+        respond={respond}
+        computerName={computerName}
+        loadText={(block) => (connection.status === 'connected' ? approvalTextOf(connection.client, computerId, prompt.requestId)(block) : Promise.reject(new Error('Not connected')))}
+      />
     </div>
   );
 }

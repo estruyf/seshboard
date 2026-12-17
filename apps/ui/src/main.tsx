@@ -31,7 +31,10 @@ window.addEventListener(
   'mousedown',
   (event) => {
     if (event.target instanceof Element && event.target.closest(`${SELECTABLE}, ${KEEPS_SELECTION}, input, textarea, [contenteditable]`)) return;
-    window.getSelection()?.removeAllRanges();
+    // Only text that is selected. A caret is left alone: without it a focused field takes keys and writes nothing, and a
+    // press in the file editor (Monaco types through a hidden textarea) keeps that field focused.
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed) selection.removeAllRanges();
   },
   true,
 );

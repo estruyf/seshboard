@@ -17,7 +17,7 @@ export function FocusList() {
   const focus = useFocus();
   const projects = useProjects((s) => s.projects);
   const now = useMinute(true);
-  if (focus.limit === null) return <p className="px-3.5 py-2 text-ui text-muted">The focus limit is off. Turn it on in Settings › Focus.</p>;
+  if (focus.limit === null) return <p className="px-3.5 py-2 text-ui text-muted">The focus limit is off. Turn it on in Settings › Attention.</p>;
 
   const going = `${focus.count} of ${focus.limit} going`;
   const projectName = (root: string) => projects.get(root)?.name ?? basename(root);

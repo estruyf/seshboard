@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { BookOpen, Check, ChevronRight, CircleDot, Copy, GitPullRequest, Link2, TextQuote } from 'lucide-react';
-import { agentMessageSender, approvalNote, parseAgentMessage, parseBriefs, parseCompanionReply, parseGithubBlocks, parseSessionUpdate, withoutContext, type CompanionReply, type RemoteCompanionRelay, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import { agentMessageSender, approvalNote, parseAgentMessage, parseBriefs, parseCompanionReply, parseGithubBlocks, parseSessionUpdate, withoutContext, withoutMarker, type CompanionReply, type RemoteCompanionRelay, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { PhoneQuote, ReplyButton } from './CompanionReplyParts.tsx';
 import { runLabel, stepText, type ToolUse, type TranscriptItem } from '../lib/steps.ts';
 import { editLines, type resultsByCall } from '../lib/transcript.ts';
 import { Markdown } from './Markdown.tsx';
+import { LinkedText } from './LinkedText.tsx';
 import { CompanionBox, type BoxCompanion } from './CompanionParts.tsx';
 import { ReadAloudButton } from './ReadAloud.tsx';
+import { PhoneVisual } from './PhoneVisual.tsx';
 import { toast } from './Toasts.tsx';
 
 /** What a companion's own chat adds to its items (#424, board 10): jobs, quotes, the filter and replies. */
@@ -78,6 +80,8 @@ export function ItemView({ item, results, live, onRead, onQuote, companionOf, on
       return <Collapsible label="Thinking" body={item.text} tone="text-faint italic" />;
     case 'image':
       return <p className="text-meta text-faint">Image (on your computer)</p>;
+    case 'visual':
+      return <PhoneVisual call={item.call} failed={results.get(item.call.id)?.isError === true} />;
     case 'run':
       return item.steps.length === 1 && item.steps[0]!.type === 'tool_use' ? (
         <ToolRun call={item.steps[0]!} result={results.get(item.steps[0]!.id) ?? null} live={live} />
@@ -173,7 +177,11 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
     <div className="flex flex-col gap-1">
       <div className="ml-8 rounded-xl border border-border bg-card px-3 py-2 sm:ml-16" data-quote-source data-companion-reply-to={replied?.to.key}>
         {replied && <PhoneQuote to={replied.to} companion={reply?.companion ?? null} onJump={reply?.onJump ?? null} className="mb-2" />}
-        {text && <p className="text-body break-words whitespace-pre-wrap">{text}</p>}
+        {text && (
+          <p className="text-body break-words whitespace-pre-wrap">
+            <LinkedText text={text} />
+          </p>
+        )}
         {linked.map((brief) => (
           <p key={brief.sessionId} className="mt-1 flex items-center gap-1.5 border-t border-border pt-1 text-meta text-muted" data-linked-session={brief.sessionId}>
             <Link2 aria-hidden className="size-3 shrink-0 text-accent-ink" />
@@ -254,7 +262,7 @@ function ToolRun({ call, result, live = false }: { call: ToolUse; result: { text
           ) : (
             <pre className="overflow-x-auto rounded-lg bg-code p-2 font-mono text-meta whitespace-pre-wrap">{JSON.stringify(input, null, 2)}</pre>
           )}
-          {result && <pre className={`max-h-72 overflow-auto rounded-lg bg-code p-2 font-mono text-meta whitespace-pre-wrap ${result.isError ? 'text-error' : 'text-muted'}`}>{result.text || '(no output)'}</pre>}
+          {result && <pre className={`max-h-72 overflow-auto rounded-lg bg-code p-2 font-mono text-meta whitespace-pre-wrap ${result.isError ? 'text-error' : 'text-muted'}`}>{withoutMarker(result.text) || '(no output)'}</pre>}
         </div>
       )}
     </div>

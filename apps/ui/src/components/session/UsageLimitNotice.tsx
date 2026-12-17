@@ -1,16 +1,17 @@
 import { useState } from 'react';
 import { Clock, Gauge, Play } from 'lucide-react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { heldLine, limitAhead, limitHeadline, limitStanding, resumeLine } from '../../lib/usageLimit.ts';
+import { heldLine, limitAhead, limitHeadline, limitStanding, noResumeLine, resumeLine } from '../../lib/usageLimit.ts';
 import { useLimits } from '../../state/limitsStore.ts';
 import { useMinute } from '../focus/useMinute.ts';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 
 /**
- * Above the message box of a session whose Claude profile is at a plan usage limit: which limit, when it resets and a
+ * Above the message box of a session whose profile (Claude Code's or another provider's) is at a usage limit: which limit, when it resets and a
  * countdown. A session the limit stopped offers Resume now and Resume when it resets, and says how many queued
- * messages wait for it; another session of the profile only says the limit holds. Nothing shows while Claude works.
+ * messages wait for it; another session of the profile only says the limit holds. Nothing shows while the agent works.
+ * A limit that resumes nothing by itself (Copilot's monthly premium requests) offers Resume now only, and says so.
  */
 export function UsageLimitNotice({ sessionId, profileId, busy, held, resumeAllowed }: {
   sessionId: string;
@@ -61,6 +62,7 @@ export function UsageLimitNotice({ sessionId, profileId, busy, held, resumeAllow
     });
   const arm = (armed: boolean) => run(() => client!.call('limits.arm', { sessionId, armed }));
   const heldText = heldLine(held);
+  const noResume = noResumeLine(limit);
 
   return (
     <Notice
@@ -82,7 +84,8 @@ export function UsageLimitNotice({ sessionId, profileId, busy, held, resumeAllow
               </Button>
             </span>
           ) : (
-            limit.resetsAt !== null && (
+            limit.resetsAt !== null &&
+            limit.resumes !== false && (
               <Button size="sm" disabled={pending} onClick={() => void arm(true)} data-limit-notice-arm>
                 Resume when it resets
               </Button>
@@ -93,9 +96,9 @@ export function UsageLimitNotice({ sessionId, profileId, busy, held, resumeAllow
     >
       <span className="grid gap-0.5">
         <span className="font-medium">{headline}</span>
-        {(heldText || gaveUp || error) && (
+        {(heldText || gaveUp || noResume || error) && (
           <span className="text-meta text-muted">
-            {[heldText, gaveUp ? 'It couldn’t resume by itself after the reset.' : null].filter(Boolean).join(' · ')}
+            {[heldText, noResume, gaveUp ? 'It couldn’t resume by itself after the reset.' : null].filter(Boolean).join(' · ')}
             {error && <span className="block text-error">{error}</span>}
           </span>
         )}

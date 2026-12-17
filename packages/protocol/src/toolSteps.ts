@@ -63,6 +63,16 @@ const fromSentence = (sentence: string): StepLabel => {
 
 const short = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
+/** " (lines 1-240)" for a Read of part of a file (its `offset` and `limit`), so a ranged read does not look like a whole one. */
+export function readRange(input: unknown): string {
+  const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const offset = typeof i.offset === 'number' && i.offset > 0 ? i.offset : null;
+  const limit = typeof i.limit === 'number' && i.limit > 0 ? i.limit : null;
+  if (offset && limit) return ` (lines ${offset}-${offset + limit - 1})`;
+  if (offset) return ` (from line ${offset})`;
+  return limit ? ` (first ${limit} lines)` : '';
+}
+
 /** A tool call as a step. `cwd` makes file paths relative to the session's folder; null shows them whole. */
 export function toolStepLabel(name: string, input: unknown, cwd: string | null): StepLabel {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
@@ -73,7 +83,7 @@ export function toolStepLabel(name: string, input: unknown, cwd: string | null):
     case 'PowerShell':
       return str(i.description) ? fromSentence(String(i.description)) : step('Run', commandLabel(str(i.command) ?? 'a command'));
     case 'Read':
-      return step('Read', where);
+      return step('Read', where + readRange(i));
     case 'Edit':
     case 'MultiEdit':
     case 'NotebookEdit':
@@ -84,6 +94,8 @@ export function toolStepLabel(name: string, input: unknown, cwd: string | null):
       return step('Search for', short(str(i.pattern) ?? ''));
     case 'Glob':
       return step('Find', short(str(i.pattern) ?? 'files'));
+    case 'LS':
+      return step('List', str(i.path) ? relative(String(i.path), cwd) : 'files');
     case 'WebFetch':
       return step('Fetch', short(str(i.url) ?? 'a page'));
     case 'WebSearch':
@@ -93,6 +105,16 @@ export function toolStepLabel(name: string, input: unknown, cwd: string | null):
       return str(i.description) ? fromSentence(String(i.description)) : step('Run', `the ${str(i.subagent_type) ?? 'general'} agent`);
     case 'TodoWrite':
       return step('Update', 'the to-do list');
+    case 'TaskCreate':
+      return step('Add', str(i.subject) ? `the task "${short(String(i.subject))}"` : 'a task');
+    case 'TaskUpdate':
+      return step('Update', 'a task');
+    case 'TaskGet':
+      return step('Read', 'a task');
+    case 'TaskList':
+      return step('Read', 'the task list');
+    case 'TaskStop':
+      return step('Stop', 'a background task');
     case 'Skill':
       return step('Use', `the ${str(i.skill) ?? str(i.command) ?? ''} skill`);
     case 'AskUserQuestion':

@@ -12,7 +12,7 @@ Sidebar
       ...
 ```
 
-Status: plan. Nothing here is built yet.
+Status: built, and released in 1.6.0. This document is the design it was built from, so some details read as a plan. What people see is on the website under [Companions](https://seshboard.app/companions/overview/).
 
 ## Why
 
@@ -91,6 +91,22 @@ What makes a companion more than a chat: while you are away, it looks for work a
 - **What you do:** each suggestion has Start, Not now and Never for this. Start sends it to the companion as a task. Your choices go into its notes, so it learns what you want.
 - **Cost:** each look is one turn. The Activity feed shows its tokens, and Usage counts them under the companion.
 
+#### What is new in its chat
+
+A card a companion puts in its chat on its own (its brief, an event, a duty's result, a draft, a notice) comes from a run of its own, so the chat's transcript never changes for it. `SessionIndex` therefore counts the newest card that still stands (`companionNewsOf`) next to the last turn: later than your last look (`viewedAt`), the chat is unread, and the sidebar, the rail and the phone show it as a new reply. The line of a skipped brief is no news.
+
+- **Needs you** (`companionAsks`): an open question (`ask_user`), until you answer it or pick Not now; or a proposed duty or a change to one, until you have seen it. The buttons on a brief, an event or a draft are offers: those cards are only new.
+- **No notification:** `unreadCardOnly` keeps such a chat out of the Dock's badge and the nudges.
+- **On another computer:** its list says when each companion last put a card (`newsAt`) and whether it asks (`asks`). `RemoteReadState` keeps the chat unread here until you read it here. A computer from before 1.6.0 final sends neither, so its cards mark nothing.
+
+#### Limits
+
+How it works for you (Settings › Companions) has three limits for the brief, events and duties: quiet hours, wake-ups a day and tokens a day (`WorkLimits` in `packages/protocol/src/companionWork.ts`). Each has a box, and each is off by default (`null`, `DEFAULT_LIMITS`), so a new companion runs without limits while you watch "used today" and learn what it uses. Ticking a box turns the limit on at its last value, or at the suggested one the first time (`SUGGESTED_LIMITS`: 20:00 to 07:00, 6 wake-ups, 200k tokens).
+
+- `workHold` is the one check, for the brief, events and duties: a limit that is `null` never holds a run, and there is no hidden default behind it. `readWork` reads a limit that isn't a number as off.
+- The "token limit used up" notice comes from `TOKENS_REASON`, so it never shows while the token limit is off.
+- Upgrading (migration v112): edits aren't recorded, so only a companion whose three limits are all still the old defaults (quiet hours 20:00 to 07:00 without weekends, 6 wake-ups, 200k tokens) moves to no limits. Any other value is one the user chose and stays. A companion never saved reads from its look with the new defaults.
+
 ### 6. Rules
 
 The approval card stays the gate. Rules only lower the number of cards.
@@ -131,7 +147,9 @@ When one of its calls asks or is refused because a path reaches outside its proj
 - **Why not sessions in any folder:** a session needs a project's settings (mode, model, agent, worktree base, instructions) and the rules per project. A folder that is no project has none of these, and nothing in the sidebar would hold the session. A companion that needs one asks you to add the folder to Seshboard. Its own shell and file tools already reach the folder for one-off work.
 - **`list_projects`** names its own projects, then the other Seshboard projects its tools take. Without `project`, a tool picks its only own project, never one of the others.
 - **Its chat restarts** with the new role text when reach changes (`systemOutdated`), as it does when its projects change.
-- **The background look** keeps its own read-only hook (`lookAllows`): reach doesn't change what a look may do.
+- **Its runs of its own** (the look, the brief, events and duties) keep their own hook (`lookCheck` and `workCheck` in `lookGuard.ts`, with a `RunScope`). What they can't do is refused, since nobody is there to ask:
+  - **Files:** reading stays in its reach (its projects, its own folder, the folders you listed, or anywhere), plus the folders and key files of the skills that run may use. Codex reads in its own sandbox instead, which doesn't limit reading.
+  - **`gh`:** `ghScope.ts` reads a command for the chat's guard and for the runs alike (`--repo`, a repository or link as argument, `gh api` paths, GraphQL, `gh search`). Runs get the GitHub source's Repositories (`companion_sources.repos_json`, v114): its projects' remotes, with the new name of a renamed one (`currentGithubName`, asked once before a run with the GitHub source), and the ones you named. All I can access widens reading only. A refusal names the repositories it may use, so the run doesn't search on. Reach doesn't change this.
 - **Shown** as an Anywhere badge on its card in Settings, ", Anywhere" (or ", 2 folders") in its view's header and panel, and in the Rules text. Choosing Anywhere shows a warning before you create or save.
 
 ### Passing on your approval (`on_behalf_of_user`)
@@ -183,6 +201,7 @@ Companions are the first thing on the phone, because a companion is what you tal
 - **New companion:** not on the phone in the first phases. Rename, Pause and Notes (read only) are in the chat's menu.
 - **Palette:** *Message Nova* and *Go to Nova* in the phone's palette (`Palette.tsx`).
 - **Contract:** `sessions.list` sends the companions (`RemoteSessions.companions`: id, name, state, counts, its session id), a new list goes out on `companions.changed`, and `companion.suggestion` answers a card. All behind `REMOTE_FEATURE_COMPANIONS` in `hello`, so an older computer shows no strip. The pure parts (the strip's order, the badge count) live in `apps/remote/src/lib` with tests next to them.
+- **Cards and duties (board 23):** `companion.cards` (and its event) sends a companion's cards, text only: its brief, proposed duties and changes, what it did on its own, drafts. `companion.cardAction` presses a button on one (Undo, Why?, Stop doing this, Change it, Just once, Discard), `companion.duties` lists its duties and `companion.dutyOn` turns one on or off, and `companion.tryDuty` and `companion.saveDuty` try and save a proposed duty from its card. Behind `REMOTE_FEATURE_COMPANION_CARDS`. None of them lets a phone do more than it already could by messaging the companion: each action goes through the companion's own rules, a duty runs only with its sources, and Undo and Just once arrive as your words in its chat.
 
 ### 9. Across computers (#419)
 

@@ -24,10 +24,10 @@ export class SyncAlerts {
     }
     const missing = status.issues.filter((i) => i.kind === 'projectNotHere');
     const issues = [
-      ...status.issues.filter((i) => i.kind !== 'projectNotHere').map((i) => ({ key: i.key, title: i.label, body: i.detail ?? 'Open Settings › Sync to fix it.' })),
+      ...status.issues.filter((i) => i.kind !== 'projectNotHere').map((i) => ({ key: i.key, title: i.label, body: i.detail ?? 'Open Settings › Sync and backup to fix it.' })),
       ...(missing.length > 1
         ? [{ key: 'projects-not-here', title: `${missing.length} projects are not on this device`, body: 'Clone them, link their folders, or leave them off this device.' }]
-        : missing.map((i) => ({ key: i.key, title: i.label, body: i.detail ?? 'Open Settings › Sync to fix it.' }))),
+        : missing.map((i) => ({ key: i.key, title: i.label, body: i.detail ?? 'Open Settings › Sync and backup to fix it.' }))),
     ];
     const now = new Set(issues.map((i) => i.key));
     const events: AttentionEvent[] = issues.filter((i) => !this.notified.has(i.key)).map((i) => ({ kind: 'sync-issue', sessionId: '', title: `Sync needs you: ${i.title}`, body: i.body, sync: true }));

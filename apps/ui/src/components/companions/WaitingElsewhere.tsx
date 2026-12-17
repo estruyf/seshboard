@@ -23,7 +23,7 @@ const STATE_TONE: Record<ElsewhereState, string> = { review: 'text-unread', ques
 
 /**
  * "While you're in a companion's view": what it holds of the notifications from outside its world. In the waiting
- * elsewhere list and in Settings › Notifications.
+ * elsewhere list and in Settings › Attention.
  */
 export function CompanionViewHoldChoice({ className = '' }: { className?: string }) {
   const value = usePreferences((s) => s.prefs.companionViewHold);

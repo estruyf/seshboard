@@ -12,13 +12,13 @@ const page = (items: ReturnType<typeof session>[], nextCursor: string | null) =>
 const historyItem = (id: string, turnId: string, text: string): HistoryItem => ({ id, turnId, createdAt: 1_762_400_000_000, type: 'message', role: 'user', content: [{ type: 'text', text }] });
 
 describe('vibeSessionSource', () => {
-  it('lists every page, leaves out subagents and archived sessions, and names an unnamed session by its first prompt', async () => {
+  it('lists every page, leaves out subagents and archived sessions (a fork has a parent too and stays), and names an unnamed session by its first prompt', async () => {
     const pages: Record<string, ReturnType<typeof page>> = {
       first: page([session(A, { title: 'Parser fix' }), session(B, { parentSessionId: A })], 'c2'),
       c2: page([session(C, { archivedAt: 1, title: 'Old one' }), session('vibe-session-d', { title: null, preview: '  ' }), session('vibe-session-e', { cwd: '' })], null),
     };
     const server = fakeVibeServer({ 'session/list': ({ cursor }) => pages[cursor ?? 'first']! });
-    const listed = await vibeSessionSource(server).list();
+    const listed = await vibeSessionSource(server, { subagent: (id) => id === B }).list();
     expect(listed.map((s) => s.sessionId)).toEqual([A, 'vibe-session-e']);
     expect(listed[0]).toEqual({
       sessionId: A,
@@ -82,11 +82,22 @@ describe('vibeSessionSource', () => {
     expect(server.calls).toHaveLength(3);
   });
 
+  it('lists a fork (a parent, no spawn key) and not a subagent (a spawn key), by what the session says about itself', async () => {
+    const server = fakeVibeServer({ 'session/list': () => page([session(A), session(B, { parentSessionId: A }), session(C, { parentSessionId: A })], null) });
+    // B is a fork, C a subagent; a session that can't be told stays listed.
+    const source = vibeSessionSource(server, { subagent: (id) => id === C });
+    expect((await source.list()).map((s) => s.sessionId)).toEqual([A, B]);
+    expect(await source.info(B)).toMatchObject({ sessionId: B });
+    expect(await source.info(C)).toBeUndefined();
+    const unknown = vibeSessionSource(fakeVibeServer({ 'session/list': () => page([session(A), session(B, { parentSessionId: A })], null) }));
+    expect((await unknown.list()).map((s) => s.sessionId)).toEqual([A, B]);
+  });
+
   it('reads one session, and none that is a subagent or archived', async () => {
     const server = fakeVibeServer({
       'session/list': ({ cursor }) => (cursor ? page([], null) : page([session(A), session(B, { parentSessionId: A }), session(C, { archivedAt: 1 })], null)),
     });
-    const source = vibeSessionSource(server);
+    const source = vibeSessionSource(server, { subagent: (id) => id === B });
     expect(await source.info(A)).toMatchObject({ sessionId: A, provider: 'vibe' });
     expect(await source.info(B)).toBeUndefined();
     expect(await source.info(C)).toBeUndefined();

@@ -1,6 +1,6 @@
 /**
  * The part of `codex app-server`'s JSON-RPC protocol Seshboard uses, copied by hand from the bindings Codex writes
- * (`codex app-server generate-ts`, codex-cli 0.167.0). Only stable methods (no `experimentalApi`). Fields we don't read
+ * (`codex app-server generate-ts`, codex-cli 0.167.0). Mostly stable methods; the experimental API is on for Plan mode's `collaborationMode` and the background terminals (`codexProvider.ts`). Checked against codex-cli 0.177.4's schema (`codex app-server generate-json-schema --experimental`). Fields we don't read
  * are left out or loosely typed, and every item type we don't know falls through to `UnknownItem`: Codex releases
  * almost daily, so a new field or item must never break reading.
  */
@@ -267,6 +267,14 @@ export type SandboxPolicy =
   | { type: 'readOnly'; networkAccess: boolean }
   | { type: 'workspaceWrite'; writableRoots: string[]; networkAccess: boolean; excludeTmpdirEnvVar: boolean; excludeSlashTmp: boolean };
 
+/** `[sandbox_workspace_write]` in Codex's config.toml, as `config/read` gives it. */
+export interface WorkspaceWriteConfig {
+  writable_roots: string[];
+  network_access: boolean;
+  exclude_tmpdir_env_var: boolean;
+  exclude_slash_tmp: boolean;
+}
+
 /**
  * Codex's plan mode, set per turn. Experimental: `turn/start` takes it only with `initialize`'s `experimentalApi`, and
  * `settings.model` is required.
@@ -319,8 +327,21 @@ export interface TurnStartParams {
   sandboxPolicy?: SandboxPolicy | null;
   model?: string | null;
   effort?: string | null;
+  /** How much of its thinking Codex tells (`ReasoningSummary`); left out, the user's `model_reasoning_summary` or the model's own default decides. */
+  summary?: 'auto' | 'concise' | 'detailed' | 'none' | null;
   /** Experimental (see `CollaborationMode`). */
   collaborationMode?: CollaborationMode | null;
+}
+
+/** What `review/start` reviews (the stable shape of codex-cli 0.177's schema). */
+export type ReviewTarget = { type: 'uncommittedChanges' } | { type: 'baseBranch'; branch: string } | { type: 'commit'; sha: string; title?: string | null } | { type: 'custom'; instructions: string };
+
+/** A long-running command Codex keeps going after its turn (unified exec), by its process id (experimental). */
+export interface BackgroundTerminal {
+  itemId: string;
+  processId: string;
+  command: string;
+  cwd: string;
 }
 
 export interface TurnStartResponse {
@@ -354,6 +375,10 @@ export interface DriveMethods {
   /** Stops listening to a thread's events (the session closed here); Codex unloads it when nobody listens. */
   'thread/unsubscribe': { params: { threadId: string }; result: unknown };
   'turn/start': { params: TurnStartParams; result: TurnStartResponse };
+  'thread/backgroundTerminals/list': { params: { threadId: string; cursor?: string | null }; result: { data: BackgroundTerminal[]; nextCursor: string | null } };
+  'thread/backgroundTerminals/terminate': { params: { threadId: string; processId: string }; result: { terminated: boolean } };
+  /** A review of the changes, inline in the thread: a turn of its own (`enteredReviewMode` ... `exitedReviewMode`). */
+  'review/start': { params: { threadId: string; target: ReviewTarget; delivery?: 'inline' | null }; result: { turn: Turn; reviewThreadId: string } };
   'turn/steer': { params: TurnSteerParams; result: { turnId: string } };
   'turn/interrupt': { params: { threadId: string; turnId: string }; result: unknown };
   /** The MCP servers Codex would start, with the plugin each comes from. */

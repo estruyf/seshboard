@@ -58,7 +58,7 @@ export function playCommand(platform: string, file: string, volume: number): { c
 }
 
 /**
- * Plays the system sounds Settings › Notifications offers. Only names from the system folder are played,
+ * Plays the system sounds Settings › Attention offers. Only names from the system folder are played,
  * never a path from elsewhere. A new sound stops the one still playing, so quick previews don't pile up.
  */
 export class SoundPlayer {

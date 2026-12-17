@@ -86,7 +86,7 @@ const intervalLabel = (minutes: number) => (minutes === 1 ? '1 minute' : minutes
 
 /**
  * Settings › Triggers: the switch for all triggers (off for a while, and what happens when it goes on again), the limits
- * over all triggers, and what a new trigger starts with. Notifications are in Settings › Notifications.
+ * over all triggers, and what a new trigger starts with. Notifications are in Settings › Attention.
  */
 export function TriggersSettings() {
   const stored = useTriggers((s) => s.settings);
@@ -311,7 +311,7 @@ export function TriggersSettings() {
       <p className="text-ui text-muted">
         Notifications for triggers are in{' '}
         <button type="button" className="text-link hover:underline" onClick={() => useSessions.getState().openSettings('notifications')} data-triggers-settings-notifications>
-          Settings › Notifications
+          Settings › Attention
         </button>
         .
       </p>

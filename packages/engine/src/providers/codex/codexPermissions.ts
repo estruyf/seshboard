@@ -1,4 +1,5 @@
-import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol';
+import { ELICITATION_TOOL, type ElicitationCard, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol';
+import { elicitationCard, elicitationReply, elicitationText } from '../../host/elicitation.ts';
 import { clipJson, LIMITS } from '../../claude/transcript.ts';
 import { codexFileTool, codexItemId, shellCommand } from './codexEvents.ts';
 import type { ApprovalDecision, ServerRequest, ThreadItem } from './protocol.ts';
@@ -12,6 +13,13 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const COMMAND = 'item/commandExecution/requestApproval';
 const FILE_CHANGE = 'item/fileChange/requestApproval';
 const QUESTION = 'item/tool/requestUserInput';
+const ELICITATION = 'mcpServer/elicitation/request';
+
+/** Codex asking before a call to an MCP tool (`_meta.codex_approval_kind`): a permission card. Other elicitations are the server's own. */
+const isToolCall = (params: Loose) => obj(params._meta).codex_approval_kind === 'mcp_tool_call';
+
+/** An MCP server's own form or page, passed on by Codex, as the elicitation card shows it. */
+const serverAsk = (params: Loose): ElicitationCard => elicitationCard({ server: str(params.serverName) ?? '', message: str(params.message) ?? '', mode: str(params.mode), url: str(params.url), schema: params.requestedSchema });
 
 /** Whether Codex takes this answer to the request: all of them when it doesn't list them (`availableDecisions`). */
 const offers = (params: Loose, decision: string) => !Array.isArray(params.availableDecisions) || params.availableDecisions.includes(decision);
@@ -39,6 +47,7 @@ export function codexPermissionRequest(requestId: string, request: ServerRequest
   let title: string | null = null;
   let description: string | null = reason;
   let alwaysLabel: string | null = null;
+  let elicitation: ElicitationCard | undefined;
   switch (request.method) {
     case COMMAND: {
       const command = shellCommand(str(params.command) ?? str(known.command) ?? '');
@@ -97,8 +106,29 @@ export function codexPermissionRequest(requestId: string, request: ServerRequest
       description = null;
       break;
     }
+    case ELICITATION: {
+      // The user's own MCP servers: Codex asks before a tool without a read-only hint outside Auto mode.
+      const server = str(params.serverName);
+      const meta = obj(params._meta);
+      // The tool's name is in the message (`Allow the <server> MCP server to run tool "<name>"?`) when `_meta` has none.
+      const tool = str(meta.tool_name) ?? /\btool "([^"]+)"/.exec(str(params.message) ?? '')?.[1] ?? str(meta.tool_title);
+      if (!isToolCall(params)) {
+        // The server's own form or page (docs/providers.md#mcp-elicitations).
+        elicitation = serverAsk(params);
+        toolName = ELICITATION_TOOL;
+        input = {};
+        ({ title, description } = elicitationText('Codex', elicitation));
+        break;
+      }
+      if (!server || !tool) return null;
+      toolName = `mcp__${server}__${tool}`;
+      input = obj(meta.tool_params);
+      title = `Codex wants to use ${tool} from ${server}`;
+      description = str(meta.tool_description) ?? str(params.message);
+      break;
+    }
     default:
-      // Permission profiles, MCP elicitations, dynamic tool calls and the legacy approvals: refused by the driver.
+      // Permission profiles, dynamic tool calls and the legacy approvals: refused by the driver.
       return null;
   }
   const { value, truncated } = clipJson(input, LIMITS.toolInputString);
@@ -115,12 +145,30 @@ export function codexPermissionRequest(requestId: string, request: ServerRequest
     alwaysLabel,
     agentId: null,
     createdAt: now,
+    ...(elicitation ? { elicitation } : {}),
   };
+}
+
+/**
+ * The plan Codex finished in Plan mode, as Claude Code's ExitPlanMode card. Codex doesn't ask to leave Plan mode (its own
+ * client shows "Implement this plan?" itself), so the card is Seshboard's: Approve starts the plan's work, Keep planning
+ * stays in Plan mode.
+ */
+export function codexPlanCard(requestId: string, plan: string, now = Date.now()): Omit<PermissionRequest, 'sessionId'> {
+  const { value, truncated } = clipJson({ plan }, LIMITS.toolInputString);
+  return { requestId, toolName: 'ExitPlanMode', toolUseId: null, input: value, ...(truncated ? { truncated } : {}), title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: now };
 }
 
 /** Codex's answer to a question: each question's answers, by its id. */
 export interface CodexUserInputAnswer {
   answers: Record<string, { answers: string[] }>;
+}
+
+/** Codex's answer to an elicitation: accepted (a form with its values), declined or cancelled (the turn stops). */
+export interface CodexElicitationAnswer {
+  action: 'accept' | 'decline' | 'cancel';
+  content: Record<string, string | number | boolean> | null;
+  _meta: null;
 }
 
 /**
@@ -132,7 +180,7 @@ export interface CodexUserInputAnswer {
  * you didn't approve the command Codex would run. No card edits a command (only `session.respond` itself could send
  * one), so the card doesn't mention it.
  */
-export function codexAnswer(request: ServerRequest, decision: PermissionDecision): { decision: ApprovalDecision } | CodexUserInputAnswer | null {
+export function codexAnswer(request: ServerRequest, decision: PermissionDecision): { decision: ApprovalDecision } | CodexUserInputAnswer | CodexElicitationAnswer | null {
   const params = obj(request.params);
   switch (request.method) {
     case COMMAND:
@@ -143,18 +191,26 @@ export function codexAnswer(request: ServerRequest, decision: PermissionDecision
       return { decision: decision.always ? 'acceptForSession' : 'accept' };
     }
     case QUESTION: {
-      if (decision.behavior === 'deny') return { answers: {} };
+      // A decline with words (a pipeline's "decide yourself") goes to Codex as the answer to each question.
+      const told = decision.behavior === 'deny' && !decision.interrupt ? decision.message?.trim() : undefined;
+      if (decision.behavior === 'deny' && !told) return { answers: {} };
       // The card answers by question text, its picks and what you typed joined with `, `.
-      const given = obj(decision.updatedInput?.answers);
+      const given = decision.behavior === 'allow' ? obj(decision.updatedInput?.answers) : {};
       const answers: Record<string, { answers: string[] }> = {};
       for (const q of arr(params.questions).map(obj)) {
         const id = str(q.id);
         const question = str(q.question);
         if (!id || !question) continue;
-        const answer = str(given[question])?.trim();
+        const answer = told ?? str(given[question])?.trim();
         answers[id] = { answers: answer ? [answer] : [] };
       }
       return { answers };
+    }
+    case ELICITATION: {
+      // A deny that stops the turn is `cancel`, as for Codex's other approvals.
+      if (isToolCall(params)) return { action: decision.behavior === 'allow' ? 'accept' : decision.interrupt ? 'cancel' : 'decline', content: null, _meta: null };
+      const reply = elicitationReply(serverAsk(params), decision);
+      return { action: reply.action, content: reply.content ?? null, _meta: null };
     }
     default:
       return null;

@@ -10,7 +10,7 @@ import Os from '../../../components/Os.astro';
 import Screenshot from '../../../components/Screenshot.astro';
 import Related from '../../../components/Related.astro';
 
-Upcoming shows what is going to run, across all your projects: everything in the [queue](/new-session/queue/), the scheduled runs of the next 7 days, every [schedule](/new-session/schedules/), every [trigger](/projects/triggers/), and the [reminders](#remind-me-later) you set. **History** shows what ran in the last 7 days. Use it to see your day and week at a glance, to reorder the queue, or to skip a single run without pausing its schedule. To look back at what you did instead, open [Activity](/sessions/activity/).
+Upcoming shows what is going to run, across all your projects: everything in the [queue](/new-session/queue/), the scheduled runs of the next 7 days, every [schedule](/new-session/schedules/), the [triggers](/projects/triggers/) that need you, and the [reminders](#remind-me-later) you set. **History** shows what ran in the last 7 days. Use it to see your day and week at a glance, to reorder the queue, or to skip a single run without pausing its schedule. To look back at what you did instead, open [Activity](/sessions/activity/).
 
 <Screenshot name="upcoming" alt="Upcoming: the queue with three items, the scheduled runs of the next 7 days grouped by day, and four schedules on the right, one of them paused" eager />
 
@@ -30,9 +30,9 @@ The calendar on the rail shows a count: your queued items plus your active sched
 
 ## Filter
 
-Under the view's header:
+In the view's header:
 
-- **All**, **Queue**, **Schedules**, **Triggers** and **Reminders** pick what shows. **Queue** shows only the queue, across the full width. **Schedules** shows the scheduled runs and the schedules side by side. **Triggers** shows only the triggers, and **Reminders** only your reminders.
+- **All**, **Queue**, **Schedules**, **Triggers** and **Reminders** pick what shows. **Queue** shows only the queue, across the full width. **Schedules** shows the scheduled runs and the schedules side by side. **Triggers** shows only what triggers wait for or need, and **Reminders** only your reminders.
 - **All projects** filters by project. Its menu lists each project that has something queued or scheduled, or a trigger, with the counts as "queued · schedules".
 
 Each window remembers its own filters.
@@ -67,6 +67,8 @@ The menu of a schedule on Home, in a project's Sessions tab and here has **Skip 
 
 ## Schedules
 
+The **Schedules** switch in the header turns all schedules off, for an hour, until tomorrow morning or until you turn them on. See [Turn schedules off for a while](/new-session/schedules/#turn-schedules-off-for-a-while).
+
 The **Schedules** card lists every schedule, with its rule and project. The switch on each row pauses and resumes it: on means active. A paused schedule is dimmed and says **Paused**, or **Folder not found** when Seshboard paused it because its folder is gone. A schedule set to **Once** leaves the list once it has run; its run shows under [History](#history).
 
 **⋯** has the schedule's menu: **Run now**, **Skip next run**, **Edit…**, **Pause** or **Resume**, and **Delete**, which has **Undo**.
@@ -75,19 +77,21 @@ Under the card, a line says when schedules run: <Os mac="while Seshboard is runn
 
 ## Triggers
 
-The **Triggers** card lists every [trigger](/projects/triggers/) across your projects, with its project, its last check, how many of its sessions are busy, how many events wait and how many were skipped, and its number of events: "checked 2m ago · 2 of 3 busy · 0 waiting". A click opens the project's Triggers tab.
+The **Triggers** card shows only what needs you or is about to start:
 
-A paused trigger says why, such as "Paused after 5 failed checks: gh is signed out.", with **Resume**.
+- which triggers are off, all of them or a project's, with **Turn on**;
+- the [triggers](/projects/triggers/) that need you, with why, such as one that Seshboard paused;
+- **Waiting for a slot**: the events that wait, each with **Start now**.
 
-Under the triggers, **Waiting for a slot** lists the events that wait, oldest first, each with **Start now**.
+**See all in Triggers** opens [the Triggers view](/projects/triggers-view/), with every trigger of all your projects.
 
 ## Remind me later
 
 Press <Kbd shortcut="sidebar.remind" /> on a session (or several), or <Kbd shortcut="catchup.remind" /> in its [catch-up](/sessions/catch-up/), or choose **Remind me…** in its menu or the command palette. Pick **In 1 hour**, **This evening**, **Tomorrow**, **Monday** or a time of your own, with a note if you like.
 
-The session leaves the list until then. It then comes back under **Reminders** in the sidebar, above To review, with a notification ("Reminder: …"), and stays there until you open it. One that came due while Seshboard was closed says when it was for. If Claude needs you, fails or starts working in it, it comes back at once. In catch-up, <Kbd shortcut="catchup.remind" /> also goes on to the next session, as **Skip** does. A search still finds a session that waits for its reminder.
+The session leaves the list until then. It then comes back under **Reminders** in the sidebar, with a notification ("Reminder: …"), and stays there until you open it. One that came due while Seshboard was closed says when it was for. If Claude needs you, fails or starts working in it, it comes back at once. In catch-up, <Kbd shortcut="catchup.remind" /> also goes on to the next session, as **Skip** does. A search still finds a session that waits for its reminder.
 
-The **Reminders** filter lists them, each with **Edit**, **Remind now** and **Cancel**, and the count on Upcoming in the sidebar includes them. [Settings › Notifications](/settings/notifications/) can turn reminder notifications off, or count them in the app icon's badge.
+The **Reminders** filter lists them, each with **Edit**, **Remind now** and **Cancel**, and the count on Upcoming in the sidebar includes them. [Settings › Attention](/settings/notifications/) can turn reminder notifications off, or count them in the app icon's badge.
 
 ## History
 
@@ -110,4 +114,4 @@ With nothing queued and no schedules, Upcoming says *Nothing planned*, with **Ad
 
 ## Related
 
-<Related pages={['new-session/queue', 'new-session/schedules', 'projects/triggers', 'sessions/activity', 'sessions/home', 'projects/sessions', 'focus-limit']} />
+<Related pages={['new-session/queue', 'new-session/schedules', 'projects/triggers-view', 'sessions/activity', 'sessions/home', 'projects/sessions', 'focus-limit']} />

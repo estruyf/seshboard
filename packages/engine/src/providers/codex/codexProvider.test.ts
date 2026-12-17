@@ -191,12 +191,14 @@ describe('codexProvider', () => {
 
     it('says how to sign in when signed out (running a session needs the login), and what failed when Codex does', async () => {
       const signedOut = fakeAppServer({ 'account/read': () => ({ account: null, requiresOpenaiAuth: true }) });
-      expect(await provider(home(), { createAppServer: () => signedOut }).driver!.status()).toEqual({ binary: '/fake/codex', version: '0.167.0', signedIn: false, account: null, login: null, problem: expect.stringMatching(/codex login/) });
+      expect(await provider(home(), { createAppServer: () => signedOut }).driver!.status()).toEqual({ binary: '/fake/codex', version: '0.167.0', signedIn: false, account: null, login: null, problem: expect.stringMatching(/codex login/), needsSignIn: true });
       // A model provider that needs no OpenAI login (set in Codex's config).
       const noLogin = fakeAppServer({ 'account/read': () => ({ account: null, requiresOpenaiAuth: false }) });
       expect(await provider(home(), { createAppServer: () => noLogin }).driver!.status()).toMatchObject({ signedIn: true, problem: null });
       const broken = fakeAppServer({});
       expect(await provider(home(), { createAppServer: () => broken }).driver!.status()).toMatchObject({ binary: '/fake/codex', signedIn: false, problem: 'No handler for account/read' });
+      // It failed for another reason: signing in wouldn't help.
+      expect((await provider(home(), { createAppServer: () => broken }).driver!.status()).needsSignIn).toBeUndefined();
     });
   });
 });

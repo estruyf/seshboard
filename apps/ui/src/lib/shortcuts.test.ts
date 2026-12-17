@@ -267,6 +267,7 @@ describe('the shortcut registry', () => {
       'read.reply': [SESSION, HOME],
       'editor.open': [SESSION, at({ view: 'new-session' })],
       'claude.stop': [{ ...SESSION, running: true }, SESSION],
+      'claude.background': [{ ...SESSION, running: true, canBackground: true }, { ...SESSION, running: true }],
       'composer.send-now': [{ ...SESSION, running: true }, SESSION],
       'composer.send-other': [{ ...SESSION, running: true }, SESSION],
       'upnext.edit': [{ ...SESSION, running: true }, SESSION],
@@ -394,6 +395,22 @@ describe('shortcut collisions', () => {
       expect([...overlaps()].filter(([press]) => !intended.has(press)).map(([press, pairs]) => `${press}: ${[...pairs].join(', ')}`)).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('Run in background', () => {
+  it('is Ctrl+B on a Mac, as in the CLI, and Ctrl+Alt+B elsewhere, where Ctrl+B is the sidebar', () => {
+    expect(keysFor('claude.background')).toBe('ctrl+b');
+    expect(shortcutById('claude.background').keys).toEqual(['ctrl+b']);
+    for (const platform of ['win32', 'linux']) {
+      vi.stubGlobal('window', { seshboard: { platform } });
+      try {
+        expect(keysFor('claude.background')).toBe('ctrl+alt+b');
+        expect(shortcutById('sidebar.toggle').keys).toEqual(['mod+b']);
+      } finally {
+        vi.unstubAllGlobals();
+      }
     }
   });
 });

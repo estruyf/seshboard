@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Clock, Gauge, Play } from 'lucide-react';
 import type { RemoteLimitStanding } from '@seshboard/protocol/remote-client';
-import { heldLine, limitHeadline, limitHolds, resumeLine } from '../lib/limit.ts';
+import { heldLine, limitHeadline, limitHolds, noResumeLine, resumeLine } from '../lib/limit.ts';
 import type { Client } from './Connected.tsx';
 import { Button } from './ui.tsx';
 
@@ -48,7 +48,7 @@ export function LimitNotice({ client, sessionId, limit, held, busy, now }: {
     }
   };
   const heldText = heldLine(held);
-  const detail = [heldText, limit.gaveUp ? 'It couldn’t resume by itself after the reset.' : null].filter(Boolean).join(' · ');
+  const detail = [heldText, noResumeLine(limit), limit.gaveUp ? 'It couldn’t resume by itself after the reset.' : null].filter(Boolean).join(' · ');
 
   return (
     <div className="px-3 pt-2 sm:px-6" data-remote-limit="stopped">
@@ -75,7 +75,8 @@ export function LimitNotice({ client, sessionId, limit, held, busy, now }: {
               </Button>
             </span>
           ) : (
-            limit.resetsAt !== null && (
+            limit.resetsAt !== null &&
+            limit.resumes !== false && (
               <Button size="md" disabled={pending} onClick={() => void run(() => client.call('limits.arm', { sessionId, armed: true }))} data-remote-limit-arm>
                 Resume when it resets
               </Button>

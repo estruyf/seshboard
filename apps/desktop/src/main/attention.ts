@@ -1,4 +1,4 @@
-import { agentName, badgeCount, isSameOrInside, PROVIDER_NAMES, requestAttention, sessionAttentions, type AttentionPrefs, type AttentionState, type SessionAttention, type SessionSummary, type ChecksFinished, type HostState, type LiveSession, type OptionalProvider, type PermissionRequest, type SessionHostInfo, type TerminalInfo } from '@seshboard/protocol/client';
+import { agentName, badgeCount, elicitationWords, ELICITATION_TOOL, isSameOrInside, PROVIDER_NAMES, requestAttention, sessionAttentions, type AttentionPrefs, type AttentionState, type SessionAttention, type SessionSummary, type ChecksFinished, type HostState, type LiveSession, type OptionalProvider, type PermissionRequest, type SessionHostInfo, type TerminalInfo } from '@seshboard/protocol/client';
 
 export interface AttentionEvent {
   kind: 'sync-issue' | 'needs-you' | 'finished' | 'failed' | 'action-done' | 'resumed' | 'checks-failed' | 'checks-passed' | 'cache-expiring' | 'queue-started' | 'queue-skipped' | 'schedule-started' | 'schedule-queued' | 'schedule-skipped' | 'trigger-started' | 'trigger-paused' | 'pipeline-stopped' | 'pipeline-done' | 'reminder' | 'canvas' | 'nudge';
@@ -13,7 +13,7 @@ export interface AttentionEvent {
   scheduleId?: string;
   /** A trigger's news without a session (an issue picked up, a pause): a click opens this project on its Triggers tab. */
   triggerRoot?: string;
-  /** Device sync needs you on this device: a click opens Settings › Sync. */
+  /** Device sync needs you on this device: a click opens Settings › Sync and backup. */
   sync?: true;
 }
 
@@ -21,8 +21,8 @@ export interface AttentionEvent {
  * What a waiting prompt asks, as a notification's title: "Claude has a question", "Codex wants to use Bash". `agent`:
  * who asks (`agentName`).
  */
-export const askWords = (toolName: string, agent = 'Claude') =>
-  toolName === 'AskUserQuestion' ? `${agent} has a question` : toolName === 'ExitPlanMode' ? `${agent} has a plan for you` : `${agent} wants to use ${toolName}`;
+export const askWords = ({ toolName, elicitation }: Pick<PermissionRequest, 'toolName'> & { elicitation?: PermissionRequest['elicitation'] }, agent = 'Claude') =>
+  elicitation || toolName === ELICITATION_TOOL ? elicitationWords(elicitation) : toolName === 'AskUserQuestion' ? `${agent} has a question` : toolName === 'ExitPlanMode' ? `${agent} has a plan for you` : `${agent} wants to use ${toolName}`;
 
 /** A failed turn's title: "Claude Code stopped with an error", "OpenAI Codex stopped with an error". */
 export function stoppedWords(provider: string | null | undefined): string {
@@ -51,7 +51,7 @@ export class Attention {
   private readonly terminalExit = new Map<string, number | null>();
   private readonly titles = new Map<string, string>();
   /** Read, archived and snoozed state and the last activity of each session: a finished turn not read yet waits for a review. */
-  private readonly summaries = new Map<string, Pick<SessionSummary, 'unread' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt'>>();
+  private readonly summaries = new Map<string, Pick<SessionSummary, 'unread' | 'unreadCardOnly' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt'>>();
   /** When each host started, for how long one waits that has nothing else to go by. */
   private readonly hostStarted = new Map<string, number>();
   /** Sessions a companion started (`SessionSummary.startedByCompanion`): the companion's reply tells you they finished, so their finished turns send nothing and leave the badge alone. */
@@ -74,11 +74,11 @@ export class Attention {
    * A session's summary, as the engine lists it: whether its finished turn is read decides whether it waits for a review.
    * One a companion started is its companion's to tell you about: its finished turns send nothing of their own.
    */
-  setSummary(summary: Pick<SessionSummary, 'id' | 'title' | 'unread' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt' | 'startedByCompanion'>): void {
+  setSummary(summary: Pick<SessionSummary, 'id' | 'title' | 'unread' | 'unreadCardOnly' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt' | 'startedByCompanion'>): void {
     this.titles.set(summary.id, summary.title);
     if (summary.startedByCompanion) this.companionStarted.add(summary.id);
     else this.companionStarted.delete(summary.id);
-    this.summaries.set(summary.id, { unread: summary.unread, updatedAt: summary.updatedAt, archivedAt: summary.archivedAt, remindAt: summary.remindAt ?? null, remindedAt: summary.remindedAt ?? null });
+    this.summaries.set(summary.id, { unread: summary.unread, unreadCardOnly: summary.unreadCardOnly, updatedAt: summary.updatedAt, archivedAt: summary.archivedAt, remindAt: summary.remindAt ?? null, remindedAt: summary.remindedAt ?? null });
   }
 
   removeSummary(sessionId: string): void {
@@ -120,7 +120,7 @@ export class Attention {
 
   onPermission(request: PermissionRequest): AttentionEvent[] {
     this.pending.set(request.requestId, request);
-    const what = askWords(request.toolName, agentName(this.providers.get(request.sessionId)));
+    const what = askWords(request, agentName(this.providers.get(request.sessionId)));
     return [{ kind: 'needs-you', sessionId: request.sessionId, attention: requestAttention(request.toolName), title: what, body: this.titles.get(request.sessionId) ?? 'Waiting for your approval' }];
   }
 

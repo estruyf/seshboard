@@ -1,5 +1,5 @@
 /**
- * What `read_me` gives the agent before its first visual: how Seshboard's frame draws one (`main/visualFrame.ts`), in
+ * What `read_me` gives the agent before its first visual: how Seshboard's frame draws one (`packages/protocol/src/visualPage.ts`), in
  * Seshboard's own words. The core always; a module's part when it asks for that module.
  */
 

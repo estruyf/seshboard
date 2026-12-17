@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { RemotePrompt, RemoteSession, RemoteSessions } from '@seshboard/protocol/client';
-import { computerOverview, overviewSummary, versionText } from './computerOverview.ts';
+import type { RemoteCompanion, RemotePrompt, RemoteSession, RemoteSessions } from '@seshboard/protocol/client';
+import { companionChatLine, computerOverview, overviewSummary, versionText } from './computerOverview.ts';
 
 const MIN = 60_000;
 const NOW = new Date(2026, 10, 3, 15, 0).getTime();
@@ -87,6 +87,22 @@ describe('computerOverview', () => {
     expect(overview.needs).toEqual([]);
     expect(overview.working).toEqual([]);
     expect(overview.fromOthers).toBe(2);
+  });
+});
+
+describe('a companion’s chat on the computer’s page (#424)', () => {
+  it('leaves the chat out, as the sidebar’s groups do: it is the companion’s row', () => {
+    // A computer with `companion.chats` always lists the chat, however long it was idle.
+    const companions = [{ id: 'c1', name: 'MrTime', sessionId: 'a' } as RemoteCompanion];
+    const overview = computerOverview({ ...list([session('a', 'idle', { updatedAt: NOW }), session('b', 'idle', { projectId: 'p2', projectName: 'harbor-api' })]), companions }, everyone, 'all');
+    expect(overview.recent.flatMap((p) => p.sessions.map((s) => s.id))).toEqual(['b']);
+  });
+
+  it('says the chat is opening while an older computer reopens it, and why it can’t open otherwise', () => {
+    const chat = { name: 'MrTime', state: 'opening' as const };
+    expect(companionChatLine({ name: 'involv-elio', state: 'connected' }, chat)).toBe('Opening MrTime’s chat on involv-elio…');
+    expect(companionChatLine({ name: 'involv-elio', state: 'connected' }, { ...chat, state: 'missing' })).toBe('MrTime’s chat can’t be opened from here. Update Seshboard on involv-elio, or open it there.');
+    expect(companionChatLine({ name: 'involv-elio', state: 'offline' }, { ...chat, state: 'missing' })).toBe('MrTime’s chat opens once involv-elio is connected.');
   });
 });
 

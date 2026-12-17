@@ -321,7 +321,15 @@ A session that hands work to other sessions: you send it tasks, it starts a sess
 
 An agent you name that stays in Seshboard, works across your projects, keeps its own notes and looks for work while you are away. Separate from the orchestrator, which runs one job. Plan in [docs/companion.md](docs/companion.md). Across computers it builds on #419.
 
-- Not yet: everything (planned in five phases: core, address and phone, activity and rules, background look, across computers).
+- ✅ **In 1.6.0:** companions on every agent, their jobs and notes, address from a session, Quick start, the rail and the phone, rules and reach, the brief, events, duties and sources, and work on another computer.
+
+### 5.14 Canvases ✅
+
+Your own web apps inside Seshboard, for a project or all of them, which an agent can build (`/create-canvas`) and use. See [docs/canvases.md](docs/canvases.md).
+
+### 5.15 Device sync ✅
+
+The same setup on every computer through your own private Git repository, with no server of Seshboard's. See [docs/device-sync.md](docs/device-sync.md).
 
 ### v0.2: power features
 - ✅ **Embedded terminal** per session (xterm.js on node-pty), plus a raw `claude` TUI tab for anything the GUI doesn't cover (including mods). Built ahead of schedule; project actions will reuse it.

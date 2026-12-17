@@ -18,6 +18,18 @@ describe('RemoteAttention', () => {
     expect(events).toEqual([{ kind: 'needs-you', sessionId: 'remote:c1:b', title: 'Claude has a question', body: 'Session b · on studio' }]);
   });
 
+  it('names an approval card by its title, and says once what can only be answered there', () => {
+    const attention = new RemoteAttention();
+    attention.onList(studio, list([session('a', 'working'), session('b', 'working')]));
+    const card = { ...prompt('p1', 'a', 'mcp__seshboard__save_schedule'), title: 'Claude Code wants to save a schedule: “Upstream watch”', approval: {} } as Prompt;
+    const now = { ...list([session('a', 'needs-you'), session('b', 'needs-you')], [card]), waiting: [{ requestId: 'w1', sessionId: 'b', what: 'open a page for an MCP server', createdAt: 1 }] };
+    expect(attention.onList(studio, now).map((e) => [e.sessionId, e.title, e.body])).toEqual([
+      ['remote:c1:a', 'Claude Code wants to save a schedule: “Upstream watch”', 'Session a · on studio'],
+      ['remote:c1:b', 'Waiting for you on studio: open a page for an MCP server', 'Session b'],
+    ]);
+    expect(attention.onList(studio, now)).toEqual([]);
+  });
+
   it('says a turn finished or failed, but not for a pipeline step', () => {
     const attention = new RemoteAttention();
     attention.onList(studio, list([session('a', 'working'), session('b', 'working'), session('s', 'working', 'a')]));
@@ -25,6 +37,19 @@ describe('RemoteAttention', () => {
     expect(events.map((e) => [e.kind, e.sessionId, e.title])).toEqual([
       ['finished', 'remote:c1:a', 'Claude finished'],
       ['failed', 'remote:c1:b', 'Claude Code stopped with an error'],
+    ]);
+  });
+
+  it('sends nothing of its own when a companion\'s job there finishes, with the flag or from an older computer without it', () => {
+    const attention = new RemoteAttention();
+    const job = { ...session('j', 'working'), startedByCompanion: 'innie' } as Session;
+    const innie = { id: 'innie', name: 'Innie', sessionId: 'chat', projects: 'All projects', paused: false, state: 'idle' as const, working: 0, needsYou: 0, started: ['old'] };
+    attention.onList(studio, { ...list([job, session('old', 'working'), session('mine', 'working'), session('bad', 'working')]), companions: [{ ...innie, started: ['old', 'bad'] }] });
+    const events = attention.onList(studio, { ...list([{ ...job, status: 'unread' }, session('old', 'unread'), session('mine', 'unread'), session('bad', 'error')]), companions: [{ ...innie, started: ['old', 'bad'] }] });
+    // A job's failure still says so.
+    expect(events.map((e) => [e.kind, e.sessionId])).toEqual([
+      ['finished', 'remote:c1:mine'],
+      ['failed', 'remote:c1:bad'],
     ]);
   });
 

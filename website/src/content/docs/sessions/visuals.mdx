@@ -15,7 +15,7 @@ Some answers are easier to see than to read: how parts of a system fit together,
 
 - **Sessions Seshboard runs.** Claude Code, Codex and GitHub Copilot sessions that Seshboard starts or resumes get two extra tools, so the agent can draw a diagram, a chart or a small tool, the way Claude does in the Claude desktop app. You can ask for one ("show this as a diagram"), or the agent draws one when it helps.
 - **The Claude desktop app.** A session you had in the Claude desktop app, with a diagram, a mockup or a widget in it, shows those visuals too when you open it in Seshboard.
-- **MCP Apps in Codex sessions.** When a tool of an MCP server has an app, a page the server draws for that tool, the page shows where Codex called the tool. See [MCP Apps](#mcp-apps).
+- **MCP Apps in Codex and GitHub Copilot sessions.** When a tool of an MCP server has an app, a page the server draws for that tool, the page shows where the agent called the tool. See [MCP Apps](#mcp-apps).
 
 The visuals Seshboard's tools draw also show in other apps that show MCP Apps.
 
@@ -33,19 +33,27 @@ While it draws, a short line says what the agent is making. If it can't be drawn
 A visual runs on its own, apart from Seshboard, so it can't read your sessions or files. It can load scripts only from the usual code CDNs (cdnjs, jsDelivr, unpkg and esm.sh), and fonts from Google Fonts.
 </Aside>
 
+## From another computer, and on your phone
+
+A visual in a session on [another computer](/other-computers/#visuals-there) shows in its conversation here too, in this computer's theme. It shows the same way in a companion's job on that computer, and in the [remote app on your phone](/remote-access/#a-session), where a wide chart scrolls sideways inside its own frame.
+
+Its buttons put their text in that session's message box. You send it yourself.
+
+When a visual can't be drawn, its title stays, with a line that says why: it is too long, its code is missing, or the other computer runs an older Seshboard. **Source** shows the code there is.
+
 ## MCP Apps
 
-An MCP server can give one of its tools an app: a page that shows the tool's result, such as a list to pick from or a form. In a Codex session, the page shows in the conversation where Codex called the tool, in your theme.
+An MCP server can give one of its tools an app: a page that shows the tool's result, such as a list to pick from or a form. In a Codex or GitHub Copilot session, the page shows in the conversation where the agent called the tool, in your theme.
 
-- **App** shows the page, and **Details** shows the tool call itself: what Codex sent and what came back.
+- **App** shows the page, and **Details** shows the tool call itself: what the agent sent and what came back.
 - A button on the page can send a message. The message goes in the message box for you to send.
 - While the session runs in Seshboard, the page can call its own server's tools. A tool that can change things asks you first: **Run** lets it, **Cancel** doesn't.
 - The page can only reach the sites its server declared.
 
 ## Turn it off
 
-The two tools add a few tokens to each turn. To leave them out, turn off **Visuals in replies** in [Settings › General](/settings/#new-sessions). It applies to sessions you start or resume after you change it. Visuals already in a conversation, and those from the Claude desktop app, still show.
+The two tools add a few tokens to each turn. To leave them out, turn off **Visuals in replies** in [Settings › New sessions](/settings/#new-sessions). It applies to sessions you start or resume after you change it. Visuals already in a conversation, and those from the Claude desktop app, still show.
 
 ## Related
 
-<Related pages={['sessions/conversation', 'sessions/replies', 'settings']} />
+<Related pages={['sessions/conversation', 'sessions/replies', 'other-computers', 'settings']} />

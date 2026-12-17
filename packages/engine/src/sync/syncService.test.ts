@@ -1312,7 +1312,8 @@ describe('the sync repository’s README', GIT, () => {
       expect(readme(url)).toBe(read(join(bClone, 'README.md')));
     }
     expect(readme(url)).toContain('`offline.md`');
-  });
+    // Some sixty git commands: 15 to 30 seconds on a Windows CI machine.
+  }, 120_000);
 
   it('leaves a README the person wrote', async () => {
     const url = bare();

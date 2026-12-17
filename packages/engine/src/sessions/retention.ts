@@ -1,7 +1,7 @@
 import { DEFAULT_PREFERENCES, type DeleteArchived, type LaterItem, type RetentionCandidate, type SessionSummary } from '@seshboard/protocol';
 import { companionStatus, type SessionSources } from '../companion/companionSessions.ts';
 
-/** The two settings from Settings › Sessions that the engine needs (main keeps the preferences and sends them). */
+/** The two settings from Settings › Projects and sessions that the engine needs (main keeps the preferences and sends them). */
 export interface RetentionPolicy {
   archiveAfterDays: number;
   deleteArchived: DeleteArchived;

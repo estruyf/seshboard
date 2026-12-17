@@ -51,6 +51,9 @@ describe('highlighting languages', () => {
     expect(grammarFor('brainfuck')).toBeNull();
     expect(languageFromPath('/repo/src/App.tsx')).toBe('tsx');
     expect(languageFromPath('/repo/Dockerfile')).toBe('docker');
+    expect(['/repo/.env', 'C:\\repo\\.env.local', '.env.production.local'].map(languageFromPath)).toEqual(['dotenv', 'dotenv', 'dotenv']);
+    expect(grammarFor('dotenv')).toBe('dotenv');
+    expect(languageFromPath('/repo/src/my.env.ts')).toBe('ts');
   });
 });
 

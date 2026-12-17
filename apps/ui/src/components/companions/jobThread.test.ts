@@ -168,6 +168,10 @@ describe('a job card’s line, from its own session (board 16)', () => {
     expect(jobCardWord({ state: 'review', status: 'unread' })).toBe('In review');
   });
 
+  it('to follow up: read with work pending, its card says Follow up', () => {
+    expect(jobCardWord({ state: 'follow-up', status: 'idle' })).toBe('Follow up');
+  });
+
   it('done: the same summary line', () => {
     expect(jobCardLine({ state: 'done', status: 'idle', live: null, card: card('finished', ['Opened PR #212'], {}, { state: 'passed' }), fallback: null })).toBe('Opened PR #212 · Tests pass');
     expect(jobCardWord({ state: 'done', status: 'idle' })).toBe('Done');
@@ -217,7 +221,7 @@ describe('seen and read are two things (board 16)', () => {
     // Not at the end yet: nothing to read.
     expect(threadReadSummary({ loaded: true, atEnd: false, summary })).toBeNull();
     expect(threadReadSummary({ loaded: false, atEnd: true, summary })).toBeNull();
-    // At the end: the session view's own rule reads it (Settings › Sessions, after the seconds set).
+    // At the end: the session view's own rule reads it (Settings › Projects and sessions, after the seconds set).
     const handed = threadReadSummary({ loaded: true, atEnd: true, summary });
     expect(handed).toEqual(summary);
     expect(markReadDelay({ unread: handed!.unread, keptUnread: false, unreadWhenLooked: true, lookedFor: 2_000, setting: { enabled: true, seconds: 2 } })).toBe(0);

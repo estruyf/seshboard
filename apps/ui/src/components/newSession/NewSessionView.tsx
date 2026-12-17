@@ -2,10 +2,11 @@ import { ViewHeader } from '../ViewHeader.tsx';
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { CalendarClock, ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AUTO_MODEL, describe as describeRule, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
+import { AUTO_MODEL, menuChoices, describe as describeRule, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
 import { useProvider, useProviderReadiness, useProviders } from '../../state/providersStore.ts';
 import { ProviderUsage } from '../providers/ProviderUsage.tsx';
 import { hasPlanUsage } from '../providers/quotaText.ts';
+import { startAfterProfile } from '../providers/startable.ts';
 import { askWhat, offersProjectProfile, switchNoticeFor, type SwitchNoticeState } from './providerSwitch.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { ChoiceMenu } from './ChoiceMenu.tsx';
@@ -39,7 +40,7 @@ import { rememberPipeline } from '../../state/lastPipeline.ts';
 import { RunAsChip } from './RunAsChip.tsx';
 import { RunAsSteps } from './RunAsSteps.tsx';
 import { useStartAfter } from '../../state/startAfterStore.ts';
-import { autoStartBlock, busyInProject, promptLabel, queueSession, sameDraft } from '../../state/queue.ts';
+import { autoStartBlock, busyInFolder, busyInProject, promptLabel, queueSession, sameDraft } from '../../state/queue.ts';
 import { useLinks } from '../../state/linksStore.ts';
 import { usePaletteBus } from '../../state/paletteBus.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -100,6 +101,8 @@ import { baseChoices } from './worktreeBases.ts';
 import { branchBlocked, checkoutBranchFor, ELSEWHERE_NOTE, shouldPrewarm, startNewSession } from './startSession.ts';
 import { carriedPicks, DEFAULTS_KEY, globalChoices, INITIAL_CHOICES, LAST_MODE_KEY, layeredDefaults, linkStartingChoices, newSessionChoices, providerStart, readGlobals, readLastMode, sameDefaults, toProjectDefaults, type Choices } from './choices.ts';
 import { INITIAL_QUESTION_CHOICES, isQuestionsFolder, QUESTION_DEFAULTS_KEY, QUESTION_LABEL, questionPatch, questionStartingChoices, readQuestionChoices, sessionOptions, type QuestionChoices } from '../../lib/questions.ts';
+import type { BlockedReason } from '@seshboard/protocol/bridge';
+import { BlockedError } from '../blocked/BlockedFix.tsx';
 
 /**
  * Starts a new Claude Code session. The prompt is the main thing; around it sit the project, the
@@ -140,7 +143,7 @@ function LocalNewSession() {
   const newSessionMode = usePreferences((s) => s.prefs.newSessionMode);
   const newSessionModel = usePreferences((s) => s.prefs.newSessionModel);
   const newSessionEffort = usePreferences((s) => s.prefs.newSessionEffort);
-  /** The model and effort Settings › General sets, where the project and profile set none. */
+  /** The model and effort Settings › New sessions sets, where the project and profile set none. */
   const globals = globalChoices({ newSessionModel, newSessionEffort });
   const view = useSessions((s) => s.view);
   const [cwd, setCwd] = useState<string | null>(null);
@@ -150,7 +153,7 @@ function LocalNewSession() {
   const [fastStart, setFastStart] = useState(false);
   // Before a folder is picked, the mode is already the one Settings sets.
   const [d, setD] = useState<Choices>(() => newSessionChoices(null, newSessionMode, INITIAL_CHOICES.permissionMode, globals));
-  /** The permission mode last picked here or in the palette, for Settings › General › Permission mode › Remember last. */
+  /** The permission mode last picked here or in the palette, for Settings › New sessions › Permission mode › Remember last. */
   const [lastMode, setLastMode] = useState<PermissionMode>(INITIAL_CHOICES.permissionMode);
   const [loaded, setLoaded] = useState(false);
   const [inspection, setInspection] = useState<ProjectInspection | null>(null);
@@ -231,6 +234,8 @@ function LocalNewSession() {
   /** A `seshboard://` link chose the folder (or chose to leave it empty): the remembered or preferred folder must not fill it. */
   const folderFromLink = useRef(useClone.getState().form !== null);
   const linkRequest = useLinks((s) => s.newSession);
+  const tabDraft = useLinks((s) => s.tabDraft);
+  const [linkedDraftId, setLinkedDraftId] = useState<string | null>(null);
   /** Replaces the prompt: a link's prompt, or clearing it. */
   const [preset, setPreset] = useState<{ text: string; attachments?: ImageAttachment[]; context?: ContextItem[]; seq: number } | undefined>(undefined);
   const presets = useRef(0);
@@ -362,6 +367,11 @@ function LocalNewSession() {
   const noBranch = lacks('branch');
   const noPipeline = lacks('pipeline');
   const providerBlocked = runWith && readiness ? (readiness.error ?? readiness.status?.problem ?? (readiness.status ? null : `Checking ${PROVIDER_NAMES[runWith]}…`)) : null;
+  /** Only its login is missing: Sign in shows under the box, which opens once it is done. */
+  const signInTo = useMemo<BlockedReason | null>(
+    () => (runWith && profileId && readiness?.status?.needsSignIn ? { code: 'sign-in', about: { profile: profileId, agent: PROVIDER_NAMES[runWith] } } : null),
+    [runWith, profileId, readiness?.status?.needsSignIn],
+  );
   const defaultsKey = JSON.stringify(sessionDefaults);
   /** What a session here starts from: a quick question's own choices, else the project's and profile's defaults, with the mode Settings says (a link's never skips permission prompts). */
   const firstChoices = (): Choices =>
@@ -464,13 +474,13 @@ function LocalNewSession() {
   }, [newSessionProfile]);
 
   // The palette or Projects view asked for a folder (a session's git menu: in a new worktree).
-  /** The folder that should start on "New worktree", until its defaults are in or the user changes something. */
-  const worktreeFor = useRef<string | null>(null);
+  /** The folder that was asked for in a new worktree, or as it is, until its defaults are in or the user changes something. */
+  const workspaceFor = useRef<{ folder: string; workspace: 'worktree' | 'current' } | null>(null);
   useEffect(() => {
     if (!newSessionIn) return;
     if (fromLater || fromSchedule) leaveQueued();
-    const { newSessionWorktree, newSessionPrompt } = useProjects.getState();
-    worktreeFor.current = newSessionWorktree ? newSessionIn : null;
+    const { newSessionWorkspace, newSessionPrompt } = useProjects.getState();
+    workspaceFor.current = newSessionWorkspace ? { folder: newSessionIn, workspace: newSessionWorkspace } : null;
     setCwd(newSessionIn);
     // Home's start box: the text after the project's name is the prompt, for you to check and send.
     if (newSessionPrompt) {
@@ -491,6 +501,7 @@ function LocalNewSession() {
     if (!linkRequest) return;
     const link = useLinks.getState().take();
     if (!link) return;
+    setLinkedDraftId(useLinks.getState().tabDraft?.id ?? null);
     if (fromLater || fromSchedule) leaveQueued();
     // The store has already turned a project name into its folder.
     folderFromLink.current = true;
@@ -531,6 +542,11 @@ function LocalNewSession() {
     setQueueWait({ kind: 'session', sessionId: request.sessionId });
     setQueueAuto(true);
     setStartAfterId(request.sessionId);
+    // A provider session's follow-up starts with that provider (picking another still works); Claude Code's keeps the project's profile, also over a pin from before.
+    const pin = startAfterProfile(request.profileId, profiles, catalog);
+    pinnedProfile.current = pin;
+    setProfileOverride(pin);
+    setSwitched(null);
   }, [startAfterRequest]);
   // Start session from a selection: the session's project (through `startIn`, above, in a new worktree), the text as the
   // prompt with a link to the session, and the session to go under. Nothing starts until you press Start.
@@ -619,7 +635,7 @@ function LocalNewSession() {
     // Like a link, it chose the folder; its own choices must not be replaced by the project's defaults.
     folderFromLink.current = true;
     touchedFor.current = item.cwd;
-    worktreeFor.current = null;
+    workspaceFor.current = null;
     forgetPicks();
     setLinkRepo(null);
     setLinkNoFolder(false);
@@ -648,7 +664,7 @@ function LocalNewSession() {
     const { draft } = schedule;
     folderFromLink.current = true;
     touchedFor.current = draft.cwd;
-    worktreeFor.current = null;
+    workspaceFor.current = null;
     forgetPicks();
     setLinkRepo(null);
     setLinkNoFolder(false);
@@ -680,7 +696,7 @@ function LocalNewSession() {
     // Like a link, it chose the folder; the choices made in the palette must not be replaced by the project's defaults.
     folderFromLink.current = true;
     touchedFor.current = item.root;
-    worktreeFor.current = null;
+    workspaceFor.current = null;
     forgetPicks();
     setLinkRepo(null);
     setLinkNoFolder(false);
@@ -794,6 +810,7 @@ function LocalNewSession() {
   // A queued item open here is kept on the queue, not as New session's prompt: no draft key while it is (nor while a
   // schedule is open).
   const draftKey = fromLater || fromSchedule ? undefined : newDraftKey(cwd);
+  const sharedTab = tabDraft && tabDraft.id === linkedDraftId && tabDraft.cwd === cwd && draftKey && !cloneForm ? tabDraft : null;
   const hasDraft = useDrafts((s) => draftKey !== undefined && draftKey in s.drafts);
   const onDraftLoaded = (draft: ComposerDraft) => {
     setRestored(draft.seeded ? null : draft);
@@ -818,7 +835,8 @@ function LocalNewSession() {
     if (!providerPicked.current) forgetProviderChoices();
     // What was set by hand goes over the defaults (a quick question keeps its own choices).
     const choices = question ? firstChoices() : { ...firstChoices(), ...picked.current };
-    setD(worktreeFor.current === cwd && !question ? { ...choices, workspace: 'worktree' } : choices);
+    const asked = workspaceFor.current;
+    setD(asked?.folder === cwd && !question ? { ...choices, workspace: asked.workspace } : choices);
   }, [loaded, cwd, defaultsKey, newSessionMode, newSessionModel, newSessionEffort, lastMode, autostarting, question, questionChoices]);
 
   // Inspect the folder (git? branch?), load its branches, and pre-warm Claude Code there.
@@ -1130,7 +1148,7 @@ function LocalNewSession() {
   /** Starts the run; a failure is thrown, so the message box keeps the text and says why. */
   const runPipelineWith = async (pipelineId: string, text: string, attachments: ImageAttachment[]): Promise<void | false> => {
     if (!pipelineRoot || !text.trim()) return false;
-    const state = await startRun({ pipelineId, task: text, attachments, project: pipelineRoot, profileId, choices: runChoices() });
+    const state = await startRun({ pipelineId, task: text, attachments, project: pipelineRoot, profileId, runOn: runWith, choices: runChoices() });
     rememberPipeline(pipelineRoot, pipelineId);
     setRunAsId(null);
     useDrafts.getState().removeDraft(newDraftKey(cwd));
@@ -1226,7 +1244,10 @@ function LocalNewSession() {
         ...(fastStart && !fromLink ? { fastMode: true } : {}),
       },
       {
-        createSession: (params) => client.call('session.create', params),
+        createSession: (params) => client.call('session.create', {
+          ...params,
+          ...(sharedTab && !fromLink && params.cwd === sharedTab.cwd ? { sharedTabDraft: sharedTab.id } : {}),
+        }),
         gate: passFocusGate,
         trust: (needed) => trustRepository(client, needed),
         addProject: (path) => client.call('projects.add', { path }).then(reloadProjects),
@@ -1343,7 +1364,7 @@ function LocalNewSession() {
               label: runWithModel ? (readiness?.models.find((m) => m.value === runWithModel)?.displayName ?? runWithModel) : 'Default model',
               // Another model starts on its own effort.
               onChange: (model) => (pickForProvider(), setProviderModel(model), setProviderEffort('')),
-              choices: [{ value: '', label: 'Default model', description: `What ${PROVIDER_NAMES[runWith]} picks` }, ...(readiness?.models ?? []).map((m) => ({ value: m.value, label: m.displayName }))],
+              choices: [{ value: '', label: 'Default model', description: `What ${PROVIDER_NAMES[runWith]} picks` }, ...menuChoices(readiness?.models ?? [], runWithModel).map((m) => ({ value: m.value, label: m.displayName }))],
             }
           : {
               value: shownModel,
@@ -1498,6 +1519,8 @@ function LocalNewSession() {
 
   // The picked project has a session going: say what a queued prompt would wait for, and let "Wait for…" change it.
   const busyHere = useMemo(() => (cwd ? busyInProject(rows, cwd) : []), [rows, cwd]);
+  // A folder inside a project (a worktree, most often) with a session at work in it: starting there too is worth a thought.
+  const busyFolder = useMemo(() => (cwd && !question && !useWorktree && inspection?.path === cwd && inspection.root !== cwd ? busyInFolder(rows, cwd).length : 0), [rows, cwd, question, useWorktree, inspection]);
   const queueItems = useLater((s) => s.items);
   const lastQueued = queueItems.filter((i) => i.id !== fromLater?.id).at(-1) ?? null;
   // At the focus limit, Start queues the prompt for a free slot; otherwise it waits for its project.
@@ -1645,6 +1668,12 @@ function LocalNewSession() {
 
             {/* At the focus limit: one line. What is going is in the context, and Start adds to the queue. */}
             {!fromSchedule && <FocusLine focus={focus} now={now} queues={queuesAtLimit} expandable={layoutMode === 'stack'} />}
+            {sharedTab && (
+              <Notice tone={sharedTab.mode === 'control' ? 'accent' : 'info'} data-tab-draft
+                onDismiss={() => void client?.call('companion.cancelTabDraft', { id: sharedTab.id }).catch((error: Error) => useLinks.getState().fail(error.message))}>
+                Starting this session shares {sharedTab.origin} with {sharedTab.mode === 'control' ? 'full control' : 'read-only access'}. Dismiss to start without it. Queued prompts do not get access.
+              </Notice>
+            )}
 
             {/* Edit… on a schedule: what is open, and when it runs. Save keeps both; nothing starts. */}
             {fromSchedule && scheduleTiming && (
@@ -2004,26 +2033,29 @@ function LocalNewSession() {
               info={runWith && !planUsage ? <ProviderUsage profileId={profileId} provider={runWith} form="footer" /> : <UsageBand profileId={profileId} footer cost={!runWith} />}
               usage={usageLines.length ? { text: usageLines.map((line) => `${line.label} ${Math.round(line.percent)}%`).join(' · '), onOpen: () => openUsage(profileId) } : null}
               above={
-                <div role="status" aria-live="polite" className="empty:hidden">
-                  {switched && switchedBack && (
-                    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-accent/10 px-2 py-1 text-meta text-text" data-provider-switch-notice>
-                      <Info size={12} className="shrink-0 text-accent-ink" aria-hidden />
-                      <span className="min-w-0 flex-1">{switched.text}</span>
-                      <button
-                        type="button"
-                        className="shrink-0 text-link hover:underline"
-                        onClick={() => {
-                          pinnedProfile.current = switched.back;
-                          setProfileOverride(switched.back);
-                          setSwitched(null);
-                        }}
-                        data-provider-switch-back
-                      >
-                        Back to {switchedBack}
-                      </button>
-                    </div>
-                  )}
-                </div>
+                <>
+                  {signInTo && <BlockedError reason={signInTo} className="mt-1.5" />}
+                  <div role="status" aria-live="polite" className="empty:hidden">
+                    {switched && switchedBack && (
+                      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-accent/10 px-2 py-1 text-meta text-text" data-provider-switch-notice>
+                        <Info size={12} className="shrink-0 text-accent-ink" aria-hidden />
+                        <span className="min-w-0 flex-1">{switched.text}</span>
+                        <button
+                          type="button"
+                          className="shrink-0 text-link hover:underline"
+                          onClick={() => {
+                            pinnedProfile.current = switched.back;
+                            setProfileOverride(switched.back);
+                            setSwitched(null);
+                          }}
+                          data-provider-switch-back
+                        >
+                          Back to {switchedBack}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
               }
               onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
               disabledReason={!client ? 'Connecting to the engine…' : providerBlocked ? providerBlocked : cloning ? (canClone(cloneJob.plan) || cloneJob.stage === 'running' ? null : (cloneJob.problem ?? (cloneJob.plan ? planLine(cloneJob.plan, null).text : 'Paste a GitHub repository first'))) : !cwd ? 'Choose a folder first' : inspection && !inspection.exists ? (inspection.isFile ? 'That is a file, not a folder' : 'That folder no longer exists') : null}
@@ -2131,6 +2163,13 @@ function LocalNewSession() {
               <ShieldCheck size={13} className="shrink-0" aria-hidden />
               {startNote(githubItem.type)}
             </p>
+          )}
+
+          {busyFolder > 0 && (
+            <div className="flex min-w-0 shrink-0 items-center gap-1.5 px-2 text-meta text-text" data-folder-busy-note>
+              <TriangleAlert size={12} className="shrink-0 text-caution" aria-hidden />
+              {busyFolder === 1 ? 'Another session is' : `${busyFolder} other sessions are`} working in this folder. They can overwrite each other’s work.
+            </div>
           )}
 
           {queueLine}

@@ -68,10 +68,11 @@ export function optionsSummary(input: SummaryInput): OptionsSummary {
  * The Options row with another provider (GitHub Copilot): who runs it, its model and its mode. It works in the
  * project's folder as it is: worktrees, branches and pipelines are Claude Code's.
  */
-export function providerSummary({ provider, model, mode, orchestrator }: { provider: string; model: string; mode: string; orchestrator?: boolean }): OptionsSummary {
+export function providerSummary({ provider, model, effort, mode, orchestrator }: { provider: string; model: string; effort?: string | null; mode: string; orchestrator?: boolean }): OptionsSummary {
   const first: SummaryPart[] = [
     { text: provider, changed: true },
     { text: model, changed: false },
+    ...(effort ? [{ text: effort, changed: false }] : []),
     { text: mode, changed: false },
   ];
   const second: SummaryPart[] = [

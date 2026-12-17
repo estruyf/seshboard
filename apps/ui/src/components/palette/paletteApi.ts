@@ -63,6 +63,7 @@ import { CREATE_CANVAS } from '../savedPrompts/builtInPrompts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { startLinkedSession } from '../newSession/linkedSession.ts';
 import { toast, useToasts } from '../../state/toastStore.ts';
+import { runInBackground } from '../../state/runInBackground.ts';
 import { lastLimit } from '../focus/focusLimit.ts';
 import { addDoNotDisturb, setDoNotDisturb } from '../notifications/doNotDisturb.ts';
 import { syncStep } from '../git/gitPlan.ts';
@@ -209,7 +210,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     renameSession: () => session && usePaletteBus.getState().showDialog({ kind: 'rename-session', sessionId, title: session.title }),
     githubStart: (type, root) => usePaletteBus.getState().showDialog({ kind: 'github-start', type, root }),
     newLinkedSession: () => session?.projectRoot && startLinkedSession({ id: sessionId, title: session.title, projectRoot: session.projectRoot }),
-    startAfterSession: () => session?.projectRoot && startAfter({ id: sessionId, projectRoot: session.projectRoot }),
+    startAfterSession: () => session?.projectRoot && startAfter({ id: sessionId, projectRoot: session.projectRoot, profileId: useSessions.getState().sessions.get(sessionId)?.profileId }),
     showCatchUp: () => {
       const card = useCatchUp.getState().cards.get(sessionId);
       if (card) useCatchUp.getState().setCollapsed(card, false);
@@ -360,6 +361,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       else closeSession();
     },
     deleteSession: () => session && usePaletteBus.getState().showDialog({ kind: 'delete-session', sessionId, title: session.title }),
+    background: () => runInBackground(client, sessionId),
     stop: () => call('stop Claude', (c) => c.call('session.interrupt', { sessionId })),
     goToWaiting: () => {
       // After the palette has closed and handed focus back, or that would take it again.

@@ -50,6 +50,20 @@ describe('quick questions', () => {
     expect([...withQuestions([project('/work/app', true)], null).keys()]).toEqual(['/work/app']);
   });
 
+  it('know the new folder with each question in its own folder, and the old shared one', () => {
+    const NEW = '/Users/me/.seshboard/questions';
+    const both = [NEW, DIR];
+    expect(isQuestionsFolder(`${NEW}/2026-12-14-nuphy-lighting`, both)).toBe(true);
+    expect(isQuestionsFolder(`${DIR}/nuphy-light`, both)).toBe(true);
+    expect(isQuestionsFolder('/Users/me/.seshboard/companions', both)).toBe(false);
+    expect(isQuestionsFolder(`${DIR}/x`, NEW)).toBe(false);
+    expect(isQuestionsFolder(NEW, [])).toBe(false);
+    const map = withQuestions([project('/work/app', true), project(`${NEW}/2026-12-14-x`, false)], both);
+    expect(map.get(NEW)?.name).toBe(QUESTIONS_NAME);
+    expect(map.get(DIR)?.name).toBe(QUESTIONS_NAME);
+    expect([...map.keys()].sort()).toEqual([NEW, DIR, '/work/app'].sort());
+  });
+
   it('offer no git, project defaults or actions', () => {
     expect(sessionOptions(true)).toEqual({ git: false, addAsProject: false, projectDefaults: false, projectActions: false });
     expect(sessionOptions(false)).toEqual({ git: true, addAsProject: true, projectDefaults: true, projectActions: true });

@@ -224,7 +224,7 @@ export function ReadMode({ sessionId, title, live, cwd, reply, remote }: { sessi
                   </div>
                 ) : toolsShown && remote ? (
                   <div key={block.key} className="my-4 font-sans leading-normal" data-read-tool-block>
-                    <RemoteToolList tools={block.items.flatMap((item) => (item.kind === 'tool' ? [{ id: item.id, name: item.name, input: item.input, failed: item.result?.isError === true, result: item.result && { text: item.result.text, isError: item.result.isError, truncated: item.result.truncated } }] : []))} />
+                    <RemoteToolList tools={block.items.flatMap((item) => (item.kind === 'tool' ? [{ id: item.id, name: item.name, input: item.input, truncated: item.inputTruncated, failed: item.result?.isError === true, result: item.result && { text: item.result.text, isError: item.result.isError, truncated: item.result.truncated } }] : []))} />
                   </div>
                 ) : toolsShown ? (
                   <div key={block.key} className="my-4 font-sans text-body leading-normal" data-read-tool-block>

@@ -1,7 +1,9 @@
-import type { BackgroundTask, Capabilities, Effort, ImageAttachment, LiveStatus, ModelOption, OptionalProvider, PermissionDecision, PermissionMode, PermissionRequest, ProviderMode, ProviderQuota, RewindResult, SlashCommand, StreamDelta, TokenCounts, UsageSnapshot } from '@seshboard/protocol';
+import type { ApiRetry, BackgroundTask, Capabilities, Effort, ImageAttachment, LiveStatus, LiveStep, ModelOption, OptionalProvider, PermissionDecision, PermissionMode, PermissionRequest, ProviderMode, ProviderQuota, RewindResult, SlashCommand, StreamDelta, TokenCounts, UsageSnapshot } from '@seshboard/protocol';
 import type { SessionSource } from '../claude/sessionSource.ts';
 import type { AskText, AskUsage } from '../host/sideQuestions.ts';
 import type { RawSessionMessage } from '../claude/transcript.ts';
+import type { ToolOutputUpdate } from '../host/toolOutputs.ts';
+import type { RunScope } from '../companions/lookGuard.ts';
 
 /** How a provider keeps its sessions on disk, as far as the session index needs to know. */
 export interface ProviderFiles {
@@ -68,8 +70,8 @@ export interface ProviderAdapter {
 }
 
 /** The provider's CLI as Settings › Profiles shows it: its driver's status, else the adapter's own; null without either. */
-export function providerStatus(adapter: ProviderAdapter): Promise<DriverStatus> | null {
-  return adapter.driver?.status() ?? adapter.status?.() ?? null;
+export function providerStatus(adapter: ProviderAdapter, open?: boolean): Promise<DriverStatus> | null {
+  return adapter.driver?.status(open) ?? adapter.status?.() ?? null;
 }
 
 /** Stops an adapter's runtime and whatever else it runs. Never throws. */
@@ -92,6 +94,8 @@ export interface DriverStatus {
   login: string | null;
   /** What to do when it can't run: install it, or sign in with its CLI. Null when it can. */
   problem: string | null;
+  /** `problem` is only that it isn't signed in: its Sign in fixes it, so the app offers that where it stopped (`blocked.ts`). */
+  needsSignIn?: boolean;
 }
 
 /** What a running session tells Seshboard, in the shapes Claude Code's sessions use (`HostEvents`). */
@@ -105,16 +109,44 @@ export interface DriverEvents {
   messages(messages: RawSessionMessage[], options?: { keep?: boolean }): void;
   /** The turn started, ended, or failed (with the provider's message). */
   state(state: 'running' | 'idle' | 'error', error?: string): void;
+  /**
+   * The turn about to fail was stopped by a usage limit of the account (Codex's, Vibe's allowance, Copilot's premium
+   * requests): said just before `state('error')`, so the profile is at the limit, its queues wait, and the session
+   * offers to resume. `resetsAt` (ms) when the provider says when it resets; `resumes: false` when nothing should
+   * resume by itself (a monthly allowance, a spend limit). Said again after the error for the same failure (a reset
+   * that was read late), it merges into the limit.
+   */
+  limit?(stop: { kind: string | null; resetsAt: number | null; message: string | null; resumes?: boolean }): void;
   /** The provider asks before a tool runs; `respond` on the session answers it. */
   permission(request: Omit<PermissionRequest, 'sessionId'>): void;
   /** A request was answered or dropped (the turn was stopped). */
   permissionDone(requestId: string): void;
-  /** How full the context is, and what the session has spent in the provider's own unit (Copilot's premium requests). */
-  usage(usage: { contextTokens?: number; contextMax?: number; spent?: { amount: number; unit: string } }): void;
+  /**
+   * How full the context is (`categories`: what fills it, when the provider says), and what the session has spent in
+   * the provider's own unit (Copilot's premium requests).
+   */
+  usage(usage: { contextTokens?: number; contextMax?: number; categories?: Array<{ name: string; tokens: number }>; spent?: { amount: number; unit: string } }): void;
   /** The session's model changed (by a command, or the provider's Auto picking one). */
   model(model: string): void;
+  /** The session's mode changed by itself (Copilot leaving Plan mode once you approve its plan, or a command). */
+  mode?(mode: PermissionMode): void;
   /** The work it keeps running in the background now (shell commands, agents), for the pill and the panel. */
   tasks?(tasks: BackgroundTask[]): void;
+  /** The provider is summarising the conversation to make room (the session shows "Compacting"). */
+  compacting?(on: boolean): void;
+  /** The provider is retrying a failed model call (null: it got through); the session shows the retry line. */
+  apiRetry?(retry: ApiRetry | null): void;
+  /** The call it is in now (null: between calls), for the session's "now" line. */
+  step?(step: LiveStep | null): void;
+  /**
+   * A running tool's live output, by its card's `tool_use` id: text it printed (`append`) or its latest status line
+   * (`progress`). Null when it ended (its result has the output). Seshboard keeps a tail and sends it a few times a second.
+   */
+  toolOutput?(toolUseId: string, update: ToolOutputUpdate): void;
+  /** What the agent waits on of its own (starting its MCP servers, a safety check), for the working line; null: nothing. */
+  waiting?(text: string | null): void;
+  /** The provider's guess at your next message, after a turn (null: none); the message box offers it as a quick reply. */
+  suggestion?(text: string | null): void;
 }
 
 /** An MCP server an agent starts as a process and talks to over stdio (Seshboard's `visualize`). */
@@ -135,6 +167,8 @@ export interface DriverSessionConfig {
   permissionMode: PermissionMode;
   /** Only tools that read (a pipeline's read-only step): the driver approves nothing else by itself, whatever the mode. */
   readOnly?: boolean;
+  /** A pipeline step, a trigger or a schedule started it: nobody reads it while it runs, so it asks the agent for nothing a reader would use (Copilot's suggested reply). */
+  unattended?: boolean;
   /** MCP servers of Seshboard's the session gets besides its own, by name (Visuals in replies: `visualize`). */
   mcpServers?: Record<string, McpStdioServer>;
   /** Text for after the provider's own system prompt (Skim's marks), for a driver that takes it. */
@@ -159,6 +193,8 @@ export interface DriverSession {
    * way at its next step instead of after it.
    */
   send(text: string, attachments: readonly ImageAttachment[], steer?: boolean): Promise<string>;
+  /** False while the turn under way takes no message (Vibe's compaction): a steer waits in Up next instead. Missing: it can. */
+  canSteer?(): boolean;
   /** Switches to another of the driver's `modes`. */
   setMode(mode: PermissionMode): Promise<void>;
   /**
@@ -168,6 +204,8 @@ export interface DriverSession {
   commands(): Promise<SlashCommand[]>;
   /** What the session can use (Tools): its MCP servers, agents and skills. */
   capabilities(): Promise<Capabilities>;
+  /** Has the provider read the session's skills again (Reload skills), so a skill added meanwhile shows in `commands()`. */
+  reloadSkills?(): Promise<void>;
   /** Turns one of its MCP servers on or off, or connects it again. */
   mcp(server: string, action: 'enable' | 'disable' | 'reconnect'): Promise<void>;
   /** Stops the current turn. */
@@ -195,15 +233,21 @@ export interface ProviderDriver {
    * Claude Code's). The message box offers these; the first is the default.
    */
   modes: ProviderMode[];
-  status(): Promise<DriverStatus>;
+  /**
+   * `open`: Settings is showing this profile. A provider whose account read is costly (Vibe's starts a session, and so
+   * the config's MCP servers) reads it only then, else it answers with its last read.
+   */
+  status(open?: boolean): Promise<DriverStatus>;
   /** The account's premium requests this period (Copilot's), when the provider has them. */
   quota?(): Promise<ProviderQuota | null>;
   /**
    * The account's rate limits as Claude Code's plan usage (Codex's 5-hour and weekly windows), when the provider has
    * them: `usage.get` answers with it for the profile, `error` saying why there are none (signed out, an API key) or
-   * why the last read failed. `refresh` reads now instead of reusing a read from the last minute.
+   * why the last read failed. `refresh` reads now instead of reusing a read from the last minute. `open`: a view that
+   * shows this profile's usage is open (the Usage view); a provider whose read is costly (Vibe's) reads only then or on
+   * `refresh`, else it answers with its last read, which says when it was made (`fetchedAt`).
    */
-  planUsage?(refresh: boolean): Promise<{ usage: UsageSnapshot | null; error: string | null }>;
+  planUsage?(refresh: boolean, maxAgeMs?: number, open?: boolean): Promise<{ usage: UsageSnapshot | null; error: string | null }>;
   /** Hears every change of `planUsage` the provider reports by itself, for `usage.changed`. Returns the function that stops. */
   onPlanUsage?(listener: (usage: UsageSnapshot | null) => void): () => void;
   models(): Promise<ModelOption[]>;
@@ -216,6 +260,11 @@ export interface ProviderDriver {
   capabilities?(cwd: string): Promise<Capabilities>;
   start(config: DriverSessionConfig, events: DriverEvents): Promise<DriverSession>;
   /**
+   * The provider saves the system text with the session when it starts and takes no other on a resume (Antigravity's),
+   * so a restart can't bring a text that changed since: `systemOutdated` doesn't close an idle session for it.
+   */
+  keepsSystemText?: boolean;
+  /**
    * Ask about this session: a throwaway fork of it answers `prompt` with tools that only read, beside whatever the
    * session does, and nothing reaches its conversation. `onFork` names the fork as soon as it exists (to keep it out of
    * the sidebar); it is gone when this resolves. `spent`: what the answer cost in the provider's unit.
@@ -227,7 +276,7 @@ export interface ProviderDriver {
    * gone when this resolves. `spent`: what it cost in the provider's unit, when it says. `usage`: its tokens by model,
    * for Usage under the companion's chat; null when the provider reported none (shown as unknown, never as 0).
    */
-  look?(params: { sessionId: string; cwd: string; prompt: string; server: { name: string; config: McpStdioServer }; tools: readonly string[]; onFork(forkId: string): void }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }>;
+  look?(params: { sessionId: string; cwd: string; prompt: string; server: { name: string; config: McpStdioServer }; tools: readonly string[]; /** What it reaches: the folders it may read and the repositories gh may use. A driver that asks about each call checks it. */ scope: RunScope; onFork(forkId: string): void; /** The companion's system text (who it is, its notes index), for a provider that starts the run fresh instead of forking its chat. */ system?: string | null }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }>;
   /**
    * One question without a session (Fit with AI), as Claude Code's `HostManager.answerOnce`: `system` and `prompt` are
    * answered with no tools at all (none offered, and any the provider still asks for declined), in a folder with
@@ -236,8 +285,10 @@ export interface ProviderDriver {
    * none. Only a provider that can turn every tool off has it; Fit with AI is unavailable on the others.
    */
   answerOnce?(params: { model: string | null; system: string; prompt: string; timeoutMs: number; onStart(sessionId: string): void }): Promise<{ answer: string | null; error?: string; usage: AskUsage[] | null }>;
+  /** The cheapest model the account has (for a small helper question such as a catch-up summary), null when it can't tell: then `answerOnce` takes the default. */
+  cheapModel?(): Promise<string | null>;
   /**
-   * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's). A page can be read
+   * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's, Copilot's). A page can be read
    * for any of its sessions; a tool call needs the session running here.
    */
   mcpApps?: {

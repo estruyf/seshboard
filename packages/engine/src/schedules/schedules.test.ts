@@ -448,7 +448,8 @@ describe('scheduler', () => {
     expect(w.scheduler.nextDue()).toBeNull();
     expect(w.store.get(saved.id)).not.toBeNull();
     w.scheduler.close();
-  });
+    // Eleven days, timer by timer: 4 to 5 seconds on a slow CI machine.
+  }, 30_000);
 
   it('counts a missed run that runs once as one run', async () => {
     const w = world({ at: local(10, 19, 7) });

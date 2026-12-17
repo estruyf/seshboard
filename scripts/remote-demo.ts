@@ -13,12 +13,14 @@
  * and key in a throwaway folder, `SESHBOARD_DEMO_NAME` names the computer, `PORT` picks the port, and the line
  * `pairing-link: …` is the link to paste. A pairing link is good for two minutes, so with `SESHBOARD_DEMO_LINK_FILE`
  * a fresh one is written there every minute. New session there adds a session with the prompt as its title.
+ * `SESHBOARD_DEMO_APPROVAL=1` has "Publish the beta" also ask to save a schedule, on Seshboard's approval card.
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
+import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
 import { NO_GLOBAL_MODEL } from '../packages/engine/src/remote/remoteView.ts';
@@ -78,7 +80,8 @@ let demoCompanions: NamedCompanion[] = [
   { ...companionBase, id: 'demo-nova', name: 'Nova', projects: null, sessionId: COMPANION_CHAT, folder: '/demo/.seshboard/companions/nova', started: [
     { sessionId: 'a0000000-0000-4000-8000-000000000004', title: 'Move the login form to the new API', projectRoot: '/demo/tideline', startedAt: Date.now() - 600_000, kind: 'worker' },
     { sessionId: 'a0000000-0000-4000-8000-000000000003', title: 'Pick a cache for the tiles', projectRoot: '/demo/lighthouse', startedAt: Date.now() - 900_000, kind: 'worker' },
-  ], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'every', hours: 4 }, lastLookAt: Date.now() - 3_600_000, nextLookAt: Date.now() + 3 * 3_600_000, looking: false, looks: [{ at: Date.now() - 3_600_000, tokens: 41_000, suggestions: 1, error: null }], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', suggestions: [{ id: 'demo-suggestion-1', companionId: 'demo-nova', projectRoot: '/demo/harbor-api', text: 'The upload retry test failed three times this week. Make it wait for the upload instead of a fixed delay.', state: 'new', createdAt: Date.now() - 3_500_000 }] },
+  ], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'every', hours: 4 }, lastLookAt: Date.now() - 3_600_000, nextLookAt: Date.now() + 3 * 3_600_000, looking: false, looks: [{ at: Date.now() - 3_600_000, tokens: 41_000, suggestions: 1, error: null }], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', suggestions: [{ id: 'demo-suggestion-1', companionId: 'demo-nova', projectRoot: '/demo/harbor-api', text: 'The upload retry test failed three times this week. Make it wait for the upload instead of a fixed delay.', state: 'new', createdAt: Date.now() - 3_500_000 }],
+    questions: [{ id: 'demo-question-1', companionId: 'demo-nova', job: 'a0000000-0000-4000-8000-000000000004', question: 'Move the login form is ready on its branch, with the old endpoint still behind a flag for the mobile app. Push it to dev now, or wait until the mobile release on Friday so both go out together?', choices: ['Push to dev', 'Wait for Friday'], askedAt: Date.now() - 420_000, state: 'open' }] },
   { ...companionBase, id: 'demo-atlas', name: 'Atlas', projects: ['/demo/harbor-api'], sessionId: null, folder: '/demo/.seshboard/companions/atlas', started: [], rules: [], agent: 'Mistral Vibe', lookAvailable: true, look: { kind: 'off' }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], appearance: 'face', body: 'screen', color: 'teal', voice: 'calm', persona: '' },
 ];
 const SESSIONS: DemoSession[] = [
@@ -97,7 +100,7 @@ const SESSIONS: DemoSession[] = [
   { id: 'a0000000-0000-4000-8000-00000000000d', title: 'Plan', root: '/demo/harbor-api', branch: 'feat/webhook-retries', minutesAgo: 14, state: null, parentId: ROW_RUN },
   { id: 'a0000000-0000-4000-8000-00000000000e', title: 'Execute', root: '/demo/harbor-api', branch: 'feat/webhook-retries', minutesAgo: 0, state: 'running', parentId: ROW_RUN },
   // A companion's chat (#424): its own session, in its folder; it sits in the Companions strip, not the list.
-  { id: COMPANION_CHAT, title: 'Nova', root: '/demo/.seshboard/companions/nova', branch: 'main', minutesAgo: 3, state: 'idle' },
+  { id: COMPANION_CHAT, title: 'Nova', root: '/demo/.seshboard/companions/nova', branch: 'main', minutesAgo: 3, state: 'idle', unread: true },
 ];
 
 const HOUR = 60 * MINUTE;
@@ -267,6 +270,26 @@ let permissions: PermissionRequest[] = [
       },
     ],
   }),
+  ...(process.env.SESHBOARD_DEMO_APPROVAL
+    ? [
+        request('r-schedule', 0, 'mcp__seshboard__save_schedule', {}, {
+          title: 'Claude Code wants to save a schedule: "Upstream watch"',
+          description: 'Seshboard starts a session with this prompt each time, without asking again.',
+          // After the publish, so that stays the first thing the session asks.
+          createdAt: now - MINUTE,
+          approval: {
+            kind: 'schedule',
+            allowLabel: 'Save',
+            lines: [{ text: 'Runs', detail: 'Every weekday at 9:00', depth: 0 }, { text: 'Project', detail: 'tideline', depth: 0 }],
+            // Longer than goes with the list, so it loads when the card opens.
+            blocks: [{ label: 'Prompt', text: `Look at what changed upstream.\n${'Read each release note and say what it means for us.\n'.repeat(400)}Then stop.` }],
+            options: [{ key: 'now', label: 'Also run it now', detail: null, checked: false }],
+            editor: 'schedule',
+            draft: { name: 'Upstream watch' },
+          },
+        }),
+      ]
+    : []),
 ];
 
 /** Archived sessions and when; reopened ones and when, so they stay listed however old (as the engine's flags). */
@@ -351,14 +374,31 @@ const result = (uuid: string, id: string, output: string, minutesAgo: number): T
 });
 
 /** The finished session's prompt, written as a Markdown brief (its catch-up shows the heading as the title). */
-const BRIEF = '# Rate limits for the webhooks\n\nAdd rate limits to the webhook endpoints: **100 requests a minute** per customer.\n\n- Answer `429` with `Retry-After` past the limit\n- Tell me what you changed';
+const BRIEF = '# Rate limits for the webhooks\n\nAdd rate limits to the webhook endpoints: **100 requests a minute** per customer.\n\n- Answer `429` with `Retry-After` past the limit\n- Tell me what you changed\n\nThe issue: https://github.com/acme/webhooks/issues/42.';
+
+/** "Explain the tile renderer": its last call was stopped, with scripts in pages off. */
+const SCRIPTS_OFF = 'a0000000-0000-4000-8000-000000000007';
+
+/**
+ * A small chart Claude drew (made-up numbers), wider than a phone, with a button that asks about it. For the smoke
+ * steps (`SESHBOARD_DEMO_VISUAL`): the website's screenshots keep the conversation as it was.
+ */
+const LOAD_CHART = `<style>.wide { width: 640px; }</style>
+<div class="wide"><svg viewBox="0 0 640 160" width="640" height="160" role="img" aria-label="Requests per day">
+${[62, 88, 71, 104, 96, 120, 83].map((n, i) => `<rect x="${20 + i * 88}" y="${150 - n}" width="60" height="${n}" fill="var(--fill-accent)"></rect>`).join('')}
+</svg></div>
+<button id="ask" onclick="sendPrompt('Why was Saturday the busiest day?')">Ask about Saturday</button>
+<script>document.body.dataset.scripted = 'yes';</script>`;
+const DRAWN = process.env.SESHBOARD_DEMO_VISUAL === '1';
 
 function transcript(sessionId: string): TranscriptMessage[] {
   const p = sessionId.slice(-2);
   // A file Claude wrote, by its absolute path: the reply names it, and the app previews it through `files.read`.
   const review = join(dir, 'review.md');
+  // Seshboard stopped its agent: the phone and a paired Mac show the card for it (docs/browser.md).
+  const stopped = sessionId === SCRIPTS_OFF ? [tool(`${p}-18`, `${p}-t9`, 'mcp__browser__evaluate', { script: 'document.title' }, 33), result(`${p}-19`, `${p}-t9`, markedText(blockedResult('scripts-off')), 33)] : [];
   return [
-    text(`${p}-1`, 'user', sessionId === CATCH_UP.sessionId ? BRIEF : 'Add rate limits to the webhook endpoints. 100 requests a minute per customer, and tell me what you changed.', 40),
+    text(`${p}-1`, 'user', sessionId === CATCH_UP.sessionId ? BRIEF : 'Add rate limits to the webhook endpoints. 100 requests a minute per customer, and tell me what you changed. The issue: https://github.com/acme/webhooks/issues/42.', 40),
     text(`${p}-2`, 'assistant', "I'll look at how the webhooks are routed first.", 39),
     tool(`${p}-3`, `${p}-t1`, 'Grep', { pattern: 'router.post\\(.*webhook', path: 'src' }, 39),
     result(`${p}-4`, `${p}-t1`, 'src/webhooks/router.ts:14', 39),
@@ -376,6 +416,9 @@ function transcript(sessionId: string): TranscriptMessage[] {
     result(`${p}-16`, `${p}-t7`, '', 35),
     tool(`${p}-16a`, `${p}-t8`, 'Write', { file_path: review, content: '' }, 35),
     result(`${p}-16b`, `${p}-t8`, 'ok', 35),
+    ...(DRAWN
+      ? [tool(`${p}-16c`, `${p}-t10`, 'mcp__visualize__show_widget', { title: 'requests_per_day', loading_messages: ['Adding up the days'], widget_code: LOAD_CHART }, 35), result(`${p}-16d`, `${p}-t10`, 'Visual shown.', 35)]
+      : []),
     text(
       `${p}-17`,
       'assistant',
@@ -407,6 +450,7 @@ function transcript(sessionId: string): TranscriptMessage[] {
       ].join('\n'),
       34,
     ),
+    ...stopped,
   ];
 }
 
@@ -860,6 +904,11 @@ const hub: RemoteHub = new RemoteHub({
       demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, suggestions: c.suggestions.filter((s) => s.id !== suggestionId) } : c));
       hub.sessionsChanged();
     },
+    answerQuestion: async (id, questionId, action, choice, text) => {
+      console.log(`Nova's question: ${action} ${choice ?? text ?? ''}`);
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, questions: (c.questions ?? []).flatMap((q) => (q.id !== questionId ? [q] : action === 'not-now' ? [{ ...q, state: 'later' as const }] : [])) } : c));
+      hub.sessionsChanged();
+    },
     activity: (id) => (id === 'demo-nova' ? { today: 182_000, week: 2_400_000 } : { today: 0, week: 0 }),
     // An index (notes.md) and its topic files, as a companion keeps them.
     notes: (id, path) => {
@@ -900,13 +949,19 @@ console.log(`\nA browser paired before connects by itself at ${APP_URL}. To pair
 // For scripts (the smoke test pairs the app with it).
 console.log(`pairing-link: ${url}`);
 const linkFile = process.env.SESHBOARD_DEMO_LINK_FILE;
-if (linkFile) writeFileSync(linkFile, url);
-const renew = linkFile
-  ? setInterval(() => {
-      // Not while a pairing waits for Allow.
-      if (!hub.status().pairing.request) writeFileSync(linkFile, hub.startPairing().url);
-    }, 60_000)
-  : null;
+// A new link makes the one before it useless, so each lasts a full minute (a reader goes by the file's time).
+let renew: ReturnType<typeof setTimeout> | undefined;
+const writeLink = (link: string) => {
+  clearTimeout(renew);
+  writeFileSync(linkFile!, link);
+  renew = setTimeout(tryRenew, 60_000);
+};
+const tryRenew = () => {
+  // Not while a pairing waits for Allow.
+  if (hub.status().pairing.request) renew = setTimeout(tryRenew, 1_000);
+  else writeLink(hub.startPairing().url);
+};
+if (linkFile) writeLink(url);
 
 // Allow every phone that asks, as you would click Allow on the computer.
 const allow = setInterval(() => {
@@ -915,13 +970,13 @@ const allow = setInterval(() => {
     hub.decidePairing(asked.id, true);
     console.log(`Paired ${asked.name}. Press Ctrl+C to stop.`);
     // A link is good for one pairing: the next device (a later smoke step) gets a fresh one, once this one is done.
-    if (linkFile) setTimeout(() => writeFileSync(linkFile, hub.startPairing().url), 500);
+    if (linkFile) setTimeout(() => writeLink(hub.startPairing().url), 500);
   }
 }, 200);
 
 const stop = () => {
   clearInterval(allow);
-  if (renew) clearInterval(renew);
+  clearTimeout(renew);
   hub.stop();
   cache.close();
   process.exit(0);

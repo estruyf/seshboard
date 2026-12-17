@@ -60,7 +60,7 @@ export function App() {
       }),
   );
   const list = useSyncExternalStore(computers.subscribe, computers.list);
-  // The icons follow the computer on screen (its Settings › Theme › App icon); offline, the last one stays.
+  // The icons follow the computer on screen (its Settings › Appearance › App icon); offline, the last one stays.
   const onScreen = list.find((computer) => computer.id === currentId);
   const appIcon = onScreen?.state.kind === 'connected' ? onScreen.state.appIcon : null;
   useEffect(() => {

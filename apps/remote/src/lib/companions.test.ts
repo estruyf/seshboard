@@ -19,6 +19,18 @@ describe('companions on the phone', () => {
     expect([...companionSessionKeys(list)]).toEqual(['a:own']);
   });
 
+  it('says New reply for a reply or a card not read, and Needs you for a question of its own', () => {
+    const chat = (unread: boolean) => ({ id: 'own', unread }) as never;
+    const of = (unread: boolean, over: Partial<RemoteCompanion> = {}) => listCompanions([{ id: 'a', sessions: { sessions: [chat(unread)], companions: [companion(over)] } }])[0]!;
+    expect(of(false).unread).toBe(false);
+    expect(companionLine(of(true))).toBe('New reply');
+    expect(phoneFace(of(true))).toBe('done');
+    expect(companionLine(of(true, { working: 1, state: 'working' }))).toBe('New reply · 1 working');
+    const asking = of(true, { state: 'needs-you', asks: true });
+    expect(companionLine(asking)).toBe('Needs you');
+    expect(phoneFace(asking)).toBe('question');
+  });
+
   it('orders the strip by what needs you, then what works, paused last', () => {
     const order = stripOrder([companion({ name: 'A', paused: true, state: 'needs-you' }), companion({ name: 'B' }), companion({ name: 'C', state: 'working' }), companion({ name: 'D', state: 'needs-you' }), companion({ name: 'E' })]);
     expect(order.map((c) => c.name)).toEqual(['D', 'C', 'B', 'E', 'A']);
@@ -49,6 +61,36 @@ describe('companions on the phone', () => {
     expect(panel.needs.map((r) => [r.key, r.state, r.openKey])).toEqual([['a:w2', 'waiting', 'a:w2']]);
     expect(panel.running.map((r) => [r.key, r.state, r.computer])).toEqual([['a:w1', 'working', null]]);
     expect(panel.line).toBe('1 working · 2 waiting for you');
+  });
+
+  it('lists a read job with work pending under To follow up with what is pending, and an unread one under To review', () => {
+    const [nova] = listCompanions([
+      {
+        id: 'a',
+        sessions: {
+          companions: [
+            companion({
+              started: ['w1', 'w2', 'w3'],
+              startedSessions: [
+                { id: 'w1', title: 'Pending', startedAt: NOW - 100, followUp: { kind: 'uncommitted', label: 'Uncommitted changes' } },
+                { id: 'w2', title: 'Unread', startedAt: NOW - 90, followUp: { kind: 'unpushed', label: 'Not pushed' } },
+                { id: 'w3', title: 'Cleared', startedAt: NOW - 80 },
+              ],
+            }),
+          ],
+        },
+      },
+    ]);
+    const list = [
+      { id: 'a:w1', title: 'Pending', projectName: 'app', status: 'idle', updatedAt: NOW - 30 },
+      { id: 'a:w2', title: 'Unread', projectName: 'app', status: 'unread', updatedAt: NOW - 20 },
+      { id: 'a:w3', title: 'Cleared', projectName: 'app', status: 'idle', updatedAt: NOW - 10 },
+    ];
+    const panel = companionPanelView(nova!, list, [], NOW);
+    expect(panel.toReview.map((r) => [r.key, r.state, r.followUp])).toEqual([['a:w2', 'review', null]]);
+    expect(panel.toFollowUp.map((r) => [r.key, r.state, r.followUp])).toEqual([['a:w1', 'follow-up', 'Uncommitted changes']]);
+    expect(panel.doneToday.map((r) => r.key)).toEqual(['a:w3']);
+    expect(panel.line).toBe('1 to review · 1 to follow up');
   });
 
   it('lists the sessions it started on other computers, labelled with the computer and their last state there', () => {

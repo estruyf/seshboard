@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
-import type { PermissionDecision, RemotePrompt } from '@seshboard/protocol/remote-client';
-import { DECLINED, promptAsk, promptKind, promptText, toolLabel } from '../lib/prompts.ts';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import type { PermissionDecision, RemoteApproval, RemotePrompt } from '@seshboard/protocol/remote-client';
+import { allowApproval, allowWithPicks, approvalBlocks, DECLINED, initialPicks, promptAsk, promptKind, promptText, toolLabel } from '../lib/prompts.ts';
 import { editLines } from '../lib/transcript.ts';
 import { answer } from './answer.ts';
+import { ChoiceChip } from './ChoiceChip.tsx';
 import type { Client } from './Connected.tsx';
 import { Markdown } from './Markdown.tsx';
 import { Button, Kbd } from './ui.tsx';
@@ -28,7 +29,7 @@ export function promptTitle(prompt: RemotePrompt, agent = 'Claude'): string {
  * you", and the same choices as the card on the computer. The chevron folds it to one line to read the conversation
  * first; a new prompt opens it again. With more than one, "1 of 2" and arrows step through them.
  */
-export function DockedPrompt({ prompts, client, sessionTitle, onGone, hints = false, typing = false, agent = 'Claude' }: { prompts: RemotePrompt[]; client: Client; sessionTitle: string | undefined; onGone: () => void; /** Who asks, by its short name (Codex); Claude by default. */ agent?: string; /** Key hints on the buttons (a wide screen). */ hints?: boolean; /** The keyboard is up: one line, so the message box stays above it. */ typing?: boolean }) {
+export function DockedPrompt({ prompts, client, sessionTitle, onGone, hints = false, typing = false, agent = 'Claude', computer }: { /** The computer's name, for what can only be done there. */ computer?: string | undefined; prompts: RemotePrompt[]; client: Client; sessionTitle: string | undefined; onGone: () => void; /** Who asks, by its short name (Codex); Claude by default. */ agent?: string; /** Key hints on the buttons (a wide screen). */ hints?: boolean; /** The keyboard is up: one line, so the message box stays above it. */ typing?: boolean }) {
   const [index, setIndex] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -103,7 +104,7 @@ export function DockedPrompt({ prompts, client, sessionTitle, onGone, hints = fa
         </div>
         {!collapsed && (
           <div className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-3">
-            <PromptBody key={prompt.requestId} prompt={prompt} disabled={disabled} respond={respond} hints={hints} agent={agent} />
+            <PromptBody key={prompt.requestId} prompt={prompt} disabled={disabled} respond={respond} loadText={approvalTextFrom(client, prompt.requestId)} computer={computer} hints={hints} agent={agent} />
           </div>
         )}
       </div>
@@ -115,6 +116,10 @@ type Props = {
   prompt: RemotePrompt;
   disabled: boolean;
   respond: (decision: PermissionDecision) => Promise<void>;
+  /** One text of an approval card in full (`approvalTextFrom`). */
+  loadText: (block: number) => Promise<string>;
+  /** The computer's name, for what can only be done there. */
+  computer?: string | undefined;
   /** Key hints on the buttons: D, A, ↩ (a wide screen; the keys are in `Connected.tsx`). */
   hints?: boolean;
   /** On a card that has its own heading (the home view): no title, a question's options as chips. */
@@ -125,12 +130,132 @@ type Props = {
 
 /** A prompt's choices: a tool's Deny, Always and Allow, a question's options, or a plan's Keep planning and Start. */
 export function PromptBody(props: Props) {
+  if (props.prompt.approval) return <Approval {...props} card={props.prompt.approval} />;
   const kind = promptKind(props.prompt);
   return kind === 'question' ? <Questions {...props} /> : kind === 'plan' ? <Plan {...props} /> : <ToolPrompt {...props} />;
 }
 
+/** Loads an approval card's long texts over this connection; `requestId` is the computer's own. */
+export const approvalTextFrom = (client: Client, requestId: string) => async (block: number): Promise<string> => {
+  if (!client) throw new Error('Not connected');
+  return (await client.call('session.approvalText', { requestId, block })).text;
+};
+
+/**
+ * Seshboard's approval card, as text: what it saves or starts, its texts in full, its ticks and pickers. The long texts
+ * come when it opens, and Allow stays off until all of them are here, so nothing is approved unseen (the computer
+ * checks the same). Open in editor needs the computer.
+ */
+function Approval({ prompt, card, disabled, respond, loadText, computer, hints, compact, agent = 'Claude' }: Props & { card: RemoteApproval }) {
+  const [loaded, setLoaded] = useState<ReadonlyMap<number, string>>(new Map());
+  const [failed, setFailed] = useState(false);
+  const [ticked, setTicked] = useState<Record<string, boolean>>(() => Object.fromEntries(card.options.map((o) => [o.key, o.checked])));
+  const [picks, setPicks] = useState(() => initialPicks(card.choices));
+  const [feedback, setFeedback] = useState('');
+  const latest = useRef(loadText);
+  useEffect(() => void (latest.current = loadText));
+  const missing = card.blocks.flatMap((b, i) => (b.text === null ? [i] : [])).join(' ');
+  const load = useCallback(() => {
+    setFailed(false);
+    for (const block of missing.split(' ').filter(Boolean).map(Number)) latest.current(block).then((text) => setLoaded((all) => new Map(all).set(block, text)), () => setFailed(true));
+  }, [missing]);
+  useEffect(load, [load]);
+  const blocks = [...(card.icon?.kind === 'svg' ? [{ label: 'Icon (SVG)', text: card.icon.svg }] : []), ...approvalBlocks(card, loaded)];
+  const ready = blocks.every((b) => b.text !== null);
+  const deny = () => void respond({ behavior: 'deny', message: feedback.trim() || DECLINED });
+  return (
+    <div className="flex flex-col gap-2" data-remote-approval={card.kind} data-remote-approval-ready={ready}>
+      {compact ? <p className="text-ui font-semibold break-words">{promptTitle(prompt, agent)}</p> : <h2 className="text-title font-semibold break-words">{promptTitle(prompt, agent)}</h2>}
+      {card.description && <p className="text-ui text-muted break-words">{card.description}</p>}
+      {card.lines.length > 0 && (
+        <ul className="flex flex-col gap-1">
+          {card.lines.map((line, i) => (
+            <li key={i} className="text-ui break-words" style={{ paddingLeft: `${line.depth * 0.875}rem` }} data-remote-approval-line>
+              {line.text}
+              {line.detail && <span className="text-muted"> · {line.detail}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {/* A canvas's icon, as text: its name, or its SVG in full. */}
+      {card.icon?.kind === 'lucide' && <p className="text-ui">Icon · <span className="text-muted">{card.icon.name}</span></p>}
+      {blocks.map((block, i) => (
+        <div key={i} className="flex flex-col gap-1" data-remote-approval-block={block.label}>
+          <span className="text-meta text-muted">{block.label}</span>
+          {block.text === null ? <p className="rounded-lg bg-code p-2 text-ui text-muted">This text hasn’t arrived yet.</p> : <pre className="max-h-48 overflow-auto rounded-lg bg-code p-2 font-mono text-meta break-words whitespace-pre-wrap">{block.text}</pre>}
+        </div>
+      ))}
+      {(card.choices ?? []).map((choice) => (
+        <div key={choice.key} className="flex items-center justify-between gap-3 text-ui" data-remote-prompt-choice={choice.key}>
+          <span className="min-w-0 text-muted">{choice.label}</span>
+          <ChoiceChip
+            label={choice.label}
+            face={choice.options.find((o) => o.value === picks[choice.key])?.label ?? choice.value}
+            selected={picks[choice.key] ?? choice.value}
+            options={choice.options.map((o) => ({ value: o.value, label: o.label, ...(o.detail ? { description: o.detail } : {}) }))}
+            onPick={(value) => setPicks((now) => ({ ...now, [choice.key]: value }))}
+            placement="above"
+            disabled={disabled}
+            hook={`prompt-${choice.key}`}
+          />
+        </div>
+      ))}
+      {card.options.map((option) => {
+        const on = ticked[option.key] === true;
+        return (
+          <button
+            key={option.key}
+            type="button"
+            role="checkbox"
+            aria-checked={on}
+            disabled={disabled}
+            onClick={() => setTicked((now) => ({ ...now, [option.key]: !on }))}
+            className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors ${on ? 'border-accent-ink bg-accent/15' : 'border-edge hover:border-faint hover:bg-border/45'}`}
+            data-remote-approval-option={option.key}
+          >
+            <span aria-hidden className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border ${on ? 'border-accent-ink text-accent-ink' : 'border-edge'}`}>
+              {on && <Check className="size-3" />}
+            </span>
+            <span className="min-w-0">
+              <span className="block text-body break-words">{option.label}</span>
+              {option.detail && <span className="block text-meta text-muted break-words">{option.detail}</span>}
+            </span>
+          </button>
+        );
+      })}
+      {!ready && (
+        <p role="status" className="flex items-center gap-2 text-ui text-warn" data-remote-approval-incomplete>
+          <span className="min-w-0 flex-1">
+            {failed ? 'Some of the text didn’t arrive.' : 'Loading the rest of the text…'} {card.allowLabel} works once all of it is here.
+          </span>
+          {failed && (
+            <Button size="md" onClick={load}>
+              Try again
+            </Button>
+          )}
+        </p>
+      )}
+      <input value={feedback} onChange={(event) => setFeedback(event.target.value)} placeholder={`Or deny and tell ${agent} what to do instead`} aria-label={`What ${agent} should do instead`} className="field min-h-11 px-3 text-body pointer-fine:min-h-8" data-remote-approval-feedback />
+      {card.editor && <p className="text-meta text-muted">Open in editor on {computer ?? 'your computer'}</p>}
+      <div className="flex gap-2 pt-1">
+        <Button variant="danger" disabled={disabled} onClick={deny} className="flex-1" data-remote-deny>
+          Deny
+          {hints && <Kbd shortcut="d" />}
+        </Button>
+        <Button variant="primary" disabled={disabled || !ready} onClick={() => void respond(allowApproval(ticked, picks))} className="flex-[2]" data-remote-allow>
+          {card.allowLabel}
+          {hints && <Kbd shortcut="a" tone="on-accent" />}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function ToolPrompt({ prompt, disabled, respond, hints, compact, agent }: Props) {
   const diff = editLines(prompt.toolName, prompt.input);
+  // The card's pickers (the tool a pipeline's steps run with), text only, starting on the computer's own default.
+  const choices = prompt.choices ?? [];
+  const [picks, setPicks] = useState(() => initialPicks(prompt.choices));
   return (
     <div className="flex flex-col gap-2">
       {!compact && <h2 className="text-title font-semibold">{promptTitle(prompt, agent)}</h2>}
@@ -141,6 +266,21 @@ function ToolPrompt({ prompt, disabled, respond, hints, compact, agent }: Props)
         {diff ? diff.map((line, i) => <div key={i} className={line.kind === '+' ? 'bg-diff-added' : 'bg-diff-removed'}>{`${line.kind} ${line.text}`}</div>) : promptText(prompt)}
       </pre>
       {prompt.truncated && <p className="text-meta text-warn">This is too long to show in full. Allow approves all of it.</p>}
+      {choices.map((choice) => (
+        <div key={choice.key} className="flex items-center justify-between gap-3 text-ui" data-remote-prompt-choice={choice.key}>
+          <span className="min-w-0 text-muted">{choice.label}</span>
+          <ChoiceChip
+            label={choice.label}
+            face={choice.options.find((o) => o.value === picks[choice.key])?.label ?? choice.value}
+            selected={picks[choice.key] ?? choice.value}
+            options={choice.options.map((o) => ({ value: o.value, label: o.label, ...(o.detail ? { description: o.detail } : {}) }))}
+            onPick={(value) => setPicks((now) => ({ ...now, [choice.key]: value }))}
+            placement="above"
+            disabled={disabled}
+            hook={`prompt-${choice.key}`}
+          />
+        </div>
+      ))}
       <div className="flex gap-2 pt-1">
         {/* With Always allow, Deny and Allow take what their word needs and Always the rest, so its label fits a phone. */}
         <Button variant="danger" disabled={disabled} onClick={() => void respond({ behavior: 'deny', message: DECLINED })} className={prompt.alwaysLabel ? 'px-4!' : 'flex-1'} data-remote-deny>
@@ -152,7 +292,7 @@ function ToolPrompt({ prompt, disabled, respond, hints, compact, agent }: Props)
             <span className="truncate">{prompt.alwaysLabel}</span>
           </Button>
         )}
-        <Button variant="primary" disabled={disabled} onClick={() => void respond({ behavior: 'allow' })} className={prompt.alwaysLabel ? 'px-5!' : 'flex-[2]'} data-remote-allow>
+        <Button variant="primary" disabled={disabled} onClick={() => void respond(allowWithPicks(picks, prompt.choices))} className={prompt.alwaysLabel ? 'px-5!' : 'flex-[2]'} data-remote-allow>
           Allow
           {hints && <Kbd shortcut="a" tone="on-accent" />}
         </Button>

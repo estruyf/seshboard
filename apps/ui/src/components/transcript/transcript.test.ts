@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TranscriptMessage } from '@seshboard/protocol/client';
 import { agentReport, buildDisplayItems, groupActivity, type DisplayItem } from './displayItems.ts';
-import { activitySummary, gerund, stepLabel, toolSummary } from './toolSummary.ts';
+import { activitySummary, gerund, stepLabel, thinkingHeading, toolSummary } from './toolSummary.ts';
 import { agentForTask, agentModel, agentRuns, shownAgent, splitAgents, taskForAgent } from './agentRuns.ts';
 
 const m = (uuid: string, role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks'], parentToolUseId: string | null = null): TranscriptMessage => ({
@@ -61,8 +61,14 @@ describe('buildDisplayItems', () => {
 describe('toolSummary', () => {
   it('summarises common tools', () => {
     expect(toolSummary('Read', { file_path: '/repo/src/a.ts' }, '/repo')).toEqual({ label: 'Read', detail: 'src/a.ts' });
+    expect(toolSummary('Read', { file_path: '/repo/src/a.ts', offset: 1, limit: 240 }, '/repo')).toEqual({ label: 'Read', detail: 'src/a.ts (lines 1-240)' });
     expect(toolSummary('Bash', { command: 'npm test', description: 'Run tests' }, null)).toEqual({ label: 'Bash', detail: 'Run tests' });
     expect(toolSummary('TodoWrite', { todos: [{ status: 'completed' }, { status: 'pending' }] }, null)).toEqual({ label: 'Todos', detail: '1/2 done' });
+    expect(toolSummary('TaskCreate', { subject: 'Fix the login', description: 'long text' }, null)).toEqual({ label: 'New task', detail: 'Fix the login' });
+    expect(toolSummary('TaskUpdate', { taskId: '3', status: 'in_progress' }, null)).toEqual({ label: 'Task', detail: '#3 in progress' });
+    expect(toolSummary('TaskUpdate', {}, null)).toEqual({ label: 'Task', detail: '' });
+    expect(toolSummary('TaskList', {}, null)).toEqual({ label: 'Tasks', detail: 'the task list' });
+    expect(toolSummary('TaskStop', { task_id: 'b1' }, null)).toEqual({ label: 'Stop task', detail: 'b1' });
     expect(toolSummary('mcp__claude_ai_Notion__notion-search', { query: 'roadmap' }, null)).toEqual({ label: 'Notion · notion-search', detail: 'roadmap' });
   });
 });
@@ -77,7 +83,7 @@ describe('groupActivity', () => {
     const grouped = groupActivity([
       text('t1', 'Let me look.'),
       tool('a', 'Read', { file_path: '/r/a.ts' }),
-      { kind: 'thinking', key: 'th', at: null, text: 'hmm' },
+      { kind: 'thinking', key: 'th', at: null, text: 'hmm', subagent: false },
       tool('b', 'Bash', { command: 'ls' }),
       text('t2', 'Found it.'),
       tool('c', 'ExitPlanMode', { plan: 'Do it' }),
@@ -98,6 +104,15 @@ describe('groupActivity', () => {
   });
 });
 
+describe('thinkingHeading', () => {
+  it("reads a thought's bold first line as its heading", () => {
+    expect(thinkingHeading('**Looking up code meaning**\n\nI think I need to find it.')).toEqual({ heading: 'Looking up code meaning', rest: 'I think I need to find it.' });
+    expect(thinkingHeading('**Only a heading**')).toEqual({ heading: 'Only a heading', rest: '' });
+    expect(thinkingHeading('I think **this** matters.')).toBeNull();
+    expect(thinkingHeading('**Bold** start of a sentence.')).toBeNull();
+  });
+});
+
 describe('activitySummary', () => {
   it('counts what a run did, files once each', () => {
     expect(
@@ -109,6 +124,7 @@ describe('activitySummary', () => {
         tool('5', 'Read', { file_path: '/b' }),
       ]),
     ).toBe('Ran 2 commands, edited a file and read a file');
+    expect(activitySummary([tool('1', 'Grep'), tool('2', 'LS', { path: '/r' })])).toBe('Searched the code 2 times');
     expect(activitySummary([tool('1', 'mcp__claude_ai_Notion__notion-search')])).toBe('Used Notion');
     expect(activitySummary([{ kind: 'thinking' }])).toBe('Thought it through');
   });
@@ -125,6 +141,11 @@ describe('stepLabel', () => {
     expect(stepLabel(tool('1', 'Bash', { description: 'Read the file' }), null).present).toBe('Reading the file');
     expect(stepLabel(tool('1', 'mcp__visualize__show_widget', {}), null)).toEqual({ past: 'Draw a visual', present: 'Drawing a visual' });
     expect(stepLabel(tool('1', 'mcp__visualize__read_me', {}), null).past).toBe('Read how to draw visuals');
+    expect(stepLabel(tool('1', 'TaskCreate', { subject: 'Fix the login' }), null)).toEqual({ past: 'Add the task "Fix the login"', present: 'Adding the task "Fix the login"' });
+    expect(stepLabel(tool('1', 'TaskList', {}), null).past).toBe('Read the task list');
+    expect(stepLabel(tool('1', 'TaskGet', { taskId: '2' }), null).past).toBe('Read a task');
+    expect(stepLabel(tool('1', 'TaskUpdate', { taskId: '2' }), null).past).toBe('Update a task');
+    expect(stepLabel(tool('1', 'TaskStop', { task_id: 'b1' }), null).past).toBe('Stop a background task');
   });
 
   it('names a command without a description by what it runs, not its script', () => {

@@ -176,19 +176,39 @@ export interface PhoneJob extends JobFilterItem {
   step?: LiveStep;
 }
 
-/** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
-export const phoneJobState = (status: string): JobFilterState => (status === 'needs-you' || status === 'error' ? 'needs-you' : status === 'unread' ? 'review' : status === 'working' || status === 'background' ? 'running' : 'done');
+/**
+ * Where a job stands for the filter: waiting for you (a question, an error), to review (finished, unread), to follow up
+ * (read, with work still pending, as its computer says: `followUp`), working, or done.
+ */
+export const phoneJobState = (status: string, followUp = false): JobFilterState =>
+  status === 'needs-you' || status === 'error' ? 'needs-you' : status === 'unread' ? 'review' : status === 'working' || status === 'background' ? 'running' : followUp ? 'follow-up' : 'done';
 
 /**
  * Every job the companion started that the phone's list has (it names them), for the filter. `startedAt` is when each
  * started (`startedSessions`); an older computer doesn't say, and its jobs keep the list's order (newest last).
+ * `pending`: the jobs with work still pending (`startedSessions`' `followUp`).
  */
-export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number; step?: LiveStep | undefined }>, lanes: ReadonlyMap<string, number> = new Map(), startedAt: ReadonlyMap<string, number> = new Map(), prs: ReadonlyMap<string, JobPr> = new Map()): PhoneJob[] {
+export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number; step?: LiveStep | undefined }>, lanes: ReadonlyMap<string, number> = new Map(), startedAt: ReadonlyMap<string, number> = new Map(), prs: ReadonlyMap<string, JobPr> = new Map(), pending: ReadonlySet<string> = new Set()): PhoneJob[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   return started.flatMap((id, index) => {
     const s = byId.get(id);
-    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status), at: s.updatedAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0, pr: prs.get(id) ?? null, ...(s.step ? { step: s.step } : {}) }] : [];
+    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status, pending.has(id)), followUp: phoneJobState(s.status, pending.has(id)) === 'follow-up', at: s.updatedAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0, pr: prs.get(id) ?? null, ...(s.step ? { step: s.step } : {}) }] : [];
   });
+}
+
+/** What a question's card says it is about: a job whose thread opens, or only its title (and computer) when it can't. */
+export type QuestionJob = { kind: 'job'; job: PhoneJob } | { kind: 'title'; title: string; computer: string | null };
+
+/**
+ * The job a companion's question is about, on the phone: a chip that opens it when this computer's list has it, else its
+ * title as the computer keeps it, with its computer's name for one on another computer (the phone can't open that one).
+ */
+export function questionJob(job: string | null, jobs: readonly PhoneJob[], started: ReadonlyArray<{ id: string; title: string; computer?: { name: string } | null | undefined }>): QuestionJob | null {
+  if (!job) return null;
+  const listed = jobs.find((j) => j.id === job);
+  if (listed) return { kind: 'job', job: listed };
+  const known = started.find((s) => s.id === job);
+  return known ? { kind: 'title', title: known.title, computer: known.computer?.name ?? null } : null;
 }
 
 // --- The overview (#424, board 14) ----------------------------------------------------------------------------------
@@ -207,7 +227,7 @@ export interface PhoneRowFacts {
 
 /** A job's card or echo in the phone's overview, as on the computer (`overviewRows`). */
 export type PhoneOverviewRow<R> =
-  /** `about`: the jobs it is about, for its About chips (board 16). */
+  /** `about`: the jobs it is about, for the job chips in its header (board 17). */
   | { kind: 'row'; row: R; job: string | null; about: readonly string[] }
   | { kind: 'job-card'; key: string; job: string; count: number; latest: string | null; lastAt: number | null; fresh: boolean }
   | { kind: 'job-echo'; key: string; job: string; line: string | null; at: number };
@@ -215,7 +235,7 @@ export type PhoneOverviewRow<R> =
 /**
  * The phone's overview, by the computer's rules (boards 14 and 16): the rows about no job, one card per job after the
  * message that started it, and one echo per job whose newest report you haven't seen (`seen`), at the time it came. The
- * companion's words and yours stay, with an About chip per job they are about (`aboutOf`); a job's reports and relays
+ * companion's words and yours stay, with a chip per job they are about in their header (`aboutOf`); a job's reports and relays
  * leave, for its card and echo. `jobOf` gives a row's job; `starts` each job's starting message, by its key.
  */
 export function phoneOverview<R extends { key: string }>(rows: readonly R[], jobOf: (row: R) => string | null, starts: ReadonlyMap<string, string>, facts: (row: R) => PhoneRowFacts, seen: Readonly<Record<string, number>>, aboutOf: (row: R, job: string | null) => readonly string[] = (_row, job) => (job ? [job] : [])): Array<PhoneOverviewRow<R>> {
@@ -280,11 +300,11 @@ export function phoneOverview<R extends { key: string }>(rows: readonly R[], job
   return out;
 }
 
-/** "Since you looked" on the phone: the jobs with something unseen, those that need you first, then in review, then the newest. */
+/** The jobs with something unseen on the phone (the tray's NEW dots, `phoneTrayNews`): those that need you first, then in review, to follow up, then the newest. */
 export function phoneSinceYouLooked<J extends { id: string; state: JobFilterState }>(jobs: readonly J[], lastAt: ReadonlyMap<string, number | null>, seen: Readonly<Record<string, number>>): J[] {
   return jobs
     .filter((j) => (lastAt.get(j.id) ?? 0) > (seen[j.id] ?? 0))
-    .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || Number(b.state === 'review') - Number(a.state === 'review') || (lastAt.get(b.id) ?? 0) - (lastAt.get(a.id) ?? 0));
+    .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || Number(b.state === 'review') - Number(a.state === 'review') || Number(b.state === 'follow-up') - Number(a.state === 'follow-up') || (lastAt.get(b.id) ?? 0) - (lastAt.get(a.id) ?? 0));
 }
 
 /** A title short enough to be a common word ("Fix") is no sign of its job in the text. */
@@ -292,7 +312,7 @@ const MIN_TITLE = 4;
 
 /**
  * The jobs a companion's message names (board 16), by their ids or titles, in the order of `jobs`: a message about
- * several stays in the overview with an About chip for each. As the computer's `jobsMentioned` reads text.
+ * several stays in the overview with a chip for each in its header. As the computer's `jobsMentioned` reads text.
  */
 export function phoneJobsMentioned(text: string, jobs: ReadonlyArray<{ id: string; title: string }>): string[] {
   return jobs.flatMap((job) => {
@@ -386,3 +406,41 @@ export function phoneKeyOf(items: ReadonlyArray<{ key: string }>, uuid: string):
   return items.find((i) => i.key === uuid || i.key.startsWith(`${uuid}:`))?.key ?? null;
 }
 
+
+/** A companion message's header on the phone (board 17): the jobs it is about, and whether it starts a run about them. */
+export interface PhoneMessageHeader {
+  jobs: readonly string[];
+  /** The first of consecutive messages about the same jobs: it shows the name and the chips, the others nothing more. */
+  first: boolean;
+}
+
+/**
+ * The header of each of the companion's messages about jobs, by key, as the computer's `messageHeaders`: consecutive
+ * messages about the same jobs share one; any other row between them starts a new run. `isCompanionText` says which
+ * rows are the companion's own messages.
+ */
+export function phoneMessageHeaders<R extends { key: string }>(entries: ReadonlyArray<PhoneOverviewRow<R>>, isCompanionText: (row: R) => boolean): Map<string, PhoneMessageHeader> {
+  const out = new Map<string, PhoneMessageHeader>();
+  let run: readonly string[] | null = null;
+  for (const entry of entries) {
+    if (entry.kind !== 'row' || !isCompanionText(entry.row) || !entry.about.length) {
+      run = null;
+      continue;
+    }
+    const first = !run || run.length !== entry.about.length || run.some((job, i) => job !== entry.about[i]);
+    out.set(entry.row.key, { jobs: entry.about, first });
+    run = entry.about;
+  }
+  return out;
+}
+
+/** A header's chips on the phone: the first two jobs, and how many fold into "+n". */
+export function phoneHeaderChips(jobs: readonly string[]): { shown: readonly string[]; more: number } {
+  return { shown: jobs.slice(0, 2), more: Math.max(0, jobs.length - 2) };
+}
+
+/** The job tray's NEW dots on the phone (board 17): the jobs with something unseen (`phoneSinceYouLooked`), and their states. */
+export function phoneTrayNews<J extends { id: string; state: JobFilterState }>(jobs: readonly J[], lastAt: ReadonlyMap<string, number | null>, seen: Readonly<Record<string, number>>): { jobs: ReadonlySet<string>; states: ReadonlySet<JobFilterState> } {
+  const fresh = phoneSinceYouLooked(jobs, lastAt, seen);
+  return { jobs: new Set(fresh.map((j) => j.id)), states: new Set(fresh.map((j) => j.state)) };
+}

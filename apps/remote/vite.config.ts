@@ -6,6 +6,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 // By path, so the config's bundler takes the source in (the package's own entry is TypeScript for the app's build).
 import { APP_ICON_KEYS, appIconManifest, DEFAULT_APP_ICON, remoteManifestUrl, type WebManifest } from '../../packages/protocol/src/appIcons.ts';
+import { VISUAL_PAGE_FILE, visualFrameHtml } from '../../packages/protocol/src/visualPage.ts';
 
 /*
  * The remote app (docs/remote-access.md): built into the website, which serves it at /remote/ from Seshboard's own
@@ -25,6 +26,8 @@ const csp = [
   "img-src 'self' data:",
   "font-src 'self'",
   "manifest-src 'self'",
+  // The page Claude's visuals are drawn in (`visualPlugin`), and no other site: a visual can't send its frame elsewhere.
+  "frame-src 'self'",
   // The service worker that shows push notifications (public/sw.js).
   "worker-src 'self'",
   "connect-src 'self' wss: ws://127.0.0.1:* ws://localhost:*",
@@ -60,7 +63,7 @@ const versionPlugin: Plugin = {
 };
 
 /**
- * A manifest per app icon colourway (Settings › Theme › App icon on the computer), made from public/manifest.webmanifest
+ * A manifest per app icon colourway (Settings › Appearance › App icon on the computer), made from public/manifest.webmanifest
  * with that colourway's icons, in its folder next to them (`remoteManifestUrl`). Served by the dev server too.
  */
 const manifests = () => {
@@ -84,9 +87,28 @@ const appIconPlugin: Plugin = {
   },
 };
 
+/**
+ * The page Claude's visuals are drawn in (`PhoneVisual.tsx`), a file of its own: a `srcdoc` or blob page would take this
+ * app's CSP, which runs no inline script. It has the desktop app's policy, in a meta tag, and does nothing unless it is
+ * in a sandboxed frame. Served by the dev server too.
+ */
+const visualPlugin: Plugin = {
+  name: 'remote-visual-page',
+  generateBundle() {
+    this.emitFile({ type: 'asset', fileName: VISUAL_PAGE_FILE, source: visualFrameHtml({ phone: true }) });
+  },
+  configureServer(server) {
+    server.middlewares.use((request, response, next) => {
+      if (request.url?.split('?')[0] !== `/remote/${VISUAL_PAGE_FILE}`) return next();
+      response.setHeader('Content-Type', 'text/html; charset=utf-8');
+      response.end(visualFrameHtml({ phone: true }));
+    });
+  },
+};
+
 export default defineConfig(({ command }) => ({
   base: '/remote/',
-  plugins: [react(), tailwindcss(), cspPlugin, versionPlugin, appIconPlugin],
+  plugins: [react(), tailwindcss(), cspPlugin, versionPlugin, appIconPlugin, visualPlugin],
   // Empty while developing: there is no version.json to compare with, so nothing offers Reload.
   define: { 'import.meta.env.VITE_APP_BUILD': JSON.stringify(command === 'build' ? build : '') },
   server: { port: 5199, strictPort: true },

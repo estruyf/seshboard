@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { settingsLines, simpleCard } from './cards.ts';
+import type { PipelineStep } from '@seshboard/protocol';
+import { runCard, settingsLines, simpleCard } from './cards.ts';
 
 describe('settingsLines', () => {
   it('has no lines for no settings', () => {
@@ -45,5 +46,33 @@ describe('simpleCard', () => {
       { text: 'Its own settings', detail: '1 setting', depth: 0 },
       { text: 'tag', detail: 'ai', depth: 1 },
     ]);
+  });
+});
+
+describe('runCard', () => {
+  const step = (name: string, provider?: 'copilot'): PipelineStep => ({ kind: 'claude', name, start: 'fresh', model: null, effort: null, permissionMode: null, readOnly: false, prompt: 'Do it', actionsFirst: [], verdict: null, confirmBefore: false, approvePlan: false, ...(provider ? { provider } : {}) }) as PipelineStep;
+
+  it('names the tool that runs the steps: Claude Code unless a step names another', () => {
+    const tools = (steps: PipelineStep[]) => runCard({ name: 'P', steps, autoPush: false }, 'task', null).card.lines.find((l) => l.text === 'Steps run with')?.detail;
+    expect(tools([step('Plan'), step('Execute')])).toBe('Claude Code');
+    expect(tools([step('Plan'), step('Execute', 'copilot')])).toBe('Claude Code and GitHub Copilot');
+    expect(tools([step('Plan', 'copilot')])).toBe('GitHub Copilot');
+  });
+
+  it('says the tool in the description when there is no picker to say it', () => {
+    expect(runCard({ name: 'P', steps: [step('Plan')], autoPush: false }, 'task', null).description).toContain('Steps run with Claude Code.');
+  });
+
+  it('offers the tools in a picker set to Claude Code, in place of the line, when a provider can run it', () => {
+    const { card } = runCard({ name: 'P', steps: [step('Plan')], autoPush: false }, 'task', null, [{ value: 'claude', label: 'Claude Code' }, { value: 'cop', label: 'GitHub Copilot' }]);
+    expect(card.choices).toEqual([{ key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }, { value: 'cop', label: 'GitHub Copilot', detail: null }] }]);
+    expect(card.lines.some((l) => l.text === 'Steps run with')).toBe(false);
+    // The description doesn't name a tool the picker may change.
+    expect(runCard({ name: 'P', steps: [step('Plan')], autoPush: false }, 'task', null, [{ value: 'claude', label: 'Claude Code' }, { value: 'cop', label: 'GitHub Copilot' }]).description).not.toContain('Steps run with');
+  });
+
+  it('has no picker with only Claude Code to pick', () => {
+    const { card } = runCard({ name: 'P', steps: [step('Plan')], autoPush: false }, 'task', null, [{ value: 'claude', label: 'Claude Code' }]);
+    expect(card.choices).toBeUndefined();
   });
 });

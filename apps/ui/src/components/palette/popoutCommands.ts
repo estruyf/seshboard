@@ -236,6 +236,7 @@ const PLANS: Record<string, Plan> = {
   'continue-in-vscode': 'here',
   'close-session': 'here',
   'delete-session': 'here',
+  background: 'here',
   stop: 'here',
   retry: 'here',
   'go-to-waiting': 'here',

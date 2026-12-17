@@ -11,6 +11,7 @@ import { openRow } from '../../state/useRemoteRows.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import type { AvatarCompanion } from './CompanionAvatarView.tsx';
 import { ANSWER_LINES, ASK_FACE, askLine, companionColorVars } from './companionAsk.ts';
+import { LinkedText } from '../transcript/LinkedText.tsx';
 
 /** A companion's look, or a plain one for a companion that was deleted since (its name stays). */
 function useLook(companionId: string | null, name: string): { companion: NamedCompanion | null; look: AvatarCompanion } {
@@ -54,7 +55,9 @@ export function CompanionAskRow({ ask }: { ask: CompanionAsk }) {
             </ComputerChip>
           )}
         </p>
-        <p className="text-body whitespace-pre-wrap text-text select-text [overflow-wrap:anywhere]">{ask.text}</p>
+        <p className="text-body whitespace-pre-wrap text-text select-text [overflow-wrap:anywhere]">
+          <LinkedText text={ask.text} />
+        </p>
         {ask.attachments > 0 && (
           <p className="mt-1 flex items-center gap-1 text-meta text-muted" data-companion-ask-attachments={ask.attachments}>
             <ImageIcon size={12} aria-hidden />

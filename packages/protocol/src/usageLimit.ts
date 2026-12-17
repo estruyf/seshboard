@@ -17,6 +17,11 @@ export const UsageLimitHit = z.object({
   message: z.string().nullable(),
   /** The sessions whose turn it stopped: they show Resume now and Resume when it resets. */
   sessionIds: z.array(z.string()),
+  /**
+   * False when nothing resumes by itself once it resets: Copilot's premium requests reset monthly, so a session
+   * waits for you (Resume now) rather than for a clock. Missing: it does, given a reset time.
+   */
+  resumes: z.boolean().optional(),
 });
 export type UsageLimitHit = z.infer<typeof UsageLimitHit>;
 
@@ -52,5 +57,7 @@ export const RemoteLimitStanding = z.object({
   resumeAt: z.number().nullable(),
   /** The resume tried too often and gave up. */
   gaveUp: z.boolean(),
+  /** False: this limit never resumes a session by itself (`UsageLimitHit.resumes`). */
+  resumes: z.boolean().optional(),
 });
 export type RemoteLimitStanding = z.infer<typeof RemoteLimitStanding>;

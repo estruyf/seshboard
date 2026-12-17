@@ -1,3 +1,4 @@
+import type { FilesEntryKind, FilesFolder } from '@seshboard/protocol/client';
 import { fuzzyScore } from '../../lib/fuzzy.ts';
 
 /** A folder or file of the tree. Paths are relative to the project's folder, with `/`. */
@@ -7,6 +8,23 @@ export interface FileTreeNode {
   dir: boolean;
   /** A folder's folders, then its files, each by name. */
   children: FileTreeNode[];
+  /** Why it is dimmed: git ignores it, or it is dependencies or build output. */
+  dim?: 'ignored' | 'heavy';
+  /** A folder `files.tree` left closed, or one inside it: its children come from `files.folder`, once it is opened. */
+  lazy?: LazyState;
+}
+
+/** How far reading a closed folder is. `more`: it has more entries than were read. */
+export type LazyState = { state: 'unread' } | { state: 'loading' } | { state: 'failed'; message: string } | { state: 'read'; more: boolean };
+
+/** What was read of the closed folders, by path: the answer, `loading`, or why it failed. */
+export type FolderContents = ReadonlyMap<string, FilesFolder | 'loading' | { failed: string }>;
+
+/** What the tree shows on top of `files.list`'s files, with Show ignored files on. */
+export interface TreeExtra {
+  ignored: readonly string[];
+  closed: ReadonlyArray<{ path: string; kind: FilesEntryKind }>;
+  contents: FolderContents;
 }
 
 /** A row the tree shows: a node at its depth, open or not. */
@@ -16,12 +34,14 @@ export interface FileTreeRow {
   depth: number;
   dir: boolean;
   open: boolean;
+  dim?: 'ignored' | 'heavy';
+  lazy?: LazyState;
 }
 
 const byName = (a: FileTreeNode, b: FileTreeNode) => (a.dir === b.dir ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }) || (a.name < b.name ? -1 : 1) : a.dir ? -1 : 1);
 
-/** The tree of `files` (relative paths with `/`, as `files.list` gives them): folders first, then files, by name. */
-export function buildTree(files: readonly string[]): FileTreeNode {
+/** The tree of `files` (relative paths with `/`, as `files.list` gives them): folders first, then files, by name. `extra`: the ignored files and the closed folders. */
+export function buildTree(files: readonly string[], extra?: TreeExtra): FileTreeNode {
   const root: FileTreeNode = { name: '', path: '', dir: true, children: [] };
   const folders = new Map<string, FileTreeNode>([['', root]]);
   const folder = (path: string): FileTreeNode => {
@@ -33,13 +53,43 @@ export function buildTree(files: readonly string[]): FileTreeNode {
     folders.set(path, node);
     return node;
   };
-  for (const file of files) {
-    if (!file) continue;
+  const add = (file: string, dim?: FileTreeNode['dim']) => {
+    if (!file) return;
     const slash = file.lastIndexOf('/');
-    folder(slash < 0 ? '' : file.slice(0, slash)).children.push({ name: file.slice(slash + 1), path: file, dir: false, children: [] });
-  }
+    folder(slash < 0 ? '' : file.slice(0, slash)).children.push({ name: file.slice(slash + 1), path: file, dir: false, children: [], ...(dim ? { dim } : {}) });
+  };
+  const addClosed = (path: string, dim: FileTreeNode['dim']) => {
+    const node = folder(path);
+    if (dim) node.dim = dim;
+    const read = extra!.contents.get(path);
+    node.lazy = read === undefined ? { state: 'unread' } : read === 'loading' ? { state: 'loading' } : 'failed' in read ? { state: 'failed', message: read.failed } : { state: 'read', more: read.truncated };
+    if (read === undefined || read === 'loading' || 'failed' in read) return;
+    for (const entry of read.entries) {
+      // All that is in an ignored folder is ignored, also when a repository inside it says otherwise.
+      const inner = dim ?? (entry.kind === 'plain' ? undefined : entry.kind);
+      if (entry.dir) addClosed(`${path}/${entry.name}`, inner);
+      else add(`${path}/${entry.name}`, inner);
+    }
+  };
+  for (const file of files) add(file);
+  for (const file of extra?.ignored ?? []) add(file, 'ignored');
+  for (const { path, kind } of extra?.closed ?? []) addClosed(path, kind === 'plain' ? undefined : kind);
   for (const node of folders.values()) node.children.sort(byName);
   return root;
+}
+
+/** The closed folders on screen that are open: the only ones whose contents are read. */
+export function openLazyFolders(root: FileTreeNode, open: ReadonlySet<string>): FileTreeNode[] {
+  const out: FileTreeNode[] = [];
+  const walk = (node: FileTreeNode) => {
+    for (const child of node.children) {
+      if (!child.dir || !open.has(child.path)) continue;
+      if (child.lazy) out.push(child);
+      walk(child);
+    }
+  };
+  walk(root);
+  return out;
 }
 
 /** The folders a path is in, outermost first: `a/b/c.ts` is in `a` and `a/b`. */
@@ -76,7 +126,7 @@ export function visibleRows(root: FileTreeNode, open: ReadonlySet<string>, filte
     for (const child of node.children) {
       if (keep && !keep.has(child.path)) continue;
       const isOpen = child.dir && (keep !== null ? !closed.has(child.path) : open.has(child.path));
-      rows.push({ path: child.path, name: child.name, depth, dir: child.dir, open: isOpen });
+      rows.push({ path: child.path, name: child.name, depth, dir: child.dir, open: isOpen, ...(child.dim ? { dim: child.dim } : {}), ...(child.lazy ? { lazy: child.lazy } : {}) });
       if (isOpen) walk(child, depth + 1);
     }
   };

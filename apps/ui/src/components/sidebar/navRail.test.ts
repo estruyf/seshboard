@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NAV_RAIL_ITEMS } from '@seshboard/protocol/bridge';
-import { bottomStart, moveNavItem, navClick, navItemSelected, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases, withCompanions, type NavRailEntry } from './navRail.ts';
+import { bottomStart, moveNavItem, navClick, navItemSelected, navPageStep, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases, withCompanions, type NavRailEntry } from './navRail.ts';
 
 const ALL = { browser: true, computers: true, running: true };
 /** The rows as short text: ids, `|` for the line after Home, `~` for the space. */
@@ -80,6 +80,40 @@ describe('navItemSelected', () => {
   it('leaves Sessions unselected while a companion on the rail has its chat open', () => {
     expect(navItemSelected('sessions', { panelOpen: true, list: 'sessions', companionOpen: true })).toBe(false);
     expect(navItemSelected('browser', { panelOpen: true, list: 'browser', companionOpen: true })).toBe(true);
+  });
+});
+
+describe('navPageStep', () => {
+  const over = (settingsFrom: Parameters<typeof navPageStep>[1]['settingsFrom']) => ({ view: 'settings' as const, settingsFrom });
+
+  it('shows the page of an item whose page is not on screen', () => {
+    expect(navPageStep('sessions', { view: 'upcoming', settingsFrom: 'session' })).toBe('show');
+    expect(navPageStep('upcoming', { view: 'session', settingsFrom: 'session' })).toBe('show');
+    expect(navPageStep('projects', { view: 'session', settingsFrom: 'session' })).toBe('show');
+    expect(navPageStep('settings', { view: 'session', settingsFrom: 'session' })).toBe('show');
+  });
+
+  it('does nothing to the main area when the page is on screen, or the item has only a list', () => {
+    expect(navPageStep('sessions', { view: 'session', settingsFrom: 'session' })).toBeNull();
+    expect(navPageStep('projects', { view: 'project', settingsFrom: 'session' })).toBeNull();
+    expect(navPageStep('running', { view: 'session', settingsFrom: 'session' })).toBeNull();
+    expect(navPageStep('canvases', over('session'))).toBeNull();
+  });
+
+  it('never leaves Settings open over the page of the item you click', () => {
+    // Settings over the item's own page closes, which shows that page as it was.
+    expect(navPageStep('sessions', over('session'))).toBe('close-settings');
+    expect(navPageStep('projects', over('project'))).toBe('close-settings');
+    expect(navPageStep('projects', over('projects'))).toBe('close-settings');
+    expect(navPageStep('upcoming', over('upcoming'))).toBe('close-settings');
+    expect(navPageStep('browser', over('browser'))).toBe('close-settings');
+    // Over another page: the item's page replaces Settings.
+    expect(navPageStep('sessions', over('upcoming'))).toBe('show');
+    expect(navPageStep('activity', over('session'))).toBe('show');
+  });
+
+  it('leaves Settings to its own second click', () => {
+    expect(navPageStep('settings', over('session'))).toBeNull();
   });
 });
 

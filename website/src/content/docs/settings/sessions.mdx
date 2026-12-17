@@ -1,6 +1,6 @@
 ---
-title: Sessions
-description: When an opened session is marked read, when finished sessions move to Done, moving old Done sessions to the Trash, Claude Code's own cleanup, and an overview of every session.
+title: Projects and sessions
+description: The order of your projects, when an opened session is marked read, when finished sessions move to Done, moving old Done sessions to the Trash, and an overview of every session.
 ---
 
 import Kbd from '../../../components/Kbd.astro';
@@ -8,14 +8,20 @@ import Os from '../../../components/Os.astro';
 import { Aside } from '@astrojs/starlight/components';
 import Related from '../../../components/Related.astro';
 
-**Settings › Sessions** keeps the sidebar short. Choose when an opened session is marked read, when finished sessions move to [Done](/sessions/archived/), turn on moving old Done sessions to the <Os mac="Trash" windows="Recycle Bin" />, and see every session you have in one table.
+**Settings › Projects and sessions** keeps the sidebar short. Choose how your projects are listed, when an opened session is marked read, when finished sessions move to [Done](/sessions/archived/), turn on moving old Done sessions to the <Os mac="Trash" windows="Recycle Bin" />, and see every session you have in one table.
 
 ## Open it
 
-- In Settings, choose **Sessions** in the list on the left.
-- Click the **⋯** on the **Done** header in the sidebar and choose **Manage sessions…** (it shows only sessions in Done) or **Archive settings…**.
+- In Settings, choose **Projects and sessions** in the list on the left.
+- Click the **⋯** on the **Done** header in the sidebar and choose **Manage sessions…** (it shows only sessions in Done) or **Done settings…**.
 - Click the session count at the bottom of the sidebar.
 - Run *Manage sessions* or *Delete Done sessions…* in the command palette (<Kbd shortcut="palette.commands" />). *Delete Done sessions…* puts the keyboard on the **Delete Done sessions** switch.
+
+## Project order and cloning
+
+**Project order** sets how New session, Home and the command palette list your projects: **Recent** (the default), the ones you used last first, or **Your order**, the order you set in the [Projects view](/projects/projects-view/).
+
+**Clone from GitHub** (off by default) lets New session start a project from a GitHub URL, in the folder under **Clone into**. See [Clone from GitHub](/projects/clone-from-github/).
 
 ## Unread sessions
 
@@ -49,10 +55,10 @@ These are always kept:
 
 - pinned sessions;
 - sessions that are working or need you;
-- sessions open in another window, such as a terminal or your editor;
+- sessions that run in another app or terminal;
 - sessions with a [queued prompt](/new-session/queue/) waiting for them, or an [unsent message](/sessions/unsent-drafts/).
 
-Turning the switch on asks first: **Turn on deleting after 30 days?** says how many sessions go today and how much space that frees. **Review the N** closes the question and shows exactly those sessions in the table below, so you can unarchive or pin the ones you want to keep. **Turn on** starts it. Making the days shorter while it is on asks the same way when more sessions would go at once.
+Turning the switch on asks first: **Turn on deleting after 30 days?** says how many sessions go today and how much space that frees. **Review the N** closes the question and shows exactly those sessions in the table below, so you can reopen or pin the ones you want to keep. **Turn on** starts it. Making the days shorter while it is on asks the same way when more sessions would go at once.
 
 Seshboard checks when it starts and once a day while it is open. Each run is written to the log in [Settings › Diagnostics](/settings/#diagnostics): how many sessions moved, how much space that freed, and how many were kept.
 

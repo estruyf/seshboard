@@ -9,13 +9,14 @@ import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
 import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
 import { ChangedFile } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
-import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, LiveStepSchema, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
+import { ApiRetry, ApprovalCard, ApprovalChoice, AutoTierSchema, BackgroundTask, Effort, ElicitationCard, ImageAttachment, LiveStepSchema, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
 import { Pipeline, PipelineRun, PipelineRunStep, PushPreview } from './pipelineSchema.ts';
 import { ProfileColor } from './profiles.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
 import { MAX_COMPANION_NAME } from './companions.ts';
 import { NOTE_FILE_MAX } from './companionNotes.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
+import { MAX_CHOICE, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION } from './companionQuestion.ts';
 import { SESSION_NOTE_MAX } from './sessionNote.ts';
 import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
 import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
@@ -158,6 +159,11 @@ export const RemoteSession = z.object({
    * session it sits under; null when it was started on this computer itself. With `REMOTE_FEATURE_STARTED_BY`.
    */
   startedBy: z.string().max(200).nullable().optional(),
+  /**
+   * The companion there that started it (#424), by its id: a job, which turns unread when its turn ends. Null when none
+   * did; left out by a Seshboard from before it said (a computer reading it then goes by its companions' `started`).
+   */
+  startedByCompanion: z.string().max(200).nullable().optional().catch(undefined),
   /** The trigger that started it (#180): the bolt on its row and "Started by …" under its header. Left out when none did. */
   trigger: RemoteTriggerOriginSchema,
   /**
@@ -201,6 +207,31 @@ export type RemoteRunStep = z.infer<typeof RemoteRunStep>;
 export const RemoteRunState = z.object({ run: RemoteRun, steps: z.array(RemoteRunStep) });
 export type RemoteRunState = z.infer<typeof RemoteRunState>;
 
+/**
+ * Seshboard's approval card (`ApprovalCard`) as another device gets it, with `REMOTE_FEATURE_APPROVAL_CARDS`: the same
+ * card without its draft, which only the editor on that computer reads. Every text is the engine's. A block's `text` is
+ * null when it is too long for the list: `session.approvalText` sends it whole, and Allow waits for it. `kind` is any
+ * word, so a newer computer's card still shows.
+ */
+export const RemoteApproval = z.object({
+  kind: z.string().max(40),
+  description: z.string().nullable(),
+  allowLabel: z.string().max(40),
+  lines: z.array(z.object({ text: z.string(), detail: z.string().nullable(), depth: z.number().int().min(0).max(3) })),
+  /** `length`: how long the whole text is, so a device can tell that it has all of it. */
+  blocks: z.array(z.object({ label: z.string(), length: z.number().int().min(0), text: z.string().nullable() })),
+  options: z.array(z.object({ key: z.string(), label: z.string(), detail: z.string().nullable(), checked: z.boolean() })),
+  choices: ApprovalCard.shape.choices,
+  icon: ApprovalCard.shape.icon,
+  /** It can be changed first in an editor, on the computer it runs on only. */
+  editor: z.boolean(),
+});
+export type RemoteApproval = z.infer<typeof RemoteApproval>;
+
+/** Something a session waits on you for that this device can't be shown: what, in Seshboard's words ("save a schedule"). */
+export const RemoteWaiting = z.object({ requestId: z.string(), sessionId: z.string(), what: z.string(), createdAt: z.number() });
+export type RemoteWaiting = z.infer<typeof RemoteWaiting>;
+
 /** A permission prompt, question or plan waiting for an answer, as the card on the Mac shows it. */
 export const RemotePrompt = z.object({
   requestId: z.string(),
@@ -215,6 +246,12 @@ export const RemotePrompt = z.object({
   alwaysLabel: z.string().nullable(),
   /** What the call does, in words (a browser card's "Click “Sign in”"), when Seshboard knows better than the input. */
   detail: z.string().optional(),
+  /** The pickers of an approval card (Run pipeline's tool for the steps), with `REMOTE_FEATURE_APPROVAL_CHOICES`; answered in `updatedInput.choices`. */
+  choices: z.array(ApprovalChoice).max(4).optional(),
+  /** Seshboard's approval card, with `REMOTE_FEATURE_APPROVAL_CARDS`; `input` is empty then, and the picks are in it. */
+  approval: RemoteApproval.optional(),
+  /** An MCP server's form, with `REMOTE_FEATURE_ELICITATION_FORMS`: its answer is `updatedInput`, as the computer's card sends it. */
+  elicitation: ElicitationCard.optional(),
   createdAt: z.number(),
 });
 export type RemotePrompt = z.infer<typeof RemotePrompt>;
@@ -277,6 +314,12 @@ export const RemoteCompanion = z.object({
         lane: z.number().int().min(0).max(63).optional(),
         /** Its pull request (board 16), for the chip on its card. Left out when it has none, and by an older computer. */
         pr: z.object({ number: z.number().int(), url: z.string().max(2000), state: z.enum(['open', 'merged', 'closed']) }).optional().catch(undefined),
+        /**
+         * What it still has pending once it finished (`followUpOf`: changes not committed or pushed, its next step, a
+         * question back), until it clears or you close it with Done. Read, it waits under To follow up. Left out when
+         * nothing is pending, for one on another computer, and by an older computer.
+         */
+        followUp: z.object({ kind: z.enum(['question', 'uncommitted', 'unpushed', 'next']), label: z.string().max(300) }).optional().catch(undefined),
         /** The message of yours it started from (board 16): its uuid in the chat and its first line. Left out when none is known. */
         startedFrom: z.object({ key: z.string().max(200), excerpt: z.string().max(300) }).optional().catch(undefined),
         computer: z
@@ -296,6 +339,21 @@ export const RemoteCompanion = z.object({
     .optional(),
   /** What its background look suggests and waits for your answer, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */
   suggestions: z.array(z.object({ id: z.string().max(100), text: z.string().max(MAX_SUGGESTION), project: z.string().max(200).nullable() })).max(50).optional(),
+  /**
+   * Its open questions (ask_user, board 17), oldest first: cards under Needs you in the job tray. `later`: put off with
+   * Not now. A computer from before sends none; one that sends them answers `companion.question`.
+   */
+  questions: z.array(z.object({ id: z.string().max(100), job: z.string().max(200).nullable(), question: z.string().max(MAX_QUESTION), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), askedAt: z.number(), later: z.boolean() })).max(50).optional(),
+  /**
+   * It waits for your answer itself: an open question, or an unread card that asks you to decide. `state` is then
+   * `needs-you`. Left out when it doesn't, and by a computer from before.
+   */
+  asks: z.boolean().optional(),
+  /**
+   * When it last put a card in its chat on its own (its brief, an event), by that computer's clock; null for none. A
+   * computer from before leaves it out: its cards mark nothing.
+   */
+  newsAt: z.number().nullable().optional(),
   /** How it looks (`companionFaces.ts`): a computer from before faces sends none, and the phone draws the initial. */
   appearance: z.enum(['face', 'initial']).optional(),
   body: z.enum(COMPANION_BODIES).optional(),
@@ -337,11 +395,50 @@ export const RemoteCompanionRelay = z.object({
 });
 export type RemoteCompanionRelay = z.infer<typeof RemoteCompanionRelay>;
 
+/** A button on a companion's card (`CardAction`), as a phone gets it. */
+export const RemoteCardAction = z.object({ kind: z.string().max(40), label: z.string().max(80), arg: z.string().max(8000).optional() });
+export type RemoteCardAction = z.infer<typeof RemoteCardAction>;
+
+/** One of a companion's cards in its chat (#424, boards 22 and 23): the brief, a proposed duty or a change, what it did on its own, a draft. Text only. */
+export const RemoteCompanionCard = z.object({
+  id: z.string().max(100),
+  at: z.number(),
+  kind: z.string().max(20),
+  icon: z.string().max(20),
+  title: z.string().max(500),
+  line: z.string().max(2000),
+  items: z.array(z.object({ icon: z.string().max(20), title: z.string().max(500), line: z.string().max(2000), actions: z.array(RemoteCardAction).max(3), before: z.string().max(500).optional() })).max(30),
+  footer: z.string().max(2000).nullable(),
+  actions: z.array(RemoteCardAction).max(4),
+  state: z.string().max(20),
+  tokens: z.number().nullable(),
+});
+export type RemoteCompanionCard = z.infer<typeof RemoteCompanionCard>;
+
+/** One of a companion's duties, as the phone lists it: its words, when, its sources by name, its outcome, on or off. */
+export const RemoteDuty = z.object({
+  id: z.string().max(100),
+  name: z.string().max(200),
+  sentence: z.string().max(1000),
+  when: z.string().max(200),
+  sources: z.array(z.string().max(200)).max(20),
+  outcome: z.enum(['tell', 'draft', 'act']),
+  on: z.boolean(),
+  status: z.string().max(500),
+});
+export type RemoteDuty = z.infer<typeof RemoteDuty>;
+
+/** What a try of a duty found (Try it now). */
+export const RemoteDutyRun = z.object({ result: z.enum(['found', 'nothing', 'failed']), summary: z.string().max(500), tokens: z.number().nullable(), ms: z.number().optional(), card: z.object({ title: z.string().max(500), line: z.string().max(2000) }).nullable().optional(), error: z.string().max(500).optional() });
+export type RemoteDutyRun = z.infer<typeof RemoteDutyRun>;
+
 export const RemoteSessions = z.object({
   /** Needs you first, then working, then the most recent. */
   sessions: z.array(RemoteSession),
   /** What those sessions wait on you for, oldest first. */
   prompts: z.array(RemotePrompt),
+  /** What they wait for that can only be answered on the computer itself. Left out when there is nothing, and by an older one. */
+  waiting: z.array(RemoteWaiting).optional(),
   /**
    * The pipeline runs of the sessions listed, and the run rows (runs started from New session) the sidebar lists,
    * newest first. With `REMOTE_FEATURE_PIPELINES`.
@@ -487,12 +584,16 @@ export const RemoteProfile = z.object({
 });
 export type RemoteProfile = z.infer<typeof RemoteProfile>;
 
+/** A model in a phone's list. `efforts` (a provider's models, from `providers.ready`): the levels it takes; left out: every level. */
+export const RemoteModel = ModelOption.pick({ value: true, displayName: true, description: true, supportsEffort: true, efforts: true });
+export type RemoteModel = z.infer<typeof RemoteModel>;
+
 /**
  * New session's choices: the models, efforts and profiles, and each project's profile and defaults. A new session
  * takes the project's defaults, then its profile's, then Seshboard's own.
  */
 export const RemoteOptions = z.object({
-  models: z.array(ModelOption.pick({ value: true, displayName: true, description: true, supportsEffort: true })),
+  models: z.array(RemoteModel),
   efforts: z.array(Effort),
   modes: z.array(RemotePermissionMode),
   profiles: z.array(RemoteProfile),
@@ -670,7 +771,13 @@ export const remoteContract = {
   requests: {
     /** The first request on a connection, after the handshake. */
     hello: {
-      params: z.object({ client: z.object({ version: z.string().max(50) }) }),
+      params: z.object({
+        client: z.object({
+          version: z.string().max(50),
+          /** What this client shows beyond what every one does (`REMOTE_FEATURE_APPROVAL_CHOICES`): the computer sends it nothing it can't show. Missing from an older one. */
+          features: z.array(z.string().max(50)).max(50).optional(),
+        }),
+      }),
       result: z.object({
         app: z.object({ version: z.string() }),
         device: z.object({ id: z.string(), name: z.string() }),
@@ -679,7 +786,7 @@ export const remoteContract = {
         /** What it takes beyond what every version does (`REMOTE_FEATURE_ATTACHMENTS`); missing from an older one. */
         features: z.array(z.string().max(50)).max(50).default([]),
         /**
-         * The app icon colourway the remote app shows (`AppIconKey`; Settings › Theme › App icon there), Graphite
+         * The app icon colourway the remote app shows (`AppIconKey`; Settings › Appearance › App icon there), Graphite
          * while "Use it on your phone too" is off. Missing from an older one, and a key the phone doesn't know, is Graphite.
          */
         appIcon: z.string().max(50).optional(),
@@ -708,6 +815,11 @@ export const remoteContract = {
     'transcript.watch': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
     'transcript.unwatch': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
     /**
+     * A visual's call whole (`VISUAL_TOOL`), for one whose code a page or an update left out (`leaveOutVisuals`): a
+     * `tool_use` that says `truncated` and has no `widget_code`. Only a computer that leaves code out sends one.
+     */
+    'session.visual': { params: z.object({ sessionId: SessionId, toolUseId: z.string().min(1).max(200) }), result: z.object({ input: z.json(), truncated: z.boolean() }) },
+    /**
      * Sends a prompt, or queues it while Claude is working (`mode`, as on the Mac), with images pasted, dropped or
      * photographed, and files (`REMOTE_FEATURE_ATTACHMENTS`), which the prompt mentions by their path on the computer.
      * The text may be empty when images or files go with it (`REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY`).
@@ -735,8 +847,13 @@ export const remoteContract = {
     'session.interrupt': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
     /** Stops one of the session's background tasks (`RemoteSession.background`); Claude is told it was stopped. */
     'session.stopTask': { params: z.object({ sessionId: SessionId, taskId: z.string().min(1).max(200) }), result: z.object({}) },
-    /** Answers a permission prompt, question or plan. NOT_FOUND when it was already answered. */
-    'session.respond': { params: z.object({ requestId: z.string().min(1).max(200), decision: PermissionDecision }), result: z.object({}) },
+    /**
+     * Answers a permission prompt, question, plan or approval card. NOT_FOUND when it was already answered. Only a
+     * person's click: a call that says it is an agent's (`agent`) is refused, whatever the agents' level.
+     */
+    'session.respond': { params: z.object({ requestId: z.string().min(1).max(200), decision: PermissionDecision, agent: RemoteAgentOrigin.optional() }), result: z.object({}) },
+    /** One text of an approval card in full (`RemoteApproval.blocks` with a null `text`). With `REMOTE_FEATURE_APPROVAL_CARDS`. */
+    'session.approvalText': { params: z.object({ requestId: z.string().min(1).max(200), block: z.number().int().min(0).max(100) }), result: z.object({ text: z.string() }) },
     /** A new session in a project Seshboard knows. What it leaves out of the options is the project's default. */
     'session.create': {
       params: z
@@ -804,7 +921,12 @@ export const remoteContract = {
      */
     'providers.ready': {
       params: z.object({ profileId: ProfileId }),
-      result: z.object({ problem: z.string().nullable(), models: z.array(ModelOption.pick({ value: true, displayName: true, description: true, supportsEffort: true })) }),
+      result: z.object({
+        problem: z.string().nullable(),
+        models: z.array(RemoteModel),
+        /** The models the profile's menu hides (Settings › Profiles): a session already running on one still shows it. Left out by an older Seshboard. */
+        hidden: z.array(RemoteModel).optional(),
+      }),
     },
     /**
      * Plan usage of every Claude profile, the default first. From the computer's last check when it is less than a
@@ -1087,11 +1209,25 @@ export const remoteContract = {
     /** A companion's tokens (its chat and the sessions it started), today and over the last 7 days. With `REMOTE_FEATURE_COMPANIONS`. */
     'companion.activity': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ today: z.number(), week: z.number() }) },
     /** Answers one of a companion's suggestions: Start sends it to the companion, Not now and Never put it away. */
+    /** Answers one of a companion's questions (ask_user): a choice sends it the answer, Not now moves it under Later. `text` is your own words, with `REMOTE_FEATURE_COMPANION_OWN_ANSWER`. */
+    'companion.question': { params: z.object({ id: z.string().min(1).max(100), questionId: z.string().min(1).max(100), action: z.enum(['answer', 'not-now']), choice: z.string().max(MAX_CHOICE).optional(), text: z.string().trim().min(1).max(MAX_OWN_ANSWER).optional() }), result: z.object({}) },
     'companion.suggestion': { params: z.object({ id: z.string().min(1).max(100), suggestionId: z.string().min(1).max(100), action: z.enum(['start', 'not-now', 'never']) }), result: z.object({}) },
     /** A companion's notes, to read: its index, or one topic file by its path (`companionNotes.ts`). With `REMOTE_FEATURE_COMPANIONS`. */
     /** What you asked companions from a session (`@Nova …`) and their answers, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */
     'companion.asks': { params: z.object({ sessionId: z.string().min(1).max(200) }), result: z.object({ asks: z.array(RemoteCompanionAsk).max(500) }) },
     'companion.notes': { params: z.object({ id: z.string().min(1).max(100), path: z.string().max(300).optional() }), result: z.object({ text: z.string().max(NOTE_FILE_MAX) }) },
+    /** A companion's cards in its chat, newest first. With `REMOTE_FEATURE_COMPANION_CARDS`. */
+    'companion.cards': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ cards: z.array(RemoteCompanionCard).max(200) }) },
+    /** A button on one of its cards (Undo, Why?, Stop doing this, Change it, Just once, Discard…; `item`: one of the brief's cards). */
+    'companion.cardAction': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), action: z.enum(['open-session', 'open-url', 'message', 'later', 'run-brief', 'undo', 'why', 'stop', 'discard', 'duty-off', 'review', 'once', 'change', 'keep', 'update', 'both']), item: z.number().int().min(0).max(50).optional() }), result: z.object({}) },
+    /** Its duties, with their status. */
+    'companion.duties': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ duties: z.array(RemoteDuty).max(50) }) },
+    /** Turns a duty on or off: the one setting a phone changes. */
+    'companion.dutyOn': { params: z.object({ id: z.string().min(1).max(100), dutyId: z.string().min(1).max(100), on: z.boolean() }), result: z.object({}) },
+    /** Try it now on a proposed duty (the proposal from its card, as it came): what you would get. Saves nothing. */
+    'companion.tryDuty': { params: z.object({ id: z.string().min(1).max(100), proposal: z.string().min(2).max(8000) }), result: z.object({ run: RemoteDutyRun }) },
+    /** Saves a proposed duty, which makes it live. */
+    'companion.saveDuty': { params: z.object({ id: z.string().min(1).max(100), proposal: z.string().min(2).max(8000) }), result: z.object({ dutyId: z.string() }) },
     /** A reply from a companion's chat straight to one of its sessions, as your message there; the chat keeps a row of it. */
     // `quote`: the update it replies to; none from a job's thread (`REMOTE_FEATURE_THREAD_RELAY`).
     'companion.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), text: z.string().trim().min(1).max(MAX_PROMPT_LENGTH), quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional() }), result: z.object({}) },
@@ -1123,6 +1259,8 @@ export const remoteContract = {
     'transcript.updated': RemoteTranscriptUpdate,
     'session.stream': StreamDelta,
     'upNext.changed': z.object({ sessionId: z.string(), queue: z.array(QueuedMessage) }),
+    /** The session the phone watches went on under another id (/clear starts a new transcript): the phone shows the new one, which is listed. */
+    'session.idChanged': z.object({ from: z.string(), to: z.string() }),
     /** An answer to Ask about this session coming in, and its end: for the session the phone watches, and for questions it asked. */
     'session.ask': AskEvent,
     /** The asks from the session the phone watches changed (`companion.asks`). */
@@ -1131,6 +1269,8 @@ export const remoteContract = {
     'companion.relays': z.object({ sessionId: z.string(), relays: z.array(RemoteCompanionRelay).max(500) }),
     /** What you have seen of a companion's jobs changed, in a window or on a phone (`companion.seen`). */
     'companion.seen': z.object({ id: z.string(), seen: RemoteCompanionSeen }),
+    /** A companion's cards changed: all of them again, newest first (`companion.cards`). */
+    'companion.cards': z.object({ id: z.string(), cards: z.array(RemoteCompanionCard).max(200) }),
     /** A profile's plan usage changed (a new check on the computer). */
     'usage.changed': z.object({ profileId: z.string(), usage: UsageSnapshot.nullable() }),
     /** The usage limit standing of the session the phone watches changed. */

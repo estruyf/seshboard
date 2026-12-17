@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { Bot, ChevronDown, Eye, LoaderCircle, Plug, Square, SquareTerminal, Workflow, type LucideIcon } from 'lucide-react';
-import type { BackgroundTask } from '@seshboard/protocol/remote-client';
+import { nestedTasks, type BackgroundTask } from '@seshboard/protocol/remote-client';
 import { backgroundKind, backgroundSummary, KIND_LABEL, type BackgroundKind } from '../lib/background.ts';
 import { formatDuration } from '../lib/working.ts';
 import { Button } from './ui.tsx';
@@ -17,6 +17,7 @@ const KIND_ICON: Record<BackgroundKind, LucideIcon> = {
 /**
  * What a session keeps running after its turn, above the message box as on the computer: a green pill that says how
  * many tasks run, and opens a list of them with how long each has run and a Stop for each (`session.stopTask`).
+ * A command an agent started sits under that agent.
  */
 export function BackgroundTasks({ tasks, onStop }: { tasks: readonly BackgroundTask[]; onStop: ((taskId: string) => Promise<void>) | null }) {
   const [open, setOpen] = useState(false);
@@ -63,13 +64,14 @@ export function BackgroundTasks({ tasks, onStop }: { tasks: readonly BackgroundT
         </button>
         {open && (
           <ul id={listId} className="grid max-h-48 overflow-y-auto" data-remote-background-list>
-            {tasks.map((task) => {
+            {nestedTasks(tasks).map(({ task, depth }, index) => {
               const kind = backgroundKind(task.type);
               const Icon = KIND_ICON[kind];
               const label = task.description || KIND_LABEL[kind];
               const isStopping = stopping.has(task.taskId);
               return (
-                <li key={task.taskId} className="flex min-w-0 items-center gap-2 px-1 text-ui" data-remote-background-task={task.taskId}>
+                // A command an agent started sits under that agent, one step in. Groups sit apart.
+                <li key={task.taskId} className={`flex min-w-0 items-center gap-2 pr-1 text-ui ${depth > 0 ? 'pl-[26px]' : `pl-1 ${index > 0 ? 'mt-1.5' : ''}`}`} data-remote-background-task={task.taskId} data-remote-background-depth={depth}>
                   <Icon className="size-3.5 shrink-0 text-ok" aria-hidden />
                   <span className="min-w-0 flex-1 truncate" title={task.description}>
                     {label}

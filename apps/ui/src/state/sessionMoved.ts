@@ -1,0 +1,32 @@
+import { useEffect, useRef, useState } from 'react';
+import { useEngineConnection } from '../engine/useEngine.ts';
+import { popoutSessionMoved } from './popoutsStore.ts';
+import { readSessionView, writeSessionView } from './sessionView.ts';
+import { useWebPreview } from './webPreviewStore.ts';
+
+/**
+ * A session went on under another id (/clear): what this window keeps for it by id (its panels, its terminal panel, its
+ * browser tabs) is the new id's. The pane, the hosts and the streams follow in `useHostsSync`; main hears of it from
+ * the engine and keeps its pop-out and browser window under the new id.
+ */
+export function moveSessionState(from: string, to: string): void {
+  popoutSessionMoved(from, to);
+  useWebPreview.getState().moveOwner(from, to);
+  writeSessionView(to, readSessionView(from));
+}
+
+/** Calls `onMoved` when a session goes on under another id (/clear). */
+export function useSessionIdChanged(onMoved: (from: string, to: string) => void): void {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const latest = useRef(onMoved);
+  latest.current = onMoved;
+  useEffect(() => (client ? client.on('session.idChanged', ({ from, to }) => latest.current(from, to)) : undefined), [client]);
+}
+
+/** A window's session id, which follows the session when it goes on under another id (a pop-out, a browser window). */
+export function useFollowedSessionId(initial: string): string {
+  const [id, setId] = useState(initial);
+  useSessionIdChanged((from, to) => setId((current) => (current === from ? to : current)));
+  return id;
+}

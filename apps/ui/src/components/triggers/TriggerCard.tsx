@@ -168,7 +168,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
           )}
           {!trigger.paused && trigger.failures > 0 && trigger.lastError && (
             <p className="text-meta text-caution" data-trigger-failing>
-              The last {trigger.failures === 1 ? 'check' : `${trigger.failures} checks`} failed: {trigger.lastError}. It pauses after 5 in a row.
+              The last {trigger.failures === 1 ? 'check' : `${trigger.failures} checks`} failed: {trigger.lastError}.{trigger.failures < 5 && ' It pauses after 5 in a row, unless gh can’t be reached.'}
             </p>
           )}
           <TriggerOutcomeLine triggerId={trigger.id} events={events} />

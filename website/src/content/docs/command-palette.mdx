@@ -38,12 +38,12 @@ What you type first decides what the palette lists, as in VS Code:
 
 ## Go to a session or project
 
-With nothing typed, Go to lists your sessions under the sidebar's own headings, in its order: Needs you, Working, Pinned, To review, Open. Unsent messages come first. It can stand in for the sidebar while that is closed. Type a few letters to match session titles and project names; projects follow under **Projects**.
+With nothing typed, Go to lists your sessions under the sidebar's own headings, in its order: Waiting for you, Working, Pinned, To review, Open. Unsent messages come first. It can stand in for the sidebar while that is closed. Type a few letters to match session titles and project names; projects follow under **Projects**.
 
 - <Kbd keys="enter" /> opens the session. On a project, it starts a new session there.
 - <Kbd keys="alt+enter" /> opens the session beside the current one, in [split view](/sessions/split-view/).
 
-<Screenshot name="palette-goto" alt="The palette in Go to mode: sessions grouped as in the sidebar, with Needs you and Working on top" width={720} />
+<Screenshot name="palette-goto" alt="The palette in Go to mode: sessions grouped as in the sidebar, with Waiting for you and Working on top" width={720} />
 
 ## Commands
 
@@ -91,7 +91,7 @@ A command whose title ends in **…** asks for more: picking it shows its next s
 
 ## Every command
 
-Titles in angle brackets show the name of the current project, action or theme. The current project is the project page on screen, the open session's project, or else the project the sidebar is filtered to. "Session open" means the session view shows a session.
+Titles in angle brackets show the name of the current project, action, theme, computer or companion. The current project is the project page on screen, the open session's project, or else the project the sidebar is filtered to. "Session open" means the session view shows a session.
 
 ### General
 
@@ -101,10 +101,14 @@ Titles in angle brackets show the name of the current project, action or theme. 
 | *New session in &lt;project&gt;* | A project's page or a session is open, or the sidebar is filtered to a project | |
 | *Quick question…* | Connected to the engine | <Kbd shortcut="session.question" /> |
 | *New session in a worktree…* | Always | |
+| *New session from a GitHub repository…* | [Clone from GitHub](/projects/clone-from-github/) is on | |
+| *New session from issue…*, *New session from pull request…* | There is a current project | |
+| *New session on &lt;computer&gt;…* | Each [other computer](/other-computers/) that is connected | |
 | *Go to session…* | Always | <Kbd shortcut="palette.goto" /> |
 | *Next session* | Always | <Kbd shortcut="session.next" /> |
 | *Previous session* | Always | <Kbd shortcut="session.previous" /> |
 | *Go to next session that needs you* | Always | <Kbd shortcut="session.next-needs-you" /> |
+| *Go to the next waiting session* | Always: opens the one that waited longest | |
 | *Open or close the panel* | Always | <Kbd shortcut="sidebar.toggle" /> |
 | *Open the panel* | The panel is closed | |
 | *Close the panel* | The panel is open | |
@@ -112,10 +116,22 @@ Titles in angle brackets show the name of the current project, action or theme. 
 | *Go forward* | There is a place to go forward to | |
 | *Customize the rail…* | Always | |
 | *Home* | You are not on Home | <Kbd shortcut="home" /> |
+| *Go to Upcoming* | You are not on [Upcoming](/sessions/upcoming/) | <Kbd shortcut="upcoming" /> |
+| *Open Triggers* | You are not on the [Triggers view](/projects/triggers-view/) | <Kbd shortcut="triggers" /> |
+| *Go to Activity* | You are not on [Activity](/sessions/activity/) | <Kbd shortcut="activity" /> |
+| *Open usage* | You are not on [Usage](/usage/) | |
+| *Go to file…* | Always | <Kbd shortcut="files.quick-open" /> |
+| *Toggle terminal*, *New terminal tab* | No session is open: the window has [a terminal of its own](/terminal-changes-git/terminal/) | <Kbd shortcut="terminal.toggle" /> |
 | *Search conversations* | Always | <Kbd shortcut="search" /> |
 | *Search memory…* | Connected to the engine | |
 | *Settings* | Settings isn't open | <Kbd shortcut="settings" /> |
 | *Sidebar: Compact*, *Sidebar: Standard*, *Sidebar: Large icons* | Each one except the style in use | |
+| *Compact rows* or *Turn off compact rows* | Always | |
+| *Group sessions by project*, *by computer*, *by state* | Each one except the grouping in use | |
+| *Show only &lt;computer&gt;*, *Show &lt;computer&gt;* | Each other computer that is connected | |
+| *Turn Minimal mode on* or *off* | Always | <Kbd shortcut="view.minimal" /> |
+| *Turn code highlighting on* or *off* | Always | |
+| *Conversation: Skim*, *Conversation: Full* | The one that is not in use | |
 | *Appearance: Match System*, *Appearance: Light*, *Appearance: Dark* | Each one except the appearance in use | |
 | *Theme: &lt;name&gt;* | Each theme except the one in use | |
 | *Import theme…* | Always | |
@@ -141,51 +157,138 @@ Titles in angle brackets show the name of the current project, action or theme. 
 | *Reload MCP servers* | Connected to the engine: running sessions read their MCP servers and plugins again, for their next message | |
 | *Catch-ups: show folded* | [Catch-up summaries](/sessions/catch-up/#settings) are on, and catch-ups show in full | |
 | *Catch-ups: show in full* | Catch-up summaries are on, and catch-ups show folded | |
+| *Use saved prompt…*, *Prompt: &lt;name&gt;* | A message box is on screen and you have [saved prompts](/sessions/saved-prompts/) | |
+| *New saved prompt…* | Connected to the engine | |
+| *New companion…* | Connected to the engine | |
+| *Go to &lt;companion&gt;*, *Message &lt;companion&gt;* | Each of your [companions](/companions/overview/) | |
+| *Create a canvas…* | A message box is on screen: asks the agent there for a [canvas](/canvases/overview/) | |
+| *Sync now* | [Sync](/settings/sync/) is on | |
+| *Set up sync…* | Sync is off | |
+| *Manage sessions* | Always | |
+| *Delete Done sessions…* | Always | |
 | *Export settings…* | Always | |
 | *Import settings…* | Always | |
 | *Connect to another computer…* | Always | |
-| *VS Code extension* | Always | |
+| *VS Code extension*, *Browser extension* | Always | |
+| *Run setup again* | Always: the [first launch setup](/getting-started/first-launch/) | |
+| *What's new* | Always: what changed in [this version](/settings/updates/#whats-new) | |
 | *Engine diagnostics* | Always | |
 | *Keyboard shortcuts* | Always | <Kbd shortcut="shortcuts" /> |
 | *Focus limit: turn on* | The focus limit is off | |
 | *Focus limit: turn off* | The focus limit is on | |
 | *Focus limit: set limit…* | Always | |
 | *Unsent messages…* | You have unsent messages | |
+
+Commands that need the engine (Seshboard's background process) hide while it isn't connected.
+
+### Attention
+
+See [Attention and notifications](/settings/notifications/).
+
+| Command | Shows | Shortcut |
+|---|---|---|
+| *Attention: All*, *Push*, *Quiet* or *Pull* | Always | |
+| *Do not disturb for 1 hour* | Do not disturb is off | <Kbd shortcut="dnd.toggle" /> |
+| *Do not disturb…* or *Do not disturb: change when it ends…* | Always: lists how long, or type a time such as `14:30` or `45m` | |
+| *Do not disturb: add 30 minutes* | Do not disturb is on and has an end | |
+| *Turn off Do not disturb* | Do not disturb is on | <Kbd shortcut="dnd.toggle" /> |
+| *Notifications: turn on* or *turn off* | Always | |
+| *Sounds: turn on* or *turn off* | Always | |
+
+### Queue, schedules, triggers and pipelines
+
+| Command | Shows | Shortcut |
+|---|---|---|
+| *Queue…* | Always | |
 | *Start next in queue* | A queued item is ready | |
 | *Queue: pick one to start…* | Something is queued | |
 | *Add to queue* (in New session with a prompt) or *Add to queue…* (elsewhere, opens New session) | Connected to the engine | <Kbd shortcut="new-session.queue" /> |
+| *Schedule a session…* | Connected to the engine | |
+| *Schedules…* | Always | |
+| *Schedules: pick one…* | You have schedules | |
+| *New trigger…* | You have projects | |
+| *Triggers in &lt;project&gt;* | The current project is one of your projects | |
+| *Triggers…* | You have projects | |
+| *Triggers: pick one…* | You have triggers: run, pause, edit or duplicate one, or see its history | |
+| *Turn all triggers off*, *off for 1 hour* or *on* | What fits the switch now | |
+| *Turn all schedules off* or *on* | What fits the switch now | |
+| *Turn all automation off* | Triggers or schedules are on | |
+| *Pipelines: pick one…* | You have pipelines | |
 
-Commands that need the engine (Seshboard's background process) hide while it isn't connected.
+### Browser
+
+These show while Seshboard's [browser](/browser/overview/) is on. The ones for a page act on the tab you have in front, in the Browser view or in a session's panel.
+
+| Command | Shows | Shortcut |
+|---|---|---|
+| *Go to Browser* | You are not on the Browser view | <Kbd shortcut="browser.view" /> |
+| *New tab* | The Browser view or a session is open | <Kbd shortcut="browser.new-tab" /> |
+| *Go to tab…* | Tabs are open | |
+| *Go to address* | A tab is in front | <Kbd shortcut="browser.address" /> |
+| *Browser history* | A tab is in front | <Kbd shortcut="browser.history" /> |
+| *Back in the page*, *Forward in the page* | There is a page to go to | <Kbd shortcut="browser.back" />, <Kbd shortcut="browser.forward" /> |
+| *Reload page*, *Hard reload page* | A page is open | <Kbd shortcut="browser.reload" />, <Kbd shortcut="browser.hard-reload" /> |
+| *Stop loading the page* | The page is loading | |
+| *Find in the page* | A page is open | <Kbd shortcut="browser.find" /> |
+| *Bookmark this page* or *Edit bookmark* | A page is open | <Kbd shortcut="browser.bookmark" /> |
+| *Open bookmark…*, *Open favourite…* | You have some | |
+| *Add page to favourites* or *Remove page from favourites* | A page is open | |
+| *Pin tab* or *Unpin tab*, *Rename tab…*, *Mute tab* or *Unmute tab* | A page is open | |
+| *Close tab* | A tab is in front | <Kbd shortcut="browser.close-tab" /> |
+| *Reopen closed tab* | You closed one | <Kbd shortcut="browser.reopen-tab" /> |
+| *Copy page address*, *Open page in browser* | A page is open | |
+| *Zoom in on the page*, *Zoom out of the page*, *Page at actual size* | A page is open | |
+| *Page developer tools* | A page is open | |
+| *Clear data for this site…* | A page is open | |
+| *Clear all browsing data…* | Always | |
+| *Open browser* | A session is open | <Kbd shortcut="web.toggle" /> |
+| *Open browser in new window* | A session is open | |
+| *Show browser full size* or *beside the conversation*, *Pick an element for the message*, *Close browser* | The browser is open in the session's panel | |
 
 ### This session
 
 | Command | Shows | Shortcut |
 |---|---|---|
+| *Show catch-up* | The session has a catch-up you haven't opened | <Kbd keys="space" /> |
+| *Catch up on this session* | The session has no catch-up and isn't working | |
+| *Why is Claude asking?* | The session waits for a permission or an answer | |
 | *Rename session…* | Session open | |
+| *New session linked to this one*, *Start after this session…* | The session has a project | |
+| *Link with a session…* | Session open | |
+| *Run pipeline…* | There is a pipeline for its project | |
+| *Go to orchestrator* | An orchestrator started the session | |
 | *Pin* or *Unpin* | Session open | |
 | *Mark as done* or *Reopen* | Session open | |
 | *Note…* | Session open | |
 | *Remind me…* | Session open | |
-| *Keep awake until done* | Session running here | |
+| *Keep awake until done* or *Stop keeping awake* | Session running here | |
 | *Fork session…* | The session has a prompt or a reply | |
 | *Rewind to a message…* | The session has a prompt | |
 | *Compact context* | The session runs in Seshboard and its context isn't empty | |
 | *Change model…* | The session runs in Seshboard | |
 | *Change effort…* | The session runs in Seshboard on a model with effort | |
 | *Change permission mode…* | The session runs in Seshboard | <Kbd shortcut="mode.cycle" /> |
-| *Ask a side question…* | Session open | |
-| *Show side questions* | The session has side questions (it shows how many) | |
+| *Turn on fast mode* or *Turn off fast mode* | The session runs in Seshboard on a model with fast mode | |
+| *Ask about this session* | Session open: opens [Ask](/sessions/ask/) beside it | |
+| *Previous prompt*, *Next prompt* | Session open | <Kbd shortcut="transcript.prompt-previous" />, <Kbd shortcut="transcript.prompt-next" /> |
+| *Read the last reply* | Claude has replied | <Kbd shortcut="read.toggle" /> |
 | *Copy last reply* | Claude has replied | |
 | *Remember this…* | Claude has replied | |
 | *Quote in reply* | Claude has replied | |
+| *Preview last written file* | Claude wrote a file Seshboard can show | |
 | *Copy session id* | Session open | |
 | *Check transcript…* | Session open | |
 | *Toggle terminal* | Session open | <Kbd shortcut="terminal.toggle" /> |
 | *New terminal tab* | The session has a folder | |
+| *Show side panel* | Session open | |
 | *Toggle agents* | Session open | <Kbd shortcut="agents.toggle" /> |
 | *Toggle commands* | Session open | <Kbd shortcut="commands.toggle" /> |
-| *Toggle changes* | The session has a folder | <Kbd shortcut="changes.toggle" /> |
+| *Toggle Files* | The session has a folder | <Kbd shortcut="files.toggle" /> |
+| *Search in files* | The session has a folder | <Kbd shortcut="files.search" /> |
+| *Toggle changes* | The session's folder is in a git repository | <Kbd shortcut="changes.toggle" /> |
+| *Open web preview*, *Reload web preview* | Seshboard's browser is off | <Kbd shortcut="web.toggle" /> |
 | *Tools: MCP servers, skills, agents, plugins* | The session has a folder | |
+| *Open in new window* | Session open | <Kbd shortcut="session.new-window" /> |
 | *Open folder in editor* | The session has a folder | <Kbd shortcut="editor.open" /> |
 | *Reveal folder in <Os mac="Finder" windows="File Explorer" />* | The session has a folder | |
 | *Add context…* | A message box is on screen | <Kbd shortcut="composer.add-context" /> |
@@ -193,6 +296,7 @@ Commands that need the engine (Seshboard's background process) hide while it isn
 | *Close session* | Session open | |
 | *Delete session…* | Session open | |
 | *Try again* | Claude Code [failed before it got your message](/sessions/conversation/#when-claude-code-fails) | |
+| *Run in background* | Claude runs a command or an agent | <Kbd shortcut="claude.background" /> |
 | *Stop Claude* | Claude is working in Seshboard | <Kbd shortcut="claude.stop" /> |
 | *Go to the permission* or *Go to the question* | The session needs you | |
 
@@ -201,7 +305,9 @@ Commands that need the engine (Seshboard's background process) hide while it isn
 | Command | Shows |
 |---|---|
 | *Commit…* | There are changed files |
-| *Create pull request…* | The branch can have a pull request |
+| *Create pull request…* or *View pull request #&lt;number&gt;* | The branch can have a pull request, or has one |
+| *Fix failing checks with Claude* | A check on the pull request failed |
+| *Submit review comments* | You wrote comments on the changes |
 | *Sync with remote* | The repository has a remote |
 | *Switch branch…* | Not a worktree, and Claude isn't working |
 | *Stage all* | There are unstaged changes |
@@ -249,7 +355,7 @@ Commands that need the engine (Seshboard's background process) hide while it isn
 
 ### Settings
 
-While Settings is open, the palette lists a *Settings: &lt;page&gt;* command for each page, in the order of [Settings' menu](/settings/#how-its-organised): *Settings: General*, *Settings: Theme*, *Settings: Sidebar*, *Settings: Notifications*, *Settings: Focus*, *Settings: Conversation*, *Settings: Claude profiles*, *Settings: Usage*, *Settings: Memory*, *Settings: Projects*, *Settings: Sessions*, *Settings: Prompts*, *Settings: Pipelines*, *Settings: VS Code*, *Settings: Remote*, *Settings: Mods*, *Settings: Backup*, *Settings: Diagnostics* and *Settings: About*, each except the page you are on.
+While Settings is open, the palette lists a *Settings: &lt;page&gt;* command for each page, in the order of [Settings' menu](/settings/#how-its-organised): *Settings: Overview*, *General*, *Appearance*, *Attention*, *Browser* (while the browser is on), *Projects and sessions*, *Profiles*, *New sessions*, *Conversation*, *Usage*, *Memory*, *Remote*, *Extensions*, *Sync and backup*, *Prompts*, *Pipelines*, *Triggers*, *Companions*, *Canvases*, *Mods*, *Diagnostics* and *About*, each except the page you are on.
 
 <Aside>
 Every key is also on the shortcuts sheet (<Kbd shortcut="shortcuts" />) and in [Keyboard shortcuts](/keyboard-shortcuts/).
@@ -261,7 +367,7 @@ In a [session's own window](/sessions/own-window/#the-command-palette-in-the-win
 
 ## Settings
 
-*Project order* in [Settings → Projects](/settings/#projects) sets how the palette lists your projects: most recent first, or in your order.
+*Project order* in [Settings › Projects and sessions](/settings/#projects-and-sessions) sets how the palette lists your projects: most recent first, or in your order.
 
 ## Related
 

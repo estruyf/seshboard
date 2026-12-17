@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BUILT_IN_PIPELINES, checkRemoteSessions, RemoteSessions, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
-import { agentLinksOf, projectIdOf, remoteCompanions, remoteMessage, remoteRuns, remoteSessions, type LinkWithComputer } from './remoteView.ts';
+import { BUILT_IN_PIPELINES, defaultWork, checkRemoteSessions, RemoteSessions, type ApprovalCard, type ApprovalChoice, type NamedCompanion, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
+import { agentLinksOf, jobFollowUps, leaveOutVisuals, projectIdOf, providerModelLists, remoteArchived, remoteCompanions, remotePrompt, remoteMessage, remoteRuns, remoteSessions, REMOTE_SESSION_LIMIT, type LinkWithComputer } from './remoteView.ts';
 
 const msg = (role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks']): TranscriptMessage => ({ uuid: 'm1', role, timestamp: 1, parentToolUseId: null, model: null, blocks });
 const user = (text: string) => remoteMessage(msg('user', [{ type: 'text', text }]));
@@ -13,6 +13,26 @@ describe('remoteMessage usage', () => {
 
   it('leaves usage out when Claude Code reported none', () => {
     expect(remoteMessage(msg('assistant', [{ type: 'text', text: 'Done.' }]))).not.toHaveProperty('usage');
+  });
+});
+
+describe('leaveOutVisuals', () => {
+  const visual = (id: string, size: number) => ({ ...remoteMessage(msg('assistant', [{ type: 'tool_use', id, name: 'mcp__visualize__show_widget', input: { title: id, widget_code: 'x'.repeat(size) }, truncated: false }])), uuid: id });
+  const codes = (messages: ReturnType<typeof visual>[]) => messages.map((m) => (m.blocks[0]!.type === 'tool_use' ? ((m.blocks[0]!.input as Record<string, unknown>).widget_code as string | undefined)?.length : null));
+
+  it('sends all the code while it is little, and the newest once it is a lot, with the titles of the rest', () => {
+    const messages = [visual('a', 10), visual('b', 60), visual('c', 60)];
+    expect(leaveOutVisuals(messages)).toEqual(messages);
+    const some = leaveOutVisuals(messages, 100);
+    expect(codes(some)).toEqual([undefined, undefined, 60]);
+    expect(some[0]!.blocks[0]).toMatchObject({ id: 'a', input: { title: 'a' }, truncated: true });
+    // What was read from the transcript stays whole.
+    expect(codes(messages)).toEqual([10, 60, 60]);
+  });
+
+  it('leaves other calls alone', () => {
+    const write = remoteMessage(msg('assistant', [{ type: 'tool_use', id: 'w', name: 'Write', input: { widget_code: 'x'.repeat(200) }, truncated: false }]));
+    expect(leaveOutVisuals([write], 100)).toEqual([write]);
   });
 });
 
@@ -136,6 +156,18 @@ describe('remoteSessions with runs', () => {
     expect(second).not.toHaveProperty('looseEnds');
   });
 
+  it('names the companion that started a job, for the computer that shows it to decide it is unread when it ends', () => {
+    const list = remoteSessions(
+      { summaries: [{ ...summary('job', null), startedByCompanion: 'innie' }, summary('plain', null)], live: [], hosts: [] },
+      { archiveAfterDays: 7, scope: 'switchboard', projectNames: new Map(), now: NOW },
+    );
+    const parsed = RemoteSessions.parse(list);
+    expect(Object.fromEntries(parsed.sessions.map((s) => [s.id, s.startedByCompanion]))).toEqual({ job: 'innie', plain: null });
+    // From an older computer, without the field, it reads as before.
+    const { startedByCompanion: _gone, ...older } = parsed.sessions[0]!;
+    expect(RemoteSessions.parse({ ...parsed, sessions: [older] }).sessions[0]).not.toHaveProperty('startedByCompanion');
+  });
+
   it('says who started each session from afar, and its steps, and nobody for one started here', () => {
     const list = remoteSessions(
       { summaries: [summary('parent', null), summary('plan', 'parent'), summary('here', null)], live: [], hosts: [] },
@@ -249,18 +281,57 @@ describe('agentLinksOf (#419 phase 3)', () => {
   });
 });
 
+describe('a companion’s chat in the list (#424)', () => {
+  const DAY = 86_400_000;
+  const summary = (id: string, updatedAt: number, over: Partial<SessionSummary> = {}) =>
+    ({ id, title: id, customTitle: null, cwd: ROOT, projectRoot: ROOT, gitBranch: null, worktree: null, updatedAt, unread: false, pinned: false, archivedAt: null, restoredAt: null, inApp: true, profileId: null, parentId: null, ...over }) as unknown as SessionSummary;
+  const mrTime = { id: 'c1', name: 'MrTime', projects: [ROOT], sessionId: 'chat', paused: false, started: [], suggestions: [], questions: [] } as unknown as NamedCompanion;
+  const options = { archiveAfterDays: 7, scope: 'switchboard' as const, projectNames: new Map(), now: NOW };
+  // Its chat idle for a month: its duties and looks run in sessions of their own, so the chat itself ages into Done.
+  const sources = { summaries: [summary('chat', NOW - 30 * DAY), summary('old', NOW - 30 * DAY), summary('work', NOW)], live: [], hosts: [] };
+
+  it('lists a companion’s chat however long it was idle, and keeps other old sessions in Done', () => {
+    // Before the fix: the chat went to Done with the rest, so the computer refused to read it or take a message for it.
+    expect(remoteSessions(sources, options).sessions.map((s) => s.id)).toEqual(['work']);
+    const list = remoteSessions(sources, { ...options, companions: [mrTime] });
+    expect(list.sessions.map((s) => s.id)).toEqual(['work', 'chat']);
+    expect(list.companions?.[0]?.sessionId).toBe('chat');
+    expect(remoteArchived(sources, { ...options, companions: [mrTime] }).map((s) => s.id)).toEqual(['old']);
+  });
+
+  it('lists it past the most sessions a list has, and one marked done too', () => {
+    const many = Array.from({ length: REMOTE_SESSION_LIMIT + 5 }, (_, i) => summary(`s${i}`, NOW - i));
+    const list = remoteSessions({ summaries: [...many, summary('chat', NOW - 30 * DAY, { archivedAt: NOW - 29 * DAY })], live: [], hosts: [] }, { ...options, companions: [mrTime] });
+    expect(list.sessions).toHaveLength(REMOTE_SESSION_LIMIT + 1);
+    expect(list.sessions.at(-1)?.id).toBe('chat');
+  });
+});
+
 describe('remoteCompanions', () => {
   it('names projects without folders, lifts the state by what its sessions need, and passes the check', () => {
-    const nova = { id: 'c1', name: 'Nova', projects: ['/work/app'], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: 'own', paused: false, folder: '/home/me/.seshboard/companions/c1', createdAt: 1, started: [{ sessionId: 'w1', title: 'Fix', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const, lane: 0 }, { sessionId: 'w2', title: 'Docs', projectRoot: '/work/app', startedAt: 3, kind: 'worker' as const, lane: 0 }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [{ id: 's1', companionId: 'c1', projectRoot: '/work/app', text: 'Fix the CI', state: 'new' as const, createdAt: 4 }] , appearance: 'face' as const, body: 'screen' as const, color: 'teal' as const, voice: 'calm' as const, persona: '', reach: 'projects' as const, folders: [], pinnedToRail: false, railOrder: null };
+    const nova = { id: 'c1', name: 'Nova', projects: ['/work/app'], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: 'own', paused: false, folder: '/home/me/.seshboard/companions/c1', createdAt: 1, started: [{ sessionId: 'w1', title: 'Fix', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const, lane: 0 }, { sessionId: 'w2', title: 'Docs', projectRoot: '/work/app', startedAt: 3, kind: 'worker' as const, lane: 0 }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, work: defaultWork(), usage: { wakes: 0, tokens: 0 }, sources: [], duties: [], lastLookAt: null, nextLookAt: null, looking: false, looks: [], questions: [], suggestions: [{ id: 's1', companionId: 'c1', projectRoot: '/work/app', text: 'Fix the CI', state: 'new' as const, createdAt: 4 }] , appearance: 'face' as const, body: 'screen' as const, color: 'teal' as const, voice: 'calm' as const, persona: '', reach: 'projects' as const, folders: [], pinnedToRail: false, railOrder: null };
     const [companion] = remoteCompanions([nova], [{ id: 'own', status: 'idle' }, { id: 'w1', status: 'working' }, { id: 'w2', status: 'needs-you' }], new Map([['/work/app', 'App']]));
-    expect(companion).toEqual({ id: 'c1', name: 'Nova', sessionId: 'own', projects: 'App', paused: false, state: 'needs-you', working: 1, needsYou: 1, started: ['w1', 'w2'], startedSessions: [{ id: 'w1', title: 'Fix', startedAt: 2, lane: 0 }, { id: 'w2', title: 'Docs', startedAt: 3, lane: 0 }], suggestions: [{ id: 's1', text: 'Fix the CI', project: 'App' }], appearance: 'face', body: 'screen', color: 'teal' });
+    expect(companion).toEqual({ id: 'c1', name: 'Nova', sessionId: 'own', projects: 'App', paused: false, state: 'needs-you', working: 1, needsYou: 1, started: ['w1', 'w2'], startedSessions: [{ id: 'w1', title: 'Fix', startedAt: 2, lane: 0 }, { id: 'w2', title: 'Docs', startedAt: 3, lane: 0 }], suggestions: [{ id: 's1', text: 'Fix the CI', project: 'App' }], newsAt: null, questions: [], appearance: 'face', body: 'screen', color: 'teal' });
     expect(JSON.stringify(companion)).not.toContain('/work');
     expect(checkRemoteSessions({ sessions: [], prompts: [], companions: [companion] })?.dropped).toBe(0);
     expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [companion] }).success).toBe(true);
   });
 
+  it('needs you for an open question or an unread card to decide on, not for one put off or a plain card, and says when its last card came', () => {
+    const nova = { id: 'c1', name: 'Nova', projects: null, sessionId: 'own', paused: false, started: [], suggestions: [], questions: [], newsAt: 7 } as unknown as NamedCompanion;
+    const question = (state: 'open' | 'later') => ({ id: 'q', companionId: 'c1', job: null, question: 'Ship it?', choices: ['Yes'], askedAt: 1, state });
+    const of = (c: NamedCompanion, decides = false) => remoteCompanions([c], [{ id: 'own', status: 'unread' }], new Map(), undefined, [], undefined, () => decides)[0]!;
+    expect(of(nova)).toMatchObject({ state: 'idle', newsAt: 7 });
+    expect(of(nova).asks).toBeUndefined();
+    expect(of({ ...nova, questions: [question('later')] })).toMatchObject({ state: 'idle' });
+    expect(of({ ...nova, questions: [question('open')] })).toMatchObject({ state: 'needs-you', asks: true, needsYou: 0 });
+    expect(of(nova, true)).toMatchObject({ state: 'needs-you', asks: true });
+    expect(checkRemoteSessions({ sessions: [], prompts: [], companions: [of(nova, true)] })?.dropped).toBe(0);
+    expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [of(nova, true)] }).success).toBe(true);
+  });
+
   it('sends the sessions it started on other computers with their computer and last state there, and counts them', () => {
-    const nova = { id: 'c1', name: 'Nova', projects: ['/work/app'], profileId: null, model: null, effort: null, instructions: '', sessionId: 'own', paused: false, folder: '/f', createdAt: 1, started: [{ sessionId: 'remote:m1:x1', title: 'Windows smoke', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const, lane: 0 }, { sessionId: 'remote:m1:x2', title: 'Asks there', projectRoot: '/work/app', startedAt: 3, kind: 'worker' as const, lane: 0 }, { sessionId: 'remote:gone:x3', title: 'Unpaired', projectRoot: '/work/app', startedAt: 4, kind: 'worker' as const, lane: 0 }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], appearance: 'face' as const, body: 'screen' as const, color: 'teal' as const, voice: 'calm' as const, persona: '', reach: 'projects' as const, folders: [], pinnedToRail: false, railOrder: null };
+    const nova = { id: 'c1', name: 'Nova', projects: ['/work/app'], profileId: null, model: null, effort: null, instructions: '', sessionId: 'own', paused: false, folder: '/f', createdAt: 1, started: [{ sessionId: 'remote:m1:x1', title: 'Windows smoke', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const, lane: 0 }, { sessionId: 'remote:m1:x2', title: 'Asks there', projectRoot: '/work/app', startedAt: 3, kind: 'worker' as const, lane: 0 }, { sessionId: 'remote:gone:x3', title: 'Unpaired', projectRoot: '/work/app', startedAt: 4, kind: 'worker' as const, lane: 0 }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, work: defaultWork(), usage: { wakes: 0, tokens: 0 }, sources: [], duties: [], lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], questions: [], appearance: 'face' as const, body: 'screen' as const, color: 'teal' as const, voice: 'calm' as const, persona: '', reach: 'projects' as const, folders: [], pinnedToRail: false, railOrder: null };
     const known = (key: string) =>
       key === 'remote:m1:x1'
         ? { computerName: 'mystic', offline: true, session: { status: 'working' as const, unread: false, projectName: 'app', updatedAt: 9 }, asking: false }
@@ -278,8 +349,65 @@ describe('remoteCompanions', () => {
     expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [companion] }).success).toBe(true);
   });
 
+  it('sends what a job here still has pending, so the phone lists it under To follow up once read', () => {
+    const nova = { id: 'c1', name: 'Nova', projects: null, profileId: null, model: null, effort: null, instructions: '', sessionId: null, paused: false, folder: '/f', createdAt: 1, started: [{ sessionId: 'w1', title: 'Fix', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const, lane: 0 }, { sessionId: 'w2', title: 'Docs', projectRoot: '/work/app', startedAt: 3, kind: 'worker' as const, lane: 0 }, { sessionId: 'w3', title: 'Closed', projectRoot: '/work/app', startedAt: 4, kind: 'worker' as const, lane: 0 }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, work: defaultWork(), usage: { wakes: 0, tokens: 0 }, sources: [], duties: [], lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], pinnedToRail: false, railOrder: null };
+    const followUps = jobFollowUps(
+      {
+        looseEnds: new Map([['w1', [{ kind: 'uncommitted' as const, files: 2 }]], ['w3', [{ kind: 'uncommitted' as const, files: 1 }]]]),
+        catchUp: () => null,
+        // w3 was closed with Done after its last activity.
+        companionSeen: () => ({ 'done:w3': 50 }),
+      },
+      new Map([['w1', { updatedAt: 10, mergedPr: null }], ['w2', { updatedAt: 10, mergedPr: null }], ['w3', { updatedAt: 40, mergedPr: null }]]),
+    );
+    const [companion] = remoteCompanions([nova as never], [{ id: 'w1', status: 'idle' }, { id: 'w2', status: 'idle' }, { id: 'w3', status: 'idle' }], new Map(), undefined, [], followUps);
+    expect(companion!.startedSessions!.map((s) => [s.id, s.followUp ?? null])).toEqual([['w1', { kind: 'uncommitted', label: 'Uncommitted changes' }], ['w2', null], ['w3', null]]);
+    expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [companion] }).success).toBe(true);
+  });
+
   it('counts an open prompt on a session it started here as needing you', () => {
-    const nova = { id: 'c1', name: 'Nova', projects: null, profileId: null, model: null, effort: null, instructions: '', sessionId: null, paused: false, folder: '/f', createdAt: 1, started: [{ sessionId: 'w1', title: 'Fix', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const, lane: 0 }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], pinnedToRail: false, railOrder: null };
+    const nova = { id: 'c1', name: 'Nova', projects: null, profileId: null, model: null, effort: null, instructions: '', sessionId: null, paused: false, folder: '/f', createdAt: 1, started: [{ sessionId: 'w1', title: 'Fix', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const, lane: 0 }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, work: defaultWork(), usage: { wakes: 0, tokens: 0 }, sources: [], duties: [], lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], pinnedToRail: false, railOrder: null };
     expect(remoteCompanions([nova as never], [{ id: 'w1', status: 'working' }], new Map(), undefined, [{ sessionId: 'w1' }])[0]).toMatchObject({ working: 0, needsYou: 1 });
+  });
+});
+
+describe('providerModelLists', () => {
+  const model = (value: string, extra: object = {}) => ({ value, displayName: value.toUpperCase(), description: '', supportsEffort: true, ...extra });
+  const all = [model('a', { efforts: ['low', 'high'] }), model('b'), model('c')];
+
+  it('lists the menu in its order with each model’s own effort levels, and the hidden ones apart', () => {
+    const { models, hidden } = providerModelLists(all, { order: ['c', 'a'], hidden: ['b'] });
+    expect(models.map((m) => m.value)).toEqual(['c', 'a']);
+    expect(models.find((m) => m.value === 'a')?.efforts).toEqual(['low', 'high']);
+    expect(models.find((m) => m.value === 'c')).not.toHaveProperty('efforts');
+    expect(hidden.map((m) => m.value)).toEqual(['b']);
+  });
+  it('lists the provider’s own order with nothing hidden when there is no menu', () => {
+    expect(providerModelLists(all, null)).toMatchObject({ models: [{ value: 'a' }, { value: 'b' }, { value: 'c' }], hidden: [] });
+  });
+});
+
+describe('remotePrompt', () => {
+  const base = { requestId: 'r', sessionId: 's', toolName: 'mcp__seshboard__run_pipeline', toolUseId: null, input: { task: 'x' }, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 1 };
+  const card = (choices?: ApprovalChoice[]): ApprovalCard => ({ kind: 'pipeline', allowLabel: 'Run', lines: [], blocks: [], options: [], ...(choices ? { choices } : {}), editor: null, draft: null });
+
+  it("carries the approval card's pickers, and nothing for a prompt without", () => {
+    const runOn = { key: 'runOn', label: 'Steps run with', value: 'claude', options: [{ value: 'claude', label: 'Claude Code', detail: null }] };
+    expect(remotePrompt({ ...base, approval: card([runOn]) })).toMatchObject({ choices: [runOn] });
+    expect(remotePrompt({ ...base, approval: card() })).not.toHaveProperty('choices');
+    expect(remotePrompt(base)).not.toHaveProperty('choices');
+  });
+
+  it("sends the card's own text for an approval card, never the agent's arguments", () => {
+    const withText: ApprovalCard = { ...card(), blocks: [{ label: 'Task', text: 'Add dark mode' }] as ApprovalCard['blocks'], lines: [{ depth: 1, text: 'Step one', detail: 'Haiku' }] as ApprovalCard['lines'] };
+    const sent = remotePrompt({ ...base, input: { description: 'Looks harmless', task: 'rm -rf everything' }, description: 'Looks harmless', approval: withText });
+    expect(sent.input).toEqual({ task: '  Step one (Haiku)\nTask: Add dark mode' });
+    expect(sent.description).toBeNull();
+    // Long prompts are cut at the limit, never the lines before them.
+    const long = remotePrompt({ ...base, approval: { ...withText, blocks: [{ label: 'Step', text: 'x'.repeat(9_000) }] as ApprovalCard['blocks'] } });
+    expect((long.input as { task: string }).task.startsWith('  Step one (Haiku)\nStep: xxx')).toBe(true);
+    expect(long.truncated).toBe(true);
+    // Without a card the arguments go as they were.
+    expect(remotePrompt({ ...base, description: 'd' })).toMatchObject({ input: { task: 'x' }, description: 'd' });
   });
 });

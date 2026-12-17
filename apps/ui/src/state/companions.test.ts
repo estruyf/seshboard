@@ -20,6 +20,14 @@ describe('companions in the UI', () => {
     expect(companionRowState(undefined, false, [])).toEqual({ status: null, line: 'Not started', unread: false, needs: [] });
   });
 
+  it('needs you while it waits for your answer itself, with the dot for what you have not read', () => {
+    expect(companionRowState('idle', true, [], true)).toEqual({ status: 'needs-you', line: 'Needs you', unread: false, needs: [] });
+    expect(companionRowState('unread', true, started('running'), true)).toEqual({ status: 'needs-you', line: 'Needs you · 1 working', unread: true, needs: [] });
+    const nova = { sessionId: 'own', started: [], looking: false, looks: [] };
+    expect(companionAvatarState(nova as never, () => 'unread', false, true)).toBe('question');
+    expect(companionsFoldSummary([{ own: 'unread', hasSession: true, started: [], asks: true }, { own: 'unread', hasSession: true, started: [] }])).toEqual({ count: 2, needsYou: 1, working: 0, unread: 2 });
+  });
+
   it('shows a reply you have not read on the companion, not on the session it started', () => {
     // The started session finished and was read (idle); the companion replied about it.
     expect(companionRowState('unread', true, started('idle'))).toEqual({ status: 'unread', line: 'New reply', unread: true, needs: [] });
@@ -104,6 +112,24 @@ describe('companions in the UI', () => {
     expect(activity.questions).toEqual([{ sessionId: 'own', own: true }, { sessionId: 'w2', own: false }]);
     expect(activity.line).toBe('1 working · 2 waiting for you · 1 failed');
     expect(companionActivity({ sessionId: null, started: [] }, () => undefined, []).line).toBe('No sessions yet');
+  });
+
+  it('says which finished sessions are to review and which to follow up in its Activity', () => {
+    const nova = {
+      sessionId: 'own',
+      started: [
+        { sessionId: 'u', title: 'Unread', projectRoot: '/a', startedAt: 3, kind: 'worker' as const, lane: 0 },
+        { sessionId: 'f', title: 'Pending', projectRoot: '/a', startedAt: 2, kind: 'worker' as const, lane: 0 },
+        { sessionId: 'd', title: 'Done', projectRoot: '/a', startedAt: 1, kind: 'worker' as const, lane: 0 },
+      ],
+    };
+    const status = new Map([['u', 'unread'], ['f', 'idle'], ['d', 'idle']] as const);
+    const review = new Map([['u', 'follow-up'], ['f', 'follow-up']] as const);
+    const activity = companionActivity(nova, (id) => status.get(id as 'u'), [], (id) => review.get(id as 'u'));
+    // Unread is to review even with work pending; read with work pending is to follow up.
+    expect(activity.rows.map((r) => [r.sessionId, r.state])).toEqual([['u', 'review'], ['f', 'follow-up'], ['d', 'done']]);
+    expect(activity.line).toBe('1 to review · 1 to follow up');
+    expect(filterActivityRows(activity.rows, 'active')).toEqual({ shown: activity.rows.slice(0, 2), hidden: 1 });
   });
 
   it('names, projects and "Started by"', () => {

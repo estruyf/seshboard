@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { VISUAL_TOOL } from '@seshboard/protocol/client';
+import { RemoteVisual } from '../transcript/RemoteVisual.tsx';
 import { remoteEditLines, toolLine, type RemoteTool } from './computerSessions.ts';
 
 /**
@@ -8,9 +10,16 @@ import { remoteEditLines, toolLine, type RemoteTool } from './computerSessions.t
 export function RemoteToolList({ tools, id, className = '' }: { tools: readonly RemoteTool[]; id?: string; className?: string }) {
   return (
     <ul id={id} className={`grid gap-0.5 ${className}`}>
-      {tools.map((tool) => (
-        <RemoteToolStep key={tool.id} tool={tool} />
-      ))}
+      {tools.map((tool) =>
+        // Only reading mode has one here: the conversation draws a visual between its messages.
+        tool.name === VISUAL_TOOL ? (
+          <li key={tool.id} className="min-w-0">
+            <RemoteVisual id={tool.id} input={tool.input} truncated={tool.truncated === true} failed={tool.failed} sessionId="" />
+          </li>
+        ) : (
+          <RemoteToolStep key={tool.id} tool={tool} />
+        ),
+      )}
     </ul>
   );
 }

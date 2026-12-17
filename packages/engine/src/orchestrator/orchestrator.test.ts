@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isSessionUpdate, parseAgentMessage, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type ProfileDefaults, type ProjectDefaults, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { isSessionUpdate, parseAgentMessage, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, RpcError, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type ProfileDefaults, type ProjectDefaults, type RemoteAgentPolicy, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { Orchestrator, type OrchestratorDeps } from './orchestrator.ts';
 import { OrchestratorBridge } from './orchestratorBridge.ts';
@@ -183,11 +183,11 @@ describe('Orchestrator: its sessions', () => {
     expect(await orchestrator.run('not-an-orchestrator', 'list_sessions', {})).toMatchObject({ error: true });
   });
 
-  it('reports a started session’s turns to the session that asked with report_back, and only then (#419)', async () => {
+  it('reports a started session’s turns to the session that started it, unless it said report_back: false (#419)', async () => {
     const { orchestrator, sent, asks } = setup();
-    expect((await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x', report_back: true })).text).toContain('sends you a Session update each time its turn ends');
+    expect((await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' })).text).toContain('sends you a Session update each time its turn ends');
     expect(asks[0]!.ask.reportBack).toBe(true);
-    expect((await orchestrator.startChild('plain', { title: 'Quiet', prompt: 'y' })).text).toContain('does not report back to you');
+    expect((await orchestrator.startChild('plain', { title: 'Quiet', prompt: 'y', report_back: false })).text).toContain('does not report back to you');
     orchestrator.turnEnded('worker-1', 'clean', card('finished', ['Changed 2 files']));
     orchestrator.turnEnded('worker-1', 'stopped', null);
     orchestrator.turnEnded('worker-2', 'clean', card('finished'));
@@ -423,17 +423,17 @@ describe('OrchestratorStore', () => {
 });
 
 describe('Orchestrator: a session that asks to start another', () => {
-  it('asks on a card, then starts the session under the one that asked, without instructions or updates', async () => {
+  it('asks on a card, then starts the session under the one that asked, without instructions, and reports its turns', async () => {
     const { orchestrator, started, parents, asks, store, sent } = setup({ session: (id) => ({ projectRoot: ROOT, profileId: id === 'plain' ? 'copilot-1' : 'default' }) });
     const result = await orchestrator.startChild('plain', { title: 'Fix lint', prompt: 'Fix the lint errors.' });
-    expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Fix lint', prompt: 'Fix the lint errors.', agent: 'Copilot', workspace: 'worktree' } }]);
+    expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Fix lint', prompt: 'Fix the lint errors.', agent: 'Copilot', workspace: 'worktree', reportBack: true } }]);
     expect(result).toEqual({ text: expect.stringContaining('The user allowed it. Started "Fix lint" as session worker-1, in its own worktree, with Copilot') });
     expect(started[0]).toMatchObject({ title: 'Fix lint', instructions: null, draft: { cwd: ROOT, workspace: 'worktree', profileId: 'copilot-1', permissionMode: 'acceptEdits' } });
     expect(parents.get('worker-1')).toBe('plain');
-    // Not an orchestrator's worker: its turns tell no one.
+    // Not an orchestrator's worker, but its turns report back by default.
     expect(store.workersOf('plain')).toEqual([]);
     orchestrator.turnEnded('worker-1', 'clean', null);
-    expect(sent).toEqual([]);
+    expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringContaining('"Fix lint" (worker-1) finished its turn') }]);
     expect(orchestrator.systemTextFor('worker-1')).toBeNull();
   });
 
@@ -484,7 +484,7 @@ describe('Orchestrator: a session that asks to start another', () => {
 
 describe('Orchestrator: a session that asks to start one on another computer', () => {
   const PROJECTS = { projects: [{ id: '0000000000000a01', name: 'site', repo: 'me/site' }, { id: '0000000000000a02', name: 'Work app', repo: 'me/app' }] };
-  function remote(overrides: { connected?: boolean; projects?: unknown; created?: unknown; fail?: string; clonePlan?: unknown; cloned?: unknown; features?: string[]; policy?: unknown; linked?: unknown; briefRefusal?: string } = {}) {
+  function remote(overrides: { connected?: boolean; projects?: unknown; created?: unknown; fail?: string; clonePlan?: unknown; cloned?: unknown; features?: string[]; policy?: unknown; linked?: unknown; briefRefusal?: string; forbid?: string } = {}) {
     const calls: Array<{ computerId: string; method: string; params: unknown }> = [];
     const computers = {
       list: () => [
@@ -502,6 +502,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
       call: async (computerId: string, method: string, params: unknown) => {
         calls.push({ computerId, method, params });
         if (overrides.fail && method === overrides.fail) throw new Error('UNAVAILABLE');
+        if (overrides.forbid && method === overrides.forbid) throw new RpcError('FORBIDDEN', 'Not from there.');
         if (method === 'projects.list') return overrides.projects ?? PROJECTS;
         if (method === 'options.get') return { profiles: [{ id: 'prof-work', name: 'Work' }, { id: 'prof-cop', name: 'Copilot', provider: { id: 'copilot' } }] };
         if (method === 'session.create') return overrides.created ?? { sessionId: 'remote-1' };
@@ -527,7 +528,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     const { computers, calls, localProject } = remote();
     const { orchestrator, asks, started, parents } = setup({ computers, localProject });
     const result = await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run the smoke.', computer: 'MYSTIC', agent: 'copilot', workspace: 'current', model: 'sonnet' });
-    expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Windows smoke', prompt: 'Run the smoke.', agent: 'Copilot', workspace: 'current', computer: 'mystic', project: 'Work app' } }]);
+    expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Windows smoke', prompt: 'Run the smoke.', agent: 'Copilot', workspace: 'current', computer: 'mystic', project: 'Work app', reportBack: true } }]);
     expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.create', params: { projectId: '0000000000000a02', prompt: 'Run the smoke.', title: 'Windows smoke', profileId: 'prof-cop', model: 'sonnet', worktree: false, agent: { sessionId: 'plain', title: 'A session' } } });
     expect(result).toEqual({ text: expect.stringContaining('Started "Windows smoke" on mystic as session remote:c1:remote-1, in its project "Work app".') });
     // Nothing starts here, and nothing nests: a parent works within one computer.
@@ -694,6 +695,14 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringMatching(/^Session update .*"Windows smoke" \(remote:c1:remote-1\) finished its turn\.\n- Registered the callback/) }]);
   });
 
+  it('names a companion’s open questions in the update of the session they are about (#424)', async () => {
+    const { orchestrator, sent } = setup({ openQuestions: (parent, session) => (parent === 'plain' && session === 'worker-1' ? ['Push Fix login?'] : []) });
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x', report_back: true });
+    orchestrator.turnEnded('worker-1', 'clean', null);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain('Still open for the user: “Push Fix login?”. If this settles it, call close_question.');
+  });
+
   it('reports an orchestrator’s session there without asking (#419)', async () => {
     const { computers, localProject } = remote();
     const { orchestrator, sent } = setup({ computers, localProject });
@@ -829,6 +838,76 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     go(false);
     await expect(orchestrator.askThere('plain', 'remote:c1:nova-chat', 'And now?', 60_000)).rejects.toThrow('mystic is not connected now');
     expect(outbox.pending('c1')).toEqual([]);
+  });
+
+  describe('what the user can change about a refusal (blocked.ts)', () => {
+    const MESSAGE = { ...READ, level: 'message' as const };
+    const there = (fix: string) => ({ code: 'refused-there', about: { computer: 'mystic', here: 'laptop', fix } });
+    const policy = (more: object = {}) => ({ enabled: true, level: 'message', projects: 'all', modeCap: 'none', ...more });
+    const at = (overrides: Parameters<typeof remote>[0], own: RemoteAgentPolicy = MESSAGE) => {
+      const made = remote({ features: ['projects.clone', 'agents', 'agents.messages', 'agents.links'], ...overrides });
+      return { ...setup({ computers: made.computers, localProject: made.localProject, agentsOut: () => own, computerName: () => 'laptop' }), calls: made.calls };
+    };
+    const start = { title: 'A', prompt: 'a', computer: 'mystic' };
+
+    it('is this computer’s switch when agents across computers are off here, for every tool, and nothing is asked there', async () => {
+      const { orchestrator, asks, calls } = at({}, { ...MESSAGE, enabled: false });
+      for (const result of [await orchestrator.startChild('plain', start), await orchestrator.findOn('plain', 'mystic', null, 5), await orchestrator.readOn('plain', 'mystic', 'r9')]) {
+        expect(result).toMatchObject({ error: true, blocked: { code: 'agents-off' }, text: expect.stringMatching(/off on this computer.*Only the user can change this/) });
+      }
+      expect(asks).toEqual([]);
+      expect(calls).toEqual([]);
+    });
+
+    it('has no card for this computer’s own level for that one', async () => {
+      const result = await at({}, { ...READ, level: 'off' }).orchestrator.startChild('plain', start);
+      expect(result).toMatchObject({ error: true, text: expect.stringContaining('Agents here may not start sessions on mystic') });
+      expect(result.blocked).toBeUndefined();
+    });
+
+    it('is the other computer’s setting when its policy says no, before the card', async () => {
+      for (const [change, fix] of [[{ enabled: false }, 'switch'], [{ level: 'off' }, 'start'], [{ projects: ['another'] }, 'projects']] as const) {
+        const { orchestrator, asks } = at({ policy: policy(change) });
+        expect((await orchestrator.startChild('plain', start)).blocked).toEqual(there(fix));
+        expect(asks).toEqual([]);
+      }
+    });
+
+    it('is read from its policy when it refuses the call itself, not from what it says', async () => {
+      const found = await at({ forbid: 'sessions.find', policy: policy({ level: 'start' }) }).orchestrator.findOn('plain', 'mystic', null, 5);
+      expect(found).toMatchObject({ error: true, text: expect.stringContaining('Not from there.'), blocked: there('read') });
+      expect((await at({ forbid: 'session.brief', policy: policy({ enabled: false }) }).orchestrator.readOn('plain', 'mystic', 'r9')).blocked).toEqual(there('switch'));
+      // Its project isn't one agents may use there: looked up, as the call names only the session.
+      expect((await at({ forbid: 'session.brief', policy: policy({ projects: ['another'] }) }).orchestrator.readOn('plain', 'mystic', 'r9')).blocked).toEqual(there('projects'));
+      // Refused for a reason no setting there explains, or failed some other way: no card.
+      expect((await at({ forbid: 'session.brief', policy: policy() }).orchestrator.readOn('plain', 'mystic', 'r9')).blocked).toBeUndefined();
+      expect((await at({ fail: 'session.brief', policy: policy({ enabled: false }) }).orchestrator.readOn('plain', 'mystic', 'r9')).blocked).toBeUndefined();
+    });
+
+    it('names Message for a message, and your own @ message throws the same reason', async () => {
+      const { orchestrator } = at({ forbid: 'session.message', policy: policy({ level: 'read' }) });
+      await orchestrator.startChild('plain', start);
+      expect((await orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'hi' })).blocked).toEqual(there('message'));
+      const error = await orchestrator.askThere('plain', 'remote:c1:nova-chat', 'go', 60_000).catch((e: unknown) => e);
+      expect(await orchestrator.blockedThere('c1', 'companion', {}, error)).toEqual(there('companions'));
+      const off = at({}, { ...MESSAGE, enabled: false });
+      await expect(off.orchestrator.askThere('plain', 'remote:c1:nova-chat', 'go', 60_000)).rejects.toMatchObject({ code: 'FORBIDDEN', details: { blocked: { code: 'agents-off' } } });
+    });
+
+    it('is Clone from GitHub there when the project would have to be cloned and that is off', async () => {
+      const result = await at({ projects: { projects: [] }, clonePlan: { state: 'off', name: 'app', where: '' } }).orchestrator.startChild('plain', start);
+      expect(result).toMatchObject({ error: true, blocked: there('clone') });
+    });
+
+    it('passes on that an agent isn’t signed in here', async () => {
+      const blocked = { code: 'sign-in' as const, about: { profile: 'prof-cop', name: 'Copilot', agent: 'GitHub Copilot CLI' } };
+      const { orchestrator } = setup({
+        start: async () => {
+          throw new RpcError('PROVIDER_FAILED', 'Not signed in to GitHub Copilot CLI.', { blocked });
+        },
+      });
+      expect(await orchestrator.startChild('plain', { title: 'A', prompt: 'a' })).toMatchObject({ error: true, blocked, text: expect.stringContaining('Not signed in to GitHub Copilot CLI.') });
+    });
   });
 
   it('throws what that computer said when it refuses your @ message, and times out without an answer (#424)', async () => {

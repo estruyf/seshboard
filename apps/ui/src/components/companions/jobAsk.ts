@@ -1,4 +1,4 @@
-import type { PermissionRequest, RemotePrompt } from '@seshboard/protocol/client';
+import type { PermissionRequest, RemotePrompt, RemoteWaiting } from '@seshboard/protocol/client';
 import { parseRemoteRowId } from '../../state/remoteSelection.ts';
 import { toolLabel } from '../computers/computerPrompts.ts';
 
@@ -33,7 +33,7 @@ export interface AskComputer {
 export function jobAsk(
   job: string,
   local: Iterable<PermissionRequest>,
-  lists: ReadonlyMap<string, { prompts: readonly RemotePrompt[] }>,
+  lists: ReadonlyMap<string, { prompts: readonly RemotePrompt[]; waiting?: readonly RemoteWaiting[] | undefined }>,
   computers: readonly AskComputer[],
   needsYou = false,
 ): JobAsk | null {
@@ -47,14 +47,17 @@ export function jobAsk(
   if (computer?.connected) {
     const prompt = [...(lists.get(remote.computerId)?.prompts ?? [])].filter((p) => p.sessionId === remote.sessionId).sort((a, b) => a.createdAt - b.createdAt)[0];
     if (prompt) return { kind: 'remote', computerId: remote.computerId, computerName, prompt };
-    return null;
+    // It waits for something that computer can't send here, or (an older Seshboard there) doesn't say.
+    const there = lists.get(remote.computerId)?.waiting?.find((w) => w.sessionId === remote.sessionId);
+    if (!there && !needsYou) return null;
+    return { kind: 'unreachable', computerName, reason: `Waiting for you on ${computerName}${there ? `: ${there.what}` : ''}. Answer it there.` };
   }
   if (!needsYou) return null;
   return { kind: 'unreachable', computerName, reason: `${computerName} isn't connected, so its question can't be answered from here. Open the session to answer it when it's back.` };
 }
 
 /** The request behind an ask, for what both kinds share. */
-const askedOf = (ask: JobAsk): Pick<PermissionRequest, 'toolName' | 'input' | 'title'> & { approval?: unknown } | null =>
+const askedOf = (ask: JobAsk): Pick<PermissionRequest, 'toolName' | 'input' | 'title'> & { approval?: unknown; elicitation?: unknown } | null =>
   ask.kind === 'local' ? ask.request : ask.kind === 'remote' ? ask.prompt : null;
 
 /** A question, a plan to start, or a tool to allow. */
@@ -70,7 +73,7 @@ export function jobAskKind(ask: JobAsk): JobAskKind | null {
  * Whether the job card can answer it itself, with Allow and Not now: a plain tool permission, not a question, a plan or
  * one of Seshboard's own approval cards (those have their own fields).
  */
-export const answersOnCard = (ask: JobAsk): boolean => jobAskKind(ask) === 'tool' && !(ask.kind === 'local' && ask.request.approval);
+export const answersOnCard = (ask: JobAsk): boolean => jobAskKind(ask) === 'tool' && !askedOf(ask)?.approval && !askedOf(ask)?.elicitation;
 
 /** The first question's text of an AskUserQuestion input, if it has one. */
 function firstQuestion(input: unknown): string | null {

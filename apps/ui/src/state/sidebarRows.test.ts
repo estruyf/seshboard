@@ -90,7 +90,7 @@ describe('isActive', () => {
     expect(isActive(row('a', { updatedAt: old, restoredAt: old - HOUR }), NOW, DAYS)).toBe(false);
   });
 
-  it('archives after the days set in Settings › Sessions', () => {
+  it('archives after the days set in Settings › Projects and sessions', () => {
     const day = 24 * HOUR;
     const quiet = row('a', { updatedAt: NOW - 4 * day });
     expect(isActive(quiet, NOW, 3)).toBe(false);
@@ -234,6 +234,26 @@ describe('a session that is not a companion’s, through its turns', () => {
       releaseRead('mine');
     }
     expect(groupOf({ ...read, unread: true })).toBe('needs-you');
+  });
+});
+
+describe('a session on another computer, read while open', () => {
+  // As the Sidebar's waiting order: a row waits while its status is unread (`waitingFor`).
+  const waiting = { sinceOf: (r: SessionRowData) => (rowStatus(r) === 'unread' ? r.updatedAt : null), showWaiting: true };
+  const groupOf = (r: SessionRowData) => groupSessions([r], waiting)[0]!.group;
+  const remote = (status: NonNullable<SessionRowData['remote']>['status'], unread: boolean) =>
+    row('remote:c1:s1', { summary: null, unread, remote: { computerId: 'c1', computerName: 'involv-elio', sessionId: 's1', projectId: 'p', projectName: 'app', status, waitingTool: null, workingSince: null, profile: null, offline: false, lastSeen: null } });
+
+  it('stays in Waiting for you while you look at it, then goes to Open once you leave, as a session here', () => {
+    expect(groupOf(remote('unread', true))).toBe('needs-you');
+    holdRead('remote:c1:s1');
+    try {
+      expect(groupOf(remote('idle', false))).toBe('needs-you');
+      expect(groupOf(remote(null, false))).toBe('needs-you');
+    } finally {
+      releaseRead('remote:c1:s1');
+    }
+    expect(groupOf(remote('idle', false))).toBe('open');
   });
 });
 

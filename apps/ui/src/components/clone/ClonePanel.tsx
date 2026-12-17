@@ -1,11 +1,15 @@
 import { CheckCircle2, FolderDown, GitBranch } from 'lucide-react';
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { parseGithubRepo, repoLabel } from '@seshboard/protocol/client';
+import type { BlockedReason } from '@seshboard/protocol/bridge';
+import { useClone } from '../../state/cloneStore.ts';
+import { BlockedError } from '../blocked/BlockedFix.tsx';
 import { Button } from '../ui/Button.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { canClone, planLine, progressLine } from './cloneModel.ts';
 import type { CloneJob } from './useCloneJob.ts';
 
+const CLONE_OFF: BlockedReason = { code: 'clone-off' };
 const TONE = { muted: 'text-muted', warn: 'text-warn', ok: 'text-ok' } as const;
 
 /**
@@ -45,6 +49,8 @@ export function ClonePanel({
   const repo = parsed?.ok ? parsed.repo : null;
   const { plan, stage } = job;
   const busy = stage === 'running';
+  // Off on this computer: its switch is right here. Another computer's can only be changed there, as the line says.
+  const off = useClone((s) => computer === null && s.settings !== null && !s.settings.enabled) && !busy && stage !== 'done';
   const locked = busy || stage === 'done';
   const line = job.problem ? { text: job.problem, tone: 'warn' as const } : plan ? planLine(plan, computer) : null;
   const ready = (stage === 'idle' || stage === 'failed') && canClone(plan) && !job.problem;
@@ -150,6 +156,8 @@ export function ClonePanel({
               )}
             </div>
           </div>
+        ) : off ? (
+          <BlockedError reason={CLONE_OFF} />
         ) : (
           <div className="flex min-h-6 min-w-0 items-center gap-2 px-0.5 text-meta">
             {job.error ? (

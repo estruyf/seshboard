@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClaudeUpdateState } from '@seshboard/protocol';
 import { findClaude } from './claudeBinary.ts';
 import { ClaudeUpdater, cleanOutput, type ClaudeUpdaterOptions } from './claudeUpdater.ts';
@@ -77,6 +77,29 @@ describe.skipIf(process.platform === 'win32')('ClaudeUpdater', () => {
     expect(instance.state).toMatchObject({ status: 'updated', installedVersion: '2.2.0', updatedTo: '2.2.0' });
     expect(instance.state.output).toBe('Checking for updates\nUpdated to 2.2.0\n');
     expect(states.some((s) => s.status === 'updating')).toBe(true);
+  });
+
+  it('refresh reads the version installed now (a terminal update) without asking for the newest', async () => {
+    const install = fakeNativeInstall('2.1.0', {});
+    const { instance } = updater(install, { registryUrl: 'http://127.0.0.1:1/never' });
+    expect(await instance.refresh()).toBe(true);
+    expect(instance.state).toMatchObject({ installedVersion: '2.1.0' });
+    writeFileSync(join(install.home, '.local', 'share', 'claude', 'versions', 'version.txt'), '2.1.9');
+    await instance.refresh();
+    expect(instance.state).toMatchObject({ installedVersion: '2.1.9' });
+  });
+
+  it('refresh does nothing, and says so, while an update runs', async () => {
+    const install = fakeNativeInstall('2.1.0', { to: '2.2.0' });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const { instance } = updater(install, { run: async () => (await gate, { exitCode: 0 }) });
+    await instance.check();
+    const updating = instance.update();
+    await vi.waitFor(() => expect(instance.state.status).toBe('updating'));
+    expect(await instance.refresh()).toBe(false);
+    release();
+    await updating;
   });
 
   it('follows autoUpdatesChannel from Claude settings', async () => {

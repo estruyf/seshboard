@@ -8,6 +8,9 @@ import {
   lineTransport,
   pairingCode,
   pskFromSecret,
+  REMOTE_FEATURE_APPROVAL_CARDS,
+  REMOTE_FEATURE_APPROVAL_CHOICES,
+  REMOTE_FEATURE_ELICITATION_FORMS,
   remoteContract,
   RpcError,
   type FrameSocket,
@@ -171,6 +174,8 @@ export async function pairComputer(options: {
 
 /** The client version this app says in `hello`, as the remote app does. */
 const CLIENT_VERSION = '1';
+/** What this app's windows show beyond what every client does: the other computer sends nothing they couldn't. */
+const CLIENT_FEATURES = [REMOTE_FEATURE_APPROVAL_CHOICES, REMOTE_FEATURE_APPROVAL_CARDS, REMOTE_FEATURE_ELICITATION_FORMS];
 
 export type LinkState =
   | { kind: 'connecting' }
@@ -275,7 +280,7 @@ export class ComputerLink {
       this.socket = socket;
       this.client = client;
       for (const name of Object.keys(remoteContract.events)) client.on(name as keyof RemoteContract['events'], (payload) => this.options.onEvent(name, payload));
-      const hello = await client.call('hello', { client: { version: CLIENT_VERSION } });
+      const hello = await client.call('hello', { client: { version: CLIENT_VERSION, features: CLIENT_FEATURES } });
       if (!current()) return;
       this.attempt = 0;
       // An older Seshboard there says no features.

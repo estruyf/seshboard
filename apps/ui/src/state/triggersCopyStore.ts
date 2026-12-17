@@ -47,10 +47,10 @@ export function openSyncCopies(original: Trigger): void {
 export const nextSync = () => useTriggersCopy.setState((s) => ({ sync: s.sync && s.sync.length > 1 ? s.sync.slice(1) : null }));
 export const closeSync = () => useTriggersCopy.setState({ sync: null });
 
-/** The profiles for Fit with AI's picker, read once per window (and again after a failure). */
-export async function loadFitProfiles(): Promise<TriggerFitProfile[]> {
+/** The profiles for Fit with AI's picker, read once per window (and again after a failure, or when `fresh`: the Settings page, so a new profile shows). */
+export async function loadFitProfiles(fresh = false): Promise<TriggerFitProfile[]> {
   const kept = useTriggersCopy.getState().fitProfiles;
-  if (kept) return kept;
+  if (kept && !fresh) return kept;
   const { profiles } = await clientNow().call('triggers.fitProfiles', {});
   useTriggersCopy.setState({ fitProfiles: profiles });
   return profiles;

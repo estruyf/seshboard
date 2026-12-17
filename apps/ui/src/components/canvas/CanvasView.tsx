@@ -154,9 +154,9 @@ export function CanvasView() {
       {needsPick ? (
         mine?.projectsNotHere.length ? (
           <div className="m-auto grid max-w-md justify-items-start gap-3 p-6 text-ui text-muted" data-canvas-view-not-here>
-            <p>{`${mine.projectsNotHere.join(', ')} ${mine.projectsNotHere.length === 1 ? 'is' : 'are'} not on this computer. Clone or link ${mine.projectsNotHere.length === 1 ? 'it' : 'them'} in Settings › Sync.`}</p>
+            <p>{`${mine.projectsNotHere.join(', ')} ${mine.projectsNotHere.length === 1 ? 'is' : 'are'} not on this computer. Clone or link ${mine.projectsNotHere.length === 1 ? 'it' : 'them'} in Settings › Sync and backup.`}</p>
             <Button size="md" onClick={() => useSessions.getState().openSettings('sync')} data-canvas-view-open-sync>
-              Open Settings › Sync
+              Open Settings › Sync and backup
             </Button>
           </div>
         ) : (

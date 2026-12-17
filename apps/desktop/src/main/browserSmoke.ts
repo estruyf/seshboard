@@ -288,8 +288,9 @@ export async function runBrowserHistoryStep(win: BrowserWindow, deps: BrowserSmo
     if (!(await waitInPage(win, `${rows}.length === 0 && !!${q(`${dialog} [data-browser-history-empty]`)}`, 3_000))) return `× did not remove the page (rows: ${await texts()})`;
     await js(`${q(`${dialog} [data-browser-history-search]`)}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
     if (!(await waitInPage(win, `!${q(dialog)}`, 3_000))) return 'Escape did not close History';
-    // ⌘Y opens it again, from the page's address bar.
-    await js(`${q(address)}.focus(); ${q(address)}.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', code: 'KeyY', ${MOD_KEY_PROPERTY}: true, bubbles: true, cancelable: true }))`);
+    // ⌘Y opens it again, from the page's address bar. Ctrl+Y in a text field is redo off a Mac, so there it comes from the view.
+    const from = process.platform === 'darwin' ? q(address) : q('[data-browser-view]');
+    await js(`${from}.focus(); ${from}.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', code: 'KeyY', ${MOD_KEY_PROPERTY}: true, bubbles: true, cancelable: true }))`);
     if (!(await waitInPage(win, `!!${q(dialog)} && ${rows}.length > 0`, 3_000))) return '⌘Y did not open History';
     if (await js(`${rows}.some((r) => r.textContent.includes('/profile'))`)) return 'the removed page came back';
     // Clear all history…, after its confirm.
@@ -849,7 +850,9 @@ export async function runBrowserPaletteStep(win: BrowserWindow, deps: BrowserSmo
 
   // A page whose process stops loads again by itself.
   const stopped = page;
-  stopped.forcefullyCrashRenderer();
+  // On Linux that call can leave the old process running, stuck. A kill is what a page ended for its memory gets.
+  if (process.platform === 'linux') process.kill(stopped.getOSProcessId(), 'SIGKILL');
+  else stopped.forcefullyCrashRenderer();
   const answers = async (contents: WebContents) => (await Promise.race([contents.executeJavaScript('document.title').catch(() => ''), new Promise((resolve) => setTimeout(() => resolve(''), 500))])) === 'Smoke browser two';
   let back = false;
   for (const started = Date.now(); !back && Date.now() - started < 8_000; await new Promise((resolve) => setTimeout(resolve, 200))) {
@@ -861,7 +864,7 @@ export async function runBrowserPaletteStep(win: BrowserWindow, deps: BrowserSmo
     }
   }
   if (!back) {
-    // What there is to see (only on Linux in CI so far): the stopped page, the other pages, and what the tab shows.
+    // What there is to see: the stopped page, the other pages, and what the tab shows.
     const pages = webContents.getAllWebContents().filter((c) => c.getType() === 'webview' && !c.isDestroyed()).map((c) => `${JSON.stringify(c.getTitle())}${c.isCrashed() ? ' (stopped)' : ''}${c.isLoading() ? ' (loading)' : ''}`);
     const shown = (await js(`${q('[data-browser-view] [data-web-preview-crashed]')} ? 'the stopped notice' : ${q('[data-browser-view] [data-web-preview-stop]')} ? 'loading' : 'the page'`)) as string;
     return `a stopped page did not load again by itself (the page ${stopped.isDestroyed() ? 'is gone' : stopped.isCrashed() ? 'is still stopped' : 'runs again'}, the tab shows ${shown}; pages: ${pages.join(', ') || 'none'})`;
@@ -1098,7 +1101,7 @@ export async function runBrowserOutsideLinkStep(win: BrowserWindow, deps: Browse
 /**
  * "browser link": `seshboard://open?url=…` (what LinkLane sends) opens the page in a tab of the Browser view, and the
  * same link again brings that tab forward instead of a second one. A file: address is refused, and with the browser off
- * the link says where to turn it on. Leaves the browser on, with the tab closed.
+ * the link's notice has the switch, which opens it. Leaves the browser on, with the tab closed.
  */
 export async function runBrowserLinkStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -1124,15 +1127,24 @@ export async function runBrowserLinkStep(win: BrowserWindow, deps: BrowserSmokeD
   deps.openLink(`seshboard://open?url=${encodeURIComponent('file:///etc/hosts')}`);
   if (!(await waitInPage(win, `${error}?.innerText.includes('http and https')`, 3_000))) return 'a file: address showed no error';
   await dismiss();
-  deps.setBrowser(false);
-  deps.openLink(link);
-  const off = await waitInPage(win, `${error}?.innerText.includes('Turn on Allow browser')`, 3_000);
-  await dismiss();
-  deps.setBrowser(true);
-  if (!off) return 'with the browser off the link showed no error';
+  // With the browser off the notice waits with its switch, which opens the link.
   await js(`${rows}[0]?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
   if (!(await waitInPage(win, `${rows}.length === 0`, 3_000))) return 'could not close the tab the link opened';
-  return 'ok: a link opened its page in the Browser view, again brought the same tab forward, refused file: and said to turn the browser on';
+  deps.setBrowser(false);
+  deps.openLink(link);
+  const toggle = q('[data-link-error="blocked"] [data-blocked-notice="links-off"] [data-blocked-switch]');
+  const off = await waitInPage(win, toggle, 3_000);
+  if (off) {
+    await deps.shot('browser-link-off');
+    await js(`${toggle}.click()`);
+  } else deps.setBrowser(true);
+  if (!off) return 'with the browser off the link showed no switch';
+  if (!(await waitInPage(win, `!${error} && ${q('[data-browser-view]')}`, 5_000))) return 'the switch did not open the link and take the notice away';
+  if (!(await waitInPage(win, q('[data-browser-tab-list]'), 1_000))) await js(`${q('[data-nav="browser"]')}?.click()`);
+  if (!(await waitInPage(win, `${rows}.length === 1`, 8_000))) return 'the switch turned the browser on without the link\'s page';
+  await js(`${rows}[0]?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
+  if (!(await waitInPage(win, `${rows}.length === 0`, 3_000))) return 'could not close the tab the link opened';
+  return 'ok: a link opened its page in the Browser view, again brought the same tab forward, refused file:, and with the browser off the switch on its notice opened it';
 }
 
 /**

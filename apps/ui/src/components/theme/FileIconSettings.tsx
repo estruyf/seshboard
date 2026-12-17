@@ -6,7 +6,7 @@ import { Select } from '../ui/Select.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { FILE_ICONS_DETAIL } from './minimalCopy.ts';
 
-/** Settings › Theme › File icons: None, or one of the icon themes the editors have installed. */
+/** Settings › Appearance › File icons: None, or one of the icon themes the editors have installed. */
 export function FileIconSettings() {
   const value = usePreferences((s) => s.prefs.fileIconTheme);
   const update = usePreferences((s) => s.update);

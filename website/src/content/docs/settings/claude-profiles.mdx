@@ -1,6 +1,6 @@
 ---
 title: Profiles
-description: Use more than one account in Seshboard, such as a personal Claude plan and a work one, or another agent such as GitHub Copilot or Codex.
+description: Use more than one account in Seshboard, such as a personal Claude plan and a work one, or another agent such as GitHub Copilot, Codex or Mistral Vibe.
 ---
 
 import Kbd from '../../../components/Kbd.astro';
@@ -12,12 +12,12 @@ import Related from '../../../components/Related.astro';
 
 If you use more than one Claude account, such as a personal plan and a work one, profiles let you use them side by side in one app. A Claude profile is one Claude Code config folder with its own login, settings, plugins and sessions. Add a profile for each account you use, and Seshboard lists all their sessions together, shows which account each one runs on, and keeps their usage apart.
 
-<Screenshot name="settings-profiles" alt="Settings on Claude profiles: a Personal profile in yellow and a Work profile in blue, each with its config folder, the account it is signed in with and the Default choice, then Add profile and How to set up another profile" eager />
+<Screenshot name="settings-profiles" alt="Settings on Profiles: a Personal profile in yellow and a Work profile in blue, each with its config folder, the account it is signed in with and the Default choice, then Add profile and How to set up another profile" eager />
 
 ## Open it
 
-- Press <Kbd shortcut="settings" /> and choose **Claude profiles**.
-- Or run *Settings* in the command palette (<Kbd shortcut="palette.commands" />), then *Settings: Claude profiles*.
+- Press <Kbd shortcut="settings" /> and choose **Profiles**, under **Agents**.
+- Or run *Settings* in the command palette (<Kbd shortcut="palette.commands" />), then *Settings: Profiles*.
 
 ## How profiles work
 
@@ -30,12 +30,15 @@ Seshboard never handles your login. You sign in with Claude Code itself, once pe
 <Steps>
 
 1. Click **Add profile**.
-2. Give it a name and pick a colour.
-3. Check the **Config folder**. Seshboard suggests one in your home folder from the name (`.claude-work` for "Work"); type another path or click **Choose…**. A folder that doesn't exist yet is created. To see the sessions of a folder you already use with `CLAUDE_CONFIG_DIR`, pick that folder.
-4. Leave **Sign in now** on to sign in right after, in Seshboard's terminal. See [Sign in](#sign-in).
-5. Click **Add profile**.
+2. Under **Which tool runs its sessions?**, keep **Claude Code** and click **Next**. The others are for [other agents](#profiles-for-other-agents).
+3. Give it a name and pick a colour.
+4. Check the **Config folder**. Seshboard suggests one in your home folder from the name (`.claude-work` for "Work"); type another path or click **Choose…**. A folder that doesn't exist yet is created. To see the sessions of a folder you already use with `CLAUDE_CONFIG_DIR`, pick that folder.
+5. Leave **Sign in now** on to sign in right after, in Seshboard's terminal. See [Sign in](#sign-in).
+6. Click **Add profile**.
 
 </Steps>
+
+The [first launch setup](/getting-started/first-launch/#ready) offers to add a second profile too, when you choose **Work and personal** there.
 
 ## Sign in
 
@@ -105,8 +108,10 @@ Every change saves at once. A new session takes each field from the first place 
 
 1. The project's own defaults, on its [Settings tab](/projects/settings/).
 2. The defaults of the session's profile.
-3. **Global model**, **Global effort**, **Global fallback model** and **Global permission mode** in [Settings › General](/settings/#new-sessions).
+3. **Global model**, **Global effort**, **Global fallback model** and **Global permission mode** in [Settings › New sessions](/settings/#new-sessions).
 4. Claude Code's own defaults.
+
+**What wins** in Settings › New sessions shows the result for a project and a profile, and where each value comes from. See [What wins](/settings/#what-wins).
 
 A project can skip its profile's permission mode: on its Settings tab, choose *Global default* under **Permissions**.
 
@@ -116,9 +121,9 @@ A branch to check out is only a project default, since branches belong to a repo
 
 ## Profiles for other agents
 
-A profile can also be one of **GitHub Copilot**, **OpenAI Codex** or **Google Antigravity**, each with its own CLI and its own login. When Seshboard finds one of their CLIs, this page offers to add it. Add profile asks **Which tool runs its sessions?** first.
+A profile can also be one of **GitHub Copilot**, **OpenAI Codex**, **Google Antigravity** or **Mistral Vibe**, each with its own CLI and its own login. When Seshboard finds one of their CLIs, this page offers to add it. Add profile asks **Which tool runs its sessions?** first.
 
-Their sessions show in the sidebar with the agent's mark, and you can start and continue them here. **New session defaults** work as for Claude, with the agent's own models. How to add one, how each signs in and what each can do: [Other agents](/settings/other-agents/).
+Their sessions show in the sidebar with the agent's mark, and you can start and continue them here. **New session defaults** work as for Claude, with the agent's own models, and **Models in the menu** puts those models in your order. How to add one, how each signs in and what each can do: [Other agents](/settings/other-agents/).
 
 ## Pick a profile for one session
 
@@ -143,7 +148,7 @@ A profile whose folder is gone says **folder not found**.
 
 ## Settings
 
-Profiles and their defaults for new sessions are managed in [Settings → Profiles](/settings/#profiles). The link between a project and a profile is part of the project, in its [Settings tab](/projects/settings/).
+Profiles and their defaults for new sessions are managed in [Settings › Profiles](/settings/#profiles). The link between a project and a profile is part of the project, in its [Settings tab](/projects/settings/).
 
 ## Related
 

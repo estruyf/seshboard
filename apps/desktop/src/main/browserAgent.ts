@@ -1,11 +1,12 @@
 import { app, ipcMain, nativeImage, webContents, type BrowserWindow, type NativeImage, type WebContents } from 'electron';
-import { IpcChannel, isScriptTool, SCRIPTS_OFF_TEXT, siteOf, type BrowserAgentTarget, type BrowserAgentTargetRequest, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
+import { blockedResult, IpcChannel, isScriptTool, siteOf, type BrowserAgentTarget, type BrowserAgentTargetRequest, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
 import { isProfilePartition, browserProfilePartition, localFileInput, shortUrl, isLocalFilePage } from '@seshboard/protocol/client';
 import type { LocalFilePages } from './localFilePages.ts';
 import { isBrowserSession } from './webPreview.ts';
 import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, nameScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
-import { shotAttempts, shotFailureText, type ShotAttempt } from './browserShot.ts';
+import { AgentPages } from './agentPages.ts';
+import { shotAttempts, shotRefusal, type ShotAttempt } from './browserShot.ts';
 
 /*
  * Browser control (docs/browser.md): the engine hands each browser tool call to main, which drives the session's
@@ -43,6 +44,8 @@ const fail = (text: string): BrowserToolResult => ({ text, error: true });
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: BrowserToolRequest): Promise<BrowserToolResult> } {
+  // A page an agent works in runs at full speed while its panel is hidden.
+  const agentPages = new AgentPages();
   // Each page's console, from the moment it exists, so `console` can say what happened before Claude asked.
   const consoles = new Map<number, ConsoleEntry[]>();
   app.on('web-contents-created', (_event, contents) => {
@@ -193,7 +196,8 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
   };
 
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
-    if (!deps.enabled()) return fail('Claude can’t use the browser: it is off in Seshboard (Settings › General › Allow browser, and Settings › Browser).');
+    if (request.tool === 'shared_tabs' || request.tool === 'shared_script' || request.tool === 'shared_network' || 'sharedTab' in request.args) return fail('Shared tabs are only available through the browser extension.');
+    if (!deps.enabled()) return blockedResult('browser-off');
     const win = deps.windowFor(request.sessionId);
     if (!win || win.isDestroyed()) return fail('No Seshboard window is open for this session.');
     const { tool, args } = request;
@@ -225,12 +229,13 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       if (opened.error) return fail(opened.error);
       const page = pageOf(win, opened.contentsId);
       if (!page) return fail('The page did not open. Is the browser allowed in Settings › General?');
+      agentPages.keepAwake(page);
       await settled(page, null);
       return { text: `Opened ${describe(page)}${profileName ? ` in the browser profile ${profileName}` : ''}. Use snapshot to read it.`, url: page.getURL() };
     }
 
-    // Off since the session started: the engine refuses too, and asks per site; this is the last word.
-    if (isScriptTool(tool) && !deps.scripts()) return fail(SCRIPTS_OFF_TEXT);
+    // The engine refuses too, and asks per site; this is the last word.
+    if (isScriptTool(tool) && !deps.scripts()) return blockedResult('scripts-off');
     // A screenshot brings the agent's tab in front and the panel open first, so the page is drawn.
     // A tool that acts on the page may lead to another: the window marks what it lands on as the agent's.
     const acts = tool === 'click' || tool === 'type' || tool === 'press' || tool === 'evaluate';
@@ -238,6 +243,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     if (found.error) return fail(found.error);
     const page = pageOf(win, found.contentsId);
     if (!page) return fail('No page is open in this session’s browser. Open one with the open tool first: a web address or a file on this computer.');
+    agentPages.keepAwake(page);
 
     switch (tool) {
       case 'snapshot': {
@@ -296,7 +302,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         }
         if (!image) {
           console.warn(`[browser] screenshot: ${errors.join(', ')} (on screen: ${place.onScreen}, window hidden: ${place.windowHidden})`);
-          return fail(shotFailureText(place, errors));
+          return shotRefusal(place, errors);
         }
         if (image.getSize().width > SHOT_WIDTH) image = image.resize({ width: SHOT_WIDTH });
         return { text: `A picture of ${describe(page)}.`, image: { data: image.toJPEG(80).toString('base64'), mimeType: 'image/jpeg' }, url: page.getURL() };

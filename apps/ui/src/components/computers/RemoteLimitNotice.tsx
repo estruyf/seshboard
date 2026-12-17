@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Clock, Gauge, Play } from 'lucide-react';
 import { REMOTE_FEATURE_LIMITS, type Computer, type Contract, type RemoteLimitStanding, type RpcClient } from '@seshboard/protocol/client';
-import { heldLine, limitHeadline, resumeLine } from '../../lib/usageLimit.ts';
+import { heldLine, limitHeadline, noResumeLine, resumeLine } from '../../lib/usageLimit.ts';
 import { useMinute } from '../focus/useMinute.ts';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -51,6 +51,7 @@ export function RemoteLimitNotice({ client, computer, sessionId, limit, held, bu
   };
   const arm = (armed: boolean) => run(() => callComputer(client, computer.id, 'limits.arm', { sessionId, armed }));
   const heldText = heldLine(held);
+  const noResume = noResumeLine(limit);
 
   return (
     <Notice
@@ -72,7 +73,8 @@ export function RemoteLimitNotice({ client, computer, sessionId, limit, held, bu
               </Button>
             </span>
           ) : (
-            limit.resetsAt !== null && (
+            limit.resetsAt !== null &&
+            limit.resumes !== false && (
               <Button size="sm" disabled={pending} onClick={() => void arm(true)} data-limit-notice-arm>
                 Resume when it resets
               </Button>
@@ -83,9 +85,9 @@ export function RemoteLimitNotice({ client, computer, sessionId, limit, held, bu
     >
       <span className="grid gap-0.5">
         <span className="font-medium">{headline}</span>
-        {(heldText || limit.gaveUp || error) && (
+        {(heldText || noResume || limit.gaveUp || error) && (
           <span className="text-meta text-muted">
-            {[heldText, limit.gaveUp ? 'It couldn’t resume by itself after the reset.' : null].filter(Boolean).join(' · ')}
+            {[heldText, noResume, limit.gaveUp ? 'It couldn’t resume by itself after the reset.' : null].filter(Boolean).join(' · ')}
             {error && <span className="block text-error select-text">{error}</span>}
           </span>
         )}

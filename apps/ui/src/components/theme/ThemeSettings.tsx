@@ -113,7 +113,7 @@ function ThemeCard({ entry, selected, mode, onMenu }: { entry: ThemeEntry; selec
 }
 
 /**
- * A card at the top of Settings › Theme: a window in miniature in that choice's colours (three lines in the sidebar and
+ * A card at the top of Settings › Appearance: a window in miniature in that choice's colours (three lines in the sidebar and
  * a button), its name and a line on what it is.
  */
 export function AppearanceCard({ value, title, detail, tokens, lines, selected, onPick }: { value: AppearanceChoice; title: string; detail: string; tokens: ThemeTokens; lines: [string, string, string]; selected: boolean; onPick(value: AppearanceChoice): void }) {
@@ -174,7 +174,7 @@ function AppearanceCards({ choice, colorTheme, mode, onPick }: { choice: Appeara
 }
 
 /**
- * Settings › Theme: Appearance (Minimal mode, the three theme cards, light or dark), Seshboard's colour themes while
+ * Settings › Appearance: Appearance (Minimal mode, the three theme cards, light or dark), Seshboard's colour themes while
  * Seshboard is picked, Code highlighting, Project colours and File icons, then the app icon.
  */
 export function ThemeSettings() {

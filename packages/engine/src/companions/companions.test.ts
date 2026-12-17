@@ -1,9 +1,11 @@
+import type { SkillInfo } from './sources.ts';
 import { writeCompanionReply } from '@seshboard/protocol';
+import { workCheck, type RunScope } from './lookGuard.ts';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { COMPANION_GREETING, isSessionUpdate, parseAgentMessage, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { defaultWork, newCompanionWork, type BriefRule, type CompanionDuty, type SourceRepos, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, parseSessionUpdate, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
 import { CompanionStore } from './companionStore.ts';
@@ -25,12 +27,12 @@ const card = (state: CatchUp['state'], did: string[] = []): CatchUp =>
   ({ sessionId: 's', turnId: 't', generatedAt: 0, source: 'fallback', state, ask: '', did, skipped: [], need: { kind: 'none', title: '', text: '' }, signals: {}, reviewMinutes: 1 }) as unknown as CatchUp;
 const DRAFT = { name: 'Nova', projects: [APP.root, SITE.root], profileId: null, model: null, effort: null, instructions: 'Branch from dev.' };
 
-function setup(overrides: Partial<CompanionsDeps> = {}) {
+function setup(overrides: Partial<CompanionsDeps> = {}, clock?: () => number) {
   const dir = tempDir();
   const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
   cleanups.unshift(() => cache.close());
   let now = 1_000;
-  const store = new CompanionStore(cache.db, () => now++);
+  const store = new CompanionStore(cache.db, clock ?? (() => now++));
   const own: Array<{ folder: string; prompt: string; appendSystem: string }> = [];
   const started: Array<{ draft: LaterDraft; title: string }> = [];
   const asks: Array<{ sessionId: string; ask: SessionStartAsk }> = [];
@@ -559,38 +561,134 @@ describe('Companions: on another agent', () => {
     expect(companions.infos()[0]!.looks).toMatchObject([{ tokens: null, suggestions: 0, error: null }]);
   });
 
-  it('never turns on a look its agent cannot run, turns one off when the agent changes, and never falls back to Claude Code', async () => {
+  it('never turns on a brief its agent cannot run, goes On demand when the agent changes, and never falls back to Claude Code', async () => {
     const { companions, looks } = setup({ agentOf });
     const { id } = await companions.create(DRAFT);
-    companions.setLook(id, { kind: 'every', hours: 1 });
+    companions.setWork(id, checkIn({ kind: 'daily', time: '08:30' }));
     companions.update(id, { ...DRAFT, profileId: 'vibe-1' });
+    expect(companions.infos()[0]!.work.mode).toBe('on-demand');
     expect(companions.infos()[0]!.look).toEqual({ kind: 'off' });
-    expect(() => companions.setLook(id, { kind: 'every', hours: 1 })).toThrow('Background look is not available with Mistral Vibe yet.');
-    expect(await companions.lookNow(id)).toBe('Background look is not available with Mistral Vibe yet.');
+    expect(() => companions.setWork(id, checkIn({ kind: 'daily', time: '08:30' }))).toThrow('Check in and Proactive are not available with Mistral Vibe yet.');
+    expect(await companions.lookNow(id)).toBe('The brief is not available with Mistral Vibe yet.');
     expect(looks).toHaveLength(0);
   });
 });
 
-describe('Companions: the background look and its suggestions', () => {
-  it('runs nothing while off, and a due look once on its schedule, never while paused or under Do not disturb', async () => {
-    const { companions, looks, block } = setup();
+/** Check in with the brief on `brief`, without quiet hours (so a test's time of day doesn't matter). */
+function checkIn(brief: BriefRule, patch: Partial<CompanionWork> = {}): CompanionWork {
+  const work = defaultWork('check-in');
+  return { ...work, brief, limits: { ...work.limits, quiet: null }, ...patch };
+}
+
+describe('Companions: the brief (how it works for you) and its suggestions', () => {
+  it('runs nothing On demand, and a due brief once on its schedule, never while paused or under Do not disturb', async () => {
+    const { companions, looks, block, store } = setup();
     const { id } = await companions.create(DRAFT);
     companions.tick(Date.now() + 365 * 86_400_000);
     expect(looks).toHaveLength(0);
-    companions.setLook(id, { kind: 'every', hours: 1 });
+    companions.setWork(id, checkIn({ kind: 'daily', time: '08:30' }));
+    const due = companions.infos()[0]!.nextLookAt!;
+    expect(due).toBeGreaterThan(store.get(id)!.lookSince!);
     block({ dnd: true, limited: false });
-    companions.tick(Date.now() + 2 * 3_600_000);
+    companions.tick(due + 60_000);
     expect(looks).toHaveLength(0);
+    expect(companions.infos()[0]!.lookSkip).toEqual({ at: due, reason: 'Do not disturb is on.', waiting: false });
     block({ dnd: false, limited: false });
     companions.setPaused(id, true);
     expect(await companions.lookNow(id)).toBe('It is paused.');
     companions.setPaused(id, false);
-    companions.tick(Date.now() + 2 * 3_600_000);
+    // Skipped: the next one is a day later, not this one late.
+    companions.tick(due + 3_600_000);
+    expect(looks).toHaveLength(0);
+    companions.tick(due + 86_400_000 + 60_000);
     await new Promise((r) => setTimeout(r, 0));
     expect(looks).toHaveLength(1);
     const info = companions.infos()[0]!;
     expect(info.suggestions).toMatchObject([{ text: 'Fix the flaky test', projectRoot: APP.root, state: 'new' }]);
     expect(info.looks).toMatchObject([{ tokens: 500, suggestions: 1, error: null }]);
+  });
+
+  it('fires the brief on the minute it is due, re-arms for the next ticked day, and skips one it can’t run with the reason', async () => {
+    vi.useFakeTimers();
+    cleanups.unshift(() => vi.useRealTimers());
+    // Fri 11 Dec 2026, 15:30: MrTime's brief, Tue, Wed and Fri at 16:00, set half an hour before Friday's.
+    vi.setSystemTime(new Date(2026, 11, 11, 15, 30));
+    const { companions, looks, block } = setup({}, () => Date.now());
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, checkIn({ kind: 'weekly', days: [2, 3, 5], time: '16:00' }));
+    expect(companions.infos()[0]!.nextLookAt).toBe(new Date(2026, 11, 11, 16).getTime());
+    // As the engine runs it: a check every minute.
+    const timer = setInterval(() => companions.tick(Date.now()), 60_000);
+    cleanups.unshift(() => clearInterval(timer));
+    await vi.advanceTimersByTimeAsync(29 * 60_000);
+    expect(looks).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(looks).toHaveLength(1);
+    let info = companions.infos()[0]!;
+    expect(info.lastLookAt).toBeGreaterThanOrEqual(new Date(2026, 11, 11, 16).getTime());
+    expect(info.nextLookAt).toBe(new Date(2026, 11, 15, 16).getTime());
+    // Over the weekend nothing; Tuesday and Wednesday at 16:00 one each.
+    await vi.advanceTimersByTimeAsync(new Date(2026, 11, 15, 16, 1).getTime() - Date.now());
+    expect(looks).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(new Date(2026, 11, 16, 16, 1).getTime() - Date.now());
+    expect(looks).toHaveLength(3);
+    // Friday under Do not disturb: skipped, with why, and not run late once it ends.
+    block({ dnd: true, limited: false });
+    await vi.advanceTimersByTimeAsync(new Date(2026, 11, 18, 16, 5).getTime() - Date.now());
+    expect(looks).toHaveLength(3);
+    info = companions.infos()[0]!;
+    expect(info.lookSkip).toEqual({ at: new Date(2026, 11, 18, 16).getTime(), reason: 'Do not disturb is on.', waiting: false });
+    expect(info.nextLookAt).toBe(new Date(2026, 11, 22, 16).getTime());
+    block({ dnd: false, limited: false });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(looks).toHaveLength(3);
+    // Tuesday's runs, and the skip line goes.
+    await vi.advanceTimersByTimeAsync(new Date(2026, 11, 22, 16, 1).getTime() - Date.now());
+    expect(looks).toHaveLength(4);
+    expect(companions.infos()[0]!.lookSkip).toBeNull();
+  });
+
+  it('holds a brief due in quiet hours until they end, then runs it once, late', async () => {
+    vi.useFakeTimers();
+    cleanups.unshift(() => vi.useRealTimers());
+    vi.setSystemTime(new Date(2026, 11, 10, 6, 0));
+    const { companions, looks } = setup({}, () => Date.now());
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, checkIn({ kind: 'daily', time: '06:30' }, { limits: { quiet: { from: '22:00', to: '07:00', weekends: false }, wakes: 6, tokens: 200_000 } }));
+    // Shown at the end of quiet hours.
+    expect(companions.infos()[0]!.nextLookAt).toBe(new Date(2026, 11, 10, 7).getTime());
+    const timer = setInterval(() => companions.tick(Date.now()), 60_000);
+    cleanups.unshift(() => clearInterval(timer));
+    await vi.advanceTimersByTimeAsync(40 * 60_000);
+    expect(looks).toHaveLength(0);
+    expect(companions.infos()[0]!.lookSkip).toEqual({ at: new Date(2026, 11, 10, 6, 30).getTime(), reason: 'Quiet hours are on.', waiting: true });
+    await vi.advanceTimersByTimeAsync(25 * 60_000);
+    expect(looks).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(3 * 3_600_000);
+    expect(looks).toHaveLength(1);
+  });
+
+  it('skips the brief once the day’s tokens are used up, and counts what each run used', async () => {
+    const { companions, looks, store } = setup();
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, checkIn({ kind: 'daily', time: '08:30' }, { limits: { quiet: null, wakes: 6, tokens: 10_000 } }));
+    store.ran(id, { kind: 'event', ref: 'follow-up', tokens: 6_000, error: null });
+    store.ran(id, { kind: 'duty', ref: 'd1', tokens: 4_500, error: null });
+    expect(companions.infos()[0]!.usage).toEqual({ wakes: 2, tokens: 10_500 });
+    const companion = store.get(id)!;
+    expect(companions.workHoldOf(companion, 'brief')).toBe('Its token limit for today is used up.');
+    expect(companions.workHoldOf(companion, 'event')).toBe('Its token limit for today is used up.');
+    expect(looks).toHaveLength(0);
+  });
+
+  it('says a brief waits for a chat when the companion has none yet', async () => {
+    const { companions, store, looks } = setup();
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, checkIn({ kind: 'daily', time: '08:30' }));
+    store.setSession(id, null);
+    companions.tick(companions.infos()[0]!.nextLookAt! + 60_000);
+    expect(looks).toHaveLength(0);
+    expect(companions.infos()[0]!.lookSkip?.reason).toBe('It has no chat yet.');
   });
 
   it('refuses suggest outside a look and every other tool in one', async () => {
@@ -632,6 +730,229 @@ describe('Companions: the background look and its suggestions', () => {
     await companions.answer(id, companions.infos()[0]!.suggestions[0]!.id, 'never');
     await companions.lookNow(id);
     expect(looks[0]).toContain('- Rewrite it in Rust');
+  });
+});
+
+describe('Companions: ask_user, its open questions (board 17)', () => {
+  it('asks once: a card in its state, returning at once', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create(DRAFT);
+    const said = await companions.run(id, 'own-1', 'ask_user', { question: 'Push the fix to dev?', choices: ['Push to dev', 'Keep it local'] });
+    expect(said).toEqual({ text: 'Asked. The user answers on a card; you get the answer as a message.' });
+    expect(companions.infos()[0]!.questions).toMatchObject([{ companionId: id, job: null, question: 'Push the fix to dev?', choices: ['Push to dev', 'Keep it local'], state: 'open' }]);
+    expect(sent.filter((m) => m.text.includes('Answer to'))).toEqual([]);
+  });
+
+  it('refuses a question without choices, with too many, or about a session it did not start', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create(DRAFT);
+    expect(await companions.run(id, 'own-1', 'ask_user', { question: 'Which?', choices: [] })).toMatchObject({ error: true });
+    expect(await companions.run(id, 'own-1', 'ask_user', { question: 'Which?', choices: ['a', 'b', 'c', 'd'] })).toMatchObject({ error: true });
+    expect(await companions.run(id, 'own-1', 'ask_user', { question: 'Which?', choices: ['a'], job: 'someone-else' })).toMatchObject({ error: true, text: expect.stringContaining('No session someone-else') });
+    expect(companions.infos()[0]!.questions).toEqual([]);
+  });
+
+  it('replaces a question asked again about the same job while it waits, without a second card', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push to dev'], job: 'worker-1' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'push fix login to  dev', choices: ['Push to dev', 'Not yet'], job: 'worker-1' });
+    expect(companions.infos()[0]!.questions).toMatchObject([{ job: 'worker-1', question: 'push fix login to dev', choices: ['Push to dev', 'Not yet'] }]);
+    // The same words about no job, or another question: their own cards.
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Yes'] });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Open a pull request?', choices: ['Yes'], job: 'worker-1' });
+    expect(companions.infos()[0]!.questions).toHaveLength(3);
+  });
+
+  it('sends the answer as a short message tagged with its job, and the card goes', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push to dev', 'Keep it local'], job: 'worker-1' });
+    const [question] = companions.infos()[0]!.questions;
+    await expect(companions.answerQuestion(id, question!.id, 'answer', 'Delete it all')).rejects.toThrow('not one of its choices');
+    await companions.answerQuestion(id, question!.id, 'answer', 'Push to dev');
+    const message = sent.at(-1)!;
+    expect(message.sessionId).toBe('own-1');
+    expect(message.text).toContain('About the job "Fix login" (session worker-1): <!-- reply-to job=worker-1 -->');
+    expect(message.text).toContain('Answer to “Push Fix login to dev?”: Push to dev');
+    expect(companions.infos()[0]!.questions).toEqual([]);
+    await expect(companions.answerQuestion(id, question!.id, 'answer', 'Push to dev')).rejects.toThrow('answered already');
+    // About no job: the answer alone.
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Look again tomorrow?', choices: ['Yes'] });
+    await companions.answerQuestion(id, companions.infos()[0]!.questions[0]!.id, 'answer', 'Yes');
+    expect(sent.at(-1)!.text).toContain('Answer to “Look again tomorrow?”: Yes');
+    expect(sent.at(-1)!.text).not.toContain('reply-to');
+  });
+
+  it('keeps the card with Not now, under Later, and sends nothing', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Clean the worktrees?', choices: ['Clean them'] });
+    const before = sent.length;
+    const [question] = companions.infos()[0]!.questions;
+    await companions.answerQuestion(id, question!.id, 'not-now');
+    expect(companions.infos()[0]!.questions).toMatchObject([{ id: question!.id, state: 'later' }]);
+    expect(sent).toHaveLength(before);
+    // Asked again while under Later: still the one card.
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Clean the worktrees?', choices: ['Clean them'] });
+    expect(companions.infos()[0]!.questions).toHaveLength(1);
+  });
+
+  it('sends an answer in your own words as a choice goes, tagged with its job', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push to dev'], job: 'worker-1' });
+    const ask = companions.infos()[0]!.questions[0]!.id;
+    await expect(companions.answerQuestion(id, ask, 'answer', undefined, '  ')).rejects.toThrow('not one of its choices');
+    await companions.answerQuestion(id, ask, 'answer', undefined, ' Only after the beta ');
+    expect(sent.at(-1)!.text).toContain('reply-to job=worker-1');
+    expect(sent.at(-1)!.text).toContain('Answer to “Push Fix login to dev?”: Only after the beta');
+    expect(companions.infos()[0]!.questions).toEqual([]);
+  });
+
+  it('asks and is answered about a job on another computer, by its key', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.run(id, 'own-1', 'start_session', { project: 'app', computer: 'mystic', title: 'Win fix', prompt: 'Go' });
+    expect(await companions.run(id, 'own-1', 'ask_user', { question: 'Push the Win fix?', choices: ['Push'], job: 'remote:m:x1' })).toEqual({ text: expect.stringMatching(/^Asked/) });
+    expect((await companions.run(id, 'own-1', 'list_sessions', {})).text).toContain('“Push the Win fix?” (about remote:m:x1)');
+    await companions.answerQuestion(id, companions.infos()[0]!.questions[0]!.id, 'answer', undefined, 'Wait for CI');
+    expect(sent.at(-1)!.text).toContain('About the job "Win fix" (session remote:m:x1): <!-- reply-to job=remote:m:x1 -->');
+    expect(sent.at(-1)!.text).toContain('Answer to “Push the Win fix?”: Wait for CI');
+  });
+
+  it('takes a question back with close_question, by its words or its id, and sends nothing', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push'], job: 'worker-1' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push'] });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Look again tomorrow?', choices: ['Yes'] });
+    const before = sent.length;
+    const close = (args: Record<string, unknown>) => companions.run(id, 'own-1', 'close_question', args);
+    expect(await close({ question: 'Look again tomorrow?' })).toMatchObject({ error: true, text: expect.stringContaining('short reason') });
+    expect(await close({ question: 'Ship it?', reason: 'shipped' })).toMatchObject({ error: true, text: expect.stringContaining('“Look again tomorrow?”') });
+    expect(await close({ question: '“look again  tomorrow”', reason: 'the user said no' })).toEqual({ text: 'Closed. Its card is gone.' });
+    // Two with the same words: it says which, by id.
+    expect(await close({ question: 'Push Fix login to dev?', reason: 'pushed' })).toMatchObject({ error: true, text: expect.stringContaining('(about worker-1)') });
+    const about = companions.infos()[0]!.questions.find((q) => q.job === 'worker-1')!;
+    await close({ question: about.id, reason: 'pushed' });
+    expect(companions.infos()[0]!.questions).toMatchObject([{ job: null, question: 'Push Fix login to dev?' }]);
+    expect(sent).toHaveLength(before);
+    await expect(companions.answerQuestion(id, about.id, 'answer', 'Push')).rejects.toThrow('answered already');
+  });
+
+  it('shows the companion its open questions: in list_sessions, and in the update of the session they are about', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    expect((await companions.run(id, 'own-1', 'list_sessions', {})).text).not.toContain('open questions');
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push'], job: 'worker-1' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Look again tomorrow?', choices: ['Yes'] });
+    expect((await companions.run(id, 'own-1', 'list_sessions', {})).text).toMatch(/Your open questions[^]*“Push Fix login to dev\?” \(about worker-1\)[^]*“Look again tomorrow\?”/);
+    companions.turnEnded('worker-1', 'clean', null);
+    await vi.waitFor(() => expect(sent.at(-1)!.text).toContain('Session update'));
+    expect(sent.at(-1)!.text).toContain('Still open for the user: “Push Fix login to dev?”. If this settles it, call close_question.');
+    expect(sent.at(-1)!.text).not.toContain('Look again tomorrow?');
+    // You don't see that line: it is the agent's.
+    expect(parseSessionUpdate(sent.at(-1)!.text)!.lines).toEqual([]);
+  });
+
+  it('closes a push question by itself once its job is pushed, and only that one', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    for (const question of ['Push Fix login to dev?', 'Push Fix login and merge it?', 'Which colour?']) await companions.run(id, 'own-1', 'ask_user', { question, choices: ['Yes'], job: 'worker-1' });
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push everything?', choices: ['Yes'] });
+    const before = sent.length;
+    const left = () => companions.infos()[0]!.questions.map((q) => q.question);
+    // Asked after its last activity: it is about what comes next.
+    companions.jobsPushed([{ id: 'worker-1', updatedAt: Date.now() - 60_000 }]);
+    companions.jobsPushed([{ id: 'worker-2', updatedAt: Date.now() + 60_000 }]);
+    expect(left()).toHaveLength(4);
+    companions.jobsPushed([{ id: 'worker-1', updatedAt: Date.now() + 60_000 }]);
+    expect(left()).toEqual(['Push Fix login and merge it?', 'Which colour?', 'Push everything?']);
+    expect(sent).toHaveLength(before);
+  });
+
+  it('closes the questions about a job that goes to Done, put off or not, and keeps one asked after', async () => {
+    const archived = new Map<string, number>();
+    const { companions, sent, sessions } = setup({ archivedAt: (id) => archived.get(id) ?? null });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    for (const title of ['One', 'Two', 'Three']) await companions.run(id, 'own-1', 'start_session', { title, prompt: 'Go' });
+    const ask = (question: string, job?: string) => companions.run(id, 'own-1', 'ask_user', { question, choices: ['Yes'], ...(job ? { job } : {}) });
+    const left = () => companions.infos()[0]!.questions.map((q) => q.question);
+    await ask('Push one?', 'worker-1');
+    await ask('Which colour for two?', 'worker-2');
+    await ask('Merge three?', 'worker-3');
+    await ask('What next?');
+    await companions.answerQuestion(id, companions.infos()[0]!.questions[0]!.id, 'not-now');
+    const before = sent.length;
+    // Done from before the question: a job you closed and it asks about again.
+    companions.markSeen(id, { 'done:worker-1': Date.now() - 60_000, 'read:worker-2': Date.now() + 60_000 });
+    expect(left()).toHaveLength(4);
+    companions.markSeen(id, { 'done:worker-1': Date.now() + 1 });
+    expect(left()).toEqual(['Which colour for two?', 'Merge three?', 'What next?']);
+    archived.set('worker-2', Date.now() + 1);
+    companions.settleDoneQuestions();
+    expect(left()).toEqual(['Merge three?', 'What next?']);
+    sessions.delete('worker-3');
+    companions.sessionRemoved('worker-3');
+    expect(left()).toEqual(['What next?']);
+    expect(sent).toHaveLength(before);
+  });
+
+  it('closes a question about a job on another computer once it is in Done there, and looks only once', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.run(id, 'own-1', 'start_session', { project: 'app', computer: 'mystic', title: 'Win fix', prompt: 'Go' });
+    const job = 'remote:m:x1';
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Push it?', choices: ['Push'], job });
+    const open = () => companions.infos()[0]!.questions.length;
+    let done: Array<{ id: string; archivedAt: number; inactive: boolean }> = [];
+    let looks = 0;
+    const archived = async () => (looks++, done);
+    await companions.remoteListed('m', [{ id: 'x1' }], archived);
+    await companions.remoteListed('other', [], archived);
+    expect(looks).toBe(0);
+    // Gone, but not in Done: asked once.
+    await companions.remoteListed('m', [], archived);
+    await companions.remoteListed('m', [], archived);
+    expect([looks, open()]).toEqual([1, 1]);
+    // Back, then away without a word from that computer, then in Done by itself: none of it closes the question.
+    await companions.remoteListed('m', [{ id: 'x1' }], archived);
+    await companions.remoteListed('m', [], async () => Promise.reject(new Error('away')));
+    done = [{ id: 'x1', archivedAt: Date.now() + 1, inactive: true }];
+    await companions.remoteListed('m', [], archived);
+    expect([looks, open()]).toEqual([2, 1]);
+    await companions.remoteListed('m', [{ id: 'x1' }], archived);
+    done = [{ id: 'x1', archivedAt: Date.now() + 1, inactive: false }];
+    await companions.remoteListed('m', [], archived);
+    expect([looks, open()]).toEqual([3, 0]);
+  });
+
+  it('shows the companion its open questions when it starts a session, which may settle one', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    expect((await companions.run(id, 'own-1', 'start_session', { title: 'One', prompt: 'Go' })).text).not.toContain('open questions');
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Start the docs too?', choices: ['Start'] });
+    expect((await companions.run(id, 'own-1', 'start_session', { title: 'Docs', prompt: 'Go' })).text).toMatch(/close_question takes back[^]*“Start the docs too\?”/);
+    expect(companions.questionsAbout('own-1', 'worker-1')).toEqual([]);
+    expect(companions.questionsAbout('someone-else', 'worker-1')).toEqual([]);
+  });
+
+  it('tells the companion to close a question that was settled another way', () => {
+    expect(COMPANION_INSTRUCTIONS).toContain('call close_question');
+    expect(COMPANION_TOOLS).toContain('close_question');
+  });
+
+  it('tells the companion to ask once and not repeat open questions', () => {
+    expect(COMPANION_INSTRUCTIONS).toContain('call ask_user once');
+    expect(COMPANION_INSTRUCTIONS).toContain('Mention an open question again only when something about it changed.');
+    expect(COMPANION_TOOLS).toContain('ask_user');
   });
 });
 
@@ -1324,5 +1645,713 @@ describe('Companions: setReach (Settings › Companions › Reach, applied at on
     expect(() => companions.setReach(id, 'folders', ['/Users/me'])).toThrow('too broad');
     companions.setReach(id, 'projects', ['/srv/tools']);
     expect(companions.infos()[0]).toMatchObject({ reach: 'projects', folders: [TOOLS] });
+  });
+});
+
+describe('Companions: Wakes on', () => {
+  const H = 3_600_000;
+  /** Signals with one job waiting under To follow up for 3 hours, and nothing else. */
+  const signals = (since: number) => ({
+    followUps: () => [{ sessionId: 'job-1', title: 'Show queued messages', projectRoot: APP.root, since, label: 'Not pushed' }],
+    ciRuns: async () => [],
+    pullRequests: async () => [],
+    betaCount: async () => null,
+    automationFailures: () => [],
+  });
+  const work = (mode: 'check-in' | 'proactive', act: 'tell' | 'do') => {
+    const w = defaultWork(mode);
+    return { ...w, limits: { ...w.limits, quiet: null }, events: { ...w.events, 'follow-up': { on: true, threshold: 2, act } } } as CompanionWork;
+  };
+
+  it('puts a card in its chat for Tell me, once per job, with no turn', async () => {
+    const ran: string[][] = [];
+    const { companions } = setup({ wakeSignals: signals(1_000 - 3 * H), runWork: async (_c, _s, _p, allowed) => (ran.push([...allowed]), { tokens: 10, error: null }) });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    companions.setWork(id, work('check-in', 'do'));
+    await companions.checkEvents(Date.now(), 0);
+    await companions.checkEvents(Date.now(), 0);
+    const cards = companions.cards(id);
+    // Under Check in a Do it is a card all the same.
+    expect(cards.map((c) => [c.kind, c.title, c.actions.map((a) => a.kind)])).toEqual([['event', '“Show queued messages” waits in To follow up', ['open-session', 'later']]]);
+    expect(ran).toHaveLength(0);
+    expect(companions.infos()[0]!.usage.wakes).toBe(1);
+  });
+
+  it('tells instead of acting when Do it needs a rule that is not on Allow, and says why', async () => {
+    const ran: string[][] = [];
+    const { companions } = setup({ wakeSignals: signals(1_000 - 3 * H), runWork: async (_c, _s, _p, allowed) => (ran.push([...allowed]), { tokens: 10, error: null }) });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    companions.setWork(id, work('proactive', 'do'));
+    await companions.checkEvents(Date.now(), 0);
+    expect(ran).toHaveLength(0);
+    expect(companions.cards(id)[0]!.line).toContain('It did not act: “Message its sessions” is not on Allow.');
+  });
+
+  it('acts under Proactive with its rule on Allow, with only the tools it needs, and reports a did-on-its-own card', async () => {
+    const ran: string[][] = [];
+    const { companions, store } = setup({
+      wakeSignals: signals(1_000 - 3 * H),
+      runWork: async (companion, sessionId, _prompt, allowed) => {
+        ran.push([...allowed]);
+        // A tool the run doesn't allow is refused by the engine too, not only by its hook.
+        expect(await companions.run(companion.id, sessionId, 'start_session', { title: 'x', prompt: 'y' }, 'work')).toMatchObject({ error: true });
+        await companions.run(companion.id, sessionId, 'report_action', { title: 'I pushed “Show queued messages” to dev', why: 'It sat in To follow up for 2 h.', undo: 'Revert commit 9f3e21a on dev', undo_label: 'Undo push' }, 'work');
+        return { tokens: 9_000, error: null };
+      },
+    });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    store.setRule(id, null, 'message_session', 'allow');
+    companions.setWork(id, work('proactive', 'do'));
+    await companions.checkEvents(Date.now(), 0);
+    expect(ran).toHaveLength(1);
+    expect(ran[0]).toContain('message_session');
+    expect(ran[0]).not.toContain('start_session');
+    const [card] = companions.cards(id);
+    expect(card).toMatchObject({ kind: 'did', title: 'I pushed “Show queued messages” to dev', line: 'It sat in To follow up for 2 h. “A job in To follow up longer than” is on Do it.', ref: 'event:follow-up' });
+    expect(card!.actions.map((a) => [a.kind, a.label])).toEqual([['undo', 'Undo push'], ['why', 'Why?'], ['stop', 'Stop doing this']]);
+    expect(companions.infos()[0]!.usage).toEqual({ wakes: 1, tokens: 9_000 });
+    // report_action is only for a run of its own.
+    expect(await companions.run(id, 'own-1', 'report_action', { title: 'x', why: 'y' })).toMatchObject({ error: true });
+  });
+
+  it('fires nothing On demand, nor while a hold is on; the next check after it ends does', async () => {
+    const { companions, block } = setup({ wakeSignals: signals(1_000 - 3 * H) });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.checkEvents(Date.now(), 0);
+    expect(companions.cards(id)).toHaveLength(0);
+    companions.setWork(id, work('check-in', 'tell'));
+    block({ dnd: true, limited: false });
+    await companions.checkEvents(Date.now(), 0);
+    expect(companions.cards(id)).toHaveLength(0);
+    block({ dnd: false, limited: false });
+    await companions.checkEvents(Date.now(), 0);
+    expect(companions.cards(id)).toHaveLength(1);
+  });
+
+  it('keeps when each event started counting: turning one on, or leaving On demand', async () => {
+    const { companions, store } = setup();
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, work('check-in', 'tell'));
+    const since = store.get(id)!.work.events['new-prs'].since;
+    expect(store.get(id)!.work.events['follow-up'].since).toBeTypeOf('number');
+    // new-prs is off by default: no since until it is turned on.
+    expect(since).toBeUndefined();
+    const w = store.get(id)!.work;
+    companions.setWork(id, { ...w, events: { ...w.events, 'new-prs': { ...w.events['new-prs'], on: true } } });
+    expect(store.get(id)!.work.events['new-prs'].since).toBeTypeOf('number');
+  });
+});
+
+describe('Companions: sources', () => {
+  const skills = (dir: string) => [
+    { name: 'productive-api', dir: join(dir, 'skills', 'productive-api'), description: 'Productive.io API', keyPath: join(dir, 'productive', 'productive.json'), keyField: 'api_token', keychain: null, readme: null, text: '' },
+    { name: 'productive-backlog', dir: join(dir, 'skills', 'productive-backlog'), description: 'The backlog', keyPath: null, keyField: null, keychain: null, readme: null, text: 'Builds on productive-api.' },
+  ];
+  const mcp = async () => [
+    { name: 'claude.ai Gmail', status: 'needs-auth', error: null, tools: [{ name: 'search_threads', readOnly: true }, { name: 'create_draft', readOnly: false, destructive: false }, { name: 'send_message' }] },
+  ];
+
+  it('adds a skill with what it builds on, tests both, and says a missing key needs setting up', async () => {
+    let dir = '';
+    const { companions, dir: d } = setup({ sources: { skills: () => skills(dir), mcp, gh: async () => ({ code: 0, stdout: '', stderr: 'Logged in to github.com account elio' }) } });
+    dir = d;
+    const { id } = await companions.create(DRAFT);
+    await companions.addSource(id, { kind: 'skill', ref: 'productive-backlog', level: 'read' });
+    const sources = companions.infos()[0]!.sources;
+    expect(sources.map((s) => [s.name, s.level, s.status.state])).toEqual([
+      ['/productive-backlog', 'read', 'ok'],
+      ['/productive-api', 'read', 'key-missing'],
+    ]);
+    expect(sources[0]!.comesWith).toEqual(['productive-api']);
+    await expect(companions.addSource(id, { kind: 'skill', ref: 'productiv', level: 'read' })).rejects.toThrow('No skill called /productiv is installed.');
+  });
+
+  it('adds a skill it cannot find only with anyway, as Not found, and it works once installed (prefixed or not)', async () => {
+    let installed: SkillInfo[] = [];
+    const { companions } = setup({ sources: { skills: () => installed, mcp: async () => [], gh: async () => ({ code: 0, stdout: '', stderr: '' }) } });
+    const { id } = await companions.create(DRAFT);
+    await expect(companions.addSource(id, { kind: 'skill', ref: 'productive-api-personal', level: 'read' })).rejects.toThrow('No skill called /productive-api-personal is installed.');
+    await expect(companions.addSource(id, { kind: 'skill', ref: 'not a name', level: 'read', anyway: true })).rejects.toThrow('is not a skill’s name');
+    const sourceId = await companions.addSource(id, { kind: 'skill', ref: '/productive-api-personal', level: 'read', anyway: true });
+    expect(companions.infos()[0]!.sources.map((s) => [s.ref, s.status.state, s.status.word])).toEqual([['productive-api-personal', 'failed', 'Not found']]);
+    // Synced from claude.ai later: Claude Code names it anthropic-skills:…, and Test again finds it by its bare name.
+    installed = [{ name: 'anthropic-skills:productive-api-personal', dir: '/s', description: 'Productive, personal.', keyPath: null, keyField: null, keychain: null, readme: null, text: '' }];
+    expect(await companions.testSource(id, sourceId)).toMatchObject({ state: 'ok', word: 'Works' });
+    expect(companions.infos()[0]!.sources[0]).toMatchObject({ status: { state: 'ok' }, description: 'Productive, personal.' });
+  });
+
+  it('adds a connector with its tools grouped, signed out, and GitHub connected as you', async () => {
+    const { companions } = setup({ sources: { skills: () => [], mcp, gh: async () => ({ code: 0, stdout: '', stderr: 'Logged in to github.com account elio (keyring)' }) } });
+    const { id } = await companions.create(DRAFT);
+    await companions.addSource(id, { kind: 'mcp', ref: 'claude.ai Gmail', level: 'draft' });
+    await companions.addSource(id, { kind: 'builtin', ref: 'github', level: 'read' });
+    const [gmail, gh] = companions.infos()[0]!.sources;
+    expect(gmail).toMatchObject({ name: '@gmail', kindWord: 'Connector', sender: true, status: { state: 'signed-out', word: 'Signed out' } });
+    expect(gmail!.serverTools.map((t) => `${t.name}:${t.group}`)).toEqual(['search_threads:read', 'create_draft:draft', 'send_message:act']);
+    expect(gh!.status).toMatchObject({ state: 'ok', detail: 'connected as elio' });
+  });
+
+  it('writes a key where the skill expects it and nowhere else: not in its settings, the log or a prompt', async () => {
+    let dir = '';
+    const logged: string[] = [];
+    const prompts: string[] = [];
+    const { companions, dir: d, store } = setup({
+      sources: { skills: () => skills(dir), mcp, gh: async () => ({ code: 0, stdout: '', stderr: '' }) },
+      log: (_level, message) => void logged.push(message),
+      runLook: async (_c, _s, prompt) => (prompts.push(prompt), { tokens: 1, error: null }),
+    });
+    dir = d;
+    const { id } = await companions.create(DRAFT);
+    const sourceId = await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read', notes: 'Project 42 is the default.' });
+    const status = await companions.setSourceKey(id, sourceId, 'pk_live_SECRET123');
+    expect(status.state).toBe('ok');
+    expect(JSON.parse(readFileSync(join(dir, 'productive', 'productive.json'), 'utf8'))).toEqual({ api_token: 'pk_live_SECRET123' });
+    await companions.lookNow(id);
+    // Every table of the cache, as text.
+    const db = (store as unknown as { db: { prepare(sql: string): { all(): Array<Record<string, unknown>> } } }).db;
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => String(r.name));
+    const dump = tables.map((t) => JSON.stringify(db.prepare(`SELECT * FROM "${t}"`).all())).join('\n');
+    expect(dump).not.toContain('SECRET123');
+    expect(logged.join('\n')).not.toContain('SECRET123');
+    expect(prompts.join('\n')).not.toContain('SECRET123');
+    expect(JSON.stringify(companions.infos())).not.toContain('SECRET123');
+    await expect(companions.setSourceKey(id, sourceId, 'two\nlines')).rejects.toThrow('one line');
+  });
+
+  it('turns a source off, changes its level, and removes it', async () => {
+    const { companions } = setup({ sources: { skills: () => [], mcp, gh: async () => ({ code: 0, stdout: '', stderr: '' }) } });
+    const { id } = await companions.create(DRAFT);
+    const sourceId = await companions.addSource(id, { kind: 'builtin', ref: 'web', level: 'read' });
+    companions.updateSource(id, sourceId, { on: false, level: 'act', notes: 'Prefer the docs.' });
+    expect(companions.infos()[0]!.sources[0]).toMatchObject({ on: false, level: 'act', notes: 'Prefer the docs.' });
+    companions.removeSource(id, sourceId);
+    expect(companions.infos()[0]!.sources).toEqual([]);
+  });
+});
+
+describe('Companions: duties', () => {
+  const H = 3_600_000;
+  let gmailStatus = 'connected';
+  const sourcesDeps = () => ({
+    skills: () => [],
+    mcp: async () => [
+      { name: 'claude.ai Gmail', status: gmailStatus, error: null, tools: [{ name: 'search_threads', readOnly: true }, { name: 'create_draft', readOnly: false, destructive: false }] },
+      { name: 'claude.ai Notion', status: 'connected', error: null, tools: [{ name: 'search', readOnly: true }] },
+    ],
+    gh: async () => ({ code: 0, stdout: '', stderr: '' }),
+  });
+  const checkIn = () => {
+    const w = defaultWork('check-in');
+    return { ...w, limits: { ...w.limits, quiet: null } } as CompanionWork;
+  };
+  /** A run of its own that answers duty_result as told, keeping what it was allowed. */
+  const answering = (found: boolean, allowed: string[][], extra: Record<string, unknown> = {}) => async (companion: { id: string }, sessionId: string, _prompt: string, tools: readonly string[]) => {
+    allowed.push([...tools]);
+    await companionsRef.current!.run(companion.id, sessionId, 'duty_result', { found, summary: found ? '2 overdue' : 'nothing new', title: 'Two invoices wait', line: 'Acme and Globex replied.', ...extra }, 'work');
+    return { tokens: 9_000, error: null };
+  };
+  const companionsRef: { current: Companions | null } = { current: null };
+
+  async function make(runWork: CompanionsDeps['runWork']) {
+    gmailStatus = 'connected';
+    const ctx = setup({ sources: sourcesDeps(), runWork });
+    companionsRef.current = ctx.companions;
+    const { id } = await ctx.companions.create({ ...DRAFT, projects: [APP.root] });
+    ctx.companions.setWork(id, checkIn());
+    const gmail = await ctx.companions.addSource(id, { kind: 'mcp', ref: 'claude.ai Gmail', level: 'draft' });
+    const notion = await ctx.companions.addSource(id, { kind: 'mcp', ref: 'claude.ai Notion', level: 'read' });
+    return { ...ctx, id, gmail, notion };
+  }
+
+  it('lives only once saved: a try runs nothing on a schedule and keeps nothing, Save keeps the tries', async () => {
+    const allowed: string[][] = [];
+    const { companions, id, gmail } = await make(answering(true, allowed));
+    const draft = { name: 'Invoice replies', sentence: 'tell me when a customer replies about an invoice', when: { kind: 'every', hours: 2 } as const, sources: [gmail], outcome: 'tell' as const };
+    const tried = await companions.runDuty(id, { ...draft, id: null, on: true, runs: [] }, 'try');
+    expect(tried).toMatchObject({ kind: 'try', result: 'found', summary: '2 overdue', tokens: 9_000, card: { title: 'Two invoices wait', line: 'Acme and Globex replied.' } });
+    expect(companions.infos()[0]!.duties).toEqual([]);
+    expect(companions.cards(id)).toEqual([]);
+    companions.tick(Date.now() + 10 * H);
+    await new Promise((r) => setTimeout(r, 10));
+    // Only the brief may have run since (its tools have suggest); no run of the draft.
+    expect(allowed.filter((tools) => !tools.includes('suggest'))).toHaveLength(1);
+    const dutyId = companions.saveDuty(id, draft, [tried]);
+    const [saved] = companions.infos()[0]!.duties;
+    expect(saved).toMatchObject({ id: dutyId, on: true, runs: [{ kind: 'try' }], status: 'Not run yet' });
+    expect(saved!.nextAt).not.toBeNull();
+  });
+
+  it('runs with only its own sources’ tools, at the level its outcome asks', async () => {
+    const allowed: string[][] = [];
+    const { companions, id, gmail } = await make(answering(false, allowed));
+    const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    expect(allowed[0]).toContain('mcp__claude_ai_Gmail__search_threads');
+    // Tell me reads: no drafting, and nothing of Notion, which isn't its source.
+    expect(allowed[0]).not.toContain('mcp__claude_ai_Gmail__create_draft');
+    expect(allowed[0]!.some((t) => t.includes('Notion'))).toBe(false);
+    expect(allowed[0]).toContain('duty_result');
+  });
+
+  /** A companion with GitHub's built-in source at Act, and the run of its own given. */
+  async function withGithub(runWork: CompanionsDeps['runWork']) {
+    const ctx = setup({ sources: sourcesDeps(), runWork, repoOf: async (root) => (root === APP.root ? 'estruyf/seshboard' : null) });
+    companionsRef.current = ctx.companions;
+    const { id } = await ctx.companions.create({ ...DRAFT, projects: [APP.root] });
+    ctx.companions.setWork(id, checkIn());
+    const github = await ctx.companions.addSource(id, { kind: 'builtin', ref: 'github', level: 'act' });
+    const draft = { name: 'GitHub to-do report', sentence: 'Every Monday and Thursday, check GitHub for open PRs, questions in issues and new issues, and report them to me.', when: { kind: 'at', rule: { kind: 'weekly', days: [1, 4], time: '09:00' } } as CompanionDuty['when'], sources: [github], outcome: 'tell' as const };
+    return { ...ctx, id, draft: { ...draft, id: null, on: true, runs: [] } };
+  }
+
+  it('tries a GitHub duty with gh read commands allowed, a small prompt with its repos, and keeps its result', async () => {
+    const seen: Array<{ prompt: string; allowed: string[]; scope: RunScope }> = [];
+    const { companions, id, draft } = await withGithub(async (companion, sessionId, prompt, allowed, scope) => {
+      seen.push({ prompt, allowed: [...allowed], scope });
+      await companionsRef.current!.run(companion.id, sessionId, 'duty_result', { found: true, summary: '2 PRs, 1 question', title: 'Two pull requests wait', line: '#12 and #14 need your review; #9 has a question.' }, 'work');
+      return { tokens: 21_000, error: null };
+    });
+    const tried = await companions.runDuty(id, draft, 'try');
+    expect(tried).toMatchObject({ kind: 'try', result: 'found', summary: '2 PRs, 1 question', tokens: 21_000, card: { title: 'Two pull requests wait' } });
+    expect(tried.error).toBeUndefined();
+    const [{ prompt, allowed, scope }] = seen as [{ prompt: string; allowed: string[]; scope: RunScope }];
+    // Tell me reads, even with GitHub at Act: gh read commands, never any gh command.
+    expect(allowed).toEqual(expect.arrayContaining(['Bash(gh:read)', 'duty_result']));
+    expect(allowed).not.toContain('Bash(gh)');
+    const allows = (name: string, input: Record<string, unknown>, cwd: string | null) => workCheck(allowed, scope)(name, input, cwd) === null;
+    expect(allows('Bash', { command: "gh pr list --repo estruyf/seshboard --state open --json number,title --jq '.[] | .title'" }, null)).toBe(true);
+    expect(allows('Bash', { command: 'gh pr merge 12 --repo estruyf/seshboard' }, null)).toBe(false);
+    expect(allows('ToolSearch', { query: 'select:mcp__seshboard__duty_result' }, null)).toBe(true);
+    // The prompt is the duty, its source, its repositories and how to finish: no chat history rides along.
+    expect(prompt).toContain('estruyf/seshboard');
+    expect(prompt).toContain('--repo');
+    expect(prompt).toContain('ToolSearch');
+    expect(prompt.length).toBeLessThan(2_500);
+  });
+
+  /** The scope a try of the GitHub duty gets, on a companion set up as given. */
+  async function scopeOf(setting: { projects?: string[] | null; reach?: 'projects' | 'anywhere'; repos?: SourceRepos; level?: 'read' | 'act' }, over: Partial<CompanionsDeps> = {}) {
+    const seen: Array<{ prompt: string; allowed: string[]; scope: RunScope }> = [];
+    const remotes: Record<string, string[]> = { [APP.root]: ['estruyf/app', 'upstream/app'], [SITE.root]: ['estruyf/site'], [OTHER.root]: ['octo/other'] };
+    const { companions } = setup({ sources: sourcesDeps(), repoOf: async (root) => remotes[root]?.[0] ?? null, reposOf: (root) => remotes[root] ?? [], runWork: async (_c, _s, prompt, allowed, scope) => (seen.push({ prompt, allowed: [...allowed], scope }), { tokens: 1, error: null }), ...over });
+    const { id } = await companions.create({ ...DRAFT, projects: setting.projects === undefined ? [APP.root] : setting.projects, reach: setting.reach ?? 'projects' });
+    const github = await companions.addSource(id, { kind: 'builtin', ref: 'github', level: setting.level ?? 'act' });
+    if (setting.repos) companions.updateSource(id, github, { repos: setting.repos });
+    const run = await companions.runDuty(id, { id: null, name: 'GitHub to-do report', sentence: 'check GitHub', when: { kind: 'brief' }, sources: [github], outcome: setting.level === 'read' ? 'tell' : 'act', on: true, runs: [] }, 'run');
+    const gh = (command: string) => workCheck(seen[0]!.allowed, seen[0]!.scope)('Bash', { command }, null);
+    return { companions, id, github, run, seen, gh };
+  }
+
+  it('keeps GitHub to its projects’ repositories by default, also with its reach set to Anywhere', async () => {
+    for (const reach of ['projects', 'anywhere'] as const) {
+      const { gh, seen } = await scopeOf({ reach });
+      expect(gh('gh pr merge 3 --repo estruyf/app')).toBeNull();
+      expect(gh('gh pr list --repo upstream/app')).toBeNull();
+      expect(gh('gh pr list --repo octo/other')).toContain('GitHub covers only these here: estruyf/app, upstream/app');
+      expect(gh('gh search prs --review-requested @me')).toContain('Refused');
+      expect(seen[0]!.prompt).toContain('use only these repositories: estruyf/app, upstream/app.');
+      expect(seen[0]!.prompt).not.toContain('gh search');
+    }
+  });
+
+  it('covers every project’s repository for All projects', async () => {
+    const { gh, seen } = await scopeOf({ projects: null });
+    for (const repo of ['estruyf/app', 'estruyf/site', 'octo/other']) expect(gh(`gh pr list --repo ${repo}`), repo).toBeNull();
+    expect(gh('gh pr list --repo octo/else')).toContain('Refused');
+    expect(seen[0]!.prompt).toContain('octo/other');
+  });
+
+  it('widens only as its Repositories setting says: names for reading and changing, All for reading alone', async () => {
+    const named = await scopeOf({ repos: { reach: 'named', names: ['Estruyf/Teleport'] } });
+    expect(named.gh('gh pr merge 3 --repo estruyf/teleport')).toBeNull();
+    expect(named.gh('gh pr list --repo octo/other')).toContain('Refused');
+    expect(named.companions.infos()[0]!.sources[0]!.repos).toEqual({ reach: 'named', names: ['estruyf/teleport'] });
+    const all = await scopeOf({ repos: { reach: 'all', names: ['estruyf/teleport'] } });
+    expect(all.gh('gh search prs --review-requested @me')).toBeNull();
+    expect(all.gh('gh pr merge 3 --repo estruyf/teleport')).toBeNull();
+    expect(all.gh('gh pr merge 3 --repo octo/other')).toContain('change only these here');
+    // Names kept for later count for nothing under Its projects.
+    const off = await scopeOf({ repos: { reach: 'projects', names: ['estruyf/teleport'] } });
+    expect(off.gh('gh pr list --repo estruyf/teleport')).toContain('Refused');
+  });
+
+  it('runs nothing for a GitHub duty without a repository, and says so', async () => {
+    const { run, seen, companions, id, github } = await scopeOf({}, { repoOf: async () => null, reposOf: () => [] });
+    expect(seen).toHaveLength(0);
+    expect(run).toMatchObject({ result: 'failed', tokens: null, error: 'None of its projects has a GitHub repository.' });
+    // Reading all it can access, there is something to read.
+    companions.updateSource(id, github, { repos: { reach: 'all', names: [] } });
+    await companions.runDuty(id, { id: null, name: 'x', sentence: 'y', when: { kind: 'brief' }, sources: [github], outcome: 'tell', on: true, runs: [] }, 'run');
+    expect(seen).toHaveLength(1);
+  });
+
+  it('matches a repository renamed on GitHub by its old and its new name, asking once for the run', async () => {
+    const asked: string[] = [];
+    const { gh, seen } = await scopeOf({}, { repoOf: async () => 'estruyf/claude-code-manager', reposOf: () => ['estruyf/claude-code-manager'], currentRepoName: async (repo) => (asked.push(repo), 'estruyf/seshboard') });
+    for (const repo of ['estruyf/claude-code-manager', 'estruyf/seshboard']) expect(gh(`gh pr list --repo ${repo}`), repo).toBeNull();
+    expect(asked).toEqual(['estruyf/claude-code-manager']);
+    expect(seen[0]!.prompt).toContain('these repositories: estruyf/seshboard.');
+    // Offline, its own name still counts.
+    const offline = await scopeOf({}, { currentRepoName: async () => null });
+    expect(offline.gh('gh pr list --repo estruyf/app')).toBeNull();
+  });
+
+  it('gives the brief the same repositories, and a run’s files its projects and its skills’ folders', async () => {
+    const skill = { name: 'tasks', dir: '/skills/tasks', description: null, keyPath: '/keys/tasks.json', keyField: null, keychain: null, readme: null, text: '' };
+    const seen: Array<{ prompt: string; allowed: string[]; scope: RunScope }> = [];
+    const { companions } = setup({ sources: { ...sourcesDeps(), skills: () => [skill, { ...skill, name: 'mail', dir: '/skills/mail' }], exists: () => true }, reposOf: (root) => (root === APP.root ? ['estruyf/app'] : ['octo/other']), runWork: async (_c, _s, prompt, allowed, scope) => (seen.push({ prompt, allowed: [...allowed], scope }), { tokens: 1, error: null }) });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    companions.setWork(id, checkIn());
+    await companions.addSource(id, { kind: 'builtin', ref: 'github', level: 'act' });
+    await companions.addSource(id, { kind: 'skill', ref: 'tasks', level: 'read' });
+    expect(await companions.lookNow(id)).toBeNull();
+    const { prompt, allowed, scope } = seen[0]!;
+    expect(prompt).toContain('use only these repositories: estruyf/app.');
+    expect(scope.github).toEqual({ repos: ['estruyf/app'], readAll: false });
+    const own = companions.folderOf(id);
+    const read = (file_path: string) => workCheck(allowed, scope)('Read', { file_path }, own);
+    for (const path of [`${APP.root}/a.ts`, '/skills/tasks/SKILL.md', '/keys/tasks.json', join(own, 'notes.md')]) expect(read(path), path).toBeNull();
+    for (const path of [`${OTHER.root}/a.ts`, '/skills/mail/SKILL.md', '/keys/other.json']) expect(read(path), path).toContain('outside what this run may read');
+  });
+
+  it('offers to add a repository the sentence names that GitHub doesn’t reach yet', async () => {
+    const { companions, id, github } = await scopeOf({});
+    const sentence = 'every Monday, check GitHub for PRs in estruyf/app, also check estruyf/teleport';
+    const propose = async () => JSON.parse(companions.cards(id)[0]!.actions[0]!.arg!) as { repos?: string[] };
+    await companions.run(id, 'own-1', 'propose_duty', { sentence, sources: ['GitHub'], outcome: 'tell' });
+    expect((await propose()).repos).toEqual(['estruyf/teleport']);
+    companions.updateSource(id, github, { repos: { reach: 'named', names: ['estruyf/teleport'] } });
+    await companions.run(id, 'own-1', 'propose_duty', { sentence, sources: ['GitHub'], outcome: 'tell' });
+    expect(await propose()).not.toHaveProperty('repos');
+    // Reading all covers it, changing it does not.
+    companions.updateSource(id, github, { repos: { reach: 'all', names: [] } });
+    for (const [outcome, repos] of [['tell', undefined], ['act', ['estruyf/teleport']]] as const) {
+      await companions.run(id, 'own-1', 'propose_duty', { sentence, sources: ['GitHub'], outcome });
+      expect((await propose()).repos, outcome).toEqual(repos);
+    }
+    // Not picked for the duty yet, it is still found: the form offers it once GitHub is on it.
+    companions.updateSource(id, github, { repos: { reach: 'projects', names: [] } });
+    await companions.run(id, 'own-1', 'propose_duty', { sentence, sources: [], outcome: 'tell' });
+    expect(await propose()).toMatchObject({ sources: [], repos: ['estruyf/teleport'] });
+    // Without a GitHub source there is nothing to add it to.
+    companions.removeSource(id, github);
+    await companions.run(id, 'own-1', 'propose_duty', { sentence, sources: [], outcome: 'tell' });
+    expect(await propose()).not.toHaveProperty('repos');
+  });
+
+  it('says why a try ended without a result: a refused gh command, or that it stopped, and what it tried last', async () => {
+    const refusedGh = await withGithub(async () => ({ tokens: 8_000, error: null, refused: [{ name: 'Bash', input: { command: 'gh pr list | head -5' } }], lastTool: { name: 'Bash', input: { command: 'gh pr list | head -5' } } }));
+    const refused = await refusedGh.companions.runDuty(refusedGh.id, refusedGh.draft, 'try');
+    expect(refused).toMatchObject({ result: 'failed', error: 'The run couldn’t use GitHub: `gh pr list | head -5` was refused.', summary: 'The run couldn’t use GitHub: `gh pr list | head -5` was refused.' });
+    const stopped = await withGithub(async () => ({ tokens: 8_000, error: null, answer: 'There are 2 open PRs.', lastTool: { name: 'Bash', input: { command: 'gh pr list --repo estruyf/seshboard' } } }));
+    expect(await stopped.companions.runDuty(stopped.id, stopped.draft, 'try')).toMatchObject({ result: 'failed', error: 'It stopped without reporting. Last it tried: `gh pr list --repo estruyf/seshboard`.' });
+    const quiet = await withGithub(async () => ({ tokens: 8_000, error: null, answer: 'There are 2 open PRs.' }));
+    expect(await quiet.companions.runDuty(quiet.id, quiet.draft, 'try')).toMatchObject({ result: 'failed', error: 'It stopped without reporting. It said: “There are 2 open PRs.”' });
+  });
+
+  it('stays quiet when it finds nothing new, and says so in its status', async () => {
+    const allowed: string[][] = [];
+    const { companions, id, gmail } = await make(answering(false, allowed));
+    const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    expect(companions.cards(id)).toEqual([]);
+    expect(companions.infos()[0]!.newsAt).toBeNull();
+    expect(companions.infos()[0]!.duties[0]!.status).toMatch(/^Last run today \d\d:\d\d · nothing new · 9k tokens$/);
+  });
+
+  it('puts a card in its chat when it finds something', async () => {
+    const { companions, id, gmail } = await make(answering(true, []));
+    const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    expect(companions.cards(id).map((c) => [c.kind, c.title, c.ref])).toEqual([['event', 'Two invoices wait', `duty:${dutyId}`]]);
+    expect(companions.infos()[0]!.newsAt).toBe(companions.cards(id)[0]!.at);
+  });
+
+  it('runs on its schedule every few hours, and on its event', async () => {
+    const allowed: string[][] = [];
+    const { companions, id, gmail, store } = await make(answering(false, allowed));
+    companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    const since = store.dutiesOf(id)[0]!.since!;
+    companions.tick(since + H);
+    expect(allowed).toHaveLength(0);
+    companions.tick(since + 2 * H + 1);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(allowed).toHaveLength(1);
+    companions.saveDuty(id, { name: 'After a job', sentence: 'when a job finishes, check its PR', when: { kind: 'event', event: 'job-finished' }, sources: [gmail], outcome: 'tell' });
+    store.addSession(id, { sessionId: 'job-9', projectRoot: APP.root, title: 'A job', kind: 'worker' });
+    companions.turnEnded('job-9', 'clean', null);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(allowed).toHaveLength(2);
+  });
+
+  it('pauses with one card when a source stops working, and resumes once it works again', async () => {
+    const allowed: string[][] = [];
+    const { companions, id, gmail } = await make(answering(false, allowed));
+    const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    gmailStatus = 'needs-auth';
+    const first = await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    expect(first).toMatchObject({ result: 'failed', error: '@gmail is signed out' });
+    expect(companions.infos()[0]!.newsAt).not.toBeNull();
+    await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    expect(allowed).toHaveLength(0);
+    const cards = companions.cards(id);
+    expect(cards.map((c) => c.title)).toEqual(['“Invoice replies” can’t run: @gmail is signed out.']);
+    expect(cards[0]!.line).toBe('Paused until you reconnect. You won’t get this card again for every run.');
+    expect(cards[0]!.actions.map((a) => a.label)).toEqual(['Connect in claude.ai', 'Turn the duty off']);
+    expect(companions.infos()[0]!.duties[0]).toMatchObject({ paused: { sourceId: gmail }, nextAt: null, status: 'Paused: @gmail is signed out' });
+    gmailStatus = 'connected';
+    await companions.testSource(id, gmail);
+    expect(companions.infos()[0]!.duties[0]!.paused).toBeNull();
+    expect(companions.infos()[0]!.duties[0]!.nextAt).not.toBeNull();
+  });
+
+  it('runs again when you save it with another source in place of the one it paused on', async () => {
+    const { companions, id, gmail } = await make(answering(false, []));
+    const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    companions.removeSource(id, gmail);
+    expect(companions.infos()[0]!.duties[0]!.paused?.reason).toBe('its source was removed');
+    companions.saveDuty(id, { id: dutyId, name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [], outcome: 'tell' });
+    expect(companions.infos()[0]!.duties[0]!.paused).toBeNull();
+  });
+
+  it('pauses the duties that use a source you remove', async () => {
+    const { companions, id, gmail } = await make(answering(false, []));
+    companions.saveDuty(id, { name: 'Invoice replies', sentence: 'check invoices', when: { kind: 'every', hours: 2 }, sources: [gmail], outcome: 'tell' });
+    expect(companions.infos()[0]!.sources[0]!.usedBy.map((d) => d.name)).toEqual(['Invoice replies']);
+    companions.removeSource(id, gmail);
+    expect(companions.infos()[0]!.duties[0]!.paused?.reason).toBe('its source was removed');
+  });
+});
+
+describe('Companions: an old background look moves to How it works for you', () => {
+  it('every few hours becomes Check in with a duty “Look over my projects” at that pace, once', async () => {
+    const first = setup();
+    const { id } = await first.companions.create(DRAFT);
+    const db = (first.store as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): void } } }).db;
+    db.prepare('UPDATE companions SET look_json = ?, work_json = NULL WHERE id = ?').run(JSON.stringify({ kind: 'every', hours: 4 }), id);
+    const store = new CompanionStore(db as never, () => Date.now());
+    const again = new Companions({ ...(first.companions as unknown as { deps: CompanionsDeps }).deps, store });
+    const info = again.infos()[0]!;
+    expect(info.work.mode).toBe('check-in');
+    expect(info.duties.map((d) => [d.name, d.when, d.outcome])).toEqual([['Look over my projects', { kind: 'every', hours: 4 }, 'tell']]);
+    expect(info.sources.map((s) => s.ref)).toEqual(['projects']);
+    // Once: a second start adds nothing.
+    const third = new Companions({ ...(first.companions as unknown as { deps: CompanionsDeps }).deps, store: new CompanionStore(db as never, () => Date.now()) });
+    expect(third.infos()[0]!.duties).toHaveLength(1);
+  });
+});
+
+describe('Companions: proposing and changing duties', () => {
+  const sourcesDeps = { skills: () => [{ name: 'productive-api', dir: '/s', description: null, keyPath: null, keyField: null, keychain: null, readme: null, text: '' }], mcp: async () => [], gh: async () => ({ code: 0, stdout: '', stderr: '' }) };
+
+  it('proposes from one sentence through a short turn, only with sources that are on, and saves nothing', async () => {
+    const prompts: string[] = [];
+    const { companions } = setup({ sources: sourcesDeps, propose: async (_c, prompt) => (prompts.push(prompt), { answer: '{"name":"Overdue Productive tasks","when":{"kind":"brief"},"sources":["/productive-api"],"outcome":"tell","reasons":{"when":"from “every morning”"}}', tokens: 300 }) });
+    const { id } = await companions.create(DRAFT);
+    const sourceId = await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
+    const { proposal, duplicate } = await companions.proposeDuty(id, 'check my Productive tasks every morning');
+    expect(prompts[0]).toContain('/productive-api');
+    expect(proposal).toMatchObject({ name: 'Overdue Productive tasks', when: { kind: 'brief' }, sources: [sourceId], outcome: 'tell', reasons: { when: 'from “every morning”' } });
+    expect(duplicate).toBeNull();
+    expect(companions.infos()[0]!.duties).toEqual([]);
+  });
+
+  it('propose_duty puts a Save as duty? card in its chat, and Just this once sends the sentence as your words', async () => {
+    const { companions, sent, store } = setup({ sources: sourcesDeps });
+    const { id } = await companions.create(DRAFT);
+    await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
+    const result = await companions.run(id, 'own-1', 'propose_duty', { sentence: 'every morning check my /productive-api tasks and tell me', sources: ['/productive-api'], when: { kind: 'brief' }, outcome: 'tell' });
+    expect(result.error).toBeFalsy();
+    const [card] = companions.cards(id);
+    expect(store.newsIn('own-1')?.decisionAt).toBe(card!.at);
+    expect(card).toMatchObject({ kind: 'proposal', title: 'Sounds like a standing order', line: '“every morning check my /productive-api tasks and tell me”', footer: 'In the brief, weekdays · /productive-api · Tell me' });
+    expect(card!.actions.map((a) => a.label)).toEqual(['Review and save', 'Just this once']);
+    expect(companions.infos()[0]!.duties).toEqual([]);
+    await companions.cardAction(id, card!.id, 'once');
+    expect(sent.at(-1)?.text).toContain('Just this once: every morning check my /productive-api tasks and tell me');
+    expect(companions.cards(id)[0]!.state).toBe('done');
+  });
+
+  it('asks to update or keep both when it proposes one like a duty there', async () => {
+    const { companions } = setup({ sources: sourcesDeps });
+    const { id } = await companions.create(DRAFT);
+    const sourceId = await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
+    companions.saveDuty(id, { name: 'Overdue Productive tasks', sentence: 'check my Productive tasks every morning', when: { kind: 'brief' }, sources: [sourceId], outcome: 'tell' });
+    await companions.run(id, 'own-1', 'propose_duty', { sentence: 'look at /productive-api in the brief', sources: ['/productive-api'], when: { kind: 'brief' } });
+    const [card] = companions.cards(id);
+    expect(card).toMatchObject({ title: 'You already have “Overdue Productive tasks”.', line: 'Same source and time. Update it, or keep both?' });
+    expect(card!.actions.map((a) => a.label)).toEqual(['Update it', 'Save a new one']);
+  });
+
+  it('update_duty shows the change, struck through, and changes it only on Change it', async () => {
+    const { companions } = setup({ sources: sourcesDeps });
+    const { id } = await companions.create(DRAFT);
+    const sourceId = await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
+    companions.saveDuty(id, { name: 'Overdue Productive tasks', sentence: 'check my Productive tasks every morning', when: { kind: 'brief' }, sources: [sourceId], outcome: 'tell' });
+    await companions.run(id, 'own-1', 'update_duty', { duty: 'Overdue Productive tasks', when: { kind: 'brief', days: [1] } });
+    const [card] = companions.cards(id);
+    expect(card).toMatchObject({ kind: 'change', title: 'Change “Overdue Productive tasks”?' });
+    expect(card!.items).toEqual([{ icon: 'duty', title: 'When', before: 'In the brief, weekdays', line: 'In the brief, Mondays', actions: [] }]);
+    expect(companions.infos()[0]!.duties[0]!.when).toEqual({ kind: 'brief' });
+    await companions.cardAction(id, card!.id, 'change');
+    expect(companions.infos()[0]!.duties[0]!.when).toEqual({ kind: 'brief', days: [1] });
+    expect(await companions.run(id, 'own-1', 'update_duty', { duty: 'Nope' })).toMatchObject({ error: true });
+  });
+});
+
+describe('Companions: the brief and what it did on its own', () => {
+  const sourcesDeps = { skills: () => [], mcp: async () => [], gh: async () => ({ code: 0, stdout: '', stderr: '' }) };
+  const workOf = (mode: 'check-in' | 'proactive') => {
+    const w = defaultWork(mode);
+    return { ...w, limits: { ...w.limits, quiet: null } } as CompanionWork;
+  };
+  /** A brief run that adds a card, answers each duty, maybe acts, and opens with a line. */
+  const briefRun = (ref: { current: Companions | null }, allowedSeen: string[][], act = false) => async (companion: { id: string }, sessionId: string, prompt: string, allowed: readonly string[]) => {
+    allowedSeen.push([...allowed]);
+    const call = (tool: string, args: Record<string, unknown>) => ref.current!.run(companion.id, sessionId, tool, args, 'work');
+    await call('brief_card', { icon: 'pr', title: 'A pull request waits for you', line: '#12 needs your review.', actions: [{ kind: 'message', label: 'Start a review session', arg: 'Start a review session for #12' }, { kind: 'open-url', label: 'Open', arg: 'javascript:alert(1)' }] });
+    for (const m of prompt.matchAll(/^- (\S+) “/gm)) await call('duty_result', { duty: m[1], found: m[1]!.length > 0, summary: '2 overdue', title: 'Two tasks are overdue', line: 'Both in Productive.' });
+    if (act) expect((await call('report_action', { title: 'I started a review of #12', why: 'It waited for you.' })).error).toBeFalsy();
+    else expect(await call('report_action', { title: 'x', why: 'y' })).toMatchObject({ error: true });
+    return { tokens: 22_000, error: null, answer: 'Morning. Two things need you, one finished overnight.' };
+  };
+
+  it('writes one message with its cards, and how each duty in it went', async () => {
+    const ref: { current: Companions | null } = { current: null };
+    const seen: string[][] = [];
+    const { companions, store } = setup({ sources: sourcesDeps, runWork: briefRun(ref, seen) });
+    ref.current = companions;
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, workOf('check-in'));
+    const sourceId = await companions.addSource(id, { kind: 'builtin', ref: 'web', level: 'read' });
+    companions.saveDuty(id, { name: 'Overdue tasks', sentence: 'check my tasks every morning', when: { kind: 'brief' }, sources: [sourceId], outcome: 'tell' });
+    expect(await companions.lookNow(id)).toBeNull();
+    const [brief] = companions.cards(id);
+    expect(brief).toMatchObject({ kind: 'brief', line: 'Morning. Two things need you, one finished overnight.', footer: 'Duties: Overdue tasks ✓', tokens: 22_000 });
+    expect(brief!.title).toMatch(/^Brief · \w{3} \d\d:\d\d · 22k tokens$/);
+    // New in its chat, with buttons that are offers: nothing to decide.
+    expect(companions.infos()[0]!.newsAt).toBe(brief!.at);
+    expect(store.newsIn(companions.infos()[0]!.sessionId!)).toEqual({ at: brief!.at, decisionAt: null });
+    expect(brief!.items.map((i) => i.title)).toEqual(['A pull request waits for you', 'Two tasks are overdue']);
+    // A link that isn't http(s) is left out.
+    expect(brief!.items[0]!.actions.map((a) => a.kind)).toEqual(['message']);
+    expect(companions.infos()[0]!.duties[0]!.runs[0]).toMatchObject({ kind: 'run', result: 'found' });
+    expect(companions.infos()[0]!.looks[0]).toMatchObject({ cards: 2, tokens: 22_000 });
+    // Under Check in the brief can't act: report_action is not among its tools.
+    expect(seen[0]).not.toContain('report_action');
+  });
+
+  it('under Proactive acts within its rules, and every action gets a did-on-its-own card', async () => {
+    const ref: { current: Companions | null } = { current: null };
+    const { companions } = setup({ sources: sourcesDeps, runWork: briefRun(ref, [], true) });
+    ref.current = companions;
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, workOf('proactive'));
+    await companions.lookNow(id);
+    const kinds = companions.cards(id).map((c) => c.kind);
+    expect(kinds).toEqual(['brief', 'did']);
+    expect(companions.cards(id)[1]).toMatchObject({ title: 'I started a review of #12', ref: 'brief' });
+  });
+
+  it('Undo asks it to undo as your words, Why? asks why, and Stop doing this turns the event to Tell me', async () => {
+    const H = 3_600_000;
+    const ref: { current: Companions | null } = { current: null };
+    const { companions, sent, store } = setup({
+      wakeSignals: { followUps: () => [{ sessionId: 'job-1', title: 'Show queued messages', projectRoot: APP.root, since: 1_000 - 3 * H, label: 'Not pushed' }], ciRuns: async () => [], pullRequests: async () => [], betaCount: async () => null, automationFailures: () => [] },
+      runWork: async (companion, sessionId) => (await ref.current!.run(companion.id, sessionId, 'report_action', { title: 'I pushed it to dev', why: 'It sat there for 3 h.', undo: 'Revert commit 9f3e21a on dev', undo_label: 'Undo push' }, 'work'), { tokens: 5, error: null }),
+    });
+    ref.current = companions;
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    store.setRule(id, null, 'message_session', 'allow');
+    const w = workOf('proactive');
+    companions.setWork(id, { ...w, events: { ...w.events, 'follow-up': { on: true, threshold: 2, act: 'do' } } });
+    await companions.checkEvents(Date.now(), 0);
+    const did = companions.cards(id)[0]!;
+    await companions.cardAction(id, did.id, 'why');
+    expect(sent.at(-1)?.text).toBe('Why did you do this on your own: I pushed it to dev?');
+    await companions.cardAction(id, did.id, 'stop');
+    expect(store.get(id)!.work.events['follow-up'].act).toBe('tell');
+    expect(companions.cards(id)[0]!.actions.map((a) => a.kind)).toEqual(['undo', 'why']);
+    await companions.cardAction(id, did.id, 'undo');
+    expect(sent.at(-1)?.text).toBe('Undo what you did on your own: I pushed it to dev. Revert commit 9f3e21a on dev');
+    expect(companions.cards(id)[0]!.state).toBe('undone');
+  });
+
+  it('Stop doing this turns a duty with Do it to Tell me', async () => {
+    const ref: { current: Companions | null } = { current: null };
+    const { companions, store } = setup({ sources: sourcesDeps });
+    ref.current = companions;
+    const { id } = await companions.create(DRAFT);
+    const dutyId = companions.saveDuty(id, { name: 'Close stale PRs', sentence: 'close stale pull requests', when: { kind: 'every', hours: 24 }, sources: [], outcome: 'act' });
+    companions.stopDoing(store.get(id)!, `duty:${dutyId}`);
+    expect(companions.infos()[0]!.duties[0]!.outcome).toBe('tell');
+  });
+
+  it('shows a draft with Open and Discard, never sent', async () => {
+    const ref: { current: Companions | null } = { current: null };
+    const { companions } = setup({ sources: sourcesDeps, runWork: async (companion, sessionId) => (await ref.current!.run(companion.id, sessionId, 'draft_card', { title: 'reply to Acme about invoice 2026-114', to: 'billing@acme.test', excerpt: 'Thanks, we paid it on Monday', url: 'https://mail.google.com/x', app: 'Gmail' }, 'work'), await ref.current!.run(companion.id, sessionId, 'duty_result', { found: true, summary: '1 draft' }, 'work'), { tokens: 5, error: null }) });
+    ref.current = companions;
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, workOf('check-in'));
+    const dutyId = companions.saveDuty(id, { name: 'Invoice replies', sentence: 'draft replies to invoice mails', when: { kind: 'every', hours: 4 }, sources: [], outcome: 'draft' });
+    await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    const draft = companions.cards(id).find((c) => c.kind === 'draft')!;
+    expect(draft).toMatchObject({ title: 'Draft ready: reply to Acme about invoice 2026-114', line: 'To billing@acme.test: “Thanks, we paid it on Monday…”' });
+    expect(draft.actions.map((a) => a.label)).toEqual(['Open draft in Gmail', 'Discard']);
+    await companions.cardAction(id, draft.id, 'discard');
+    expect(companions.cards(id).find((c) => c.kind === 'draft')!.state).toBe('discarded');
+  });
+
+  it('puts a skipped brief in its chat as a line with Run it now, and the token limit once a day', async () => {
+    // Thu 10 Dec 2026, 07:00: the brief is due at 08:30.
+    let t = new Date(2026, 11, 10, 7).getTime();
+    const { companions, block, store } = setup({ sources: sourcesDeps, runWork: async () => ({ tokens: 5, error: null }) }, () => t);
+    const { id } = await companions.create(DRAFT);
+    companions.setWork(id, { ...workOf('check-in'), limits: { quiet: null, wakes: null, tokens: 200_000 } });
+    const due = companions.infos()[0]!.nextLookAt!;
+    expect(due).toBe(new Date(2026, 11, 10, 8, 30).getTime());
+    block({ dnd: true, limited: false });
+    companions.tick(due + 60_000);
+    expect(companions.cards(id).map((c) => [c.kind, c.title, c.actions.map((a) => a.label)])).toEqual([['skipped', 'Brief skipped today: Do not disturb was on.', ['Run it now']]]);
+    block({ dnd: false, limited: false });
+    const next = companions.infos()[0]!.nextLookAt!;
+    t = next - 600_000;
+    store.ran(id, { kind: 'event', ref: 'x', tokens: 300_000, error: null });
+    t = next + 60_000;
+    companions.tick(next + 60_000);
+    companions.tick(next + 120_000);
+    expect(companions.cards(id).filter((c) => c.title === 'Its token limit for today is used up.')).toHaveLength(1);
+  });
+
+  it('runs with no limits by default: no quiet hours, no wake-up or token cap, and no notice at a limit', async () => {
+    // Thu 10 Dec 2026, 23:00: in what were the old default quiet hours.
+    const t = new Date(2026, 11, 10, 23).getTime();
+    const { companions, store } = setup({ sources: sourcesDeps, runWork: async () => ({ tokens: 5, error: null }) }, () => t);
+    const { id } = await companions.create({ ...DRAFT, work: newCompanionWork('check-in') });
+    expect(companions.infos()[0]!.work.limits).toEqual({ quiet: null, wakes: null, tokens: null });
+    for (let i = 0; i < 30; i++) store.ran(id, { kind: i % 2 ? 'event' : 'duty', ref: `r${i}`, tokens: 100_000, error: null });
+    expect(companions.infos()[0]!.usage).toEqual({ wakes: 30, tokens: 3_000_000 });
+    const companion = store.get(id)!;
+    for (const kind of ['brief', 'event', 'duty'] as const) expect(companions.workHoldOf(companion, kind, t)).toBeNull();
+    companions.tick(t + 60_000);
+    expect(companions.cards(id).filter((c) => c.title === 'Its token limit for today is used up.')).toHaveLength(0);
+  });
+});
+
+describe('Companions: New companion’s How it works for you', () => {
+  it('saves the mode and brief picked, with its events counting from now', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create({ ...DRAFT, work: newCompanionWork('proactive', { kind: 'weekly', days: [1], time: '07:30' }) });
+    const info = companions.infos().find((c) => c.id === id)!;
+    expect(info.work).toMatchObject({ mode: 'proactive', brief: { kind: 'weekly', days: [1], time: '07:30' } });
+    expect(info.work.events['follow-up'].since).toBeTypeOf('number');
+    expect(info.nextLookAt).not.toBeNull();
+  });
+  it('works On demand without a choice, and on an agent that can’t write the brief', async () => {
+    const { companions } = setup({ agentOf: (profileId) => (profileId === 'vibe-1' ? { name: 'Mistral Vibe', look: false } : { name: 'Claude Code', look: true }) });
+    const { id } = await companions.create(DRAFT);
+    expect(companions.infos().find((c) => c.id === id)!.work.mode).toBe('on-demand');
+    const vibe = await companions.create({ ...DRAFT, name: 'Vibey', profileId: 'vibe-1', work: newCompanionWork('check-in') });
+    expect(companions.infos().find((c) => c.id === vibe.id)!.work.mode).toBe('on-demand');
   });
 });

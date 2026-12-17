@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_AUTO_MODEL, type AutoModelPrefs } from '@seshboard/protocol';
 import type { SdkRuntime } from '../host/hostManager.ts';
-import { clampTier, ModelRouter, ONLY_MODEL_REASON, parseRoute, ROUTE_FAILURES, stubRoute, type RoutingRecord } from './router.ts';
+import { clampTier, ModelRouter, ONLY_MODEL_REASON, parseRoute, ROUTE_FAILURES, stubRoute, type ModelRouterOptions, type RoutingRecord } from './router.ts';
 import { ROUTING_PROMPT_MAX, routingSystemPrompt, routingUserMessage } from './routingRules.ts';
 
 describe('parseRoute', () => {
@@ -121,7 +121,7 @@ function routerSdk(calls: Call[], answer: { text?: string; hang?: boolean; fail?
   };
 }
 
-function routerFor(sdk: SdkRuntime, prefs: AutoModelPrefs = DEFAULT_AUTO_MODEL, extra: { answerMs?: number } = {}) {
+function routerFor(sdk: SdkRuntime, prefs: AutoModelPrefs = DEFAULT_AUTO_MODEL, extra: Partial<ModelRouterOptions> = {}) {
   const records: Array<{ profileId: string; entry: Omit<RoutingRecord, 'scope'> }> = [];
   const hidden: string[] = [];
   const router = new ModelRouter({
@@ -136,6 +136,63 @@ function routerFor(sdk: SdkRuntime, prefs: AutoModelPrefs = DEFAULT_AUTO_MODEL, 
   });
   return { router, records, hidden };
 }
+
+describe('ModelRouter with a helper model', () => {
+  const usage = [{ model: 'gpt-6-luna', tokens: { input: 400, output: 20, cacheRead: 0, cacheWrite: 0 } }];
+
+  it('asks the picked model with the same text, records on its profile and never starts Haiku', async () => {
+    const calls: Call[] = [];
+    const asked: Array<{ input: string; system: string }> = [];
+    const { router, records } = routerFor(routerSdk(calls, { text: '{"model":"haiku"}' }), DEFAULT_AUTO_MODEL, {
+      preferred: async (_id, input, system) => (asked.push({ input, system }), { profileId: 'copilot', answer: '{"model":"opus","effort":"high","reason":"Planning."}', usage }),
+    });
+    const result = await router.route({ profileId: 'work', prompt: 'Plan the migration', imageCount: 1 });
+    expect(result).toMatchObject({ ok: true, model: 'opus', effort: 'high', tokens: 420 });
+    expect(asked).toEqual([{ input: routingUserMessage('Plan the migration', 1), system: routingSystemPrompt(DEFAULT_AUTO_MODEL.allowed, DEFAULT_AUTO_MODEL.lean) }]);
+    expect(calls).toEqual([]);
+    // The pick on the session's own profile (no tokens), so "by Auto" finds it; the tokens on the provider's.
+    expect(records).toEqual([
+      { profileId: 'work', entry: expect.objectContaining({ picked: 'opus', tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }) },
+      { profileId: 'copilot', entry: expect.objectContaining({ model: 'gpt-6-luna', picked: null, tokens: usage[0]!.tokens }) },
+    ]);
+    expect(result.ok && result.routeId).toBe(records[0]!.entry.id);
+  });
+
+  it('gives the picked model 5 seconds and asks the helper to refuse an answer that is no pick', async () => {
+    let seen: { timeoutMs: number; accept?: (text: string) => boolean } | null = null;
+    const { router } = routerFor(routerSdk([], { text: '{"model":"sonnet"}' }), DEFAULT_AUTO_MODEL, { preferred: async (_id, _input, _system, timeoutMs, accept) => ((seen = { timeoutMs, accept }), null) });
+    await router.route({ profileId: 'work', prompt: 'Rename it', imageCount: 0 });
+    expect(seen!.timeoutMs).toBe(5_000);
+    expect(seen!.accept!('{"model":"opus","reason":"Big."}')).toBe(true);
+    expect(seen!.accept!('maybe sonnet?')).toBe(false);
+  });
+
+  it('keeps a good pick when a usage row cannot be recorded, and records a row per model', async () => {
+    const two = [...usage, { model: 'gpt-6-mini', tokens: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0 } }];
+    const rows: string[] = [];
+    const { router } = routerFor(routerSdk([], {}), DEFAULT_AUTO_MODEL, { preferred: async () => ({ profileId: 'copilot', answer: '{"model":"opus"}', usage: two }), record: (profileId, entry) => void rows.push(`${profileId}:${entry.model}`) });
+    expect(await router.route({ profileId: 'work', prompt: 'Plan it', imageCount: 0 })).toMatchObject({ ok: true, model: 'opus' });
+    expect(rows.filter((r) => r.startsWith('copilot'))).toEqual(['copilot:gpt-6-luna', 'copilot:gpt-6-mini']);
+    const broken = routerFor(routerSdk([], {}), DEFAULT_AUTO_MODEL, { preferred: async () => ({ profileId: 'copilot', answer: '{"model":"opus"}', usage }), record: () => { throw new Error('no scope'); } });
+    expect(await broken.router.route({ profileId: 'work', prompt: 'Plan it', imageCount: 0 })).toMatchObject({ ok: true, model: 'opus' });
+  });
+
+  it('asks Haiku when the picked model fails, gives nothing usable, or was not asked', async () => {
+    for (const preferred of [
+      async () => ({ profileId: 'copilot', answer: null, usage: [] }),
+      async () => ({ profileId: 'copilot', answer: 'maybe sonnet?', usage }),
+      async () => null,
+      async () => {
+        throw new Error('runtime gone');
+      },
+    ]) {
+      const calls: Call[] = [];
+      const { router } = routerFor(routerSdk(calls, { text: '{"model":"sonnet","reason":"Small."}' }), DEFAULT_AUTO_MODEL, { preferred });
+      expect(await router.route({ profileId: 'work', prompt: 'Rename it', imageCount: 0 })).toMatchObject({ ok: true, model: 'sonnet' });
+      expect(calls).toHaveLength(1);
+    }
+  });
+});
 
 describe('ModelRouter', () => {
   it('asks Haiku with only the prompt text and an image count, and no tools, settings or memory', async () => {

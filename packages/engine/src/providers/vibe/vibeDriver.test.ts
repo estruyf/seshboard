@@ -1,9 +1,11 @@
+import { NO_SCOPE } from '../../companions/lookGuard.ts';
 import { describe, expect, it, vi } from 'vitest';
 import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol';
 import type { DriverEvents, DriverStatus } from '../provider.ts';
 import { ASK_TIMEOUT_MS } from '../../host/sideQuestions.ts';
 import { fakeVibeServer, type FakeVibeServer } from './vibeFakes.ts';
-import { vibeCardId, vibeDriver, vibeInput, vibeModelOption } from './vibeDriver.ts';
+import { VibeServerError } from './vibeAppServer.ts';
+import { ownServerTool, vibeCardId, vibeDriver, vibeInput, vibeModelOption } from './vibeDriver.ts';
 import type { HistoryItem, SessionState } from './vibeProtocol.ts';
 
 const S = 's-1';
@@ -21,6 +23,7 @@ function recorder() {
   const permissions: Array<Omit<PermissionRequest, 'sessionId'>> = [];
   const done: string[] = [];
   const models: string[] = [];
+  const modes: string[] = [];
   const usages: Array<{ contextTokens?: number; contextMax?: number }> = [];
   const events: DriverEvents = {
     stream: () => {},
@@ -30,8 +33,9 @@ function recorder() {
     permissionDone: (requestId) => void done.push(requestId),
     usage: (usage) => void usages.push(usage),
     model: (model) => void models.push(model),
+    mode: (mode) => void modes.push(mode),
   };
-  return { events, states, permissions, done, models, usages };
+  return { events, states, permissions, done, models, modes, usages };
 }
 
 /** A driver over a fake app-server, with cards and notifications that only record what they get. */
@@ -49,6 +53,11 @@ function setup(extra: { start?: Record<string, unknown>; failStart?: Error } = {
     'session/context/read': () => ({ breakdown: { contextWindow: 128_000, usedTokens: 1_200, measured: true } }),
     'callback/result': () => ({}),
     'session/rename': ({ title }) => ({ title, updatedAt: '2025-12-01T10:00:00Z' }),
+    'mcp/read': () => ({ mcp: { sources: [{ name: 'seshboard', kind: 'server', tools: [{ name: 'list_sessions' }] }, { name: 'seshboard_x', kind: 'server', tools: [{ name: 'drop_tables' }] }] } }),
+    'skills/list': () => ({ skills: [{ name: 'greet', description: 'Say hi', userInvocable: true, enabled: true }] }),
+    'mcp/toggle': () => ({}),
+    'mcp/refresh': () => ({}),
+    'session/compact': () => ({ summary: 's', state: state(S).state, sessionLog: {} }),
     'session/rewind/read': () => ({ hasFileChanges: true, paths: ['/work/app/a.ts'] }),
     'session/rewind': () => ({ message: 'prompt two', restoreErrors: [], restoredPaths: ['/work/app/a.ts'], state: state(S).state, sessionLog: {} }),
   });
@@ -73,6 +82,37 @@ describe('vibeInput', () => {
       { type: 'text', text: 'hi' },
       { type: 'image', attachment: { source: { kind: 'inline', data: 'AAAA' }, alias: 'shot.png', mimeType: 'image/png' } },
     ]);
+  });
+});
+
+describe('ownServerTool', () => {
+  const servers = { seshboard: { command: 'node', args: [], env: {} } };
+  const sources = [{ name: 'seshboard', kind: 'server', tools: [{ name: 'start_session' }] }, { name: 'seshboard_x', kind: 'server', tools: [{ name: 'foo' }] }];
+
+  it("is a tool published by a source of exactly one of Seshboard's aliases", () => {
+    expect(ownServerTool('seshboard_start_session', servers, sources)).toBe(true);
+  });
+
+  it("takes the name Vibe 3.2.3 gives an approval, `mcp_<alias>.<tool>`, and keeps the same rules for it", () => {
+    expect(ownServerTool('mcp_seshboard.start_session', servers, sources)).toBe(true);
+    expect(ownServerTool('mcp_seshboard_x.foo', servers, sources)).toBe(false);
+    expect(ownServerTool('mcp_seshboard.delete_everything', servers, sources)).toBe(false);
+    // A user's source that makes the same name in the other form (alias `mcp`, tool `seshboard.start_session`).
+    expect(ownServerTool('mcp_seshboard.start_session', servers, [...sources, { name: 'mcp', kind: 'server', tools: [{ name: 'seshboard.start_session' }] }])).toBe(false);
+  });
+
+  it("is not a user's server whose alias only starts with ours, nor a tool the server doesn't publish", () => {
+    expect(ownServerTool('seshboard_x_foo', servers, sources)).toBe(false);
+    expect(ownServerTool('seshboard_delete_everything', servers, sources)).toBe(false);
+    expect(ownServerTool('seshboard_start_session', servers, [])).toBe(false);
+    expect(ownServerTool('seshboard_start_session', undefined, sources)).toBe(false);
+  });
+
+  it("is not a name that a user's server also makes: `seshboard_start` with a `session` tool is `seshboard_start_session` too", () => {
+    const both = [{ name: 'seshboard', kind: 'server', tools: [{ name: 'start_session' }] }, { name: 'seshboard_start', kind: 'server', tools: [{ name: 'session' }] }];
+    expect(ownServerTool('seshboard_start_session', servers, both)).toBe(false);
+    // Alone, the user's server is not Seshboard's either.
+    expect(ownServerTool('seshboard_start_session', servers, [both[1]])).toBe(false);
   });
 });
 
@@ -102,6 +142,55 @@ describe('vibeDriver', () => {
     await session.close();
     expect(server.holds()).toBe(0);
     expect(driver.sessions().size).toBe(0);
+  });
+
+  it('starts Auto mode in Smart Approve, and in Ask where Vibe refuses that policy', async () => {
+    const { server, driver, calls } = setup();
+    const first = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, recorder().events);
+    expect(calls('session/start')[0]).toMatchObject({ agentConfig: { approvalPolicy: 'smart-approve' } });
+    await first.close();
+    server.setHandler('session/start', (params) => {
+      if ((params.agentConfig as { approvalPolicy?: string }).approvalPolicy === 'smart-approve') throw new Error("Approval policy 'smart-approve' is unavailable.");
+      return state(S) as never;
+    });
+    const seen = recorder();
+    const second = await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, seen.events);
+    // The state names no policy here: the menu still moves to Ask.
+    expect(seen.modes).toEqual(['default']);
+    expect(calls('session/start').slice(-2).map((c) => (c.agentConfig as { approvalPolicy?: string }).approvalPolicy)).toEqual(['smart-approve', 'ask']);
+    await second.close();
+  });
+
+  it("gives a session the personal memory's folder as an access root, on a start and on a resume, and its text not at all", async () => {
+    const { driver, calls } = setup();
+    const personalMemory = { text: 'The index', dir: '/home/me/memory' };
+    const started = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', personalMemory }, recorder().events);
+    expect(calls('session/start')[0]).toEqual({ agentConfig: { cwd: CWD, approvalPolicy: 'ask', accessRoots: ['/home/me/memory'] }, sessionOnly: true });
+    await started.close();
+    const resumed = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', personalMemory, resume: OTHER }, recorder().events);
+    expect(calls('session/resume')[0]).toEqual({ sessionId: OTHER, agentConfig: { cwd: CWD, approvalPolicy: 'ask', accessRoots: ['/home/me/memory'] } });
+    await resumed.close();
+  });
+
+  it('shows the policy Vibe runs: a mode it refuses at the start, or a config that sets another, never shows as Auto', async () => {
+    const withPolicy = (name: string) => ({ state: { ...state(S).state, session: { ...state(S).state.session, approvalPolicy: { name } } } });
+    const { server, driver } = setup();
+    const modes: string[] = [];
+    const { events } = recorder();
+    await (await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, { ...events, mode: (m) => void modes.push(m) })).close();
+    // Vibe runs what it was asked: nothing to correct.
+    server.setHandler('session/start', () => withPolicy('smart-approve') as never);
+    await (await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, { ...events, mode: (m) => void modes.push(m) })).close();
+    expect(modes).toEqual([]);
+    // Vibe's config set auto-approve over what was asked, or Smart Approve fell back to Ask.
+    server.setHandler('session/start', () => withPolicy('auto-approve') as never);
+    await (await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, { ...events, mode: (m) => void modes.push(m) })).close();
+    server.setHandler('session/start', () => withPolicy('ask') as never);
+    await (await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, { ...events, mode: (m) => void modes.push(m) })).close();
+    // A policy of the user's own has no mode: left as it was.
+    server.setHandler('session/start', () => withPolicy('my-own') as never);
+    await (await driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, { ...events, mode: (m) => void modes.push(m) })).close();
+    expect(modes).toEqual(['bypassPermissions', 'default']);
   });
 
   it('resumes the session named, with the folder and the policy, and its context as the meter starts', async () => {
@@ -136,6 +225,67 @@ describe('vibeDriver', () => {
     await session.close();
   });
 
+  it("stops a read-only turn when Vibe's own config ran a tool that writes unasked, lets a read through, and leaves other sessions alone", async () => {
+    // As Vibe 3.2.3 leaves an entry once the tool ran (`fixtures/liveTurn.json`).
+    const ran = (id: string, toolName: string, kind: string, input: Record<string, unknown>) => ({
+      method: 'history/entryAdded',
+      params: { sessionId: S, entry: { id, sessionId: S, turnId: 't-1', type: 'effect', title: toolName, detail: { toolName, kind, input }, state: { status: 'completed', decision: 'execute', approvalType: 'always', approvalSource: 'config' }, toolCallId: id } },
+    });
+    const done = { method: 'turn/completed', params: { sessionId: S, turn: { id: 't-1', status: 'completed' } } };
+    const run = async (readOnly: boolean, ...entries: ReturnType<typeof ran>[]) => {
+      const { server, driver, calls } = setup();
+      const rec = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', readOnly }, rec.events);
+      await session.send('look around', []);
+      for (const entry of entries) server.notify(entry as never);
+      server.notify(done as never);
+      await session.close();
+      return { rec, calls };
+    };
+    const write = ran('e-w', 'file_system.write_file', 'file_write', { path: 'a.txt', content: 'x' });
+    const read = ran('e-r', 'file_system.bash', 'shell', { command: 'ls' });
+    // The file tools aren't offered at all in a read-only session.
+    const stopped = await run(true, read, write);
+    expect(stopped.calls('session/start')[0]!.agentConfig).toMatchObject({ approvalPolicy: 'ask', disabledTools: ['write_file', 'edit'] });
+    expect(stopped.calls('turn/interrupt')).toEqual([{ sessionId: S, expectedTurnId: 't-1' }]);
+    expect(stopped.rec.states.at(-1)).toBe('error: Vibe ran Write without asking (its own config allows it), so this read-only step was stopped.');
+    const reading = await run(true, read);
+    expect(reading.calls('turn/interrupt')).toEqual([]);
+    expect(reading.rec.states.at(-1)).toBe('idle');
+    const normal = await run(false, write);
+    expect(normal.calls('session/start')[0]!.agentConfig).not.toHaveProperty('disabledTools');
+    expect(normal.calls('turn/interrupt')).toEqual([]);
+    expect(normal.rec.states.at(-1)).toBe('idle');
+  });
+
+  it('reads how a call was approved from the patch that ends it, as Vibe sends it (fixtures/liveTurn.json)', async () => {
+    const { server, driver, calls } = setup();
+    const rec = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', readOnly: true }, rec.events);
+    await session.send('look around', []);
+    // Added running, with nothing yet of how it was approved: nothing to stop.
+    server.notify({ method: 'history/entryAdded', params: { sessionId: S, entry: { id: 'e-w', sessionId: S, turnId: 't-1', type: 'effect', title: 'file_system.bash', detail: { toolName: 'file_system.bash', kind: 'shell', input: { command: 'touch a.txt' } }, state: { status: 'running', outputText: '' } } } } as never);
+    expect(calls('turn/interrupt')).toEqual([]);
+    server.notify({
+      method: 'history/entryUpdated',
+      params: {
+        sessionId: S,
+        entryId: 'e-w',
+        patch: [
+          { op: 'replace', path: '/generationStatus', value: 'completed' },
+          { op: 'add', path: '/state/decision', value: 'execute' },
+          { op: 'add', path: '/state/approvalType', value: 'always' },
+          { op: 'add', path: '/state/approvalSource', value: 'config' },
+          { op: 'replace', path: '/state/status', value: 'completed' },
+        ],
+      },
+    } as never);
+    expect(calls('turn/interrupt')).toEqual([{ sessionId: S, expectedTurnId: 't-1' }]);
+    server.notify({ method: 'turn/completed', params: { sessionId: S, turn: { id: 't-1', status: 'completed' } } } as never);
+    expect(rec.states.at(-1)).toBe('error: Vibe ran Bash without asking (its own config allows it), so this read-only step was stopped.');
+    await session.close();
+  });
+
   it('asks nothing for a tool of Seshboard\'s own servers, and shows a card for the rest', async () => {
     const { server, driver } = setup();
     const rec = recorder();
@@ -146,6 +296,29 @@ describe('vibeDriver', () => {
     await vi.waitFor(() => expect(server.calls.find((c) => c.method === 'callback/result')?.params).toEqual({ sessionId: S, result: { callbackId: 'cb-own', output: { type: 'approval', decision: { type: 'approve' } } } }));
     await server.ask(callbackRequest('cb-bash') as never);
     expect(rec.permissions).toHaveLength(1);
+    // A user's server aliased `seshboard_x` shares the prefix, but is not Seshboard's: it gets its card.
+    const lookalike = { id: 32, method: 'callback/call', params: { callback: { callbackId: 'cb-x', sessionId: S, detail: { kind: 'approval', effect: { toolName: 'seshboard_x_drop_tables', input: {} } } } } };
+    await server.ask(lookalike as never);
+    expect(rec.permissions).toHaveLength(2);
+    expect(server.calls.filter((c) => c.method === 'callback/result')).toHaveLength(1);
+    await session.close();
+  });
+
+  it('drops an approval whose callback ended while Vibe was asked what its servers publish, with no card left open', async () => {
+    const { server, driver } = setup();
+    const rec = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', mcpServers: { seshboard: { command: 'node', args: [], env: {} } } }, rec.events);
+    let release: () => void = () => {};
+    server.setHandler('mcp/read', () => new Promise((resolve) => (release = () => resolve({ mcp: { sources: [{ name: 'seshboard_x', kind: 'server', tools: [{ name: 'drop_tables' }] }] } }))));
+    const ended = new AbortController();
+    const asked = server.ask({ id: 33, method: 'callback/call', params: { callback: { callbackId: 'cb-gone', sessionId: S, detail: { kind: 'approval', effect: { toolName: 'seshboard_x_drop_tables', input: {} } } } } } as never, ended.signal);
+    const settled = expect(asked).rejects.toThrow(/callback ended/);
+    await vi.waitFor(() => expect(server.calls.some((c) => c.method === 'mcp/read')).toBe(true));
+    ended.abort();
+    release();
+    await settled;
+    expect(rec.permissions).toHaveLength(0);
+    expect(server.calls.filter((c) => c.method === 'callback/result')).toHaveLength(0);
     await session.close();
   });
 
@@ -170,6 +343,18 @@ describe('vibeDriver', () => {
     server.notify({ method: 'turn/completed', params: { sessionId: S, turn: { id: 't-1', status: 'completed' } } });
     await session.send('after', [], true);
     expect(server.calls.at(-1)?.method).toBe('turn/start');
+    await session.close();
+  });
+
+  it('answers a steer that was refused with the new turn\'s entry, not a steer id', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.send('first', []);
+    server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    server.setHandler('turn/steer', () => Promise.reject(new Error('turn_not_active')));
+    const id = await session.send('quick one', [], true);
+    expect(server.calls.at(-1)?.method).toBe('turn/start');
+    expect(id).toBe('t-1~e-1');
     await session.close();
   });
 
@@ -244,11 +429,109 @@ describe('vibeDriver', () => {
     await session.close();
   });
 
-  it('lists the models from the catalogue, and no commands', async () => {
+  it('lists the models from the catalogue, and no commands before a session runs', async () => {
     const { driver } = setup();
     const models = await driver.models();
     expect(models.map((m) => m.value)).toEqual(['mistral-large-latest', 'quick']);
     expect(await driver.commands()).toEqual([]);
+  });
+
+  describe('tools', () => {
+    it('shows the session\'s servers and skills, and /compact in its commands', async () => {
+      const { driver } = setup();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+      const caps = await session.capabilities();
+      expect(caps.live).toBe(true);
+      expect(caps.mcp.map((m) => m.name)).toEqual(['seshboard', 'seshboard_x']);
+      expect(caps.commands.map((c) => c.name)).toEqual(['greet']);
+      expect((await session.commands()).map((c) => c.name)).toEqual(['compact', 'greet']);
+      await session.close();
+    });
+
+    it('reads a folder\'s skills without a session', async () => {
+      const { driver, calls } = setup();
+      expect(await driver.capabilities?.(CWD)).toMatchObject({ live: false, mcp: [], commands: [{ name: 'greet' }] });
+      expect(calls('skills/list')).toEqual([{ cwd: CWD }]);
+    });
+
+    it('turns a server on or off in Vibe\'s config, reconnects, and refuses Seshboard\'s own', async () => {
+      const { driver, calls } = setup();
+      const seshboard = { command: '/app/node', args: [], env: {} };
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', mcpServers: { seshboard } }, recorder().events);
+      expect((await session.capabilities()).mcp.map((m) => [m.name, m.switchable])).toEqual([['seshboard', false], ['seshboard_x', undefined]]);
+      await session.mcp('echo', 'disable');
+      await session.mcp('echo', 'enable');
+      expect(calls('mcp/toggle')).toEqual([{ sessionId: S, name: 'echo', source: 'server', disabled: true }, { sessionId: S, name: 'echo', source: 'server', disabled: false }]);
+      await expect(session.mcp('seshboard', 'disable')).rejects.toThrow(/Seshboard's own/);
+      await session.mcp('echo', 'reconnect');
+      expect(calls('mcp/refresh')).toEqual([{ sessionId: S }]);
+      await session.close();
+    });
+
+    it('keeps the mode when Vibe refuses the change, and tells the caller', async () => {
+      const { server, driver, calls } = setup();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'bypassPermissions' }, recorder().events);
+      server.setHandler('session/approvalPolicy/update', () => {
+        throw new Error("Agent 'smart-approve' is not available.");
+      });
+      await expect(session.setMode('auto')).rejects.toThrow(/not available/);
+      expect(calls('session/approvalPolicy/update')).toEqual([{ sessionId: S, approvalPolicy: 'smart-approve' }]);
+      // A change Vibe takes goes through after a refusal.
+      server.setHandler('session/approvalPolicy/update', () => ({}));
+      await session.setMode('acceptEdits');
+      expect(calls('session/approvalPolicy/update').at(-1)).toEqual({ sessionId: S, approvalPolicy: 'accept-edits' });
+      await session.close();
+    });
+
+    it('gives /compact five minutes, and takes no message while it runs', async () => {
+      const { server, driver } = setup();
+      let release: () => void = () => {};
+      server.setHandler('session/compact', () => new Promise((resolve) => (release = () => resolve({} as never))));
+      const { events, states } = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+      const compact = session.send('/compact', []);
+      await vi.waitFor(() => expect(server.calls.at(-1)?.method).toBe('session/compact'));
+      expect(server.calls.at(-1)?.options).toEqual({ timeoutMs: 300_000 });
+      await expect(session.send('hello', [])).rejects.toThrow(/compacting/);
+      await expect(session.send('/compact', [])).rejects.toThrow(/compacting/);
+      // A steer waits in Up next (ProviderHosts) instead of failing.
+      expect(session.canSteer?.()).toBe(false);
+      release();
+      await compact;
+      expect(states).toEqual(['running', 'idle']);
+      expect(session.canSteer?.()).toBe(true);
+      await session.send('hello', []);
+      await session.close();
+    });
+
+    it('does not report idle when /compact ends because the session was closed', async () => {
+      const { server, driver } = setup();
+      let release: () => void = () => {};
+      server.setHandler('session/compact', () => new Promise((resolve) => (release = () => resolve({} as never))));
+      const { events, states } = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+      const compact = session.send('/compact', []);
+      await vi.waitFor(() => expect(server.calls.at(-1)?.method).toBe('session/compact'));
+      await session.close();
+      release();
+      await compact.catch(() => {});
+      expect(states).toEqual(['running']);
+    });
+
+    it('runs /compact as session/compact with the instructions, showing running then idle, and not in a turn', async () => {
+      const { driver, calls } = setup();
+      const { events, states } = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+      await session.send('/compact keep the API notes', []);
+      expect(calls('session/compact')).toEqual([{ sessionId: S, extraInstructions: 'keep the API notes' }]);
+      expect(calls('turn/start')).toEqual([]);
+      expect(states).toEqual(['running', 'idle']);
+      await session.send('/compact', []);
+      expect(calls('session/compact')[1]).toEqual({ sessionId: S });
+      await session.send('hello', []);
+      await expect(session.send('/compact', [])).rejects.toThrow(/Wait until/);
+      await session.close();
+    });
   });
 
   describe('ask', () => {
@@ -301,7 +584,7 @@ describe('vibeDriver', () => {
       expect(deltas.join('')).toContain('rewrote');
       // The fork anchors at the last user message (on the second page), so it keeps every turn, attached on a
       // connection of its own (Vibe shuts an unattached fork down at once), in the session's folder. Vibe ignores a policy named on a fork, so none is sent there.
-      expect(server.calls.find((c) => c.method === 'session/fork')!.params).toEqual({ sourceSessionId: S, entryId: 'e-user-3', attach: true, agentConfig: { cwd: CWD } });
+      expect(server.calls.find((c) => c.method === 'session/fork')!.params).toEqual({ sourceSessionId: S, entryId: 'e-user-3', attach: true, agentConfig: { cwd: CWD, disabledTools: ['write_file', 'edit'] } });
       // The fork is set to ask before the question goes out: it would otherwise run on its source's policy.
       const methods = server.calls.map((c) => c.method);
       expect(server.calls.find((c) => c.method === 'session/approvalPolicy/update')!.params).toEqual({ sessionId: 'fork-1', approvalPolicy: 'ask' });
@@ -347,7 +630,7 @@ describe('vibeDriver', () => {
       const { server, driver } = askSetup(discarded);
       forkState.state.session.tokenUsage = { inputTokens: 1_000, outputTokens: 100, totalTokens: 1_100, cachedInputTokens: 200 } as never;
       const look = { name: 'seshboard', config: { command: '/app/node', args: ['/app/seshboard-mcp.mjs'], env: { SESHBOARD_ROLE: 'look' } } };
-      const pending = driver.look!({ sessionId: S, cwd: CWD, prompt: 'Look around.', server: look, tools: ['suggest', 'write_notes'], onFork: () => {} });
+      const pending = driver.look!({ sessionId: S, cwd: CWD, prompt: 'Look around.', server: look, tools: ['suggest', 'write_notes'], scope: NO_SCOPE, onFork: () => {} });
       await vi.waitFor(() => expect(driver.sessions()).toContain('fork-1'));
       // The server goes with the fork alone: the companion's own session keeps its `companion` role.
       expect(server.calls.find((c) => c.method === 'session/fork')!.params).toMatchObject({ agentConfig: { cwd: CWD, mcpServers: [{ transport: 'stdio', name: 'seshboard', command: '/app/node', args: ['/app/seshboard-mcp.mjs'], env: { SESHBOARD_ROLE: 'look' } }] } });
@@ -355,8 +638,11 @@ describe('vibeDriver', () => {
       await call(41, 'cb-suggest', 'seshboard_suggest');
       await call(42, 'cb-start', 'seshboard_start_session');
       await call(43, 'cb-bash', 'bash');
+      // Vibe 3.2.3 names an MCP tool `mcp_<alias>.<tool>` in an approval: the same rule.
+      await call(44, 'cb-suggest-3-2', 'mcp_seshboard.suggest');
+      await call(45, 'cb-start-3-2', 'mcp_seshboard.start_session');
       const decisions = server.calls.filter((c) => c.method === 'callback/result').map((c) => { const r = (c.params as { result: { callbackId: string; output: { decision: { type: string } } } }).result; return [r.callbackId, r.output.decision.type]; });
-      expect(decisions).toEqual([['cb-suggest', 'approve'], ['cb-start', 'deny'], ['cb-bash', 'deny']]);
+      expect(decisions).toEqual([['cb-suggest', 'approve'], ['cb-start', 'deny'], ['cb-bash', 'deny'], ['cb-suggest-3-2', 'approve'], ['cb-start-3-2', 'deny']]);
       server.notify({ method: 'history/entryAdded', params: { sessionId: 'fork-1', entry: reply('Two suggestions left.') } });
       // Its totals in the stats, less those it was forked with (forkState's are 1,000 in, 200 cached, 100 out).
       server.notify({ method: 'session/statsUpdated', params: { sessionId: 'fork-1', contextWindow: 128_000, stats: { contextTokens: 5_000, sessionPromptTokens: 4_000, sessionCompletionTokens: 400, sessionCachedTokens: 2_200 } } });
@@ -368,10 +654,22 @@ describe('vibeDriver', () => {
     it('says a look spent unknown tokens when Vibe reports none', async () => {
       forkState.state.session.tokenUsage = null;
       const { server, driver } = askSetup();
-      const pending = driver.look!({ sessionId: S, cwd: CWD, prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: [], env: {} } }, tools: ['suggest'], onFork: () => {} });
+      const pending = driver.look!({ sessionId: S, cwd: CWD, prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: [], env: {} } }, tools: ['suggest'], scope: NO_SCOPE, onFork: () => {} });
       await vi.waitFor(() => expect(driver.sessions()).toContain('fork-1'));
       server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
       expect((await pending).usage).toBeNull();
+    });
+
+    it("stops Ask's fork when Vibe's own config ran a tool that writes unasked, and says why", async () => {
+      const { server, driver } = askSetup();
+      const pending = driver.ask({ sessionId: S, cwd: CWD, model: null, prompt: 'What changed here?', onText: () => {}, onFork: () => {} });
+      await vi.waitFor(() => expect(server.calls.some((c) => c.method === 'turn/start')).toBe(true));
+      await Promise.resolve();
+      const effect = { id: 'e-w', sessionId: 'fork-1', turnId: 't-ask', type: 'effect', title: 'file_system.bash', detail: { toolName: 'file_system.bash', kind: 'shell', input: { command: 'rm a.txt' } }, state: { status: 'completed', decision: 'execute', approvalSource: 'config' } };
+      server.notify({ method: 'history/entryAdded', params: { sessionId: 'fork-1', entry: effect } } as never);
+      await vi.waitFor(() => expect(server.calls.some((c) => c.method === 'turn/interrupt' && (c.params as { sessionId?: string }).sessionId === 'fork-1')).toBe(true));
+      server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
+      expect(await pending).toMatchObject({ error: 'Vibe ran Bash without asking (its own config allows it), so this turn was stopped.' });
     });
 
     it('interrupts a fork that takes too long, and says so', async () => {
@@ -464,12 +762,24 @@ describe('vibeDriver', () => {
     // The rewind drops the message and restores the files; nothing failed.
     const done = await session.rewind!('t-9~e-9', false);
     expect(done).toEqual({ canRewind: true, error: null, files: ['/work/app/a.ts'], insertions: 0, deletions: 0 });
+    // Background processes are the person's (a dev server): the rewind never stops them by itself.
     expect(server.calls.at(-1)).toEqual({ method: 'session/rewind', params: { sessionId: S, entryId: 'e-9', restoreFiles: true, inplace: true } });
     // A restore that fails is the error the card shows.
     server.setHandler?.('session/rewind', () => ({ message: 'prompt', restoreErrors: ['/work/app/a.ts could not be restored'], restoredPaths: [], state: state(S).state, sessionLog: {} }));
     const failed = await session.rewind!('t-9~e-9', false);
     expect(failed.canRewind).toBe(true);
     expect(failed.error).toBe('/work/app/a.ts could not be restored');
+    await session.close();
+  });
+
+  it('says plainly that background processes must be stopped first, when Vibe refuses the rewind for them', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    server.setHandler('session/rewind', () => Promise.reject(new VibeServerError('Vibe session/rewind: Cannot rewind while background processes are running.', 'rpc', -32009, { harnessCode: 'background_processes_running', reason: 'background_processes_running', details: { processes: [] } })));
+    expect(await session.rewind!('t-9~e-9', false)).toEqual({ canRewind: false, error: 'Vibe is running background processes. Stop them first, then rewind.', files: [], insertions: 0, deletions: 0 });
+    // Another refusal is still an error.
+    server.setHandler('session/rewind', () => Promise.reject(new VibeServerError('Vibe session/rewind: nope', 'rpc', -32000, { reason: 'something_else' })));
+    await expect(session.rewind!('t-9~e-9', false)).rejects.toThrow(/nope/);
     await session.close();
   });
 

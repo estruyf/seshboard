@@ -1,4 +1,4 @@
-import { matchQueuedStarts, parseAgentMessage, parseCompanionReply, parseSessionUpdate, queuedStartTitle } from '@seshboard/protocol/client';
+import { matchQueuedStarts, normalizeQuestion, parseAgentMessage, parseCompanionReply, parseSessionUpdate, queuedStartTitle, type CompanionQuestion } from '@seshboard/protocol/client';
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 
 /*
@@ -19,6 +19,35 @@ const toolName = (name: string) => {
   const at = name.lastIndexOf('__');
   return at < 0 ? name : name.slice(at + 2);
 };
+
+/**
+ * The message a question of the companion's (ask_user) was asked in, by its key: its own words next to the call in that
+ * turn, just before or just after it, whichever says more (the explanation is usually there). The call itself when the
+ * turn has no words; null when the chat doesn't hold the call (a run of its own asked it, or the chat started again).
+ */
+export function askedIn(items: readonly DisplayItem[], question: Pick<CompanionQuestion, 'question' | 'job'>): string | null {
+  const wanted = normalizeQuestion(question.question);
+  const asks = (item: DisplayItem) => {
+    if (item.kind !== 'tool' || item.subagent || toolName(item.name) !== 'ask_user' || item.result?.isError) return false;
+    const input = (item.input ?? {}) as { question?: unknown; job?: unknown };
+    const job = typeof input.job === 'string' && input.job.trim() ? input.job.trim() : null;
+    return typeof input.question === 'string' && normalizeQuestion(input.question) === wanted && job === question.job;
+  };
+  // The last call: asking it again replaced the card.
+  const at = items.findLastIndex(asks);
+  if (at < 0) return null;
+  const words = (step: 1 | -1) => {
+    for (let i = at + step; i >= 0 && i < items.length; i += step) {
+      const item = items[i]!;
+      if ((item.kind === 'user' && !item.subagent) || item.kind === 'command') return null;
+      if (item.kind === 'text' && !item.subagent && item.text.trim()) return item;
+    }
+    return null;
+  };
+  const [before, after] = [words(-1), words(1)];
+  if (before && after) return after.text.length > before.text.length ? after.key : before.key;
+  return (before ?? after ?? items[at]!).key;
+}
 
 /** The tools that act on one session the companion started. */
 const SESSION_TOOLS = new Set(['message_session', 'read_session', 'wait_for_session']);
@@ -69,7 +98,7 @@ const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'
 /**
  * The jobs an item is about, from the sessions it names (#424, board 16): their ids or titles in a message's text, or
  * the sessions its tool calls act on (start_session's result, message_session, read_session, wait_for_session). In the
- * order the companion started them. A message about several stays in the overview, with an About chip for each.
+ * order the companion started them. A message about several stays in the overview, with a chip for each in its header.
  */
 export function jobsMentioned(item: DisplayItem | RenderItem, started: readonly JobSession[]): string[] {
   const found = new Set<string>();
@@ -199,7 +228,7 @@ export function jobStarts(items: readonly DisplayItem[], tags: ReadonlyArray<str
 }
 
 /**
- * The jobs each of the companion's messages is about, by its key, for its About chips: what it names, the jobs its
+ * The jobs each of the companion's messages is about, by its key, for the job chips in its header: what it names, the jobs its
  * turn's calls act on (message_session, read_session, wait_for_session), and its own job (`tags`). Only messages about at least one job are listed.
  */
 export function aboutJobs(items: readonly DisplayItem[], tags: ReadonlyArray<string | null>, started: readonly JobSession[]): Map<string, string[]> {

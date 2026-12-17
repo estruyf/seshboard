@@ -11,16 +11,16 @@ import { Aside } from '@astrojs/starlight/components';
 
 A theme sets the colours of Seshboard: the app, the code blocks and diffs, and the terminal, for light and dark mode. Seshboard comes with thirteen colour themes and a Black and white one, and you can [import your own](/themes/custom/). For a calmer window, [Minimal mode](#minimal-mode) shows less at once.
 
-<Screenshot name="settings-theme" alt="Settings open on Theme: the Appearance section, then a grid of theme cards, each with a light and a dark preview, its name and author, and a dashed card to drop a theme file on" eager />
+<Screenshot name="settings-theme" alt="Settings open on Appearance: Minimal mode, the theme cards and Light or dark, then a grid of theme cards, each with a light and a dark preview, its name and author, and a dashed card to drop a theme file on" eager />
 
 ## Open it
 
-- Press <Kbd shortcut="settings" /> (or click the gear at the bottom of the rail) and choose **Theme**.
+- Press <Kbd shortcut="settings" /> (or click the gear at the bottom of the rail) and choose **Appearance**.
 - In the command palette (<Kbd shortcut="palette.commands" />), run *Theme: &lt;name&gt;* to switch to a theme, or *Appearance: Match System*, *Appearance: Light* or *Appearance: Dark* to change the mode, or *Turn Minimal mode on*. The palette only lists the choices you aren't using now.
 
 ## Seshboard or Black and white
 
-**Appearance** at the top of Settings → Theme has three cards under **Theme**:
+Settings › Appearance has three cards under **Theme**:
 
 - **Seshboard** (the default): colour for the state of sessions and for projects, in the theme you pick below.
 - **Black and white**: greys only, in dark mode.
@@ -40,7 +40,9 @@ The Black and white cards are a mode each, so they don't have this choice. The t
 
 ## Minimal mode
 
-**Minimal mode**, at the top of Settings → Theme, shows less at once for a calmer window:
+**Minimal mode**, at the top of Settings › Appearance, shows less at once for a calmer window. A new install starts with it on, and the first launch setup asks. If you already used Seshboard, it stays as you had it.
+
+With Minimal mode on:
 
 - Sessions in the sidebar take one line, and their state is a shape instead of a colour.
 - The message box keeps its options in one line, without its chips.
@@ -59,7 +61,7 @@ Two switches under the themes change the colours in any theme:
 
 ## Pick a theme
 
-With **Seshboard** picked under Appearance, the cards below it are its themes. Click a theme card to use it. It applies at once, and a message in the corner says "Switched to &lt;name&gt;" with **Undo**, which takes you back to the theme you had.
+With **Seshboard** picked under **Theme**, the cards under **Seshboard themes** are its themes. Click a theme card to use it. It applies at once, and a message in the corner says "Switched to &lt;name&gt;" with **Undo**, which takes you back to the theme you had.
 
 The working mark under a reply, the patch panel from the app icon, takes the theme's colours too. Its light is the theme's accent. Its cables are the app icon's in the themes named after an icon, and in Catppuccin, Nord and Solarized they come from the theme's own palette.
 
@@ -96,7 +98,7 @@ See [Custom themes](/themes/custom/) for importing, exporting and editing theme 
 
 ## Settings
 
-Everything on this page is in [Settings → Theme](/settings/#theme). Your theme, appearance and these switches are part of the preferences you can [back up](/settings/backup/).
+Everything on this page is in [Settings › Appearance](/settings/#appearance). Your theme, appearance and these switches are part of the preferences you can [back up](/settings/backup/).
 
 A phone paired with [Remote](/remote-access/#theme) uses your theme too.
 

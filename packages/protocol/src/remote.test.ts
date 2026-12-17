@@ -3,6 +3,11 @@ import { contract } from './contract.ts';
 import { RemoteTheme, remoteContract, remotePairContract } from './remote.ts';
 
 describe('the remote contracts', () => {
+  it('has no way to list or change a companion’s sources: they are found and tested on its own computer only', () => {
+    // Settings › Companions lists this computer's companions, so Add a source never lists one computer's skills for
+    // another's companion. A request here would need the companion's computer to scan its own folders.
+    expect(Object.keys(remoteContract.requests).filter((name) => /^companions?\..*source/i.test(name))).toEqual([]);
+  });
   it('give a phone only these methods', () => {
     // A paired phone can make Claude run commands on the computer: adding a method here must be a deliberate change,
     // reviewed against the threat model in docs/remote-access.md.
@@ -23,15 +28,22 @@ describe('the remote contracts', () => {
       'changes.get',
       'companion.activity',
       'companion.asks',
+      'companion.cardAction',
+      'companion.cards',
+      'companion.duties',
+      'companion.dutyOn',
       'companion.markSeen',
       'companion.notes',
       'companion.pause',
+      'companion.question',
       'companion.relay',
       'companion.relays',
       'companion.rename',
+      'companion.saveDuty',
       'companion.seen',
       'companion.start',
       'companion.suggestion',
+      'companion.tryDuty',
       'device.visibility',
       'files.image',
       'files.read',
@@ -64,6 +76,7 @@ describe('the remote contracts', () => {
       'runs.skipStep',
       'runs.stop',
       'runs.write',
+      'session.approvalText',
       'session.ask',
       'session.askThreads',
       'session.brief',
@@ -84,6 +97,7 @@ describe('the remote contracts', () => {
       'session.setModel',
       'session.setPermissionMode',
       'session.stopTask',
+      'session.visual',
       'sessions.archived',
       'sessions.find',
       'sessions.list',
@@ -96,7 +110,8 @@ describe('the remote contracts', () => {
       'usage.tokens',
       'usage.windowCosts',
     ]);
-    expect(Object.keys(remoteContract.events).sort()).toEqual(['app.icon', 'app.update.changed', 'automation.changed', 'catchup.changed', 'companion.asks', 'companion.relays', 'companion.seen', 'limits.changed', 'projects.cloneProgress', 'session.ask', 'session.stream', 'sessions.changed', 'theme.changed', 'transcript.updated', 'upNext.changed', 'usage.changed']);
+    expect(Object.keys(remoteContract.events).sort()).toEqual(['app.icon', 'app.update.changed', 'automation.changed', 'catchup.changed', 'companion.asks',
+      'companion.cards', 'companion.relays', 'companion.seen', 'limits.changed', 'projects.cloneProgress', 'session.ask', 'session.idChanged', 'session.stream', 'sessions.changed', 'theme.changed', 'transcript.updated', 'upNext.changed', 'usage.changed']);
     expect(Object.keys(remotePairContract.requests)).toEqual(['pair.request']);
   });
 

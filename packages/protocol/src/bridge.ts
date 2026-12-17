@@ -11,8 +11,9 @@ import {
   type DeleteArchived,
 } from "./retention.ts";
 
+import type { BlockedReason } from "./blocked.ts";
 import { DEFAULT_ATTENTION, deriveAttention, sanitizeAttention, withSoundColumn, type AttentionPrefs } from "./attention.ts";
-import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, type AutoModelPrefs } from "./autoModel.ts";
+import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, sanitizeHelperModel, type AutoModelPrefs, type HelperModel } from "./autoModel.ts";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstimate.ts";
 import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
 import type { McpAppCsp } from "./visuals.ts";
@@ -25,11 +26,16 @@ export * from "./retention.ts";
 export * from "./autoModel.ts";
 export * from "./appIcons.ts";
 export * from "./browserSites.ts";
+export * from "./blocked.ts";
 export * from "./orchestrator.ts";
 export * from "./companions.ts";
 export * from "./companionFaces.ts";
 export * from "./railRemoteCompanions.ts";
 export * from "./companionLook.ts";
+export * from "./companionWork.ts";
+export * from "./companionCards.ts";
+export * from "./companionSources.ts";
+export * from "./companionDuties.ts";
 export * from "./companionNotes.ts";
 export { channelOf } from "./appUpdate.ts";
 export * from "./notificationPause.ts";
@@ -348,7 +354,8 @@ export type MainWindowRequest =
   | { kind: "settings"; section: string | null }
   | { kind: "usage"; profileId: string | null }
   | { kind: "project"; root: string; tab: string | null }
-  | { kind: "new-session"; cwd: string | null; worktree: boolean }
+  /** `current`: in `cwd` as it is, whatever the defaults say about a worktree (New session in this worktree). */
+  | { kind: "new-session"; cwd: string | null; worktree: boolean; current?: boolean }
   | { kind: "go-to" }
   | { kind: "search"; memory: boolean }
   | { kind: "navigate"; to: "next" | "previous" | "needs-you" }
@@ -398,14 +405,14 @@ export type UpdateChannel = "stable" | "beta";
 /** How New session, Home and the palette list your projects: most recently used first, or in the order you set. */
 export type ProjectOrder = "recent" | "yours";
 /**
- * The global permission mode (Settings › General): what a new session starts in where neither its Claude profile
+ * The global permission mode (Settings › New sessions): what a new session starts in where neither its Claude profile
  * nor its project sets a mode. One mode, or the one you picked last (`remember`). Bypass permissions is never
  * offered, as in the mode menus. Older builds stored `project` (the project's or profile's mode, else Ask first)
  * and `last`; neither is read any more, so both become Ask first, and projects and profiles still come first.
  */
 export type NewSessionMode = "remember" | "default" | "acceptEdits" | "plan" | "auto";
 export const NEW_SESSION_MODES: readonly NewSessionMode[] = ["remember", "default", "acceptEdits", "plan", "auto"];
-/** The global effort (Settings › General): one of Claude Code's effort levels, or `""` for Claude Code's own default. */
+/** The global effort (Settings › New sessions): one of Claude Code's effort levels, or `""` for Claude Code's own default. */
 export type NewSessionEffort = "" | "low" | "medium" | "high" | "xhigh" | "max";
 export const NEW_SESSION_EFFORTS: readonly NewSessionEffort[] = ["", "low", "medium", "high", "xhigh", "max"];
 /** Longest model id the global model keeps, as project defaults allow. */
@@ -415,7 +422,7 @@ export type WhileWorking = "queue" | "steer";
 /** After a usage limit stops a session: offer to resume when it resets (`ask`), or arm that straight away (`always`). */
 export type ResumeAtLimit = "ask" | "always";
 
-/** Settings › Theme › App icon › Show when Claude is working: not at all, a few frames a second, or smooth. */
+/** Settings › Appearance › App icon › Show when Claude is working: not at all, a few frames a second, or smooth. */
 export const DOCK_ACTIVITY_MODES = ["off", "light", "smooth"] as const;
 export type DockActivityMode = (typeof DOCK_ACTIVITY_MODES)[number];
 /** The sidebar's order: by time and state (`recent`), or what takes least to unblock first (`quickest`). */
@@ -558,7 +565,7 @@ const UNPICKED_SOUNDS: ReadonlyArray<Omit<SoundPrefs["byEvent"], "question">> = 
 /** How long you look at an unread session before it is read, in seconds. */
 export const MARK_READ_SECONDS = { min: 1, max: 60, default: 3 } as const;
 
-/** Settings › Sessions: "Mark as read after". Off, an unread session stays so until you mark it read. */
+/** Settings › Projects and sessions: "Mark as read after". Off, an unread session stays so until you mark it read. */
 export interface MarkReadAfter {
   enabled: boolean;
   seconds: number;
@@ -585,13 +592,13 @@ export interface Preferences {
   /** Settings › Conversation: "Open the side panel in new sessions". A session you start opens with the empty side panel beside it. Off by default. */
   sidePanelOnNewSession: boolean;
   /**
-   * Settings › Theme: "Minimal mode" (⌘⇧.). On, the window shows less at once: sessions as one line with their state
+   * Settings › Appearance: "Minimal mode" (⌘⇧.). On, the window shows less at once: sessions as one line with their state
    * as a shape, the message box without its chips, no counts on icons, and no borders round cards. What it hides is
    * still in tooltips and menus. Colours stay the theme's (Black and white is the theme without them). Off by default.
    */
   minimalMode: boolean;
   /**
-   * Settings › Theme: "Code highlighting". On, code and diffs are coloured by syntax. Off, code is in one colour
+   * Settings › Appearance: "Code highlighting". On, code and diffs are coloured by syntax. Off, code is in one colour
    * (comments faint), and diffs strike removed lines through and put added lines in bold, in every theme. On by default.
    */
   codeHighlighting: boolean;
@@ -601,14 +608,14 @@ export interface Preferences {
    */
   companionAnimations: CompanionAnimations;
   /**
-   * Settings › Notifications and the companion view's "waiting elsewhere" list: "While you're in a companion's view".
+   * Settings › Attention and the companion view's "waiting elsewhere" list: "While you're in a companion's view".
    * Held notifications come as one summary when you leave the view. Everything but questions by default.
    */
   companionViewHold: CompanionViewHold;
-  /** Settings › Theme: "Project colours". Off, project tiles and letters show in grey. On by default. */
+  /** Settings › Appearance: "Project colours". Off, project tiles and letters show in grey. On by default. */
   projectColors: boolean;
   /**
-   * Settings › Theme: "File icons". The VS Code icon theme the Files tree draws its icons from, as
+   * Settings › Appearance: "File icons". The VS Code icon theme the Files tree draws its icons from, as
    * `publisher.extension/theme` (`fileIcons.themes`). `""` is none: the tree shows no icons. None by default.
    */
   fileIconTheme: string;
@@ -623,28 +630,28 @@ export interface Preferences {
   sessionScope: SessionScope;
   startupView: StartupView;
   projectOrder: ProjectOrder;
-  /** The global permission mode: what new sessions start in where the profile and the project set none (Settings › General). */
+  /** The global permission mode: what new sessions start in where the profile and the project set none (Settings › New sessions). */
   newSessionMode: NewSessionMode;
   /**
-   * The global model (Settings › General): what new sessions start on where the profile and the project set none.
+   * The global model (Settings › New sessions): what new sessions start on where the profile and the project set none.
    * A model Claude Code lists, `auto`, or `""` for Claude Code's own default (its `settings.json` or environment).
    */
   newSessionModel: string;
-  /** The global effort (Settings › General): as the model, `""` leaves it to Claude Code. */
+  /** The global effort (Settings › New sessions): as the model, `""` leaves it to Claude Code. */
   newSessionEffort: NewSessionEffort;
   /**
-   * The global fallback model (Settings › General): the model Claude Code sessions switch to when their own is
+   * The global fallback model (Settings › New sessions): the model Claude Code sessions switch to when their own is
    * overloaded or unavailable, where the profile and the project set none. `""` is off.
    */
   newSessionFallbackModel: string;
   /**
-   * Settings › General: "Use Claude in Chrome". On, sessions start with `--chrome`, so they get the Claude in Chrome
+   * Settings › New sessions: "Use Claude in Chrome". On, sessions start with `--chrome`, so they get the Claude in Chrome
    * extension's browser tools. Claude Code's own "Enabled by default" only applies in a terminal, so an SDK host has to
    * ask for it. Off by default: not everyone has the extension.
    */
   chrome: boolean;
   /**
-   * Settings › General: "Visuals in replies". On, the sessions Seshboard starts or resumes (Claude Code's, Codex's and
+   * Settings › New sessions: "Visuals in replies". On, the sessions Seshboard starts or resumes (Claude Code's, Codex's and
    * Copilot's) get its `visualize` MCP server, so the agent can draw a diagram or a small tool in its reply. On by
    * default. Its two tools cost a few tokens in every turn, so it can be turned off.
    */
@@ -657,10 +664,10 @@ export interface Preferences {
    */
   browserControl: boolean;
   /**
-   * Settings › Browser › Agents: "Allow scripts in pages". On (with browser control), sessions started or resumed
-   * after the change also get `evaluate` (a script in the page, with its globals and your login) and `network` (the
-   * page's requests and their bodies). Pages on this computer run them at once; any other site asks on a card of its
-   * own. Off by default; turning it off refuses both at once, even in sessions that list them.
+   * Settings › Browser › Agents: "Allow scripts in pages". On (with browser control), agents may run `evaluate` (a
+   * script in the page, with its globals and your login) and `network` (the page's requests and their bodies). Pages on
+   * this computer run them at once; any other site asks on a card of its own. Off by default. It counts at once, on and
+   * off: every session lists both tools, and off, they are refused.
    */
   browserScripts: boolean;
   /**
@@ -690,19 +697,19 @@ export interface Preferences {
   /** The colour theme: a built-in's id (`demo-time`, `github`…) or an imported theme's file name. */
   themeId: string;
   /**
-   * The last colour theme picked (any but Black and white): Settings › Theme › Seshboard goes back to it. Kept by the
+   * The last colour theme picked (any but Black and white): Settings › Appearance › Seshboard goes back to it. Kept by the
    * window whenever `themeId` changes to such a theme.
    */
   colorThemeId: string;
   /**
-   * Settings › Theme › App icon: the colourway of the icon in the Dock and the app switcher (macOS), or on the windows
+   * Settings › Appearance › App icon: the colourway of the icon in the Dock and the app switcher (macOS), or on the windows
    * and the taskbar. Main applies it at launch, before the first window. The bundle's own icon stays Graphite.
    */
   appIcon: AppIconKey;
-  /** Settings › Theme › App icon: "Use it on your phone too", the remote app's icon and its browser tab. Off is Graphite there. */
+  /** Settings › Appearance › App icon: "Use it on your phone too", the remote app's icon and its browser tab. Off is Graphite there. */
   appIconOnRemote: boolean;
   /**
-   * Settings › Theme › App icon: "Show when Claude is working" (macOS). The empty jacks of the Dock's icon light up in
+   * Settings › Appearance › App icon: "Show when Claude is working" (macOS). The empty jacks of the Dock's icon light up in
    * turn while a session works: Light about three frames a second (the default), Smooth thirteen, which costs far
    * more CPU. Older versions saved a boolean: on is Light, off is Off.
    */
@@ -713,7 +720,7 @@ export interface Preferences {
    */
   browserEnabled: boolean;
   /**
-   * Settings › General › New sessions: "Allow browser previews". On (the default), a dev server a session runs shows in
+   * Settings › New sessions: "Allow browser previews". On (the default), a dev server a session runs shows in
    * a Web tab beside the conversation. Off, and with the browser off too, there is no web page in the app at all.
    */
   webPreview: boolean;
@@ -722,7 +729,7 @@ export interface Preferences {
   /** The sidebar's card that tells about companions after the update: shown (`ask`) until you open New companion, say Got it, or make one. */
   companionsIntro: CompanionsIntro;
   /**
-   * Settings › General › New sessions: "Pick a project with @". On, New session opens on a quick question, and the
+   * Settings › New sessions: "Pick a project with @". On, New session opens on a quick question, and the
    * message box's `@` list offers your projects above sessions and files. Off by default.
    */
   projectTags: boolean;
@@ -758,9 +765,9 @@ export interface Preferences {
   archiveAfterDays: number;
   /** Moves archived sessions to the Trash after some days in Archived (1–3650). Off by default. */
   deleteArchived: DeleteArchived;
-  /** Settings › Sessions: a session whose pull request merged moves to Done by itself. On by default. */
+  /** Settings › Projects and sessions: a session whose pull request merged moves to Done by itself. On by default. */
   doneOnMerge: boolean;
-  /** Settings › Sessions: "Mark as read after". An unread session you open is read after you look at it this long. */
+  /** Settings › Projects and sessions: "Mark as read after". An unread session you open is read after you look at it this long. */
   markReadAfter: MarkReadAfter;
   /** What Enter does in the message box while Claude is working (Settings › Conversation). */
   whileWorking: WhileWorking;
@@ -778,7 +785,8 @@ export interface Preferences {
   autoModel: AutoModelPrefs;
   /**
    * Settings › Conversation: "Write catch-up summaries with Haiku". On, a finished session shows the catch-up banner and
-   * Haiku writes its lines (and explains a permission when you ask why); off, there is no banner and no Haiku call.
+   * Haiku writes its lines (and explains a permission when you ask why); off, there is no banner and no Haiku call. The
+   * card is made either way, without a model when off: the sidebar, Home, companions and pipelines read it. Off by default.
    */
   catchUpSummaries: boolean;
   /**
@@ -788,9 +796,21 @@ export interface Preferences {
   activitySummaries: boolean;
   /**
    * Settings › Conversation: "Let the agent mark its key sentences". On, sessions Seshboard starts or resumes get
-   * `SKIM_MARKS_PROMPT` appended to their system prompt, and Skim fades what a reply's keep line leaves out.
+   * `SKIM_MARKS_PROMPT` appended to their system prompt, and Skim fades what a reply's keep line leaves out. Only while
+   * `conversationView` is Skim (`asksSkimMarks`): Full has no use for the line, so it isn't paid for there.
    */
   skimMarks: boolean;
+  /**
+   * Settings › Conversation: "Show thinking". On, each thinking item shows open in the conversation as a faint, italic
+   * block of its own, outside the folded activity line, whatever the agent; and Claude Code sessions Seshboard starts or
+   * resumes ask for their thinking as text (`setMaxThinkingTokens(null, 'summarized')`, which doesn't turn thinking on). Off: thinking stays folded, and Claude Code's own setting decides.
+   */
+  showThinking: boolean;
+  /**
+   * Settings › Conversation › Helper model: the provider profile and model that write the helpers' answers in place
+   * of Claude Haiku. Null: Haiku, as before. If it fails, Haiku asks.
+   */
+  helperModel: HelperModel | null;
   /**
    * Settings › Conversation: "Show catch-ups folded". On, a finished session's catch-up starts as the strip, even unread;
    * a turn that ended with an error still opens in full.
@@ -870,14 +890,14 @@ export interface Preferences {
    * (`sitePages.ts`). The built-in GitHub ones come first unless you moved them; they can be turned off, never removed.
    */
   siteActions: SiteAction[];
-  /** Settings › Sidebar: "Quick actions on hover", buttons on the session row under the pointer. */
+  /** Settings › Appearance: "Quick actions on hover", buttons on the session row under the pointer. */
   quickActions: boolean;
-  /** Settings › Sidebar: which quick actions show ("Show"). Working rows keep Stop either way. */
+  /** Settings › Appearance: which quick actions show ("Show"). Working rows keep Stop either way. */
   quickActionsShow: QuickActionsShow;
   githubStar: GithubStar;
-  /** Settings › Notifications: system notifications, separate from the sounds. */
+  /** Settings › Attention: system notifications, separate from the sounds. */
   notifications: NotificationPrefs;
-  /** Settings › Notifications: a sound per moment, with or without the notification. */
+  /** Settings › Attention: a sound per moment, with or without the notification. */
   sounds: SoundPrefs;
   /**
    * Settings › Attention: the mode, and per state whether a waiting session shows a banner, plays its sound and counts
@@ -900,7 +920,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   colorScheme: "system",
   sidebarStyle: "standard",
   toolActivity: "summary",
-  conversationView: "skim",
+  conversationView: "full",
   fileLinkClick: "switchboard",
   fileLinkClickRevision: FILE_LINK_CLICK_REVISION,
   promptOutline: true,
@@ -963,9 +983,11 @@ export const DEFAULT_PREFERENCES: Preferences = {
   escapeTwiceToStop: true,
   quickReplies: true,
   autoModel: DEFAULT_AUTO_MODEL,
-  catchUpSummaries: true,
+  catchUpSummaries: false,
   activitySummaries: true,
   skimMarks: true,
+  showThinking: false,
+  helperModel: null,
   catchUpFolded: false,
   resumeAtLimit: "ask",
   showCost: true,
@@ -1003,6 +1025,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   attention: DEFAULT_ATTENTION,
   setupCompletedAt: null,
 };
+
+/** Whether agents are asked for Skim's keep line: only while the conversation shows in Skim, the one view that uses it. */
+export const asksSkimMarks = (prefs: Pick<Preferences, "conversationView" | "skimMarks">): boolean => prefs.conversationView === "skim" && prefs.skimMarks;
 
 /**
  * What a fresh install starts with besides the defaults (the first launch setup shows them): the calm version first.
@@ -1234,6 +1259,8 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.catchUpSummaries === "boolean") out.catchUpSummaries = raw.catchUpSummaries;
   if (typeof raw.activitySummaries === "boolean") out.activitySummaries = raw.activitySummaries;
   if (typeof raw.skimMarks === "boolean") out.skimMarks = raw.skimMarks;
+  if (typeof raw.showThinking === "boolean") out.showThinking = raw.showThinking;
+  if (raw.helperModel !== undefined) out.helperModel = sanitizeHelperModel(raw.helperModel);
   if (typeof raw.catchUpFolded === "boolean") out.catchUpFolded = raw.catchUpFolded;
   if (oneOf(["ask", "always"] as const, raw.resumeAtLimit))
     out.resumeAtLimit = raw.resumeAtLimit;
@@ -1404,7 +1431,7 @@ export interface UpdateState {
   downloadedVersion: string | null;
   /** 0–100 while downloading. */
   downloadPercent: number | null;
-  /** The new version's notes as plain text, cleaned up and capped; null when there are none (or they were unusable). */
+  /** The new version's notes as Markdown without HTML or images, cleaned up and capped (it then ends with a link to all of them); null when there are none (or they were unusable). */
   releaseNotes: string | null;
   error: string | null;
   /** Retry makes sense (a network error, say), as opposed to a failure that would just happen again. */
@@ -1485,8 +1512,11 @@ export interface StartFromPageRequest {
   selection: string;
 }
 
-/** A link to act on, or why one was refused (shown briefly; nothing changes). */
-export type DeepLinkMessage = { link: DeepLink } | { error: string };
+/**
+ * A link to act on, or why one was refused (shown briefly; nothing changes). `blocked`: a setting you can turn on right
+ * there, and then `refused`, the link itself, opens.
+ */
+export type DeepLinkMessage = { link: DeepLink } | { error: string; blocked?: BlockedReason; refused?: DeepLink };
 
 /** What the renderer can ask main to do with themes (they live in main, next to the preferences). */
 export type ThemeCommand =
@@ -1637,7 +1667,7 @@ export interface SeshboardBridge {
   openThemesFolder(): void;
   /** Shows an imported theme's file in Finder. */
   showThemeFile(id: string): void;
-  /** The system sounds to pick from in Settings › Notifications. */
+  /** The system sounds to pick from in Settings › Attention. */
   listSounds(): Promise<SoundList>;
   /** An app's icon as a PNG data URL, from its bundle (`.app`) or program (`.exe`) as `EditorInfo.icon` names it; null when there is none. */
   appIcon(path: string): Promise<string | null>;

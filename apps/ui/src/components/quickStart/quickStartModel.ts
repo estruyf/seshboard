@@ -27,7 +27,7 @@ export interface QuickProject {
 }
 
 /**
- * Your projects (added, and still there) in the order New session lists them (Settings › Projects' order), filtered
+ * Your projects (added, and still there) in the order New session lists them (Settings › Projects and sessions' order), filtered
  * by what was typed as New session's full list filters (`filterFolders`): the best matches first.
  */
 export function quickStartProjects(input: {
@@ -185,11 +185,11 @@ export function companionReach(projects: readonly string[] | null, nameOf: (root
  * A companion's state for its row: Needs you (it, or a session it started, waits on you), Working with how many of its
  * sessions run, New reply, Not started or Idle; Paused before it, and Offline for an offline computer's.
  */
-export function companionStateLine(input: { own: string | null | undefined; hasSession: boolean; started: ReadonlyArray<string | null | undefined>; paused: boolean; offline?: boolean }): { tone: CompanionTone; state: string } {
+export function companionStateLine(input: { own: string | null | undefined; hasSession: boolean; started: ReadonlyArray<string | null | undefined>; paused: boolean; offline?: boolean; asks?: boolean }): { tone: CompanionTone; state: string } {
   if (input.offline) return { tone: 'idle', state: 'Offline' };
   const running = input.started.filter((s) => s === 'running' || s === 'background').length;
   const paused = (line: string) => (input.paused ? `Paused · ${line}` : line);
-  if (input.own === 'needs-you' || input.started.includes('needs-you')) return { tone: 'needs-you', state: paused('Needs you') };
+  if (input.asks || input.own === 'needs-you' || input.started.includes('needs-you')) return { tone: 'needs-you', state: paused('Needs you') };
   const runningWord = running ? `${running} running` : null;
   if (input.own === 'running') return { tone: 'working', state: paused(['Working', runningWord].filter(Boolean).join(' · ')) };
   if (running) return { tone: 'working', state: paused(runningWord!) };
@@ -293,6 +293,19 @@ export function firstActive(rows: readonly QuickRow[], input: { typed: boolean; 
   const project = rows.findIndex((row) => row.kind === 'project');
   return project >= 0 ? project : 0;
 }
+
+/** Where the pointer is on the screen. */
+export interface PointerAt {
+  x: number;
+  y: number;
+}
+
+/**
+ * Whether the pointer moved, so the row under it is meant. The panel can open, or its list change, under a pointer that
+ * rests: Chromium then sends a move as well, and ↩ would take that row instead of the first one. The first move since
+ * the panel showed (`before` is null) only says where the pointer is.
+ */
+export const pointerMoved = (before: PointerAt | null, now: PointerAt): boolean => before !== null && (before.x !== now.x || before.y !== now.y);
 
 /** The row ↑ and ↓ move to, staying at the ends; Home and End go to the first and last. */
 export function moveActive(count: number, current: number, key: string): number {

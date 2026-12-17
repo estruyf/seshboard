@@ -10,6 +10,7 @@ import { useLooseEnds } from './looseEndsStore.ts';
 import { requestGitStep } from './gitStepStore.ts';
 import type { RowStatus } from './sidebarRows.ts';
 import { useSessions } from './sessionsStore.ts';
+import { parseRemoteRowId } from './remoteSelection.ts';
 
 /*
  * To review and Follow-up for a companion's jobs in the app (`jobReview.ts` has the rules): what each job's state is
@@ -78,9 +79,24 @@ export function holdJobWhileOpen(job: string): () => void {
   };
 }
 
+/**
+ * Reads a job on a paired computer (`remote:<computer>:<session>`) there, or marks it unread there: its row's status, and
+ * so its job's state, comes from that computer's list, which this computer's engine updates on the answer. False for a
+ * job on this computer, which the caller marks here.
+ */
+function markThere(job: string, read: boolean): boolean {
+  const remote = parseRemoteRowId(job);
+  if (!remote) return false;
+  void client()
+    ?.call('computers.call', { computerId: remote.computerId, method: read ? 'session.markRead' : 'session.markUnread', params: { sessionId: remote.sessionId } })
+    .catch(() => {});
+  return true;
+}
+
 /** Review later: unread again, back in To review (as Mark as unread), and it stays so while it is open. */
 export function reviewJobLater(job: string): void {
   keepUnread(job);
+  if (markThere(job, false)) return;
   useSessions.getState().patchSummary(job, { unread: true });
   void client()?.call('sessions.markUnviewed', { sessionId: job }).catch(() => {});
 }
@@ -90,7 +106,8 @@ export function finishJob(companionId: string, job: string): void {
   releaseRead(job);
   releaseUnread(job);
   const summary = useSessions.getState().sessions.get(job);
-  if (summary?.unread) {
+  // A job on a paired computer is read there; one here, here.
+  if (!markThere(job, true) && summary?.unread) {
     useSessions.getState().patchSummary(job, { unread: false, viewedAt: Date.now() });
     void client()?.call('sessions.markViewed', { sessionId: job }).catch(() => {});
   }

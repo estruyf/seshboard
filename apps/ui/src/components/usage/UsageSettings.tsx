@@ -97,7 +97,7 @@ export function LargeContextSettings() {
         </div>
         <Toggle
           label="Notify before the cache expires"
-          detail="5 minutes before a large session's hour-long cache expires, while it waits for you. Uses Settings › Notifications."
+          detail="5 minutes before a large session's hour-long cache expires, while it waits for you. Uses Settings › Attention."
           checked={warning.notifyExpiry}
           attr="data-large-context-notify"
           onChange={(notifyExpiry) => update({ notifyExpiry })}

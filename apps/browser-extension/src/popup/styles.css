@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 
-/* Seshboard's colours (Demo Time, apps/ui/src/styles.css), dark by default and light when the system is. */
+/* Seshboard's colours (Demo Time, apps/ui/src/styles.css) follow the browser's preferred scheme. */
 @theme {
   --color-bg: #15181f;
   --color-card: #202736;
@@ -30,12 +30,16 @@
     --color-text: #202736;
     --color-muted: #505869;
     --color-faint: #687082;
-    --color-accent-ink: #916c00;
+    --color-accent-ink: #795900;
     --color-ok: #00806f;
     --color-warn: #d1186b;
     --color-error: #d73a49;
     --color-link: #005cc5;
   }
+}
+
+html {
+  color-scheme: light dark;
 }
 
 html,
@@ -47,10 +51,17 @@ body {
 }
 
 body {
-  width: 340px;
+  width: 360px;
+  overflow-wrap: anywhere;
+}
+
+/* Long session titles must shrink inside the picker, not widen the popup's implicit columns. */
+[data-popup],
+[data-popup] .grid {
+  grid-auto-columns: minmax(0, 1fr);
 }
 
 :focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--color-accent) 55%, transparent);
-  outline-offset: 1px;
+  outline: 2px solid var(--color-accent-ink);
+  outline-offset: 2px;
 }

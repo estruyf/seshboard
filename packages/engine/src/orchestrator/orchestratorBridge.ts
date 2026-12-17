@@ -25,7 +25,7 @@ export interface OrchestratorBridgeDeps {
   tool(sessionId: string, tool: SeshboardTool, args: Record<string, unknown>, orchestrator: boolean): Promise<OrchestratorToolResult>;
   isOrchestrator(sessionId: string): boolean;
   /** One of a companion's tools (`companions.ts`), for its own session; `companionId` is whose the token is. */
-  companion?(companionId: string, sessionId: string, tool: string, args: Record<string, unknown>, look: boolean): Promise<OrchestratorToolResult>;
+  companion?(companionId: string, sessionId: string, tool: string, args: Record<string, unknown>, role: 'companion' | 'look' | 'work'): Promise<OrchestratorToolResult>;
   log(level: 'info' | 'warn' | 'error', message: string): void;
   /** Tests: where the socket goes. Defaults to the system's temporary folder (a named pipe on Windows). */
   socketParent?: string;
@@ -74,7 +74,7 @@ export class OrchestratorBridge {
     const token = randomUUID();
     this.tokens.set(token, { sessionId, role, set, ...(companionId ? { companionId } : {}) });
     const roleEnv: Record<string, string> =
-      role === 'session' ? { [ORCHESTRATOR_ROLE_ENV]: 'session', ...(set === 'sessions' ? { [SESSION_TOOL_SET_ENV]: 'sessions' } : {}) } : role === 'companion' || role === 'look' ? { [ORCHESTRATOR_ROLE_ENV]: role } : {};
+      role === 'session' ? { [ORCHESTRATOR_ROLE_ENV]: 'session', ...(set === 'sessions' ? { [SESSION_TOOL_SET_ENV]: 'sessions' } : {}) } : role === 'companion' || role === 'look' || role === 'work' ? { [ORCHESTRATOR_ROLE_ENV]: role } : {};
     return { command: base.command, args: [...base.args], env: { ...base.env, [ORCHESTRATOR_SOCKET_ENV]: socket, [ORCHESTRATOR_TOKEN_ENV]: token, ...roleEnv } };
   }
 
@@ -85,9 +85,9 @@ export class OrchestratorBridge {
     if (!entry || !sessionId) return fail('These tools are not tied to a session in Seshboard.');
     if (!(toolsFor(entry.role, entry.set).tools as readonly string[]).includes(request.tool)) return fail(`No tool called ${request.tool} here.`);
     const args = request.args && typeof request.args === 'object' ? request.args : {};
-    if (entry.role === 'companion' || entry.role === 'look') {
+    if (entry.role === 'companion' || entry.role === 'look' || entry.role === 'work') {
       if (!entry.companionId || !this.deps.companion) return fail('This session is not a companion in Seshboard.');
-      return this.deps.companion(entry.companionId, sessionId, request.tool, args, entry.role === 'look');
+      return this.deps.companion(entry.companionId, sessionId, request.tool, args, entry.role);
     }
     if (entry.role === 'session') return this.deps.tool(sessionId, request.tool as SeshboardTool, args, false);
     if (!this.deps.isOrchestrator(sessionId)) return fail('This session is not an orchestrator in Seshboard.');

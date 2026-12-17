@@ -7,7 +7,7 @@ import { codexDriver } from './codexDriver.ts';
 import { fakeAppServer, thread } from './codexFakes.ts';
 import { lockFile, LOCK_DIR } from './codexInUse.ts';
 import { codexProvider } from './codexProvider.ts';
-import { codexCapabilities, codexMcpServer, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED } from './codexTools.ts';
+import { codexCapabilities, codexMcpServer, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, REVIEW_NO_IMAGES, REVIEW_NOT_STEERED, reviewTarget } from './codexTools.ts';
 import type { HookMetadata, McpServerStatus, SkillMetadata } from './protocol.ts';
 
 const T = '019a0000-0000-7000-8000-00000000000a';
@@ -75,7 +75,7 @@ describe('codexCapabilities', () => {
 });
 
 /** A running session over a fake app-server that has Tools, rename and compact. */
-async function running(options: { hooksFail?: boolean } = {}) {
+async function running(options: { hooksFail?: boolean; withoutPrompt?: string[] } = {}) {
   let started = 0;
   const fake = fakeAppServer({
     // The first session is T, a second one OTHER.
@@ -93,9 +93,10 @@ async function running(options: { hooksFail?: boolean } = {}) {
     'config/mcpServer/reload': () => ({}),
     'thread/name/set': () => ({}),
     'thread/compact/start': () => ({}),
+    'review/start': () => ({ turn: { id: 'review-1', items: [], itemsView: 'notLoaded', status: 'inProgress', error: null, startedAt: null, completedAt: null, durationMs: null }, reviewThreadId: T }),
     'turn/interrupt': () => ({}),
   });
-  const driver = codexDriver({ server: fake, status: async () => ({ binary: '/fake/codex', version: '0.167.0', signedIn: true, account: null, login: null, problem: null }), live: () => ({ handle: () => {} }) });
+  const driver = codexDriver({ server: fake, status: async () => ({ binary: '/fake/codex', version: '0.167.0', signedIn: true, account: null, login: null, problem: null }), live: () => ({ handle: () => {}, withoutPrompt: (id) => void options.withoutPrompt?.push(id) }) });
   const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events());
   return { fake, driver, session };
 }
@@ -159,7 +160,7 @@ describe("a Codex session's Tools, rename and compact", () => {
 
   it("runs /compact as Codex's compaction, not as a message, and resumes a crashed thread first", async () => {
     const { fake, session } = await running();
-    expect((await session.commands()).map((c) => c.name)).toEqual(['compact']);
+    expect((await session.commands()).map((c) => c.name)).toEqual(['compact', 'review']);
     const id = await session.send('/compact', []);
     expect(id).toMatch(/^codex-compact-/);
     expect(fake.calls.at(-1)).toEqual({ method: 'thread/compact/start', params: { threadId: T } });
@@ -168,6 +169,47 @@ describe("a Codex session's Tools, rename and compact", () => {
     fake.exit();
     await session.send('/compact', []);
     expect(fake.calls.slice(-2).map((c) => c.method)).toEqual(['thread/resume', 'thread/compact/start']);
+  });
+
+  it('knows what /review asks for', () => {
+    expect(reviewTarget('hello')).toBeNull();
+    expect(reviewTarget('/reviewer')).toBeNull();
+    expect(reviewTarget('/review')).toEqual({ type: 'uncommittedChanges' });
+    expect(reviewTarget(' /Review  ')).toEqual({ type: 'uncommittedChanges' });
+    expect(reviewTarget('/review branch main')).toEqual({ type: 'baseBranch', branch: 'main' });
+    expect(reviewTarget('/review commit abc123')).toEqual({ type: 'commit', sha: 'abc123' });
+    expect(reviewTarget('/review look at the auth\nchanges only')).toEqual({ type: 'custom', instructions: 'look at the auth\nchanges only' });
+    // A branch that is a word on its own is instructions, not a branch.
+    expect(reviewTarget('/review main')).toEqual({ type: 'custom', instructions: 'main' });
+  });
+
+  it("runs /review as Codex's review of the thread, a turn Stop can end, and refuses it with an image or steered into a turn", async () => {
+    const { fake, session } = await running();
+    expect(await session.send('/review branch main', [])).toMatch(/^codex-review-/);
+    expect(fake.calls.at(-1)).toEqual({ method: 'review/start', params: { threadId: T, target: { type: 'baseBranch', branch: 'main' }, delivery: 'inline' } });
+    expect(fake.calls.some((c) => c.method === 'turn/start')).toBe(false);
+    await session.interrupt();
+    expect(fake.calls.at(-1)).toEqual({ method: 'turn/interrupt', params: { threadId: T, turnId: 'review-1' } });
+    fake.notify('turn/completed', { threadId: T, turn: { id: 'review-1', status: 'completed' } });
+    await expect(session.send('/review', [{ data: 'aGk=', mediaType: 'image/png' } as never])).rejects.toThrow(REVIEW_NO_IMAGES);
+    await session.send('work', []);
+    await expect(session.send('/review', [], true)).rejects.toThrow(REVIEW_NOT_STEERED);
+  });
+
+  it("tells the live reader that a compaction's and a review's turns have no prompt, and a message's turn does", async () => {
+    const withoutPrompt: string[] = [];
+    const { fake, session } = await running({ withoutPrompt });
+    const started = (id: string) => fake.notify('turn/started', { threadId: T, turn: { id, items: [], status: 'inProgress' } });
+    await session.send('/compact', []);
+    started('c-1');
+    fake.notify('turn/completed', { threadId: T, turn: { id: 'c-1', status: 'completed' } });
+    // The review's turn known from its answer, before or without its turn/started.
+    await session.send('/review', []);
+    started('review-1');
+    fake.notify('turn/completed', { threadId: T, turn: { id: 'review-1', status: 'completed' } });
+    await session.send('work', []);
+    started('turn-1');
+    expect(withoutPrompt).toEqual(['c-1', 'review-1']);
   });
 
   it('refuses /compact with instructions or an image, and steered into a running turn', async () => {

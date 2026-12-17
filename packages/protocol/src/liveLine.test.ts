@@ -11,6 +11,11 @@ describe('liveLine', () => {
     expect(line('Read', { file_path: '/r/sso/state.ts' })).toBe('Reading sso/state.ts');
   });
 
+  it('says a listing as listing, not working', () => {
+    expect(line('LS', { path: '/r/sso' })).toBe('Listing r/sso');
+    expect(line('LS', {})).toBe('Listing');
+  });
+
   it('keeps a long path to its last two parts', () => {
     expect(shortPath('/a/very/long/path/to/some/deeply/nested/folder/file.ts')).toBe('folder/file.ts');
     expect(shortPath('file.ts')).toBe('file.ts');

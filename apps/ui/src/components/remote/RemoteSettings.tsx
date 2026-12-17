@@ -1,7 +1,7 @@
 import { Bot, Check, ChevronRight, Copy, ExternalLink, Globe, Laptop, Pencil, ShieldCheck, Smartphone } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { RemoteSettings as Settings, RemoteStatus, RemoteTunnel } from '@seshboard/protocol/client';
-import { REMOTE_LOG_FILE } from '@seshboard/protocol/bridge';
+import { AGENTS_ACROSS_DETAIL, REMOTE_LOG_FILE } from '@seshboard/protocol/bridge';
 import { fileManagerName } from '../../lib/platform.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { ComputersSettings } from '../computers/ComputersSettings.tsx';
@@ -175,7 +175,7 @@ export function RemoteSettings() {
         </div>
         <Toggle
           label="Let agents work across computers"
-          detail='Claude in a session here can start sessions on a paired computer and read the ones it started, and agents there can here, as far as each computer allows. Read also lets them find and read any session there. Off stops every agent call, both ways. Set each computer on its row here and under Paired devices.'
+          detail={AGENTS_ACROSS_DETAIL}
           checked={settings.agents !== false}
           attr="data-remote-agents-switch"
           onChange={(agents) => configure({ agents })}

@@ -74,7 +74,8 @@ Group the tokens by **Session**, **Project**, **Model** or **Day**, and filter t
 - Click a session to open it.
 - With [Auto model](/new-session/auto-model/), each model's row says how many of its sessions Auto picked, and how many of those you moved to another model ("11 by Auto, 2 changed"). Haiku's routing calls get their own row, **Auto routing**, with how many picks it made.
 - Questions you ask with [Ask about this session](/sessions/ask/) get their own row, **Side questions**, with how many there were. Claude answers them from a short-lived copy of the session, which leaves no transcript, so Seshboard counts their tokens itself.
-- The Haiku calls that write [catch-up](/sessions/catch-up/) summaries get their own row too, **Catch-up summaries**, with how many there were.
+- The calls that write [catch-up](/sessions/catch-up/) summaries, commit messages and the [day in short](/sessions/activity/) get their own row too, **Catch-up summaries**, with how many there were. With another [helper model](/new-session/auto-model/#the-helper-model) than Haiku, they count on that model's profile.
+- [Fit with AI](/projects/triggers-view/#fit-with-ai), which rewrites a trigger's prompt for another project, has its own row, **Fit with AI**, with how many questions it asked.
 - Click a model for its tokens, sessions, fast mode turns, largest context, and its cache hit rate over the period.
 
 <Screenshot name="usage-model" alt="The breakdown grouped by model, with Opus selected: its tokens, sessions, fast mode turns, largest context, average turn and its cache hit rate" width={900} />
@@ -154,13 +155,14 @@ Turn it off, hide it on the usage bars only (**Show it on the usage bars**), or 
 
 ## Other agents
 
-Pick a [GitHub Copilot, Codex or Antigravity profile](/settings/other-agents/) in the header's profile menu to see its usage. Each profile shows its agent's mark.
+Pick a [GitHub Copilot, Codex, Antigravity or Mistral Vibe profile](/settings/other-agents/) in the header's profile menu to see its usage. Each profile shows its agent's mark.
 
 **Limits** shows what the agent reports, without periods, since its numbers are the account's now:
 
 - **GitHub Copilot**: **Premium requests**, with how many are left, how many you used of how many, and when they reset. Copilot counts them per account, for every session it runs, in Seshboard or elsewhere. An account billed per token in AI credits shows **AI credits** instead: what its sessions on this computer used in the last 30 days. One credit is US$0.01, and a session counts once it ends.
 - **OpenAI Codex**: its 5-hour and weekly windows, like Claude's, with the estimated cost of each. The same cost shows in the usage tooltip under a Codex session's message box.
-- **Google Antigravity**: no limits Seshboard can read.
+- **Google Antigravity**: its weekly limit, with Antigravity CLI 1.5.22 or newer. The limit is the account's, so every Antigravity profile shows the same one.
+- **Mistral Vibe**: the monthly budget of your plan, and when it resets. Seshboard reads it while you look at it here or at the profile in Settings. An API key has no budget to show.
 
 **Tokens** works as for Claude: the agent's tokens by session, project, model and day, with the estimated cost. Copilot's cost is what it charged in AI credits. Codex's is at OpenAI's API prices. The session's cost also shows under its message box. Copilot writes its tokens when a session ends, so a running Copilot session counts once it stops.
 

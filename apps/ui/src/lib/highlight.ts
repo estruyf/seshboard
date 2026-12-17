@@ -24,6 +24,7 @@ const GRAMMARS: Record<string, () => Promise<unknown>> = {
   rust: () => import('shiki/langs/rust.mjs'),
   swift: () => import('shiki/langs/swift.mjs'),
   sql: () => import('shiki/langs/sql.mjs'),
+  dotenv: () => import('shiki/langs/dotenv.mjs'),
   docker: () => import('shiki/langs/docker.mjs'),
   java: () => import('shiki/langs/java.mjs'),
   kotlin: () => import('shiki/langs/kotlin.mjs'),
@@ -185,7 +186,7 @@ const plainColors = (theme: ThemeRegistration): ThemeRegistration => ({
 });
 
 /**
- * Code highlighting off (Settings › Theme): code in one colour, the theme's text, with comments in its faint colour and
+ * Code highlighting off (Settings › Appearance): code in one colour, the theme's text, with comments in its faint colour and
  * italic. Built from the active theme's tokens for each mode, so it follows any theme.
  */
 export function plainSyntax(tokens: { text: string; faint: string }, mode: ThemeMode): InlineSyntaxTheme {
@@ -331,6 +332,8 @@ export async function syntaxThemeData(syntax: ThemeSyntax | null, mode: ThemeMod
 export function languageFromPath(path: string): string | undefined {
   const ext = /\.([a-z0-9+]+)$/i.exec(path)?.[1]?.toLowerCase();
   if (/(^|\/)Dockerfile$/.test(path)) return 'docker';
+  // `.env`, `.env.local`, `.env.production.local`: named by their start, not their extension.
+  if (/(^|[\\/])\.env(\.[^\\/]+)?$/i.test(path)) return 'dotenv';
   return ext;
 }
 

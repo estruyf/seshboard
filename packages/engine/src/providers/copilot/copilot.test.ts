@@ -12,9 +12,9 @@ import { SessionIndex } from '../../sessions/sessionIndex.ts';
 import { removeDir } from '../../util/removeDir.ts';
 import { ProviderProfiles } from '../providerProfiles.ts';
 import { ProviderSources } from '../providerSources.ts';
-import { claudeTool, copilotMessages, copilotSubagent, userText, type CopilotEvent } from './copilotEvents.ts';
+import { claudeTool, CopilotConverter, copilotMessages, copilotSubagent, userText, type CopilotEvent } from './copilotEvents.ts';
 import { lockPids, liveStatusOf, openSessions } from './copilotInUse.ts';
-import type { CopilotSdkClient } from './copilotDriver.ts';
+import { cheapestModel, type CopilotSdkClient } from './copilotDriver.ts';
 import { copilotProvider } from './copilotProvider.ts';
 import { copilotHome, copilotSessionSource } from './copilotSource.ts';
 
@@ -84,6 +84,104 @@ describe('copilotMessages', () => {
     expect(messages[3]!.blocks).toEqual([{ type: 'text', text: 'It already exists.' }]);
   });
 
+  it('shows the images attached to a prompt: inline live, by asset id when saved, and by name when Copilot left them out', () => {
+    const png = 'iVBORw0KGgo=';
+    const blob = (extra: object) => ({ type: 'blob', mimeType: 'image/png', displayName: 'shot.png', ...extra });
+    const raw = copilotMessages([
+      { type: 'user.message', id: 'u1', data: { content: 'What is this?', attachments: [blob({ data: png }), { type: 'file', path: '/w/a.ts', displayName: 'a.ts' }] } },
+      { type: 'session.binary_asset', id: 'b1', data: { assetId: 'sha256:abc', byteLength: 8, data: png } },
+      { type: 'user.message', id: 'u2', data: { content: '', attachments: [blob({ assetId: 'sha256:abc' })] } },
+      { type: 'user.message', id: 'u3', data: { content: 'And this?', attachments: [blob({ assetId: 'sha256:gone', omittedReason: 'too_large' })] } },
+    ]);
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } };
+    expect(raw.map((m) => [m.uuid, (m.message as { content: unknown }).content])).toEqual([
+      ['u1', [image, { type: 'text', text: 'What is this?' }]],
+      ['u2', [image]],
+      ['u3', [{ type: 'text', text: '[Image: shot.png]' }, { type: 'text', text: 'And this?' }]],
+    ]);
+    // The transcript keeps the image as one it can show.
+    expect(normaliseMessage(raw[0]!).blocks[0]).toMatchObject({ type: 'image', mediaType: 'image/png' });
+  });
+
+  it("shows ask_user as the answered question and exit_plan_mode as the plan, as Claude Code's are", () => {
+    // As Copilot CLI 1.0.125 writes them.
+    const messages = copilotMessages([
+      { type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'q', name: 'ask_user', arguments: { question: 'Hello or Hi?', choices: ['Hello', 'Hi'] } }] } },
+      { type: 'tool.execution_complete', id: 'r1', data: { toolCallId: 'q', success: true, result: { content: 'User selected: Hello' } } },
+      { type: 'assistant.message', id: 'a2', data: { content: '', toolRequests: [{ toolCallId: 'p', name: 'exit_plan_mode', arguments: { summary: '- Add a greeting parameter' } }] } },
+    ]).map((m) => normaliseMessage(m));
+    expect(messages[0]!.blocks).toEqual([{ type: 'tool_use', id: 'q', name: 'AskUserQuestion', input: { questions: [{ question: 'Hello or Hi?', header: '', multiSelect: false, options: [{ label: 'Hello', description: '' }, { label: 'Hi', description: '' }] }] }, truncated: false }]);
+    expect(messages[1]!.blocks).toEqual([expect.objectContaining({ type: 'tool_result', toolUseId: 'q', text: 'User has answered your questions: "Hello or Hi?"="Hello".' })]);
+    expect(messages[2]!.blocks).toEqual([{ type: 'tool_use', id: 'p', name: 'ExitPlanMode', input: { plan: '- Add a greeting parameter' }, truncated: false }]);
+  });
+
+  it('shows the whole plan Copilot asked about live, to keep in place of the summary its file has', () => {
+    const asked = { type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'p', name: 'exit_plan_mode', arguments: { summary: 'Add farewell' } }] } };
+    const ended = { type: 'tool.execution_complete', id: 'r1', data: { toolCallId: 'p', success: true, result: { content: 'Plan approved!' } } };
+    const converter = new CopilotConverter();
+    expect(converter.push(asked)).toEqual([]);
+    expect(converter.push({ type: 'tool.execution_start', data: { toolCallId: 'p', toolName: 'exit_plan_mode' } })).toEqual([]);
+    expect(converter.push({ type: 'exit_plan_mode.requested', data: { requestId: 'x', summary: 'Add farewell', planContent: '# Plan\n1. Add farewell', actions: ['interactive'], recommendedAction: 'interactive' } })).toEqual([]);
+    const [plan] = converter.push(ended);
+    expect(plan).toMatchObject({ uuid: 'a1-p', replaces: true });
+    expect(normaliseMessage(plan!).blocks).toEqual([expect.objectContaining({ name: 'ExitPlanMode', input: { plan: '# Plan\n1. Add farewell' } })]);
+    // From the file (no request in it): the summary, under the same id, which the kept note replaces.
+    const [read] = copilotMessages([asked, ended]);
+    expect(read).toMatchObject({ uuid: 'a1-p', message: { content: [expect.objectContaining({ input: { plan: 'Add farewell' } })] } });
+    expect(read!.replaces).toBeUndefined();
+    // An empty plan in the request leaves the summary, and nothing to keep.
+    const empty = new CopilotConverter();
+    empty.push(asked);
+    empty.push({ type: 'exit_plan_mode.requested', data: { requestId: 'y', summary: 'Add farewell', planContent: '  ', actions: ['interactive'] } });
+    const [kept] = empty.push(ended);
+    expect(kept!.replaces).toBeUndefined();
+    expect(kept).toMatchObject({ message: { content: [expect.objectContaining({ input: { plan: 'Add farewell' } })] } });
+  });
+
+  it('shows an MCP call once it starts, and one with an MCP App once it ends, with the app and its result', () => {
+    const request = (id: string, tool: string) => ({ toolCallId: id, name: `charts-${tool}`, mcpServerName: 'charts', mcpToolName: tool, arguments: { range: 7 } });
+    const converter = new CopilotConverter();
+    // One message with text and two calls: the text shows at once, the calls wait.
+    expect(converter.push({ type: 'assistant.message', id: 'a1', data: { content: 'Drawing it.', toolRequests: [request('plain', 'list'), request('drawn', 'show')] } }).map((m) => normaliseMessage(m).blocks)).toEqual([[{ type: 'text', text: 'Drawing it.' }]]);
+    const plain = converter.push({ type: 'tool.execution_start', data: { toolCallId: 'plain', toolName: 'charts-list' } }).map((m) => normaliseMessage(m));
+    expect(plain.map((m) => m.blocks)).toEqual([[{ type: 'tool_use', id: 'plain', name: 'mcp__charts__list', input: { range: 7 }, truncated: false }]]);
+    expect(converter.push({ type: 'tool.execution_start', data: { toolCallId: 'drawn', toolName: 'charts-show', toolDescription: { _meta: { ui: { resourceUri: 'ui://charts/view' } } } } })).toEqual([]);
+    const drawn = converter.push({ type: 'tool.execution_complete', id: 'r2', data: { toolCallId: 'drawn', success: true, result: { content: 'Shown.', contents: [{ type: 'text', text: 'Shown.' }], structuredContent: { points: [1, 2] }, mcpResultMeta: { theme: 'dark' } } } }).map((m) => normaliseMessage(m));
+    expect(drawn[0]!.blocks).toEqual([{ type: 'tool_use', id: 'drawn', name: 'mcp__charts__show', input: { range: 7 }, truncated: false, app: { server: 'charts', resourceUri: 'ui://charts/view', callId: 'drawn', result: { content: [{ type: 'text', text: 'Shown.' }], structuredContent: { points: [1, 2] }, _meta: { theme: 'dark' } } } }]);
+    expect(drawn[1]!.blocks).toEqual([expect.objectContaining({ type: 'tool_result', toolUseId: 'drawn', text: 'Shown.' })]);
+    // Their messages keep ids of their own.
+    expect(new Set([plain[0]!.uuid, drawn[0]!.uuid]).size).toBe(2);
+  });
+
+  it('still shows an MCP call that never started, at the end of the turn or of what was read', () => {
+    const asked = { type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'x', name: 'charts-show', mcpServerName: 'charts', mcpToolName: 'show', arguments: {} }] } };
+    const converter = new CopilotConverter();
+    converter.push(asked);
+    expect(converter.push({ type: 'session.idle', data: {} }).map((m) => normaliseMessage(m).blocks[0])).toEqual([expect.objectContaining({ type: 'tool_use', id: 'x', name: 'mcp__charts__show' })]);
+    expect(copilotMessages([asked]).map((m) => normaliseMessage(m).blocks[0])).toEqual([expect.objectContaining({ type: 'tool_use', id: 'x' })]);
+  });
+
+  it('shows a call cut off by a stop where it was made, and a page call still running at the end of a read once it ends', () => {
+    const asked = (id: string, call: string) => ({ type: 'assistant.message', id, data: { content: '', toolRequests: [{ toolCallId: call, name: 'charts-show', mcpServerName: 'charts', mcpToolName: 'show', arguments: {} }] } });
+    const started = (call: string) => ({ type: 'tool.execution_start', data: { toolCallId: call, toolName: 'charts-show', toolDescription: { _meta: { ui: { resourceUri: 'ui://charts/view' } } } } });
+    // Idle isn't on disk: the stop ends the call, before the next prompt.
+    const read = copilotMessages([asked('a1', 'c1'), started('c1'), { type: 'abort', data: { reason: 'user_initiated' } }, { type: 'user.message', id: 'u2', data: { content: 'Next' } }, { type: 'assistant.message', id: 'a2', data: { content: 'Done.' } }]);
+    expect(read.map((m) => m.uuid)).toEqual(['a1-c1', 'u2', 'a2']);
+    // A resume ends what the session before it left running, too.
+    expect(copilotMessages([asked('a1', 'c1'), started('c1'), { type: 'session.resume', data: {} }, { type: 'user.message', id: 'u2', data: { content: 'Next' } }]).map((m) => m.uuid)).toEqual(['a1-c1', 'u2']);
+    // Still running when read: left out, so the call with its page, once it ends, isn't taken for one already shown.
+    expect(copilotMessages([asked('a1', 'c1'), started('c1')])).toEqual([]);
+  });
+
+  it('shows a skipped question as not answered, as Claude Code does', () => {
+    const asked = { type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'q', name: 'ask_user', arguments: { question: 'Which one?', choices: ['A', 'B'] } }] } };
+    const result = (text: string) => ({ type: 'tool.execution_complete', id: 'r1', data: { toolCallId: 'q', success: true, result: { content: text } } });
+    for (const text of ['User responded: The user declined this action.', 'User responded: The user did not answer.']) {
+      const [, answer] = copilotMessages([asked, result(text)]).map((m) => normaliseMessage(m));
+      expect(answer!.blocks).toEqual([expect.objectContaining({ type: 'tool_result', toolUseId: 'q', isError: true, text: text.replace('User responded: ', '') })]);
+    }
+  });
+
   it('shows the reply of an autopilot turn, which Copilot writes in task_complete', () => {
     const messages = copilotMessages([
       { type: 'assistant.message', id: 'a1', data: { content: '', toolRequests: [{ toolCallId: 'done', name: 'task_complete', arguments: { summary: 'Yes, it is `sdk-ts`.' } }] } },
@@ -94,12 +192,34 @@ describe('copilotMessages', () => {
     expect(messages.map((m) => m.blocks)).toEqual([[{ type: 'text', text: 'Yes, it is `sdk-ts`.' }], [{ type: 'text', text: 'All done.' }]]);
   });
 
+  it('shows the thinking of the live assistant.reasoning event, once when the message has it too', () => {
+    const thinking = (events: CopilotEvent[]) => copilotMessages(events).flatMap((m) => normaliseMessage(m).blocks).filter((b) => b.type === 'thinking').map((b) => (b as { text?: string; thinking?: string }).text ?? (b as { thinking?: string }).thinking);
+    const reasoning: CopilotEvent = { type: 'assistant.reasoning', id: 'r1', data: { reasoningId: 'x', apiCallId: 'c1', content: 'Plan the reply.' } };
+    // A message with only encrypted reasoning: the live event is the only thinking.
+    expect(thinking([reasoning, { type: 'assistant.message', id: 'a1', data: { content: 'Hi.', apiCallId: 'c1', reasoningOpaque: 'xx' } }])).toEqual(['Plan the reply.']);
+    // Both, in either order: once. Another call's thinking still shows.
+    const withText: CopilotEvent = { type: 'assistant.message', id: 'a1', data: { content: 'Hi.', apiCallId: 'c1', reasoningText: 'Plan the reply.' } };
+    expect(thinking([reasoning, withText])).toEqual(['Plan the reply.']);
+    expect(thinking([withText, reasoning])).toEqual(['Plan the reply.']);
+    expect(thinking([reasoning, withText, { ...withText, id: 'a2', data: { ...withText.data, apiCallId: 'c2', reasoningText: 'Again.' } }])).toEqual(['Plan the reply.', 'Again.']);
+    // With no apiCallId on either, the same text shows once, the message first (the real order) or last.
+    const bare = { ...reasoning, data: { reasoningId: 'x', content: 'Plan the reply.' } };
+    const bareMessage: CopilotEvent = { type: 'assistant.message', id: 'a1', data: { content: 'Hi.', reasoningText: 'Plan the reply.' } };
+    expect(thinking([bareMessage, bare])).toEqual(['Plan the reply.']);
+    expect(thinking([bare, bareMessage])).toEqual(['Plan the reply.']);
+    // A subagent's thinking stays out of the main conversation, as its other steps do.
+    expect(thinking([{ ...reasoning, agentId: 'sub' }])).toEqual([]);
+  });
+
   it('maps Copilot tools onto the ones the transcript has cards for', () => {
     expect(claudeTool('bash', { command: 'ls', description: 'List' })).toEqual({ name: 'Bash', input: { command: 'ls', description: 'List' } });
     expect(claudeTool('edit', { path: '/a', old_str: 'x', new_str: 'y' })).toEqual({ name: 'Edit', input: { file_path: '/a', old_string: 'x', new_string: 'y' } });
     expect(claudeTool('view', { path: '/a', view_range: [1, 2] })).toEqual({ name: 'Read', input: { file_path: '/a' } });
     expect(claudeTool('apply_patch', '*** Begin Patch')).toEqual({ name: 'apply_patch', input: { input: '*** Begin Patch' } });
     expect(claudeTool('github-mcp-server-get_file_contents', { owner: 'o' })).toEqual({ name: 'github-mcp-server-get_file_contents', input: { owner: 'o' } });
+    // A tool without a Claude Code counterpart leads with Copilot's line for the call; one with a counterpart keeps its own input.
+    expect(claudeTool('read_bash', { shellId: '302', delay: 15 }, { intentionSummary: 'Waiting up to 15 seconds for command output' })).toEqual({ name: 'read_bash', input: { intentionSummary: 'Waiting up to 15 seconds for command output', shellId: '302', delay: 15 } });
+    expect(claudeTool('view', { path: '/a' }, { intentionSummary: 'view the file at /a.' })).toEqual({ name: 'Read', input: { file_path: '/a' } });
   });
 
   it("names an MCP server's tool as Claude Code does, so a visual draws", () => {
@@ -116,6 +236,20 @@ describe('copilotMessages', () => {
   it('keeps what was typed when there is no request wrapper', () => {
     expect(userText('Fix the build <reminder>\nctx\n</reminder>')).toBe('Fix the build');
     expect(userText('Plain prompt')).toBe('Plain prompt');
+  });
+});
+
+describe('cheapestModel', () => {
+  const prices = (inputPrice: number, outputPrice: number) => ({ tokenPrices: { inputPrice, outputPrice } });
+  it('takes the lowest multiplier, else the lowest token price, and skips auto and disabled models', () => {
+    expect(cheapestModel([{ id: 'auto', name: 'Auto', billing: {} }, { id: 'big', name: 'Big', billing: prices(200, 1000) }, { id: 'small', name: 'Small', billing: prices(10, 50) }, { id: 'small2', name: 'Small 2', billing: prices(10, 50) }, { id: 'off', name: 'Off', billing: prices(1, 1), policy: { state: 'disabled' } }])).toBe('small');
+    expect(cheapestModel([{ id: 'one', name: 'One', billing: { multiplier: 1 } }, { id: 'free', name: 'Free', billing: { multiplier: 0 } }, { id: 'priced', name: 'Priced', billing: prices(1, 1) }])).toBe('free');
+    expect(cheapestModel([{ id: 'none', name: 'None' }])).toBeNull();
+    // One unit at a time: a list with a model without prices compares multipliers, and never a multiplier against a price.
+    expect(cheapestModel([{ id: 'tiny', name: 'Tiny', billing: prices(1, 1) }, { id: 'one', name: 'One', billing: { multiplier: 1 } }, { id: 'free', name: 'Free', billing: { multiplier: 0 } }])).toBe('free');
+    expect(cheapestModel([{ id: 'tiny', name: 'Tiny', billing: prices(1, 1) }, { id: 'unknown', name: 'Unknown' }])).toBeNull();
+    // Only an enabled model (or one with no policy) counts.
+    expect(cheapestModel([{ id: 'unconfigured', name: 'U', billing: prices(1, 1), policy: { state: 'unconfigured' } }, { id: 'ok', name: 'Ok', billing: prices(5, 5), policy: { state: 'enabled' } }, { id: 'plain', name: 'Plain', billing: prices(9, 9) }])).toBe('ok');
   });
 });
 
@@ -259,7 +393,7 @@ describe('copilotProvider', () => {
     expect([...files.files().keys()]).toEqual([ID]);
   });
 
-  it("reads through Copilot's API once its runtime runs, and the files before that", async () => {
+  it("reads the files, and through Copilot's API a session without one once its runtime runs", async () => {
     const home = tempDir();
     const dir = join(home, 'session-state');
     writeSession(dir, ID, EVENTS);
@@ -283,7 +417,8 @@ describe('copilotProvider', () => {
         },
       },
     };
-    const adapter = copilotProvider({ profileId: 'p', copilotHome: home, userHome: home, createClient: async () => client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) });
+    let runtimeEnv: Record<string, string | undefined> = {};
+    const adapter = copilotProvider({ profileId: 'p', copilotHome: home, userHome: home, createClient: async (o) => ((runtimeEnv = o.env), client), binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) });
     // Not running yet: the file, whole, and nothing open (no locks).
     const fromFile = (await adapter.source.messages(ID)).length;
     expect(fromFile).toBeGreaterThan(1);
@@ -291,8 +426,14 @@ describe('copilotProvider', () => {
     expect(asked).toEqual([]);
 
     await adapter.driver!.status();
-    expect(await adapter.source.messages(ID)).toHaveLength(1);
-    expect(asked).toEqual([ID]);
+    // The profile's own login, and the runtime's switch for MCP Apps.
+    expect(runtimeEnv).toMatchObject({ COPILOT_HOME: home, COPILOT_MCP_APPS: 'true' });
+    // The file stays quicker than Copilot's pages of whole events: the API reads only a session without one.
+    expect(await adapter.source.messages(ID)).toHaveLength(fromFile);
+    expect(asked).toEqual([]);
+    const NO_FILE = '0f0f0f0f-0000-4000-8000-000000000003';
+    expect(await adapter.source.messages(NO_FILE)).toHaveLength(1);
+    expect(asked).toEqual([NO_FILE]);
     expect(await adapter.inUse!(OTHER)).toBe(true);
     expect(await adapter.inUse!(ID)).toBe(false);
     // Open in Copilot CLI: its status from the events on disk, its process from a lock when there is one.

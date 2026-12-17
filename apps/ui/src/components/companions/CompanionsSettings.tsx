@@ -1,8 +1,7 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { Plus, X } from 'lucide-react';
-import { ALL_PROJECTS_ONLY, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionReach, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
+import { ALL_PROJECTS_ONLY, menuChoices, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, lookSkipLine, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionReach, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { shortAge } from '../../lib/format.ts';
 import { pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -15,13 +14,19 @@ import { Switch } from '../ui/Toggle.tsx';
 import { ProjectMultiSelect } from '../projects/ProjectMultiSelect.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
-import { useAvatarState } from './useCompanionFace.ts';
+import { useAvatarState, useStatusOf } from './useCompanionFace.ts';
+import { activeSectionOf, companionStatusLine, dayWord, instructionsLine, SETTINGS_SECTIONS, type SettingsSectionId } from './companionSettingsLayout.ts';
+import { basename, shortAge } from '../../lib/format.ts';
+import { Row } from './CompanionSettingsRow.tsx';
+import { SourcesRow } from './CompanionSources.tsx';
+import { DutiesSection } from './CompanionDuties.tsx';
+import { CompanionWorkSettings, OffWhileOnDemand, workIsOff } from './CompanionWorkSettings.tsx';
 import { BodySelect, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { lookDraft, showsBody } from '../../state/companions.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import type { CompanionAnimations } from '@seshboard/protocol/bridge';
-import { autonomyPresetOf } from '@seshboard/protocol/client';
+import { autonomyPresetOf, exceptionFor, ruleExceptions, workStatus } from '@seshboard/protocol/client';
 import { Notice } from '../ui/Notice.tsx';
 import { Pill } from '../ui/Pill.tsx';
 import { CompanionReachField, reachIntro } from './CompanionReachField.tsx';
@@ -152,12 +157,18 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   const [model, setModel] = useState(companion.model ?? '');
   const [effort, setEffort] = useState<string>(companion.effort ?? '');
   const [instructions, setInstructions] = useState(companion.instructions);
+  const [editingInstructions, setEditingInstructions] = useState(false);
   const [look, setLook] = useState<LookChoice>({ appearance: companion.appearance, body: companion.body, color: companion.color });
   const [voice, setVoice] = useState<CompanionVoice>(companion.voice);
   const [persona, setPersona] = useState(companion.persona);
   const otherBodies = useOtherBodies(companion.id);
   // Its face as it is now, with its sign, in the look picked below.
   const face = useAvatarState(companion);
+  const statusOf = useStatusOf();
+  const jobs = companion.started.filter((s) => {
+    const status = statusOf(s.sessionId);
+    return status === 'running' || status === 'needs-you';
+  }).length;
   const agent = useCompanionAgent(profileId, model, companion.profileId);
   // Another agent has other models and levels: a new pick starts from its defaults.
   const pickAgent = (next: string) => {
@@ -211,122 +222,124 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     setPersona(companion.persona);
     setError(null);
   };
-  const nameOf = (root: string) => projects.find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root;
+  const nameOf = (root: string) => projects.find((p) => p.root === root)?.name ?? basename(root);
+  const index = useSectionIndex();
 
   return (
-    <section className="flex flex-col gap-4 rounded-xl bg-text/5 p-4" aria-labelledby={`${id}-title`} data-companion-settings={companion.id}>
-      <div className="flex items-center gap-3">
+    // Its own container: the rows stack their labels over the controls when the card is narrow (the panel).
+    <section className="@container flex min-w-0 flex-col" aria-labelledby={`${id}-title`} data-companion-settings={companion.id}>
+      <div className="flex items-center gap-3 pb-3" data-companion-settings-header>
         {/* Follows the look picked below, live. */}
         <CompanionAvatar companion={{ name: name.trim() || companion.name, ...look }} state={face} size={64} labelled={false} />
-        <h3 id={`${id}-title`} className="min-w-0 flex-1 truncate text-title font-semibold text-text">
-          {companion.name}
-        </h3>
+        <div className="min-w-0 flex-1">
+          <h2 id={`${id}-title`} className="truncate text-title font-semibold text-text">
+            {companion.name}
+          </h2>
+          <p className="truncate text-meta text-muted" data-companion-settings-status>
+            {companionStatusLine({ state: face, paused: companion.paused, jobs, ...workStatus(companion.work, companion.nextLookAt, Date.now()) })}
+          </p>
+        </div>
         {/* Its saved reach, in view at the top: Anywhere lifts the folder limit. */}
         {companion.reach === 'anywhere' && (
           <Pill tone="caution" data-tooltip="Reaches any folder on this computer, within its rules" data-companion-settings-reach-badge>
             Anywhere
           </Pill>
         )}
-        <span className="text-meta text-muted">{companion.paused ? 'Paused' : 'On'}</span>
+        <span className="text-meta text-muted">{companion.paused ? 'Off' : 'On'}</span>
         <Switch checked={!companion.paused} label={`${companion.name} starts sessions`} onChange={(on) => void client?.call('companions.setPaused', { id: companion.id, paused: !on }).catch((e: Error) => toast(`Could not change ${companion.name}: ${e.message}`))} dataAttrs={{ 'data-companion-settings-pause': true }} />
       </div>
 
-      <NoRulesHint companion={companion} />
+      <SectionIndex index={index} counts={{ duties: companion.duties.length }} />
 
-      <SettingsSection title="General" intro="Its name, projects, look and model. Changes here wait for Save, in the bar at the bottom." hook="general">
-      <div className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] items-start gap-x-4 gap-y-3 @max-[560px]:grid-cols-1">
-        <label htmlFor={`${id}-name`} className="pt-1 text-ui text-text">
-          Name
-        </label>
-        <div className="flex flex-col gap-1">
-          <input id={`${id}-name`} value={name} maxLength={MAX_COMPANION_NAME} onChange={(e) => setName(e.target.value)} spellCheck={false} aria-invalid={!!nameError} className={`${FIELD} h-7 w-full max-w-60 px-2.5 text-ui`} data-companion-settings-name />
-          {nameError && name !== companion.name && <p className="text-meta text-error">{nameError}</p>}
-        </div>
+      <div className="flex flex-col gap-8 pt-4">
+        <NoRulesHint companion={companion} />
 
-        {/* No Basics card here: Show on the rail sits with its main fields. It applies at once, as Pause does. */}
-        <span className="pt-1 text-ui text-text">Rail</span>
-        <div className="flex flex-col gap-1" data-companion-settings-rail>
-          <span className="flex items-center gap-2">
-            <Switch checked={companion.pinnedToRail} label="Show on the rail" onChange={(on) => (on ? pinCompanion(companion.id) : unpinCompanion(companion.id))} dataAttrs={{ 'data-companion-settings-rail-switch': companion.pinnedToRail ? 'on' : 'off' }} />
-            <span className="text-ui text-text">Show on the rail</span>
-          </span>
-          <p className="text-meta text-muted">Its face stays in view on the rail, under Sessions. Drag it to move it.</p>
-        </div>
-
-        <span className="pt-1 text-ui text-text">Projects</span>
-        <div className="flex flex-col gap-1.5">
-          <RadioGroup label="Projects" className="flex flex-col items-start gap-1.5">
-            <Radio checked={all} onSelect={() => setAll(true)} dataAttrs={{ 'data-companion-settings-projects': 'all' }}>
-              All projects
-            </Radio>
-            <Radio checked={!all} onSelect={() => setAll(false)} dataAttrs={{ 'data-companion-settings-projects': 'pick' }}>
-              Only the ones I pick
-            </Radio>
-          </RadioGroup>
-          {!all && (
-            <div className="ml-6">
-              <ProjectMultiSelect projects={projects} picked={picked} onChange={setPicked} label="Projects it reaches" search="Find a project" placeholder="Pick projects" className="w-64 max-w-full" dataAttrs={{ 'data-companion-settings-project-picker': true }} />
+        <SettingsSection id="who" index={index}>
+          <Row label="Name" htmlFor={`${id}-name`} help={nameError && name !== companion.name ? <span className="text-error">{nameError}</span> : undefined}>
+            <input id={`${id}-name`} value={name} maxLength={MAX_COMPANION_NAME} onChange={(e) => setName(e.target.value)} spellCheck={false} aria-invalid={!!nameError} className={`${FIELD} h-7 w-full max-w-60 px-2.5 text-ui`} data-companion-settings-name />
+          </Row>
+          <Row label="Look">
+            <div className="flex flex-wrap items-center gap-2">
+              <LookSegments value={look.appearance} onChange={(appearance) => setLook({ ...look, appearance })} />
+              <ColorSelect value={look.color} onChange={(color) => setLook({ ...look, color })} />
             </div>
-          )}
-        </div>
-
-        {agent.profiles.length > 1 && (
-          <>
-            <span className="pt-1 text-ui text-text">Agent</span>
-            <div className="flex flex-col gap-1">
-              <Select label="Agent" value={profileId} options={agent.profiles} onChange={pickAgent} className={SELECT_FIELD} dataAttrs={{ 'data-companion-settings-profile': profileId }} />
-              {(profileId === BUILTIN_PROFILE_ID ? null : profileId) !== companion.profileId && <p className="text-meta text-muted">Its next message starts a new chat on this agent, with its notes and a brief of this one.</p>}
+          </Row>
+          <Row label={showsBody(look.appearance) ? 'Body and voice' : 'Voice'}>
+            <div className="flex flex-wrap items-center gap-2" data-companion-settings-body-voice>
+              {showsBody(look.appearance) && <BodySelect value={look.body} onChange={(body) => setLook({ ...look, body })} others={otherBodies} />}
+              <VoiceSelect value={voice} onChange={setVoice} />
             </div>
-          </>
-        )}
+          </Row>
+          <Row label="Persona" htmlFor={`${id}-persona`} help="How it writes and the angle it takes, never what it may do. Its chat reads it when it starts or resumes.">
+            <textarea id={`${id}-persona`} value={persona} maxLength={MAX_COMPANION_PERSONA} onChange={(e) => setPersona(e.target.value)} rows={2} placeholder="A patient senior engineer who explains trade-offs and likes small steps." className={`${FIELD} w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-persona />
+          </Row>
+          <Row label="Agent" help={(profileId === BUILTIN_PROFILE_ID ? null : profileId) !== companion.profileId ? 'Its next message starts a new chat on this agent, with its notes and a brief of this one.' : undefined}>
+            <div className="flex flex-wrap items-center gap-2">
+              {agent.profiles.length > 1 && <Select label="Agent" value={profileId} options={agent.profiles} onChange={pickAgent} className={SELECT_FIELD} dataAttrs={{ 'data-companion-settings-profile': profileId }} />}
+              <Select label="Model" value={model} options={[{ value: '', label: 'Default model' }, ...menuChoices(agent.models, model).map((m) => ({ value: m.value, label: m.displayName }))]} onChange={setModel} className={SELECT_FIELD} dataAttrs={{ 'data-companion-settings-model': true }} />
+              {agent.efforts.length > 0 && <Select label="Effort" value={effort} options={[{ value: '', label: 'Default effort' }, ...agent.efforts.map((e) => ({ value: e, label: e === 'xhigh' ? 'Extra high' : e[0]!.toUpperCase() + e.slice(1) }))]} onChange={setEffort} className={SELECT_FIELD} />}
+            </div>
+          </Row>
+          <Row label="Instructions" htmlFor={`${id}-instructions`} help={instructionsLine(instructions, instructions.trim() === companion.instructions ? (companion.instructionsAt ?? null) : Date.now(), (at) => dayWord(at))}>
+            {editingInstructions || instructions.trim() !== companion.instructions ? (
+              <textarea id={`${id}-instructions`} value={instructions} maxLength={MAX_COMPANION_INSTRUCTIONS} onChange={(e) => setInstructions(e.target.value)} rows={6} autoFocus={editingInstructions} placeholder="How it works for you." className={`${FIELD} w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-instructions />
+            ) : (
+              <Button size="sm" onClick={() => setEditingInstructions(true)} data-companion-settings-edit-instructions>
+                Edit instructions
+              </Button>
+            )}
+          </Row>
+          {/* Show on the rail applies at once, as On/Off does. */}
+          <Row label="Rail" help="Its face stays in view on the rail, under Sessions. Drag it to move it.">
+            <span className="flex items-center gap-2" data-companion-settings-rail>
+              <Switch checked={companion.pinnedToRail} label="Show on the rail" onChange={(on) => (on ? pinCompanion(companion.id) : unpinCompanion(companion.id))} dataAttrs={{ 'data-companion-settings-rail-switch': companion.pinnedToRail ? 'on' : 'off' }} />
+              <span className="text-ui text-text">Show on the rail</span>
+            </span>
+          </Row>
+        </SettingsSection>
 
-        <span className="pt-1 text-ui text-text">Look</span>
-        <div className="flex flex-wrap items-center gap-2">
-          <LookSegments value={look.appearance} onChange={(appearance) => setLook({ ...look, appearance })} />
-          <ColorSelect value={look.color} onChange={(color) => setLook({ ...look, color })} />
-        </div>
+        <SettingsSection id="where" index={index}>
+          <Row label="Projects">
+            <div className="flex flex-col gap-1.5">
+              <RadioGroup label="Projects" className="flex flex-col items-start gap-1.5">
+                <Radio checked={all} onSelect={() => setAll(true)} dataAttrs={{ 'data-companion-settings-projects': 'all' }}>
+                  All projects
+                </Radio>
+                <Radio checked={!all} onSelect={() => setAll(false)} dataAttrs={{ 'data-companion-settings-projects': 'pick' }}>
+                  Only the ones I pick
+                </Radio>
+              </RadioGroup>
+              {!all && (
+                <div className="ml-6">
+                  <ProjectMultiSelect projects={projects} picked={picked} onChange={setPicked} label="Projects it reaches" search="Find a project" placeholder="Pick projects" className="w-64 max-w-full" dataAttrs={{ 'data-companion-settings-project-picker': true }} />
+                </div>
+              )}
+            </div>
+          </Row>
+          <ReachSettings companion={companion} />
+          <SourcesRow companion={companion} />
+        </SettingsSection>
 
-        <span className="pt-1 text-ui text-text">{showsBody(look.appearance) ? 'Body, voice' : 'Voice'}</span>
-        <div className="flex flex-wrap items-center gap-2" data-companion-settings-body-voice>
-          {showsBody(look.appearance) && <BodySelect value={look.body} onChange={(body) => setLook({ ...look, body })} others={otherBodies} />}
-          <VoiceSelect value={voice} onChange={setVoice} />
-        </div>
+        <SettingsSection id="may" index={index}>
+          {/* Anywhere: its tools take every project, so a rule can be for any of them. */}
+          <Rules companion={companion} nameOf={nameOf} projects={companion.projects === null || companion.reach === 'anywhere' ? projects.map((p) => p.root) : companion.projects} />
+        </SettingsSection>
 
-        <span className="pt-1 text-ui text-text">Model</span>
-        <Select label="Model" value={model} options={[{ value: '', label: 'Default' }, ...agent.models.map((m) => ({ value: m.value, label: m.displayName }))]} onChange={setModel} className={SELECT_FIELD} dataAttrs={{ 'data-companion-settings-model': true }} />
+        <SettingsSection id="how" index={index}>
+          <CompanionWorkSettings companion={companion} />
+        </SettingsSection>
 
-        {agent.efforts.length > 0 && <span className="pt-1 text-ui text-text">Effort</span>}
-        {agent.efforts.length > 0 && <Select label="Effort" value={effort} options={[{ value: '', label: 'Default' }, ...agent.efforts.map((e) => ({ value: e, label: e === 'xhigh' ? 'Extra high' : e[0]!.toUpperCase() + e.slice(1) }))]} onChange={setEffort} className={SELECT_FIELD} />}
-
-        {/* Persona and Instructions take the card's full width: they hold sentences, not a value. */}
-        <label htmlFor={`${id}-persona`} className="col-span-full -mb-2 text-ui text-text">
-          Persona
-        </label>
-        <div className="col-span-full flex flex-col gap-1">
-          <textarea id={`${id}-persona`} value={persona} maxLength={MAX_COMPANION_PERSONA} onChange={(e) => setPersona(e.target.value)} rows={2} aria-describedby={`${id}-persona-hint`} placeholder="A patient senior engineer who explains trade-offs and likes small steps." className={`${FIELD} w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-persona />
-          <p id={`${id}-persona-hint`} className="text-meta text-muted">
-            How it writes and the angle it takes, never what it may do. Its chat reads it when it starts or resumes.
-          </p>
-        </div>
-
-        <label htmlFor={`${id}-instructions`} className="col-span-full -mb-2 text-ui text-text">
-          Instructions
-        </label>
-        <textarea id={`${id}-instructions`} value={instructions} maxLength={MAX_COMPANION_INSTRUCTIONS} onChange={(e) => setInstructions(e.target.value)} rows={4} placeholder="How it works for you." className={`${FIELD} col-span-full w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-instructions />
+        <SettingsSection id="duties" index={index}>
+          <OffWhileOnDemand off={workIsOff(companion.work)} hook="companion-duties-frame">
+            <DutiesSection companion={companion} />
+          </OffWhileOnDemand>
+        </SettingsSection>
       </div>
-      </SettingsSection>
 
-      <LookSettings companion={companion} />
-
-      <ReachSettings companion={companion} />
-
-      {/* Anywhere: its tools take every project, so a rule can be for any of them. */}
-      <Rules companion={companion} nameOf={nameOf} projects={companion.projects === null || companion.reach === 'anywhere' ? projects.map((p) => p.root) : companion.projects} />
-
-      {/* Its General fields save together: while one differs, a bar stays in view at the bottom of the pane with Save,
-          wherever you scrolled to in this companion's card. Reach, Background look and Rules apply at once. */}
+      {/* Its fields under Who it is and Projects save together: while one differs, a bar stays in view at the bottom of
+          the pane with Save, wherever you scrolled to. Reach, Rules and How it works apply at once. */}
       {(changed || error) && (
-        <div className="overlay sticky bottom-3 z-10 flex flex-wrap items-center gap-2 rounded-xl px-3 py-2" role="region" aria-label={`Unsaved changes to ${companion.name}`} data-companion-settings-unsaved>
+        <div className="overlay sticky bottom-3 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-xl px-3 py-2" role="region" aria-label={`Unsaved changes to ${companion.name}`} data-companion-settings-unsaved>
           {error ? (
             <p role="alert" className="mr-auto min-w-0 text-ui text-error">
               {error}
@@ -350,15 +363,72 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   );
 }
 
-/** One section of a companion's card: a heading you can spot while scrolling, what it is, then its settings. */
-function SettingsSection({ title, intro, hook, children }: { title: string; intro?: ReactNode; hook: string; children: ReactNode }) {
-  const headingId = useId();
+/** The scroller Settings scrolls in: the nearest ancestor that scrolls. */
+function scrollParent(el: HTMLElement | null): HTMLElement | null {
+  for (let node = el?.parentElement ?? null; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === 'auto' || overflowY === 'scroll') return node;
+  }
+  return null;
+}
+
+/** The sticky index's state: its element, the sections it points at, and which one is in view. */
+function useSectionIndex() {
+  const bar = useRef<HTMLElement | null>(null);
+  const sections = useRef(new Map<SettingsSectionId, HTMLElement>());
+  const [active, setActive] = useState<SettingsSectionId>('who');
+  useEffect(() => {
+    const scroller = scrollParent(bar.current);
+    if (!scroller) return;
+    const update = () => {
+      const base = scroller.getBoundingClientRect().top;
+      const els = SETTINGS_SECTIONS.map((s) => sections.current.get(s.id));
+      const tops = els.map((el) => (el ? el.getBoundingClientRect().top - base : Infinity));
+      const line = (bar.current?.getBoundingClientRect().bottom ?? base) - base + 12;
+      const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+      const i = activeSectionOf(tops, line, atEnd && scroller.scrollTop > 0);
+      if (i >= 0) setActive(SETTINGS_SECTIONS[i]!.id);
+    };
+    update();
+    scroller.addEventListener('scroll', update, { passive: true });
+    return () => scroller.removeEventListener('scroll', update);
+  }, []);
+  const register = (id: SettingsSectionId) => (el: HTMLElement | null) => {
+    if (el) sections.current.set(id, el);
+    else sections.current.delete(id);
+  };
+  const go = (id: SettingsSectionId) => {
+    setActive(id);
+    sections.current.get(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
+  return { bar, active, register, go };
+}
+type SectionIndexState = ReturnType<typeof useSectionIndex>;
+
+/** The sticky row of pills under the header: Profile · Reach · Rules · How it works · Duties. */
+function SectionIndex({ index, counts }: { index: SectionIndexState; counts: { duties: number } }) {
   return (
-    <section className="flex flex-col gap-3 pt-2" aria-labelledby={headingId} {...{ [`data-companion-section`]: hook }}>
+    <nav ref={index.bar} aria-label="Sections" className="sticky top-0 z-20 -mx-1 flex flex-wrap gap-1.5 bg-bg px-1 py-2" data-companion-settings-index>
+      {SETTINGS_SECTIONS.map((s) => (
+        <Pill key={s.id} selected={index.active === s.id} aria-current={index.active === s.id ? 'true' : undefined} onClick={() => index.go(s.id)} data-companion-settings-index-pill={s.id}>
+          {s.pill}
+          {s.id === 'duties' && counts.duties > 0 && <span className="text-muted">{counts.duties}</span>}
+        </Pill>
+      ))}
+    </nav>
+  );
+}
+
+/** One section of the page: its heading, then its rows. `scroll-margin-top` puts it under the sticky index. */
+function SettingsSection({ id, index, intro, children }: { id: SettingsSectionId; index: SectionIndexState; intro?: ReactNode; children: ReactNode }) {
+  const headingId = useId();
+  const title = SETTINGS_SECTIONS.find((s) => s.id === id)!.title;
+  return (
+    <section ref={index.register(id)} className="flex scroll-mt-14 flex-col gap-3" aria-labelledby={headingId} data-companion-section={id}>
       <div className="flex flex-col gap-0.5">
-        <h4 id={headingId} className="text-body font-semibold text-text">
+        <h2 id={headingId} className="text-body font-semibold text-text">
           {title}
-        </h4>
+        </h2>
         {intro && <p className="max-w-[44rem] text-meta text-muted">{intro}</p>}
       </div>
       {children}
@@ -392,8 +462,10 @@ function ReachSettings({ companion }: { companion: NamedCompanion }) {
     else void apply(reach, companion.folders);
   };
   return (
-    <SettingsSection title="Reach" intro={reachIntro(companion.name)} hook="reach">
-      <CompanionReachField name={companion.name} value={companion.reach} onChange={pick} folders={companion.folders} onFolders={(folders) => void apply('folders', folders)} hook="companion-settings" disabled={busy} />
+    <Row label="Reach" help={reachIntro(companion.name)} hook="reach">
+      <div data-companion-section="reach">
+        <CompanionReachField name={companion.name} value={companion.reach} onChange={pick} folders={companion.folders} onFolders={(folders) => void apply('folders', folders)} hook="companion-settings" disabled={busy} />
+      </div>
       {confirming && (
         <ConfirmDialog
           title={`Let ${companion.name} reach anywhere?`}
@@ -405,159 +477,138 @@ function ReachSettings({ companion }: { companion: NamedCompanion }) {
           onClose={() => setConfirming(false)}
         />
       )}
-    </SettingsSection>
-  );
-}
-
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-/** The days and time of an `at` schedule, as a schedule's rule: every day, weekdays, or the days picked. */
-function ruleOf(days: readonly number[], time: string): LookSchedule {
-  const sorted = [...new Set(days)].sort();
-  const kind = sorted.length === 7 ? { kind: 'daily' as const } : sorted.join() === '1,2,3,4,5' ? { kind: 'weekdays' as const } : { kind: 'weekly' as const, days: sorted };
-  return { kind: 'at', rule: { ...kind, time } };
-}
-
-/**
- * Its background look (#424, section 5): off by default, every few hours, or at a time on the days you pick. It never
- * runs while the companion is paused, under Do not disturb, or at a usage limit. Each change applies at once.
- */
-function LookSettings({ companion }: { companion: NamedCompanion }) {
-  const connection = useEngineConnection();
-  const client = connection.status === 'connected' ? connection.client : null;
-  const look = companion.look;
-  const days = look.kind === 'at' ? (look.rule.kind === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : look.rule.kind === 'weekdays' ? [1, 2, 3, 4, 5] : look.rule.kind === 'weekly' ? look.rule.days : [1, 2, 3, 4, 5]) : [1, 2, 3, 4, 5];
-  const time = look.kind === 'at' ? look.rule.time : '08:00';
-  const set = (next: LookSchedule) => void client?.call('companions.setLook', { id: companion.id, look: next }).catch((e: Error) => toast(`Could not change the look: ${e.message}`));
-  return (
-    <div className="flex flex-col gap-2 pt-2" data-companion-look>
-      <div className="flex flex-col gap-0.5">
-        <h4 className="text-body font-semibold text-text">Background look</h4>
-        <p className="max-w-[44rem] text-meta text-muted">While you are away, {companion.name} reads its projects (sessions, git, pull requests, triggers) and leaves suggestions on its Activity. It only reads and suggests. It never looks while paused, under Do not disturb, or at a usage limit; each look costs one turn.</p>
-      </div>
-      {!companion.lookAvailable && (
-        <p className="text-meta text-muted" data-companion-look-unavailable>
-          Background look is not available with {companion.agent} yet.
-        </p>
-      )}
-      {companion.lookAvailable && (
-      <div className="flex flex-wrap items-center gap-2">
-        <Select
-          className={SELECT_FIELD}
-          label="When it looks"
-          value={look.kind}
-          options={[
-            { value: 'off', label: 'Off' },
-            { value: 'every', label: 'Every few hours' },
-            { value: 'at', label: 'At a time' },
-          ]}
-          onChange={(kind) => set(kind === 'off' ? { kind: 'off' } : kind === 'every' ? { kind: 'every', hours: 4 } : ruleOf(days, time))}
-          dataAttrs={{ 'data-companion-look-kind': look.kind }}
-        />
-        {look.kind === 'every' && <Select className={SELECT_FIELD} label="How often" value={String(look.hours)} options={LOOK_HOURS.map((h) => ({ value: String(h), label: h === 1 ? 'Every hour' : `Every ${h} hours` }))} onChange={(h) => set({ kind: 'every', hours: Number(h) })} dataAttrs={{ 'data-companion-look-hours': true }} />}
-        {look.kind === 'at' && (
-          <>
-            <input type="time" value={time} aria-label="At" onChange={(e) => e.target.value && set(ruleOf(days, e.target.value))} className={`${FIELD} h-7 px-2 text-ui`} data-companion-look-time />
-            <span className="flex flex-wrap gap-2">
-              {DAY_NAMES.map((day, i) => (
-                <Checkbox key={day} checked={days.includes(i)} onChange={(on) => set(ruleOf(on ? [...days, i] : days.filter((d) => d !== i).length ? days.filter((d) => d !== i) : days, time))}>
-                  {day}
-                </Checkbox>
-              ))}
-            </span>
-          </>
-        )}
-      </div>
-      )}
-      {companion.lookAvailable && companion.nextLookAt && (
-        <p className="text-meta text-faint" data-companion-look-next>
-          Next look {new Date(companion.nextLookAt).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}
-          {companion.paused ? ', once you resume it' : ''}
-        </p>
-      )}
-    </div>
+    </Row>
   );
 }
 
 /**
- * Its rules, as one list (#424, section 6): Ask (the default), Allow or Block a tool in a project or all of them, with
- * when each last decided a call. The built-in limits stay whatever the rules say.
+ * What it may do (#424, board 16): How much on its own (the preset) on top, then a card with only the rules that differ
+ * from it, each as before (name, when it applied, choice, ×). Its footer adds a rule, and opens the rules that only follow
+ * the preset, read-only, each with Change to make it an exception.
  */
 function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; projects: readonly string[]; nameOf: (root: string) => string }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
+  const [adding, setAdding] = useState(false);
+  const [showPreset, setShowPreset] = useState(false);
   const [tool, setTool] = useState<RuleTool>('start_session');
   const [project, setProject] = useState<string>(ALL);
   const [choice, setChoice] = useState<RuleChoice>('allow');
   const set = (projectRoot: string | null, t: RuleTool, c: RuleChoice | null) => void client?.call('companions.setRule', { id: companion.id, projectRoot, tool: t, choice: c }).catch((e: Error) => toast(`Could not change the rule: ${e.message}`));
+  const split = useMemo(() => ruleExceptions(companion.rules), [companion.rules]);
+  const count = split.exceptions.length;
   return (
-    <div className="flex flex-col gap-2 pt-2" data-companion-rules>
-      <div className="flex flex-col gap-0.5">
-        <h4 className="text-body font-semibold text-text">Rules</h4>
-        <p className="max-w-[44rem] text-meta text-muted">
-          What it may do without asking you. Each start, message, shell command and automation change asks you on a card, unless a rule here allows or blocks it. Once Run shell commands is allowed, its commands follow its chat’s mode, which you set in its composer (Auto or Ask first).{' '}
-          {companion.reach === 'anywhere' ? 'Its reach is Anywhere, so a command outside its projects asks only when its chat’s mode does.' : 'A command outside its reach (see Reach above) still asks.'}
-        </p>
-      </div>
+    <div className="flex flex-col gap-3" data-companion-rules>
+      <p className="max-w-[44rem] text-meta text-muted">
+        What it may do without asking you. Each start, message, shell command and automation change asks you on a card, unless a rule allows or blocks it. Once Run shell commands is allowed, its commands follow its chat’s mode, which you set in its composer (Auto or Ask first).{' '}
+        {companion.reach === 'anywhere' ? 'Its reach is Anywhere, so a command outside its projects asks only when its chat’s mode does.' : 'A command outside its reach (see Reach above) still asks.'}
+      </p>
       <AutonomySetting companion={companion} />
-      {companion.rules.length > 0 && (
-        <ul role="list" className="flex flex-col">
-          {companion.rules.map((rule) => (
-            <li key={`${rule.projectRoot ?? ALL}\n${rule.tool}`} className="flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-border/45" data-companion-rule={`${rule.tool}:${rule.projectRoot ?? 'all'}`}>
-              <span className="min-w-0 flex-1 truncate text-ui text-text">
-                {RULE_TOOL_LABELS[rule.tool]} <span className="text-muted">in {rule.projectRoot === null ? 'all projects' : nameOf(rule.projectRoot)}</span>
-              </span>
-              <span className="shrink-0 text-meta text-faint" data-companion-rule-applied>
-                {appliedLine(rule.lastAppliedAt)}
-              </span>
-              <Select className={SELECT_FIELD} label={ruleLine(rule, nameOf)} value={rule.choice} options={choicesFor(rule.tool)} onChange={(c) => set(rule.projectRoot, rule.tool, c)} dataAttrs={{ 'data-companion-rule-choice': rule.choice }} />
-              <Button variant="quiet" size="sm" iconOnly icon={<X size={13} aria-hidden />} aria-label={`Remove: ${ruleLine(rule, nameOf)}`} data-tooltip="Remove: it asks again" onClick={() => set(rule.projectRoot, rule.tool, null)} data-companion-rule-remove />
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="flex flex-wrap items-center gap-2" data-companion-rule-new>
-        <Select
-          className={SELECT_FIELD}
-          label="Tool"
-          value={tool}
-          options={RULE_TOOLS.map((t) => ({ value: t, label: RULE_TOOL_LABELS[t], ...(ALWAYS_ASK.includes(t) ? { hint: 'Always asks' } : {}) }))}
-          onChange={(v) => {
-            setTool(v as RuleTool);
-            // Its own shell is no project's: that rule is for all projects.
-            if (ALL_PROJECTS_ONLY.includes(v as RuleTool)) setProject(ALL);
-            // No Allow for what always asks: Block is the rule left to set.
-            if (!ruleChoicesFor(v as RuleTool).includes(choice)) setChoice('block');
-          }}
-          menuWidth={260}
-          dataAttrs={{ 'data-companion-rule-tool': tool }}
-        />
-        <span className="text-meta text-muted">in</span>
-        <Select className={SELECT_FIELD} label="Project" value={project} disabled={ALL_PROJECTS_ONLY.includes(tool)} tooltip={ALL_PROJECTS_ONLY.includes(tool) ? 'A rule for all projects' : undefined} options={[{ value: ALL, label: 'All projects' }, ...projects.map((root) => ({ value: root, label: nameOf(root) }))]} onChange={setProject} dataAttrs={{ 'data-companion-rule-project': true }} />
-        <Select className={SELECT_FIELD} label="Choice" value={choice} options={choicesFor(tool)} onChange={(v) => setChoice(v as RuleChoice)} dataAttrs={{ 'data-companion-rule-new-choice': choice }} />
-        <Button size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => set(project === ALL ? null : project, tool, choice)} data-companion-rule-add>
-          Add rule
-        </Button>
+      <div className="flex flex-col gap-1 rounded-xl bg-text/5 p-2" data-companion-rule-exceptions={count}>
+        <p className="px-1.5 pt-0.5 text-ui font-medium text-text">{count === 0 ? 'No rules differ from the preset' : count === 1 ? '1 rule differs from the preset' : `${count} rules differ from the preset`}</p>
+        {count > 0 && (
+          <ul role="list" className="flex flex-col">
+            {split.exceptions.map((e) => {
+              const line = ruleLine(e, nameOf);
+              return (
+                <li key={`${e.projectRoot ?? ALL}\n${e.tool}`} className="flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-border/45" data-companion-rule={`${e.tool}:${e.projectRoot ?? 'all'}`}>
+                  <span className="min-w-0 flex-1 truncate text-ui text-text">
+                    {RULE_TOOL_LABELS[e.tool]} <span className="text-muted">in {e.projectRoot === null ? 'all projects' : nameOf(e.projectRoot)}</span>
+                  </span>
+                  <span className="shrink-0 text-meta text-faint" data-companion-rule-applied>
+                    {appliedLine(e.rule?.lastAppliedAt ?? null)}
+                  </span>
+                  <Select className={SELECT_FIELD} label={line} value={e.choice} options={choicesFor(e.tool)} onChange={(c) => set(e.projectRoot, e.tool, c)} dataAttrs={{ 'data-companion-rule-choice': e.choice }} />
+                  {/* × puts it back to the preset: its rule goes, or the preset's Allow comes back. */}
+                  <Button variant="quiet" size="sm" iconOnly icon={<X size={13} aria-hidden />} aria-label={`Back to the preset: ${line}`} data-tooltip="Back to the preset" onClick={() => set(e.projectRoot, e.tool, e.projectRoot === null && e.presetChoice === 'allow' ? 'allow' : null)} data-companion-rule-remove />
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {adding && (
+          <div className="flex flex-wrap items-center gap-2 px-1.5 py-1" data-companion-rule-new>
+            <Select
+              className={SELECT_FIELD}
+              label="Tool"
+              value={tool}
+              options={RULE_TOOLS.map((t) => ({ value: t, label: RULE_TOOL_LABELS[t], ...(ALWAYS_ASK.includes(t) ? { hint: 'Always asks' } : {}) }))}
+              onChange={(v) => {
+                setTool(v as RuleTool);
+                // Its own shell is no project's: that rule is for all projects.
+                if (ALL_PROJECTS_ONLY.includes(v as RuleTool)) setProject(ALL);
+                // No Allow for what always asks: Block is the rule left to set.
+                if (!ruleChoicesFor(v as RuleTool).includes(choice)) setChoice('block');
+              }}
+              menuWidth={260}
+              dataAttrs={{ 'data-companion-rule-tool': tool }}
+            />
+            <span className="text-meta text-muted">in</span>
+            <Select className={SELECT_FIELD} label="Project" value={project} disabled={ALL_PROJECTS_ONLY.includes(tool)} tooltip={ALL_PROJECTS_ONLY.includes(tool) ? 'A rule for all projects' : undefined} options={[{ value: ALL, label: 'All projects' }, ...projects.map((root) => ({ value: root, label: nameOf(root) }))]} onChange={setProject} dataAttrs={{ 'data-companion-rule-project': true }} />
+            <Select className={SELECT_FIELD} label="Choice" value={choice} options={choicesFor(tool)} onChange={(v) => setChoice(v as RuleChoice)} dataAttrs={{ 'data-companion-rule-new-choice': choice }} />
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                set(project === ALL ? null : project, tool, choice);
+                setAdding(false);
+              }}
+              data-companion-rule-add
+            >
+              Add
+            </Button>
+            <Button size="sm" onClick={() => setAdding(false)}>
+              Cancel
+            </Button>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+          {!adding ? (
+            <Button variant="quiet" size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => setAdding(true)} data-companion-rule-new-open>
+              Add rule
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Button variant="quiet" size="sm" icon={showPreset ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />} aria-expanded={showPreset} onClick={() => setShowPreset(!showPreset)} data-companion-rule-preset-toggle={split.fromPreset.length}>
+            {split.fromPreset.length === 1 ? '1 rule comes from the preset' : `${split.fromPreset.length} rules come from the preset`}
+          </Button>
+        </div>
+        {showPreset && (
+          <ul role="list" className="flex flex-col" data-companion-rule-preset-list>
+            {split.fromPreset.map((r) => (
+              <li key={r.tool} className="flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-border/45" data-companion-rule-preset={r.tool}>
+                <span className="min-w-0 flex-1 truncate text-ui text-muted">
+                  {RULE_TOOL_LABELS[r.tool]} <span className="text-faint">in all projects</span>
+                </span>
+                <span className="shrink-0 text-meta text-muted">{r.choice === 'allow' ? 'Allow' : 'Ask'}</span>
+                <Button size="sm" onClick={() => set(null, r.tool, exceptionFor(r.tool, r.choice))} data-companion-rule-change={r.tool}>
+                  Change
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   );
 }
 
 /**
- * How much on its own, over the Rules: the three presets, the one the rules match picked, or none and "Custom" when
- * they match none. Picking one replaces the rules with the preset's; each rule stays editable below.
+ * How much on its own, over the rules: the three presets, the one the rules match picked, or the nearest one when some
+ * rules differ (they show as exceptions under it). Picking one replaces the rules with the preset's.
  */
 function AutonomySetting({ companion }: { companion: NamedCompanion }) {
   const { pending, apply } = usePresetApply(companion);
-  const current = autonomyPresetOf(companion.rules);
-  const value = pending ?? current;
+  const custom = autonomyPresetOf(companion.rules) === 'custom';
+  const value = pending ?? ruleExceptions(companion.rules).preset;
   return (
     <div className="flex flex-col gap-1.5" aria-busy={pending ? true : undefined} data-companion-autonomy={value}>
       <span className="flex flex-wrap items-baseline gap-x-2">
         <span className="text-ui font-medium text-text">How much on its own</span>
-        {value === 'custom' && (
+        {custom && !pending && (
           <span className="text-meta text-muted" data-companion-autonomy-custom>
-            Custom: set by the rules below.
+            With the rules below that differ. Pick it again to drop them.
           </span>
         )}
         {pending && <span className="text-meta text-muted">Saving…</span>}

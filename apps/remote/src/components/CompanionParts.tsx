@@ -5,6 +5,7 @@ import { SwipeRow } from './SwipeRow.tsx';
 import { COMPANION_COLORS, companionNameError, isCompanionColor, MAX_COMPANION_NAME, readIndex, type AvatarState, type RemoteCompanion, type RemoteCompanionAsk } from '@seshboard/protocol/remote-client';
 import { ACTIVITY_WORD, ASK_FACE, askLine, boxFaceImage, companionBadge, companionLine, computerLabel, faceImage, phoneFace, stripOrder, type ActivityState, type CompanionPanelView, type ListedCompanion, type PanelRow } from '../lib/companions.ts';
 import { Markdown } from './Markdown.tsx';
+import { LinkedText } from './LinkedText.tsx';
 import { Sheet } from './Sheet.tsx';
 import { Button, ComputerTag, SectionHeader } from './ui.tsx';
 
@@ -55,6 +56,9 @@ function CompanionFace({ companion }: { companion: ListedCompanion }) {
   );
 }
 
+/** The blue dot of something unread in its chat; the line beside it says it in words. */
+const UnreadDot = () => <span aria-hidden className="size-2 shrink-0 rounded-full bg-unread" data-remote-companion-unread />;
+
 /**
  * The companions, what needs you first. `chips`: a row of chips that scrolls sideways (Home on a phone, the wide Home);
  * `rows`: a group of rows (the drawer, the sidebar). A badge counts the questions waiting in its chat and its sessions.
@@ -80,7 +84,10 @@ export function CompanionsStrip({ companions, prompts, variant, labelOf, selecte
             >
               <CompanionFace companion={c} />
               <span className="flex flex-col leading-tight">
-                <span className="text-ui font-semibold">{c.name}</span>
+                <span className="flex items-center gap-1.5 text-ui font-semibold">
+                  {c.name}
+                  {c.unread && <UnreadDot />}
+                </span>
                 <span className="text-meta text-muted">{companionLine(c)}</span>
               </span>
               {badge > 0 && (
@@ -117,6 +124,7 @@ export function CompanionsStrip({ companions, prompts, variant, labelOf, selecte
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="flex items-center gap-1.5 truncate text-body font-semibold">
                     {c.name}
+                    {c.unread && <UnreadDot />}
                     {label && <ComputerTag name={label} />}
                   </span>
                   <span className="truncate text-meta text-muted">
@@ -280,7 +288,7 @@ export function CompanionActivityBar({ line, waiting, onOpen }: { line: string; 
   );
 }
 
-const ACTIVITY_TONE: Record<ActivityState, string> = { waiting: 'text-warn', review: 'text-unread', failed: 'text-error', working: 'text-accent-ink', done: 'text-muted' };
+const ACTIVITY_TONE: Record<ActivityState, string> = { waiting: 'text-warn', review: 'text-unread', 'follow-up': 'text-unread', failed: 'text-error', working: 'text-accent-ink', done: 'text-muted' };
 
 /** One session in a companion's panel: its title, its project, where it runs when that is another computer, its state. */
 function PanelSessionRow({ row, onOpen }: { row: PanelRow; onOpen: (key: string) => void }) {
@@ -296,6 +304,8 @@ function PanelSessionRow({ row, onOpen }: { row: PanelRow; onOpen: (key: string)
             </span>
           )}
           <span className={ACTIVITY_TONE[row.state]}>{ACTIVITY_WORD[row.state]}</span>
+          {/* What is still pending: "Follow up · Uncommitted changes". */}
+          {row.followUp && <span data-remote-companion-pending> · {row.followUp}</span>}
         </span>
       </span>
       {row.openKey && <ChevronRight className="size-4 shrink-0 text-faint" aria-hidden />}
@@ -338,7 +348,7 @@ function PanelSection({ id, label, rows, tone, onOpen, children }: { id: string;
  * its tokens today and this week. A tap opens a session this computer lists.
  */
 export function CompanionActivitySheet({ name, activity, ownKey, tokens, onOpen, onClose, suggestions }: { name: string; activity: CompanionPanelView; /** Its own chat's key, for its question's row. */ ownKey: string | null; tokens: { today: number; week: number } | null; onOpen: (key: string) => void; onClose: () => void; /** Its suggestion cards (phase 4). */ suggestions?: ReactNode }) {
-  const empty = !activity.ownAsks && !activity.needs.length && !activity.toReview.length && !activity.running.length && !activity.doneToday.length;
+  const empty = !activity.ownAsks && !activity.needs.length && !activity.toReview.length && !activity.toFollowUp.length && !activity.running.length && !activity.doneToday.length;
   return (
     <Sheet title={`${name}'s activity`} subtitle={tokens ? `${tokenWord(tokens.today)} tokens today · ${tokenWord(tokens.week)} this week` : activity.line} onClose={onClose} tall hook="companion-activity">
       <div className="flex flex-col gap-3 pt-1">
@@ -354,6 +364,7 @@ export function CompanionActivitySheet({ name, activity, ownKey, tokens, onOpen,
           )}
         </PanelSection>
         <PanelSection id="companion-to-review" label="To review" rows={activity.toReview} tone="text-unread" onOpen={onOpen} />
+        <PanelSection id="companion-to-follow-up" label="To follow up" rows={activity.toFollowUp} onOpen={onOpen} />
         <PanelSection id="companion-running" label="Running" rows={activity.running} tone="text-accent-ink" onOpen={onOpen} />
         <PanelSection id="companion-done" label="Done today" rows={activity.doneToday} onOpen={onOpen} />
         {empty && <p className="text-body text-muted">{activity.line === 'No sessions yet' ? `Ask ${name} for something. The sessions it starts show here.` : 'Nothing needs you, and nothing runs.'}</p>}
@@ -431,7 +442,9 @@ export function CompanionAskRow({ ask, companion }: { ask: RemoteCompanionAsk; c
           <BoxFace companion={companion} state="default" size={16} />
           <span>To {ask.companionName}</span>
         </p>
-        <p className="text-body break-words whitespace-pre-wrap">{ask.text}</p>
+        <p className="text-body break-words whitespace-pre-wrap">
+          <LinkedText text={ask.text} />
+        </p>
         {ask.attachments > 0 && (
           <p className="mt-1 flex items-center gap-1 text-meta text-muted">
             <ImageIcon className="size-3" aria-hidden />

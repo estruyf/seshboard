@@ -50,6 +50,19 @@ describe('jobAsk', () => {
     expect(jobAskId(ask)).toBe('p1');
   });
 
+  it('leaves an approval card to its own buttons, and says where a job waits when its card can’t come here', () => {
+    const computers = [{ id: 'mac', name: 'Studio', connected: true }];
+    const card = prompt({ toolName: 'mcp__seshboard__save_schedule', title: 'Claude wants to save a schedule', approval: { kind: 'schedule', description: null, allowLabel: 'Save', lines: [], blocks: [], options: [], editor: false } });
+    const ask = jobAsk('remote:mac:s9', [], new Map([['mac', { prompts: [card] }]]), computers)!;
+    expect(answersOnCard(ask)).toBe(false);
+    expect(jobAskLine(ask)).toBe('Asks: Claude wants to save a schedule');
+    const waiting = jobAsk('remote:mac:s9', [], new Map([['mac', { prompts: [], waiting: [{ requestId: 'w', sessionId: 's9', what: 'open a page for an MCP server', createdAt: 1 }] }]]), computers);
+    expect(waiting).toMatchObject({ kind: 'unreachable', reason: 'Waiting for you on Studio: open a page for an MCP server. Answer it there.' });
+    // An older Seshboard there only says that it needs you.
+    expect(jobAsk('remote:mac:s9', [], new Map([['mac', { prompts: [] }]]), computers, true)).toMatchObject({ kind: 'unreachable', reason: 'Waiting for you on Studio. Answer it there.' });
+    expect(jobAsk('remote:mac:s9', [], new Map([['mac', { prompts: [] }]]), computers)).toBeNull();
+  });
+
   it("says why a job on a computer that isn't connected can't be answered here", () => {
     const computers = [{ id: 'mac', name: 'Studio', connected: false }];
     expect(jobAsk('remote:mac:s9', [], new Map(), computers)).toBeNull();

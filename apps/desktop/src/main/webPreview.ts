@@ -30,7 +30,7 @@ export interface WebPreviewGuardDeps {
   openExternal(url: string): void;
   /** Settings › General › Enable browser: any web page and tabs. Read on every check, so a change applies at once. */
   browser(): boolean;
-  /** Settings › General › New sessions › Allow browser previews: a session's dev server beside the conversation. */
+  /** Settings › New sessions › Allow browser previews: a session's dev server beside the conversation. */
   preview(): boolean;
   /** Ask before a page opens another app (`slack:`, `vscode:`): off in a smoke run, where nobody answers. */
   askFirst: boolean;

@@ -13,7 +13,7 @@ export interface UsageLimitsDeps {
   store: LimitStore;
   /** Sends `RESUME_PROMPT` to a session, starting its process when it isn't running. */
   resume(sessionId: string): Promise<void>;
-  /** The Claude profile a session runs with. */
+  /** The profile (Claude Code's or another provider's) a session runs with. */
   profileOf(sessionId: string): string;
   /** When /usage says this kind of limit resets, for a stop that came without a time. */
   fallbackReset?(profileId: string, kind: string | null): number | null;
@@ -92,6 +92,7 @@ export class UsageLimits {
       since: before?.since ?? this.now(),
       message: stop.message ?? before?.message ?? null,
       sessionIds: [...new Set([...(before?.sessionIds ?? []), sessionId])],
+      ...((stop.resumes ?? before?.resumes) === false ? { resumes: false } : {}),
     };
     this.limits.set(profileId, limit);
     this.deps.store.saveLimit(limit);
@@ -100,9 +101,9 @@ export class UsageLimits {
     const at = resumeTime(resetsAt);
     if (armed) {
       // Its resume was refused (the reset moved), or it was armed before this stop: wait for the reset as it is now.
-      if (armed.attempts >= MAX_RESUME_ATTEMPTS || at === null) this.giveUp(sessionId);
+      if (armed.attempts >= MAX_RESUME_ATTEMPTS || at === null || limit.resumes === false) this.giveUp(sessionId);
       else this.setResume({ ...armed, profileId, at });
-    } else if (this.deps.mode() === 'always' && at !== null) {
+    } else if (this.deps.mode() === 'always' && at !== null && limit.resumes !== false) {
       this.setResume({ sessionId, profileId, at, attempts: 0 });
     }
     this.emit();
@@ -126,8 +127,10 @@ export class UsageLimits {
       return;
     }
     const profileId = this.deps.profileOf(sessionId);
-    const at = resumeTime(this.limits.get(profileId)?.resetsAt ?? null);
-    if (at === null) throw new RpcError('NO_RESET_TIME', 'Claude Code didn’t say when this limit resets. Use Resume now later.');
+    const limit = this.limits.get(profileId);
+    if (limit?.resumes === false) throw new RpcError('NO_AUTO_RESUME', 'This limit resets too slowly to wait for. Use Resume now when you can send again.');
+    const at = resumeTime(limit?.resetsAt ?? null);
+    if (at === null) throw new RpcError('NO_RESET_TIME', 'The agent didn’t say when this limit resets. Use Resume now later.');
     this.gaveUp.delete(sessionId);
     this.setResume({ sessionId, profileId, at, attempts: 0 });
     this.emit();
@@ -163,6 +166,30 @@ export class UsageLimits {
       return true;
     }
     return false;
+  }
+
+  /**
+   * A session went on under another id (/clear): its armed resume, its place among the sessions a limit stopped and a
+   * resume that gave up follow it. The `limit_resumes` row moved with the engine's transaction; this is the rest.
+   */
+  sessionMoved(from: string, to: string): void {
+    clearTimeout(this.timers.get(from));
+    this.timers.delete(from);
+    const resume = this.resumes.get(from);
+    if (resume) {
+      this.resumes.delete(from);
+      const next = { ...resume, sessionId: to };
+      this.resumes.set(to, next);
+      this.schedule(next);
+    }
+    if (this.gaveUp.delete(from)) this.gaveUp.add(to);
+    for (const limit of this.limits.values()) {
+      if (!limit.sessionIds.includes(from)) continue;
+      const next = { ...limit, sessionIds: limit.sessionIds.map((id) => (id === from ? to : id)) };
+      this.limits.set(limit.profileId, next);
+      this.deps.store.saveLimit(next);
+    }
+    this.emit();
   }
 
   private setResume(resume: LimitResume): void {

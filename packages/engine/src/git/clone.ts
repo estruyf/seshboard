@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { isSameOrInside, repoLabel, type ClonePhase, type GithubRepoRef, type RepoBrings, type RepoHook } from '@seshboard/protocol';
 import { programPath } from '../system/program.ts';
 import { readRepoFile } from '../system/repoFile.ts';
+import { removeTree } from '../util/removeTree.ts';
 import { githubRepos } from './remotes.ts';
 import { firstUsefulLine, ghEnv, runGh, type GhCommand } from './pullRequest.ts';
 
@@ -140,7 +141,7 @@ export function runClone(options: {
   const cleanUp = () => {
     if (existedBefore || !isSameOrInside(target, parent) || isSameOrInside(parent, target)) return;
     try {
-      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      removeTree(target, (path) => rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
     } catch {
       // A file held open (Windows); the folder stays, and the next try with the same name says it is taken.
     }

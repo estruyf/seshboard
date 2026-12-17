@@ -1,4 +1,4 @@
-import { describe as describeRule, describeHours, effectiveMaxAtOnce, type ApprovalCard, type PipelineSave, type PipelineStep, type ProjectAction, type ScheduleRule, type Trigger, type TriggerSave, type TriggerSettings } from '@seshboard/protocol';
+import { describe as describeRule, describeHours, effectiveMaxAtOnce, type ApprovalCard, type PipelineSave, type PipelineStep, type ProjectAction, type ScheduleRule, type Trigger, type TriggerSave, type TriggerSettings, joinWords, PROVIDER_NAMES } from '@seshboard/protocol';
 
 /*
  * What an approval card shows for each kind of save or start (docs/seshboard-tools.md): a short preview, every prompt
@@ -67,12 +67,33 @@ export function applyPipelineOptions<P extends PipelineSave>(pipeline: P, option
 }
 
 /** The card for run_pipeline. */
-export function runCard(pipeline: { name: string; steps: PipelineStep[]; autoPush: boolean }, task: string | null, under: string | null): { title: string; description: string; card: ApprovalCard } {
+export const RUN_TOOL_KEY = 'runOn';
+
+/**
+ * The card for run_pipeline. An agent's run never moves to another provider by itself: each step runs with the tool it
+ * names, else Claude Code. With `tools` (Claude Code first, then each provider profile that runs pipelines) the card
+ * has a picker, set to Claude Code, that puts the steps naming no tool on another one; its answer is `runOn`.
+ */
+export function runCard(pipeline: { name: string; steps: PipelineStep[]; autoPush: boolean }, task: string | null, under: string | null, tools: ReadonlyArray<{ value: string; label: string }> = []): { title: string; description: string; card: ApprovalCard } {
   const { lines, blocks } = pipelineBody(pipeline);
+  const named = [...new Set(pipeline.steps.filter((s) => s.kind === 'claude').map((s) => (s.provider ? PROVIDER_NAMES[s.provider] : PROVIDER_NAMES.claude)))];
+  const picker = tools.length > 1;
+  const where = under ? 'Its steps go under this session and work in its folder.' : 'It runs as a run row of its own, in a new worktree.';
   return {
     title: `wants to run a pipeline: "${pipeline.name}"`,
-    description: under ? `Its steps go under this session and work in its folder.` : 'It runs as a run row of its own, in a new worktree.',
-    card: { kind: 'run', allowLabel: 'Run', lines: [line('Runs', under ? 'under this session' : 'as a run row'), ...lines], blocks: [...(task ? [{ label: 'Task', text: task }] : []), ...blocks], options: [], editor: null, draft: null },
+    // Without a picker the description says the tool (a phone from before has no picker); with one, the picker does.
+    description: `${where}${named.length && !picker ? ` Steps run with ${joinWords(named)}.` : ''}`,
+    card: {
+      kind: 'run',
+      allowLabel: 'Run',
+      // The picker stands in for the line: a step that names a tool keeps it, and its own line says which.
+      lines: [line('Runs', under ? 'under this session' : 'as a run row'), ...(named.length && !picker ? [line('Steps run with', joinWords(named))] : []), ...lines],
+      blocks: [...(task ? [{ label: 'Task', text: task }] : []), ...blocks],
+      options: [],
+      ...(picker ? { choices: [{ key: RUN_TOOL_KEY, label: 'Steps run with', value: tools[0]!.value, options: tools.map((t) => ({ value: t.value, label: t.label, detail: null })) }] } : {}),
+      editor: null,
+      draft: null,
+    },
   };
 }
 

@@ -1494,4 +1494,136 @@ export const migrations: readonly string[] = [
   ALTER TABLE companion_sessions ADD COLUMN started_from_key TEXT;
   ALTER TABLE companion_sessions ADD COLUMN started_from_excerpt TEXT;
   `,
+  // v105: a companion's open questions (#424, board 17): what it asked you once with ask_user, a card in its job tray
+  // until you answer. `job` is the session it is about (null: none), `choices_json` its button labels, `state` open,
+  // later (Not now) or answered. Your answers: kept, with the rest of a companion's.
+  `
+  CREATE TABLE companion_questions (
+    id           TEXT PRIMARY KEY,
+    companion_id TEXT NOT NULL,
+    job          TEXT,
+    question     TEXT NOT NULL,
+    choices_json TEXT NOT NULL,
+    state        TEXT NOT NULL DEFAULT 'open',
+    asked_at     INTEGER NOT NULL,
+    answered_at  INTEGER
+  );
+  CREATE INDEX companion_questions_companion ON companion_questions (companion_id, asked_at);
+  `,
+  // v106: why a companion's due background look couldn't run (#424, section 5): the time it was due and the reason
+  // (paused, Do not disturb, a usage limit, no chat yet). A look at a time counts from it, so it runs at the next time
+  // instead of hours late. Cleared when a look runs or the schedule changes. Kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN look_skip_at INTEGER;
+  ALTER TABLE companions ADD COLUMN look_skip_reason TEXT;
+  `,
+  // v107: when you last changed a companion's instructions (Settings › Companions: "1,240 characters · updated Monday").
+  // Null for companions from before, until their instructions change. Kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN instructions_at INTEGER;
+  `,
+  // v108: how a companion works for you (#424, boards 11, 12, 23): On demand, Check in or Proactive, its brief's days
+  // and time, the events it wakes on and its daily limits, as JSON (`companionWork.ts`). Null for one from before: it is
+  // read from its background look (`workFromLook`). The look's schedule columns become the brief's. Each row of
+  // `companion_looks` becomes one run (the brief, an event, a duty or a try) with its cards, so a day's wake-ups and
+  // tokens can be counted; rows from before are briefs. Your choices: kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN work_json TEXT;
+  ALTER TABLE companion_looks ADD COLUMN kind TEXT NOT NULL DEFAULT 'brief';
+  ALTER TABLE companion_looks ADD COLUMN ref TEXT;
+  ALTER TABLE companion_looks ADD COLUMN cards INTEGER NOT NULL DEFAULT 0;
+  `,
+  // v109: what a companion shows in its chat on its own (#424, board 22): the brief, an event's card, what it did on its
+  // own, drafts and notices (`companionCards.ts`), apart from its transcript, with their state (open, done, undone,
+  // discarded). And the events it already woke on (`companion_event_fires`), so a job, run, pull request, beta or
+  // question fires once. Its record of what it did: kept with the rest of a companion's.
+  `
+  CREATE TABLE companion_cards (
+    id           TEXT PRIMARY KEY,
+    companion_id TEXT NOT NULL,
+    at           INTEGER NOT NULL,
+    kind         TEXT NOT NULL,
+    card_json    TEXT NOT NULL,
+    state        TEXT NOT NULL DEFAULT 'open',
+    ref          TEXT
+  );
+  CREATE INDEX companion_cards_companion ON companion_cards (companion_id, at);
+  CREATE TABLE companion_event_fires (
+    companion_id TEXT NOT NULL,
+    key          TEXT NOT NULL,
+    at           INTEGER NOT NULL,
+    PRIMARY KEY (companion_id, key)
+  );
+  `,
+  // v110: a companion's sources (#424, section 3): what it may read or use in its brief, events and duties. A reference
+  // to a skill, an MCP server or connector, or a built-in, with your switch, level, notes and tool overrides, and what
+  // its last test found (its status and, for an MCP server, its tools). Never a credential. Your choices: kept.
+  `
+  CREATE TABLE companion_sources (
+    id                TEXT PRIMARY KEY,
+    companion_id      TEXT NOT NULL,
+    kind              TEXT NOT NULL,
+    ref               TEXT NOT NULL,
+    on_               INTEGER NOT NULL DEFAULT 1,
+    level             TEXT NOT NULL DEFAULT 'read',
+    notes             TEXT NOT NULL DEFAULT '',
+    tools_json        TEXT,
+    status_json       TEXT,
+    server_tools_json TEXT,
+    created_at        INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX companion_sources_ref ON companion_sources (companion_id, kind, ref);
+  `,
+  // v111: a companion's duties (#424, section 4): standing orders in one sentence, with when they run, the sources they
+  // may use (by id), their outcome, on or off, their last 20 runs and tries, and why one is paused (a source that stopped
+  // working). An old background look every few hours becomes one ("Look over my projects"), once. Your choices: kept.
+  `
+  CREATE TABLE companion_duties (
+    id           TEXT PRIMARY KEY,
+    companion_id TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    sentence     TEXT NOT NULL,
+    when_json    TEXT NOT NULL,
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    outcome      TEXT NOT NULL DEFAULT 'tell',
+    on_          INTEGER NOT NULL DEFAULT 1,
+    runs_json    TEXT NOT NULL DEFAULT '[]',
+    paused_json  TEXT,
+    skip_json    TEXT,
+    since        INTEGER,
+    created_at   INTEGER NOT NULL
+  );
+  CREATE INDEX companion_duties_companion ON companion_duties (companion_id, created_at);
+  `,
+  // v112: a companion's limits are off by default (quiet hours, wake-ups and tokens a day). Nothing records whether you
+  // edited them, so only a companion whose limits are all three still the old defaults (quiet hours 20:00 to 07:00 not on
+  // weekends, 6 wake-ups, 200k tokens) moves to no limits. Any other value is one you chose: kept.
+  `
+  UPDATE companions SET work_json = json_set(work_json, '$.limits', json('{"quiet":null,"wakes":null,"tokens":null}'))
+  WHERE json_valid(work_json)
+    AND json_extract(work_json, '$.limits.quiet.from') = '20:00'
+    AND json_extract(work_json, '$.limits.quiet.to') = '07:00'
+    AND json_type(work_json, '$.limits.quiet.weekends') = 'false'
+    AND json_type(work_json, '$.limits.wakes') = 'integer' AND json_extract(work_json, '$.limits.wakes') = 6
+    AND json_type(work_json, '$.limits.tokens') = 'integer' AND json_extract(work_json, '$.limits.tokens') = 200000;
+  `,
+  // v113: each quick question's own folder in Seshboard's home folder (`~/.seshboard/questions/<day>-<slug>`): the session
+  // it belongs to and its last activity (the seam for a later cleanup of old question folders), and what you chose about
+  // the "This looks like a project" hint (`dismissed`) or where the folder moved to. Nothing else has it.
+  `
+  CREATE TABLE question_folders (
+    path          TEXT PRIMARY KEY,
+    session_id    TEXT,
+    created_at    INTEGER NOT NULL,
+    last_activity INTEGER NOT NULL,
+    hint          TEXT,
+    moved_to      TEXT
+  );
+  CREATE INDEX question_folders_session ON question_folders (session_id);
+  `,
+  // v114: the GitHub repositories a companion's GitHub source may use: its projects' (null, so every source from before
+  // too), those and the ones you named, or reading all you can access. Your choice: kept.
+  `
+  ALTER TABLE companion_sources ADD COLUMN repos_json TEXT;
+  `,
 ];

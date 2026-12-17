@@ -1,4 +1,4 @@
-import type { RemoteCompanion, RemoteOrchestrator, RemotePrompt, RemoteRunState, RemoteSession, RemoteSessions } from './remote.ts';
+import type { RemoteCompanion, RemoteOrchestrator, RemotePrompt, RemoteRunState, RemoteSession, RemoteSessions, RemoteWaiting } from './remote.ts';
 
 /**
  * Checks a paired computer's session list where zod can't (the remote app, which leaves zod out). Another computer
@@ -48,6 +48,21 @@ export function isRemoteSession(value: unknown): value is RemoteSession {
   });
 }
 
+/** An approval card the phone can draw: one it can't is left out, and its session then says it waits on the computer. */
+const approval = (value: unknown) =>
+  fields(value, {
+    kind: isString,
+    description: nullable(isString),
+    allowLabel: isString,
+    lines: arrayOf((line) => fields(line, { text: isString, detail: nullable(isString), depth: isNumber })),
+    blocks: arrayOf((block) => fields(block, { label: isString, length: isNumber, text: nullable(isString) })),
+    options: arrayOf((option) => fields(option, { key: isString, label: isString, detail: nullable(isString), checked: isBoolean })),
+    choices: optional(arrayOf((choice) => fields(choice, { key: isString, label: isString, value: isString, options: arrayOf((o) => fields(o, { value: isString, label: isString, detail: nullable(isString) })) }))),
+    editor: isBoolean,
+  });
+
+const isWaiting = (value: unknown): value is RemoteWaiting => fields(value, { requestId: isString, sessionId: isString, what: isString, createdAt: isNumber });
+
 export function isRemotePrompt(value: unknown): value is RemotePrompt {
   return fields(value, {
     requestId: isString,
@@ -56,6 +71,7 @@ export function isRemotePrompt(value: unknown): value is RemotePrompt {
     title: nullable(isString),
     description: nullable(isString),
     alwaysLabel: nullable(isString),
+    approval: optional(approval),
     createdAt: isNumber,
   });
 }
@@ -103,7 +119,7 @@ const isStartedSession = (value: unknown): boolean =>
   });
 
 export function isRemoteCompanion(value: unknown): value is RemoteCompanion {
-  return fields(value, { id: isString, name: isString, sessionId: nullable(isString), projects: isString, paused: isBoolean, state: isString, working: isNumber, needsYou: isNumber, started: arrayOf(isString), suggestions: optional(arrayOf((s) => fields(s, { id: isString, text: isString, project: nullable(isString) }))), startedSessions: optional(arrayOf(isStartedSession)) });
+  return fields(value, { id: isString, name: isString, sessionId: nullable(isString), projects: isString, paused: isBoolean, state: isString, working: isNumber, needsYou: isNumber, started: arrayOf(isString), asks: optional(isBoolean), newsAt: optional(nullable(isNumber)), suggestions: optional(arrayOf((s) => fields(s, { id: isString, text: isString, project: nullable(isString) }))), questions: optional(arrayOf((q) => fields(q, { id: isString, job: nullable(isString), question: isString, choices: arrayOf(isString), askedAt: isNumber, later: isBoolean }))), startedSessions: optional(arrayOf(isStartedSession)) });
 }
 
 /** A checked list, and how many of its entries were left out. */
@@ -120,6 +136,7 @@ export function checkRemoteSessions(value: unknown): CheckedSessions | null {
   if (value.companions !== undefined && !Array.isArray(value.companions)) return null;
   const sessions = value.sessions.filter(isRemoteSession);
   const prompts = value.prompts.filter(isRemotePrompt);
+  const waiting = Array.isArray(value.waiting) ? value.waiting.filter(isWaiting) : undefined;
   const runs = Array.isArray(value.runs) ? value.runs.filter(isRemoteRunState) : undefined;
   const orchestrators = Array.isArray(value.orchestrators) ? value.orchestrators.filter(isRemoteOrchestrator) : undefined;
   const companions = Array.isArray(value.companions) ? value.companions.filter(isRemoteCompanion) : undefined;
@@ -130,7 +147,7 @@ export function checkRemoteSessions(value: unknown): CheckedSessions | null {
     (runs ? (value.runs as unknown[]).length - runs.length : 0) +
     (orchestrators ? (value.orchestrators as unknown[]).length - orchestrators.length : 0) +
     (companions ? (value.companions as unknown[]).length - companions.length : 0);
-  return { list: { sessions, prompts, ...(runs ? { runs } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions } : {}) }, dropped };
+  return { list: { sessions, prompts, ...(waiting ? { waiting } : {}), ...(runs ? { runs } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions } : {}) }, dropped };
 }
 
 /**
