@@ -25,6 +25,8 @@ export interface SchedulerDeps {
   queued(itemId: string): boolean;
   /** Why a run can't start now (the focus limit, or its profile's usage limit), or null when it can. */
   hold(draft: LaterDraft): RunHold | null;
+  /** Why a run can't start at all with its choices (its profile isn't on this computer), or null when it can. */
+  blocked?(draft: LaterDraft): string | null;
   /**
    * Why a run at its time can't start now: Triggers settings' cap over all triggers is full (a run counts as High
    * there). Run now goes past it, as Start now does for a trigger's event. Null when it can.
@@ -385,6 +387,12 @@ export class Scheduler {
         return record('skipped', { itemId: last.itemId, reason: 'the last run was still in the queue' });
       }
       const draft = { ...schedule.draft, autoStart: false };
+      // Before the limits: it must not go to the queue, and never starts with another profile.
+      const blocked = this.deps.blocked?.(draft) ?? null;
+      if (blocked) {
+        this.deps.log('warn', `Schedules: did not start “${schedule.name}”: ${blocked}`);
+        return record('failed', { reason: blocked });
+      }
       const hold = this.deps.hold(draft) ?? (byHand ? null : (this.deps.capHold?.() ?? null));
       if (hold) {
         const itemId = this.deps.queue(draft);

@@ -1,8 +1,9 @@
 import { existsSync, lstatSync, readdirSync, rmSync, statSync, type Dirent } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import type { ItemFiles, SyncItem } from './itemFormat.ts';
-import { MAX_BUNDLE_BYTES, MAX_FILE_BYTES, readTextFile, writeSynced, type ItemSource, type LocalRead, type SyncTrash, type WatchedDir, type WriteOutcome } from './itemSources.ts';
+import { MAX_BUNDLE_BYTES, MAX_FILE_BYTES, readTextFile, writeSynced, type ItemProfiles, type ItemSource, type LocalRead, type SyncTrash, type WatchedDir, type WriteOutcome } from './itemSources.ts';
 import { holdIfSecret } from './heldItems.ts';
+import { profileOfEntry, withProfile } from './profileMap.ts';
 
 /*
  * Your canvases (docs/canvases.md, #384) as sync items: one item per canvas in your canvases folder, with its text
@@ -157,6 +158,8 @@ export interface CanvasSourceOptions {
   folder(): string | null;
   projects: CanvasProjectIds;
   trash: SyncTrash;
+  /** The profile its message box starts sessions with, as the sync names it and back (`ProfileMatches`). */
+  profiles?: ItemProfiles;
   /** A canvas came in or went: the canvas lists read the folder again. */
   changed(folder: string): void;
 }
@@ -202,7 +205,7 @@ export class CanvasSource implements ItemSource {
       const id = canvasItemId(name);
       const { files: found, modified } = canvasFiles(dir);
       const files: ItemFiles = {};
-      for (const [rel, { text }] of found) files[rel] = rel === SETTINGS ? settingsOut(text, this.o.projects) : text;
+      for (const [rel, { text }] of found) files[rel] = rel === SETTINGS ? this.withProfileIn(settingsOut(text, this.o.projects), (p) => this.o.profiles?.out(p) ?? p) : text;
       const item = { id, label: `Canvas ${name}`, files, modified };
       const held = holdIfSecret(item, dir);
       if (held) out.held.push(held);
@@ -223,7 +226,9 @@ export class CanvasSource implements ItemSource {
       const extra = [...canvasFiles(dir).files].filter(([rel]) => !(rel in item.files!)).map(([, file]) => file.path);
       if (extra.length) await this.o.trash(extra, { syncFolder: root, syncKind: 'canvas' });
     }
-    this.writeFiles(dir, item.files, item.updatedAt);
+    const before = this.profileOf(dir);
+    this.writeFiles(dir, item.files, item.updatedAt, item);
+    this.o.profiles?.came(item, before, this.profileOf(dir));
     this.o.changed(root);
     return {};
   }
@@ -249,7 +254,7 @@ export class CanvasSource implements ItemSource {
     const root = this.root();
     if (!name || !root || !item.files) throw new Error('That canvas cannot be copied here.');
     const copy = copyName(name, from, (candidate) => existsSync(join(root, candidate)));
-    this.writeFiles(join(root, copy), item.files, item.updatedAt);
+    this.writeFiles(join(root, copy), item.files, item.updatedAt, item);
     this.o.changed(root);
     return canvasItemId(copy);
   }
@@ -258,15 +263,50 @@ export class CanvasSource implements ItemSource {
   writeAside(item: SyncItem, dir: string): void {
     if (!item.files) return;
     rmSync(dir, { recursive: true, force: true });
-    this.writeFiles(dir, item.files, item.updatedAt);
+    this.writeFiles(dir, item.files, item.updatedAt, item);
   }
 
-  private writeFiles(dir: string, files: ItemFiles, at: number): void {
+  private writeFiles(dir: string, files: ItemFiles, at: number, item: SyncItem): void {
     for (const [rel, text] of Object.entries(files)) {
       if (!syncablePath(rel)) continue;
       const path = join(dir, ...rel.split('/'));
-      writeSynced(path, rel === SETTINGS ? settingsIn(text, readTextFile(path), this.o.projects) : text, at);
+      writeSynced(path, rel === SETTINGS ? this.withProfileIn(settingsIn(text, readTextFile(path), this.o.projects), (p) => this.o.profiles?.in(p, item) ?? p) : text, at);
     }
+  }
+
+  /** settings.json with another profile for its sessions; the text as it is when it names none, or nothing changes. */
+  private withProfileIn(text: string, map: (profileId: string) => string): string {
+    const settings = parse(text);
+    if (!settings) return text;
+    const next = withProfile('canvas', settings, map);
+    return next === settings ? text : `${JSON.stringify(next, null, 2)}\n`;
+  }
+
+  private profileOf(dir: string): string | null {
+    return profileOfEntry('canvas', parse(readTextFile(join(dir, SETTINGS)) ?? ''));
+  }
+
+  /** The canvases whose settings name a profile, for `ProfileMatches`: each with a way to give it this device's own id. */
+  profileEntries(): Array<{ itemId: string; label: string; profileId: string; set(next: string): void }> {
+    const root = this.root();
+    if (!root) return [];
+    let names: string[];
+    try {
+      names = readdirSync(root, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() && CANVAS_NAME.test(entry.name) ? [entry.name] : []));
+    } catch {
+      return [];
+    }
+    return names.flatMap((name) => {
+      const path = join(root, name, SETTINGS);
+      const profileId = this.profileOf(join(root, name));
+      if (!profileId || !isRealFile(path)) return [];
+      const set = (next: string) => {
+        const text = readTextFile(path);
+        // With the time it had: the sync's version says the same, so this is no change of yours.
+        if (text !== null) writeSynced(path, this.withProfileIn(text, () => next), statSync(path).mtimeMs);
+      };
+      return [{ itemId: canvasItemId(name), label: `Canvas ${name}`, profileId, set }];
+    });
   }
 
   /** The folder (a canvas added or taken away) and each canvas's own folder and the folders in it, one level each. */

@@ -78,7 +78,7 @@ First make an empty, private repo on GitHub or another Git host. Your computer m
 
 1. Click **Set up sync…**.
 2. **Where:** paste the address in **Private Git repo**, such as `git@github.com:you/agent-sync.git`. Seshboard checks it while you type. A repo with other files in it can't be used.
-3. **This device:** name this device, and pick the **Profiles to sync**. **Sync as** is the name a profile has on every device: profiles with the same name sync with each other, so give your work profile the same one everywhere.
+3. **This device:** name this device, and pick the **Profiles to sync**. **Sync as** names the shared profile it becomes. Your other devices pick which of their profiles stands for it.
 4. **What:** untick what you don't want to sync.
 5. **Projects:** this step shows only when a project needs a choice. See [How projects match](#how-projects-match).
 6. **Protect:** turn on **Encrypt sync data** if you want it. A public repo needs it. See [Encryption](#encryption).
@@ -95,7 +95,7 @@ On your second computer, set up sync with the same repo. Seshboard sees that it 
 <Steps>
 
 1. **Where and unlock:** paste the repo's address, type the passphrase if the data is encrypted (or click **Use the recovery key**), and name this device.
-2. **Profiles and first sync:** match the profiles, look at how many items are **Different**, **New**, **Only here** and the **Same**, and pick what happens with them:
+2. **Profiles and first sync:** pick which shared profile each profile on this device stands for. Seshboard suggests one signed in to the same account first. Then look at how many items are **Different**, **New**, **Only here** and the **Same**, and pick what happens with them:
    - **Merge**: the newest version of each item wins. Things only on this device are kept and synced.
    - **Replace with synced**: this device's setup goes to a backup first, then it matches the sync.
 3. Click **Join**.
@@ -103,6 +103,30 @@ On your second computer, set up sync with the same repo. Seshboard sees that it 
 5. Click **Done**.
 
 </Steps>
+
+## Match your profiles
+
+The same folder can hold another account on another device. Your `~/.claude` can be your own account at home, and your work account at the office. So each device says which of its profiles stands for which shared profile.
+
+**Profiles**, on the Sync page, has a row for each shared profile and a column for each device: the profile's name there, its folder, and whether it is the same account. You change this device's here, and another device's on that device.
+
+<Steps>
+
+1. Under this device, pick another shared profile, **New shared profile…** or **Don't sync**.
+2. Look at what it changes: the files that differ, the new ones, and the schedules and triggers that use the profile.
+3. Pick **Merge** or **Replace with synced**, and click **Match**.
+
+</Steps>
+
+Seshboard backs up the folder's synced files first. With **Merge**, what you changed on this device is added to the new shared profile. Files that only came here with the old one stay with the old one. A new match never deletes anything on your other devices.
+
+When two devices are signed in to different accounts on one shared profile, Seshboard says so. Match one of them to another shared profile, or click **Keep it**. Your account and email address never go to the repo, only a code that tells whether two devices have the same account. This works for Claude Code profiles.
+
+### Schedules and triggers that use a profile
+
+A schedule, trigger or queued prompt keeps the shared profile you picked for it, also on another device. Where that profile isn't matched, it says *Uses the profile Work, which isn't matched on this computer*, and it doesn't start. Click **Match…**, or pick another profile for it. Seshboard never runs it with another account instead.
+
+Update Seshboard on all your devices for this. A device with 1.6.0 keeps syncing, but doesn't know these profiles, and runs such a schedule with the project's own profile.
 
 ## How projects match
 
@@ -165,9 +189,10 @@ Project canvases, in `.seshboard/canvases`, don't sync this way. They travel wit
 
 ## The Sync page
 
-With sync on, the page starts with a status line and **Sync now**. The list on the left has four parts:
+With sync on, the page starts with a status line and **Sync now**. The list on the left has five parts:
 
-- **Overview**: what needs a fix on this device, and the settings of sync: **What to sync…**, **Profiles…**, the passphrase and the recovery key, and **Turn off sync…**.
+- **Overview**: what needs a fix on this device, and the settings of sync: **What to sync…**, the passphrase and the recovery key, and **Turn off sync…**.
+- **Profiles**: which profile of each device stands for which shared one. See [Match your profiles](#match-your-profiles).
 - **Projects**: which ones match, and which need a folder. **Show only to fix** narrows the list.
 - **Devices**: each device with its system, its profiles, its Seshboard version and when it last synced. **Rename** this one, or pick **Remove from the device list…** in another's **⋯** menu. What it synced stays, and the device comes back when it syncs again.
 - **Activity**: the last 30 things sync did.

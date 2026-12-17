@@ -141,6 +141,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'pipelineView.ts',
   'pipelines.ts',
   'profileConstants.ts',
+  'profileRef.ts',
   'projectConstants.ts',
   'promptConstants.ts',
   'providerConstants.ts',

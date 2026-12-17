@@ -54,6 +54,7 @@ export class ScheduleStore {
       setChecked: db.prepare('UPDATE schedules SET checked_at = ? WHERE id = ?'),
       setRule: db.prepare('UPDATE schedules SET rule_json = ? WHERE id = ?'),
       setShared: db.prepare('UPDATE schedules SET paused = ?, paused_reason = ?, rule_json = ?, skipped_runs_json = ?, checked_at = ? WHERE id = ?'),
+      setProfile: db.prepare("UPDATE schedules SET draft_json = json_set(draft_json, '$.profileId', ?) WHERE id = ?"),
       remove: db.prepare('DELETE FROM schedules WHERE id = ?'),
       runs: db.prepare('SELECT session_id, schedule_id FROM schedule_runs'),
       addRun: db.prepare('INSERT INTO schedule_runs (session_id, schedule_id, at) VALUES (?, ?, ?) ON CONFLICT (session_id) DO NOTHING'),
@@ -196,6 +197,11 @@ export class ScheduleStore {
   /** Its runs up to `at` were dealt with. */
   setChecked(id: string, at: number): void {
     this.statements.setChecked.run(at, id);
+  }
+
+  /** The same profile under another id (device sync matched it here): no change of yours, so its age and runs stay. */
+  setProfile(id: string, profileId: string): void {
+    this.statements.setProfile.run(profileId, id);
   }
 
   remove(id: string): void {

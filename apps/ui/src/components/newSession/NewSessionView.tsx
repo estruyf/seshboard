@@ -103,6 +103,7 @@ import { carriedPicks, DEFAULTS_KEY, globalChoices, INITIAL_CHOICES, LAST_MODE_K
 import { INITIAL_QUESTION_CHOICES, isQuestionsFolder, QUESTION_DEFAULTS_KEY, QUESTION_LABEL, questionPatch, questionStartingChoices, readQuestionChoices, sessionOptions, type QuestionChoices } from '../../lib/questions.ts';
 import type { BlockedReason } from '@seshboard/protocol/bridge';
 import { BlockedError } from '../blocked/BlockedFix.tsx';
+import { canMatchProfile, openSyncProfiles, useMissingProfile } from '../sync/MissingProfile.tsx';
 
 /**
  * Starts a new Claude Code session. The prompt is the main thing; around it sit the project, the
@@ -333,6 +334,8 @@ function LocalNewSession() {
   const isProject = project?.added ?? false;
   const projectProfile = project?.profileId && profiles.some((p) => p.id === project.profileId) ? project.profileId : null;
   const profileId = (profileOverride && profiles.some((p) => p.id === profileOverride) ? profileOverride : null) ?? projectProfile ?? defaultProfile;
+  // A queued prompt, schedule or draft can name a profile that isn't here: nothing starts with another one until you pick it.
+  const missingProfile = useMissingProfile(profileOverride);
   // Who runs the session follows from its profile: Claude Code, or another provider's (GitHub Copilot) with its own login.
   const chosenProvider = profiles.find((p) => p.id === profileId)?.provider ?? 'claude';
   const runWith: OptionalProvider | null = chosenProvider === 'claude' ? null : chosenProvider;
@@ -2034,6 +2037,27 @@ function LocalNewSession() {
               usage={usageLines.length ? { text: usageLines.map((line) => `${line.label} ${Math.round(line.percent)}%`).join(' · '), onOpen: () => openUsage(profileId) } : null}
               above={
                 <>
+                  {missingProfile && (
+                    <Notice
+                      tone="caution"
+                      className="mt-1.5"
+                      actions={
+                        <>
+                          {canMatchProfile(profileOverride) && (
+                            <Button size="sm" onClick={openSyncProfiles} data-missing-profile-match>
+                              Match…
+                            </Button>
+                          )}
+                          <Button size="sm" onClick={() => pickProfile(profileId)} data-missing-profile-use>
+                            Use {profiles.find((p) => p.id === profileId)?.name ?? 'the default'}
+                          </Button>
+                        </>
+                      }
+                      data-missing-profile-notice
+                    >
+                      {missingProfile}.
+                    </Notice>
+                  )}
                   {signInTo && <BlockedError reason={signInTo} className="mt-1.5" />}
                   <div role="status" aria-live="polite" className="empty:hidden">
                     {switched && switchedBack && (
@@ -2058,7 +2082,7 @@ function LocalNewSession() {
                 </>
               }
               onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
-              disabledReason={!client ? 'Connecting to the engine…' : providerBlocked ? providerBlocked : cloning ? (canClone(cloneJob.plan) || cloneJob.stage === 'running' ? null : (cloneJob.problem ?? (cloneJob.plan ? planLine(cloneJob.plan, null).text : 'Paste a GitHub repository first'))) : !cwd ? 'Choose a folder first' : inspection && !inspection.exists ? (inspection.isFile ? 'That is a file, not a folder' : 'That folder no longer exists') : null}
+              disabledReason={!client ? 'Connecting to the engine…' : missingProfile && !fromSchedule ? `${missingProfile}. Pick a profile` : providerBlocked ? providerBlocked : cloning ? (canClone(cloneJob.plan) || cloneJob.stage === 'running' ? null : (cloneJob.problem ?? (cloneJob.plan ? planLine(cloneJob.plan, null).text : 'Paste a GitHub repository first'))) : !cwd ? 'Choose a folder first' : inspection && !inspection.exists ? (inspection.isFile ? 'That is a file, not a folder' : 'That folder no longer exists') : null}
               onSubmit={(text, attachments, requested, parts) => {
                 // Editing a schedule, Enter saves it: nothing starts.
                 if (fromSchedule) return saveOpenSchedule(false);

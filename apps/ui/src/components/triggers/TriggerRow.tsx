@@ -7,6 +7,7 @@ import { priorityOf } from '../../state/triggers.ts';
 import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
 import { openUpcoming } from '../../state/upcomingStore.ts';
 import { Menu } from '../Menu.tsx';
+import { MissingProfile } from '../sync/MissingProfile.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { Switch } from '../ui/Toggle.tsx';
@@ -126,6 +127,7 @@ export function TriggerRow({
           </span>
         )}
         <span className={`block truncate text-meta ${needs ? 'text-caution' : 'text-muted'}`} data-trigger-row-status>
+          <MissingProfile profileId={trigger.draft.profileId} />
           {status.map((part, i) => (
             <span key={part.text}>
               {i > 0 && ' · '}

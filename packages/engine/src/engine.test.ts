@@ -459,6 +459,28 @@ describe('engine over a MessagePort', () => {
     expect(calls.some((c) => c.startsWith('resume:'))).toBe(false);
   });
 
+  it('never starts an item whose profile is not here with another one', async () => {
+    const created: Parameters<typeof fakeSdk>[0] = [];
+    const { client, dataDir } = connect({ sdk: fakeSdk(created) });
+    const work = join(dataDir, 'work');
+    const { id } = await client.call('profiles.add', { name: 'Work', color: 'blue', configDir: work });
+    const save = (profileId: string) => client.call('schedules.save', { schedule: { name: 'Review', draft: { cwd: dataDir, prompt: 'Look', profileId }, rule: { kind: 'weekdays', time: '08:00' }, missed: 'run', paused: false } });
+    const { schedule } = await save(id);
+    // Removed here, and one device sync brought that isn't matched on this computer.
+    await client.call('profiles.remove', { id });
+    const unmatched = 'seshboard-profile:claude/client';
+    const { schedule: synced } = await save(unmatched);
+    expect((await client.call('schedules.runNow', { id: schedule.id })).run).toMatchObject({ result: 'failed', sessionId: null, reason: 'Uses a profile that is no longer on this computer' });
+    expect((await client.call('schedules.runNow', { id: synced.id })).run).toMatchObject({ result: 'failed', reason: 'Uses the profile client, which isn’t matched on this computer' });
+    const { item } = await client.call('later.add', { draft: { cwd: dataDir, prompt: 'Queued', profileId: unmatched } });
+    await expect(client.call('later.start', { id: item.id })).rejects.toThrow('isn’t matched on this computer. Match it in Settings');
+    expect((await client.call('later.list', {})).items.map((i) => i.id)).toEqual([item.id]);
+    await expect(client.call('session.create', { cwd: dataDir, prompt: 'Hi', profileId: unmatched })).rejects.toThrow('isn’t matched');
+    const { trigger } = await client.call('triggers.save', { trigger: { projectRoot: dataDir, name: 'Issues', prompt: 'Work on it', source: { kind: 'issues', label: 'x' }, draft: { profileId: unmatched } as never, paused: false } });
+    await expect(client.call('triggers.checkNow', { id: trigger.id })).rejects.toThrow('isn’t matched on this computer');
+    expect(created).toEqual([]);
+  });
+
   it('starts a Copilot session in a worktree Seshboard makes, or on a branch it checks out first', async () => {
     const folders: string[] = [];
     let made = 0;

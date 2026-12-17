@@ -103,6 +103,11 @@ export interface TriggerWatcherDeps {
   /** Why a session can't start now (the focus limit, or its profile's usage limit), or null when it can. */
   hold(draft: LaterDraft): RunHold | null;
   /**
+   * Why a trigger can't start anything with its choices (its profile isn't on this computer), or null when it can. It
+   * isn't checked meanwhile, so what comes in is found once it can, and nothing starts with another profile.
+   */
+  blocked?(trigger: Pick<Trigger, 'draft'>): string | null;
+  /**
    * Triggers settings' usage guard: why the account a trigger starts with is above `percent` of its 5-hour or weekly
    * limit (a few words), or null when it isn't or nobody knows.
    */
@@ -338,9 +343,9 @@ export class TriggerWatcher {
     return onResume ?? (this.settings().whenOnAgain === 'skip' ? 'skip' : 'start');
   }
 
-  /** Whether a trigger runs now: it isn't paused, and neither all triggers nor its project's are off. */
-  runs(trigger: Pick<Trigger, 'paused' | 'projectRoot'>): boolean {
-    return !trigger.paused && this.offBy(trigger) === null;
+  /** Whether a trigger runs now: it isn't paused, neither all triggers nor its project's are off, and its profile is here. */
+  runs(trigger: Pick<Trigger, 'paused' | 'projectRoot' | 'draft'>): boolean {
+    return !trigger.paused && this.offBy(trigger) === null && !this.deps.blocked?.(trigger);
   }
 
   /** Which higher switch keeps a trigger from running: all triggers, its project's, or none. */

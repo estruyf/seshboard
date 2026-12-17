@@ -13,6 +13,7 @@ import { FIELD } from '../ui/fieldStyles.ts';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
+import { useMissingProfile } from '../sync/MissingProfile.tsx';
 import { fieldValue, settingsFields } from './canvasSettingsForm.ts';
 import { companionChoices, toggleCompanion } from './canvasCompanions.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
@@ -47,6 +48,7 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
   const [scope, setScope] = useState<Scope>(saved.projects === undefined ? 'any' : saved.projects === 'none' ? 'none' : 'list');
   const [folders, setFolders] = useState<string[]>(Array.isArray(saved.projects) ? saved.projects.map((p) => p.folder) : []);
   const [session, setSession] = useState<CanvasSettings['session']>(saved.session);
+  const missingProfile = useMissingProfile(session.profileId) !== null;
   const [values, setValues] = useState<Record<string, unknown>>(saved.values);
   const [icon, setIcon] = useState<CanvasIconName | undefined>(saved.icon);
   const [companionNames, setCompanionNames] = useState<string[]>(saved.companions);
@@ -131,7 +133,7 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
             label="Agent for its sessions"
             value={session.profileId ?? DEFAULT}
             onChange={(id) => set({ profileId: id || null })}
-            options={[{ value: DEFAULT, label: "The project's default" }, ...profiles.map((p) => ({ value: p.id, label: p.name }))]}
+            options={[{ value: DEFAULT, label: "The project's default" }, ...profiles.map((p) => ({ value: p.id, label: p.name })), ...(missingProfile ? [{ value: session.profileId!, label: 'Not on this computer', disabled: true }] : [])]}
             menuWidth={220}
             className={`${FIELD} h-7 px-2.5 text-ui`}
             dataAttrs={{ 'data-canvas-setting-agent': true }}

@@ -58,7 +58,7 @@ import { ProfileColor, ProfilesSnapshot } from './profiles.ts';
 import { OptionalProviderSchema, ProviderDetection, ProviderQuota, ProvidersSnapshot, ProviderStatus, SessionProviderSchema } from './providers.ts';
 import { ClaudeUpdateState, ProviderUpdateState } from './claudeUpdate.ts';
 import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from './backup.ts';
-import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncComingBack, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
+import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncComingBack, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncMatchPreview, SyncMatchTarget, SyncPreview, SyncProfilesInfo, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
 import { Schedule, ScheduleComputersSchema, ScheduleRunEvent, ScheduleRunsOnSchema, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
 import { AutomationSwitch, TRIGGER_OUTCOME_DAYS, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitProposal, TriggerGhHealth, TriggerLookResult, TriggerNotice, TriggerOutcome, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope, TriggerVersion } from './triggerSchema.ts';
@@ -2037,7 +2037,18 @@ export const contract = {
     /** Checks a Git repository with this device's own Git sign-in: reachable, empty or holding a sync, public or private. */
     'sync.checkGit': { params: z.object({ url: z.string().trim().min(1).max(2048) }), result: SyncGitCheck },
     /** The first sync on this device, before it is set up: what is different, new, only here and the same. */
-    'sync.preview': { params: z.object({ backend: SyncBackendInput, unlock: SyncUnlock.nullable().default(null) }), result: SyncPreview },
+    'sync.preview': { params: z.object({ backend: SyncBackendInput, unlock: SyncUnlock.nullable().default(null), /** Matches picked in the dialog and not saved yet (`sync.setWhat` saves them). */ profiles: z.record(z.string(), z.string().max(100).nullable()).optional() }), result: SyncPreview },
+    /** The profiles of every device and what they stand for; with a `backend`, of a sync this device is about to join. */
+    'sync.profiles': { params: z.object({ join: z.object({ backend: SyncBackendInput, unlock: SyncUnlock.nullable().default(null) }).optional() }), result: SyncProfilesInfo },
+    /** What matching a profile to another shared profile does here, item by item. Nothing is changed. */
+    'sync.previewMatch': { params: z.object({ profileId: z.string().min(1).max(100), to: SyncMatchTarget }), result: SyncMatchPreview },
+    /**
+     * Matches a profile here to another shared profile (or none). The folder's files are backed up first; `mode` settles
+     * what both sides have. The shared profile it leaves keeps everything in the sync.
+     */
+    'sync.setMatch': { params: z.object({ profileId: z.string().min(1).max(100), to: SyncMatchTarget, mode: z.enum(['merge', 'replace']).default('merge') }), result: SyncProfilesInfo },
+    /** Keep it on the warning that two devices are signed in to different accounts. */
+    'sync.keepAccounts': { params: z.object({ key: z.string().min(1).max(300) }), result: SyncProfilesInfo },
     /**
      * Turns sync on: a new sync in an empty repository (`encryption` sets a passphrase), or joining one
      * another device made (`unlock` opens an encrypted one). `mode` settles what both sides have. A public repository

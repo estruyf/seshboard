@@ -6573,7 +6573,12 @@
     },
     {
       "id": "feature:device-sync-join",
-      "name": "Joining a sync on a second device: the passphrase or the recovery key, the profiles matched by their Sync as name, and the first sync with Merge or Replace with synced",
+      "name": "Joining a sync on a second device: the passphrase or the recovery key, what each profile stands for (suggested by account, then by name), and the first sync with Merge or Replace with synced",
+      "page": "settings/sync"
+    },
+    {
+      "id": "feature:device-sync-profiles",
+      "name": "Profiles on each device in sync: a table of which profile stands for which shared one, a warning when the accounts differ, a new match with a preview and a backup first, and schedules, triggers and queued prompts that wait instead of running with another account",
       "page": "settings/sync"
     },
     {

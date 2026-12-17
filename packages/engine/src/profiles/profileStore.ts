@@ -60,6 +60,22 @@ export function readAccount(globalConfigFile: string): ClaudeProfile['account'] 
   }
 }
 
+/**
+ * The random ids Claude Code keeps for the account it is signed in with, next to the email (`readAccount`). They say
+ * nothing about who it is, so device sync can tell two logins apart with them. Null without a login.
+ */
+export function readAccountIds(globalConfigFile: string): { uuid: string | null; organization: string | null; email: string | null } | null {
+  try {
+    const account = (JSON.parse(readFileSync(globalConfigFile, 'utf8')) as { oauthAccount?: Record<string, unknown> }).oauthAccount;
+    if (!account || typeof account !== 'object') return null;
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+    const ids = { uuid: str(account.accountUuid), organization: str(account.organizationUuid), email: str(account.emailAddress) };
+    return ids.uuid || ids.email ? ids : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Where Claude Code keeps the login for a profile: see `readAccount`. */
 const accountFile = (envDir: string | undefined) => (envDir ? join(envDir, '.claude.json') : join(homedir(), '.claude.json'));
 
@@ -214,6 +230,12 @@ export class ProfileStore {
   /** Each profile's login, read now. Not a snapshot, so `refreshAccounts` still tells the windows about a change. */
   accounts(): Array<{ id: string; account: ClaudeProfile['account'] }> {
     return this.runtimes().map((r) => ({ id: r.id, account: readAccount(accountFile(r.envDir)) }));
+  }
+
+  /** The ids of a profile's login, for telling two devices' accounts apart; null for another agent's profile or without a login. */
+  accountIds(id: string): ReturnType<typeof readAccountIds> {
+    const runtime = this.runtimes().find((r) => r.id === id);
+    return runtime ? readAccountIds(accountFile(runtime.envDir)) : null;
   }
 
   /** Reads the logins again: a new snapshot when one changed since the last, else null. */

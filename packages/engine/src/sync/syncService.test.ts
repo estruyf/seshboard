@@ -1234,7 +1234,7 @@ describe('the sync repository’s README', GIT, () => {
     write(join(a.claude, 'skills', 'review', 'SKILL.md'), '---\nname: review\n---\nReview it.\n', 1_000);
     write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'one'), 1_000);
     await a.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
-    expect(readme(url).split('\n')[0]).toBe('<!-- seshboard:sync-readme v1 -->');
+    expect(readme(url).split('\n')[0]).toBe('<!-- seshboard:sync-readme v2 -->');
     expect(readme(url)).toContain('Skills (1): `review`');
     expect(readme(url)).toContain('- A\n');
     expect(readmeCommits(url)).toEqual(['docs: add README']);

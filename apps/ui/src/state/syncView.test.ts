@@ -15,6 +15,7 @@ const status = (over: Partial<SyncStatus> = {}): SyncStatus => ({
   waiting: 0,
   items: 10,
   issues: [],
+  profileNames: {},
   ...over,
 });
 const issue = (kind: SyncIssue['kind'], key: string, label = key): SyncIssue => ({ key, kind, label, detail: null, itemId: null, projectId: null });

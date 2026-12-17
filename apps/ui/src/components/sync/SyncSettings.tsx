@@ -6,13 +6,14 @@ import { FIELD } from '../ui/fieldStyles.ts';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { SyncActivityEntry, SyncDevice, SyncIssue, SyncProject, SyncStatus } from '@seshboard/protocol/client';
 import { useMinute } from '../focus/useMinute.ts';
-import { restartIdleForSync, useSync } from '../../state/syncStore.ts';
+import { restartIdleForSync, useSync, type SyncTab } from '../../state/syncStore.ts';
 import { deviceDetail, isProjectIgnored, isProjectToFix, NO_SETTLING, projectStateText, settleHide, settlePrune, settleRestore, statusLine, syncedAgo, visibleIssues, type IssueSettling } from '../../state/syncView.ts';
 import { Button } from '../ui/Button.tsx';
 import { openUpcoming } from '../../state/upcomingStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { SyncDialogs } from './SyncDialogs.tsx';
+import { SyncProfiles, useSyncProfiles } from './SyncProfiles.tsx';
 import { ChooseClone, message, ProjectFixActions, SyncBlock, SyncRow, useSyncClient, usePathText, type IssueSettle, type SyncClient } from './syncParts.tsx';
 
 /** What sync covers, for the page while it is off (the design's four points). */
@@ -25,7 +26,7 @@ const POINTS = [
 
 /**
  * Settings › Sync and backup (docs/device-sync.md): while off, what sync does and Set up sync…; while on, the status with Sync
- * now on top, and a list on the left of its parts: Overview (what needs you and the sync's settings), Projects,
+ * now on top, and a list on the left of its parts: Overview (what needs you and the sync's settings), Profiles, Projects,
  * Devices and Activity, one at a time, so a long list never hides the rest.
  */
 export function SyncSettings() {
@@ -98,11 +99,11 @@ function useSettledIssues(issues: SyncIssue[]): { issues: SyncIssue[]; settle: I
   return { issues: useMemo(() => visibleIssues(issues, settling), [issues, settling]), settle };
 }
 
-/** The parts of Settings › Sync and backup, in the list on the left. */
-type SyncTab = 'overview' | 'projects' | 'devices' | 'activity';
-
 /** Project issues shown on the overview; the rest are one row that opens Projects. */
 const PROJECT_ISSUES_SHOWN = 3;
+
+/** What the Profiles part settles. */
+const PROFILE_ISSUE_KINDS: ReadonlySet<SyncIssue['kind']> = new Set(['profileMatch', 'accountsDiffer', 'profileFolder', 'profileNotHere']);
 
 const PROJECT_ISSUE_KINDS: ReadonlySet<SyncIssue['kind']> = new Set(['projectNotHere', 'projectMoved', 'chooseClone']);
 
@@ -111,9 +112,13 @@ function SyncOn({ status }: { status: SyncStatus }) {
   const now = useMinute();
   const { devices, projects, activity, reload } = useSyncLists(client, status);
   const { issues, settle } = useSettledIssues(status.issues);
+  const profiles = useSyncProfiles(client, status);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<SyncTab>('overview');
+  const tab = useSync((s) => s.tab);
+  const setTab = useSync((s) => s.setTab);
+  // It opens on the overview the next time, unless a link asks for another part.
+  useEffect(() => () => setTab('overview'), [setTab]);
   const pathText = usePathText();
 
   const syncNow = async () => {
@@ -131,8 +136,11 @@ function SyncOn({ status }: { status: SyncStatus }) {
   };
   const busy = syncing || status.state === 'syncing';
   const toFix = projects.filter(isProjectToFix);
+  const profileIssues = issues.filter((i) => PROFILE_ISSUE_KINDS.has(i.kind)).length;
+  const shared = profiles.info?.shared.length ?? 0;
   const tabs: Array<{ id: SyncTab; label: string; detail: string; tone?: string }> = [
     { id: 'overview', label: 'Overview', detail: issues.length ? `${issues.length} to fix` : 'Nothing to fix', tone: issues.length ? 'text-caution' : undefined },
+    { id: 'profiles', label: 'Profiles', detail: profileIssues ? `${profileIssues} to fix` : profiles.info ? `${shared} shared` : '', tone: profileIssues ? 'text-caution' : undefined },
     { id: 'projects', label: 'Projects', detail: toFix.length ? `${toFix.length} not linked here` : `${projects.filter((p) => p.state === 'linked').length} matched`, tone: toFix.length ? 'text-caution' : undefined },
     { id: 'devices', label: 'Devices', detail: `${devices.length} ${devices.length === 1 ? 'device' : 'devices'}` },
     { id: 'activity', label: 'Activity', detail: activity[0] ? `Last ${syncedAgo(activity[0].at, now)}` : 'Nothing yet' },
@@ -173,7 +181,7 @@ function SyncOn({ status }: { status: SyncStatus }) {
 
       <div className="@container pb-6">
         <div className="grid grid-cols-[180px_minmax(0,1fr)] items-start gap-6 @max-[640px]:grid-cols-1">
-          <nav aria-label="Sync" className="grid gap-0.5 @max-[640px]:grid-cols-4 @max-[640px]:gap-1" data-sync-tabs>
+          <nav aria-label="Sync" className="grid gap-0.5 @max-[640px]:grid-cols-5 @max-[640px]:gap-1 @max-[460px]:grid-cols-3" data-sync-tabs>
             {tabs.map((t) => {
               const selected = tab === t.id;
               return (
@@ -192,7 +200,8 @@ function SyncOn({ status }: { status: SyncStatus }) {
             })}
           </nav>
           <div className="min-w-0" data-sync-panel={tab}>
-            {tab === 'overview' && <SyncOverview status={status} issues={issues} settle={settle} projects={projects} client={client} onChanged={reload} onShowProjects={() => setTab('projects')} />}
+            {tab === 'overview' && <SyncOverview status={status} issues={issues} settle={settle} projects={projects} client={client} onChanged={reload} onShow={setTab} />}
+            {tab === 'profiles' && <SyncProfiles info={profiles.info} error={profiles.error} onChange={profiles.setInfo} />}
             {tab === 'projects' && <SyncProjects projects={projects} toFix={toFix} client={client} onChanged={reload} />}
             {tab === 'devices' && (
               <SyncBlock title="Devices" attr="data-sync-devices">
@@ -224,7 +233,7 @@ function SyncOn({ status }: { status: SyncStatus }) {
 }
 
 /** What needs you, the notices, and the settings of the sync: what to sync, profiles, encryption, turning it off. */
-function SyncOverview({ status, issues, settle, projects, client, onChanged, onShowProjects }: { status: SyncStatus; issues: SyncIssue[]; settle: IssueSettle; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShowProjects(): void }) {
+function SyncOverview({ status, issues, settle, projects, client, onChanged, onShow }: { status: SyncStatus; issues: SyncIssue[]; settle: IssueSettle; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShow(tab: SyncTab): void }) {
   const open = useSync((s) => s.open);
   const notices = useSync((s) => s.notices);
   const [restarting, setRestarting] = useState(false);
@@ -260,7 +269,7 @@ function SyncOverview({ status, issues, settle, projects, client, onChanged, onS
               New settings reached {notices.size} running {notices.size === 1 ? 'session' : 'sessions'}. {notices.size === 1 ? 'It uses' : 'They use'} them after a restart.
             </Notice>
           )}
-          {issues.length > 0 && <IssueList issues={issues} settle={settle} projects={projects} client={client} onChanged={onChanged} onShowProjects={onShowProjects} />}
+          {issues.length > 0 && <IssueList issues={issues} settle={settle} projects={projects} client={client} onChanged={onChanged} onShow={onShow} />}
         </section>
       ) : (
         <p className="pb-5 text-ui text-muted" data-sync-all-good>
@@ -276,7 +285,7 @@ function SyncOverview({ status, issues, settle, projects, client, onChanged, onS
             detail="Each one runs on one computer, the one it was made on. The others show it. Runs on in its editor moves it, or runs it on every computer."
             actions={<Button size="sm" onClick={() => openUpcoming({ kind: 'schedules' })} data-sync-schedules>Show schedules</Button>}
           />
-          <SyncRow title="Profiles" detail="Which profiles of this device sync, and as what." actions={<Button size="sm" onClick={() => open('profiles')} data-sync-open-profiles>Profiles…</Button>} />
+          <SyncRow title="Profiles" detail="Which profile of each device stands for which shared one." actions={<Button size="sm" onClick={() => onShow('profiles')} data-sync-open-profiles>Profiles…</Button>} />
           {status.encrypted && (
             <>
               <SyncRow title="Passphrase" detail="The passphrase that opens the sync on a new device." actions={<Button size="sm" onClick={() => open('passphrase')} data-sync-open-passphrase>Change passphrase…</Button>} />
@@ -508,7 +517,7 @@ function IncludeHeld({ itemId, label, client, onChanged }: { itemId: string; lab
  * Sync needs you, in Settings › Sync and backup: every issue with what fixes it. Projects not on this device show the first few;
  * the rest are one row that opens Projects, so a long list never pushes the rest of the page away.
  */
-function IssueList({ issues, settle, projects, client, onChanged, onShowProjects }: { issues: SyncIssue[]; settle: IssueSettle; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShowProjects(): void }) {
+function IssueList({ issues, settle, projects, client, onChanged, onShow }: { issues: SyncIssue[]; settle: IssueSettle; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShow(tab: SyncTab): void }) {
   const projectIssues = issues.filter((i) => PROJECT_ISSUE_KINDS.has(i.kind));
   const shown = [...issues.filter((i) => !PROJECT_ISSUE_KINDS.has(i.kind)), ...projectIssues.slice(0, PROJECT_ISSUES_SHOWN)];
   const more = projectIssues.length - PROJECT_ISSUES_SHOWN;
@@ -534,6 +543,10 @@ function IssueList({ issues, settle, projects, client, onChanged, onShowProjects
                   <ProjectFixActions project={project} client={client} onChanged={onChanged} settle={settle} />
                 ) : project && issue.kind === 'chooseClone' ? (
                   <ChooseClone project={project} client={client} onChanged={onChanged} />
+                ) : PROFILE_ISSUE_KINDS.has(issue.kind) ? (
+                  <Button size="sm" onClick={() => onShow('profiles')} data-sync-issue-profiles={issue.kind}>
+                    {issue.kind === 'profileMatch' || issue.kind === 'profileNotHere' ? 'Match…' : 'Show profiles'}
+                  </Button>
                 ) : issue.kind === 'canvasConflict' ? (
                   // Which version to keep is chosen beside the canvas: Settings › Canvases lists it with the choices.
                   <Button size="sm" onClick={() => useSessions.getState().openSettings('canvases')} data-sync-issue-canvases>
@@ -550,7 +563,7 @@ function IssueList({ issues, settle, projects, client, onChanged, onShowProjects
             title={`${more} more ${more === 1 ? 'project' : 'projects'} to link`}
             detail="Clone them, link their folders, or leave them off this device."
             actions={
-              <Button size="sm" onClick={onShowProjects} data-sync-issues-projects>
+              <Button size="sm" onClick={() => onShow('projects')} data-sync-issues-projects>
                 Show in Projects
               </Button>
             }

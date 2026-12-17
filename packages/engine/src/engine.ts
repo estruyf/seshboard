@@ -134,6 +134,8 @@ import {
   type RemoteAppUpdate,
   type AgentMessageApproval,
   RELAY_STARTED_ONLY,
+  isProfileRef,
+  missingProfileLine,
 } from '@seshboard/protocol';
 import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
@@ -1207,9 +1209,18 @@ export function createEngine(options: EngineOptions): Engine {
   const folderProfile = (cwd: string) => profiles.forProject(resolver.resolve(cwd).root);
   const isClaudeProfile = (id: string) => profiles.has(id) && profiles.providerOf(id) === 'claude';
   const requireProfile = (id: string) => {
-    if (!profiles.has(id)) throw new RpcError('NOT_FOUND', 'That Claude profile no longer exists');
+    if (!profiles.has(id)) throw new RpcError('NOT_FOUND', isProfileRef(id) ? `${missingProfileLine(id, sharedProfileNames())}. Match it in Settings › Sync and backup, or pick another profile` : 'That Claude profile no longer exists');
     return id;
   };
+  /** The shared profiles' names (device sync), for an item whose profile isn't matched here. */
+  let sharedProfileNames: () => Record<string, string> = () => ({});
+  /**
+   * Why nothing starts with this profile: it was removed, or device sync brought an item whose profile isn't matched on
+   * this computer. Null when it can. Never another profile instead: that is another account.
+   */
+  const missingProfile = (id: string | null | undefined): string | null => (id && !profiles.has(id) ? missingProfileLine(id, sharedProfileNames()) : null);
+  /** The profile a saved item starts with (null: its project's); refused when it isn't here. */
+  const savedProfile = (id: string | null | undefined): string | null => (id ? requireProfile(id) : null);
 
   /** Transcript subscriptions per connection, so `transcript.unwatch` and disconnects can clean up. */
   const subscriptions = new WeakMap<HandlerContext<Contract>, Map<string, () => void>>();
@@ -1852,7 +1863,7 @@ export function createEngine(options: EngineOptions): Engine {
         permissionMode: draft.permissionMode ?? 'default',
         effort: draft.effort ?? null,
         worktree: draft.workspace === 'worktree' ? { name: randomWorktreeName(), baseRef: worktreeRequestBase(draft.baseRef ?? 'fresh') } : null,
-        profileId: draft.profileId && profiles.has(draft.profileId) ? draft.profileId : null,
+        profileId: savedProfile(draft.profileId),
         checkoutBranch: null,
       },
       { appendSystem: instructions },
@@ -1973,7 +1984,8 @@ export function createEngine(options: EngineOptions): Engine {
   // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).
   // The watcher and list_triggers both ask it, so they can't disagree.
   const usageAbove = async ({ profileId, cwd }: { profileId: string | null; cwd: string }, percent: number): Promise<string | null> => {
-    const id = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
+    if (missingProfile(profileId)) return null;
+    const id = profileId ?? folderProfile(cwd);
     const read = await planUsage(id, false, 10 * 60_000);
     const over = read?.usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= percent);
     return over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null;
@@ -2053,7 +2065,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     handOff: async (parentId, cwd, prompt, title, profileId) => {
       const mode = hosts.list().hosts.find((h) => h.sessionId === parentId)?.permissionMode ?? 'default';
-      const { sessionId } = await createSession({ cwd, prompt, attachments: [], model: null, permissionMode: mode === 'bypassPermissions' ? 'default' : mode, effort: null, worktree: null, profileId: profileId && profiles.has(profileId) ? profileId : null, checkoutBranch: null });
+      const { sessionId } = await createSession({ cwd, prompt, attachments: [], model: null, permissionMode: mode === 'bypassPermissions' ? 'default' : mode, effort: null, worktree: null, profileId: savedProfile(profileId), checkoutBranch: null });
       pendingTitles.set(sessionId, title);
       applyTitles([sessionId]);
       orchestrator.child(sessionId, parentId, title);
@@ -2114,7 +2126,7 @@ export function createEngine(options: EngineOptions): Engine {
           permissionMode: 'default',
           effort: (companion.effort as CreateSessionParams['effort']) ?? null,
           worktree: null,
-          profileId: companion.profileId && profiles.has(companion.profileId) ? companion.profileId : null,
+          profileId: savedProfile(companion.profileId),
           checkoutBranch: null,
         },
         // Its name as the title from the start: set by a rename after it, Claude Code's own title from the greeting turn
@@ -2357,7 +2369,7 @@ export function createEngine(options: EngineOptions): Engine {
       ? {}
       : {
           propose: async (companion, prompt) => {
-            const profileId = companion.profileId && profiles.has(companion.profileId) ? companion.profileId : profiles.defaultId();
+            const profileId = savedProfile(companion.profileId) ?? profiles.defaultId();
             const ask = profiles.providerOf(profileId) === 'claude' ? hosts.answerOnce.bind(hosts) : providerHosts.answerOnce.bind(providerHosts);
             const result = await ask({ profileId, model: companion.model, system: 'You turn a standing order into a duty’s fields. Answer with JSON only.', prompt, timeoutMs: 60_000 });
             const provider = profiles.providerProfiles().find((p) => p.id === profileId);
@@ -2370,11 +2382,13 @@ export function createEngine(options: EngineOptions): Engine {
     // reports them for its own folder, and gh's sign-in.
     sources: {
       skills: (companion) => {
-        const profileId = companion.profileId && profiles.has(companion.profileId) ? companion.profileId : profiles.defaultId();
+        if (missingProfile(companion.profileId)) return [];
+        const profileId = companion.profileId ?? profiles.defaultId();
         return scanSkills(skillDirs(profiles.runtime(profileId).configDir, companions.projectsOf(companion).map((p) => p.root)), homedir());
       },
       mcp: async (companion, refresh) => {
-        const profileId = companion.profileId && profiles.has(companion.profileId) ? companion.profileId : profiles.defaultId();
+        if (missingProfile(companion.profileId)) return [];
+        const profileId = companion.profileId ?? profiles.defaultId();
         // The smoke test never starts Claude Code for this: no servers.
         if (options.stubQueueStarts) return [];
         const folder = companions.folderOf(companion.id);
@@ -3236,7 +3250,7 @@ export function createEngine(options: EngineOptions): Engine {
     };
   };
   /** The usage limit a queued item's profile is at: its own profile, else its project's. */
-  const queueLimit = (item: LaterItem) => limits.of(item.profileId && profiles.has(item.profileId) ? item.profileId : folderProfile(item.cwd));
+  const queueLimit = (item: LaterItem) => (missingProfile(item.profileId) ? null : limits.of(item.profileId ?? folderProfile(item.cwd)));
   /** Starts a queued item, as Start does and as an item that starts by itself does. */
   const startQueued = async (queued: LaterItem) => {
     // A trigger's event that waited in the queue is looked at again first (`engineGlue.ts`).
@@ -3299,7 +3313,8 @@ export function createEngine(options: EngineOptions): Engine {
     focus: () => ({ limit: queueFocus.limit, count: queueFocus.limit === null ? 0 : focusCount() }),
     start: startQueuedOrStub,
     // A trigger's item stays held while its triggers are off, outside active hours or above the usage guard.
-    held: (item) => triggerWatcher?.queuedHeld(item.id) ?? false,
+    // So does one whose profile isn't here: it starts once the profile is matched, or you pick another.
+    held: (item) => missingProfile(item.profileId) !== null || (triggerWatcher?.queuedHeld(item.id) ?? false),
     // After a restart, a schedule's run or a trigger's event the cap held starts again once a slot frees.
     capHeld: (item) => (triggerWatcher ? triggerWatcher.capsItem(item.id) : null),
     changed: laterBroadcast,
@@ -3537,7 +3552,8 @@ export function createEngine(options: EngineOptions): Engine {
       const count = focusCount();
       if (count >= queueFocus.limit) return { reason: 'at the focus limit', detail: `You're at your focus limit (${count} of ${queueFocus.limit}). It starts when a slot frees.` };
     }
-    const hit = limits.of(draft.profileId && profiles.has(draft.profileId) ? draft.profileId : folderProfile(draft.cwd));
+    if (missingProfile(draft.profileId)) return null;
+    const hit = limits.of(draft.profileId ?? folderProfile(draft.cwd));
     if (hit && limitAhead(hit)) {
       const at = hit.resetsAt === null ? null : clockTime(hit.resetsAt);
       return at
@@ -3548,6 +3564,7 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** Starts a run as `later.start` starts a queued item, as a new session titled for its day. */
   const startScheduled = async (draft: LaterDraft, title: string): Promise<string> => {
+    const profileId = savedProfile(draft.profileId);
     // The smoke test never sends a prompt to Claude: the run is recorded with a session that doesn't exist.
     if (options.stubQueueStarts) return `smoke-scheduled-${randomUUID()}`;
     const { sessionId, ready } = await createSession({
@@ -3557,7 +3574,7 @@ export function createEngine(options: EngineOptions): Engine {
       model: draft.model ?? null,
       permissionMode: draft.permissionMode ?? 'default',
       effort: draft.effort ?? null,
-      profileId: draft.profileId && profiles.has(draft.profileId) ? draft.profileId : null,
+      profileId,
       ...draftWorkspace(draft),
     }, { unattended: true });
     // A schedule or a trigger records its session as started only once its worktree is there (#390). One that can't be
@@ -3704,6 +3721,7 @@ export function createEngine(options: EngineOptions): Engine {
     queued: (itemId) => !!later.get(itemId),
     queuedAt: (itemId) => later.get(itemId)?.createdAt ?? null,
     hold: scheduleHold,
+    blocked: (trigger) => missingProfile(trigger.draft.profileId),
     usageAbove,
     start: async (draft, title) => {
       if (!options.stubQueueStarts) return startScheduled(draft, title);
@@ -3718,7 +3736,7 @@ export function createEngine(options: EngineOptions): Engine {
     startRun: async ({ pipelineId, projectRoot, profileId, task, title, context, unattended, autoPush }) => {
       if (!runner) throw new Error('Pipelines aren’t ready yet');
       // The profile its editor shows (its own, else the project's): a Copilot one runs the steps on Copilot.
-      const target = triggerRunTarget(profileId, projectRoot, profiles);
+      const target = triggerRunTarget(savedProfile(profileId), projectRoot, profiles);
       const state = await runner.start({ pipelineId, task, projectRoot, profileId: target.profileId, provider: target.provider, trigger: { title, context, unattended, autoPush } });
       return state.run.id;
     },
@@ -3788,6 +3806,7 @@ export function createEngine(options: EngineOptions): Engine {
     sessionState: scheduledState,
     queued: (itemId) => !!later.get(itemId),
     hold: scheduleHold,
+    blocked: (draft) => missingProfile(draft.profileId),
     // A run counts as High against Triggers settings' cap: at a full cap it waits in the queue for a slot.
     capHold: () => triggerWatcher?.scheduleHold() ?? null,
     start: startScheduled,
@@ -3948,6 +3967,8 @@ export function createEngine(options: EngineOptions): Engine {
     create: async ({ cwd, prompt, attachments, profileId, model, effort, permissionMode, readOnly, provider }) => {
       if (options.stubQueueStarts) return smokeStep({ kind: 'fresh', cwd, text: prompt });
       // A step another provider runs starts with the run's profile when it is that provider's, else its first, with its own model and mode, in the run's folder.
+      // The run's own profile was removed meanwhile: its steps never go on with another account.
+      savedProfile(profileId);
       if (provider) return (await createProviderSession({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, unattended: true, profileId: stepProviderProfile(provider, profileId) })).sessionId;
       return hosts.create({ cwd, prompt, attachments, model, effort, permissionMode, readOnly, worktree: null, profileId: requireProfile(claudeProfileFor(profileId, folderProfile(cwd), isClaudeProfile, BUILTIN_PROFILE_ID)) });
     },
@@ -4470,6 +4491,7 @@ export function createEngine(options: EngineOptions): Engine {
     await Promise.race([sync.service.syncNow('schedule'), new Promise<void>((resolve) => (timer = setTimeout(resolve, 45_000)))]);
     clearTimeout(timer);
   };
+  sharedProfileNames = () => sync.service.profileNames();
   linkedFolderOf = (projectId) => sync.linker.pathOf(projectId);
   syncHook = () => sync.service.queue('saved');
   // Once the app has settled: a sync on launch, then on its timer.
@@ -6740,6 +6762,7 @@ export function createEngine(options: EngineOptions): Engine {
     'later.start': async ({ id }) => {
       const item = later.get(id);
       if (!item) throw new RpcError('NOT_FOUND', 'That item is no longer in the queue');
+      savedProfile(item.profileId);
       try {
         return { sessionId: await startQueuedOrStub(item) };
       } finally {
@@ -6878,6 +6901,8 @@ export function createEngine(options: EngineOptions): Engine {
       if (!before) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       if (before.paused) throw new RpcError('INVALID', 'Resume the trigger first');
       const offBy = triggerWatcher?.offBy(before) ?? null;
+      const blocked = missingProfile(before.draft.profileId);
+      if (blocked) throw new RpcError('INVALID', blocked);
       if (offBy) throw new RpcError('INVALID', offBy === 'all' ? 'All triggers are off. Turn them on first' : 'The triggers of this project are off. Turn them on first');
       const known = new Set(triggers.eventsOf(id).map((e) => e.event.id));
       await triggerWatcher?.checkNow(id);

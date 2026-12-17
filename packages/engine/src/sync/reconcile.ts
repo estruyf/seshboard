@@ -59,8 +59,11 @@ export interface ReconcileInput {
   base: ReadonlyMap<string, BaseEntry>;
   /** Whether an id belongs to what this device syncs now (its tools, profiles, linked projects). */
   inScope(id: string): boolean;
-  /** This device's first sync with this location: how to settle items both sides have without a base. */
-  firstSync: FirstSync;
+  /**
+   * This device's first sync with this location: how to settle items both sides have without a base. A function when it
+   * differs by item (a profile matched to another shared one syncs for the first time, the rest doesn't).
+   */
+  firstSync: FirstSync | ((id: string) => FirstSync);
   deviceId: string;
   now: number;
   /** Whether a clash on this item merges the two sides (JSON settings files) instead of the newer winning whole. */
@@ -107,7 +110,7 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
     // A new version is always later than the one it replaces, whatever the file's modified time says (a file copied
     // in with an old time, a clock behind), so the next clash anywhere still picks it.
     const exportLocal = (lost?: SyncItem): SyncAction => ({ type: 'export', id, label: L?.label ?? R?.label ?? id, files: L?.files ?? null, updatedAt: Math.max(L ? L.modified : input.now, R ? R.updatedAt + 1 : 0), previous: R, ...(lost ? { lost } : {}) });
-    const replace = input.firstSync === 'replace';
+    const replace = (typeof input.firstSync === 'function' ? input.firstSync(id) : input.firstSync) === 'replace';
 
     if (lHash === rHash || (L && R && !R.deleted && input.equivalent?.(L, R))) {
       // The same on both sides (or gone on both). A base that differs is moved up; nothing is written.

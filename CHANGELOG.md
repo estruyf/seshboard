@@ -6,11 +6,13 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Tell sync which profile is which on each computer.** The same folder can hold your own account on one computer and your work account on another. **Settings › Sync and backup › Profiles** shows every computer's profiles side by side, and you pick which shared profile each one on this computer stands for. Seshboard warns when two computers are signed in to different accounts. A new match shows what it changes first, makes a backup, and deletes nothing on your other computers. Update Seshboard on all of them.
 - **Answer approval cards from another computer or your phone.** When a session on a paired computer asks to save a schedule, run a pipeline, remove worktrees or set up anything else in Seshboard, the whole card now shows where you are, with its choices. Forms from MCP servers show on your other computers too. Both computers need this version.
 - **Visuals from another computer, also on your phone.** A chart or diagram an agent drew in a session on another computer now shows in the conversation, with **Preview | Source**, in a companion's job there and on your phone too. Its buttons put their text in that session's message box. The other computer needs 1.4.0 or newer.
 
 ### Fixed
 
+- **A schedule, trigger or queued prompt never runs with another account.** When its profile wasn't on this computer, Seshboard used the project's profile without saying so. It now waits, says which profile it needs, and has **Match…** to pick it.
 - **A device that joins your sync no longer overwrites your preferences.** If you changed a setting on a new device before it joined, such as its theme, all its Seshboard preferences counted as newer and replaced those on your other devices. It now takes your synced preferences and themes when it joins. Its own stay in the history, where **Restore mine** in Settings › Sync and backup brings them back.
 - **A synced schedule runs on one computer, not on all of them.** It runs where it was made, also one an agent saves, and the others show **Runs on** with that computer's name. Move it with **Runs on** in its editor or **Run on this computer** in its menu, or pick **Every computer**. Schedules you already have go to the computer that made them. If that isn't clear, Upcoming asks you once. Update Seshboard on all your computers: 1.6.0 doesn't know where a schedule runs.
 - **Schedules you turn on again in What to sync… no longer change your other devices.** A schedule you paused or deleted while **Schedules** was off was paused or deleted everywhere once you turned it on. The synced schedules now win, and Seshboard lists what changes here first. Your own versions stay in the history, with **Restore mine**.

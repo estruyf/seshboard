@@ -5,6 +5,7 @@ import { startQueued, useLater } from '../../state/laterStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { queueRowLabel, type QueueEntry } from '../../state/queue.ts';
 import { QueueMark } from '../queue/QueueMark.tsx';
+import { MissingProfile } from '../sync/MissingProfile.tsx';
 import { useQueue, useProjectName } from '../../state/useQueue.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
@@ -102,6 +103,7 @@ export function QueueCard({ now }: { now: number }) {
                   </span>
                 </span>
               </button>
+              <MissingProfile profileId={item.profileId} className="max-w-[45%] shrink-0" />
               <Button
                 variant="quiet"
                 size="sm"

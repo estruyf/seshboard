@@ -3,7 +3,8 @@ import { exportSettings, planImport, type SettingsStores } from '../settings/set
 import type { SyncItem } from './itemFormat.ts';
 import { projectOfItem } from './itemIds.ts';
 import type { AppSettings } from './syncState.ts';
-import type { ItemSource, LocalRead, WriteOutcome } from './itemSources.ts';
+import type { ItemProfiles, ItemSource, LocalRead, WriteOutcome } from './itemSources.ts';
+import { profileOfEntry, withProfile } from './profileMap.ts';
 import type { SharedSchedules } from './sharedSchedules.ts';
 
 /**
@@ -37,6 +38,8 @@ export interface SeshboardItemsOptions {
   appSettings(): AppSettings | null;
   /** Hands synced preferences or themes to the renderer, which gives them to main. */
   applyAppSettings(change: { preferences?: unknown; themes?: unknown[] }, at: number): void;
+  /** The profile of an entry as the sync names it, and back. Without it, a profile's id goes as it is. */
+  profiles?: ItemProfiles;
   appVersion: string;
   /** The home folder: the clone folder inside it syncs as `~/…`, so it means the same folder on every device. */
   home?: string;
@@ -100,11 +103,23 @@ export class SeshboardSource implements ItemSource {
     return fromProjectRef(value, this.o.projects);
   }
 
+  private profileOut<T>(kind: string, entry: T): T {
+    const { profiles } = this.o;
+    return profiles ? withProfile(kind, entry, (p) => profiles.out(p)) : entry;
+  }
+
+  /** The profile an entry here has now, for who chose it once the sync's version is in. */
+  private profileHere(kind: string, id: string): string | null {
+    const { stores } = this.o;
+    const entry = kind === 'schedule' ? stores.schedules?.get(id) : kind === 'trigger' ? stores.triggers?.get(id) : kind === 'later' ? stores.later?.get(id) : kind === 'preferences' ? this.o.appSettings()?.preferences : null;
+    return profileOfEntry(kind, entry);
+  }
+
   async read(): Promise<LocalRead> {
     const out: LocalRead = { items: [], held: [], skipped: [] };
     const app = this.o.appSettings();
     if (app) {
-      out.items.push({ id: 'seshboard/preferences', label: 'Seshboard preferences', files: { 'preferences.json': json(app.preferences) }, modified: app.preferencesAt });
+      out.items.push({ id: 'seshboard/preferences', label: 'Seshboard preferences', files: { 'preferences.json': json(this.profileOut('preferences', app.preferences)) }, modified: app.preferencesAt });
       out.items.push({ id: 'seshboard/themes', label: 'Themes', files: { 'themes.json': json(app.themes) }, modified: app.themesAt });
     }
     const file = exportSettings(this.o.stores, { sections: ['projects', 'actions', 'schedules', 'triggers', 'pipelines', 'prompts', 'later', 'browser', 'choices'], preferences: {}, appVersion: this.o.appVersion });
@@ -145,7 +160,7 @@ export class SeshboardSource implements ItemSource {
         continue;
       }
       const { position: _position, autoStart: _autoStart, ...item } = raw;
-      out.items.push({ id, label: `Queued ${String(raw.prompt ?? raw.id).slice(0, 40)}`, files: { 'later.json': json({ ...item, cwd }) }, modified: typeof raw.createdAt === 'number' ? raw.createdAt : 0 });
+      out.items.push({ id, label: `Queued ${String(raw.prompt ?? raw.id).slice(0, 40)}`, files: { 'later.json': json(this.profileOut('later', { ...item, cwd })) }, modified: typeof raw.createdAt === 'number' ? raw.createdAt : 0 });
     }
     // Browser profiles (never their pages' data), bookmarks and favourites; one for a project not synced stays here.
     const browserKinds = [
@@ -225,7 +240,7 @@ export class SeshboardSource implements ItemSource {
         }
         if (kind === 'schedule' && this.o.shared) entry = this.o.shared.toSync(entry);
         const modified = typeof raw.updatedAt === 'number' ? raw.updatedAt : 0;
-        out.items.push({ id, label: `${kind[0]!.toUpperCase()}${kind.slice(1)} ${String(raw.name ?? raw.id)}`, files: { [`${kind}.json`]: json(entry) }, modified });
+        out.items.push({ id, label: `${kind[0]!.toUpperCase()}${kind.slice(1)} ${String(raw.name ?? raw.id)}`, files: { [`${kind}.json`]: json(this.profileOut(kind, entry)) }, modified });
       }
     }
     return out;
@@ -248,6 +263,15 @@ export class SeshboardSource implements ItemSource {
       return {};
     }
     const [, kind = '', a = ''] = item.id.split('/');
+    const { profiles } = this.o;
+    if (profiles && profileOfEntry(kind, value) !== null) value = withProfile(kind, value, (p) => profiles.in(p, item));
+    const before = this.profileHere(kind, decodeURIComponent(a));
+    const outcome = await this.writeEntry(item, value, kind, a);
+    if (!outcome.deferred) profiles?.came(item, before, this.profileHere(kind, decodeURIComponent(a)));
+    return outcome;
+  }
+
+  private async writeEntry(item: SyncItem, value: unknown, kind: string, a: string): Promise<WriteOutcome> {
     switch (kind) {
       case 'preferences':
         this.o.applyAppSettings({ preferences: value }, item.updatedAt);

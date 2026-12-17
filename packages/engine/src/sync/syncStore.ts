@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ITEM_FORMAT, STORE_FORMAT, isNewer, parseItem, plainFileName, serializeItem, type ParseProblem, type SyncItem } from './itemFormat.ts';
+import { parseDeviceProfiles, type DeviceProfile } from './profileMap.ts';
 import { CryptoError, decryptBlob, encryptBlob, encryptedFileId, parseKeyfile, type Keyfile } from './syncCrypto.ts';
 
 /**
@@ -49,6 +50,11 @@ export interface DeviceRecord {
    * knows where a schedule runs; null from one that doesn't (1.6.0 and older), which runs every schedule that is on.
    */
   scheduleRuns: Record<string, number[]> | null;
+  /**
+   * Which shared profile each of its profiles stands for (`profileMap.ts`). Null in a record an older Seshboard wrote:
+   * that device goes by names alone.
+   */
+  profileMap: DeviceProfile[] | null;
 }
 
 /** How files are named and sealed: readable JSON, or encrypted with the data key. */
@@ -294,6 +300,7 @@ export class SyncStore {
             lastSyncedAt: typeof raw.lastSyncedAt === 'number' ? raw.lastSyncedAt : 0,
             profiles: typeof raw.profiles === 'number' ? raw.profiles : null,
             scheduleRuns: readRuns(raw.scheduleRuns),
+            profileMap: parseDeviceProfiles(raw.profileMap),
           },
         ];
       } catch {

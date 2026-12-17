@@ -180,6 +180,8 @@ export class TriggerStore {
       failed: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = failures + 1, last_error = ?, blocked_until = ? WHERE id = ?'),
       setSeen: db.prepare('UPDATE triggers SET seen_json = ? WHERE id = ?'),
       blocked: db.prepare('UPDATE triggers SET last_checked_at = ?, last_error = ?, blocked_until = ? WHERE id = ?'),
+      setProfile: db.prepare("UPDATE triggers SET draft_json = json_set(draft_json, '$.profileId', ?) WHERE id = ?"),
+      setVersionsProfile: db.prepare("UPDATE trigger_versions SET trigger_json = json_set(trigger_json, '$.draft.profileId', ?) WHERE trigger_id = ? AND json_extract(trigger_json, '$.draft.profileId') = ?"),
       remove: db.prepare('DELETE FROM triggers WHERE id = ?'),
       removeVersions: db.prepare('DELETE FROM trigger_versions WHERE trigger_id = ?'),
       markCleared: db.prepare('INSERT OR IGNORE INTO trigger_cleared_versions (version_id, trigger_id, cleared_at) SELECT id, trigger_id, ? FROM trigger_versions WHERE trigger_id = ?'),
@@ -311,6 +313,17 @@ export class TriggerStore {
     if (keepsSeen && resumeChoice(trigger, defaults.onResume) === 'skip') this.skip(trigger.id, pausedSince, now);
     if (by) this.recordVersion(trigger.id, by);
     return trigger;
+  }
+
+  /**
+   * The same profile under another id (device sync matched it here), in its versions too, so it is no change: nothing
+   * is added to its history and it keeps what it has seen.
+   */
+  setProfile(id: string, profileId: string): void {
+    const before = this.get(id)?.draft.profileId;
+    if (!before || before === profileId) return;
+    this.statements.setProfile.run(profileId, id);
+    this.statements.setVersionsProfile.run(profileId, id, before);
   }
 
   /**

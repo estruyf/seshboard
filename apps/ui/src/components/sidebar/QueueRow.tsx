@@ -8,6 +8,7 @@ import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
 import { useThemes } from '../../state/themeStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { queueRowLabel, type QueueEntry } from '../../state/queue.ts';
+import { useMissingProfile } from '../sync/MissingProfile.tsx';
 import { QueueMark } from '../queue/QueueMark.tsx';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { queueRowTooltip, rowLeading } from './rowLabel.ts';
@@ -61,8 +62,10 @@ export const QueueRow = memo(function QueueRow({ entry, now, style, tabbable, fi
   const project = useProjects((s) => s.projects.get(item.cwd));
   const filtered = useProjects((s) => s.filter !== null);
   const projectName = project?.name ?? basename(item.cwd);
-  const meta = queueMeta(entry, projectName, now, filtered);
-  const ready = state === 'ready';
+  // Nothing of it starts while its profile isn't here: that comes before what it waits for.
+  const missing = useMissingProfile(item.profileId);
+  const meta = missing ?? queueMeta(entry, projectName, now, filtered);
+  const ready = state === 'ready' && !missing;
   const compact = style === 'compact';
   const menuAt = (el: HTMLElement) => {
     const rect = el.getBoundingClientRect();
@@ -91,7 +94,7 @@ export const QueueRow = memo(function QueueRow({ entry, now, style, tabbable, fi
 
   return (
     <div
-      className={`group/queue relative flex w-full items-center gap-2 rounded-lg pr-2 ${leading === 'empty' ? 'h-8 pl-1.5' : compact ? 'h-8 pl-2.5' : `pl-3 ${style === 'large' ? 'h-12' : 'h-11'}`} ${monochrome ? 'hover:bg-border/45' : QUEUE_SURFACE[state]}`}
+      className={`group/queue relative flex w-full items-center gap-2 rounded-lg pr-2 ${leading === 'empty' ? 'h-8 pl-1.5' : compact ? 'h-8 pl-2.5' : `pl-3 ${style === 'large' ? 'h-12' : 'h-11'}`} ${monochrome ? 'hover:bg-border/45' : QUEUE_SURFACE[missing ? 'waiting' : state]}`}
       data-queue-state={state}
       data-queue-autostart={entry.autoStart || undefined}
       {...drag}
@@ -125,7 +128,7 @@ export const QueueRow = memo(function QueueRow({ entry, now, style, tabbable, fi
         ) : (
           <span className="grid min-w-0 flex-1 gap-px">
             <span className="min-w-0 truncate text-body leading-5 text-text/90">{item.prompt}</span>
-            <span className={`flex min-w-0 items-center gap-1 text-meta ${ready ? 'text-ok' : 'text-faint'}`}>
+            <span className={`flex min-w-0 items-center gap-1 text-meta ${missing ? 'text-caution' : ready ? 'text-ok' : 'text-faint'}`}>
               <QueueMark entry={entry} />
               <span className="min-w-0 truncate">{meta}</span>
             </span>

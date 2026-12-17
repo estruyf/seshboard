@@ -8051,7 +8051,7 @@ function syncDriver(win: BrowserWindow) {
  * Plays another device in a smoke sync repository: clones it aside, writes that device's record and the items given
  * (in the format the engine reads), and pushes. Only ever a bare repository inside the throwaway profile.
  */
-function pushAsOtherDevice(repo: string, work: string, items: Array<{ id: string; kind: string; files: Record<string, string>; label: string; parent?: string }>): void {
+function pushAsOtherDevice(repo: string, work: string, items: Array<{ id: string; kind: string; files: Record<string, string>; label: string; parent?: string }>, record: Record<string, unknown> = {}, more: Array<{ id: string } & Record<string, unknown>> = []): void {
   const gitIn = (...args: string[]) => execFileSync('git', args, { cwd: work, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   rmSync(work, { recursive: true, force: true });
   execFileSync('git', ['clone', '--quiet', repo, work]);
@@ -8062,10 +8062,124 @@ function pushAsOtherDevice(repo: string, work: string, items: Array<{ id: string
     const name = `${item.id.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80).toLowerCase()}-${createHash('sha256').update(item.id).digest('hex').slice(0, 10)}`;
     writeFileSync(join(work, 'items', `${name}.json`), `${JSON.stringify({ format: 1, id: item.id, kind: item.kind, version: randomUUID(), updatedAt: now, deviceId: 'smoke-other-device', deleted: false, files: item.files, label: item.label, ...(item.parent ? { parent: item.parent } : {}) })}\n`);
   }
-  writeFileSync(join(work, 'devices', 'smoke-other-device.json'), `${JSON.stringify({ format: 1, id: 'smoke-other-device', name: 'Smoke PC', os: 'windows', appVersion: '1.6.0', readsFormat: 1, lastSyncedAt: now - 4 * 60_000, profiles: 2 })}\n`);
+  writeFileSync(join(work, 'devices', 'smoke-other-device.json'), `${JSON.stringify({ format: 1, id: 'smoke-other-device', name: 'Smoke PC', os: 'windows', appVersion: '1.6.0', readsFormat: 1, lastSyncedAt: now - 4 * 60_000, profiles: 2, ...record })}\n`);
+  for (const device of more) writeFileSync(join(work, 'devices', `${device.id}.json`), `${JSON.stringify({ format: 1, os: 'macos', appVersion: '1.6.0', readsFormat: 1, lastSyncedAt: now - 26 * 3_600_000, profiles: 1, ...device })}\n`);
   gitIn('add', '--all');
   gitIn('-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'Smoke PC: changes');
   gitIn('push', '--quiet', 'origin', 'HEAD');
+}
+
+/**
+ * Profiles across devices: sync is set up on a sandbox repository, and another device says its built-in folder is Work
+ * and sends a schedule with that profile. Settings › Sync and backup › Profiles lists both devices; the schedule says
+ * it waits for the profile, with Match…; a new match shows what it would do before it is made (cancelled here); Don't
+ * sync and the match back go through, which change no file. Turns sync off and removes what it made.
+ */
+async function runSyncProfilesStep(win: BrowserWindow): Promise<string> {
+  const d = syncDriver(win);
+  const root = join(app.getPath('userData'), 'smoke-sync-profiles');
+  const repo = join(root, 'profiles.git');
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  initSyncRepo(repo);
+  // A project of its own, known by its remote as on another device.
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-profiles-')));
+  execFileSync('git', ['init', '--quiet', folder]);
+  execFileSync('git', ['-C', folder, 'remote', 'add', 'origin', 'https://github.com/acme/smoke-profiles.git']);
+  engine.send({ type: 'smokeProject', path: folder, add: true });
+  const { port1, port2 } = new MessageChannelMain();
+  engine.connect(port1);
+  const client = createClientRpc<Contract>(mainPortTransport(port2), { timeoutMs: 30_000 });
+  const schedules: string[] = [];
+  const pick = async (select: string, value: string) => {
+    await d.click(select);
+    if (!(await d.wait(`[...document.querySelectorAll('[role="option"]')].some((o) => o.textContent.includes(${JSON.stringify(value)}))`, 3_000))) return false;
+    await d.js(`[...document.querySelectorAll('[role="option"]')].find((o) => o.textContent.includes(${JSON.stringify(value)})).click()`);
+    return true;
+  };
+  try {
+    const failed = await d.setUpPlain(repo);
+    if (failed) return failed;
+    const { schedule } = await client.call('schedules.save', { schedule: { name: 'Smoke profiles', draft: { cwd: folder, prompt: 'Smoke profiles' }, rule: { kind: 'daily', time: '04:10' }, missed: 'skip', paused: true } });
+    schedules.push(schedule.id);
+    await client.call('sync.now', {});
+    const listed = execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8' }).trim().split('\n').filter((f) => f.startsWith('items/'));
+    const items = listed.map((f) => JSON.parse(execFileSync('git', ['--git-dir', repo, 'show', `HEAD:${f}`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })) as { id: string; kind: string; files: Record<string, string> });
+    const sent = items.find((i) => i.id === `seshboard/schedule/${schedule.id}`);
+    if (!sent) return `the schedule was not synced: ${items.map((i) => i.id).join(', ')}`;
+    const entry = JSON.parse(sent.files['schedule.json']!) as { id: string; name: string; draft: Record<string, unknown> };
+    const theirs = randomUUID();
+    schedules.push(theirs);
+    const files = { 'schedule.json': JSON.stringify({ ...entry, id: theirs, name: 'Smoke profiles, Work', draft: { ...entry.draft, profileId: 'seshboard-profile:claude/smoke%20work' } }) };
+    pushAsOtherDevice(repo, join(root, 'other'), [{ id: `seshboard/schedule/${theirs}`, kind: sent.kind, files, label: 'Smoke profiles, Work' }], {
+      profileMap: [{ tool: 'claude', profileId: 'default', localName: 'Personal', folder: '~/.claude', shared: 'Smoke work', account: null }],
+    }, [
+      // Two more: one with a profile for each, and one with an older Seshboard that doesn't say.
+      { id: 'smoke-laptop', name: 'Smoke laptop', profileMap: [{ tool: 'claude', profileId: 'default', localName: 'Mine', folder: '~/.claude', shared: 'Personal', account: null }, { tool: 'claude', profileId: 'w', localName: 'Day job', folder: '~/.claude-work', shared: 'Smoke work', account: null }] },
+      { id: 'smoke-old', name: 'Smoke old one' },
+    ]);
+    await d.click('[data-sync-now]');
+    if (!(await d.wait(d.has('[data-sync-issue="profileNotHere"] [data-sync-issue-profiles]'), 30_000))) return 'Settings › Sync and backup does not say the schedule waits for a profile';
+    // The schedule's own row says which profile, and Match… opens the table.
+    await d.click('[data-close-settings]');
+    await d.click('[data-nav-rail] [data-nav-item="home"]');
+    const row = `[data-schedule-row="${theirs}"]`;
+    if (!(await d.wait(`document.querySelector('${row} [data-missing-profile]')?.textContent.includes('Uses the profile Smoke work, which isn’t matched on this computer')`, 10_000))) return `the schedule's row does not say its profile is missing: ${String(await d.js(`document.querySelector('${row}')?.textContent ?? 'no row'`))}`;
+    await shot(win, 'sync-profiles-schedule.png');
+    await d.click(`${row} [data-missing-profile-match]`);
+    if (!(await d.wait(d.has('[data-sync-profile-table] [data-sync-shared="smoke work"]'), 5_000))) return 'Match… did not open the profiles table';
+    const other = `[data-sync-shared="smoke work"] [data-sync-shared-device="smoke-other-device"]`;
+    if (!(await d.js(`document.querySelector('${other}')?.textContent.includes('Personal') && document.querySelector('${other}').textContent.includes('~/.claude')`))) return 'the table does not show the other device’s profile and folder';
+    if (await d.js(`Boolean(document.querySelector('${other} [data-sync-match-select]'))`)) return 'the other device’s profile can be changed here';
+    await shot(win, 'sync-profiles.png');
+    await lightShot(win, 'sync-profiles-light.png');
+    // Four devices in a small window: each shared profile lists its devices, and nothing runs off the side.
+    const [width = 1280, height = 820] = win.getSize();
+    win.setSize(900, height);
+    const narrow = await d.wait(`${d.has('[data-sync-profile-table="narrow"]')}`, 5_000);
+    const fits = await d.js("(() => { const t = document.querySelector('[data-sync-profile-table]'); return t.scrollWidth <= t.clientWidth + 1; })()");
+    const old = await d.js(`document.querySelector('[data-sync-shared="smoke work"] [data-sync-shared-device="smoke-old"]')?.textContent.includes('Not known') === true`);
+    await shot(win, 'sync-profiles-narrow.png');
+    win.setSize(width, height);
+    await settle(win);
+    if (!narrow || !fits) return `the table does not fit a small window (${narrow ? 'narrow, but too wide' : 'still in columns'})`;
+    if (!old) return 'the table does not say an older Seshboard’s profiles are not known';
+    // A new match: the preview first, and Cancel changes nothing.
+    const mine = '[data-sync-match="default"] [data-sync-match-select]';
+    const before = (await d.js(`document.querySelector('${mine}')?.dataset.value ?? ''`)) as string;
+    if (!before.startsWith('shared:')) return `the built-in profile is not matched: ${before || 'no picker'}`;
+    if (!(await pick(mine, 'Smoke work'))) return 'the picker does not offer the other shared profile';
+    if (!(await d.wait(`${d.has('[data-sync-match-dialog] [data-sync-preview]')} && !document.querySelector('[data-sync-match-save]').disabled`, 20_000))) return `the match shows no preview: ${String(await d.js("document.querySelector('[data-sync-match-error]')?.textContent ?? ''"))}`;
+    if (!(await d.js("document.querySelector('[data-sync-match-uses]')?.textContent.includes('Smoke profiles, Work')"))) return 'the preview does not say the waiting schedule runs after the match';
+    await shot(win, 'sync-profiles-match.png');
+    await lightShot(win, 'sync-profiles-match-light.png');
+    await d.js("[...document.querySelectorAll('[data-sync-match-dialog] button')].find((b) => b.textContent === 'Cancel').click()");
+    if (!(await d.wait(`!${d.has('[data-sync-match-dialog]')} && document.querySelector('${mine}')?.dataset.value === ${JSON.stringify(before)}`, 3_000))) return 'Cancel changed the match';
+    // Don't sync and back: neither changes a file.
+    if (!(await pick(mine, 'Don’t sync'))) return 'the picker has no Don’t sync';
+    if (!(await d.wait(`document.querySelector('[data-sync-match-save]')?.disabled === false`, 20_000))) return 'Stop syncing stayed off';
+    await d.click('[data-sync-match-save]');
+    if (!(await d.wait(`!${d.has('[data-sync-match-dialog]')} && document.querySelector('[data-sync-profiles-loose] ${mine}')?.dataset.value === 'none'`, 60_000))) return 'the profile still syncs after Stop syncing';
+    if (!(await pick(mine, ((await d.js(`document.querySelector('[data-sync-shared="${before.slice(7)}"] [role="rowheader"]')?.firstElementChild?.textContent ?? ''`)) as string) || before.slice(7)))) return 'the picker does not offer the shared profile it had';
+    if (!(await d.wait(`${d.has('[data-sync-match-dialog] [data-sync-preview]')} && !document.querySelector('[data-sync-match-save]').disabled`, 20_000))) return `matching back shows no preview: ${String(await d.js("document.querySelector('[data-sync-match-dialog]')?.textContent ?? 'no dialog'"))}`;
+    const counts = (await d.js("[...document.querySelectorAll('[data-sync-match-dialog] [data-sync-preview-count]')].map((c) => [c.dataset.syncPreviewCount, c.firstElementChild.textContent])")) as Array<[string, string]>;
+    if (counts.some(([label, n]) => label !== 'Same' && n !== '0')) return `matching back would change something: ${JSON.stringify(counts)}`;
+    await d.click('[data-sync-match-save]');
+    if (!(await d.wait(`!${d.has('[data-sync-match-dialog]')} && document.querySelector('[data-sync-profile-table] ${mine}')?.dataset.value === ${JSON.stringify(before)}`, 60_000))) return 'the profile is not matched again';
+    await d.click('[data-sync-tab="overview"]');
+    if (!(await d.turnOff())) return 'Turn off sync… did not turn it off';
+    await d.click('[data-close-settings]');
+    return 'ok (the table, a waiting schedule with Match…, the preview, Don’t sync and back)';
+  } finally {
+    for (const id of schedules) await client.call('schedules.delete', { id }).catch(() => {});
+    engine.send({ type: 'smokeProject', path: folder, add: false });
+    port2.close();
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A temp folder left behind is harmless.
+    }
+  }
 }
 
 /**
@@ -21308,6 +21422,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('sync: join', () => runSyncJoinStep(win), { timeoutMs: 120_000 });
   await step('sync: notices (footer, Home, Settings)', () => runSyncNoticesStep(win), { timeoutMs: 120_000 });
   await step('sync: where schedules run (another computer, the question, Runs on, Run on this computer, Schedules ticked again)', () => runSyncSchedulesStep(win), { timeoutMs: 120_000 });
+  await step('sync: profiles on each device, a schedule that waits for one, a new match', () => runSyncProfilesStep(win), { timeoutMs: 120_000 });
   await step('sync: restart banner on a running session', () => runSyncRestartStep(win), { timeoutMs: 120_000 });
   await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });

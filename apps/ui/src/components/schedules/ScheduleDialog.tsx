@@ -12,6 +12,7 @@ import type { ScheduleTiming } from '../../state/scheduleEdit.ts';
 import { saveSchedule, useSchedules } from '../../state/schedulesStore.ts';
 import { EFFORT_LABEL } from '../newSession/route.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
+import { MissingProfile } from '../sync/MissingProfile.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
@@ -390,6 +391,7 @@ export function ScheduleDialog({
               </span>
               {multipleProfiles && profile && <span>· {profile.name}</span>}
             </p>
+            <MissingProfile profileId={draft.profileId} />
             <p className="text-meta text-muted">{onApply ? 'From the message box. Save there keeps the timing too.' : `From New session, with its prompt. ${schedule ? 'Change them there.' : 'Edit changes them there.'}`}</p>
           </div>
         </Row>

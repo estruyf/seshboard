@@ -1,4 +1,5 @@
 import { plainFileName, type SyncItem } from './itemFormat.ts';
+import { sharedId, type DeviceProfile } from './profileMap.ts';
 
 /*
  * The README.md at the top of a Git sync repository (docs/device-sync.md, The README): what the repository is, what is
@@ -16,7 +17,7 @@ export const README_MARKER = 'seshboard:sync-readme';
  * The version of the text below. Raise it whenever the text changes: a computer never rewrites a README of a newer
  * version, so an older Seshboard and a newer one don't take turns rewriting it.
  */
-export const README_VERSION = 1;
+export const README_VERSION = 2;
 export const README_FILE = 'README.md';
 
 const SITE = 'https://seshboard.app/';
@@ -229,14 +230,44 @@ function sections(ids: string[]): Section[] {
   return out;
 }
 
+const TOOL_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot CLI', antigravity: 'Antigravity', vibe: 'Mistral Vibe' };
+
+/** One computer of the sync, as the README lists it: its name, and its profiles (null: an older Seshboard didn't say). */
+export interface ReadmeComputer {
+  name: string;
+  profiles: readonly DeviceProfile[] | null;
+}
+
+/** Which profile of each computer stands for which shared profile, as a table. Never the accounts. */
+function profileTable(computers: readonly ReadmeComputer[]): string[] {
+  const known = computers.filter((c) => c.profiles !== null).sort((a, b) => byCode(a.name, b.name) || byCode(JSON.stringify(a.profiles), JSON.stringify(b.profiles)));
+  const shared = new Map<string, { tool: string; id: string; names: string[] }>();
+  for (const { profiles } of known) {
+    for (const p of profiles ?? []) {
+      if (!p.shared) continue;
+      const key = `${p.tool}/${sharedId(p.shared)}`;
+      const entry = shared.get(key) ?? { tool: p.tool, id: sharedId(p.shared), names: [] };
+      entry.names.push(p.shared);
+      shared.set(key, entry);
+    }
+  }
+  if (!shared.size) return [];
+  const cell = (text: string) => plain(text) || ' ';
+  const rows = [...shared.entries()].sort(([a], [b]) => byCode(a, b)).map(([, s]) => {
+    const places = known.map((c) => (c.profiles ?? []).filter((p) => p.tool === s.tool && p.shared && sharedId(p.shared) === s.id).map((p) => `${cell(p.localName)} in ${code(p.folder)}`).join(', ') || 'Not synced');
+    return `| ${cell([...s.names].sort(byCode)[0]!)} (${cell(TOOL_NAMES[s.tool] ?? s.tool)}) | ${places.join(' | ')} |`;
+  });
+  return ['### Profiles', '', 'Which profile of each computer stands for which shared profile. Each computer sets its own in Settings › Sync.', '', `| Shared profile | ${known.map((c) => cell(c.name)).join(' | ')} |`, `| --- |${' --- |'.repeat(known.length)}`, ...rows, ''];
+}
+
 /** A list of names for a table cell: all of them, sorted, in code. */
 const nameList = (names: string[]) => [...names].sort(byCode).map(code).join(', ');
 
 /**
- * The README for a sync, from its items and the names of its computers. The same input gives the same text on every
- * computer. An encrypted sync lists nothing by name: its item names and device names are sealed in the files.
+ * The README for a sync, from its items and its computers (their names and which profile is which). The same input
+ * gives the same text on every computer. An encrypted sync lists nothing by name: its item names and device names are sealed in the files.
  */
-export function syncReadme(input: { items: Iterable<Pick<SyncItem, 'id' | 'deleted'>>; devices: string[]; encrypted: boolean }): string {
+export function syncReadme(input: { items: Iterable<Pick<SyncItem, 'id' | 'deleted'>>; computers: readonly ReadmeComputer[]; encrypted: boolean }): string {
   const lines: string[] = [];
   const push = (...more: string[]) => lines.push(...more);
   push(
@@ -281,9 +312,9 @@ export function syncReadme(input: { items: Iterable<Pick<SyncItem, 'id' | 'delet
   push('## Computers', '');
   if (input.encrypted) push('The names of the computers are encrypted too. Settings › Sync in Seshboard lists them.', '');
   else {
-    const names = [...new Set(input.devices.map((name) => name.trim()).filter(Boolean))].sort(byCode);
+    const names = [...new Set(input.computers.map((c) => c.name.trim()).filter(Boolean))].sort(byCode);
     if (!names.length) push('None yet.', '');
-    else push(...names.map((name) => `- ${plain(name)}`), '');
+    else push(...names.map((name) => `- ${plain(name)}`), '', ...profileTable(input.computers));
   }
 
   push(

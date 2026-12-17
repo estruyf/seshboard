@@ -25,12 +25,14 @@ export type SyncUnlock = z.infer<typeof SyncUnlock>;
 /** Something on this device that sync needs the person for (the "Sync needs you" list). */
 export const SyncIssue = z.object({
   key: z.string(),
-  kind: z.enum(['heldItem', 'missingToken', 'projectNotHere', 'projectMoved', 'chooseClone', 'signIn', 'signing', 'appTooOld', 'unreadable', 'canvasConflict']),
+  kind: z.enum(['heldItem', 'missingToken', 'projectNotHere', 'projectMoved', 'chooseClone', 'signIn', 'signing', 'appTooOld', 'unreadable', 'canvasConflict', 'profileMatch', 'accountsDiffer', 'profileFolder', 'profileNotHere']),
   label: z.string(),
   detail: z.string().nullable(),
   /** The item or project it is about, for the link to fix it. */
   itemId: z.string().nullable().default(null),
   projectId: z.string().nullable().default(null),
+  /** The profile on this device it is about. */
+  profileId: z.string().nullable().optional(),
   /** A held item: where its text looks like a secret (the file, its line, the match with the value hidden). */
   hits: z.array(z.object({ path: z.string(), file: z.string(), line: z.number().int(), label: z.string(), excerpt: z.string() })).optional(),
 });
@@ -59,6 +61,8 @@ export const SyncStatus = z.object({
   /** Items in the sync. */
   items: z.number().int(),
   issues: z.array(SyncIssue),
+  /** The shared profiles' names by their reference in an item (`profileRef.ts`), for an item whose profile isn't matched here. */
+  profileNames: z.record(z.string(), z.string()).default({}),
 });
 export type SyncStatus = z.infer<typeof SyncStatus>;
 
@@ -189,3 +193,56 @@ export const SyncApplied = z.object({
   restart: z.array(z.object({ provider: z.enum(['claude', 'codex', 'copilot']), profileId: z.string().nullable(), projectRoot: z.string().nullable(), labels: z.array(z.string()) })),
 });
 export type SyncApplied = z.infer<typeof SyncApplied>;
+
+/** What a profile can be matched to: a shared profile that is in the sync, a new one by this name, or nothing (Don't sync). */
+export const SyncMatchTarget = z.union([z.object({ kind: z.literal('shared'), name: z.string().trim().min(1).max(100) }), z.object({ kind: z.literal('new'), name: z.string().trim().min(1).max(60) }), z.object({ kind: z.literal('none') })]);
+export type SyncMatchTarget = z.infer<typeof SyncMatchTarget>;
+
+const SyncTool = z.enum(['claude', 'codex', 'copilot', 'antigravity', 'vibe']);
+
+/**
+ * Settings › Sync and backup › Profiles: the shared profiles, and which profile of each device stands for which. The
+ * same folder can hold another account on another device, so each device says it for itself.
+ */
+export const SyncProfilesInfo = z.object({
+  shared: z.array(z.object({ tool: SyncTool, /** The shared profile's id (its name without case). */ id: z.string(), name: z.string(), /** Items in the sync under it. */ items: z.number().int() })),
+  devices: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      thisDevice: z.boolean(),
+      lastSyncedAt: z.number(),
+      /** False: an older Seshboard, which matches its profiles by name and doesn't say which. */
+      reports: z.boolean(),
+      profiles: z.array(
+        z.object({
+          /** This device's profile id; '' for another device's. */
+          profileId: z.string(),
+          tool: SyncTool,
+          name: z.string(),
+          folder: z.string(),
+          /** The shared profile it stands for; null: it doesn't sync. */
+          sharedId: z.string().nullable(),
+          /** No match picked yet: it waits for you. */
+          open: z.boolean(),
+          /** Who is signed in: on this device the account itself, on another only whether it is one of this device's. */
+          account: z.string().nullable(),
+        }),
+      ),
+    }),
+  ),
+  /** What a profile here could be matched to, best first: the same account, then the same name. Never done by itself. */
+  suggestions: z.array(z.object({ profileId: z.string(), sharedId: z.string(), name: z.string(), why: z.enum(['account', 'name']), device: z.string().nullable() })),
+  /** Two devices signed in to different accounts on one shared profile. `key` is for Keep it. */
+  accounts: z.array(z.object({ key: z.string(), profileId: z.string(), sharedId: z.string(), text: z.string() })),
+});
+export type SyncProfilesInfo = z.infer<typeof SyncProfilesInfo>;
+
+/** What matching a profile to another shared one would do, before it is done. */
+export const SyncMatchPreview = SyncPreview.omit({ devices: true, encrypted: true }).extend({
+  /** Files that came here with the shared profile it leaves, and weren't changed here: Merge takes them off this folder, as they stay with that one. */
+  leaving: z.array(z.object({ id: z.string(), label: z.string() })),
+  /** Schedules, triggers and queued prompts here with this profile: those that keep it, those that stay with the shared one it leaves, and those that were waiting for the new one. */
+  uses: z.object({ follow: z.array(z.string()), stay: z.array(z.string()), arrive: z.array(z.string()) }),
+});
+export type SyncMatchPreview = z.infer<typeof SyncMatchPreview>;

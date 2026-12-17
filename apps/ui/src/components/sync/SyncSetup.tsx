@@ -1,6 +1,6 @@
 import { Check, CircleAlert, GitBranch, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { SyncGitCheck, SyncPreview, SyncProject, SyncUnlock, SyncWhatInfo } from '@seshboard/protocol/client';
+import type { SyncGitCheck, SyncPreview, SyncProfilesInfo, SyncProject, SyncUnlock, SyncWhatInfo } from '@seshboard/protocol/client';
 import { useSync } from '../../state/syncStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
@@ -11,7 +11,9 @@ import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { NewPassphrase, passphraseReady, ProfilesEditor, UnlockFields, WhatEditor, whatTotal, type ProfileEdits, type WhatEdits } from './syncEditors.tsx';
+import { JoinProfiles, PreviewCounts } from './SyncProfiles.tsx';
 import { ChooseClone, message, ProjectFixActions, RecoveryKeyBox, SyncRow, usePathText, useSyncClient } from './syncParts.tsx';
+import { firstPicks, picksToNames, type JoinPick } from '../../state/syncProfiles.ts';
 import { passphraseStrength } from '../../state/syncView.ts';
 import { reportAppSettings } from '../../state/useSyncSync.ts';
 
@@ -57,6 +59,9 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
   const [savedKey, setSavedKey] = useState(false);
   const [unlock, setUnlock] = useState<SyncUnlock>({ passphrase: '' });
   const [preview, setPreview] = useState<SyncPreview | null>(null);
+  // Joining: the shared profiles of that sync, and what each profile here stands for.
+  const [matches, setMatches] = useState<SyncProfilesInfo | null>(null);
+  const [picks, setPicks] = useState<Record<string, JoinPick>>({});
   const [mode, setMode] = useState<'merge' | 'replace'>('merge');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -144,12 +149,30 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
     });
   const previewJoin = () =>
     work('preview', async () => {
-      setPreview(await client!.call('sync.preview', { backend, unlock: check?.encrypted ? unlock : null }));
+      const found = await client!.call('sync.profiles', { join: { backend, unlock: check?.encrypted ? unlock : null } });
+      setMatches(found);
+      setPicks(firstPicks(found));
+      setPreview(null);
       goTo(1);
     });
+  const picked = matches ? picksToNames(matches, picks) : null;
+  const pickedKey = picked && !picked.problem ? JSON.stringify(picked.names) : null;
+  // What the first sync would do, again with each change of a match.
+  useEffect(() => {
+    setPreview(null);
+    if (!client || !pickedKey) return;
+    let stale = false;
+    const timer = setTimeout(() => {
+      void client.call('sync.preview', { backend, unlock: check?.encrypted ? unlock : null, profiles: JSON.parse(pickedKey) as Record<string, string | null> }).then((p) => stale || (setPreview(p), setError(null)), (e: Error) => stale || setError(e.message));
+    }, 250);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [client, pickedKey]);
   const joinNow = () =>
     work('join', async () => {
-      await client!.call('sync.setWhat', { groups: {}, profiles });
+      await client!.call('sync.setWhat', { groups: {}, profiles: picked!.names });
       const result = await client!.call('sync.setUp', { backend, deviceName: deviceName.trim() || undefined, mode, encryption: null, unlock: check?.encrypted ? unlock : null });
       useSync.getState().setStatus(result.status);
       setProjects((await client!.call('sync.projects', { scan: false })).projects);
@@ -171,7 +194,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
     ? step === 0
       ? { label: 'Continue', busyLabel: 'Opening…', run: () => void previewJoin(), ready: whereReady && unlockReady, attr: 'data-sync-setup-continue' }
       : step === 1
-        ? { label: 'Join', busyLabel: 'Joining…', run: () => void joinNow(), ready: !!preview, attr: 'data-sync-join' }
+        ? { label: 'Join', busyLabel: 'Joining…', run: () => void joinNow(), ready: !!preview && !!picked && !picked.problem, attr: 'data-sync-join' }
         : { label: 'Done', busyLabel: 'Done', run: onClose, ready: true, attr: 'data-sync-setup-done' }
     : step < steps.length - 1
       ? { label: 'Continue', busyLabel: 'Continue', run: () => goTo(step + 1), ready: current === 'Where' ? whereReady : current === 'Protect' ? keyReady && (!mustEncrypt || encrypt) : true, attr: 'data-sync-setup-continue' }
@@ -246,7 +269,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
       </label>
       <div className="grid gap-1.5">
         <span className="text-ui font-semibold text-text">Profiles to sync</span>
-        <span className="text-meta text-muted">Each profile has its own folder and login. Another device matches its profiles to the name under Sync as. A Codex profile only ever matches a Codex profile.</span>
+        <span className="text-meta text-muted">Each profile has its own folder and login. Another device picks which of its profiles stands for each name under Sync as. A Codex profile only ever matches a Codex profile.</span>
         {info ? <ProfilesEditor info={info} edits={profiles} onChange={setProfiles} /> : <p className="text-ui text-muted">Reading your profiles…</p>}
       </div>
     </div>
@@ -407,29 +430,26 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
     </div>
   );
 
-  const firstSync = preview && (
+  const firstSync = matches && (
     <div className="grid gap-4" data-sync-step="first-sync">
       <div className="grid gap-1.5">
         <span className="text-ui font-semibold text-text">Match the profiles</span>
-        {info && <ProfilesEditor info={info} edits={profiles} onChange={setProfiles} />}
+        <span className="text-meta text-muted">Which shared profile each profile of this device stands for. The same folder can hold another account here than on your other devices.</span>
+        <JoinProfiles info={matches} picks={picks} onChange={setPicks} />
+        {picked?.problem && <span className="text-meta text-caution" data-sync-join-problem>{picked.problem}</span>}
       </div>
-      {preview.devices.length > 0 && <p className="text-meta text-muted">In this sync: {preview.devices.join(', ')}.</p>}
-      <div className="grid gap-2">
+      {matches.devices.length > 1 && <p className="text-meta text-muted">In this sync: {matches.devices.filter((d) => !d.thisDevice).map((d) => d.name).join(', ')}.</p>}
+      {!preview && !picked?.problem && <p className="text-ui text-muted">Comparing this device with the sync…</p>}
+      {preview && <div className="grid gap-2">
         <span className="text-ui font-semibold text-text">{preview.different.length + preview.onlyHere.length > 0 ? 'This device has its own setup' : 'Nothing here clashes with the sync'}</span>
-        <ul className="grid grid-cols-2 gap-2 @min-[520px]:grid-cols-4" data-sync-preview>
-          {[
+        <PreviewCounts
+          counts={[
             { n: preview.different.length, label: 'Different', detail: 'on both sides' },
             { n: preview.incoming.length, label: 'New', detail: 'from the sync' },
             { n: preview.onlyHere.length, label: 'Only here', detail: 'on this device' },
             { n: preview.same.length, label: 'Same', detail: 'nothing to do' },
-          ].map((c) => (
-            <li key={c.label} className="rounded-lg bg-text/6 px-3 py-2" data-sync-preview-count={c.label}>
-              <span className="block text-title font-semibold tabular-nums text-text">{c.n}</span>
-              <span className="block text-ui text-text">{c.label}</span>
-              <span className="block text-meta text-muted">{c.detail}</span>
-            </li>
-          ))}
-        </ul>
+          ]}
+        />
         {preview.different.length > 0 && (
           <ul className="grid gap-0.5">
             {preview.different.slice(0, 8).map((d) => (
@@ -437,7 +457,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
             ))}
           </ul>
         )}
-      </div>
+      </div>}
       <RadioGroup label="How to start" className="grid gap-2">
         <Radio checked={mode === 'merge'} onSelect={() => setMode('merge')} dataAttrs={{ 'data-sync-mode': 'merge' }}>
           <span className="text-ui text-text">Merge</span>

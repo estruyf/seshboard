@@ -47,6 +47,7 @@ export class LaterStore {
       setPosition: db.prepare('UPDATE later_prompts SET position = ? WHERE id = ?'),
       setWait: db.prepare('UPDATE later_prompts SET wait_json = ? WHERE id = ?'),
       setDraft: db.prepare('UPDATE later_prompts SET cwd = ?, prompt = ?, settings_json = ? WHERE id = ?'),
+      setProfile: db.prepare("UPDATE later_prompts SET settings_json = json_set(settings_json, '$.profileId', ?) WHERE id = ?"),
       remove: db.prepare('DELETE FROM later_prompts WHERE id = ?'),
       started: db.prepare('SELECT item_id, session_id FROM later_started'),
       markStarted: db.prepare('INSERT INTO later_started (item_id, session_id, started_at) VALUES (?, ?, ?) ON CONFLICT (item_id) DO UPDATE SET session_id = excluded.session_id, started_at = excluded.started_at'),
@@ -112,6 +113,11 @@ export class LaterStore {
       this.statements.setDraft.run(cwd, prompt, JSON.stringify(next satisfies Settings), id);
     });
     return this.get(id);
+  }
+
+  /** The same profile under another id (device sync matched it here). */
+  setProfile(id: string, profileId: string): void {
+    this.statements.setProfile.run(profileId, id);
   }
 
   remove(id: string): void {

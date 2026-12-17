@@ -75,6 +75,7 @@ export class SyncStateStore {
       base: db.prepare('SELECT item_id, version, hash FROM sync_base'),
       setBase: db.prepare('INSERT INTO sync_base (item_id, version, hash, synced_at) VALUES (?, ?, ?, ?) ON CONFLICT (item_id) DO UPDATE SET version = excluded.version, hash = excluded.hash, synced_at = excluded.synced_at'),
       clearBase: db.prepare('DELETE FROM sync_base'),
+      forgetBase: db.prepare('DELETE FROM sync_base WHERE item_id = ?'),
       log: db.prepare('INSERT INTO sync_activity (at, kind, item_id, label, device, detail) VALUES (?, ?, ?, ?, ?, ?)'),
       trim: db.prepare('DELETE FROM sync_activity WHERE id <= (SELECT id FROM sync_activity ORDER BY id DESC LIMIT 1 OFFSET ?)'),
       activity: db.prepare('SELECT id, at, kind, item_id, label, device, detail FROM sync_activity ORDER BY id DESC LIMIT ?'),
@@ -162,6 +163,84 @@ export class SyncStateStore {
 
   setComingBack(ids: readonly string[]): void {
     this.setJson('comingBack', ids.length ? ids : null);
+  }
+
+  /** Whether every profile got its match once (the names they synced as before): from then on a match only changes by hand. */
+  profilesSettled(): boolean {
+    return this.getJson<boolean>('profilesSettled') === true;
+  }
+
+  setProfilesSettled(settled: boolean): void {
+    this.setJson('profilesSettled', settled ? true : null);
+  }
+
+  /** The folder each profile's items (by prefix) were last synced with; null before this was kept. */
+  profileFolders(): Record<string, string> | null {
+    return this.getJson<Record<string, string>>('profileFolders');
+  }
+
+  setProfileFolders(folders: Record<string, string>): void {
+    this.setJson('profileFolders', folders);
+  }
+
+  /** Prefixes whose profile was matched anew and that still sync for the first time, with how that goes. */
+  prefixFirstSync(): Record<string, 'merge' | 'replace'> {
+    return this.getJson<Record<string, 'merge' | 'replace'>>('prefixFirstSync') ?? {};
+  }
+
+  setPrefixFirstSync(pending: Record<string, 'merge' | 'replace'>): void {
+    this.setJson('prefixFirstSync', Object.keys(pending).length ? pending : null);
+  }
+
+  /**
+   * Files in the folder of a profile that was matched anew that only came with the shared profile it left, with the hash
+   * they came with: until the new match's first sync is over, the synced version wins over them.
+   */
+  matchCopies(): Record<string, string> {
+    return this.getJson<Record<string, string>>('matchCopies') ?? {};
+  }
+
+  setMatchCopies(copies: Record<string, string>): void {
+    this.setJson('matchCopies', Object.keys(copies).length ? copies : null);
+  }
+
+  /** What each profile here stood for at the last sync, by profile id: an item still names one that was removed since. */
+  profileRefs(): Record<string, string> {
+    return this.getJson<Record<string, string>>('profileRefs') ?? {};
+  }
+
+  setProfileRefs(refs: Record<string, string>): void {
+    this.setJson('profileRefs', refs);
+  }
+
+  /** Whether the plain profile ids older Seshboards synced were gone through once (`ProfileMatches.adopt`). */
+  profilesAdopted(): boolean {
+    return this.getJson<boolean>('profilesAdopted') === true;
+  }
+
+  setProfilesAdopted(adopted: boolean): void {
+    this.setJson('profilesAdopted', adopted ? true : null);
+  }
+
+  /**
+   * Items whose profile another device chose, with the profile they have here: they mean the shared profile, so they
+   * stay with it when this device matches its own profile to another one. Items you set here follow the profile.
+   */
+  profilePickedElsewhere(): Record<string, string> {
+    return this.getJson<Record<string, string>>('profilePickedElsewhere') ?? {};
+  }
+
+  setProfilePickedElsewhere(picked: Record<string, string>): void {
+    this.setJson('profilePickedElsewhere', Object.keys(picked).length ? picked : null);
+  }
+
+  /** Warnings about two accounts on one shared profile that you said are fine. */
+  accountsKept(): string[] {
+    return this.getJson<string[]>('accountsKept') ?? [];
+  }
+
+  setAccountsKept(keys: string[]): void {
+    this.setJson('accountsKept', keys.length ? keys : null);
   }
 
   /** How the first sync with the current location settles what both sides have; cleared once it is done. */
@@ -265,6 +344,11 @@ export class SyncStateStore {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  /** Forgets the bases of the items under these prefixes: their next sync is a first sync, and nothing reads as deleted. */
+  clearBaseOf(prefixes: readonly string[]): void {
+    for (const id of this.base().keys()) if (prefixes.some((prefix) => id.startsWith(prefix))) this.s.forgetBase.run(id);
   }
 
   /** Forgets every base (turning sync off, or a new location): the next sync is a first sync. */

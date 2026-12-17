@@ -53,6 +53,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Select } from '../ui/Select.tsx';
+import { useMissingProfile } from '../sync/MissingProfile.tsx';
 import { Stepper } from '../ui/Stepper.tsx';
 import { useMinute } from '../focus/useMinute.ts';
 import { ActiveHoursPicker, WORK_HOURS } from './ActiveHoursPicker.tsx';
@@ -276,6 +277,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
   // What the sessions run with, from the project unless changed here.
   const fromProject = !request.trigger && form.model === (defaults?.model ?? null) && form.permissionMode === (defaults?.permissionMode && defaults.permissionMode !== 'bypassPermissions' ? defaults.permissionMode : 'default') && form.workspace === (defaults?.workspace ?? 'worktree');
   const profileId = form.profileId ?? project?.profileId ?? defaultProfile;
+  const missingProfile = useMissingProfile(form.profileId) !== null;
   const assigneeOptions = [
     { value: '@me', label: login ? `@${login}` : '@me' },
     ...(otherAssignee ? [{ value: 'other', label: form.assignee && form.assignee !== '@me' ? `@${form.assignee}` : 'Someone else' }] : []),
@@ -622,14 +624,14 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
                   dataAttrs={{ 'data-trigger-workspace': true }}
                 />
               )}
-              {startable.length > 1 && (
+              {(startable.length > 1 || missingProfile) && (
                 <Select
                   label="Profile"
                   className={CHIP}
                   value={profileId}
                   // Another tool has other models and modes: they start from its defaults.
                   onChange={(value) => update({ profileId: value === (project?.profileId ?? defaultProfile) ? null : value, ...(providerOf(value) !== runsWith ? { model: null, effort: null, permissionMode: 'default' as const } : {}) })}
-                  options={startable.map((p) => ({ value: p.id, label: startLabel(p, catalog), icon: <span className={`size-2 rounded-full ${PROFILE_DOT[p.color]}`} /> }))}
+                  options={[...startable.map((p) => ({ value: p.id, label: startLabel(p, catalog), icon: <span className={`size-2 rounded-full ${PROFILE_DOT[p.color]}`} /> })), ...(missingProfile ? [{ value: profileId, label: 'Not on this computer', disabled: true }] : [])]}
                   dataAttrs={{ 'data-trigger-profile': true }}
                 />
               )}

@@ -4,6 +4,9 @@ import { README_VERSION, readmeUpdate, readmeVersion, syncReadme } from './syncR
 
 const items = (ids: string[], deleted: string[] = []) => [...ids.map((id) => ({ id, deleted: false })), ...deleted.map((id) => ({ id, deleted: true }))];
 
+/** Computers of an older Seshboard, that don't say which profile is which. */
+const named = (...names: string[]) => names.map((name) => ({ name, profiles: null }));
+
 /** A sync with a bit of everything, as two computers might list it. */
 const FIXTURE_IDS = [
   'claude/personal/settings.json',
@@ -26,8 +29,8 @@ const FIXTURE_IDS = [
 
 describe('the sync README', () => {
   it('is the same text whatever order the items and computers come in', () => {
-    const a = syncReadme({ items: items(FIXTURE_IDS), devices: ['MacBook', 'Desk PC', 'vesper'], encrypted: false });
-    const b = syncReadme({ items: items([...FIXTURE_IDS].reverse()), devices: ['vesper', 'MacBook', 'Desk PC', 'MacBook'], encrypted: false });
+    const a = syncReadme({ items: items(FIXTURE_IDS), computers: named('MacBook', 'Desk PC', 'vesper'), encrypted: false });
+    const b = syncReadme({ items: items([...FIXTURE_IDS].reverse()), computers: named('vesper', 'MacBook', 'Desk PC', 'MacBook'), encrypted: false });
     expect(b).toBe(a);
     // Code-unit order, never the computer's language: upper case before lower case.
     expect(a.indexOf('- Desk PC')).toBeLessThan(a.indexOf('- MacBook'));
@@ -36,7 +39,7 @@ describe('the sync README', () => {
   });
 
   it('starts with the marker, links Seshboard, warns, and lists each kind with where it goes', () => {
-    const text = syncReadme({ items: items(FIXTURE_IDS, ['claude/personal/skills/gone']), devices: ['MacBook'], encrypted: false });
+    const text = syncReadme({ items: items(FIXTURE_IDS, ['claude/personal/skills/gone']), computers: named('MacBook'), encrypted: false });
     expect(text.split('\n')[0]).toBe(`<!-- seshboard:sync-readme v${README_VERSION} -->`);
     expect(text).toContain('[Seshboard](https://seshboard.app/)');
     expect(text).toContain('> [!WARNING]');
@@ -57,8 +60,24 @@ describe('the sync README', () => {
     expect(text).not.toContain('gone');
   });
 
+  it('lists which profile of each computer is which shared profile, without the accounts', () => {
+    const profile = (localName: string, folder: string, shared: string | null, account: string | null = null) => ({ tool: 'claude' as const, profileId: localName.toLowerCase(), localName, folder, shared, account });
+    const computers = [
+      { name: 'MacBook', profiles: [profile('Personal', '~/.claude', 'Personal', 'aaa'), profile('Work', '~/.claude-work', 'Work'), profile('Remote', '~/.claude-remote', null)] },
+      { name: 'Desk PC', profiles: [profile('Personal', '~/.claude', 'work', 'bbb')] },
+      { name: 'Old one', profiles: null },
+    ];
+    const text = syncReadme({ items: items(FIXTURE_IDS), computers, encrypted: false });
+    expect(text).toContain('| Shared profile | Desk PC | MacBook |');
+    expect(text).toContain('| Personal (Claude Code) | Not synced | Personal in `~/.claude` |');
+    expect(text).toContain('| Work (Claude Code) | Personal in `~/.claude` | Work in `~/.claude-work` |');
+    expect(text).not.toMatch(/aaa|bbb|Remote/);
+    expect(syncReadme({ items: items(FIXTURE_IDS), computers: [...computers].reverse(), encrypted: false })).toBe(text);
+    expect(syncReadme({ items: items(FIXTURE_IDS), computers, encrypted: true })).not.toMatch(/Desk PC|claude-work/);
+  });
+
   it('names nothing of an encrypted sync', () => {
-    const text = syncReadme({ items: items(FIXTURE_IDS), devices: ['MacBook'], encrypted: true });
+    const text = syncReadme({ items: items(FIXTURE_IDS), computers: named('MacBook'), encrypted: true });
     expect(text).toContain('This sync is encrypted');
     expect(text).not.toContain('MacBook');
     expect(text).not.toContain('review');
@@ -66,13 +85,13 @@ describe('the sync README', () => {
   });
 
   it('keeps names from breaking the Markdown', () => {
-    const text = syncReadme({ items: items(['claude/p/skills/a|b`c']), devices: ['<b>Mine</b> | *x*'], encrypted: false });
+    const text = syncReadme({ items: items(['claude/p/skills/a|b`c']), computers: named('<b>Mine</b> | *x*'), encrypted: false });
     expect(text).toContain('`a\\|b c`');
     expect(text).toContain('- \\<b\\>Mine\\</b\\> \\| \\*x\\*');
   });
 
   it('writes a missing README, updates its own only on a real change, and leaves the person’s own and a newer one', () => {
-    const wanted = syncReadme({ items: items(FIXTURE_IDS), devices: ['MacBook'], encrypted: false });
+    const wanted = syncReadme({ items: items(FIXTURE_IDS), computers: named('MacBook'), encrypted: false });
     expect(readmeUpdate(null, wanted)).toEqual({ text: wanted, added: true });
     expect(readmeUpdate(wanted, wanted)).toBeNull();
     const older = wanted.replace('MacBook', 'Old name');

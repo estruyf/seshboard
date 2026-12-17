@@ -6,6 +6,7 @@ import { goneLine, lastRunLine, nextRunLine, runsOnLine, scheduleLabel, type Las
 import { runScheduleNow, useSchedules } from '../../state/schedulesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
+import { MissingProfile } from '../sync/MissingProfile.tsx';
 import { Button } from '../ui/Button.tsx';
 import { RunHere } from './RunHere.tsx';
 import type { ScheduleMenus } from './scheduleMenu.tsx';
@@ -94,6 +95,7 @@ export function ScheduleRow({ schedule, now, menus, project = true }: { schedule
           )}
         </span>
         {gone && <RunHere schedule={schedule} text={gone} />}
+        <MissingProfile profileId={schedule.draft.profileId} />
       </div>
       {project && next && !gone && (
         <span className={`flex shrink-0 items-center gap-1 text-meta tabular-nums @max-[640px]:hidden ${next.tone === 'caution' ? 'text-caution' : 'text-muted'}`} data-schedule-next={schedule.id}>

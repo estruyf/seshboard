@@ -14,6 +14,7 @@ import { copiesOf, copyPausedLine, originOf } from '../../state/triggersDuplicat
 import { checkTriggerNow, openTriggerEditor, startTriggerEvent, useTriggers } from '../../state/triggersStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu } from '../Menu.tsx';
+import { MissingProfile } from '../sync/MissingProfile.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Pill } from '../ui/Pill.tsx';
 import { Switch } from '../ui/Toggle.tsx';
@@ -111,6 +112,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
               </Pill>
             )}
           </h3>
+          <MissingProfile profileId={trigger.draft.profileId} />
           {paused ? (
             <>
               <p className="text-ui text-caution" data-trigger-paused-reason>

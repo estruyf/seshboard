@@ -123,6 +123,8 @@ function world(initial: FakeState = {}) {
   const queuedTimes = new Map<string, number>();
   const notices: TriggerNotice[] = [];
   const holds: { next: RunHold | null } = { next: null };
+  /** Why no trigger can start: its profile isn't on this computer. */
+  const blocked: { why: string | null } = { why: null };
   /**
    * What the usage guard says of every account: above it (with why), or not. `byFolder`: what it says of a project's
    * folder instead, as when the folder has its own profile.
@@ -159,6 +161,7 @@ function world(initial: FakeState = {}) {
     scheduleRuns: () => scheduleRuns,
     queueItems: () => [...queued.map((_, i) => `item-${i + 1}`), ...scheduleRuns.held].map((id) => ({ id, ready: !notReady.has(id) })),
     hold: () => holds.next,
+    blocked: () => blocked.why,
     usageAbove: async ({ cwd }) => {
       usage.asked++;
       return usage.byFolder.has(cwd) ? usage.byFolder.get(cwd)! : usage.above;
@@ -214,6 +217,7 @@ function world(initial: FakeState = {}) {
     queued,
     notices,
     holds,
+    blocked,
     changes,
     usage,
     scheduleRuns,
@@ -3278,5 +3282,33 @@ describe('watch only', () => {
     await w.tick();
     expect(w.started).toHaveLength(1);
     expect(w.store.events().map((e) => e.status).sort()).toEqual(['started', 'waiting']);
+  });
+});
+
+describe('a trigger whose profile is not on this computer', () => {
+  it('is not checked, starts nothing and holds its queued item, and finds what came in once the profile is there', async () => {
+    const w = world();
+    w.fake.write((s) => void (s.issues = []));
+    const trigger = w.save({ source: { kind: 'issues', label: 'seshboard' } });
+    await w.tick();
+    w.blocked.why = 'Uses the profile Work, which isn’t matched on this computer';
+    w.fake.write((s) => void (s.issues = [issue(1)]));
+    w.fake.clearCalls();
+    await w.tick();
+    expect(w.fake.calls()).toEqual([]);
+    expect(w.started).toEqual([]);
+    expect(w.store.eventsOf(trigger.id)).toEqual([]);
+    w.blocked.why = null;
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toHaveLength(1);
+    // Queued at a limit, then the profile goes: the queue keeps it.
+    w.holds.next = { reason: 'at the focus limit', detail: 'x' };
+    w.fake.write((s) => void (s.issues = [issue(1), issue(2)]));
+    w.sessions.set('session-1', null);
+    await w.tick();
+    expect(w.queued).toHaveLength(1);
+    expect(w.watcher.queuedHeld('item-1')).toBe(false);
+    w.blocked.why = 'gone';
+    expect(w.watcher.queuedHeld('item-1')).toBe(true);
   });
 });

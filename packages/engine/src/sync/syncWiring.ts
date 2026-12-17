@@ -13,10 +13,11 @@ import { MemoryFolderSource } from './memoryItems.ts';
 import { folderForProject, ProjectLinker } from './projectLinker.ts';
 import { SecretVault, memoryBridge, type SyncSecretBridge } from './secretVault.ts';
 import { CanvasSource } from './canvasItems.ts';
+import { ProfileMatches } from './profileMatches.ts';
 import { SeshboardSource } from './seshboardItems.ts';
 import { SHARED_SCHEDULE, SharedSchedules } from './sharedSchedules.ts';
 import type { SchedulePlaces } from '../schedules/schedulePlaces.ts';
-import { SyncService } from './syncService.ts';
+import { SyncService, type SyncServiceOptions } from './syncService.ts';
 import { SyncStateStore } from './syncState.ts';
 
 /** What the engine gives sync: its stores and folders. Keeps the wiring out of engine.ts. */
@@ -55,6 +56,8 @@ export interface SyncDeps {
   /** Your canvases folder now (Settings › Canvases), or null; and the canvas lists to read again after a change. */
   canvasesFolder?(): string | null;
   canvasesChanged?(folder: string): void;
+  /** Tests drive the syncs themselves. */
+  service?: Partial<Pick<SyncServiceOptions, 'manual' | 'scryptCost' | 'now' | 'platform' | 'defaultDeviceName' | 'git'>>;
 }
 
 /** The group an item prefix belongs to (What to sync). */
@@ -159,10 +162,10 @@ export function createSync(deps: SyncDeps) {
   const linker = new ProjectLinker({ state, knownFolders: deps.knownFolders });
   const trash = deps.trash;
 
-  /** Each profile's "Sync as" name: what What to sync set, else the profile's own name; null leaves it out. */
-  const syncAsOf = (id: string, name: string): string | null => {
-    const chosen = state.what().profiles;
-    return id in chosen ? (chosen[id] ?? null) : name;
+  const applyAppSettings = (change: { preferences?: unknown; themes?: unknown[] }, at: number) => {
+    // Kept as this device's own at once (with the time of that change), so the next read doesn't send the old ones back.
+    state.applySyncedAppSettings(change, at);
+    deps.broadcast.appSettings({ preferences: (change.preferences as Record<string, unknown> | undefined) ?? null, themes: change.themes ?? null });
   };
 
   const schedules = new SharedSchedules({
@@ -174,16 +177,23 @@ export function createSync(deps: SyncDeps) {
     changed: deps.schedulePlacesChanged,
   });
 
+  const matches = new ProfileMatches({
+    state,
+    profiles: deps.profiles,
+    stores: deps.settingsStores,
+    home: deps.home,
+    applyPreferences: (preferences, at) => applyAppSettings({ preferences }, at),
+    canvases: () => (deps.canvasesFolder ? canvases.profileEntries() : []),
+    changed: () => deps.broadcast.settingsChanged(),
+  });
+
   const seshboard = new SeshboardSource({
     shared: schedules,
     stores: deps.settingsStores,
     projects: linker,
     appSettings: () => state.appSettings(),
-    applyAppSettings: (change, at) => {
-      // Kept as this device's own at once (with the time of that change), so the next read doesn't send the old ones back.
-      state.applySyncedAppSettings(change, at);
-      deps.broadcast.appSettings({ preferences: (change.preferences as Record<string, unknown> | undefined) ?? null, themes: change.themes ?? null });
-    },
+    applyAppSettings,
+    profiles: matches,
     appVersion: deps.appVersion,
     home: deps.home,
     changed: () => deps.broadcast.settingsChanged(),
@@ -200,10 +210,11 @@ export function createSync(deps: SyncDeps) {
       folderOf: (projectId) => linker.pathOf(projectId),
     },
     trash,
+    profiles: matches,
     changed: (folder) => deps.canvasesChanged?.(folder),
   });
 
-  const sources = (all: boolean): ItemSource[] => {
+  const sources = (all: boolean, picked?: Readonly<Record<string, string | null>>): ItemSource[] => {
     const what = state.what();
     const on = (group: SyncGroup) => all || what.groups[group];
     const out: ItemSource[] = [];
@@ -212,7 +223,7 @@ export function createSync(deps: SyncDeps) {
       const tool = entry.provider;
       // Vibe's files are its own journal format and are never read: like Antigravity, nothing of a profile syncs yet.
       if (tool === 'antigravity' || tool === 'vibe' || !on(tool)) continue;
-      const syncAs = syncAsOf(entry.id, entry.name);
+      const syncAs = matches.nameOf(entry.id, picked);
       if (!syncAs) continue;
       const prefix = toolPrefix(tool, syncAs);
       // Two profiles of one tool with the same name: the first one syncs (What to sync refuses this).
@@ -250,7 +261,8 @@ export function createSync(deps: SyncDeps) {
     state,
     linker,
     vault,
-    sources: () => sources(false),
+    sources: (picked) => sources(false, picked),
+    matches,
     allSources: () => sources(true),
     partOn: (id) => state.what().parts[partOf(id).key] !== false,
     schedules,
@@ -261,6 +273,7 @@ export function createSync(deps: SyncDeps) {
     applied: deps.broadcast.applied,
     gh: deps.gh,
     env: deps.env,
+    ...deps.service,
   });
 
   const whatInfo = async (): Promise<SyncWhatInfo> => {
@@ -298,8 +311,8 @@ export function createSync(deps: SyncDeps) {
       profileId: e.id,
       provider: e.provider,
       name: e.name,
-      // Antigravity's and Vibe's profiles never sync (their files are their own formats): no name to sync as.
-      syncAs: e.provider === 'antigravity' || e.provider === 'vibe' ? null : syncAsOf(e.id, e.name),
+      // Antigravity's and Vibe's files never sync (their own formats): the name is only for items that use the profile.
+      syncAs: matches.nameOf(e.id),
       folder: e.provider === 'claude' ? deps.profiles.runtime(e.id).configDir : e.dir,
       builtIn: e.dir === null,
     }));
@@ -312,6 +325,10 @@ export function createSync(deps: SyncDeps) {
     | 'sync.status'
     | 'sync.checkGit'
     | 'sync.preview'
+    | 'sync.profiles'
+    | 'sync.previewMatch'
+    | 'sync.setMatch'
+    | 'sync.keepAccounts'
     | 'sync.setUp'
     | 'sync.now'
     | 'sync.includeHeld'
@@ -340,7 +357,11 @@ export function createSync(deps: SyncDeps) {
   > = {
     'sync.status': () => service.status(),
     'sync.checkGit': ({ url }) => service.checkGit(url),
-    'sync.preview': ({ backend, unlock }) => service.preview(backend, unlock),
+    'sync.preview': ({ backend, unlock, profiles }) => service.preview(backend, unlock, profiles),
+    'sync.profiles': ({ join }) => service.profiles(join),
+    'sync.previewMatch': ({ profileId, to }) => service.previewMatch(profileId, to),
+    'sync.setMatch': ({ profileId, to, mode }) => service.setMatch(profileId, to, mode),
+    'sync.keepAccounts': ({ key }) => service.keepAccounts(key),
     'sync.setUp': (params) => service.setUp({ backend: params.backend, mode: params.mode, encryption: params.encryption, unlock: params.unlock, ...(params.deviceName ? { deviceName: params.deviceName } : {}) }),
     'sync.includeHeld': ({ itemId }) => service.includeHeld(itemId),
     'sync.now': async () => {
@@ -404,6 +425,8 @@ export function createSync(deps: SyncDeps) {
     'sync.schedulesAgain': () => service.schedulesAgain((id) => deps.settingsStores.schedules?.get(id)?.paused ?? false),
     'sync.setWhat': async ({ groups, profiles, parts }) => {
       const what = state.what();
+      // While sync is on, a match changes with a backup and a first sync of its own (`sync.setMatch`).
+      if (state.backend() && Object.entries(profiles ?? {}).some(([id, name]) => matches.nameOf(id) !== name)) throw new RpcError('INVALID', 'Match the profile in Settings › Sync and backup › Profiles.');
       const next = { groups: { ...what.groups, ...groups }, profiles: { ...what.profiles, ...profiles }, parts: { ...what.parts, ...parts } };
       // One name per tool: two profiles syncing as one would write each other's files.
       const entries = deps.profiles.exportEntries();

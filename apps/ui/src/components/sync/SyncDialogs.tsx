@@ -5,7 +5,7 @@ import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { SyncSetup } from './SyncSetup.tsx';
-import { filled, NewPassphrase, passphraseReady, schedulesAgain, ProfilesEditor, UnlockFields, WhatEditor, whatTotal, type ProfileEdits, type WhatEdits } from './syncEditors.tsx';
+import { filled, NewPassphrase, passphraseReady, schedulesAgain, UnlockFields, WhatEditor, whatTotal, type WhatEdits } from './syncEditors.tsx';
 import { message, RecoveryKeyBox, useSyncClient, type SyncClient } from './syncParts.tsx';
 import { comingBackLines } from '../../state/syncView.ts';
 import { reportAppSettings } from '../../state/useSyncSync.ts';
@@ -20,8 +20,7 @@ export function SyncDialogs() {
     case 'setup':
       return <SyncSetup onClose={close} />;
     case 'what':
-    case 'profiles':
-      return <WhatDialog which={dialog} client={client} onClose={close} />;
+      return <WhatDialog client={client} onClose={close} />;
     case 'passphrase':
       return <PassphraseDialog client={client} onClose={close} />;
     case 'recovery':
@@ -47,11 +46,10 @@ export function SyncDialogs() {
   }
 }
 
-/** What to sync… and Profiles…: the same editors as setup, saved together. */
-function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; client: SyncClient | null; onClose(): void }) {
+/** What to sync…: the same editor as setup. */
+function WhatDialog({ client, onClose }: { client: SyncClient | null; onClose(): void }) {
   const [info, setInfo] = useState<SyncWhatInfo | null>(null);
   const [what, setWhat] = useState<WhatEdits>({ groups: {}, parts: {} });
-  const [profiles, setProfiles] = useState<ProfileEdits>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -59,7 +57,7 @@ function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; cl
   }, [client]);
   /** What ticking Schedules again changes here, shown before it happens. */
   const [again, setAgain] = useState<SyncComingBack | null>(null);
-  const apply = () => client!.call('sync.setWhat', { groups: what.groups, parts: what.parts, profiles });
+  const apply = () => client!.call('sync.setWhat', { groups: what.groups, parts: what.parts });
   const save = async () => {
     if (!client || busy) return;
     setBusy(true);
@@ -80,13 +78,13 @@ function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; cl
   if (again) return <SchedulesAgainDialog change={again} onConfirm={async () => void (await apply())} onDone={onClose} onCancel={() => setAgain(null)} />;
   return (
     <Dialog
-      title={which === 'what' ? 'What to sync' : 'Profiles to sync'}
-      subtitle={which === 'what' ? 'Seshboard checks every file for tokens and keys before anything leaves this device.' : 'Another device matches its profiles by the name under Sync as. A Codex profile only ever matches a Codex profile.'}
+      title="What to sync"
+      subtitle="Seshboard checks every file for tokens and keys before anything leaves this device."
       width="md"
       placement="top"
       onClose={onClose}
       onSubmit={() => void save()}
-      data-sync-what-dialog={which}
+      data-sync-what-dialog
       footer={
         <>
           {error ? (
@@ -94,7 +92,7 @@ function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; cl
               {error}
             </span>
           ) : (
-            info && which === 'what' && <span className="min-w-0 flex-1 text-ui text-muted">{whatTotal(info, what)}</span>
+            info && <span className="min-w-0 flex-1 text-ui text-muted">{whatTotal(info, what)}</span>
           )}
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" kbd="mod+enter" disabled={!info || busy} aria-busy={busy} onClick={() => void save()} data-sync-what-save>
@@ -103,7 +101,7 @@ function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; cl
         </>
       }
     >
-      {!info ? <p className="text-ui text-muted">Counting what is here…</p> : which === 'what' ? <WhatEditor info={info} edits={what} onChange={setWhat} /> : <ProfilesEditor info={info} edits={profiles} onChange={setProfiles} />}
+      {!info ? <p className="text-ui text-muted">Counting what is here…</p> : <WhatEditor info={info} edits={what} onChange={setWhat} />}
     </Dialog>
   );
 }

@@ -99,5 +99,6 @@ export * from './localFiles.ts';
 export * from './browserSearch.ts';
 export * from './browserProfiles.ts';
 export * from './sync.ts';
+export * from './profileRef.ts';
 export * from './liveLine.ts';
 export * from './jobPr.ts';

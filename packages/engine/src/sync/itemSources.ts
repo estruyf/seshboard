@@ -30,6 +30,8 @@ export interface LocalRead {
   held: HeldItem[];
   /** Items here that this source can't sync now (a project not linked here): left out, never read as deleted. */
   skipped: string[];
+  /** The start of ids this source can't read now (a folder that is a broken link): left out like `skipped`. */
+  skippedUnder?: string[];
   /** Settings files whose tokens were taken out before they sync, with the MCP servers (or settings) they belong to. */
   tokens?: Array<{ id: string; label: string; servers: string[] }>;
 }
@@ -52,6 +54,8 @@ export interface WriteOutcome {
 export interface ItemSource {
   /** The ids it answers for start with this. */
   readonly prefix: string;
+  /** A tool's profile: its config folder, and the profile it is. */
+  readonly folder?: { path: string; profileId: string };
   /** Whether it answers for an id now, when the prefix alone doesn't say (a project linked here or not). */
   owns?(id: string): boolean;
   read(): Promise<LocalRead>;
@@ -60,6 +64,14 @@ export interface ItemSource {
   remove(id: string): Promise<WriteOutcome>;
   /** Folders whose changes mean a sync soon (watched, not recursively), and the only file names that count there. */
   watchDirs?(): WatchedDir[];
+}
+
+/** Turns the profile in a synced entry into this device's own and back (`ProfileMatches`), so a profile's id never syncs. */
+export interface ItemProfiles {
+  out(profileId: string): string;
+  in(profileId: string, item: SyncItem): string;
+  /** An item came in: the profile it had here before and has now, so it is known who chose it. */
+  came(item: SyncItem, before: string | null, after: string | null): void;
 }
 
 /** One file is skipped past this size, and a skill past this in total: sync is for settings and text, not data. */
@@ -136,8 +148,8 @@ export interface ToolFilesOptions {
   profileName?: string;
 }
 
-/** The text files of a folder, a few levels down, as `rel/path` (with `/`) → absolute path. Links are left out. */
-function walk(dir: string, depth: number, accept: (name: string) => boolean): Map<string, string> {
+/** The text files of a folder, a few levels down, as `rel/path` (with `/`) → absolute path. Links are left out (`onLink` hears of them). */
+function walk(dir: string, depth: number, accept: (name: string) => boolean, onLink?: (rel: string) => void): Map<string, string> {
   const out = new Map<string, string>();
   const go = (folder: string, level: number) => {
     let entries: Dirent[];
@@ -152,6 +164,7 @@ function walk(dir: string, depth: number, accept: (name: string) => boolean): Ma
       if (entry.isDirectory()) {
         if (level < depth && !SKIP_DIRS.has(entry.name)) go(path, level + 1);
       } else if (entry.isFile() && accept(entry.name)) out.set(relative(dir, path).split(sep).join('/'), path);
+      else if (entry.isSymbolicLink()) onLink?.(relative(dir, path).split(sep).join('/'));
     }
   };
   go(dir, 0);
@@ -166,9 +179,11 @@ const MARKETPLACES = 'plugins/marketplaces';
  */
 export class ToolFilesSource implements ItemSource {
   readonly prefix: string;
+  readonly folder: { path: string; profileId: string };
 
   constructor(private readonly o: ToolFilesOptions) {
     this.prefix = o.prefix;
+    this.folder = { path: o.home, profileId: o.profileId };
   }
 
   /** Everything under the prefix but the folders another app syncs (`skills/synced`), which this device neither reads nor writes. */
@@ -254,8 +269,16 @@ export class ToolFilesSource implements ItemSource {
           if (synced !== stripped.text && Object.keys(parseObject(synced) ?? {}).length === 0) continue;
           out.items.push({ id, label: entry.path, files: { [name]: synced }, modified: mtime(path) });
         } else add(id, entry.path, { [name]: entry.format === 'claude-md' ? withoutBlock(text) : entry.format === 'codex-md' ? withoutBlock(text, CODEX_MARKERS) : text }, mtime(path), dirname(path));
+      } else if (brokenFolder(join(this.o.home, entry.dir))) {
+        // A link whose folder isn't there now (a drive that is off): nothing in it was deleted.
+        (out.skippedUnder ??= []).push(`${this.prefix}${entry.dir}/`);
       } else if (entry.type === 'tree') {
-        for (const [rel, path] of walk(join(this.o.home, entry.dir), entry.depth, (n) => entry.ext.some((ext) => n.endsWith(ext)) && !entry.exclude?.includes(n))) {
+        // A file or folder that became a link: left out, and never read as deleted.
+        const linked = (rel: string) => {
+          out.skipped.push(`${this.prefix}${entry.dir}/${rel}`);
+          (out.skippedUnder ??= []).push(`${this.prefix}${entry.dir}/${rel}/`);
+        };
+        for (const [rel, path] of walk(join(this.o.home, entry.dir), entry.depth, (n) => entry.ext.some((ext) => n.endsWith(ext)) && !entry.exclude?.includes(n), linked)) {
           const text = readTextFile(path);
           if (text === null || Buffer.byteLength(text) > MAX_FILE_BYTES) continue;
           add(`${this.prefix}${entry.dir}/${rel}`, `${entry.dir}/${rel}`, { [basename(rel)]: text }, mtime(path), dirname(path));
@@ -263,7 +286,10 @@ export class ToolFilesSource implements ItemSource {
       } else {
         let folders: Dirent[];
         try {
-          folders = readdirSync(join(this.o.home, entry.dir), { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.') && !entry.exclude?.includes(d.name));
+          const all = readdirSync(join(this.o.home, entry.dir), { withFileTypes: true });
+          folders = all.filter((d) => d.isDirectory() && !d.name.startsWith('.') && !entry.exclude?.includes(d.name));
+          // A skill that is a link (into another app's folder, a repository) stays this device's own: never read as deleted.
+          for (const link of all) if (link.isSymbolicLink()) out.skipped.push(`${this.prefix}${entry.dir}/${link.name}`);
         } catch {
           folders = [];
         }
@@ -385,6 +411,20 @@ export class ToolFilesSource implements ItemSource {
     if (!changed) return {};
     writeSynced(path, `${JSON.stringify({ ...settings, extraKnownMarketplaces: extra }, null, 2)}\n`, Date.now());
     return { restart: this.restart() };
+  }
+}
+
+/** A folder's path that holds something else: a link whose target isn't there, or a file. A folder that isn't there at all isn't. */
+function brokenFolder(path: string): boolean {
+  try {
+    lstatSync(path);
+  } catch {
+    return false;
+  }
+  try {
+    return !statSync(path).isDirectory();
+  } catch {
+    return true;
   }
 }
 

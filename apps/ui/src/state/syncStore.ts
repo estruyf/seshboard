@@ -12,7 +12,10 @@ export interface RestartNotice {
 }
 
 /** The dialogs Settings › Sync and backup opens. */
-export type SyncDialog = 'setup' | 'what' | 'profiles' | 'passphrase' | 'recovery' | 'turnOff' | 'unlock';
+export type SyncDialog = 'setup' | 'what' | 'passphrase' | 'recovery' | 'turnOff' | 'unlock';
+
+/** The parts of Settings › Sync and backup, in the list on the left. */
+export type SyncTab = 'overview' | 'profiles' | 'projects' | 'devices' | 'activity';
 
 interface SyncState {
   /** Sync's state from the engine; null until the first answer. */
@@ -23,12 +26,15 @@ interface SyncState {
   /** Sessions that restart once their turn ends (Restart chosen while they worked). */
   afterTurn: ReadonlySet<string>;
   dialog: SyncDialog | null;
+  /** The part that shows, so a link elsewhere (a schedule's Match…) can open the right one. */
+  tab: SyncTab;
   setStatus(status: SyncStatus): void;
   setError(error: string | null): void;
   applied(summary: SyncApplied, now?: number): void;
   dismiss(sessionId: string): void;
   setAfterTurn(sessionId: string, on: boolean): void;
   open(dialog: SyncDialog | null): void;
+  setTab(tab: SyncTab): void;
 }
 
 export const useSync = create<SyncState>()((set) => ({
@@ -37,6 +43,7 @@ export const useSync = create<SyncState>()((set) => ({
   notices: new Map(),
   afterTurn: new Set(),
   dialog: null,
+  tab: 'overview',
   setStatus: (status) => set({ status, error: null }),
   setError: (error) => set({ error }),
   applied: (summary, now = Date.now()) =>
@@ -66,6 +73,7 @@ export const useSync = create<SyncState>()((set) => ({
       return { afterTurn };
     }),
   open: (dialog) => set({ dialog }),
+  setTab: (tab) => set({ tab }),
 }));
 
 type RestartClient = { call(method: 'session.restart', params: { sessionId: string }): Promise<unknown> };

@@ -12,7 +12,10 @@ import {
   type SyncGitCheck,
   type SyncHistoryEntry,
   type SyncIssue,
+  type SyncMatchPreview,
+  type SyncMatchTarget,
   type SyncPreview,
+  type SyncProfilesInfo,
   type SyncProject,
   type SyncStatus,
   type SyncUnlock,
@@ -29,7 +32,9 @@ import type { ItemSource, LocalRead, RestartScope } from './itemSources.ts';
 import { projectOfItem } from './itemIds.ts';
 import { fromProjectRef } from './seshboardItems.ts';
 import { sameSchedule, schedulesComingBack, SHARED_SCHEDULE, type SharedSchedules } from './sharedSchedules.ts';
+import type { ProfileMatches } from './profileMatches.ts';
 import type { ProjectLinker } from './projectLinker.ts';
+import { sharedId } from './profileMap.ts';
 import { firstSyncGroups, reconcile, type BaseEntry, type FirstSync, type LocalItem } from './reconcile.ts';
 import type { SecretVault } from './secretVault.ts';
 import { applyIncluded, includedHash } from './heldItems.ts';
@@ -57,8 +62,13 @@ export interface SyncServiceOptions {
   state: SyncStateStore;
   linker: ProjectLinker;
   vault: SecretVault;
-  /** The item sources for what is chosen now (tools and profiles, memory folders, linked projects, Seshboard). */
-  sources(): ItemSource[];
+  /**
+   * The item sources for what is chosen now (tools and profiles, memory folders, linked projects, Seshboard). `picked`:
+   * profile matches of a dialog, not saved yet.
+   */
+  sources(picked?: Readonly<Record<string, string | null>>): ItemSource[];
+  /** Which profile here stands for which shared one. Without it, profiles go by what `sources` says alone. */
+  matches?: ProfileMatches;
   /** Every source, whatever is chosen (What to sync's counts). */
   allSources?(): ItemSource[];
   /**
@@ -126,6 +136,10 @@ export class SyncService {
   private remoteCount = 0;
   private problems: Array<{ file: string; problem: 'newer' | 'damaged' }> = [];
   private held: LocalRead['held'] = [];
+  /** What needs you about profiles, as the last sync (or a new match) left it. */
+  private matchIssues: SyncIssue[] = [];
+  /** Profiles whose folder isn't there now: nothing of them is read as deleted. */
+  private goneFolders: Array<{ profileId: string; prefix: string; path: string }> = [];
   private missingTokens: Array<{ itemId: string; label: string; servers: string[] }> = [];
   private timer: ReturnType<typeof setInterval> | null = null;
   private settle: ReturnType<typeof setTimeout> | null = null;
@@ -386,6 +400,9 @@ export class SyncService {
       this.remoteIds = new Set(remote.keys());
       this.remoteCount = [...remote.values()].filter((i) => !i.deleted).length;
       if (problems.some((p) => p.problem === 'newer')) this.o.log('info', 'Sync: some items were written by a newer Seshboard and are left as they are.');
+      // Which profile here is which shared one, before anything goes by it.
+      this.o.matches?.look(store, remote);
+      this.o.matches?.prepare();
       // Projects: linked again now and then (it asks git about every known folder).
       if (this.now - this.lastScan > 10 * 60_000 || reason === 'launch' || reason === 'setup') {
         this.lastScan = this.now;
@@ -397,8 +414,10 @@ export class SyncService {
 
       const sources = this.o.sources();
       this.watchSources(sources);
+      const gone = this.settleFolders(sources);
       const included = this.o.state.includedHeld();
-      const reads = await Promise.all(sources.map((s) => s.read().then((r) => applyIncluded(r, included)).catch((error: Error) => (this.o.log('warn', `Sync: reading ${s.prefix} failed: ${error.message}`), { items: [], held: [], skipped: [] }))));
+      // A source that can't be read is left out of this sync: its items were not deleted.
+      const reads: LocalRead[] = await Promise.all(sources.map((s) => s.read().then((r) => applyIncluded(r, included)).catch((error: Error) => (this.o.log('warn', `Sync: reading ${s.prefix} failed: ${error.message}`), { items: [], held: [], skipped: [], skippedUnder: [s.prefix] } satisfies LocalRead))));
       const local = new Map<string, LocalItem>();
       const out = new Set<string>();
       this.held = [];
@@ -409,13 +428,22 @@ export class SyncService {
           out.add(h.id);
         }
         for (const id of read.skipped) out.add(id);
+        gone.push(...(read.skippedUnder ?? []));
       }
       // A file that doesn't read (a newer Seshboard's, or one a drive hasn't finished bringing) is never written over.
       const unreadable = new Set(problems.map((p) => p.file.replace(/\.json$/, '')));
       const ownerOf = (id: string) => sources.find((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix)));
       // What syncs again after its line was off waits for the sync as it is now: this device's last copy of it can be old.
-      const inScope = (id: string) => !out.has(id) && (online || !comingBack.has(id)) && !unreadable.has(store.codec.name(id)) && ownerOf(id) !== undefined && (this.o.partOn?.(id) ?? true);
-      const firstSync: FirstSync = this.o.state.pendingFirstSync() ?? 'merge';
+      const inScope = (id: string) => !out.has(id) && !gone.some((prefix) => id.startsWith(prefix)) && (online || !comingBack.has(id)) && !unreadable.has(store.codec.name(id)) && ownerOf(id) !== undefined && (this.o.partOn?.(id) ?? true);
+      const pendingFirst = this.o.state.pendingFirstSync();
+      const firstSync: FirstSync = pendingFirst ?? 'merge';
+      // A profile matched to another shared one has a first sync of its own.
+      const prefixFirst = pendingFirst ? {} : this.o.state.prefixFirstSync();
+      // What only came here with the shared profile it left is no change of this device's: the synced version wins.
+      const copies = pendingFirst ? {} : this.o.state.matchCopies();
+      const isCopy = (id: string) => id in copies && local.has(id) && contentHash(local.get(id)!.files) === copies[id];
+      const firstSyncOf = (id: string): FirstSync => isCopy(id) ? 'replace' : Object.entries(prefixFirst).find(([prefix]) => id.startsWith(prefix))?.[1] ?? firstSync;
+      const deferred = new Set<string>();
       const deviceId = this.o.state.deviceId();
       const devices = new Map(store.readDevices().map((d) => [d.id, d.name]));
       // Your canvases: a clash in code waits for you; one in settings.json alone merges field by field, as it is data.
@@ -424,7 +452,7 @@ export class SyncService {
         remote,
         base: this.o.state.base(),
         inScope,
-        firstSync,
+        firstSync: firstSyncOf,
         deviceId,
         now: this.now,
         mergeable: (id, mine, theirs) => isMergeableJson(id) || (isCanvasItem(id) && !canvasCodeDiffers(mine.files, theirs.files ?? {})),
@@ -465,6 +493,7 @@ export class SyncService {
             const source = ownerOf(item.id)!;
             const outcome = item.deleted ? await source.remove(item.id) : await source.write(item);
             if (outcome.deferred) {
+              deferred.add(item.id);
               this.o.log('debug', `Sync: ${item.id} waits: ${outcome.deferred}`);
               continue;
             }
@@ -502,7 +531,10 @@ export class SyncService {
               continue;
             }
             const outcome = merged.hash === contentHash(mine.files) ? {} : await ownerOf(theirs.id)!.write(merged);
-            if ('deferred' in outcome && outcome.deferred) continue;
+            if ('deferred' in outcome && outcome.deferred) {
+              deferred.add(theirs.id);
+              continue;
+            }
             // This device's version stays in history (Restore mine); the synced one goes there as the merge replaces it.
             store.saveHistory(newVersion({ id: theirs.id, files: mine.files, updatedAt: mine.modified, deviceId, label: mine.label }));
             store.writeItem(merged, theirs);
@@ -524,7 +556,10 @@ export class SyncService {
             if (before?.version !== item.version) this.o.state.log({ kind: 'conflict', itemId: item.id, label: short(item.label), device: from, detail: 'changed on both devices: this one runs its own version until you choose' });
           } else if (action.type === 'remove') {
             const outcome = await ownerOf(action.local.id)!.remove(action.local.id);
-            if (outcome.deferred) continue;
+            if (outcome.deferred) {
+              deferred.add(action.local.id);
+              continue;
+            }
             if (action.item) bases.push({ id: action.item.id, version: action.item.version, hash: action.item.hash });
             noteRestart(outcome.restart, action.local.label);
             this.o.state.log({ kind: 'removed', itemId: action.local.id, label: short(action.local.label), device: null, detail: 'Replace with synced: it is in the backup' });
@@ -547,6 +582,9 @@ export class SyncService {
         if (rest.length < comingBack.size) this.again = true;
       }
       if (firstSync && this.o.state.pendingFirstSync()) this.o.state.setPendingFirstSync(null);
+      // A new match's first sync is over once nothing of it waits (a Codex session that uses the files holds some back).
+      this.o.state.setPrefixFirstSync(Object.fromEntries(Object.entries(prefixFirst).filter(([prefix]) => [...deferred].some((id) => id.startsWith(prefix)))));
+      this.o.state.setMatchCopies(Object.fromEntries(Object.entries(copies).filter(([id]) => deferred.has(id))));
 
       // Placeholders still in this device's files: tokens to add here.
       this.missingTokens = [];
@@ -559,8 +597,9 @@ export class SyncService {
       // This device's record: when something changed, else now and then (an idle device doesn't commit every few minutes).
       const mine = store.readDevices().find((d) => d.id === deviceId);
       const profileCount = new Set(sources.flatMap((s) => (/^(claude|codex|copilot)\//.test(s.prefix) ? [s.prefix] : []))).size;
-      if (wrote || applied.items.length || !mine || mine.name !== this.deviceName() || mine.appVersion !== this.o.appVersion || mine.profiles !== profileCount || (mine.scheduleRuns === null) !== !this.o.schedules || this.now - mine.lastSyncedAt > DEVICE_RECORD_EVERY_MS) {
-        store.writeDevice({ format: 1, id: deviceId, name: this.deviceName(), os: osOf(this.platform), appVersion: this.o.appVersion, readsFormat: ITEM_FORMAT, lastSyncedAt: this.now, profiles: profileCount, scheduleRuns: this.o.schedules?.runs() ?? null });
+      const profileMap = this.o.matches?.record(this.dataKey) ?? null;
+      if (wrote || applied.items.length || !mine || JSON.stringify(mine.profileMap) !== JSON.stringify(profileMap) || mine.name !== this.deviceName() || mine.appVersion !== this.o.appVersion || mine.profiles !== profileCount || (mine.scheduleRuns === null) !== !this.o.schedules || this.now - mine.lastSyncedAt > DEVICE_RECORD_EVERY_MS) {
+        store.writeDevice({ format: 1, id: deviceId, name: this.deviceName(), os: osOf(this.platform), appVersion: this.o.appVersion, readsFormat: ITEM_FORMAT, lastSyncedAt: this.now, profiles: profileCount, scheduleRuns: this.o.schedules?.runs() ?? null, profileMap });
         wrote = true;
       }
       // With an item from a newer Seshboard here, that Seshboard writes the README: this one would leave its items out.
@@ -573,6 +612,7 @@ export class SyncService {
         // it was read back, so that goes for a cloud drive's folder too.
         if (changes > 0 && (backend.kind === 'git' || actions.some((a) => a.type === 'export' && a.id.startsWith(SHARED_SCHEDULE)))) this.again = true;
       }
+      this.refreshMatches(store);
       for (const entry of restarts.values()) applied.restart.push(entry);
       if (applied.items.length) this.o.applied(applied);
       this.lastError = null;
@@ -589,6 +629,187 @@ export class SyncService {
   }
 
   /**
+   * Before the sources are read: the bases of a profile's items belong to the folder they were synced with. With
+   * another folder behind the same shared profile (a new match, a profile removed and added again), they say nothing
+   * about what is here, and files missing from this folder would read as deleted everywhere. So that is a first sync.
+   * Answers the prefixes whose folder isn't there at all now (a drive that is off), which stay out of this sync.
+   */
+  private settleFolders(sources: ItemSource[]): string[] {
+    const { state } = this.o;
+    const before = state.profileFolders();
+    const folders = { ...(before ?? {}) };
+    const stale = new Set<string>();
+    for (const { prefix, folder } of sources) {
+      if (!folder) continue;
+      if (before && before[prefix] !== folder.path) stale.add(prefix);
+      for (const [other, path] of Object.entries(folders)) {
+        if (path !== folder.path || other === prefix) continue;
+        stale.add(other);
+        delete folders[other];
+      }
+      folders[prefix] = folder.path;
+    }
+    if (stale.size) state.clearBaseOf([...stale]);
+    if (JSON.stringify(folders) !== JSON.stringify(before)) state.setProfileFolders(folders);
+    const bases = state.base();
+    this.goneFolders = sources.flatMap(({ prefix, folder }) => (folder && !existsSync(folder.path) && [...bases].some(([id, b]) => b.hash !== null && id.startsWith(prefix)) ? [{ profileId: folder.profileId, prefix, path: folder.path }] : []));
+    return this.goneFolders.map((g) => g.prefix);
+  }
+
+  /** What Settings says about profiles, again: after a sync, and after a new match. */
+  private refreshMatches(store: SyncStore): void {
+    const { matches } = this.o;
+    if (!matches) return;
+    matches.look(store, store.readItems().items);
+    this.matchIssues = matches.issues(this.dataKey);
+  }
+
+  /** Runs `work` while no sync runs, and holds syncs off until it is done. */
+  private async alone<T>(work: () => Promise<T>): Promise<T> {
+    while (this.running) await this.running.catch(() => {});
+    const result = work();
+    this.running = result.then(
+      () => {},
+      () => {},
+    );
+    try {
+      return await result;
+    } finally {
+      this.running = null;
+    }
+  }
+
+  private requireMatches(): ProfileMatches {
+    if (!this.o.matches) throw new RpcError('UNAVAILABLE', 'Profiles can’t be matched here.');
+    return this.o.matches;
+  }
+
+  /** The shared profiles and which profile of each device stands for which; of a sync about to be joined with `join`. */
+  async profiles(join?: { backend: SyncBackendInput; unlock: SyncUnlock | null }): Promise<SyncProfilesInfo> {
+    const matches = this.requireMatches();
+    if (join) {
+      const { store, dataKey } = await this.openFor(join.backend, join.unlock);
+      if (store) matches.look(store, store.readItems().items);
+      return matches.info(this.deviceName(), dataKey);
+    }
+    return matches.info(this.deviceName(), this.dataKey);
+  }
+
+  /** The shared profile's name a target means, checked: it is there (or new), and no other profile here has it. */
+  private async matchName(profileId: string, to: SyncMatchTarget): Promise<string | null> {
+    const matches = this.requireMatches();
+    const local = matches.local();
+    const mine = local.find((p) => p.profileId === profileId);
+    if (!mine) throw new RpcError('NOT_FOUND', 'That profile is no longer on this device.');
+    if (to.kind === 'none') return null;
+    const id = sharedId(to.name);
+    const there = (await this.profiles()).shared.find((s) => s.tool === mine.tool && s.id === id);
+    if (to.kind === 'shared' && !there) throw new RpcError('NOT_FOUND', 'That shared profile is no longer in the sync.');
+    if (to.kind === 'new' && there) throw new RpcError('INVALID', `${there.name} is a shared profile already. Pick it from the list.`);
+    const other = local.find((p) => p.profileId !== profileId && p.tool === mine.tool && p.shared && sharedId(p.shared) === id);
+    if (other) throw new RpcError('INVALID', `${other.name} is already matched to ${there?.name ?? to.name} on this device. Match that one to another first.`);
+    return there?.name ?? to.name.trim();
+  }
+
+  /**
+   * The files in a profile's folder that only came with the shared profile it leaves (`from`), under their ids in the one
+   * it gets (`to`), with their hash. They were never changed here and that shared profile still has them, so they stay
+   * with it: a fresh copy of Personal's CLAUDE.md must not win over Work's on every device because it was written here
+   * last. None when the shared profile it gets has nothing in the sync yet: then the folder is what it starts with.
+   */
+  private copiesFrom(from: ItemSource | undefined, to: ItemSource | undefined, items: readonly LocalItem[], remote: ReadonlyMap<string, SyncItem>): Record<string, string> {
+    const copies: Record<string, string> = {};
+    if (!from || !to || ![...remote.values()].some((item) => !item.deleted && item.id.startsWith(to.prefix))) return copies;
+    const base = this.o.state.base();
+    const mine = this.o.state.deviceId();
+    for (const item of items) {
+      const there = remote.get(item.id);
+      const hash = contentHash(item.files);
+      if (there && !there.deleted && there.deviceId !== mine && base.get(item.id)?.hash === hash) copies[`${to.prefix}${item.id.slice(from.prefix.length)}`] = hash;
+    }
+    return copies;
+  }
+
+  /** What a new match would do here: the folder against what the sync has under the shared profile, and who uses it. */
+  async previewMatch(profileId: string, to: SyncMatchTarget): Promise<SyncMatchPreview> {
+    const matches = this.requireMatches();
+    const store = this.requireStore();
+    const name = await this.matchName(profileId, to);
+    const find = (picked?: Record<string, string | null>) => this.o.sources(picked).find((s) => s.folder?.profileId === profileId);
+    const source = name === null ? undefined : find({ [profileId]: name });
+    const before = find();
+    const remote = store.readItems().items;
+    const copies = this.copiesFrom(before, source, before ? (await before.read()).items : [], remote);
+    const read: LocalRead = source ? applyIncluded(await source.read(), this.o.state.includedHeld()) : { items: [], held: [], skipped: [] };
+    const out = new Set([...read.skipped, ...read.held.map((h) => h.id)]);
+    const inScope = (id: string) => !!source && id.startsWith(source.prefix) && (source.owns?.(id) ?? true) && !out.has(id) && !read.skippedUnder?.some((p) => id.startsWith(p)) && (this.o.partOn?.(id) ?? true);
+    const groups = firstSyncGroups(new Map(read.items.map((i) => [i.id, i])), remote, inScope, this.o.state.deviceId(), isMergeableJson, (mine, theirs) => sameItemFiles(mine.files, theirs.files ?? {}));
+    const uses = matches.uses(profileId, name);
+    const labels = (entries: Array<{ label: string }>) => entries.map((e) => e.label);
+    return {
+      ...groups,
+      different: groups.different.map((d) => (d.id in copies ? { ...d, newer: 'synced' as const } : d)),
+      onlyHere: groups.onlyHere.filter((d) => !(d.id in copies)),
+      leaving: groups.onlyHere.filter((d) => d.id in copies),
+      held: read.held.map(({ id, label, reason }) => ({ id, label, reason })),
+      uses: { follow: labels(uses.follow), stay: labels(uses.stay), arrive: labels(uses.arrive) },
+    };
+  }
+
+  /**
+   * Matches a profile here to another shared profile, or to none. Its files are backed up, and the bases of both the
+   * shared profile it leaves and the one it gets are forgotten: what is missing here was never deleted, it was another
+   * profile's. Then a sync runs, whose first pass over the new one goes by `mode`.
+   */
+  async setMatch(profileId: string, to: SyncMatchTarget, mode: FirstSync): Promise<SyncProfilesInfo> {
+    const matches = this.requireMatches();
+    const store = this.requireStore();
+    const name = await this.matchName(profileId, to);
+    await this.alone(async () => {
+      const { state } = this.o;
+      const find = () => this.o.sources().find((s) => s.folder?.profileId === profileId);
+      const before = find();
+      const local = matches.local().find((p) => p.profileId === profileId)!;
+      if ((local.shared ?? null) === name && local.shared !== undefined) return;
+      const source = before ?? (name === null ? undefined : this.o.sources({ [profileId]: name }).find((s) => s.folder?.profileId === profileId));
+      const items = source ? (await source.read()).items : [];
+      if (items.length) this.backup(items, 'match', `Backup before matching ${local.name} to ${name ?? 'nothing'}`);
+      const remote = store.readItems().items;
+      matches.rematch(profileId, name);
+      const after = find();
+      const copies = this.copiesFrom(before, after, items, remote);
+      const prefixes = [before?.prefix, after?.prefix].filter((p): p is string => !!p);
+      state.clearBaseOf(prefixes);
+      const folders = { ...(state.profileFolders() ?? {}) };
+      const first = { ...state.prefixFirstSync() };
+      for (const prefix of prefixes) {
+        delete folders[prefix];
+        delete first[prefix];
+      }
+      if (after) {
+        folders[after.prefix] = after.folder!.path;
+        first[after.prefix] = mode;
+      }
+      state.setProfileFolders(folders);
+      state.setPrefixFirstSync(first);
+      const kept = Object.entries(state.matchCopies()).filter(([id]) => !prefixes.some((prefix) => id.startsWith(prefix)));
+      state.setMatchCopies({ ...Object.fromEntries(kept), ...copies });
+      state.log({ kind: 'setup', itemId: null, label: name === null ? `${local.name} doesn’t sync any more` : `${local.name} is matched to ${name}`, device: this.deviceName(), detail: null });
+      this.refreshMatches(store);
+    });
+    await this.syncNow('match');
+    return this.profiles();
+  }
+
+  /** Keep it: the warning about two accounts on one shared profile stays away while both accounts stay the same. */
+  async keepAccounts(key: string): Promise<SyncProfilesInfo> {
+    this.o.state.setAccountsKept([...new Set([...this.o.state.accountsKept(), key])]);
+    if (this.store) this.refreshMatches(this.store);
+    this.emit();
+    return this.profiles();
+  }
+
+  /**
    * Writes the repository's README.md when it is missing or behind, in a commit of its own (Git only; a cloud drive's
    * folder gets none). A README the person wrote (no marker) or a newer Seshboard wrote stays as it is. Answers whether
    * there is a commit to push.
@@ -602,7 +823,7 @@ export class SyncService {
     } catch {
       // None yet.
     }
-    const wanted = syncReadme({ items: items.values(), devices: store.readDevices().map((d) => d.name), encrypted: store.codec.encrypted });
+    const wanted = syncReadme({ items: items.values(), computers: store.readDevices().map((d) => ({ name: d.name, profiles: d.profileMap })), encrypted: store.codec.encrypted });
     const update = readmeUpdate(before, wanted);
     if (!update) return false;
     writeWhole(path, update.text);
@@ -667,13 +888,13 @@ export class SyncService {
     }
   }
 
-  /** Before Replace with synced: every item here, as it is, in the app's data folder. */
-  private backup(items: LocalItem[]): string {
+  /** Before something replaces files here (Replace with synced, a new match): the items as they are, in the app's data folder. */
+  private backup(items: LocalItem[], why = 'replace', label = 'Backup before Replace with synced'): string {
     const dir = join(this.o.dataDir, 'sync', 'backups');
     mkdirSync(dir, { recursive: true });
-    const path = join(dir, `before-replace-${new Date(this.now).toISOString().replace(/[:.]/g, '-')}.json`);
+    const path = join(dir, `before-${why}-${new Date(this.now).toISOString().replace(/[:.]/g, '-')}.json`);
     writeFileSync(path, `${JSON.stringify({ kind: 'seshboard-sync-backup', format: 1, items: items.map(({ id, label, files, modified }) => ({ id, label, files, modified })) }, null, 1)}\n`);
-    this.o.state.log({ kind: 'setup', itemId: null, label: 'Backup before Replace with synced', device: null, detail: path });
+    this.o.state.log({ kind: 'setup', itemId: null, label: short(label), device: null, detail: path });
     return path;
   }
 
@@ -694,6 +915,8 @@ export class SyncService {
       for (const [itemId, c] of Object.entries(this.o.state.canvasConflicts())) {
         issues.push({ key: `canvas:${itemId}`, kind: 'canvasConflict', label: `${canvasNameOf(itemId) ?? itemId} changed on ${c.device} and here`, detail: 'This device runs its own version until you choose which to keep.', itemId, projectId: null });
       }
+      issues.push(...this.matchIssues);
+      for (const g of this.goneFolders) issues.push({ key: `folder:${g.prefix}`, kind: 'profileFolder', label: `The folder ${g.path} isn’t there`, detail: 'Its profile waits until the folder is back. Nothing is deleted on your other devices.', itemId: null, projectId: null, profileId: g.profileId });
       if (this.lastBackend?.signIn) issues.push({ key: 'signIn', kind: 'signIn', label: 'Git sign-in for the sync repository', detail: this.lastBackend.error, itemId: null, projectId: null });
       if (this.lastBackend?.signing) issues.push({ key: 'signing', kind: 'signing', label: 'Commit signing for the sync repository', detail: this.lastBackend.error, itemId: null, projectId: null });
       if (this.stateNow === 'needsUpdate' || this.problems.some((p) => p.problem === 'newer')) issues.push({ key: 'tooOld', kind: 'appTooOld', label: 'Update Seshboard to read newer synced items', detail: null, itemId: null, projectId: null });
@@ -710,7 +933,13 @@ export class SyncService {
       waiting: this.lastBackend?.waiting ?? 0,
       items: this.remoteCount,
       issues,
+      profileNames: this.profileNames(),
     };
+  }
+
+  /** The shared profiles' names by reference, for an item whose profile isn't matched here. */
+  profileNames(): Record<string, string> {
+    return this.o.matches?.names() ?? {};
   }
 
   private emit(): void {
@@ -795,10 +1024,11 @@ export class SyncService {
   }
 
   /** The first sync on this device: what is different, new, only here and the same. */
-  async preview(config: SyncBackendInput, unlock: SyncUnlock | null): Promise<SyncPreview> {
+  async preview(config: SyncBackendInput, unlock: SyncUnlock | null, picked?: Readonly<Record<string, string | null>>): Promise<SyncPreview> {
     const { store, encrypted } = await this.openFor(config, unlock);
     const remote = store?.readItems().items ?? new Map<string, SyncItem>();
-    const sources = this.o.sources();
+    if (store) this.o.matches?.look(store, remote);
+    const sources = this.o.sources(picked);
     const included = this.o.state.includedHeld();
     const reads = await Promise.all(sources.map((s) => s.read().then((r) => applyIncluded(r, included))));
     const local = new Map(reads.flatMap((r) => r.items).map((i) => [i.id, i]));
@@ -855,6 +1085,9 @@ export class SyncService {
     }
     // A new location starts from nothing: every item is a first sync.
     this.o.state.clearBase();
+    this.o.state.setProfileFolders({});
+    this.o.state.setPrefixFirstSync({});
+    this.o.state.setMatchCopies({});
     this.o.state.setBackend(config);
     this.o.state.setEncrypted(encrypted);
     this.o.state.setPendingFirstSync(input.mode);
@@ -934,6 +1167,13 @@ export class SyncService {
     this.o.state.setBackend(null);
     this.o.state.clearBase();
     this.o.state.setPendingFirstSync(null);
+    this.o.state.setPrefixFirstSync({});
+    this.o.state.setMatchCopies({});
+    this.o.state.setProfileFolders({});
+    // The next sync starts with the names again for profiles you haven't matched.
+    this.o.state.setProfilesSettled(false);
+    this.matchIssues = [];
+    this.goneFolders = [];
     this.o.state.setEncrypted(false);
     this.backend = null;
     this.store = null;
