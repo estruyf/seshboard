@@ -13,6 +13,13 @@ export const PERSONAL_MEMORY = 'memory/personal/';
 
 export const projectMemoryPrefix = (projectId: string) => `project-memory/${enc(projectId)}/`;
 
+/**
+ * Seshboard's preferences and themes: one item for all of them, with one time. A device with its defaults that changed
+ * a single setting before it joined (a theme, say) would count as newer for every one, and write its defaults over
+ * every other device. So where this device never synced them, the synced ones win, whatever the times say.
+ */
+export const syncedWinsFirst = (id: string) => id === 'seshboard/preferences' || id === 'seshboard/themes';
+
 /** The project an item belongs to (project memory, a project's Seshboard settings, actions and saved prompts); null for the rest. */
 export function projectOfItem(id: string): string | null {
   const parts = id.split('/');

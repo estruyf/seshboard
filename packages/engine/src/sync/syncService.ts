@@ -435,7 +435,7 @@ export class SyncService {
               // This device's version lost the clash: kept in history, where Restore can bring it back.
               store.saveHistory(newVersion({ id: item.id, files: action.localLost.files, updatedAt: action.localLost.modified, deviceId, label: action.localLost.label }));
               wrote = true;
-              this.o.state.log({ kind: 'conflict', itemId: item.id, label: short(item.label), device: devices.get(item.deviceId) ?? null, detail: 'the newer change won; this device’s version is in history' });
+              this.o.state.log({ kind: 'conflict', itemId: item.id, label: short(item.label), device: devices.get(item.deviceId) ?? null, detail: 'the synced version won; this device’s is in history' });
             }
             bases.push({ id: item.id, version: item.version, hash: item.hash });
             const from = devices.get(item.deviceId) ?? 'another device';

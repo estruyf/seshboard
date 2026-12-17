@@ -142,6 +142,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A device that joins your sync no longer overwrites your preferences.** If you changed a setting on a new device before it joined, such as its theme, all its Seshboard preferences counted as newer and replaced those on your other devices. It now takes your synced preferences and themes when it joins. Its own stay in the history, where **Restore mine** in Settings › Sync brings them back.
 - **Room above The session and Ask … instead on your phone.** In a companion job's thread, the switch above the message box now has space above it, so the conversation no longer runs into it.
 - **A review trigger starts again when you are asked again right after your review.** If the author asked for your review again within a few minutes of it, before the next check, no new session started. The trigger now sees a request that comes after your last review as new. It still waits while the earlier session works or waits for you.
 - **Triggers no longer pause when you are offline.** gh's "error connecting to api.github.com" counted as a failed check about the trigger, so five checks in a row paused it. It now counts as being offline, like other network errors, and checks go on when you are back.

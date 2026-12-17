@@ -433,7 +433,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
         {preview.different.length > 0 && (
           <ul className="grid gap-0.5">
             {preview.different.slice(0, 8).map((d) => (
-              <SyncRow key={d.id} title={d.label} detail={mode === 'replace' ? 'The synced version replaces yours' : d.newer === 'merged' ? 'Merged: both sides kept, key by key; where both changed a setting, the newer file’s value' : d.newer === 'here' ? 'Yours is newer: it is kept and synced' : 'The synced version is newer: it replaces yours, which stays in history'} />
+              <SyncRow key={d.id} title={d.label} detail={mode === 'replace' ? 'The synced version replaces yours' : d.newer === 'merged' ? 'Merged: both sides kept, key by key; where both changed a setting, the newer file’s value' : d.newer === 'here' ? 'Yours is newer: it is kept and synced' : 'The synced version replaces yours, which stays in history'} />
             ))}
           </ul>
         )}
@@ -441,7 +441,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
       <RadioGroup label="How to start" className="grid gap-2">
         <Radio checked={mode === 'merge'} onSelect={() => setMode('merge')} dataAttrs={{ 'data-sync-mode': 'merge' }}>
           <span className="text-ui text-text">Merge</span>
-          <span className="block text-meta text-muted">The newest version of each item wins. Things only on this device are kept and synced.</span>
+          <span className="block text-meta text-muted">The newest version of each item wins, and Seshboard's preferences and themes come from the sync. Things only on this device are kept and synced.</span>
         </Radio>
         <Radio checked={mode === 'replace'} onSelect={() => setMode('replace')} dataAttrs={{ 'data-sync-mode': 'replace' }}>
           <span className="text-ui text-text">Replace with synced</span>

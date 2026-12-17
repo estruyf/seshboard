@@ -67,6 +67,19 @@ describe('reconcile', () => {
     expect(run({ L: local('mine', 0), R: theirs })).toMatchObject([{ type: 'import' }]);
   });
 
+  it("never synced here: the synced preferences and themes win, also over a later change here; after that the newer wins", () => {
+    for (const id of ['seshboard/preferences', 'seshboard/themes']) {
+      const theirs = newVersion({ id, files: { 'x.json': 'theirs' }, updatedAt: 10, deviceId: 'other', label: id });
+      const mine: LocalItem = { id, label: id, files: { 'x.json': 'mine' }, modified: 20 };
+      const go = (remote: SyncItem | null, base: BaseEntry | null) => reconcile({ local: new Map([[id, mine]]), remote: new Map(remote ? [[id, remote]] : []), base: new Map(base ? [[id, base]] : []), inScope: () => true, firstSync: 'merge', deviceId: 'me', now: 1000 });
+      expect(go(theirs, null)).toMatchObject([{ type: 'import', localLost: { files: { 'x.json': 'mine' } } }]);
+      expect(firstSyncGroups(new Map([[id, mine]]), new Map([[id, theirs]]), () => true, 'me').different).toMatchObject([{ newer: 'synced' }]);
+      // The first device of a sync still sends its own, and a change after the first sync goes out.
+      expect(go(null, null)).toMatchObject([{ type: 'export' }]);
+      expect(go(theirs, baseOf(theirs))).toMatchObject([{ type: 'export', updatedAt: 20 }]);
+    }
+  });
+
   it('merges a JSON settings file both sides changed, or a first sync with Merge, but not with Replace', () => {
     const id = 'claude/personal/settings.json';
     const item = (text: string, at: number) => newVersion({ id, files: { 'settings.json': text }, updatedAt: at, deviceId: 'other', label: 'settings.json' });

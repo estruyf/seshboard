@@ -589,11 +589,11 @@ function ActivityRow({ entry, now, client, onChanged }: { entry: SyncActivityEnt
   );
 }
 
-/** One line of the activity: "Kept MacBook Air's newer settings.json. Yours is in history." */
+/** One line of the activity: "Kept MacBook Air's settings.json. Yours is in history." */
 function activityText(entry: SyncActivityEntry): string {
   switch (entry.kind) {
     case 'conflict':
-      return `Kept ${entry.device ? `${entry.device}'s` : 'the'} newer ${entry.label}. Yours is in history.`;
+      return `Kept ${entry.device ? `${entry.device}'s` : 'the synced'} ${entry.label}. Yours is in history.`;
     case 'imported':
       return `${entry.label} changed${entry.detail ? `, ${entry.detail}` : ''}`;
     case 'exported':

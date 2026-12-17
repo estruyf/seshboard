@@ -1,3 +1,4 @@
+import { syncedWinsFirst } from './itemIds.ts';
 import { contentHash, isNewer, type ItemFiles, type SyncItem } from './itemFormat.ts';
 
 /**
@@ -7,6 +8,8 @@ import { contentHash, isNewer, type ItemFiles, type SyncItem } from './itemForma
  *
  * - Only one side changed since the base: that side's version goes to the other.
  * - Both changed: the newer change wins (`isNewer`, the same answer on every device), the other goes to history.
+ * - Both have it and this device never synced it: the same, except Seshboard's preferences and themes, where the synced
+ *   ones win (`syncedWinsFirst`), so a device that joins never writes its own over every other device's.
  * - An edit beats a delete: a tombstone never removes a change made after the base, and a change made here is
  *   exported again over a tombstone.
  * - A file missing from the sync location is never a delete: the local version is written again.
@@ -77,6 +80,12 @@ export interface ReconcileInput {
 
 const hashOf = (item: LocalItem) => contentHash(item.files);
 
+/**
+ * Whether this device's version wins where both sides have the item and this device never synced it. A time of 0 is a
+ * version whose history isn't known (preferences reported for the first time): it never wins.
+ */
+const localWinsFirst = (local: LocalItem, remote: SyncItem, deviceId: string) => !syncedWinsFirst(local.id) && local.modified > 0 && isNewer({ updatedAt: local.modified, deviceId, version: '' }, remote);
+
 export function reconcile(input: ReconcileInput): SyncAction[] {
   const { local, remote, base } = input;
   const ids = new Set([...local.keys(), ...remote.keys(), ...base.keys()]);
@@ -117,8 +126,6 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
         actions.push(replace ? { type: 'remove', local: L, item: R } : exportLocal());
         continue;
       }
-      // A time of 0 is a local version whose history isn't known (preferences reported for the first time): the synced
-      // one wins over it.
       if (!replace && input.mergeable?.(id, L, R)) {
         actions.push({ type: 'merge', local: L, item: R, base: null });
         continue;
@@ -127,7 +134,7 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
         actions.push({ type: 'conflict', local: L, item: R });
         continue;
       }
-      const localWins = !replace && L.modified > 0 && isNewer({ updatedAt: L.modified, deviceId: input.deviceId, version: '' }, R);
+      const localWins = !replace && localWinsFirst(L, R, input.deviceId);
       actions.push(localWins ? exportLocal() : { type: 'import', item: R, localLost: L });
       continue;
     }
@@ -198,7 +205,7 @@ export function firstSyncGroups(local: ReadonlyMap<string, LocalItem>, remote: R
     const live = R && !R.deleted ? R : null;
     if (L && live) {
       if (hashOf(L) === live.hash || equivalent(L, live)) groups.same.push({ id, label: L.label });
-      else groups.different.push({ id, label: L.label, newer: mergeable(id) ? 'merged' : L.modified > 0 && isNewer({ updatedAt: L.modified, deviceId, version: '' }, live) ? 'here' : 'synced' });
+      else groups.different.push({ id, label: L.label, newer: mergeable(id) ? 'merged' : localWinsFirst(L, live, deviceId) ? 'here' : 'synced' });
     } else if (L) groups.onlyHere.push({ id, label: L.label });
     else if (live) groups.incoming.push({ id, label: live.label });
   }

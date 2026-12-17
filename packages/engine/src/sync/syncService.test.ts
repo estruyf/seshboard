@@ -912,6 +912,31 @@ describe("Seshboard's preferences", () => {
     await a.service.syncNow();
     expect(a.state.appSettings()?.preferences).toEqual({ theme: 'light', sidebarStyle: 'compact' });
   });
+
+  it('a device that changed one setting before it joined does not write its defaults over the others', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A', { seshboard: true });
+    const b = device('B', { seshboard: true });
+    const theirs = { theme: 'dark', keepAwake: false, browserSearch: 'google' };
+    a.state.reportAppSettings({ ...theirs, theme: 'system' }, [], 1_000);
+    a.state.reportAppSettings(theirs, [], 5_000);
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    // B: its defaults, then a theme picked while sync is still off, later than A's last change.
+    b.state.reportAppSettings({ theme: 'system', keepAwake: true, browserSearch: 'off' }, [], Date.now() - 1_000);
+    const mine = { theme: 'light', keepAwake: true, browserSearch: 'off' };
+    b.state.reportAppSettings(mine, [], Date.now());
+    expect(b.state.appSettings()!.preferencesAt).toBeGreaterThan(5_000);
+    const preview = await b.service.preview({ kind: 'folder', path: shared }, null);
+    expect(preview.different.find((d) => d.id === 'seshboard/preferences')).toMatchObject({ newer: 'synced' });
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(b.state.appSettings()?.preferences).toEqual(theirs);
+    await a.service.syncNow();
+    expect(a.state.appSettings()?.preferences).toEqual(theirs);
+    // B's own are in history: Restore mine brings them back, then on every device.
+    await b.service.restoreMine('seshboard/preferences');
+    await a.service.syncNow();
+    expect(a.state.appSettings()?.preferences).toEqual(mine);
+  });
 });
 
 describe("the clone in Seshboard's folder", GIT, () => {
