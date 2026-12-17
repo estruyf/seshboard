@@ -23,7 +23,7 @@ import { lineOf, partOf } from './syncWiring.ts';
 
 // Which computer runs a synced schedule, with two (or three) computers, each with its own database, scheduler and clone
 // of one real Git repository. Git in here takes a while on a busy CI runner.
-const GIT = { timeout: 60_000 };
+const GIT = { timeout: 180_000 };
 
 const saved = { tz: process.env.TZ, global: process.env.GIT_CONFIG_GLOBAL, system: process.env.GIT_CONFIG_NOSYSTEM };
 let configDir = '';
