@@ -40,7 +40,14 @@ function setup(maxBytes?: number, skipBytes?: number) {
   mkdirSync(join(dir, 'projects', '-tmp-project'), { recursive: true });
   const file = join(dir, 'projects', '-tmp-project', `${SESSION}.jsonl`);
   const cache = new TranscriptCache({ ...(maxBytes !== undefined ? { maxBytes } : {}), ...(skipBytes !== undefined ? { skipBytes } : {}) });
-  const scope = async <T>(fn: () => Promise<T>) => {
+  // One read at a time, as the engine's lane does: the folder is in the environment, which the two reads share.
+  let lane: Promise<unknown> = Promise.resolve();
+  const scope = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = lane.then(() => inFolder(fn));
+    lane = run.catch(() => {});
+    return run;
+  };
+  const inFolder = async <T>(fn: () => Promise<T>) => {
     const before = process.env.CLAUDE_CONFIG_DIR;
     process.env.CLAUDE_CONFIG_DIR = dir;
     try {
