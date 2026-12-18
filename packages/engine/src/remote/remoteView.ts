@@ -213,7 +213,10 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
   const listedIds = new Set(sessions.map((s) => s.id));
   const orchestrators = {
     ...(options.orchestrators ? { orchestrators: remoteOrchestrators(options.orchestrators, listedIds) } : {}),
-    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames, options.remoteStarted, prompts, jobFollowUps(options, flags), (id) => flags.get(id)?.companionNews === 'decision') } : {}),
+    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames, options.remoteStarted, prompts, jobFollowUps(options, flags), (id) => flags.get(id)?.companionNews === 'decision', (id) => {
+          const summary = flags.get(id);
+          return summary ? jobDoneAt(summary) : null;
+        }) } : {}),
   };
   if (!options.runs) return { sessions, prompts, ...orchestrators };
   const now = options.now ?? Date.now();
@@ -236,14 +239,21 @@ export interface RemoteStarted {
 export type JobFollowUps = (companionId: string, sessionId: string) => { kind: 'question' | 'uncommitted' | 'unpushed' | 'next'; label: string } | null;
 
 /**
+ * When a job's session was marked Done (by you, or by its merged pull request, `mergedDone.ts`), as the app's
+ * `markedDoneAt` reads it: marked after its last activity. Null while it isn't (reopened, or new activity since).
+ */
+export const jobDoneAt = (summary: Pick<SessionSummary, 'updatedAt' | 'archivedAt'>): number | null => (summary.archivedAt !== null && summary.archivedAt >= summary.updatedAt ? summary.archivedAt : null);
+
+/**
  * Each job's pending work as the app works it out for its panel (`followUpOf`): what git found it left, its latest
  * briefing, and Done in the companion's seen map. Only a session this computer indexed has one.
  */
-export function jobFollowUps(options: Pick<ListOptions, 'looseEnds' | 'catchUp' | 'companionSeen'>, summaries: ReadonlyMap<string, Pick<SessionSummary, 'updatedAt' | 'mergedPr'>>): JobFollowUps {
+export function jobFollowUps(options: Pick<ListOptions, 'looseEnds' | 'catchUp' | 'companionSeen'>, summaries: ReadonlyMap<string, Pick<SessionSummary, 'updatedAt' | 'mergedPr' | 'archivedAt'>>): JobFollowUps {
   const seen = new Map<string, Readonly<Record<string, number>>>();
   return (companionId, sessionId) => {
     const summary = summaries.get(sessionId);
-    if (!summary) return null;
+    // Marked Done, the job is closed on purpose: nothing is pending until it is reopened.
+    if (!summary || jobDoneAt(summary) !== null) return null;
     if (!seen.has(companionId)) seen.set(companionId, options.companionSeen?.(companionId) ?? {});
     const found = followUpOf({
       looseEnds: options.looseEnds?.get(sessionId) ?? [],
@@ -269,6 +279,7 @@ export function remoteCompanions(
   prompts: readonly Pick<RemotePrompt, 'sessionId'>[] = [],
   followUps: JobFollowUps = () => null,
   decides: (chatId: string) => boolean = () => false,
+  doneAtOf: (sessionId: string) => number | null = () => null,
 ): RemoteCompanion[] {
   const local = new Map(sessions.map((s) => [s.id, s.status]));
   const asking = new Set(prompts.map((p) => p.sessionId));
@@ -314,7 +325,8 @@ export function remoteCompanions(
             }
           : undefined;
         const followUp = s.sessionId.startsWith('remote:') ? null : followUps(c.id, s.sessionId);
-        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.pr ? { pr: s.pr } : {}), ...(followUp ? { followUp } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
+        const doneAt = s.sessionId.startsWith('remote:') ? null : doneAtOf(s.sessionId);
+        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.pr ? { pr: s.pr } : {}), ...(followUp ? { followUp } : {}), ...(doneAt !== null ? { doneAt } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
       }),
       suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
       questions: (c.questions ?? []).slice(-50).map((q) => ({ id: q.id, job: q.job, question: q.question, choices: q.choices, askedAt: q.askedAt, later: q.state === 'later' })),

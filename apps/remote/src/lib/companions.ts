@@ -116,13 +116,15 @@ export function companionPanelView(
   const byKey = new Map(sessions.map((s) => [s.id, s]));
   const elsewhere = new Map<string, NonNullable<NonNullable<ListedCompanion['startedSessions']>[number]['computer']>>();
   const started: StartedLike[] = [];
-  // What each job here still has pending, as its computer says (`followUp`).
+  // What each job here still has pending, as its computer says (`followUp`), and when one was marked Done (`doneAt`).
   const pending = new Map<string, string>();
+  const doneAt = new Map<string, number>();
   if (companion.startedSessions) {
     for (const s of companion.startedSessions) {
       const key = keyOf(companion.computer, s.id);
       if (s.computer) elsewhere.set(key, s.computer);
       if (s.followUp) pending.set(key, s.followUp.label);
+      if (typeof s.doneAt === 'number') doneAt.set(key, s.doneAt);
       started.push({ sessionId: key, title: s.title, projectRoot: s.computer?.projectName ?? byKey.get(key)?.projectName ?? '', startedAt: s.startedAt });
     }
   } else {
@@ -138,9 +140,14 @@ export function companionPanelView(
     const s = byKey.get(key);
     return s ? sessionPanelStatus(s, false) : undefined;
   };
-  const updatedAtOf = (key: string) => (elsewhere.has(key) ? (elsewhere.get(key)!.updatedAt ?? null) : (byKey.get(key)?.updatedAt ?? null));
+  // Marked Done: then, so Done today lists a job closed today.
+  const updatedAtOf = (key: string) => {
+    const at = elsewhere.has(key) ? (elsewhere.get(key)!.updatedAt ?? null) : (byKey.get(key)?.updatedAt ?? null);
+    const done = doneAt.get(key);
+    return done === undefined ? at : Math.max(at ?? 0, done);
+  };
   const requests = prompts.map((p, i) => ({ requestId: String(i), sessionId: p.sessionId, toolName: '', input: null, createdAt: 0 }));
-  const sections = companionPanel({ sessionId: companion.sessionKey, started }, statusOf, updatedAtOf, requests, now, (key) => (pending.has(key) ? 'follow-up' : null));
+  const sections = companionPanel({ sessionId: companion.sessionKey, started }, statusOf, updatedAtOf, requests, now, (key) => (doneAt.has(key) ? 'done' : pending.has(key) ? 'follow-up' : null));
   const row = (s: PanelSession, followUp = false): PanelRow => {
     const there = elsewhere.get(s.sessionId);
     const listed = byKey.get(s.sessionId);
@@ -158,7 +165,8 @@ export function companionPanelView(
   const toReview = sections.toReview.map((s) => row(s));
   const toFollowUp = sections.toFollowUp.map((s) => row(s, true));
   const running = sections.running.map((s) => row(s));
-  const doneToday = sections.doneToday.map((s) => row(s));
+  // Marked Done while unread: Done, not To review.
+  const doneToday = sections.doneToday.map((s) => ({ ...row(s), ...(doneAt.has(s.sessionId) ? { state: 'done' as const } : {}) }));
   const ownAsks = sections.own.length > 0;
   const waiting = needs.filter((r) => r.state === 'waiting').length + (ownAsks ? 1 : 0);
   const review = toReview.length;

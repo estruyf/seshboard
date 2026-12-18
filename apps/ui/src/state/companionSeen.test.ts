@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applySeen, baselineSeen, markSeen, SEEN_DWELL_MS, seenNow, sinceYouLooked, trackHalf, trayNews } from './companionSeen.ts';
+import { applySeen, baselineSeen, markSeen, SEEN_DWELL_MS, seenNow, seenThrough, sinceYouLooked, trackHalf, trayNews } from './companionSeen.ts';
 
 describe('what you have seen of a companion’s jobs', () => {
   it('marks a job seen up to a time, never back', () => {
@@ -89,4 +89,32 @@ describe('the tray’s NEW dots (board 17)', () => {
     expect([...news.states]).toEqual(['review']);
     expect(trayNews(jobs, { a: 30, b: 10 }).jobs.size).toBe(0);
   });
+
+  it('keeps NEW until the thread is opened (seen), the session is read anywhere, or it is Done', () => {
+    const jobs = [{ id: 'a', state: 'review' as const, lastAt: 30 }];
+    expect(trayNews(jobs, {}).jobs.size).toBe(1);
+    // Read in the sidebar, Open full or on another computer.
+    expect(trayNews(jobs, { 'read:a': 31 }).jobs.size).toBe(0);
+    // Closed with Done here, or its session marked Done anywhere.
+    expect(trayNews(jobs, { 'done:a': 31 }).jobs.size).toBe(0);
+    expect(trayNews([{ ...jobs[0]!, state: 'done' as const, doneAt: 31 }], {}).jobs.size).toBe(0);
+    // Something new after it: NEW again.
+    expect(trayNews([{ ...jobs[0]!, lastAt: 40 }], { 'read:a': 31 }).jobs.size).toBe(1);
+  });
+
+  it('counts a session read anywhere as seen: all of it once finished and read, else up to when you viewed it', () => {
+    const jobs = [{ id: 'a', state: 'follow-up' as const, lastAt: 30 }];
+    expect(trayNews([{ ...jobs[0]!, readAt: Number.POSITIVE_INFINITY }], {}).jobs.size).toBe(0);
+    expect(trayNews([{ ...jobs[0]!, state: 'running' as const, readAt: 25 }], {}).jobs.size).toBe(1);
+    expect(trayNews([{ ...jobs[0]!, state: 'running' as const, readAt: 35 }], {}).jobs.size).toBe(0);
+  });
+
+  it('gives the overview a map with each job seen up to when you saw, read or closed it', () => {
+    const seen = { a: 10, '*': 1 };
+    const through = seenThrough(seen, [{ id: 'a', doneAt: 20 }, { id: 'b', readAt: 15 }, { id: 'c' }]);
+    expect(through).toEqual({ a: 20, b: 15, '*': 1 });
+    // Nothing later than the map has: the same map.
+    expect(seenThrough(seen, [{ id: 'a', doneAt: 5 }])).toBe(seen);
+  });
 });
+

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PIPELINES, defaultWork, checkRemoteSessions, RemoteSessions, type ApprovalCard, type ApprovalChoice, type NamedCompanion, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
-import { agentLinksOf, jobFollowUps, leaveOutVisuals, projectIdOf, providerModelLists, remoteArchived, remoteCompanions, remotePrompt, remoteMessage, remoteRuns, remoteSessions, REMOTE_SESSION_LIMIT, type LinkWithComputer } from './remoteView.ts';
+import { agentLinksOf, jobDoneAt, jobFollowUps, leaveOutVisuals, projectIdOf, providerModelLists, remoteArchived, remoteCompanions, remotePrompt, remoteMessage, remoteRuns, remoteSessions, REMOTE_SESSION_LIMIT, type LinkWithComputer } from './remoteView.ts';
 
 const msg = (role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks']): TranscriptMessage => ({ uuid: 'm1', role, timestamp: 1, parentToolUseId: null, model: null, blocks });
 const user = (text: string) => remoteMessage(msg('user', [{ type: 'text', text }]));
@@ -358,10 +358,29 @@ describe('remoteCompanions', () => {
         // w3 was closed with Done after its last activity.
         companionSeen: () => ({ 'done:w3': 50 }),
       },
-      new Map([['w1', { updatedAt: 10, mergedPr: null }], ['w2', { updatedAt: 10, mergedPr: null }], ['w3', { updatedAt: 40, mergedPr: null }]]),
+      new Map([['w1', { updatedAt: 10, mergedPr: null, archivedAt: null }], ['w2', { updatedAt: 10, mergedPr: null, archivedAt: null }], ['w3', { updatedAt: 40, mergedPr: null, archivedAt: null }]]),
     );
     const [companion] = remoteCompanions([nova as never], [{ id: 'w1', status: 'idle' }, { id: 'w2', status: 'idle' }, { id: 'w3', status: 'idle' }], new Map(), undefined, [], followUps);
     expect(companion!.startedSessions!.map((s) => [s.id, s.followUp ?? null])).toEqual([['w1', { kind: 'uncommitted', label: 'Uncommitted changes' }], ['w2', null], ['w3', null]]);
+    expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [companion] }).success).toBe(true);
+  });
+
+  it("sends when a job's session was marked Done, so the phone lists it under Done with nothing pending", () => {
+    const nova = { id: 'c1', name: 'Nova', projects: null, profileId: null, model: null, effort: null, instructions: '', sessionId: null, paused: false, folder: '/f', createdAt: 1, started: [{ sessionId: 'w1', title: 'Done', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const, lane: 0 }, { sessionId: 'w2', title: 'Reopened', projectRoot: '/work/app', startedAt: 3, kind: 'worker' as const, lane: 0 }, { sessionId: 'remote:m1:x1', title: 'There', projectRoot: '/work/app', startedAt: 4, kind: 'worker' as const, lane: 0 }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, work: defaultWork(), usage: { wakes: 0, tokens: 0 }, sources: [], duties: [], lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], pinnedToRail: false, railOrder: null };
+    // w1 marked Done after its last activity, with changes not committed; w2 had a message after it was marked Done.
+    const summaries = new Map([['w1', { updatedAt: 10, mergedPr: null, archivedAt: 20 }], ['w2', { updatedAt: 30, mergedPr: null, archivedAt: 20 }]]);
+    const followUps = jobFollowUps({ looseEnds: new Map([['w1', [{ kind: 'uncommitted' as const, files: 2 }]], ['w2', [{ kind: 'uncommitted' as const, files: 1 }]]]), catchUp: () => null, companionSeen: () => ({}) }, summaries);
+    const doneAt = (id: string) => {
+      const summary = summaries.get(id);
+      return summary ? jobDoneAt(summary) : null;
+    };
+    const [companion] = remoteCompanions([nova as never], [{ id: 'w2', status: 'idle' }], new Map(), undefined, [], followUps, () => false, doneAt);
+    expect(companion!.startedSessions!.map((s) => [s.id, s.doneAt ?? null, s.followUp?.kind ?? null])).toEqual([
+      ['w1', 20, null],
+      ['w2', null, 'uncommitted'],
+      // Its own computer says; this one never guesses.
+      ['remote:m1:x1', null, null],
+    ]);
     expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [companion] }).success).toBe(true);
   });
 

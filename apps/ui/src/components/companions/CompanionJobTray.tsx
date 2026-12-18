@@ -404,9 +404,10 @@ function TrayJobCard({ job, fresh, overview }: { job: ChatJob; fresh: boolean; o
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="min-w-0 truncate text-ui font-semibold text-text">{job.title}</span>
+          {/* Something came in that you haven't seen: NEW until its thread is opened, its session read, or it is Done. */}
           {fresh && (
-            <span className="size-1.5 shrink-0 rounded-full bg-warn" data-job-tray-new>
-              <span className="sr-only">New</span>
+            <span className="shrink-0 rounded bg-warn/15 px-1.5 text-meta font-semibold text-warn" data-job-tray-new>
+              NEW
             </span>
           )}
         </span>

@@ -106,8 +106,8 @@ export function startOfDay(now: number): number {
 /**
  * The companion's world in the panel's sections. `statusOf` gives each session's state as its row does; `updatedAtOf`
  * when something last happened in it (null when it isn't listed yet). `reviewOf` keeps a finished one that is read in
- * To review (`'review'`: held while open) or puts it in To follow up (`'follow-up'`: work still pending); without it,
- * only an unread one is to review. `entries` pins when each job entered its group (`enteredGroup`), so Needs you, To
+ * To review (`'review'`: held while open), puts it in To follow up (`'follow-up'`: work still pending), or in Done
+ * (`'done'`: its session marked Done, read or not); without it, only an unread one is to review. `entries` pins when each job entered its group (`enteredGroup`), so Needs you, To
  * review, To follow up and Done today keep their order while the jobs change; keep it between calls.
  */
 export function companionPanel(
@@ -116,7 +116,7 @@ export function companionPanel(
   updatedAtOf: (sessionId: string) => number | null,
   requests: Iterable<RequestLike>,
   now: number,
-  reviewOf?: (sessionId: string) => 'review' | 'follow-up' | null,
+  reviewOf?: (sessionId: string) => 'review' | 'follow-up' | 'done' | null,
   entries?: GroupEntries,
 ): CompanionPanelSections {
   const own: OwnRequest[] = [];
@@ -139,8 +139,10 @@ export function companionPanel(
     if (status === 'needs-you' || status === 'error') needs.push(entry);
     else if (status === 'running' || status === 'background') running.push(entry);
     else {
-      // Unread is to review, whatever it has pending; read, its review state says where it waits.
-      const review = status === 'unread' ? 'review' : (reviewOf?.(s.sessionId) ?? null);
+      // Marked Done is done, read or not; unread is to review, whatever it has pending; read, its review state says
+      // where it waits.
+      const said = reviewOf?.(s.sessionId) ?? null;
+      const review = said === 'done' ? 'done' : status === 'unread' ? 'review' : said;
       if (review === 'review') toReview.push(entry);
       else if (review === 'follow-up') toFollowUp.push(entry);
       else if (entry.at >= day) doneToday.push(entry);

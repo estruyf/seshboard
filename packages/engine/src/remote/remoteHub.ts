@@ -915,7 +915,7 @@ export class RemoteHub {
     this.server.each((rpc) => rpc.emit('companion.cards', { id, cards: remote }));
   }
 
-  /** What you have seen of a companion's jobs changed: every paired phone hears, so its NEW and echoes follow. */
+  /** What you have seen of a companion's jobs changed: every paired phone hears, so its NEW follows. */
   companionSeenChanged(id: string, seen: Readonly<Record<string, number>>): void {
     this.server.each((rpc) => rpc.emit('companion.seen', { id, seen: { ...seen } }));
   }

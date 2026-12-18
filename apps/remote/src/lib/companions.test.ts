@@ -93,6 +93,30 @@ describe('companions on the phone', () => {
     expect(panel.line).toBe('1 to review · 1 to follow up');
   });
 
+  it("lists a job whose session was marked Done under Done today, read or not, though it left the computer's list", () => {
+    const [nova] = listCompanions([
+      {
+        id: 'a',
+        sessions: {
+          companions: [
+            companion({
+              started: ['w1', 'w2'],
+              startedSessions: [
+                // Marked Done on the computer while unread and with changes not committed: it has left the list.
+                { id: 'w1', title: 'Closed', startedAt: NOW - 100, doneAt: NOW - 5 },
+                { id: 'w2', title: 'Unread', startedAt: NOW - 90 },
+              ],
+            }),
+          ],
+        },
+      },
+    ]);
+    const panel = companionPanelView(nova!, [{ id: 'a:w2', title: 'Unread', projectName: 'app', status: 'unread', updatedAt: NOW - 20 }], [], NOW);
+    expect(panel.toReview.map((r) => r.key)).toEqual(['a:w2']);
+    expect(panel.doneToday.map((r) => [r.key, r.state])).toEqual([['a:w1', 'done']]);
+    expect(panel.line).toBe('1 to review');
+  });
+
   it('lists the sessions it started on other computers, labelled with the computer and their last state there', () => {
     const [nova] = listCompanions([
       {

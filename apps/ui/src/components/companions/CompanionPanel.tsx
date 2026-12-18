@@ -25,9 +25,10 @@ import { laneVars, REVIEW_TEXT } from './CompanionOverview.tsx';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { useCompanionSeen } from '../../state/companionSeenStore.ts';
+import { seenUpTo } from '../../state/companionSeen.ts';
 import { openJobAtQuestion, openJobThread } from '../../state/companionViewActions.ts';
 import { useAvatarState, useCompanionMoment, useStatusOf } from './useCompanionFace.ts';
-import { useJobReviews } from '../../state/useJobReview.ts';
+import { doneTouchedAt, useJobReviews } from '../../state/useJobReview.ts';
 
 const NO_COMPUTERS: never[] = [];
 
@@ -82,7 +83,7 @@ export function useCompanionMenu(companion: NamedCompanion): { openBelow(el: HTM
 }
 
 /** A job's review state as the panel's sections take it: To review, To follow up, or neither. */
-const PANEL_REVIEW = { 'to-review': 'review', 'follow-up': 'follow-up', none: null } as const;
+const PANEL_REVIEW = { 'to-review': 'review', 'follow-up': 'follow-up', done: 'done', none: null } as const;
 
 /**
  * The panel of a companion's view (#424, board 8): its face and state (a click opens its chat), and its world in
@@ -116,7 +117,7 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   const seen = useCompanionSeen(companion.id);
   const sections = useMemo(
     // A job read today (or closed with Done) counts as touched today: Done today lists it (`jobTouchedAt`).
-    () => companionPanel(companion, statusOf, (sid) => jobTouchedAt(seen, sid, rowOf.get(sid)?.updatedAt ?? null), permissions.values(), now, (sid) => PANEL_REVIEW[reviews.get(sid)?.review ?? 'none'], jobGroupEntries),
+    () => companionPanel(companion, statusOf, (sid) => doneTouchedAt(jobTouchedAt(seen, sid, rowOf.get(sid)?.updatedAt ?? null), reviews.get(sid)), permissions.values(), now, (sid) => PANEL_REVIEW[reviews.get(sid)?.review ?? 'none'], jobGroupEntries),
     [companion, statusOf, rowOf, permissions, now, reviews, seen],
   );
   const order = useMemo(() => [...sections.needs, ...sections.toReview, ...sections.toFollowUp, ...sections.running, ...sections.doneToday].map((s) => s.sessionId), [sections]);
@@ -126,7 +127,7 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   const chatShown = !!companion.sessionId && selectedId === companion.sessionId;
   // A job's thread open beside the chat: its row is the selected one. NEW: something in it you haven't seen.
   const openJob = useCompanionThread((s) => (companion.sessionId && chatShown ? (s.open[companion.sessionId] ?? null) : null));
-  const jobLastAt = useCompanionThread((s) => (companion.sessionId ? s.lastAt[companion.sessionId] : undefined));
+  const jobNewsAt = useCompanionThread((s) => (companion.sessionId ? s.newsAt[companion.sessionId] : undefined));
   const laneOf = useMemo(() => new Map(companion.started.map((s) => [s.sessionId, s.lane])), [companion.started]);
 
   const sessionRows = (list: typeof sections.needs, section: string) =>
@@ -135,7 +136,9 @@ function Panel({ companion }: { companion: NamedCompanion }) {
       if (!row) return [];
       // A session not indexed yet has no title of its own: the one the companion gave it.
       const data = row.summary ? row : { ...row, title: s.title };
-      const fresh = (jobLastAt?.[s.sessionId] ?? 0) > (seen[s.sessionId] ?? 0);
+      const review = reviews.get(s.sessionId);
+      // NEW as in the job tray: a report you haven't seen, read or closed with Done anywhere.
+      const fresh = (jobNewsAt?.[s.sessionId] ?? 0) > seenUpTo({ id: s.sessionId, doneAt: review?.doneAt ?? null, readAt: review?.readAt ?? null }, seen);
       const lane = laneOf.get(s.sessionId) ?? 0;
       const pending = section === 'to-follow-up' ? (reviews.get(s.sessionId)?.followUp ?? null) : null;
       return [

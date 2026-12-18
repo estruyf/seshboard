@@ -288,6 +288,8 @@ describe('the shortcut registry', () => {
       'companion.reply': [SESSION, at({ view: 'new-session' })],
       'companion.thread-send-other': [SESSION, at({ view: 'new-session' })],
       'companion.find-job': [SESSION, at({ view: 'new-session' })],
+      'companion.thread-previous': [SESSION, at({ view: 'new-session' })],
+      'companion.thread-next': [SESSION, at({ view: 'new-session' })],
       'composer.add-context': [at({ view: 'new-session' }), HOME],
       'composer.screenshot': [at({ view: 'new-session' }), HOME],
       'composer.github': [SESSION, HOME],

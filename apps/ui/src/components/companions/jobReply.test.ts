@@ -68,7 +68,7 @@ describe('the job reply draft', () => {
     expect(replySend(jobReplyDraft(job, 2), '/compact')).toEqual({ kind: 'companion', prompt: '/compact' });
   });
 
-  it('shows once in the overview with its job tag and in the thread, counts on the card, and needs no echo', () => {
+  it('shows once in the overview with its job tag and in the thread, and counts on the card', () => {
     const prompt = (replySend(jobReplyDraft({ sessionId: 'job-a', title: 'job-a' }, 0), 'Ship it') as { prompt: string }).prompt;
     const user = (k: string, text: string, at: number): DisplayItem => ({ kind: 'user', key: k, at, text, images: [], subagent: false });
     const start: DisplayItem = {
@@ -85,8 +85,8 @@ describe('the job reply draft', () => {
     const items = [user('p1', 'Fix it', 10), start, user('r1', prompt, 20)];
     const tags = jobTags(items, [{ sessionId: 'job-a' }]);
     expect(tags[2]).toBe('job-a');
-    // Not seen yet: still no echo for your own message.
-    const rows = overviewRows(items, tags, jobStarts(items, tags), {}, 30);
+    // Not seen yet: your own message stays in the overview with the job's chip, and it is no news for the card.
+    const rows = overviewRows(items, tags, jobStarts(items, tags), {});
     const shape = (r: OverviewRow) => (r.kind === 'item' ? `item:${r.item.key}${r.about.length ? `@${r.about.join(',')}` : ''}` : `${r.kind}:${r.job}`);
     expect(rows.map(shape)).toEqual(['item:p1', 'job-card:job-a', 'item:r1@job-a']);
     expect(rows.find((r) => r.kind === 'job-card')).toMatchObject({ count: 1, lastAt: 20 });

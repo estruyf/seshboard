@@ -111,7 +111,7 @@ export function withThreadTarget(askCompanion: readonly string[], companionId: s
 }
 
 /**
- * A job's state in words on its card, its thread's header, its echo and its chip: a finished job you haven't read is In
+ * A job's state in words on its card, its thread's header, its tray card and its chip: a finished job you haven't read is In
  * review, one you read with work still pending Follow up.
  */
 export function jobCardWord(job: { state: JobFilterState; status?: string | null }): string {

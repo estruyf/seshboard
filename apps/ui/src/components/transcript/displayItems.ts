@@ -231,8 +231,8 @@ export type CompanionQuestionItem = { kind: 'companion-question'; key: string; a
  * row in the chat, where you sent it (`withTimed`). The text itself is in that session's conversation.
  */
 export type CompanionRelayItem = { kind: 'companion-relay'; key: string; at: number; relay: CompanionRelay };
-/** A job's card or echo in a companion's overview (#424, board 14): it stands for the job's items, which are in its thread. */
-export type CompanionJobItem = { kind: 'companion-job'; key: string; at: number | null; row: import('../companions/companionChatLayout.ts').JobCardRow | import('../companions/companionChatLayout.ts').JobEchoRow };
+/** A job's card in a companion's overview (#424, board 14): it stands for the job's items, which are in its thread. */
+export type CompanionJobItem = { kind: 'companion-job'; key: string; at: number | null; row: import('../companions/companionChatLayout.ts').JobCardRow };
 /**
  * One of a companion's cards in its own chat (#424, boards 17, 18, 22): the brief, an event, what it did on its own, a
  * draft, a notice, a proposed duty or a change to one. Kept apart from its transcript, drawn where it happened.

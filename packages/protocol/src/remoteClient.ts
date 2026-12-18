@@ -43,6 +43,7 @@ export { AVATAR_STATE_WORDS, avatarState, facePaint, faceSvg, faceSvgContent, is
 export { readIndex } from './companionNotes.ts';
 export { jobMatches, jobStatusWord, JOB_STATE_WORD, type JobFilterItem, type JobFilterState } from './companionJobFilter.ts';
 export { compareJobStart, inJobOrder, type JobStart } from './companionJobOrder.ts';
+export { doneAtOf, readAtOf } from './companionFollowUp.ts';
 export { firstWithJobs, laterLabel, moreRows, trayButtons, trayCounts, trayGroups, trayHeight, trayView, TRAY_LABEL, TRAY_ROWS, TRAY_STATES, type TrayCard, type TrayChoice, type TrayGroups, type TrayQuestion, type TrayState } from './companionTray.ts';
 export { companionPanel, needsCount, sessionPanelStatus, startedComputerOf, startOfDay, type CompanionPanelSections, type PanelSession, type PanelStatus, type StartedLike } from './companionPanel.ts';
 export { parseSessionUpdate, type SessionUpdateView } from './orchestrator.ts';

@@ -154,8 +154,10 @@ import { jobTouchedAt } from '@seshboard/protocol/client';
 /** No paired computers' lists: what a chat that isn't a companion's reads, so their changes don't render it. */
 const NO_COMPUTER_LISTS: ReadonlyMap<string, { sessions: ReadonlyArray<{ id: string; updatedAt: number }> }> = new Map();
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
+import { useThreadNav } from '../companions/useThreadNav.ts';
+import { JobDoneHost, type JobDone } from '../companions/JobDoneHost.tsx';
 import { baselineCompanionSeen, markJobsSeen, setThreadTarget, useThreadTarget, useCompanionSeen } from '../../state/companionSeenStore.ts';
-import { seenNow, trackHalf, trayNews, SEEN_DWELL_MS, type HalfView } from '../../state/companionSeen.ts';
+import { seenNow, seenThrough, trackHalf, trayNews, SEEN_DWELL_MS, type HalfView } from '../../state/companionSeen.ts';
 import { escapeAction } from '../../state/companionView.ts';
 import { escapeTarget } from '../../state/companionViewActions.ts';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
@@ -1027,8 +1029,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     },
     [jobs],
   );
-  // A companion's overview (#424, board 14): its jobs as cards where they started, their talk in each job's thread,
-  // an echo at the bottom for what you haven't seen. The thread opens beside it, or in its place when there's no room.
+  // A companion's overview (#424, board 14): its jobs as cards where they started, their talk in each job's thread, and
+  // what you haven't seen as NEW in the job tray. The thread opens beside it, or in its place when there's no room.
   const threadJob = useCompanionThread((s) => (chatCompanion ? (s.open[sessionId] ?? null) : null));
   const seen = useCompanionSeen(chatCompanion?.id ?? null);
   const [overviewNow, setOverviewNow] = useState(() => Date.now());
@@ -1037,6 +1039,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const timer = setInterval(() => setOverviewNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, [chatCompanion]);
+  // Each job's state, read and Done (`useJobReviews`): the cards' NEW and the tray's go by them too.
+  const statusOf = useStatusOf();
+  const jobReviews = useJobReviews(chatCompanion, statusOf);
+  // Up to when each job counts as seen: its thread or card seen here, its session read or marked Done anywhere.
+  const seenJobs = useMemo(() => seenThrough(seen, [...jobReviews].map(([id, info]) => ({ id, doneAt: info.doneAt, readAt: info.readAt }))), [seen, jobReviews]);
   const overview = useMemo(() => {
     if (!jobs) return null;
     // A run of steps that started several jobs (its start_session calls folded together) is about all of them.
@@ -1056,18 +1063,19 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       }
       return jobOfRender(item) ?? queuedOf(item);
     });
-    const rows = overviewRows(allRenderItems, tags, jobs.starts, seen, overviewNow, queued, jobs.about);
+    const rows = overviewRows(allRenderItems, tags, jobs.starts, seenJobs, queued, jobs.about);
     // The jobs in the companion's messages' headers (board 17), by key: one header per run about the same jobs.
     const headers = messageHeaders(rows);
     const lastAt = new Map<string, number | null>();
+    const newsAt = new Map<string, number | null>();
     const cardAt = new Map<string, number | null>();
     const counts = new Map<string, number>();
     // A queued card is no job yet: nothing to mark seen or count.
-    for (const row of rows) if (row.kind === 'job-card' && !row.queued) (lastAt.set(row.job, row.lastAt), cardAt.set(row.job, row.cardAt), counts.set(row.job, row.count));
-    return { rows, tags, lastAt, cardAt, counts, headers };
-  }, [jobs, allRenderItems, jobOfRender, seen, overviewNow]);
+    for (const row of rows) if (row.kind === 'job-card' && !row.queued) (lastAt.set(row.job, row.lastAt), newsAt.set(row.job, row.newsAt), cardAt.set(row.job, row.cardAt), counts.set(row.job, row.count));
+    return { rows, tags, lastAt, newsAt, cardAt, counts, headers };
+  }, [jobs, allRenderItems, jobOfRender, seenJobs]);
   const renderItems = useMemo<RenderItem[]>(
-    () => (overview ? overview.rows.map((row): RenderItem => (row.kind === 'item' ? row.item : { kind: 'companion-job', key: row.key, at: row.kind === 'job-echo' ? row.at : row.lastAt, row })) : allRenderItems),
+    () => (overview ? overview.rows.map((row): RenderItem => (row.kind === 'item' ? row.item : { kind: 'companion-job', key: row.key, at: row.lastAt, row })) : allRenderItems),
     [allRenderItems, overview],
   );
   // The open thread's items: the message that started the job, then everything about it, in order.
@@ -1524,8 +1532,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     [chatCompanion, jobs, sessionId, startReply, replyHighlight],
   );
   // The job filter over the chat: every job the companion started, with its state, project and last activity.
-  const statusOf = useStatusOf();
-  const jobReviews = useJobReviews(chatCompanion, statusOf);
   const rows = useRows((s) => s.rows);
   const projectsByRoot = useProjects((s) => s.projects);
   // Its jobs on paired computers too: their last activity, from those computers' lists (only in a companion's chat).
@@ -1542,7 +1548,23 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // once you leave it for the overview, another job or another session.
   useEffect(() => (threadJob ? holdJobWhileOpen(threadJob) : undefined), [threadJob]);
   const filterJobsById = useMemo(() => new Map(filterJobs.map((j) => [j.id, j])), [filterJobs]);
-  // Reply on a job's card or echo: a reply about the whole job in the overview's own message box (not its thread's),
+  // Previous and next in the open thread, and Done's (and Review later's) move to the next job in that tray state.
+  const threadNav = useThreadNav(chatCompanion?.id ?? null, sessionId, threadJob, filterJobs, overviewNow);
+  // Done in a thread is the sidebar's Done on the job's session (`JobDoneHost`): the job follows its session's Done.
+  const jobDone = useRef<JobDone | null>(null);
+  const doneJob = useStableCallback((job: string) => {
+    if (!chatCompanion) return;
+    const moveOn = () => threadNav.moveOn(job);
+    if (jobDone.current?.(job, { then: moveOn })) return;
+    // No session row to mark (not indexed yet): closed in the companion's view only, as before.
+    finishJob(chatCompanion.id, job);
+    moveOn();
+  });
+  const laterJob = useStableCallback((job: string) => {
+    reviewJobLater(job);
+    threadNav.moveOn(job);
+  });
+  // Reply on a job's card: a reply about the whole job in the overview's own message box (not its thread's),
   // sent tagged with the job and posted in the overview too.
   const replyAboutJob = useStableCallback((job: string) => {
     const known = filterJobsById.get(job);
@@ -1569,33 +1591,36 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             cardOf: (job) => catchUpCards.get(job) ?? null,
             now: overviewNow,
             review: {
-              done: (job) => finishJob(chatCompanion.id, job),
-              later: reviewJobLater,
+              done: doneJob,
+              later: laterJob,
               followUp: runFollowUp,
             },
+            nav: { place: threadNav.place, go: threadNav.go },
           }
         : null,
-    [chatCompanion, filterJobsById, threadJob, rows, overviewNow, replyAboutJob, sessionId, catchUpCards],
+    [chatCompanion, filterJobsById, threadJob, rows, overviewNow, replyAboutJob, sessionId, catchUpCards, doneJob, laterJob, threadNav.place, threadNav.go],
   );
-  // The job tray's NEW dots (board 17): the jobs with something you haven't seen, and their states.
+  // The job tray's NEW (board 17): the jobs with something you haven't seen, and their states. A job's progress shows
+  // only here: NEW until its thread is opened, its session read, or it is Done.
   const trayNewsOf = useMemo(() => {
     if (!overview) return { jobs: new Set<string>(), states: new Set<string>() };
     return trayNews(
-      filterJobs.filter((j) => j.id !== threadJob).map((j) => ({ ...j, lastAt: overview.lastAt.get(j.id) ?? null })),
+      // Its news is its reports only: a new message of yours or the companion's never makes old jobs new.
+      filterJobs.filter((j) => j.id !== threadJob).map((j) => ({ ...j, lastAt: overview.newsAt.get(j.id) ?? null, doneAt: jobReviews.get(j.id)?.doneAt ?? null, readAt: jobReviews.get(j.id)?.readAt ?? null })),
       seen,
     );
-  }, [overview, filterJobs, seen, threadJob]);
+  }, [overview, filterJobs, seen, threadJob, jobReviews]);
   // The panel's NEW dots read each job's newest message from here.
   useEffect(() => {
-    if (overview) useCompanionThread.getState().setLastAt(sessionId, overview.lastAt);
+    if (overview) useCompanionThread.getState().setNewsAt(sessionId, overview.newsAt);
   }, [overview, sessionId]);
   // The first look at a companion's overview: what is there now counts as seen.
   useEffect(() => {
     if (chatCompanion && overview && status === 'ready') baselineCompanionSeen(chatCompanion.id, overview.lastAt);
   }, [chatCompanion, overview, status]);
   // Seen: the open thread at once, up to its newest message; a card at least half in view for its glow while the
-  // window is focused, up to what the card shows (`cardAt`). The companion's own words about a job show only in its
-  // echo and its thread, so they keep the echo and the chip until you open the thread.
+  // window is focused, up to what the card shows (`cardAt`). The companion's own words about a job are news for the job
+  // tray, which keeps its NEW until you open the thread.
   const cardSince = useRef(new Map<string, HalfView>());
   useEffect(() => {
     if (!chatCompanion || !overview) return;
@@ -2582,6 +2607,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const source = openThreadJob ? threadSource(openThreadJob.id, pairedComputers) : null;
     return source?.kind === 'blocked' ? source.line : null;
   }, [openThreadJob, pairedComputers]);
+  const jobDoneHost = chatCompanion && <JobDoneHost handle={jobDone} />;
   const threadPane = threadShown && chatCompanion && openThreadJob && (
     <CompanionOverviewContext.Provider value={overviewValue}>
       <ThreadPane
@@ -3323,6 +3349,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         </div>
         {/* A companion's job thread: between the chat and the panels and tools rail on the right. */}
         {threadPane}
+        {jobDoneHost}
         {/* Behind another tab on the right, the terminal stays mounted but hidden, so it comes back as it was, without loading again. */}
         {terminalShown && terminalDock === 'right' && (
           <div className={!terminalOnRight || right.tab === 'terminal' ? 'contents' : 'hidden'} data-terminal-behind={terminalOnRight && right.tab !== 'terminal' ? '' : undefined}>

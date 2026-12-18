@@ -5,7 +5,7 @@ import { ariaKeysFor, matches as isShortcut } from '../../lib/shortcuts.ts';
 import { Button } from '../ui/Button.tsx';
 
 /*
- * Reply about a job from the overview: the Reply action on a job's card and echo, R on a focused card, and the chip over
+ * Reply about a job from the overview: the Reply action on a job's card, R on a focused card, and the chip over
  * the message box while the reply is written. No stores, so tests render it.
  */
 
@@ -19,7 +19,7 @@ export function laneVars(lane: number): CSSProperties {
 const REVEAL = 'pointer-events-none opacity-0 group-hover/job:pointer-events-auto group-hover/job:opacity-100 group-focus-within/job:pointer-events-auto group-focus-within/job:opacity-100';
 
 /**
- * Reply on a job's card or echo: at its top right, over the edge so it never covers the state. Its parent is the
+ * Reply on a job's card: at its top right, over the edge so it never covers the state. Its parent is the
  * `group/job` frame around the card.
  */
 export function JobReplyButton({ job, title, onReply }: { job: string; title: string; onReply(job: string): void }) {
@@ -35,7 +35,7 @@ export function JobReplyButton({ job, title, onReply }: { job: string; title: st
 /** The keys a card announces for Reply. */
 export const jobReplyKeys = () => ariaKeysFor('companion.reply');
 
-/** R on a focused card or echo replies about its job, as its Reply button does. */
+/** R on a focused card replies about its job, as its Reply button does. */
 export function jobReplyKey(onReply: (job: string) => void, job: string) {
   return (event: ReactKeyboardEvent<HTMLElement>) => {
     if (!isShortcut(event.nativeEvent, 'companion.reply')) return;

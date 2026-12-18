@@ -56,6 +56,14 @@ describe('companionPanel', () => {
     expect(world('idle', null)).toBe('done-today');
   });
 
+  it('lists a job whose session is marked Done under Done today, unread or with work pending, dated when it was marked', () => {
+    const marked = companionPanel(nova, (id) => status[id], (id) => (id === 'old' ? today + 7 : (at[id] ?? null)), [], now, (id) => (id === 'review' || id === 'old' ? 'done' : null));
+    expect(marked.toReview).toEqual([]);
+    // Marked Done today, though it last worked yesterday.
+    expect(marked.doneToday.map((s) => s.sessionId)).toContain('old');
+    expect(marked.doneToday.map((s) => s.sessionId)).toContain('review');
+  });
+
   it('lists what runs, in the background too, newest started first (by id for the same start)', () => {
     expect(panel.running.map((s) => s.sessionId)).toEqual(['quiet', 'works']);
   });

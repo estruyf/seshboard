@@ -1,5 +1,5 @@
 import { matchQueuedStarts, parseAgentMessage, parseCompanionReply, queuedStartTitle, parseSessionUpdate, writeCompanionReply, type CompanionReply, type RemoteMessage, type ReplyTarget } from '@seshboard/protocol/remote-client';
-import { liveLine, type JobFilterItem, type JobFilterState, type JobPr, type LiveStep } from '@seshboard/protocol/remote-client';
+import { doneAtOf, liveLine, readAtOf, trayGroups, type JobFilterItem, type JobFilterState, type JobPr, type LiveStep, type RemoteCompanion } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
 
 /*
@@ -174,27 +174,82 @@ export interface PhoneJob extends JobFilterItem {
   pr: JobPr | null;
   /** The call it is in now, while it works: what its card's line says (`liveLine`). */
   step?: LiveStep;
+  /** When its session was marked Done, as its computer says: what came before is no longer new. */
+  doneAt?: number;
+  /** Up to when you read its session (`Infinity` once it is finished and not unread): what came before is no longer new. */
+  readAt?: number;
 }
 
 /**
- * Where a job stands for the filter: waiting for you (a question, an error), to review (finished, unread), to follow up
- * (read, with work still pending, as its computer says: `followUp`), working, or done.
+ * Where a job stands for the filter: waiting for you (a question, an error), working, done (its session marked Done,
+ * read or not, as its computer says: `doneAt`), to review (finished, unread), to follow up (read, with work still
+ * pending, as its computer says: `followUp`), or done.
  */
-export const phoneJobState = (status: string, followUp = false): JobFilterState =>
-  status === 'needs-you' || status === 'error' ? 'needs-you' : status === 'unread' ? 'review' : status === 'working' || status === 'background' ? 'running' : followUp ? 'follow-up' : 'done';
+export const phoneJobState = (status: string, followUp = false, done = false): JobFilterState =>
+  status === 'needs-you' || status === 'error' ? 'needs-you' : status === 'working' || status === 'background' ? 'running' : done ? 'done' : status === 'unread' ? 'review' : followUp ? 'follow-up' : 'done';
+
+/** A job whose session was marked Done, as its computer says (`startedSessions`' `doneAt`): it has left the list. */
+export interface PhoneDoneJob {
+  doneAt: number;
+  title: string;
+}
 
 /**
  * Every job the companion started that the phone's list has (it names them), for the filter. `startedAt` is when each
  * started (`startedSessions`); an older computer doesn't say, and its jobs keep the list's order (newest last).
- * `pending`: the jobs with work still pending (`startedSessions`' `followUp`).
+ * `pending`: the jobs with work still pending (`startedSessions`' `followUp`). `done`: the jobs whose session was marked
+ * Done (`doneAt`): under Done, though a session in Done has left the list.
  */
-export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number; step?: LiveStep | undefined }>, lanes: ReadonlyMap<string, number> = new Map(), startedAt: ReadonlyMap<string, number> = new Map(), prs: ReadonlyMap<string, JobPr> = new Map(), pending: ReadonlySet<string> = new Set()): PhoneJob[] {
+export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number; step?: LiveStep | undefined }>, lanes: ReadonlyMap<string, number> = new Map(), startedAt: ReadonlyMap<string, number> = new Map(), prs: ReadonlyMap<string, JobPr> = new Map(), pending: ReadonlySet<string> = new Set(), done: ReadonlyMap<string, PhoneDoneJob> = new Map()): PhoneJob[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   return started.flatMap((id, index) => {
     const s = byId.get(id);
-    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status, pending.has(id)), followUp: phoneJobState(s.status, pending.has(id)) === 'follow-up', at: s.updatedAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0, pr: prs.get(id) ?? null, ...(s.step ? { step: s.step } : {}) }] : [];
+    const closed = done.get(id);
+    if (!s) return closed ? [{ id, title: closed.title, project: '', status: 'idle', state: 'done' as const, followUp: false, at: closed.doneAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0, pr: prs.get(id) ?? null, doneAt: closed.doneAt }] : [];
+    const state = phoneJobState(s.status, pending.has(id), closed !== undefined);
+    return [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state, followUp: state === 'follow-up', at: state === 'done' && closed ? Math.max(s.updatedAt, closed.doneAt) : s.updatedAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0, pr: prs.get(id) ?? null, ...(s.step ? { step: s.step } : {}), ...(state === 'done' && closed ? { doneAt: closed.doneAt } : {}), ...(s.status === 'idle' || s.status === 'stopped' ? { readAt: Number.POSITIVE_INFINITY } : {}) }];
   });
 }
+
+/**
+ * A companion's jobs on the phone (`phoneJobs`), with what its computer says of each in `startedSessions`: its lane, its
+ * start, its pull request, its pending work and when its session was marked Done.
+ */
+export function companionPhoneJobs(companion: Pick<RemoteCompanion, 'started' | 'startedSessions'>, sessions: Parameters<typeof phoneJobs>[1]): PhoneJob[] {
+  const known = companion.startedSessions ?? [];
+  const lanes = new Map(known.flatMap((s) => (typeof s.lane === 'number' ? [[s.id, s.lane] as const] : [])));
+  const startedAt = new Map(known.map((s) => [s.id, s.startedAt] as const));
+  const prs = new Map(known.flatMap((s) => (s.pr ? [[s.id, s.pr] as const] : [])));
+  const pending = new Set(known.flatMap((s) => (s.followUp ? [s.id] : [])));
+  const done = new Map(known.flatMap((s) => (typeof s.doneAt === 'number' ? [[s.id, { doneAt: s.doneAt, title: s.title }] as const] : [])));
+  return phoneJobs(companion.started, sessions, lanes, startedAt, prs, pending, done);
+}
+
+/** Where a job's page is among the jobs of its state (the tray's order), and the jobs either side; null with no others. */
+export interface PhoneJobSteps {
+  index: number;
+  total: number;
+  previous: string | null;
+  next: string | null;
+}
+
+/**
+ * Previous and next on a job's page (#424): the jobs in the same state as this one, in the tray's order (`trayGroups`;
+ * Done's earlier ones after today's), only those the phone can open. No wrapping; null when it is the only one.
+ */
+export function phoneJobSteps(jobs: readonly PhoneJob[], job: string, dayStart: number, canOpen: (id: string) => boolean): PhoneJobSteps | null {
+  const own = jobs.find((j) => j.id === job);
+  if (!own) return null;
+  const groups = trayGroups(jobs, [], dayStart);
+  const inState = [...groups.cards[own.state].flatMap((card) => (card.kind === 'job' ? [card.job.id] : [])), ...(own.state === 'done' ? groups.earlier.map((j) => j.id) : [])];
+  const ids = inState.filter((id) => id === job || canOpen(id));
+  const at = ids.indexOf(job);
+  if (at < 0 || ids.length < 2) return null;
+  return { index: at + 1, total: ids.length, previous: at > 0 ? ids[at - 1]! : null, next: at + 1 < ids.length ? ids[at + 1]! : null };
+}
+
+/** Done (or Review later) on a job's page: the job to go on to, the next in its state, else the one before; null for none. */
+export const phoneMoveOn = (steps: PhoneJobSteps | null): string | null => steps?.next ?? steps?.previous ?? null;
 
 /** What a question's card says it is about: a job whose thread opens, or only its title (and computer) when it can't. */
 export type QuestionJob = { kind: 'job'; job: PhoneJob } | { kind: 'title'; title: string; computer: string | null };
@@ -225,44 +280,38 @@ export interface PhoneRowFacts {
   relay?: boolean;
 }
 
-/** A job's card or echo in the phone's overview, as on the computer (`overviewRows`). */
+/** A job's card in the phone's overview, as on the computer (`overviewRows`). */
 export type PhoneOverviewRow<R> =
   /** `about`: the jobs it is about, for the job chips in its header (board 17). */
   | { kind: 'row'; row: R; job: string | null; about: readonly string[] }
-  | { kind: 'job-card'; key: string; job: string; count: number; latest: string | null; lastAt: number | null; fresh: boolean }
-  | { kind: 'job-echo'; key: string; job: string; line: string | null; at: number };
+  /** `newsAt`: its newest report, what NEW goes by (the companion's words and yours are no news). */
+  | { kind: 'job-card'; key: string; job: string; count: number; latest: string | null; lastAt: number | null; newsAt: number | null; fresh: boolean };
 
 /**
- * The phone's overview, by the computer's rules (boards 14 and 16): the rows about no job, one card per job after the
- * message that started it, and one echo per job whose newest report you haven't seen (`seen`), at the time it came. The
- * companion's words and yours stay, with a chip per job they are about in their header (`aboutOf`); a job's reports and relays
- * leave, for its card and echo. `jobOf` gives a row's job; `starts` each job's starting message, by its key.
+ * The phone's overview, by the computer's rules (boards 14 and 16): the rows about no job and one card per job after the
+ * message that started it, marked fresh while its newest report is one you haven't seen (`seen`). Nothing comes in between:
+ * the job tray shows a job's progress. The companion's words and yours stay, with a chip per job they are about in their
+ * header (`aboutOf`); a job's reports and relays leave, for its card. `jobOf` gives a row's job; `starts` each job's starting message, by its key.
  */
 export function phoneOverview<R extends { key: string }>(rows: readonly R[], jobOf: (row: R) => string | null, starts: ReadonlyMap<string, string>, facts: (row: R) => PhoneRowFacts, seen: Readonly<Record<string, number>>, aboutOf: (row: R, job: string | null) => readonly string[] = (_row, job) => (job ? [job] : [])): Array<PhoneOverviewRow<R>> {
-  // `newsAt`, `newsLine`: its newest report (the session's own news, which only its card and echo show).
-  const stats = new Map<string, { count: number; latest: string | null; lastAt: number | null; line: string | null; first: number; newsAt: number | null; newsLine: string | null }>();
+  // `newsAt`: its newest report (the session's own news, which only its card shows).
+  const stats = new Map<string, { count: number; latest: string | null; lastAt: number | null; first: number; newsAt: number | null }>();
   const tags = rows.map(jobOf);
   rows.forEach((row, i) => {
     const job = tags[i];
     if (!job) return;
-    const s = stats.get(job) ?? { count: 0, latest: null, lastAt: null, line: null, first: i, newsAt: null, newsLine: null };
+    const s = stats.get(job) ?? { count: 0, latest: null, lastAt: null, first: i, newsAt: null };
     stats.set(job, s);
     const f = facts(row);
     if (!f.message || row.key === starts.get(job)) return;
     s.count++;
     if (f.report) s.latest = f.report;
-    if (f.at !== null && (s.lastAt === null || f.at >= s.lastAt)) {
-      s.lastAt = f.at;
-      s.line = f.line;
-    }
-    if (f.at !== null && f.report !== null && (s.newsAt === null || f.at >= s.newsAt)) {
-      s.newsAt = f.at;
-      s.newsLine = f.line;
-    }
+    if (f.at !== null && (s.lastAt === null || f.at >= s.lastAt)) s.lastAt = f.at;
+    if (f.at !== null && f.report !== null && (s.newsAt === null || f.at >= s.newsAt)) s.newsAt = f.at;
   });
   const card = (job: string): PhoneOverviewRow<R> => {
     const s = stats.get(job)!;
-    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, latest: s.latest, lastAt: s.lastAt, fresh: s.newsAt !== null && s.newsAt > (seen[job] ?? 0) };
+    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, latest: s.latest, lastAt: s.lastAt, newsAt: s.newsAt, fresh: s.newsAt !== null && s.newsAt > (seen[job] ?? 0) };
   };
   const index = new Map(rows.map((row, i) => [row.key, i]));
   const under = new Map<string, string[]>();
@@ -282,28 +331,30 @@ export function phoneOverview<R extends { key: string }>(rows: readonly R[], job
     else if (f.message && f.report === null && !f.relay) out.push({ kind: 'row', row, job, about: aboutOf(row, job) });
     for (const j of under.get(row.key) ?? []) out.push(card(j));
   });
-  const echoes = [...stats]
-    .filter(([job, s]) => s.newsAt !== null && s.newsAt > (seen[job] ?? 0))
-    .map(([job, s]): PhoneOverviewRow<R> => ({ kind: 'job-echo', key: `job-echo:${job}`, job, line: s.newsLine, at: s.newsAt! }))
-    .sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
-  for (const echo of echoes) {
-    const when = (echo as { at: number }).at;
-    let i = out.length;
-    while (i > 0) {
-      const prev = out[i - 1]!;
-      const t = prev.kind === 'row' ? facts(prev.row).at : prev.kind === 'job-echo' ? prev.at : null;
-      if (t === null || t <= when) break;
-      i--;
-    }
-    out.splice(i, 0, echo);
-  }
   return out;
 }
 
-/** The jobs with something unseen on the phone (the tray's NEW dots, `phoneTrayNews`): those that need you first, then in review, to follow up, then the newest. */
-export function phoneSinceYouLooked<J extends { id: string; state: JobFilterState }>(jobs: readonly J[], lastAt: ReadonlyMap<string, number | null>, seen: Readonly<Record<string, number>>): J[] {
+/**
+ * Up to when a job counts as seen, as on the computer (`seenUpTo`): its thread opened, its end read, or its session marked
+ * Done (here or on the computer), whichever came last.
+ */
+export const phoneSeenUpTo = (job: { id: string; doneAt?: number | undefined; readAt?: number | undefined }, seen: Readonly<Record<string, number>>): number =>
+  Math.max(seen[job.id] ?? 0, readAtOf(seen, job.id) ?? 0, doneAtOf(seen, job.id) ?? 0, job.doneAt ?? 0, job.readAt ?? 0);
+
+/** The seen map with each job seen up to `phoneSeenUpTo`: what the overview's cards go by, so they say NEW as the tray does. */
+export function phoneSeenThrough(seen: Readonly<Record<string, number>>, jobs: ReadonlyArray<{ id: string; doneAt?: number | undefined; readAt?: number | undefined }>): Readonly<Record<string, number>> {
+  let out: Record<string, number> | null = null;
+  for (const job of jobs) {
+    const at = phoneSeenUpTo(job, seen);
+    if (at > (seen[job.id] ?? 0)) (out ??= { ...seen })[job.id] = at;
+  }
+  return out ?? seen;
+}
+
+/** The jobs with something unseen on the phone (the tray's NEW, `phoneTrayNews`): those that need you first, then in review, to follow up, then the newest. */
+export function phoneSinceYouLooked<J extends { id: string; state: JobFilterState; doneAt?: number | undefined; readAt?: number | undefined }>(jobs: readonly J[], lastAt: ReadonlyMap<string, number | null>, seen: Readonly<Record<string, number>>): J[] {
   return jobs
-    .filter((j) => (lastAt.get(j.id) ?? 0) > (seen[j.id] ?? 0))
+    .filter((j) => (lastAt.get(j.id) ?? 0) > phoneSeenUpTo(j, seen))
     .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || Number(b.state === 'review') - Number(a.state === 'review') || Number(b.state === 'follow-up') - Number(a.state === 'follow-up') || (lastAt.get(b.id) ?? 0) - (lastAt.get(a.id) ?? 0));
 }
 
@@ -439,8 +490,11 @@ export function phoneHeaderChips(jobs: readonly string[]): { shown: readonly str
   return { shown: jobs.slice(0, 2), more: Math.max(0, jobs.length - 2) };
 }
 
-/** The job tray's NEW dots on the phone (board 17): the jobs with something unseen (`phoneSinceYouLooked`), and their states. */
-export function phoneTrayNews<J extends { id: string; state: JobFilterState }>(jobs: readonly J[], lastAt: ReadonlyMap<string, number | null>, seen: Readonly<Record<string, number>>): { jobs: ReadonlySet<string>; states: ReadonlySet<JobFilterState> } {
+/**
+ * The job tray's NEW on the phone (board 17): the jobs with something unseen (`phoneSinceYouLooked`), NEW on their cards,
+ * and their states, a dot on their buttons. It is where a job's progress shows: the overview has no row for it.
+ */
+export function phoneTrayNews<J extends { id: string; state: JobFilterState; doneAt?: number | undefined; readAt?: number | undefined }>(jobs: readonly J[], lastAt: ReadonlyMap<string, number | null>, seen: Readonly<Record<string, number>>): { jobs: ReadonlySet<string>; states: ReadonlySet<JobFilterState> } {
   const fresh = phoneSinceYouLooked(jobs, lastAt, seen);
   return { jobs: new Set(fresh.map((j) => j.id)), states: new Set(fresh.map((j) => j.state)) };
 }

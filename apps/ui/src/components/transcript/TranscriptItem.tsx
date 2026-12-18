@@ -15,7 +15,7 @@ import { SessionUpdateNote } from '../orchestrator/OrchestratorOverview.tsx';
 import { AgentMessageNote } from './AgentMessageNote.tsx';
 import { CompanionAskView } from '../companions/CompanionReplies.tsx';
 import { RelayRow, ReplyQuoteOf } from '../companions/CompanionReplyParts.tsx';
-import { JobCard, JobEcho } from '../companions/CompanionOverview.tsx';
+import { JobCard } from '../companions/CompanionOverview.tsx';
 import { CompanionCardView } from '../companions/CompanionCardView.tsx';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { LinkedSessions } from './LinkedSessions.tsx';
@@ -436,8 +436,8 @@ function BuiltInItem({
   if (item.kind === 'companion-relay') return <RelayRow relay={item.relay} />;
   // A companion's card in its own chat: the brief, an event, what it did on its own, a draft, a proposed duty (#424).
   if (item.kind === 'companion-card') return <CompanionCardRow card={item.card} />;
-  // A job's card or echo in a companion's overview (#424, board 14).
-  if (item.kind === 'companion-job') return item.row.kind === 'job-card' ? <JobCard row={item.row} /> : <JobEcho row={item.row} />;
+  // A job's card in a companion's overview (#424, board 14).
+  if (item.kind === 'companion-job') return <JobCard row={item.row} />;
   // Seshboard stopped the agent's call above: what fixes it.
   if (item.kind === 'blocked') return <BlockedCard notice={item.notice} sessionId={sessionId} />;
   if (item.kind === 'activity') return <ActivityGroupView group={item} cwd={cwd} sessionId={sessionId} active={active} activeLabel={activeLabel} live={live} reveal={reveal} />;

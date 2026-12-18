@@ -1583,6 +1583,26 @@ export const SHORTCUTS = [
     note: "Opens Done in the job tray with its search. ⌘J is the terminal",
     when: inSession,
   },
+  {
+    id: "companion.thread-previous",
+    keys: ["alt+arrowup", "k"],
+    action: "Previous job",
+    section: "composer",
+    context: "In a job's thread: the jobs of the tray state you opened it from",
+    note: "K outside a text field; ⌥↑ in the thread's message box while it is empty",
+    when: inSession,
+    where: "view",
+  },
+  {
+    id: "companion.thread-next",
+    keys: ["alt+arrowdown", "j"],
+    action: "Next job",
+    section: "composer",
+    context: "In a job's thread: the jobs of the tray state you opened it from",
+    note: "J outside a text field; ⌥↓ in the thread's message box while it is empty",
+    when: inSession,
+    where: "view",
+  },
 
   // Permissions and questions
   {

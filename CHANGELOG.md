@@ -6,10 +6,15 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **A companion's job and its session are done together.** Mark a job's session Done anywhere (its sidebar row, E, Home, your phone or the computer it runs on) and the job moves to Done in its companion's tray and panel. **Done** in the job's thread marks the session Done too, as the sidebar does: a session that still works asks first, and **Undo** in the toast brings both back. Reopen the session, or send it a message, and the job is back in Working, In review or To follow up. In the thread's header, **previous** and **next** (K and J, or ⌥↑ and ⌥↓) go through the jobs you opened it from, with "2 of 3", and Done or Review later opens the next one. Your phone has them on a job's page too.
 - **Tell sync which profile is which on each computer.** The same folder can hold your own account on one computer and your work account on another. **Settings › Sync and backup › Profiles** shows every computer's profiles side by side, and you pick which shared profile each one on this computer stands for. Seshboard warns when two computers are signed in to different accounts. A new match shows what it changes first, makes a backup, and deletes nothing on your other computers. Update Seshboard on all of them.
 - **Let a computer keep its own settings in sync.** Each of Seshboard's settings, your canvases and memory is now **Shared**, **Own** or **Off** on each computer. **Own** keeps that computer's version, backed up in the sync, where your other computers can copy it. Going back to **Shared** shows what differs and asks which version to use, with a backup first. Find it in **Settings › Sync and backup › Shared or own**, and when a new computer joins. What you had ticked or unticked stays as it was.
 - **Answer approval cards from another computer or your phone.** When a session on a paired computer asks to save a schedule, run a pipeline, remove worktrees or set up anything else in Seshboard, the whole card now shows where you are, with its choices. Forms from MCP servers show on your other computers too. Both computers need this version.
 - **Visuals from another computer, also on your phone.** A chart or diagram an agent drew in a session on another computer now shows in the conversation, with **Preview | Source**, in a companion's job there and on your phone too. Its buttons put their text in that session's message box. The other computer needs 1.4.0 or newer.
+
+### Changed
+
+- **A companion's chat shows only what matters.** When a job reports back, its card updates in place with **NEW**, and no extra line appears at the bottom of the chat. The job tray shows the progress: a state with something new has a dot, and the job's card there shows **NEW** until you open its thread, read it or mark it Done. Reading a session or marking it Done anywhere counts too, so a new message no longer brings back old jobs. Only a job's own reports count as new. The same goes for your phone.
 
 ### Fixed
 

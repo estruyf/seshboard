@@ -127,6 +127,15 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
       useLooseEnds.getState().reset({ ...byOwner, [sessionId]: [{ kind: 'uncommitted', files }] });
       ends.push(sessionId);
     },
+    // Marked Done or reopened: what the engine sends back for an indexed session (it indexes no stand-in, so the step
+    // says it once Done's or Undo's toast shows).
+    flag: (sessionId: string, archived: boolean) => {
+      const model = useSessions.getState().sessions.get(sessionId);
+      if (!model) return false;
+      const now = Date.now();
+      useSessions.getState().applyChanged([{ upserted: [{ ...model, archivedAt: archived ? now : null, restoredAt: archived ? model.restoredAt : now, pinned: false }], removed: [], complete: true }]);
+      return true;
+    },
     // What it left is committed and pushed now: git finds nothing left behind.
     tidied: (sessionId: string) => {
       const byOwner = Object.fromEntries(useLooseEnds.getState().byOwner);

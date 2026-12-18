@@ -378,6 +378,8 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | R | Reply to the highlighted message (in a companion's chat, with a message highlighted and the message box empty, or a job's card focused; The reply quotes it. Esc or × cancels the reply) |
 | ⌘⇧↩ | Send to the other target once (in a job's thread in a companion's chat; To the companion when the switch says The session, and the other way round. The switch stays as it is) |
 | ⌘⌥J | Find a job (in a companion's chat; Opens Done in the job tray with its search. ⌘J is the terminal) |
+| ⌥↑ or K | Previous job (in a job's thread: the jobs of the tray state you opened it from; K outside a text field; ⌥↑ in the thread's message box while it is empty) |
+| ⌥↓ or J | Next job (in a job's thread: the jobs of the tray state you opened it from; J outside a text field; ⌥↓ in the thread's message box while it is empty) |
 
 **Permissions and questions**
 

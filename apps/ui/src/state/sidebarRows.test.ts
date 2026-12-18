@@ -4,7 +4,7 @@ import { toRows, useSessions, type SessionRowData } from './sessionsStore.ts';
 import { useTilingArea } from './tilingArea.ts';
 import type { QueueEntry } from './queue.ts';
 import { holdRead, releaseRead } from './heldRead.ts';
-import { archivedPlacement, archivedRevealTop, archivesOnMiddleClick, buildListRows, buildSessionList, doneReason, doneReasonLabel, groupLabel, groupSessions, headerSummary, inScope, isActive, quickestGroups, rowStatus, sectionOfSession, sessionGroup, sessionsByHeader, startupSession, triageOrder, waitingLabel } from './sidebarRows.ts';
+import { archivedPlacement, archivedRevealTop, archivesOnMiddleClick, buildListRows, buildSessionList, doneReason, doneReasonLabel, markedDoneAt, groupLabel, groupSessions, headerSummary, inScope, isActive, quickestGroups, rowStatus, sectionOfSession, sessionGroup, sessionsByHeader, startupSession, triageOrder, waitingLabel } from './sidebarRows.ts';
 import { closedSections, DEFAULT_SECTIONS, parseSections, toggleAllSections } from './sidebarSections.ts';
 
 const NOW = Date.UTC(2026, 9, 5, 12);
@@ -182,6 +182,27 @@ describe('doneReason', () => {
     expect(doneReasonLabel({ kind: 'merged', pr: 123 })).toBe('Merged #123');
     expect(doneReasonLabel({ kind: 'inactive', days: 1 })).toBe('Inactive 1 day');
     expect(doneReasonLabel({ kind: 'inactive', days: 4 })).toBe('Inactive 4 days');
+  });
+});
+
+describe('markedDoneAt', () => {
+  const DAY = 24 * HOUR;
+  const remote = (done: { inactive: boolean; steps: number } | null) => ({ computerId: 'm', computerName: 'M', sessionId: 's', status: null, offline: false, done }) as SessionRowData['remote'];
+  it('is when you (or its merged pull request) marked it Done, here or on another computer', () => {
+    expect(markedDoneAt(row('done', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, unread: true }), NOW, DAYS)).toBe(NOW - HOUR);
+    expect(markedDoneAt(row('merged', { archivedAt: NOW - HOUR, updatedAt: NOW - 2 * HOUR, mergedPr: 7 }), NOW, DAYS)).toBe(NOW - HOUR);
+    expect(markedDoneAt(row('there', { archivedAt: NOW - HOUR, remote: remote({ inactive: false, steps: 0 }) }), NOW, DAYS)).toBe(NOW - HOUR);
+  });
+
+  it('is null while it is listed, reopened, back with new activity, or only inactive', () => {
+    expect(markedDoneAt(row('listed'), NOW, DAYS)).toBeNull();
+    // Undo or Reopen: no longer marked, restored by hand.
+    expect(markedDoneAt(row('reopened', { archivedAt: null, restoredAt: NOW - HOUR, updatedAt: NOW - 3 * HOUR }), NOW, DAYS)).toBeNull();
+    // A new message to it: activity after the mark brings it back.
+    expect(markedDoneAt(row('messaged', { archivedAt: NOW - 2 * HOUR, updatedAt: NOW - HOUR }), NOW, DAYS)).toBeNull();
+    expect(markedDoneAt(row('quiet', { updatedAt: NOW - 5 * DAY - HOUR }), NOW, DAYS)).toBeNull();
+    expect(markedDoneAt(row('there-quiet', { archivedAt: NOW - HOUR, remote: remote({ inactive: true, steps: 0 }) }), NOW, DAYS)).toBeNull();
+    expect(markedDoneAt(row('there-listed', { remote: remote(null) }), NOW, DAYS)).toBeNull();
   });
 });
 

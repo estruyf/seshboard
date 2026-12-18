@@ -44,6 +44,12 @@ import { leftBehind, rowLooseEnds } from '../../state/looseEndsText.ts';
 import { useLater } from '../../state/laterStore.ts';
 
 export type FlagChange = { pinned?: boolean; archived?: boolean };
+
+/** What a quick action's caller adds: a step once it is done, and one more for its Undo. */
+export interface QuickActionOptions {
+  then?(): void;
+  undo?(): void;
+}
 /** Archiving takes the pin away: a pinned session would stay in the main list, under Pinned. */
 export const ARCHIVE: FlagChange = { archived: true, pinned: false };
 
@@ -58,9 +64,10 @@ export interface SessionMenus {
   middleClick(data: SessionRowData): void;
   /**
    * A row's quick action (its button on hover, or E, U or P in the sidebar): runs the same function as the menu item,
-   * then shows a toast with Undo. Stop has no toast.
+   * then shows a toast with Undo. Stop has no toast. `options.then` runs once it is done (not when a question about it
+   * is cancelled); `options.undo` runs with the toast's Undo, after the action's own undo (a job's thread moves on).
    */
-  quickAction(method: QuickActionMethod, data: SessionRowData): void;
+  quickAction(method: QuickActionMethod, data: SessionRowData, options?: QuickActionOptions): void;
   /** Opens a row in Done on another computer: reopens it there first, since that computer doesn't let it be read in Done. */
   openRemoteDone(data: SessionRowData, options?: { beside?: boolean }): void;
   /** Asks before moving sessions to the Trash. */
@@ -221,18 +228,20 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
     }
   };
 
-  const quickAction = (method: QuickActionMethod, data: SessionRowData) => {
-    if (method === 'stop' || method === 'newSession') return runMethod(method, data);
+  const quickAction = (method: QuickActionMethod, data: SessionRowData, options?: QuickActionOptions) => {
+    if (method === 'stop' || method === 'newSession') return runMethod(method, data, options?.then);
     // Done with something left behind says what (an unsent message asks first, elsewhere).
     const queued = useLater.getState().items.some((item) => item.waitFor.kind === 'session' && item.waitFor.sessionId === data.id);
     const left = method === 'archive' ? leftBehind(rowLooseEnds(useLooseEnds.getState().byOwner.get(data.id) ?? [], { draft: false, queued })) : null;
     const message = quickActionToast(method, data.title, left);
     runMethod(method, data, () => {
+      options?.then?.();
       if (!message) return;
       quickActionDone(message, () => {
         runMethod(QUICK_UNDO[method], data);
         // Archiving took the pin away; Undo puts it back.
         if (method === 'archive' && data.pinned) setPinned(data, true);
+        options?.undo?.();
       }, method === 'archive' || method === 'unarchive' ? 'archive' : undefined);
     });
   };

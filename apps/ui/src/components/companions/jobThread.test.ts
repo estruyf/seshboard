@@ -190,7 +190,7 @@ describe('a job card’s line, from its own session (board 16)', () => {
     expect(jobCardLine({ state: 'done', status: 'idle', live: null, card: null, fallback: 'Fix the redirect' })).toBe('Fix the redirect');
   });
 
-  it('a later companion message changes neither the line nor the echo', () => {
+  it('a later companion message changes neither the line nor what the card says is new', () => {
     const started = [{ sessionId: 'job-a' }];
     const start: DisplayItem = { kind: 'tool', key: 't1', at: 11, id: 'x', name: 'mcp__seshboard__start_session', input: {}, inputTruncated: false, result: { text: 'Started as session job-a, in its worktree.', isError: false, truncated: false, images: [], at: null }, subagent: false };
     const update = user('u1', writeSessionUpdate({ sessionId: 'job-a', title: 'Fix', end: 'finished', did: ['Fixed the redirect'], need: null, pr: null }), 20);
@@ -198,10 +198,10 @@ describe('a job card’s line, from its own session (board 16)', () => {
     const after = [...before, { kind: 'text', key: 'a1', at: 30, text: 'All three jobs are done and look great.', subagent: false } as DisplayItem];
     const rowsOf = (items: DisplayItem[]) => {
       const tags = jobTags(items, started);
-      return overviewRows(items, tags, jobStarts(items, tags), {}, 100, new Map(), aboutJobs(items, tags, started));
+      return overviewRows(items, tags, jobStarts(items, tags), {}, new Map(), aboutJobs(items, tags, started));
     };
-    const echo = (items: DisplayItem[]) => rowsOf(items).find((r) => r.kind === 'job-echo');
-    expect(echo(after)).toEqual(echo(before));
+    const fresh = (items: DisplayItem[]) => rowsOf(items).find((r) => r.kind === 'job-card')?.fresh;
+    expect(fresh(after)).toBe(fresh(before));
     // The card's line takes only the session's own summary: the companion's text is no input to it.
     const line = jobCardLine({ state: 'review', status: 'unread', live: null, card: card('finished', ['Fixed the redirect']), fallback: null });
     expect(line).toBe('Fixed the redirect');
@@ -210,7 +210,7 @@ describe('a job card’s line, from its own session (board 16)', () => {
 
 describe('seen and read are two things (board 16)', () => {
   it('a card in view clears NEW but leaves the job In review', () => {
-    // In view for long enough: seen, so NEW and the echo go.
+    // In view for long enough: seen, so NEW goes.
     expect(seenNow({ openThread: null, cards: [{ job: 'job-a', ratio: 1, halfSince: 0 }], focused: true, now: SEEN_DWELL_MS })).toEqual(['job-a']);
     // Its session is still unread: the job stays In review.
     expect(jobStateOf('unread', jobReviewOf('unread', false, null))).toBe('review');

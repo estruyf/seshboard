@@ -3,7 +3,7 @@ import { parseCompanionReply, writeCompanionReply, writeSessionUpdate, type Comp
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 import { promptParts } from '../transcript/promptParts.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
-import { answerQuotes, chatJobs, PR_TONE, threadDraft, filterByJob, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, type ReplyDraft } from './companionReplyState.ts';
+import { jobStateOf, answerQuotes, chatJobs, PR_TONE, threadDraft, filterByJob, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, type ReplyDraft } from './companionReplyState.ts';
 
 const job = { sessionId: 'job-a', title: 'Fix login redirect' };
 const user = (key: string, text: string): DisplayItem => ({ kind: 'user', key, at: null, text, images: [], subagent: false });
@@ -150,6 +150,16 @@ describe('chatJobs', () => {
     const held = chatJobs(started, (id) => (id === 'idle' ? 'idle' : 'running'), () => null, (root) => root, (id) => (id === 'idle' ? { review: 'to-review', followUp: pending } : undefined));
     expect(held.find((j) => j.id === 'idle')).toMatchObject({ state: 'review', followUp: false, pending });
     expect(jobs.find((j) => j.id === 'needs')).toMatchObject({ state: 'running', followUp: false, pending: null });
+  });
+
+  it("puts a job whose session is marked Done in Done, unread too, dated when it was marked", () => {
+    const pending = { kind: 'uncommitted' as const, label: 'Uncommitted changes', action: 'commit' as const, actionLabel: 'Commit…' };
+    const jobs = chatJobs(started, (id) => (id === 'idle' ? 'unread' : 'running'), () => 5, (root) => root, (id) => (id === 'idle' ? { review: 'done', followUp: null, doneAt: 50 } : { review: null, followUp: pending, doneAt: null }));
+    expect(jobs.find((j) => j.id === 'idle')).toMatchObject({ state: 'done', followUp: false, at: 50 });
+    // Reopened and working again: Done no longer holds it.
+    expect(jobs.find((j) => j.id === 'needs')).toMatchObject({ state: 'running', at: 5 });
+    expect(jobStateOf('unread', 'done')).toBe('done');
+    expect(jobStateOf('needs-you', 'done')).toBe('needs-you');
   });
 });
 

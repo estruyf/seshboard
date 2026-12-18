@@ -1,4 +1,4 @@
-import { phoneStartedLine } from '../lib/companionReplies.ts';
+import { phoneStartedLine, type PhoneJobSteps } from '../lib/companionReplies.ts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUp, Bot, ChevronDown, ChevronRight, ChevronUp, Clock, ImageIcon, Lightbulb, Play } from 'lucide-react';
 import { SwipeRow } from './SwipeRow.tsx';
@@ -149,7 +149,7 @@ export function CompanionsStrip({ companions, prompts, variant, labelOf, selecte
  * Over a session a companion started: "Started by Nova", with the message of yours it started from when the computer
  * knows it (board 16). A tap opens the companion's chat, at that message.
  */
-export function StartedByCompanion({ name, from = null, onOpen }: { name: string; from?: { excerpt: string } | null; onOpen: (() => void) | null }) {
+export function StartedByCompanion({ name, from = null, onOpen, steps = null }: { name: string; from?: { excerpt: string } | null; onOpen: (() => void) | null; /** Previous and next through the jobs in its state (`phoneJobSteps`), at the line's end. */ steps?: (PhoneJobSteps & { onGo(job: string): void }) | null }) {
   const line = phoneStartedLine(name, from);
   return (
     <div className="border-b border-border bg-sidebar px-3 py-1.5 sm:px-6" data-remote-started-by-companion={name}>
@@ -164,6 +164,19 @@ export function StartedByCompanion({ name, from = null, onOpen }: { name: string
           <span className="flex items-center gap-2 px-1">
             <Bot className="size-4 shrink-0 text-accent-ink" aria-hidden />
             <span className="min-w-0 truncate">{line}</span>
+          </span>
+        )}
+        {steps && (
+          <span className="ml-auto flex shrink-0 items-center" role="group" aria-label="Jobs in this state" data-remote-job-steps={`${steps.index}/${steps.total}`}>
+            <Button variant="quiet" size="md" className="w-11 px-0! pointer-fine:w-7" aria-label="Previous job" disabled={!steps.previous} onClick={() => steps.previous && steps.onGo(steps.previous)} data-remote-job-previous>
+              <ChevronUp className="size-4" aria-hidden />
+            </Button>
+            <span className="px-0.5 tabular-nums">
+              {steps.index} of {steps.total}
+            </span>
+            <Button variant="quiet" size="md" className="w-11 px-0! pointer-fine:w-7" aria-label="Next job" disabled={!steps.next} onClick={() => steps.next && steps.onGo(steps.next)} data-remote-job-next>
+              <ChevronDown className="size-4" aria-hidden />
+            </Button>
           </span>
         )}
       </div>

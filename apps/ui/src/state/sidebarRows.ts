@@ -107,6 +107,18 @@ export function doneReason(row: SessionRowData, now: number, archiveAfterDays: n
   return { kind: 'inactive', days: Math.max(archiveAfterDays, Math.floor((now - row.updatedAt) / DAY)) };
 }
 
+/**
+ * When a session was marked Done (by you anywhere, on another computer, or by its merged pull request), or null: listed,
+ * or in Done only because it was inactive. A companion's job follows it (#424): marked Done, the job is done; reopened
+ * (Undo, Reopen, new activity), it is back where its own state puts it. Going inactive is no decision of yours, so it
+ * doesn't close a job.
+ */
+export function markedDoneAt(row: SessionRowData, now: number, archiveAfterDays: number): number | null {
+  const reason = doneReason(row, now, archiveAfterDays);
+  if (reason === null || reason.kind === 'inactive') return null;
+  return row.archivedAt ?? row.updatedAt;
+}
+
 /** "Done", "Merged #123", or "Inactive 3 days". */
 export const doneReasonLabel = (reason: DoneReason): string =>
   reason.kind === 'done' ? 'Done' : reason.kind === 'merged' ? `Merged #${reason.pr}` : `Inactive ${reason.days} ${reason.days === 1 ? 'day' : 'days'}`;

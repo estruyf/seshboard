@@ -4,11 +4,15 @@ import { engineConnection } from '../engine/connection.ts';
 import { useCatchUp } from './catchUpStore.ts';
 import { markJobDone, useCompanionSeen } from './companionSeenStore.ts';
 import { carryHeldRead, releaseRead, useHeldRead } from './heldRead.ts';
-import { doneAtOf, followUpOf, jobReviewOf, type FollowUp, type FollowUpAction, type JobReview } from './jobReview.ts';
+import { doneAtOf, followUpOf, jobReviewOf, readThrough, type FollowUp, type FollowUpAction, type JobReview } from './jobReview.ts';
 import { keepUnread, releaseUnread } from './keptUnread.ts';
 import { useLooseEnds } from './looseEndsStore.ts';
 import { requestGitStep } from './gitStepStore.ts';
-import type { RowStatus } from './sidebarRows.ts';
+import { markedDoneAt, type RowStatus } from './sidebarRows.ts';
+import { useRows } from './rowsStore.ts';
+import { useComputers } from './computersStore.ts';
+import { remoteRows as remoteRowsOf } from './remoteRows.ts';
+import { usePreferences } from './preferencesStore.ts';
 import { useSessions } from './sessionsStore.ts';
 import { parseRemoteRowId } from './remoteSelection.ts';
 
@@ -20,16 +24,25 @@ import { parseRemoteRowId } from './remoteSelection.ts';
 export interface JobReviewInfo {
   review: JobReview;
   followUp: FollowUp | null;
+  /** When its session was marked Done (`markedDoneAt`), or null: the job is done from then on, until it is reopened. */
+  doneAt: number | null;
+  /** Up to when you read its session anywhere (`readThrough`), or null: what came before is no news any more. */
+  readAt: number | null;
 }
+
+/** When a job last changed for you (`jobTouchedAt`), or later, when its session was marked Done: Done today lists it. */
+export const doneTouchedAt = (touched: number | null, info: Pick<JobReviewInfo, 'review' | 'doneAt'> | undefined): number | null =>
+  info?.review === 'done' && info.doneAt !== null ? Math.max(touched ?? 0, info.doneAt) : touched;
 
 const NO_ENDS: never[] = [];
 const NONE_SET: ReadonlySet<string> = new Set();
 const NONE_MAP = new Map<string, never>() as ReadonlyMap<string, never>;
+const NO_COMPUTERS: never[] = [];
 
 /**
  * Each job's review state, by its session id, from its row's status (`statusOf`), the hold while it is open, what git
- * and its latest briefing say is pending, and Done. The git facts are the loose ends the engine already keeps (no look
- * of its own); only finished jobs ask for them.
+ * and its latest briefing say is pending, and its session's own Done (`markedDoneAt`: here, or on the computer it runs
+ * on). The git facts are the loose ends the engine already keeps (no look of its own); only finished jobs ask for them.
  */
 export function useJobReviews(companion: Pick<NamedCompanion, 'id' | 'started'> | null, statusOf: (sessionId: string) => RowStatus | undefined): ReadonlyMap<string, JobReviewInfo> {
   // A view that isn't a companion's subscribes to nothing that changes.
@@ -39,14 +52,31 @@ export function useJobReviews(companion: Pick<NamedCompanion, 'id' | 'started'> 
   const cards = useCatchUp((s) => (on ? s.cards : NONE_MAP));
   const sessions = useSessions((s) => (on ? s.sessions : NONE_MAP));
   const seen = useCompanionSeen(companion?.id ?? null);
+  const rows = useRows((s) => (on ? s.byId : NONE_MAP));
+  // A job on a paired computer: its row from that computer's lists (Done there too), only in a companion's view.
+  const computers = useComputers((s) => (on ? (s.status?.computers ?? NO_COMPUTERS) : NO_COMPUTERS));
+  const lists = useComputers((s) => (on ? s.lists : NONE_MAP));
+  const doneThere = useComputers((s) => (on ? s.done : NONE_MAP));
+  const archiveAfterDays = usePreferences((s) => s.prefs.archiveAfterDays);
   return useMemo(() => {
     const out = new Map<string, JobReviewInfo>();
+    const remoteRows = new Map(remoteRowsOf(computers, lists, doneThere).map((row) => [row.id, row]));
+    const now = Date.now();
     for (const s of companion?.started ?? []) {
       if (s.kind !== 'worker' && s.kind !== 'orchestrator') continue;
       const status = statusOf(s.sessionId);
-      // Only a finished job can be to review or a follow-up: the others skip git and the briefing altogether.
+      const row = rows.get(s.sessionId) ?? remoteRows.get(s.sessionId);
+      const summary = sessions.get(s.sessionId);
+      const readAt = readThrough(status, summary?.viewedAt);
+      // Only a finished job can be to review, a follow-up or done: the others skip git and the briefing altogether.
       if (status !== 'unread' && status !== 'idle' && status !== null && status !== undefined) {
-        out.set(s.sessionId, { review: null, followUp: null });
+        out.set(s.sessionId, { review: null, followUp: null, doneAt: null, readAt });
+        continue;
+      }
+      // Its session marked Done, anywhere: done, whatever it has pending (the guard is for jobs you haven't closed).
+      const doneAt = row ? markedDoneAt(row, now, archiveAfterDays) : null;
+      if (doneAt !== null) {
+        out.set(s.sessionId, { review: 'done', followUp: null, doneAt, readAt });
         continue;
       }
       const followUp = followUpOf({
@@ -56,10 +86,10 @@ export function useJobReviews(companion: Pick<NamedCompanion, 'id' | 'started'> 
         updatedAt: sessions.get(s.sessionId)?.updatedAt ?? s.startedAt,
         merged: sessions.get(s.sessionId)?.mergedPr != null,
       });
-      out.set(s.sessionId, { review: jobReviewOf(status, held.has(s.sessionId), followUp), followUp });
+      out.set(s.sessionId, { review: jobReviewOf(status, held.has(s.sessionId), followUp), followUp, doneAt: null, readAt });
     }
     return out;
-  }, [companion, statusOf, held, looseEnds, cards, sessions, seen]);
+  }, [on, companion, statusOf, held, looseEnds, cards, sessions, seen, rows, computers, lists, doneThere, archiveAfterDays]);
 }
 
 const client = () => {

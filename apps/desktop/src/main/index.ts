@@ -37,7 +37,7 @@ import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 import { runChangesReloadStep } from './changesReloadSmoke.ts';
 import { runWorkflowFromDiskStep, runWorkflowViewStep } from './workflowSmoke.ts';
 import { runAgentCommandStep } from './backgroundTasksSmoke.ts';
-import { runCompanionsStep } from './companionsSmoke.ts';
+import { finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, type CompanionsSmoke } from './companionsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
@@ -21381,65 +21381,68 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
   await step('mcp elicitation: an MCP server’s form, page and secret on one card, as text, ⌘↵ sends the values from a field, a secret offers Decline only', () => runElicitationStep(win));
   await step('agent links: Link with a session… links two sessions, the header chip, Pause and Unlink', () => runAgentLinksStep(win));
-  await step('companions: New companion from the palette, its row opens its session, start_session asks on a card, Started by on the new session, Delete', () =>
-    runCompanionsStep(win, {
-      shot: (name) => shot(win, name),
-      paletteCommand: (title, id) => runPaletteCommand(win, title, id),
-      tool: (sessionId, tool, args) => engine.send({ type: 'smokeSessionTool', sessionId, tool, args }),
-      fireEvent: (companionId, event) => engine.send({ type: 'smokeCompanionEvent', companionId, event }),
-      logs: { starts: join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), tools: join(app.getPath('userData'), 'smoke-session-tools.jsonl') },
-      openLink: (url) => openDeepLink(url),
-      quickStartCompanion: (name, options) => runQuickStartCompanionCheck(name, options),
-      project: () => {
-        const path = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-')));
-        execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: path });
-        engine.send({ type: 'smokeProject', path, add: true });
-        return {
-          path,
-          remove: () => {
-            engine.send({ type: 'smokeProject', path, add: false });
-            rmSync(path, { recursive: true, force: true });
-          },
-        };
-      },
-      host: (sessionId, cwd, state, question) => engine.send({ type: 'smokeQueueHost', sessionId, cwd, state, ...(question ? { question } : {}) }),
-      endTurn: async (sessionId, reply) => void (await engine.send({ type: 'smokePipelineTurn', sessionId, outcome: 'clean', reply })),
-      live: (sessionId, messages) => engine.send({ type: 'smokeLive', sessionId, messages }),
-      note: (text) => console.log(`[smoke] ${text}`),
-      setPrefs: (patch) => updatePreferences(patch),
-      shotBoth: async (name) => {
-        const scheme = preferences.get().colorScheme;
-        for (const colorScheme of ['light', 'dark'] as const) {
-          await setColorScheme(win, colorScheme);
-          await shot(win, `${name}-${colorScheme}.png`);
-        }
-        updatePreferences({ colorScheme: scheme });
-      },
-      reducedMotion: async (on) => {
-        await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: on ? 'reduce' : '' }] });
-        await waitInPage(win, `matchMedia('(prefers-reduced-motion: reduce)').matches === ${on}`, 2_000);
-      },
-      vibeProfile: () => {
-        // Only the demo's made-up Vibe answers for a profile: elsewhere the step never adds one.
-        if (!process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_STUB_VIBE !== '1') return null;
-        const home = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-vibe-')));
-        engine.send({ type: 'smokeVibeProfile', home, add: true });
-        return {
-          remove: () => {
-            engine.send({ type: 'smokeVibeProfile', home, add: false });
-            rmSync(home, { recursive: true, force: true });
-          },
-        };
-      },
-      home: async () => {
-        if (!smokeSessionId) return;
-        await win.webContents.executeJavaScript(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
-        await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
-      },
-    }),
-    // Its overview and threads (#424, board 14) add three jobs, a report and a thread's replies to it.
-    { timeoutMs: 120_000 },
-  );
+  // Companions run as two steps that share one companion (each near a minute): the first makes it and checks its jobs,
+  // the second its work and Delete. `--only "companions:"` runs both.
+  const companionsDeps: CompanionsSmoke = {
+    shot: (name) => shot(win, name),
+    paletteCommand: (title, id) => runPaletteCommand(win, title, id),
+    tool: (sessionId, tool, args) => engine.send({ type: 'smokeSessionTool', sessionId, tool, args }),
+    fireEvent: (companionId, event) => engine.send({ type: 'smokeCompanionEvent', companionId, event }),
+    logs: { starts: join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), tools: join(app.getPath('userData'), 'smoke-session-tools.jsonl') },
+    openLink: (url) => openDeepLink(url),
+    quickStartCompanion: (name, options) => runQuickStartCompanionCheck(name, options),
+    project: () => {
+      const path = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-')));
+      execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: path });
+      engine.send({ type: 'smokeProject', path, add: true });
+      return {
+        path,
+        remove: () => {
+          engine.send({ type: 'smokeProject', path, add: false });
+          rmSync(path, { recursive: true, force: true });
+        },
+      };
+    },
+    host: (sessionId, cwd, state, question) => engine.send({ type: 'smokeQueueHost', sessionId, cwd, state, ...(question ? { question } : {}) }),
+    endTurn: async (sessionId, reply) => void (await engine.send({ type: 'smokePipelineTurn', sessionId, outcome: 'clean', reply })),
+    live: (sessionId, messages) => engine.send({ type: 'smokeLive', sessionId, messages }),
+    note: (text) => console.log(`[smoke] ${text}`),
+    setPrefs: (patch) => updatePreferences(patch),
+    shotBoth: async (name) => {
+      const scheme = preferences.get().colorScheme;
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await setColorScheme(win, colorScheme);
+        await shot(win, `${name}-${colorScheme}.png`);
+      }
+      updatePreferences({ colorScheme: scheme });
+    },
+    reducedMotion: async (on) => {
+      await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: on ? 'reduce' : '' }] });
+      await waitInPage(win, `matchMedia('(prefers-reduced-motion: reduce)').matches === ${on}`, 2_000);
+    },
+    vibeProfile: () => {
+      // Only the demo's made-up Vibe answers for a profile: elsewhere the step never adds one.
+      if (!process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_STUB_VIBE !== '1') return null;
+      const home = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-vibe-')));
+      engine.send({ type: 'smokeVibeProfile', home, add: true });
+      return {
+        remove: () => {
+          engine.send({ type: 'smokeVibeProfile', home, add: false });
+          rmSync(home, { recursive: true, force: true });
+        },
+      };
+    },
+    home: async () => {
+      if (!smokeSessionId) return;
+      await win.webContents.executeJavaScript(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+      await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    },
+  };
+  // Its overview and threads (#424, board 14) add three jobs, a report and a thread's replies to it.
+  await step('companions: New companion from the palette, its row opens its session, start_session asks on a card, Started by on the new session, its jobs', () => runCompanionsStep(win, companionsDeps), { timeoutMs: 120_000 });
+  // Needs the companion of the step above.
+  await step('companions: Waiting for you, its links, how it works for you, Delete and a companion on Vibe', () => runCompanionsWorkStep(win, companionsDeps), { timeoutMs: 120_000 });
+  await finishCompanionsSteps(win, companionsDeps);
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
   await step('compacting: the status stays after switching to another session and back', () => runCompactingStep(win));

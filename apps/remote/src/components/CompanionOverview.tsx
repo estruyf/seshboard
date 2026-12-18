@@ -5,8 +5,8 @@ import { age } from '../lib/groups.ts';
 import { useDark } from './CompanionParts.tsx';
 
 /*
- * A companion's overview on the phone (#424, board 14), as on the computer: each job as one card where it started, a
- * one-line echo at the bottom for what you haven't seen, and a thread full screen with a back button. The job tray
+ * A companion's overview on the phone (#424, board 14), as on the computer: each job as one card where it started, with
+ * NEW while it has news you haven't seen, and a thread full screen with a back button. The job tray
  * over the message box and the jobs in a message's header are in `PhoneJobTray.tsx` (board 17). The lane colour shows only in the stripes and the chips' squares.
  */
 
@@ -52,21 +52,6 @@ export function PhoneJobCard({ job, count, line, lastAt, fresh, onOpen, onReply 
       </button>
     )}
     </div>
-  );
-}
-
-/** An echo: "<Job> is <state> · <first line>", its age. */
-export function PhoneJobEcho({ job, line, at, onOpen }: { job: PhoneJob; line: string | null; at: number; onOpen: () => void }) {
-  const dark = useDark();
-  return (
-    <button type="button" onClick={onOpen} className="relative flex min-h-10 w-full min-w-0 items-center gap-2 rounded-xl bg-text/6 py-1.5 pr-3 pl-4 text-left text-ui active:bg-selected" data-companion-job-echo={job.id} data-lane={job.lane}>
-      <span aria-hidden className="absolute inset-y-0 left-0 w-1 rounded-l-xl" style={{ background: laneColor(job.lane, dark) }} />
-      <span className="min-w-0 flex-1 truncate text-muted">
-        <span className="font-semibold text-text">{job.title}</span> is {jobStatusWord(job).toLowerCase()}
-        {line && ` · ${line}`}
-      </span>
-      <span className="shrink-0 text-meta text-muted tabular-nums">{age(at, Date.now())}</span>
-    </button>
   );
 }
 

@@ -320,6 +320,12 @@ export const RemoteCompanion = z.object({
          * nothing is pending, for one on another computer, and by an older computer.
          */
         followUp: z.object({ kind: z.enum(['question', 'uncommitted', 'unpushed', 'next']), label: z.string().max(300) }).optional().catch(undefined),
+        /**
+         * When its session was marked Done (by you anywhere, or its merged pull request): the job is done, read or not,
+         * whatever it has pending, until it is reopened. A session in Done leaves the list, so this is how the phone still
+         * lists it under Done. Left out while it isn't, for one on another computer, and by an older computer.
+         */
+        doneAt: z.number().optional().catch(undefined),
         /** The message of yours it started from (board 16): its uuid in the chat and its first line. Left out when none is known. */
         startedFrom: z.object({ key: z.string().max(200), excerpt: z.string().max(300) }).optional().catch(undefined),
         computer: z

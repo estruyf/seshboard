@@ -3,8 +3,8 @@ import type { RenderItem } from '../transcript/displayItems.ts';
 
 /*
  * A companion's chat as an overview and threads (#424, boards 14 and 15): where each item sits in a thread, and what
- * the overview shows: the items about no job, one card per job where it started, and one echo per job when something
- * new came in that you haven't seen. Pure, so tests import it.
+ * the overview shows: the items about no job and one card per job where it started. A job's progress shows in the job
+ * tray above the box (its NEW dots), never as rows in between. Pure, so tests import it.
  */
 
 /** Where an item sits: yours on the right, the companion's on the left, a job's report as a compact card, a note centred. */
@@ -96,23 +96,18 @@ export interface JobCardRow {
   lastAt: number | null;
   /**
    * When its newest message that the card itself shows came (a report, a reply, a relay): not the companion's own text
-   * about the job, which only the echo and the thread show. A card in view counts as seen up to here, never further.
+   * about the job, which its own message and the thread show. A card in view counts as seen up to here, never further.
    */
   cardAt: number | null;
-  /** Something came in that you haven't seen (`seen`). */
+  /**
+   * When its newest report came (the session's own news), or null: what NEW goes by. The companion's words and yours
+   * about the job are no news, so a new message in the chat never makes old jobs new.
+   */
+  newsAt: number | null;
+  /** A report came in that you haven't seen (`seen`, which the caller gives up to when each job counts as seen). */
   fresh: boolean;
   /** A start that waits in the queue (at the focus limit), with the title it starts with: no session, no thread yet. */
   queued?: string;
-}
-
-/** One line at the bottom (board 15): a new report from a job whose card you haven't seen since. Its line is the session's own. */
-export interface JobEchoRow {
-  kind: 'job-echo';
-  key: string;
-  job: string;
-  at: number;
-  /** How long ago, in ms, at `now`. */
-  age: number;
 }
 
 /** An item that stays in the overview, with a chip in its header for each job it is about (`aboutJobs`), opening its thread. */
@@ -122,7 +117,7 @@ export interface OverviewItemRow {
   about: readonly string[];
 }
 
-export type OverviewRow = OverviewItemRow | JobCardRow | JobEchoRow;
+export type OverviewRow = OverviewItemRow | JobCardRow;
 
 /** An item that is a message (a report, a reply, an answer, a relay), not a tool run or the companion's thinking. */
 function isMessage(item: RenderItem): boolean {
@@ -144,8 +139,8 @@ export function reportLine(item: RenderItem): string | null {
 
 /**
  * A message about a job that stays in the overview (board 16): the companion's own words and yours (a reply, Ask Nova
- * instead). The thread shows the session itself, so only its reports leave, for the card and the echo, with the tool
- * runs and thinking the cards stand for.
+ * instead). The thread shows the session itself, so only its reports leave, for the card and the job tray, with the
+ * tool runs and thinking the cards stand for.
  */
 export function staysInOverview(item: RenderItem): boolean {
   if (item.kind === 'text') return !item.subagent;
@@ -155,10 +150,11 @@ export function staysInOverview(item: RenderItem): boolean {
 
 /**
  * The overview's rows (boards 14 and 16): the items about no job, each job as one card right after the message that
- * started it (several cards stack under one message, in the order they started), and one echo per job whose newest
- * report you haven't seen (`seen`: the time of the newest item you saw, by job), at the time it came. The companion's
- * words and yours stay here (`staysInOverview`), with a chip in their header for each job they are about (`about`, by key); a
- * job's reports, tool runs and thinking leave, for its card and echo (its thread shows the session itself).
+ * started it (several cards stack under one message, in the order they started), NEW while its newest report is one
+ * you haven't seen (`seen`: the time of the newest item you saw, by job). Nothing in between: no row per report, which
+ * the job tray's NEW dots carry. The companion's words and yours stay here (`staysInOverview`), with a chip in their
+ * header for each job they are about (`about`, by key); a job's reports, tool runs and thinking leave, for its card and
+ * the tray (its thread shows the session itself).
  *
  * `tags` is each item's job, by index (`jobOf` for render items), or the jobs of a run of steps that started several
  * (its start_session calls, folded into one run): such a run leaves the overview, as their cards stand for it.
@@ -169,7 +165,6 @@ export function overviewRows(
   tags: ReadonlyArray<string | readonly string[] | null>,
   starts: ReadonlyMap<string, string>,
   seen: Readonly<Record<string, number>>,
-  now: number,
   queued: ReadonlyMap<string, string> = new Map(),
   about: ReadonlyMap<string, readonly string[]> = new Map(),
 ): OverviewRow[] {
@@ -178,7 +173,7 @@ export function overviewRows(
     lastAt: number | null;
     cardAt: number | null;
     first: number;
-    /** Its newest report (the session's own news, which only the card and echo show): what its echo and NEW go by. */
+    /** Its newest report (the session's own news, which only the card and the tray show): what its NEW goes by. */
     newsAt: number | null;
   }
   const blank = (first: number): Stats => ({ count: 0, lastAt: null, cardAt: null, first, newsAt: null });
@@ -198,14 +193,14 @@ export function overviewRows(
     s.count++;
     const at = itemAt(item);
     if (at !== null && (s.lastAt === null || at >= s.lastAt)) s.lastAt = at;
-    // What shows in the overview anyway (the companion's words, yours) is no news for its echo.
+    // What shows in the overview anyway (the companion's words, yours) is no news for its card.
     if (at !== null && reportLine(item) !== null && (s.newsAt === null || at >= s.newsAt)) s.newsAt = at;
     if (at !== null && item.kind !== 'text' && (s.cardAt === null || at > s.cardAt)) s.cardAt = at;
   });
 
   const card = (job: string): JobCardRow => {
     const s = stats.get(job)!;
-    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, lastAt: s.lastAt, cardAt: s.cardAt, fresh: s.newsAt !== null && s.newsAt > (seen[job] ?? 0), ...(queued.has(job) ? { queued: queued.get(job)! } : {}) };
+    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, lastAt: s.lastAt, cardAt: s.cardAt, newsAt: s.newsAt, fresh: s.newsAt !== null && s.newsAt > (seen[job] ?? 0), ...(queued.has(job) ? { queued: queued.get(job)! } : {}) };
   };
 
   // Each job's card goes after its starting message when the overview keeps it; else where its first item was.
@@ -230,21 +225,6 @@ export function overviewRows(
     for (const j of under.get(item.key) ?? []) rows.push(card(j));
   });
 
-  // Echoes, newest last, each at the time its message came: after the last item that is not newer.
-  const echoes = [...stats]
-    .filter(([job, s]) => s.newsAt !== null && s.newsAt > (seen[job] ?? 0))
-    .map(([job, s]): JobEchoRow => ({ kind: 'job-echo', key: `job-echo:${job}`, job, at: s.newsAt!, age: Math.max(0, now - s.newsAt!) }))
-    .sort((a, b) => a.at - b.at);
-  for (const echo of echoes) {
-    let at = rows.length;
-    while (at > 0) {
-      const row = rows[at - 1]!;
-      const when = row.kind === 'item' ? itemAt(row.item) : row.kind === 'job-echo' ? row.at : null;
-      if (when === null || when <= echo.at) break;
-      at--;
-    }
-    rows.splice(at, 0, echo);
-  }
   return rows;
 }
 
@@ -263,7 +243,7 @@ const companionText = (row: OverviewRow): row is OverviewItemRow => row.kind ===
 
 /**
  * The header of each of the companion's messages about jobs, by key (board 17). Consecutive messages about the same
- * jobs share one header: any other row between them (yours, a job's card, an echo, a message about other jobs or none)
+ * jobs share one header: any other row between them (yours, a job's card, a message about other jobs or none)
  * starts a new run. A message about no job has no entry: it keeps the plain header.
  */
 export function messageHeaders(rows: readonly OverviewRow[]): Map<string, MessageHeader> {

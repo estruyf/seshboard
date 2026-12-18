@@ -21,9 +21,9 @@ import { PhoneHeaderJobs, PhoneTrayRow, PhoneTraySheet, usePhoneTray, type Phone
 import { PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
 import { PhoneCompanionCards, PhoneDuties, usePhoneCards } from './CompanionCards.tsx';
 import { phoneCards } from '../lib/companionCards.ts';
-import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobReplyDraft, phoneJobsMentioned, phoneCardLine, phoneKeyOf, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneThreadSend, phoneTrayNews, phoneMessageHeaders, type PhoneReplyDraft, type PhoneThreadTarget } from '../lib/companionReplies.ts';
-import { PhoneJobCard, PhoneJobEcho, PhoneSendTo, PhoneThreadHeader } from './CompanionOverview.tsx';
-import { replyExcerpt } from '@seshboard/protocol/remote-client';
+import { companionPhoneJobs, phoneAnswerQuotes, phoneItemFacts, phoneJobReplyDraft, phoneJobSteps, phoneMoveOn, phoneJobsMentioned, phoneCardLine, phoneKeyOf, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneThreadSend, phoneTrayNews, phoneSeenThrough, phoneMessageHeaders, type PhoneReplyDraft, type PhoneThreadTarget } from '../lib/companionReplies.ts';
+import { PhoneJobCard, PhoneSendTo, PhoneThreadHeader } from './CompanionOverview.tsx';
+import { replyExcerpt, startOfDay } from '@seshboard/protocol/remote-client';
 import { ReadSheet } from './ReadSheet.tsx';
 import { SelectionQuote } from './SelectionQuote.tsx';
 import { StreamingMarkdown } from './Markdown.tsx';
@@ -355,26 +355,20 @@ export function SessionView({
     const items = transcriptItems(messages);
     const tags = phoneJobTags(items, ownCompanion.started, results, ownCompanion.startedSessions ?? []);
     const titles = new Map(sessions.sessions.map((s) => [s.id, s.title]));
-    // Each job's lane, as the computer gave it (the same as there).
-    const lanes = new Map((ownCompanion.startedSessions ?? []).flatMap((s) => (typeof s.lane === 'number' ? [[s.id, s.lane] as const] : [])));
-    // When each started, so the chips keep their order while the jobs work (`compareJobStart`).
-    const startedAt = new Map((ownCompanion.startedSessions ?? []).map((s) => [s.id, s.startedAt] as const));
-    // Each job's pull request, for the chip on its card (board 16).
-    const prs = new Map((ownCompanion.startedSessions ?? []).flatMap((s) => (s.pr ? [[s.id, s.pr] as const] : [])));
-    // The jobs with work still pending, as the computer worked it out: read, they wait under To follow up.
-    const pending = new Set((ownCompanion.startedSessions ?? []).flatMap((s) => (s.followUp ? [s.id] : [])));
-    const jobs = phoneJobs(ownCompanion.started, sessions.sessions, lanes, startedAt, prs, pending);
+    // Its jobs with their lanes, starts, pull requests, pending work and Done, as the computer says them.
+    const jobs = companionPhoneJobs(ownCompanion, sessions.sessions);
     const starts = phoneJobStarts(items, tags);
     // When each job's newest message came, for the tray's NEW dots and what counts as seen.
     const times = new Map(messages.map((m) => [m.uuid, m.timestamp]));
     const timeOf = (key: string) => times.get(key.split(':')[0]!) ?? null;
     const cards = phoneOverview(items, (i) => tags.get(i.key) ?? null, starts, (i) => phoneItemFacts(i, timeOf(i.key)), {});
     const lastAt = new Map<string, number | null>();
+    const newsAt = new Map<string, number | null>();
     const counts = new Map<string, number>();
-    for (const c of cards) if (c.kind === 'job-card') (lastAt.set(c.job, c.lastAt), counts.set(c.job, c.count));
-    return { items, tags, starts, answers: phoneAnswerQuotes(items), titles, jobs, lastAt, counts, timeOf };
+    for (const c of cards) if (c.kind === 'job-card') (lastAt.set(c.job, c.lastAt), newsAt.set(c.job, c.newsAt), counts.set(c.job, c.count));
+    return { items, tags, starts, answers: phoneAnswerQuotes(items), titles, jobs, lastAt, newsAt, counts, timeOf };
   }, [ownCompanion, takesAsks, messages, sessions, results]);
-  // What you have seen of each job here (by the companion), on this phone: NEW, the echoes and the tray's dots.
+  // What you have seen of each job here (by the companion), on this phone: NEW on its card and the tray's dots.
   // What you have seen of its jobs: the computer's (shared with its windows), or this phone's own from a computer
   // without it. The first look marks what is there as seen.
   const seenOnComputer = features.includes(REMOTE_FEATURE_COMPANION_SEEN);
@@ -431,7 +425,7 @@ export function SessionView({
   // The job tray (board 17): its states with counts above the box, a state's cards in a sheet, NEW dots from `seen`.
   const questions = useMemo<PhoneQuestion[]>(() => ownCompanion?.questions ?? [], [ownCompanion?.questions]);
   const tray = usePhoneTray(chat?.jobs ?? [], questions);
-  const trayNews = useMemo(() => (chat && seen ? phoneTrayNews(chat.jobs.filter((j) => j.id !== jobFilter), chat.lastAt, seen) : { jobs: new Set<string>(), states: new Set<JobFilterState>() }), [chat, seen, jobFilter]);
+  const trayNews = useMemo(() => (chat && seen ? phoneTrayNews(chat.jobs.filter((j) => j.id !== jobFilter), chat.newsAt, seen) : { jobs: new Set<string>(), states: new Set<JobFilterState>() }), [chat, seen, jobFilter]);
   const [traySheet, setTraySheet] = useState<JobFilterState | null>(null);
   const answerQuestion = client && ownCompanion?.questions
     ? async (questionId: string, answer: PhoneAnswer) => {
@@ -472,6 +466,12 @@ export function SessionView({
     }
   };
   const jobThread = Boolean(starter) && !session?.readOnly;
+  // Previous and next on a job's page: the jobs in its state, in the tray's order, that the phone lists (#424).
+  const jobSteps = useMemo(() => {
+    if (!starter || !onMoved) return null;
+    const there = new Set(sessions.sessions.map((s) => s.id));
+    return phoneJobSteps(companionPhoneJobs(starter, sessions.sessions), sessionId, startOfDay(Date.now()), (id) => there.has(id));
+  }, [starter, onMoved, sessions.sessions, sessionId]);
   // The message this job started from, for its "Started by" line (board 16); null for an older job.
   const startedFrom = starter ? ((starter.startedSessions ?? []).find((s) => s.id === sessionId)?.startedFrom ?? null) : null;
   // Opened from a job's "Started by" line: the message to go to, once.
@@ -503,7 +503,8 @@ export function SessionView({
           filter: jobFilter,
           onFilter: openJob,
           jobs: chat.jobs,
-          seen: seen ?? {},
+          // Each job seen up to when you saw, read or closed it, so its card says NEW as the tray does.
+          seen: phoneSeenThrough(seen ?? {}, chat.jobs),
           counts: chat.counts,
           timeOf: chat.timeOf,
           onReply: (key) => startReply(key),
@@ -560,7 +561,10 @@ export function SessionView({
       void setArchived(true)
         .then(() => {
           toast(`Done: ${session?.title ?? 'the session'}`, { action: { label: 'Undo', run: () => void setArchived(false).catch(fail) } });
-          onLeave();
+          // A job's page goes on to the next job in its state, as its thread does in the app; with none left, back.
+          const next = phoneMoveOn(jobSteps);
+          if (next && onMoved) onMoved(next);
+          else onLeave();
         })
         .catch(fail),
   };
@@ -763,6 +767,7 @@ export function SessionView({
             <StartedByCompanion
               name={starter.name}
               from={startedFrom}
+              steps={jobSteps && onMoved ? { ...jobSteps, onGo: onMoved } : null}
               onOpen={
                 starter.sessionId && onOpenSession
                   ? () => {
@@ -1070,7 +1075,7 @@ function Transcript({
     const start = chat.starts.get(job);
     return merged.filter((row) => (row.kind === 'relay' ? row.relay.sessionId === job : row.kind === 'item' ? chat.tags.get(row.key) === job || row.key === start : false));
   }, [asked, chat, messages]);
-  // The overview (board 14): the rows about no job, each job as a card where it started, an echo for what's unseen.
+  // The overview (board 14): the rows about no job, each job as a card where it started (NEW while it has news you haven't seen).
   const overview = useMemo(() => {
     if (!chat || chat.filter) return null;
     const jobOf = (row: (typeof rows)[number]) => (row.kind === 'relay' ? row.relay.sessionId : row.kind === 'item' ? (chat.tags.get(row.key) ?? null) : null);
@@ -1232,14 +1237,10 @@ function Transcript({
                   {/* A job's thread, full screen: back to the overview. */}
                   {chat?.filter && jobById.get(chat.filter) && <PhoneThreadHeader job={jobById.get(chat.filter)!} count={chat.counts.get(chat.filter) ?? 0} onBack={() => chat.onFilter(null)} />}
                   {(overview ?? rows.map((row) => ({ kind: 'row' as const, row, job: null, about: [] as readonly string[] }))).map((entry) => {
-                    if (entry.kind === 'job-card' || entry.kind === 'job-echo') {
+                    if (entry.kind === 'job-card') {
                       const job = jobById.get(entry.job);
                       if (!job || !chat) return null;
-                      return entry.kind === 'job-card' ? (
-                        <PhoneJobCard key={entry.key} job={job} count={entry.count} line={phoneCardLine(job, entry.latest)} lastAt={entry.lastAt} fresh={entry.fresh} onOpen={() => chat.onFilter(entry.job)} onReply={chat.onJobReply ? () => chat.onJobReply!(entry.job) : undefined} />
-                      ) : (
-                        <PhoneJobEcho key={entry.key} job={job} line={entry.line} at={entry.at} onOpen={() => chat.onFilter(entry.job)} />
-                      );
+                      return <PhoneJobCard key={entry.key} job={job} count={entry.count} line={phoneCardLine(job, entry.latest)} lastAt={entry.lastAt} fresh={entry.fresh} onOpen={() => chat.onFilter(entry.job)} onReply={chat.onJobReply ? () => chat.onJobReply!(entry.job) : undefined} />;
                     }
                     const row = entry.row;
                     if (row.kind === 'relay') return <PhoneRelayRow key={row.key} relay={row.relay} companion={chat?.companion ?? null} onJump={jump} onOpen={onOpenSession} />;

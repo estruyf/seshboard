@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneTrayNews, phoneMessageHeaders, phoneHeaderChips, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, questionJob, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneJobSteps, phoneMoveOn, phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneSeenThrough, phoneTrayNews, phoneMessageHeaders, phoneHeaderChips, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, questionJob, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -92,6 +92,31 @@ describe('questionJob: what a question’s card says it is about', () => {
   });
 });
 
+describe('previous and next on a job\'s page', () => {
+  const job = (id: string, state: 'review' | 'done' | 'running', at: number) => ({ id, title: id, project: 'p', status: 'idle', state, at, startedAt: at, lane: 0, pr: null, followUp: false });
+  const jobs = [job('a', 'review', 10), job('b', 'review', 20), job('c', 'review', 30), job('w', 'running', 5)];
+  const all = () => true;
+
+  it('goes through the jobs in its state, in the tray order, with "2 of 3" and no wrapping', () => {
+    // To review: newest first, as the tray lists it.
+    expect(phoneJobSteps(jobs, 'b', 0, all)).toEqual({ index: 2, total: 3, previous: 'c', next: 'a' });
+    expect(phoneJobSteps(jobs, 'c', 0, all)).toMatchObject({ previous: null, next: 'b' });
+    expect(phoneJobSteps(jobs, 'a', 0, all)).toMatchObject({ previous: 'b', next: null });
+    // The only one in its state: nothing to step through.
+    expect(phoneJobSteps(jobs, 'w', 0, all)).toBeNull();
+  });
+
+  it('skips the jobs the phone cannot open', () => {
+    expect(phoneJobSteps(jobs, 'b', 0, (id) => id !== 'a')).toEqual({ index: 2, total: 2, previous: 'c', next: null });
+  });
+
+  it('moves on after Done to the next job in its state, else the one before, else none', () => {
+    expect(phoneMoveOn(phoneJobSteps(jobs, 'b', 0, all))).toBe('a');
+    expect(phoneMoveOn(phoneJobSteps(jobs, 'a', 0, all))).toBe('b');
+    expect(phoneMoveOn(null)).toBeNull();
+  });
+});
+
 describe('phoneJobs', () => {
   it('lists every job the phone knows, with its state, project and last activity', () => {
     const sessions = [
@@ -127,6 +152,23 @@ describe('phoneJobs', () => {
     ]);
   });
 
+  it('puts a job whose session was marked Done in Done, read or not, and still lists it once it left the list', () => {
+    const sessions = [
+      { id: 'unread', title: 'Unread', projectName: 'p', status: 'unread', updatedAt: 2 },
+      { id: 'working', title: 'Working', projectName: 'p', status: 'working', updatedAt: 3 },
+    ];
+    const done = new Map([['unread', { doneAt: 9, title: 'Unread' }], ['working', { doneAt: 1, title: 'Working' }], ['gone', { doneAt: 8, title: 'Gone' }]]);
+    const jobs = phoneJobs(['unread', 'working', 'gone'], sessions, new Map(), new Map(), new Map(), new Set(['unread']), done);
+    expect(jobs.map((j) => [j.id, j.state, j.at])).toEqual([
+      ['unread', 'done', 9],
+      // Working again: what it does now shows.
+      ['working', 'running', 3],
+      ['gone', 'done', 8],
+    ]);
+    // When it was marked Done goes with the job, so what came before is no longer new.
+    expect(jobs.map((j) => j.doneAt)).toEqual([9, undefined, 8]);
+  });
+
   it('dates each job by its start when the computer says it, so its chip keeps its place', () => {
     const sessions = [{ id: 'a', title: 'A', projectName: 'p', status: 'working', updatedAt: 99 }];
     expect(phoneJobs(['a'], sessions, new Map(), new Map([['a', 42]]))[0]?.startedAt).toBe(42);
@@ -146,33 +188,30 @@ describe('the phone’s overview', () => {
     const starts = phoneJobStarts(items, tags);
     return phoneOverview(items, (i) => tags.get(i.key) ?? null, starts, (i) => phoneItemFacts(i, at[i.key] ?? null), seen);
   }
-  const shape = (rows: ReturnType<typeof overview>) => rows.map((r) => (r.kind === 'row' ? r.row.key : `${r.kind === 'job-card' ? 'card' : 'echo'}:${r.job}`));
+  const shape = (rows: ReturnType<typeof overview>) => rows.map((r) => (r.kind === 'row' ? r.row.key : `card:${r.job}`));
 
   it('stacks the cards of the jobs one message started under it, and keeps what isn’t about one job', () => {
     const items = [message('p1', 'Do both'), run2('r1', 'job-a'), run2('r2', 'job-b'), text('a1', 'Started two.'), message('p2', 'Unrelated'), text('a2', 'Sure.')];
     expect(shape(overview(items))).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2', 'a2']);
   });
 
-  it('updates the card in place on a report, with an echo at the bottom until you’ve seen it', () => {
+  it('updates the card in place on a report, with NEW until you’ve seen it, and no row in between', () => {
     const items = [message('p1', 'Do both'), run2('r1', 'job-a'), run2('r2', 'job-b'), text('a1', 'Started two.'), message('p2', 'Unrelated'), update('u1'), text('a3', 'A finished.')];
     const rows = overview(items);
-    // The report leaves for the card and its echo; the companion's words about it stay in the overview (board 16).
-    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2', 'echo:job-a', 'a3']);
+    // The report leaves for the card (the tray shows the progress); the companion's words about it stay in the overview (board 16).
+    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2', 'a3']);
     expect(rows[1]).toMatchObject({ count: 2, latest: 'Opened PR #212', lastAt: 31, fresh: true });
     expect(rows.at(-1)).toMatchObject({ kind: 'row', about: ['job-a'] });
-    expect(shape(overview(items, { 'job-a': 30 }))).toEqual(['p1', 'card:job-a', 'card:job-b', 'a1', 'p2', 'a3']);
+    expect(overview(items, { 'job-a': 30 })[1]).toMatchObject({ fresh: false });
   });
 
-  it('keeps one echo per job, and your message about it in the overview with its job', () => {
+  it('keeps your message about a job in the overview with its job, and nothing for the update', () => {
     const job = { sessionId: 'job-a', title: 'A' };
     const items = [message('p1', 'Do both'), run2('r1', 'job-a'), update('u1'), text('a3', 'Done.'), message('u2', writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true }))];
-    const rows = overview(items);
-    // The echo is for the update (yours is no news), so it sits at the update's time, before your message.
-    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'echo:job-a', 'a3', 'u2']);
-    expect(rows.filter((r) => r.kind === 'job-echo')).toHaveLength(1);
+    expect(shape(overview(items))).toEqual(['p1', 'card:job-a', 'a3', 'u2']);
   });
 
-  it('shows your reply from a job’s card once, with its job, counts it on the card, and gives it no echo', () => {
+  it('shows your reply from a job’s card once, with its job, and counts it on the card', () => {
     const job = { sessionId: 'job-a', title: 'A' };
     const draft = phoneJobReplyDraft(job, 3);
     expect(isPhoneJobReply(draft)).toBe(true);
@@ -195,6 +234,31 @@ describe('the phone’s overview', () => {
     ];
     const lastAt = new Map([['a', 10], ['b', 5], ['c', 40]]);
     expect(phoneSinceYouLooked(jobs, lastAt, { c: 40 }).map((j) => j.id)).toEqual(['b', 'a']);
+  });
+
+  it('shows no new jobs after seven old ones, all Done or read elsewhere, when you ask something (Nova, 18 December)', () => {
+    const sessions = ['j1', 'j2', 'j3', 'j4'].map((id, i) => ({ id, title: id, projectName: 'p', status: i % 2 ? 'stopped' : 'idle', updatedAt: 10 }));
+    const done = new Map(['j5', 'j6', 'j7'].map((id) => [id, { doneAt: 50, title: id }] as const));
+    const jobs = phoneJobs(['j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7'], sessions, new Map(), new Map(), new Map(), new Set(), done);
+    // Their reports came days ago, never opened here: read in the list (j1 to j4) or Done there (j5 to j7).
+    const newsAt = new Map(jobs.map((j) => [j.id, 20]));
+    expect(phoneTrayNews(jobs, newsAt, {}).jobs.size).toBe(0);
+    expect(phoneSeenThrough({}, jobs)).toMatchObject({ j1: Number.POSITIVE_INFINITY, j5: 50 });
+    // An unread one is still new.
+    const unread = phoneJobs(['j1'], [{ id: 'j1', title: 'j1', projectName: 'p', status: 'unread', updatedAt: 10 }]);
+    expect(phoneTrayNews(unread, newsAt, {}).jobs.size).toBe(1);
+  });
+
+  it('keeps a job new until its thread is opened, its end read or its session marked Done', () => {
+    const jobs = [{ id: 'a', state: 'review' as const }];
+    const lastAt = new Map([['a', 30]]);
+    expect(phoneSinceYouLooked(jobs, lastAt, {}).map((j) => j.id)).toEqual(['a']);
+    expect(phoneSinceYouLooked(jobs, lastAt, { a: 30 })).toEqual([]);
+    expect(phoneSinceYouLooked(jobs, lastAt, { 'read:a': 35 })).toEqual([]);
+    expect(phoneSinceYouLooked(jobs, lastAt, { 'done:a': 35 })).toEqual([]);
+    expect(phoneSinceYouLooked([{ id: 'a', state: 'done' as const, doneAt: 40 }], lastAt, {})).toEqual([]);
+    // A report after any of them is new again.
+    expect(phoneSinceYouLooked(jobs, new Map([['a', 50]]), { 'read:a': 35 }).map((j) => j.id)).toEqual(['a']);
   });
 
   it('lists a job in review right after the ones that need you', () => {
@@ -321,7 +385,7 @@ describe('the job in a message’s header and the tray’s dots on the phone (bo
   });
 
   it('starts a new run after a job’s card', () => {
-    const headers = phoneMessageHeaders([row('a1', ['job-a']), { kind: 'job-card', key: 'job-card:job-a', job: 'job-a', count: 1, latest: null, lastAt: null, fresh: false }, row('a2', ['job-a'])], isText);
+    const headers = phoneMessageHeaders([row('a1', ['job-a']), { kind: 'job-card', key: 'job-card:job-a', job: 'job-a', count: 1, latest: null, lastAt: null, newsAt: null, fresh: false }, row('a2', ['job-a'])], isText);
     expect(headers.get('a2')?.first).toBe(true);
   });
 

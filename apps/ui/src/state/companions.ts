@@ -168,7 +168,7 @@ export function companionActivity(
   companion: Pick<NamedCompanion, 'sessionId' | 'started'>,
   statusOf: (sessionId: string) => RowStatus | undefined,
   waiting: ReadonlyArray<{ sessionId: string; createdAt: number }>,
-  reviewOf: (sessionId: string) => 'to-review' | 'follow-up' | null | undefined = () => undefined,
+  reviewOf: (sessionId: string) => 'to-review' | 'follow-up' | 'done' | null | undefined = () => undefined,
 ): { rows: ActivityRow[]; questions: Array<{ sessionId: string; own: boolean }>; line: string } {
   // The jobs' order (`compareJobStart`), as the panel and the job tray: a row stays put while its session works.
   const rows = inJobOrder(companion.started, (s) => ({ id: s.sessionId, startedAt: s.startedAt }))
@@ -176,7 +176,7 @@ export function companionActivity(
       const status = statusOf(s.sessionId);
       const review = reviewOf(s.sessionId);
       const state: ActivityState =
-        status === 'running' || status === 'background' ? 'working' : status === 'needs-you' ? 'waiting' : status === 'error' ? 'failed' : status === 'unread' || review === 'to-review' ? 'review' : review === 'follow-up' ? 'follow-up' : 'done';
+        status === 'running' || status === 'background' ? 'working' : status === 'needs-you' ? 'waiting' : status === 'error' ? 'failed' : review === 'done' ? 'done' : status === 'unread' || review === 'to-review' ? 'review' : review === 'follow-up' ? 'follow-up' : 'done';
       return { sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, kind: s.kind, state, startedAt: s.startedAt };
     });
   const mine = new Set([...(companion.sessionId ? [companion.sessionId] : []), ...companion.started.map((s) => s.sessionId)]);

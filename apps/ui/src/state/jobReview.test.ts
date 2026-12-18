@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CatchUp } from '@seshboard/protocol/client';
-import { doneAtOf, doneKey, followUpOf, jobReviewOf } from './jobReview.ts';
+import { doneAtOf, doneKey, followUpOf, jobReviewOf, readThrough } from './jobReview.ts';
 
 const card = (kind: CatchUp['need']['kind'], title: string, state: CatchUp['state'] = 'finished') => ({ state, need: { kind, title, text: '' } });
 const base = { looseEnds: [], catchUp: null, doneAt: null, updatedAt: 100 };
@@ -69,11 +69,30 @@ describe('jobReviewOf: To review, then Done today or Follow-up', () => {
   it('leaves a job that works, waits on you or failed to its own group', () => {
     for (const status of ['running', 'background', 'needs-you', 'error'] as const) expect(jobReviewOf(status, true, step)).toBeNull();
   });
+
+  it('closes a job whose session is marked Done, unread, held or with work pending, but not one that works again', () => {
+    expect(jobReviewOf('unread', false, step, true)).toBe('done');
+    expect(jobReviewOf('idle', true, step, true)).toBe('done');
+    expect(jobReviewOf(null, false, step, true)).toBe('done');
+    // A message after Done brings it back: it works, so its own group shows it.
+    expect(jobReviewOf('running', false, null, true)).toBeNull();
+  });
 });
 
 describe('Done in the seen map', () => {
   it('keeps when you closed a job beside what you have seen', () => {
     expect(doneAtOf({ job: 40, [doneKey('job')]: 90 }, 'job')).toBe(90);
     expect(doneAtOf({ job: 40 }, 'job')).toBeNull();
+  });
+});
+
+describe('readThrough: up to when you read a job’s session', () => {
+  it('reads all of a finished session that is not unread, and up to the last view otherwise', () => {
+    expect(readThrough('idle', null)).toBe(Number.POSITIVE_INFINITY);
+    expect(readThrough(null, 5)).toBe(Number.POSITIVE_INFINITY);
+    expect(readThrough('unread', 5)).toBe(5);
+    expect(readThrough('running', 7)).toBe(7);
+    expect(readThrough('unread', null)).toBeNull();
+    expect(readThrough(undefined, undefined)).toBeNull();
   });
 });

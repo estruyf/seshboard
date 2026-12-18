@@ -1,9 +1,11 @@
+import { doneAtOf, readAtOf } from '@seshboard/protocol/client';
+
 /*
  * What you have seen of a companion's jobs (#424, board 14): by job, the time of the newest item you saw in it. NEW on
- * a job's card, its echo at the bottom of the overview and the NEW dots in the job tray (board 17) all come from it. The engine
+ * a job's card and the NEW dots in the job tray (board 17) both come from it. The engine
  * keeps it (`companion_seen`), so it is the same after a restart, in every window and on the phone. Pure, so tests
- * import it; `companionSeenStore.ts` applies it. Two kinds of keys are not jobs: `*` marks the first look done, and
- * `done:<job>` is when you closed a job with Done (`jobReview.ts`).
+ * import it; `companionSeenStore.ts` applies it. Three kinds of keys are not jobs: `*` marks the first look done,
+ * `read:<job>` is when you last read it, and `done:<job>` when you closed a job with Done (`jobReview.ts`).
  */
 
 export type SeenMap = Readonly<Record<string, number>>;
@@ -79,20 +81,41 @@ export interface LookedJob {
   id: string;
   /** Waiting for you, to review, to follow up, working, or done (`jobStateOf`). */
   state: 'needs-you' | 'review' | 'follow-up' | 'running' | 'done';
-  /** When its newest message came; null for none yet. */
+  /** When its newest news came (a report from its session, `JobCardRow.newsAt`); null for none yet. */
   lastAt: number | null;
+  /** When its session was marked Done (`markedDoneAt`), or null: what came before is no news any more. */
+  doneAt?: number | null;
+  /** Up to when you read its session anywhere (`readThrough`), or null: what came before is no news any more. */
+  readAt?: number | null;
+}
+
+/**
+ * Up to when a job counts as seen: you saw it (its thread open, its card in view), read its session anywhere, or closed
+ * it with Done. Its NEW in the tray lasts until one of these.
+ */
+export const seenUpTo = (job: Pick<LookedJob, 'id' | 'doneAt' | 'readAt'>, seen: SeenMap): number =>
+  Math.max(seen[job.id] ?? 0, readAtOf(seen, job.id) ?? 0, doneAtOf(seen, job.id) ?? 0, job.doneAt ?? 0, job.readAt ?? 0);
+
+/** The seen map with each job seen up to `seenUpTo`: what the overview's cards go by, so they say NEW as the tray does. */
+export function seenThrough(seen: SeenMap, jobs: Iterable<Pick<LookedJob, 'id' | 'doneAt' | 'readAt'>>): SeenMap {
+  let out: Record<string, number> | null = null;
+  for (const job of jobs) {
+    const at = seenUpTo(job, seen);
+    if (at > (seen[job.id] ?? 0)) (out ??= { ...seen })[job.id] = at;
+  }
+  return out ?? seen;
 }
 
 /** The jobs with something you haven't seen, those that need you first, then the newest: the tray's NEW dots (`trayNews`). */
 export function sinceYouLooked<J extends LookedJob>(jobs: readonly J[], seen: SeenMap): J[] {
   return jobs
-    .filter((j) => j.lastAt !== null && j.lastAt > (seen[j.id] ?? 0))
+    .filter((j) => j.lastAt !== null && j.lastAt > seenUpTo(j, seen))
     .sort((a, b) => Number(b.state === 'needs-you') - Number(a.state === 'needs-you') || Number(b.state === 'review') - Number(a.state === 'review') || Number(b.state === 'follow-up') - Number(a.state === 'follow-up') || b.lastAt! - a.lastAt!);
 }
 
 /**
- * The job tray's NEW dots (board 17): the jobs with something you haven't seen (`sinceYouLooked`), a dot on each card,
- * and the states that hold one, a dot on their button.
+ * The job tray's NEW (board 17): the jobs with something you haven't seen (`sinceYouLooked`), NEW on each card, and the
+ * states that hold one, a dot on their button. It is where a job's progress shows: the overview has no row for it.
  */
 export function trayNews<J extends LookedJob>(jobs: readonly J[], seen: SeenMap): { jobs: ReadonlySet<string>; states: ReadonlySet<J['state']> } {
   const fresh = sinceYouLooked(jobs, seen);

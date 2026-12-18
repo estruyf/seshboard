@@ -149,8 +149,8 @@ function PhoneTrayJobCard({ job, fresh, now, onOpen }: { job: PhoneJob; fresh: b
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="min-w-0 truncate text-body font-semibold text-text">{job.title}</span>
           {fresh && (
-            <span className="size-1.5 shrink-0 rounded-full bg-warn" data-job-tray-new>
-              <span className="sr-only">New</span>
+            <span className="shrink-0 rounded bg-warn/15 px-1.5 text-meta font-semibold text-warn" data-job-tray-new>
+              NEW
             </span>
           )}
         </span>
