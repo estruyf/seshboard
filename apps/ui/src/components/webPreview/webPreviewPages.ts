@@ -175,7 +175,8 @@ class PreviewPage {
       element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     });
     // A page that closes itself (a sign-in popup, opened as a tab, once the provider is done) closes its tab.
-    on('close', () => useWebPreview.getState().closeTab(sessionId));
+    // The New tab a last one leaves takes the focus only from the page itself, never from a message being typed.
+    on('close', () => useWebPreview.getState().closeTab(sessionId, { quiet: document.activeElement !== element }));
     on('dom-ready', () => {
       this.ready = true;
       this.sync();

@@ -29,7 +29,8 @@ export function mainBrowserScope(): BrowserKeyScope {
 /**
  * The browser's keys (the browser on): ⌘⇧B outside a session shows the Browser view (in one it toggles the
  * session's browser, `web.toggle`), ⌘T opens a tab, ⌘L goes to the address bar, and ⌘W closes the tab while its page
- * or address bar has focus (main hands both over as keys). True when the key was one of them and did something.
+ * (a New tab's too) or address bar has focus (main hands them over as keys). True when the key was one of them and did
+ * something.
  */
 export function browserKey(event: KeyboardEvent, scope: BrowserKeyScope): boolean {
   const { browserView, sessionId } = scope;
@@ -56,7 +57,7 @@ export function browserKey(event: KeyboardEvent, scope: BrowserKeyScope): boolea
   }
   if (matches(event, 'browser.close-tab')) {
     const target = event.target instanceof HTMLElement ? event.target : null;
-    const tabId = target?.dataset.webPreviewPage ?? target?.closest<HTMLElement>('[data-browser-address]')?.dataset.tabId;
+    const tabId = target?.dataset.webPreviewPage ?? target?.closest<HTMLElement>('[data-browser-address], [data-web-preview-empty]')?.dataset.tabId;
     if (!tabId) return false;
     useWebPreview.getState().askClose(tabId);
     if (browserView && !useWebPreview.getState().active.get(BROWSER_OWNER)) document.querySelector<HTMLElement>('[data-browser-view]')?.focus();
@@ -96,7 +97,7 @@ export function browserKey(event: KeyboardEvent, scope: BrowserKeyScope): boolea
   // ⌘⇧T: in a page or its address bar, that owner's closed tab; in the Browser view, its own. Elsewhere it is Activity's.
   if (matches(event, 'browser.reopen-tab')) {
     const target = event.target instanceof HTMLElement ? event.target : null;
-    const tabId = target?.dataset.webPreviewPage ?? target?.closest<HTMLElement>('[data-browser-address]')?.dataset.tabId;
+    const tabId = target?.dataset.webPreviewPage ?? target?.closest<HTMLElement>('[data-browser-address], [data-web-preview-empty]')?.dataset.tabId;
     const owner = tabId ? useWebPreview.getState().tabs.find((t) => t.id === tabId)?.owner : browserView ? BROWSER_OWNER : undefined;
     if (!owner) return false;
     useWebPreview.getState().reopenTab(owner);

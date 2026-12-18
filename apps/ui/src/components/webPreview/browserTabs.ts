@@ -47,6 +47,11 @@ export interface BrowserTab {
    * the built-in Default one. A tab keeps it for life: Open in other profile opens a new tab.
    */
   profileId: string | null;
+  /**
+   * The New tab an open panel got when its last tab closed (`closePanelTab`). While it is still empty and in front, the
+   * next page opened takes its place. `quiet`: it doesn't take the focus (a page closed itself while you were elsewhere).
+   */
+  standIn?: { quiet: boolean };
 }
 
 export interface TabsState {
@@ -162,8 +167,16 @@ export interface OpenOptions {
 /**
  * Opens `url` for an owner, or shows the tab it already has on that address (`sameAddress`), in the same browser
  * profile, instead of opening another. A null `url` always opens a new, empty tab. Returns the tab that shows it.
+ * The empty New tab that stood in for the last one closed goes once a page comes in front of it.
  */
 export function openTab(state: TabsState, owner: string, url: string | null, options: OpenOptions): { state: TabsState; id: string } {
+  const front = frontTab(state, owner);
+  const opened = addTab(state, owner, url, options);
+  if (!url || !front?.standIn || front.url || opened.state.active.get(owner) === front.id) return opened;
+  return { state: closeTab(opened.state, front.id), id: opened.id };
+}
+
+function addTab(state: TabsState, owner: string, url: string | null, options: OpenOptions): { state: TabsState; id: string } {
   const focus = options.focus ?? true;
   const favoriteId = options.favoriteId ?? null;
   const profileId = options.profileId ?? null;
@@ -190,6 +203,28 @@ export function closeTab(state: TabsState, id: string): TabsState {
   if (state.active.get(tab.owner) !== id) return { tabs, active: state.active };
   const next = own[index + 1] ?? own[index - 1] ?? null;
   return { tabs, active: withActive(state.active, tab.owner, next?.id ?? null) };
+}
+
+export interface ClosePanelTabOptions {
+  /** The New tab's id, if one is needed. */
+  id: string;
+  now: number;
+  seq: number;
+  /** The New tab's browser profile; left out, the closed tab's. */
+  profileId?: string | null;
+  /** The New tab doesn't take the focus (`BrowserTab.standIn`). */
+  quiet?: boolean;
+}
+
+/** Closes a tab of an open Browser panel: as `closeTab`, but the last one leaves an empty New tab, so the panel stays. */
+export function closePanelTab(state: TabsState, id: string, options: ClosePanelTabOptions): TabsState {
+  const tab = state.tabs.find((t) => t.id === id);
+  if (!tab) return state;
+  const rest = closeTab(state, id);
+  if (rest.tabs.some((t) => t.owner === tab.owner)) return rest;
+  const profileId = options.profileId === undefined ? tab.profileId : options.profileId;
+  const added = openTab(rest, tab.owner, null, { id: options.id, now: options.now, seq: options.seq, profileId }).state;
+  return { tabs: added.tabs.map((t) => (t.id === options.id ? { ...t, standIn: { quiet: options.quiet ?? false } } : t)), active: added.active };
 }
 
 /** Pins a tab: it goes to the end of its owner's pinned tabs. */

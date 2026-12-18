@@ -543,10 +543,173 @@ export async function runSessionBrowserStep(win: BrowserWindow, deps: BrowserSmo
 }
 
 /**
+ * "browser last tab": closing a session's last tab keeps its Browser panel open on a New tab with the favourites and the
+ * address bar focused: with ×, ⌘W in the page, a middle click, the tab's menu, the palette and a pinned tab's second ×.
+ * ⌘W on that New tab, from its address bar or its page, leaves the panel, the session and the window. ⌘⇧T and the agent's
+ * open take the empty tab's place, and a page that closes itself leaves the message box its focus. The panel's × closes it.
+ */
+export async function runBrowserLastTabStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  deps.setBrowser(true);
+  if (!(await waitInPage(win, q('[data-nav="home"]'), 3_000))) return 'no Home icon';
+  await js(`${q('[data-nav="home"]')}.click()`);
+  const row = `[...document.querySelectorAll('[data-session-list] [data-session-id]')].find((r) => r.textContent.includes('Fix the cart button typo'))`;
+  if (!(await waitInPage(win, row, 5_000))) return 'the demo session "Fix the cart button typo" is not in the sidebar';
+  const id = (await js(`${row}.dataset.sessionId`)) as string;
+  await js(`${row}.click()`);
+  const S = `[data-current-session="${id}"]`;
+  const P = `${S} [data-web-preview]`;
+  const rail = q(`${S} [data-tool-rail] [data-toggle-web]`);
+  if (!(await waitInPage(win, rail, 5_000))) return 'the session has no Browser button on its rail';
+  if (!(await js(`!!${q(P)}`))) await js(`${rail}.click()`);
+  const address = q(`${P} [data-browser-address]`);
+  if (!(await waitInPage(win, address, 3_000))) return 'the Browser button did not open the panel';
+  const url = await site();
+  const strip = `document.querySelectorAll(${JSON.stringify(`${P} [data-web-preview-tabs] [data-browser-tab]`)}).length`;
+  const tab = q(`${P} [data-web-preview-tabs] [data-browser-tab]`);
+  const tile = q(`${P} [data-web-preview-empty] [data-browser-favorites] button`);
+  const state = async () => String(await js(`JSON.stringify({ panel: !!${q(P)}, tabs: ${strip}, address: ${address}?.value, empty: !!${q(`${P} [data-web-preview-empty]`)}, favourite: !!${tile}, focus: document.activeElement?.outerHTML.slice(0, 120) })`));
+  // This session's own pages: the steps before leave others on the same site.
+  const pages = `document.querySelectorAll(${JSON.stringify(`[data-web-preview-page][data-web-preview-owner="${id}"]`)})`;
+  const page = async () => {
+    const contents = (await js(`(() => { try { return ${pages}[0]?.getWebContentsId() ?? null; } catch { return null; } })()`)) as number | null;
+    return contents === null ? undefined : webContents.fromId(contents);
+  };
+  const loaded = async () => {
+    if (!(await waitInPage(win, `${strip} === 1 && ${address}.value !== '' && !${q(`${P} [data-web-preview-empty]`)} && ${pages}.length === 1`, 5_000))) return false;
+    for (const until = Date.now() + 10_000; Date.now() < until; await new Promise((resolve) => setTimeout(resolve, 50))) {
+      const contents = await page();
+      if (contents?.getTitle() === 'Smoke browser' && !contents.isLoading()) return true;
+    }
+    return false;
+  };
+  const go = async () => {
+    await setFieldValue(win, `${P} [data-browser-address]`, url.replace('http://', ''));
+    await js(`${address}.form.requestSubmit()`);
+    return loaded();
+  };
+  /** One New tab with the favourite, the address bar focused, the closed page gone; null, or what is wrong. */
+  const newTab = async (how: string, focused = true) => {
+    const ok = await waitInPage(win, `${strip} === 1 && ${address}.value === '' && ${tile}${focused ? ` && document.activeElement === ${address}` : ''}`, 3_000);
+    if (!ok) return `${how} did not leave one New tab with the favourites${focused ? ' and the address bar focused' : ''} (${await state()})`;
+    if (!(await waitInPage(win, `${pages}.length === 0`, 3_000))) return `${how} left the closed page running`;
+    return null;
+  };
+  const key = (target: WebContents, keyCode: string, modifiers: Array<'meta' | 'shift'>) => {
+    for (const type of ['keyDown', 'keyUp'] as const) target.sendInputEvent({ type, keyCode, modifiers: platformModifiers(modifiers) });
+  };
+  const click = async (element: string, button: 'left' | 'middle' = 'left') => {
+    const at = (await js(`(() => { const r = ${element}.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`)) as { x: number; y: number };
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...at });
+    for (const type of ['mouseDown', 'mouseUp'] as const) win.webContents.sendInputEvent({ type, ...at, button, clickCount: 1 });
+  };
+  const tabMenu = async (entry: string) => {
+    await js(`(() => { const r = ${tab}.getBoundingClientRect(); ${tab}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.bottom })); })()`);
+    if (!(await waitInPage(win, q(`[role="menu"] ${entry}`), 2_000))) return false;
+    await js(`${q(`[role="menu"] ${entry}`)}.click()`);
+    return true;
+  };
+  const close = q(`${P} [data-browser-tab-close]`);
+
+  if (!(await go())) return `the local page did not load in the only tab (${await state()})`;
+  if (!(await tabMenu('[data-browser-tab-favorite]'))) return 'the tab menu has no Add to favourites';
+
+  // × in Full: the panel stays as large as it was.
+  await js(`${q(`${P} [data-web-preview-size="full"]`)}.click()`);
+  if (!(await waitInPage(win, q(`${P}[data-web-preview-full]`), 3_000))) return 'Full did not widen the panel';
+  await click(close);
+  let wrong = await newTab("the last tab's ×");
+  if (wrong) return wrong;
+  if (!(await js(`!!${q(`${P}[data-web-preview-full]`)}`))) return 'closing the last tab took the panel out of Full';
+  await js(`${q(`${P} [data-web-preview-conversation]`)}.click()`);
+  if (!(await waitInPage(win, `!${q(`${P}[data-web-preview-full]`)}`, 3_000))) return '‹ Conversation did not go back to the side';
+  await deps.shot('browser-last-tab');
+
+  // ⌘W on the New tab, from its address bar, then from its page: another New tab, with the session and window as they were.
+  for (const from of ['address bar', 'page']) {
+    const before = (await js(`${tab}.dataset.browserTab`)) as string;
+    if (from === 'address bar') await js(`${address}.focus()`);
+    else {
+      await js(`${tile}.focus()`);
+      if (!(await waitInPage(win, `document.activeElement === ${tile}`, 1_000))) return 'the favourite on the New tab did not take the focus';
+    }
+    // A key sent here never reaches the native menu, whose Close Window would take it: main must hand it over, as a
+    // made-up event (`isTrusted` false), rather than let it through.
+    await js("window.__smokeCloseKey = null; window.addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'w') window.__smokeCloseKey = e.isTrusted ? 'let through' : 'kept'; }, { capture: true, once: true }); true");
+    key(win.webContents, 'W', ['meta']);
+    if (!(await waitInPage(win, `${tab} && ${tab}.dataset.browserTab !== ${JSON.stringify(before)}`, 3_000))) return `⌘W in the New tab's ${from} did not reach the tab (${await state()})`;
+    wrong = await newTab(`⌘W in the New tab's ${from}`);
+    if (wrong) return wrong;
+    if ((await js('window.__smokeCloseKey')) !== 'kept') return `⌘W in the New tab's ${from} would close the window: main ${String(await js('window.__smokeCloseKey'))} the key`;
+    if (win.isDestroyed() || !win.isVisible()) return `⌘W in the New tab's ${from} closed the window`;
+  }
+
+  // The favourite loads in the New tab; ⌘W with the page focused closes it.
+  await click(tile);
+  if (!(await loaded())) return `the favourite did not load in the New tab (${await state()})`;
+  await js(`${q(`${P} [data-web-preview-slot]`)} && document.querySelector('[data-web-preview-page="' + ${tab}.dataset.browserTab + '"]').focus()`);
+  key((await page())!, 'W', ['meta']);
+  wrong = await newTab('⌘W in the page');
+  if (wrong) return wrong;
+  // ⌘⇧T brings it back in the New tab's place.
+  await js(`${address}.dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', shiftKey: true, ${MOD_KEY_PROPERTY}: true, bubbles: true, cancelable: true }))`);
+  if (!(await loaded())) return `⌘⇧T did not bring the closed tab back in the New tab's place (${await state()})`;
+  await click(tab, 'middle');
+  wrong = await newTab('a middle click');
+  if (wrong) return wrong;
+  if (!(await go())) return 'the page did not load again after the middle click';
+  if (!(await tabMenu('[data-browser-tab-close]'))) return 'the tab menu has no Close tab';
+  wrong = await newTab("Close tab in the tab's menu");
+  if (wrong) return wrong;
+  if (!(await go())) return 'the page did not load again after Close tab';
+  if (!(await paletteCommand(win, 'Close tab'))) return 'the palette did not offer Close tab';
+  wrong = await newTab('Close tab in the palette');
+  if (wrong) return wrong;
+
+  // A pinned tab still asks first.
+  if (!(await go())) return 'the page did not load again after the palette';
+  if (!(await tabMenu('[data-browser-tab-pin]')) || !(await waitInPage(win, q(`${P} [data-browser-pinned]`), 3_000))) return 'the tab did not pin';
+  await click(close);
+  if (!(await waitInPage(win, q(`${P} [data-browser-confirm-close]`), 2_000)) || !(await js(`${address}.value !== ''`))) return "a pinned last tab's first × did not ask";
+  await click(close);
+  wrong = await newTab("a pinned tab's second ×");
+  if (wrong) return wrong;
+
+  // A page that closes itself leaves one New tab, and the message being typed its focus.
+  if (!(await go())) return 'the page did not load again after the pinned tab';
+  const box = q(`${S} [data-composer]`);
+  await js(`${box}.focus()`);
+  void (await page())!.executeJavaScript('window.close()').catch(() => {});
+  wrong = await newTab('a page closing itself', false);
+  if (wrong) return wrong;
+  if (!(await js(`document.activeElement === ${box}`))) return `a page closing itself took the focus from the message box (${await state()})`;
+
+  // The agent's page takes the empty tab's place; closed, it can open another.
+  if (deps.agent) {
+    for (const time of ['first', 'second']) {
+      await deps.agent({ sessionId: id, tool: 'open', args: { url } });
+      if (!(await loaded())) return `the agent's ${time} open did not take the New tab's place (${await state()})`;
+      await click(close);
+      wrong = await newTab(`closing the agent's ${time} tab`);
+      if (wrong) return wrong;
+    }
+  }
+
+  // Leave no favourite behind, and the panel closed with its own ×.
+  await js(`${tile}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }))`);
+  if (!(await waitInPage(win, q('[data-browser-favorite-remove]'), 2_000))) return "the favourite's menu has no Remove from favourites";
+  await js(`${q('[data-browser-favorite-remove]')}.click()`);
+  if (!(await waitInPage(win, `!${tile}`, 3_000))) return 'Remove from favourites left the tile';
+  await js(`${q(`${P} [data-web-preview-close]`)}.click()`);
+  if (!(await waitInPage(win, `!${q(P)} && ${q(S)}`, 3_000))) return "the panel's × did not close it";
+  return `ok: ×, ⌘W, a middle click, the tab menu, the palette and a pinned tab's second × each left a New tab with the favourites, ⌘W there kept the panel and the window, ⌘⇧T${deps.agent ? ' and the agent' : ''} took its place, a page closing itself kept the focus in the message, × closed the panel`;
+}
+
+/**
  * "browser window": Open in new window in a session's Browser panel moves both its tabs to a window of their own (the
  * page in front loads there), the panel leaves the session and its Browser button says where the tabs are, and the
  * agent's tools find the page in that window. Move back puts the tabs back in the panel, in front; the window's close
- * button puts them back without opening it. Closes the panel at the end.
+ * button puts them back without opening it, and closing its last tab closes it with no tab left.
  */
 export async function runBrowserWindowStep(win: BrowserWindow, deps: BrowserSmokeDeps & { browserWindowOf(sessionId: string): BrowserWindow | undefined; shotOf(win: BrowserWindow, name: string): Promise<void> }): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -624,9 +787,20 @@ export async function runBrowserWindowStep(win: BrowserWindow, deps: BrowserSmok
     if (!(await waitInPage(win, `!${q(P)} && !!${q(`[data-session-list] [data-session-id="${id}"] [data-session-open="browser"]`)}`, 3_000))) return 'closed, the browser window opened the panel or lost the tabs';
     await js(`${rail}.click()`);
     if (!(await waitInPage(win, `${strip(P)} === 2`, 3_000))) return 'after the browser window closed, the panel did not show both tabs';
-    await js(`${q(`${P} [data-web-preview-close]`)}.click()`);
-    if (!(await waitInPage(win, `!${q(P)}`, 3_000))) return 'the panel did not close';
-    return 'ok: both tabs moved to a window of their own and loaded there, the panel left the session with its Browser button marked, the agent found the page there, Quote in message reached the session message box, Move back put them back in front and the close button put them back closed';
+
+    // Its last tab closes the window (a session's panel stays, on a New tab), and puts none back.
+    await js(`${popOut}.click()`);
+    if (!(await until(() => deps.browserWindowOf(id) !== undefined, 5_000))) return 'the browser window did not open the third time';
+    browser = deps.browserWindowOf(id)!;
+    if (!(await waitInPage(browser, `${strip(W)} === 2`, 20_000))) return 'the third browser window does not show both tabs';
+    const closeTab = `${q(`${W} [data-browser-tab-close]`)}.click()`;
+    await browser.webContents.executeJavaScript(closeTab);
+    if (!(await waitInPage(browser, `${strip(W)} === 1`, 3_000))) return '× did not close one of the two tabs in the browser window';
+    // The window goes with it, so this call may never answer.
+    void browser.webContents.executeJavaScript(closeTab).catch(() => {});
+    if (!(await until(() => deps.browserWindowOf(id) === undefined, 5_000))) return 'the last tab closing did not close the browser window';
+    if (!(await waitInPage(win, `!${q(P)} && !${q(`[data-session-list] [data-session-id="${id}"] [data-session-open="browser"]`)}`, 3_000))) return 'the last tab closing in the browser window put a tab back in the session';
+    return 'ok: both tabs moved to a window of their own and loaded there, the panel left the session with its Browser button marked, the agent found the page there, Quote in message reached the session message box, Move back put them back in front, the close button put them back closed, and its last tab closed the window';
   } finally {
     const open = deps.browserWindowOf(id);
     if (open && !open.isDestroyed()) open.close();

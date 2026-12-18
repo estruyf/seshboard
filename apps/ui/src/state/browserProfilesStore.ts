@@ -47,7 +47,7 @@ export function useBrowserProfilesSync(): void {
       const gone = new Set(useBrowserProfiles.getState().profiles.filter((p) => !profiles.some((q) => q.id === p.id)).map((p) => p.id));
       useBrowserProfiles.setState({ profiles });
       if (!gone.size) return;
-      for (const tab of useWebPreview.getState().tabs) if (tab.profileId && gone.has(tab.profileId)) useWebPreview.getState().closeTab(tab.id);
+      for (const tab of useWebPreview.getState().tabs) if (tab.profileId && gone.has(tab.profileId)) useWebPreview.getState().closeTab(tab.id, { profileId: null, quiet: true });
       useWebPreview.setState((s) => ({ closed: s.closed.filter((t) => !t.profileId || !gone.has(t.profileId)) }));
     });
   }, [connected, on]);
@@ -134,7 +134,8 @@ export async function deleteBrowserProfile(profileId: string): Promise<void> {
   const tabs = tabsOfProfile(web, profileId);
   web.suspend(profileId, true);
   try {
-    for (const tab of tabs) useWebPreview.getState().closeTab(tab.id);
+    // A panel left without tabs gets its New tab in Default: this profile is going.
+    for (const tab of tabs) useWebPreview.getState().closeTab(tab.id, { profileId: null, quiet: true });
     // A closed tab of this profile can't come back: its profile is gone.
     useWebPreview.setState((s) => ({ closed: s.closed.filter((t) => t.profileId !== profileId) }));
     await pagesGone(tabs.map((t) => t.id));

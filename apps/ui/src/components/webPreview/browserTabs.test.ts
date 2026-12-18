@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BROWSER_OWNER, cleanTabName, closeTabButton, favoriteTab, linkFavorite, listedTabs, nextZoom, zoomLabel, closeTab, livePages, moveOwner, moveTab, NO_TABS, openTab, ownerTabs, pinTab, rememberClosed, restore, rowIndicators, sameAddress, sameGroup, showTab, stepTab, switchTabProfile, tabName, tabsOfProfile, takeClosed, unpinTab, updateTab, type TabsState } from './browserTabs.ts';
+import { BROWSER_OWNER, cleanTabName, closeTabButton, favoriteTab, linkFavorite, listedTabs, nextZoom, zoomLabel, closePanelTab, closeTab, frontTab, livePages, moveOwner, moveTab, NO_TABS, openTab, ownerTabs, pinTab, rememberClosed, restore, rowIndicators, sameAddress, sameGroup, showTab, stepTab, switchTabProfile, tabName, tabsOfProfile, takeClosed, unpinTab, updateTab, type TabsState } from './browserTabs.ts';
 
 let n = 0;
 const open = (state: TabsState, owner: string, url: string | null, focus = true) => openTab(state, owner, url, { id: `t${++n}`, now: ++n, seq: n, focus });
@@ -127,6 +127,52 @@ describe('closeTab', () => {
   it('leaves the front tab alone when another one closes', () => {
     const { state, made } = three();
     expect(closeTab(state, made[0]!).active.get('s1')).toBe(made[2]);
+  });
+});
+
+describe('closePanelTab', () => {
+  const close = (state: TabsState, id: string, options: { profileId?: string | null; quiet?: boolean } = {}) => closePanelTab(state, id, { id: `t${++n}`, now: ++n, seq: n, ...options });
+
+  it('leaves one empty New tab in front when the last tab closes, in its browser profile', () => {
+    const made = openTab(NO_TABS, 's1', 'https://a.test/', { id: 'only', now: 1, seq: 1, profileId: 'p1' });
+    const closed = close(made.state, 'only');
+    expect(closed.tabs).toHaveLength(1);
+    expect(closed.tabs[0]).toMatchObject({ url: null, title: 'New tab', owner: 's1', pinned: false, profileId: 'p1', standIn: { quiet: false } });
+    expect(closed.active.get('s1')).toBe(closed.tabs[0]!.id);
+    // A browser profile being deleted: the New tab is in Default.
+    expect(close(made.state, 'only', { profileId: null, quiet: true }).tabs[0]).toMatchObject({ profileId: null, standIn: { quiet: true } });
+  });
+
+  it('gives an only New tab closed another one in its place', () => {
+    const made = open(NO_TABS, 's1', null);
+    const once = close(made.state, made.id);
+    const twice = close(once, once.tabs[0]!.id);
+    expect(twice.tabs).toHaveLength(1);
+    expect(twice.tabs[0]!.url).toBeNull();
+    expect(new Set([made.id, once.tabs[0]!.id, twice.tabs[0]!.id]).size).toBe(3);
+  });
+
+  it('closes one of several tabs as closeTab does, whoever else has tabs', () => {
+    const { state, made } = three();
+    for (const id of made) expect(close(state, id)).toEqual(closeTab(state, id));
+    const other = open(open(NO_TABS, 's2', 'https://d.test/').state, 's1', 'https://a.test/');
+    expect(ownerTabs(close(other.state, other.id), 's1').map((t) => t.url)).toEqual([null]);
+    expect(ownerTabs(close(other.state, other.id), 's2')).toHaveLength(1);
+    // A tab that is gone already (its page closing itself after you did) adds nothing.
+    expect(close(state, 'gone')).toBe(state);
+  });
+
+  it('gives its place to the next page opened, not to one opened behind it or after it was used', () => {
+    const page = open(NO_TABS, 's1', 'https://a.test/');
+    const left = close(page.state, page.id);
+    const id = left.tabs[0]!.id;
+    expect(ownerTabs(open(left, 's1', 'https://b.test/').state, 's1').map((t) => t.url)).toEqual(['https://b.test/']);
+    expect(frontTab(open(left, 's1', 'https://b.test/').state, 's1')?.url).toBe('https://b.test/');
+    expect(ids(open(left, 's1', 'https://b.test/', false).state, 's1')).toContain(id);
+    expect(ids(open(left, 's1', null).state, 's1')).toHaveLength(2);
+    expect(ids(open(updateTab(left, id, { url: 'https://c.test/' }), 's1', 'https://b.test/').state, 's1')).toHaveLength(2);
+    // A New tab you opened yourself stays.
+    expect(ids(open(open(NO_TABS, 's1', null).state, 's1', 'https://b.test/').state, 's1')).toHaveLength(2);
   });
 });
 

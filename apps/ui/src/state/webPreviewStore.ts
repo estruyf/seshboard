@@ -6,6 +6,7 @@ import { usePreferences } from './preferencesStore.ts';
 import { frontTab as frontRightTab, useRightPanel } from './rightPanelStore.ts';
 import {
   BROWSER_OWNER,
+  closePanelTab,
   closeTab,
   dropOwner,
   moveOwner as moveOwnerTabs,
@@ -26,6 +27,7 @@ import {
   updateTab,
   cleanTabName,
   type BrowserTab,
+  type ClosePanelTabOptions,
   type SavedTab,
   type TabsState,
 } from '../components/webPreview/browserTabs.ts';
@@ -88,7 +90,11 @@ interface WebPreviewState extends TabsState {
   /** A tab becomes a favourite's (shown in its tile), or a plain tab again (null). */
   linkFavorite(id: string, favoriteId: string | null): void;
   selectTab(id: string): void;
-  closeTab(id: string): void;
+  /**
+   * Closes a tab. A session's last one leaves a New tab in its open panel (`closePanelTab`, which takes the options);
+   * only the panel's own × and its toggle close the panel.
+   */
+  closeTab(id: string, options?: Pick<ClosePanelTabOptions, 'profileId' | 'quiet'>): void;
   /** The pinned tab asked to close once (a middle click, its ×, ⌘W), for `CONFIRM_CLOSE_MS`: the next ask closes it. */
   confirming: string | null;
   /** Closes a tab, but a pinned one only when asked twice: the first ask marks it (`confirming`). */
@@ -212,12 +218,18 @@ export const useWebPreview = create<WebPreviewState>()((set, get) => {
       return id;
     },
     selectTab: (id) => tabs((s) => showTab(s, id, Date.now())),
-    closeTab: (id) => {
+    closeTab: (id, options = {}) => {
       const tab = get().tabs.find((t) => t.id === id);
-      if (tab) set((s) => ({ closed: rememberClosed(s.closed, tab) }));
+      if (!tab) return;
+      set((s) => ({ closed: rememberClosed(s.closed, tab) }));
+      // An open panel keeps a New tab. Not in a browser window, which goes with its last tab (`browserWindow.ts`), nor
+      // in the web preview (the browser off), which is one page without tabs: closed, its panel has nothing to show.
+      if (tab.owner !== BROWSER_OWNER && browserOn() && !browserPopoutSession && get().panels.has(tab.owner)) {
+        tabs((s) => closePanelTab(s, id, { ...options, id: newId(), now: Date.now(), seq: ++seq }));
+        return;
+      }
       tabs((s) => closeTab(s, id));
-      // The last tab of a session's panel closes the panel.
-      if (tab && tab.owner !== BROWSER_OWNER && !get().tabs.some((t) => t.owner === tab.owner)) get().close(tab.owner);
+      if (tab.owner !== BROWSER_OWNER && !get().tabs.some((t) => t.owner === tab.owner)) get().close(tab.owner);
     },
     askClose: (id) => {
       const tab = get().tabs.find((t) => t.id === id);

@@ -114,9 +114,12 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
   const showList = listOpen && suggestions.length > 0;
   const highlighted = !showList ? -1 : (picked ?? (autoPick(suggestions, 'url' in readAddress(draft ?? '', browser)) ? 0 : -1));
 
-  // A new, empty tab starts in the address bar.
+  // A new, empty tab starts in the address bar, which starts empty too: what was typed there was the last tab's.
   useEffect(() => {
-    if (tab && !tab.url) address.current?.focus();
+    if (!tab || tab.url) return;
+    setDraft(null);
+    clearRefusal();
+    if (!tab.standIn?.quiet) address.current?.focus();
   }, [tabId]);
   // Leaving with the address bar focused: main stops keeping ⌘W for it.
   useEffect(() => () => window.seshboard?.setAddressFocus(false), []);
@@ -860,8 +863,25 @@ export function TabIcon({ tab, size = 12 }: { tab: Pick<BrowserTab, 'favicon'>; 
 
 /** An empty tab: the servers running in the session, or where to type, then favourites, bookmarks and closed tabs (the browser on). */
 function EmptyTab({ tabId, owner, offers, browser }: { tabId: string; owner: string; offers: readonly ServerOffer[]; browser: boolean }) {
+  // The focus is in it (a tile, or a click beside them): ⌘W closes this tab, as from the address bar, not the window.
+  const held = useRef(false);
+  const hold = (on: boolean) => {
+    if (held.current === on) return;
+    held.current = on;
+    window.seshboard?.setAddressFocus(on);
+  };
+  // A tile picked takes the page away with the focus in it, and no blur says so.
+  useEffect(() => () => hold(false), []);
   return (
-    <div className="absolute inset-0 flex flex-col items-center justify-center-safe gap-3 overflow-y-auto bg-sidebar px-6 py-8 text-center" data-web-preview-empty="">
+    <div
+      tabIndex={-1}
+      // Not for a tile's menu, which is drawn elsewhere in the page but bubbles here.
+      onFocus={(event) => browser && event.currentTarget.contains(event.target) && hold(true)}
+      onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && hold(false)}
+      className="absolute inset-0 flex flex-col items-center justify-center-safe gap-3 overflow-y-auto bg-sidebar px-6 py-8 text-center outline-none"
+      data-web-preview-empty=""
+      data-tab-id={tabId}
+    >
       <Globe size={22} aria-hidden className="text-faint" />
       {offers.length > 0 ? (
         <>
