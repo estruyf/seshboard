@@ -32,6 +32,12 @@ export function itemAt(item: RenderItem): number | null {
 /** The main area is too narrow for the overview and a job's thread side by side under this width (together). */
 export const THREAD_SIDE_BY_SIDE = 1000;
 
+/**
+ * The room under the chat's message box and under a thread's, whatever the width of their columns: side by side, the
+ * two boxes (each on its tray) then end on one line. The session view's box keeps its own, tighter in a narrow pane.
+ */
+export const COMPANION_COMPOSER_FOOT = 'pb-3';
+
 /** Whether a job's thread opens beside the overview (else it takes its place, with a back arrow). */
 export const threadBeside = (areaWidth: number | null): boolean => areaWidth === null || areaWidth >= THREAD_SIDE_BY_SIDE;
 

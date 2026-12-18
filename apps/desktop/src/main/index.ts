@@ -7643,6 +7643,31 @@ async function runInboxFooterStep(win: BrowserWindow): Promise<string> {
       if (listBg === chatSurface) return `in ${colorScheme}, the list and the open chat have the same background (${listBg})`;
       await shot(win, `companion-inbox-zones-${colorScheme}.png`);
     }
+    // With a job's thread open beside the list, its message box and the chat's own sit at the same height: the same top
+    // and bottom at rest, and the same bottom while one grows with a second line.
+    const jobRow = `${inbox}.querySelector('[data-inbox-thread="${jobs[0]!.id}"]')`;
+    await js(`${jobRow}.click()`);
+    const pane = `document.querySelector('[data-current-session] [data-companion-thread="${jobs[0]!.id}"]')`;
+    if (!(await waitInPage(win, `!!${pane}?.querySelector('[data-composer-card]') && !!${inbox}.querySelector('[data-composer-card]')`, 5_000))) return 'a job’s thread did not open beside the list with its message box';
+    const boxes = `JSON.stringify([${inbox}, ${pane}].map((root) => { const r = root.querySelector('[data-composer-card]').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; }))`;
+    const level = async (when: string): Promise<string> => {
+      await settle(win);
+      const [[lt, lb], [rt, rb]] = JSON.parse((await js(boxes)) as string) as [[number, number], [number, number]];
+      if (Math.abs(lb - rb) > 1) return `${when}, the two message boxes end at different heights (list ${lt}–${lb}, thread ${rt}–${rb})`;
+      if (when === 'at rest' && Math.abs(lt - rt) > 1) return `${when}, the two message boxes start at different heights (list ${lt}–${lb}, thread ${rt}–${rb})`;
+      return '';
+    };
+    const rest = await level('at rest');
+    if (rest) return rest;
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await setColorScheme(win, colorScheme);
+      await shot(win, `companion-inbox-boxes-level-${colorScheme}.png`);
+    }
+    const threadBox = `${pane}.querySelector('textarea[data-composer]')`;
+    await js(`(() => { const box = ${threadBox}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'One line\\nand a second'); box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    const grown = await level('with two lines in the thread’s box');
+    await js(`(() => { const box = ${threadBox}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, ''); box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    if (grown) return grown;
     return 'ok: alive jobs with General first, Done behind its chip, More today in its own row, Earlier a section, the list its own surface';
   } finally {
     updatePreferences({ colorScheme: scheme });

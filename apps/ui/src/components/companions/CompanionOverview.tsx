@@ -15,7 +15,9 @@ import { SmallHead } from './CompanionReplyParts.tsx';
 import { jobCardLine, jobCardWord, startedLine, type StartedFrom } from './jobThread.ts';
 import { liveLine } from '@seshboard/protocol/client';
 import { useHosts } from '../../state/hostsStore.ts';
-import { chatSide, itemAt } from './companionChatLayout.ts';
+import { chatSide, COMPANION_COMPOSER_FOOT, itemAt } from './companionChatLayout.ts';
+import { ComposerTray } from '../composer/ComposerTray.tsx';
+import { useMinimal } from '../../state/preferencesStore.ts';
 import { threadBoundary } from './companionThreads.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import { ClaudeIcon } from '../providers/ClaudeIcon.tsx';
@@ -396,6 +398,12 @@ export function ThreadPane({
 }) {
   const nav = useContext(CompanionOverviewContext)?.nav;
   const summary = companion.started.find((s) => s.sessionId === job.id)?.summary;
+  const minimal = useMinimal();
+  const sees = (
+    <span className="truncate px-1.5 text-meta" data-job-thread-sees>
+      {companion.name} sees what you send here
+    </span>
+  );
   return (
     <aside
       aria-label={`Thread: ${job.title}`}
@@ -423,12 +431,15 @@ export function ThreadPane({
         </div>
       )}
       {upNext && <div className="shrink-0 px-3 pt-1">{upNext}</div>}
-      <div className="shrink-0 px-3 pt-1 pb-3" data-companion-thread-composer>
-        <SendToSwitch companion={companion} value={target} onChange={onTarget} />
+      {/* The box sits on a tray, as the chat's does beside it, so the two line up: the same tray, the same room under it.
+          In Minimal mode neither has a tray under it, and the line goes above the box. */}
+      <div className={`shrink-0 px-3 pt-1 ${COMPANION_COMPOSER_FOOT}`} data-companion-thread-composer>
+        <div className="flex min-w-0 items-center gap-2">
+          <SendToSwitch companion={companion} value={target} onChange={onTarget} />
+          {minimal && <span className="ml-auto flex min-w-0 text-muted">{sees}</span>}
+        </div>
         {composer}
-        <p className="mt-1.5 px-1 text-meta text-muted" data-job-thread-sees>
-          {companion.name} sees what you send here
-        </p>
+        {!minimal && <ComposerTray controls={sees} />}
       </div>
     </aside>
   );
