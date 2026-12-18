@@ -9,8 +9,7 @@ import type { RenderItem } from '../transcript/displayItems.ts';
 import { LinkedText } from '../transcript/LinkedText.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { companionColorVars } from './companionAsk.ts';
-import { JobReplyChip } from './JobReply.tsx';
-import { isJobReply, replyStrip } from './companionReplyState.ts';
+import { replyStrip } from './companionReplyState.ts';
 
 /*
  * The pieces of replies in a companion's chat (#424, board 10): the quote on a reply, the job chip, the hover toolbar,
@@ -104,9 +103,8 @@ export function ReplyQuote({ to, companion, onJump, className = '' }: { to: Repl
 export function ReplyQuoteOf({ reply, sessionId }: { reply: CompanionReply; sessionId: string }) {
   const chat = useContext(CompanionChatContext);
   const companion = chat?.companion ?? null;
-  // A message about a job from its thread quotes nothing: only its job's tag (shown where it was also posted).
-  if (reply.to.key === null) return reply.to.job ? <span className="mb-1.5 flex" data-reply-job-tag={reply.to.job.sessionId}><JobLabel title={reply.to.job.title} /></span> : null;
-  return <ReplyQuote to={reply.to} companion={companion} onJump={chat && chat.sessionId === sessionId ? chat.jump : undefined} className="mb-2" />;
+  if (reply.to.key === null) return null;
+  return <ReplyQuote to={chat ? { ...reply.to, job: null } : reply.to} companion={companion} onJump={chat && chat.sessionId === sessionId ? chat.jump : undefined} className="mb-2" />;
 }
 
 /** How the hover toolbar shows: invisible rather than removed, until its item is hovered or one of its buttons has focus. */
@@ -157,7 +155,6 @@ export function CompanionItemFrame({ item, replyable, toolbar, text, header, chi
   const highlighted = chat.highlighted === item.key;
   return (
     <div className={`group/reply-frame relative rounded-xl ${highlighted ? 'ring-2 ring-accent-ink/60 ring-offset-2 ring-offset-bg' : ''}`} data-reply-target={replyable ? item.key : undefined} data-reply-highlighted={highlighted || undefined} data-reply-job-of={job ?? undefined}>
-      {/* The job it is about, in its header (board 17), in the overview. */}
       {header}
       {answer && (
         <div className="mb-1.5" data-reply-answer={answer.replyKey}>
@@ -184,7 +181,6 @@ export function ReplyStrip({ sessionId, companion }: { sessionId: string; compan
   if (!draft) return null;
   const { who } = replyStrip(draft, companion.name);
   // About a whole job, from its card: "↩ Reply about" with the job's lane square and title.
-  if (isJobReply(draft)) return <JobReplyChip job={draft.to.job!.sessionId} title={draft.to.job!.title} lane={draft.lane ?? 0} onCancel={() => useCompanionReplies.getState().cancel(sessionId)} />;
   return (
     <div className="mb-2 flex min-w-0 gap-2 rounded-lg bg-text/6 py-1.5 pr-1 pl-1.5" style={companionColorVars(companion.color)} data-companion-tint data-reply-strip={draft.to.key} data-reply-route={draft.route}>
       <Bar companion />
@@ -206,7 +202,7 @@ export function RelayRow({ relay }: { relay: CompanionRelay }) {
   return (
     <div className="flex justify-end" data-companion-relay={relay.sessionId}>
       <div className="max-w-[80%] min-w-0 rounded-xl bg-text/6 px-3 py-2">
-        <ReplyQuote to={{ key: relay.quoteKey, who: 'companion', job: null, excerpt: relay.excerpt }} companion={chat?.companion ?? null} onJump={chat?.jump} className="mb-1.5 bg-text/6" />
+        {relay.quoteKey && <ReplyQuote to={{ key: relay.quoteKey, who: 'companion', job: null, excerpt: relay.excerpt }} companion={chat?.companion ?? null} onJump={chat?.jump} className="mb-1.5 bg-text/6" />}
         <p className="text-ui [overflow-wrap:anywhere] text-muted select-text">
           <span className="font-semibold text-text">You</span>
           {' → '}

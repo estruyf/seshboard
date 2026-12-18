@@ -135,6 +135,7 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
   const all = companionSessions(sources, { scope: options.scope, archiveAfterDays: options.archiveAfterDays, keepAll: chats, ...(options.now ? { now: options.now } : {}) });
   const listed = [...sessionsFor(all.filter((s) => !chats.has(s.id)), [], REMOTE_SESSION_LIMIT), ...all.filter((s) => chats.has(s.id))];
   const flags = new Map(sources.summaries.map((s) => [s.id, s]));
+  const hosts = new Map(sources.hosts.map((h) => [h.sessionId, h]));
   const running = new Map(sources.hosts.filter((h) => h.state !== 'closed' && h.state !== 'error').map((h) => [h.sessionId, h]));
   const live = new Map(sources.live.map((l) => [l.sessionId, l]));
   const profiles = options.profiles && options.profiles.length > 1 ? new Map(options.profiles.map(({ id, name, color }) => [id, { id, name, color }])) : null;
@@ -174,6 +175,10 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
     auto: autoOf(running.get(s.id)),
     background: running.get(s.id)?.backgroundTasks ?? [],
     ...(running.get(s.id)?.apiRetry ? { apiRetry: running.get(s.id)!.apiRetry } : {}),
+    ...(hosts.get(s.id)?.usageLimit ? { usageLimit: { resetsAt: hosts.get(s.id)!.usageLimit!.resetsAt } } : {}),
+    ...(hosts.get(s.id)?.queueHold ? { queueHold: hosts.get(s.id)!.queueHold! } : {}),
+    ...(running.get(s.id)?.compacting ? { compacting: true } : {}),
+    ...(running.get(s.id)?.waitLine ? { waitLine: running.get(s.id)!.waitLine } : {}),
     ...(running.get(s.id)?.suggestion ? { suggestion: running.get(s.id)!.suggestion } : {}),
     ...(running.get(s.id)?.step ? { step: running.get(s.id)!.step } : {}),
     parentId: flags.get(s.id)?.parentId ?? stepParent.get(s.id) ?? null,
@@ -326,10 +331,10 @@ export function remoteCompanions(
           : undefined;
         const followUp = s.sessionId.startsWith('remote:') ? null : followUps(c.id, s.sessionId);
         const doneAt = s.sessionId.startsWith('remote:') ? null : doneAtOf(s.sessionId);
-        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.pr ? { pr: s.pr } : {}), ...(followUp ? { followUp } : {}), ...(doneAt !== null ? { doneAt } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
+        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.summary ? { summary: s.summary } : {}), ...(s.pr ? { pr: s.pr } : {}), ...(followUp ? { followUp } : {}), ...(doneAt !== null ? { doneAt } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
       }),
       suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
-      questions: (c.questions ?? []).slice(-50).map((q) => ({ id: q.id, job: q.job, question: q.question, choices: q.choices, askedAt: q.askedAt, later: q.state === 'later' })),
+      questions: (c.questions ?? []).slice(-50).map((q) => ({ id: q.id, job: q.job, question: q.question, ...(q.context ? { context: q.context } : {}), choices: q.choices, askedAt: q.askedAt, later: q.state === 'later' })),
       ...(asks ? { asks } : {}),
       newsAt: c.newsAt ?? null,
       appearance: c.appearance,

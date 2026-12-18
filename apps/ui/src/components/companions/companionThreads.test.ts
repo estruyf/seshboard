@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { startOfDay, writeSessionUpdate, type CompanionQuestion } from '@seshboard/protocol/client';
+import type { DisplayItem } from '../transcript/displayItems.ts';
+import { aboutJobs, jobTags } from './companionJobs.ts';
+import { chatJobs, threadMessage } from './companionReplyState.ts';
+import { companionThreads, GENERAL, threadBoundary, threadItems } from './companionThreads.ts';
+import { navPlace } from './threadNav.ts';
+
+const day = startOfDay(Date.now());
+const started = ['job-a', 'job-b', 'job-c'].map((sessionId) => ({ sessionId, title: sessionId, startedAt: day - 100, projectRoot: 'project' }));
+const user = (key: string, text: string, at: number): DisplayItem => ({ kind: 'user', key, at, text, images: [], subagent: false });
+const messages: DisplayItem[] = [
+  user('start', 'Fix both', day),
+  user('report', writeSessionUpdate({ sessionId: 'job-a', title: 'job-a', end: 'finished', did: ['Tests pass'], need: null, pr: null }), day + 1),
+  { kind: 'text', key: 'both', text: 'job-a and job-b are ready.\nMore details', at: day + 2, subagent: false },
+  user('reply', threadMessage('Ship it', started[0]!), day + 3),
+];
+const tags = jobTags(messages, started);
+const overview = threadItems(messages, tags, new Map([['job-a', 'start']]), aboutJobs(messages, tags, started));
+
+describe('companion inbox', () => {
+  it('keeps the prompt in general and shares the companion’s update, not the report or reply', () => {
+    expect(overview.general).toEqual([messages[0]]);
+    expect(overview.byId.get('job-a')).toEqual(messages.slice(1));
+    expect(overview.byId.get('job-b')).toEqual([messages[2]]);
+    expect(overview.newsAt.get('job-a')).toBe(day + 1);
+  });
+
+  it('orders by activity, counts messages after each visit and groups only active questions', () => {
+    const jobs = chatJobs(started, (id) => id === 'job-a' ? 'running' : id === 'job-b' ? 'needs-you' : 'idle', () => null, () => 'project');
+    const questions = (['open', 'later', 'answered'] as const).map((state): CompanionQuestion => ({ id: state, state, askedAt: day, question: 'Ship?', choices: ['Yes'], job: null, companionId: 'nova' }));
+    const inbox = companionThreads(overview, jobs, new Map([['t', { title: 'Queued', at: day + 4 }]]), { 'job-a': day + 1, general: day }, questions, 'Nova', false, day);
+    expect(inbox.rows.map((row) => [row.id, row.fresh, row.today])).toEqual([
+      ['queued:t', 0, true], ['job-a', 2, true], ['job-b', 1, true], [GENERAL, 0, true], ['job-c', 0, false],
+    ]);
+    expect(inbox.rows[1]?.preview).toBe('Ship it');
+    expect(inbox.rows[2]?.preview).toBe('job-a and job-b are ready.');
+    expect(inbox.counts).toEqual({ 'needs-you': 2, running: 1, review: 0, 'follow-up': 0, done: 0 });
+    expect(inbox.groups.later.map((q) => q.id)).toEqual(['later']);
+    const order = inbox.rows.filter((row) => row.state !== 'queued').map((row) => row.id);
+    expect(navPlace(order, 'job-b')).toMatchObject({ previous: 'job-a', next: GENERAL });
+    expect(navPlace(order.slice(1, 3), GENERAL)).toMatchObject({ previous: 'job-b', next: null });
+  });
+
+  it('opens only the unread tail, or the last three messages if caught up', () => {
+    expect(threadBoundary(messages, day + 1)).toEqual({ earlier: 2, fresh: 2, key: 'both' });
+    expect(threadBoundary(messages, day + 3)).toEqual({ earlier: 1, fresh: 0, key: 'report' });
+  });
+});

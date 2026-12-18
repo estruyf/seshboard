@@ -42,6 +42,7 @@ export { MAX_OWN_ANSWER, type CompanionQuestion } from './companionQuestion.ts';
 export { AVATAR_STATE_WORDS, avatarState, facePaint, faceSvg, faceSvgContent, isCompanionBody, isCompanionColor, COMPANION_COLORS, JOB_LANES, laneColor, type AvatarState, type AvatarSize, type CompanionAppearance, type CompanionBody, type CompanionColor } from './companionFaces.ts';
 export { readIndex } from './companionNotes.ts';
 export { jobMatches, jobStatusWord, JOB_STATE_WORD, type JobFilterItem, type JobFilterState } from './companionJobFilter.ts';
+export { jobHiccup } from './jobHiccup.ts';
 export { compareJobStart, inJobOrder, type JobStart } from './companionJobOrder.ts';
 export { doneAtOf, readAtOf } from './companionFollowUp.ts';
 export { firstWithJobs, laterLabel, moreRows, trayButtons, trayCounts, trayGroups, trayHeight, trayView, TRAY_LABEL, TRAY_ROWS, TRAY_STATES, type TrayCard, type TrayChoice, type TrayGroups, type TrayQuestion, type TrayState } from './companionTray.ts';

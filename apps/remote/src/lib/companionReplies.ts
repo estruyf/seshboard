@@ -1,5 +1,5 @@
 import { matchQueuedStarts, parseAgentMessage, parseCompanionReply, queuedStartTitle, parseSessionUpdate, writeCompanionReply, type CompanionReply, type RemoteMessage, type ReplyTarget } from '@seshboard/protocol/remote-client';
-import { doneAtOf, liveLine, readAtOf, trayGroups, type JobFilterItem, type JobFilterState, type JobPr, type LiveStep, type RemoteCompanion } from '@seshboard/protocol/remote-client';
+import { doneAtOf, jobHiccup, liveLine, readAtOf, trayGroups, type JobFilterItem, type JobFilterState, type JobPr, type LiveStep, type RemoteCompanion, type RemoteSession } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
 
 /*
@@ -168,6 +168,8 @@ export function phoneAnswerQuotes(items: readonly TranscriptItem[]): Map<string,
 /** A job in the filter on the phone: what the shared filter needs, plus the session's status for its dot. */
 export interface PhoneJob extends JobFilterItem {
   status: string;
+  summary?: { lines: string[]; at: number };
+  hiccup?: string;
   /** Its lane colour (`JOB_LANES`), the one the computer gave it. */
   lane: number;
   /** Its session's pull request, for the chip on its card (board 16); null when it has none. */
@@ -194,20 +196,23 @@ export interface PhoneDoneJob {
   title: string;
 }
 
+type PhoneJobSession = Pick<RemoteSession, 'id' | 'title' | 'projectName' | 'updatedAt' | 'step' | 'apiRetry' | 'usageLimit' | 'queueHold' | 'compacting' | 'waitLine'> & { status: string };
+
 /**
  * Every job the companion started that the phone's list has (it names them), for the filter. `startedAt` is when each
  * started (`startedSessions`); an older computer doesn't say, and its jobs keep the list's order (newest last).
  * `pending`: the jobs with work still pending (`startedSessions`' `followUp`). `done`: the jobs whose session was marked
  * Done (`doneAt`): under Done, though a session in Done has left the list.
  */
-export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number; step?: LiveStep | undefined }>, lanes: ReadonlyMap<string, number> = new Map(), startedAt: ReadonlyMap<string, number> = new Map(), prs: ReadonlyMap<string, JobPr> = new Map(), pending: ReadonlySet<string> = new Set(), done: ReadonlyMap<string, PhoneDoneJob> = new Map()): PhoneJob[] {
+export function phoneJobs(started: readonly string[], sessions: readonly PhoneJobSession[], lanes: ReadonlyMap<string, number> = new Map(), startedAt: ReadonlyMap<string, number> = new Map(), prs: ReadonlyMap<string, JobPr> = new Map(), pending: ReadonlySet<string> = new Set(), done: ReadonlyMap<string, PhoneDoneJob> = new Map()): PhoneJob[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   return started.flatMap((id, index) => {
     const s = byId.get(id);
     const closed = done.get(id);
     if (!s) return closed ? [{ id, title: closed.title, project: '', status: 'idle', state: 'done' as const, followUp: false, at: closed.doneAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0, pr: prs.get(id) ?? null, doneAt: closed.doneAt }] : [];
     const state = phoneJobState(s.status, pending.has(id), closed !== undefined);
-    return [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state, followUp: state === 'follow-up', at: state === 'done' && closed ? Math.max(s.updatedAt, closed.doneAt) : s.updatedAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0, pr: prs.get(id) ?? null, ...(s.step ? { step: s.step } : {}), ...(state === 'done' && closed ? { doneAt: closed.doneAt } : {}), ...(s.status === 'idle' || s.status === 'stopped' ? { readAt: Number.POSITIVE_INFINITY } : {}) }];
+    const hiccup = jobHiccup(s, null);
+    return [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state, followUp: state === 'follow-up', at: state === 'done' && closed ? Math.max(s.updatedAt, closed.doneAt) : s.updatedAt, startedAt: startedAt.get(id) ?? index, lane: lanes.get(id) ?? 0, pr: prs.get(id) ?? null, ...(hiccup ? { hiccup } : {}), ...(s.step ? { step: s.step } : {}), ...(state === 'done' && closed ? { doneAt: closed.doneAt } : {}), ...(s.status === 'idle' || s.status === 'stopped' ? { readAt: Number.POSITIVE_INFINITY } : {}) }];
   });
 }
 
@@ -222,7 +227,11 @@ export function companionPhoneJobs(companion: Pick<RemoteCompanion, 'started' | 
   const prs = new Map(known.flatMap((s) => (s.pr ? [[s.id, s.pr] as const] : [])));
   const pending = new Set(known.flatMap((s) => (s.followUp ? [s.id] : [])));
   const done = new Map(known.flatMap((s) => (typeof s.doneAt === 'number' ? [[s.id, { doneAt: s.doneAt, title: s.title }] as const] : [])));
-  return phoneJobs(companion.started, sessions, lanes, startedAt, prs, pending, done);
+  const summaries = new Map(known.map((s) => [s.id, s.summary]));
+  return phoneJobs(companion.started, sessions, lanes, startedAt, prs, pending, done).map((job) => {
+    const summary = summaries.get(job.id);
+    return summary ? { ...job, summary } : job;
+  });
 }
 
 /** Where a job's page is among the jobs of its state (the tray's order), and the jobs either side; null with no others. */
@@ -433,9 +442,9 @@ export function phoneThreadMessage(text: string, job: { sessionId: string; title
   return writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text, ...(overview ? { overview: true } : {}) });
 }
 
-/** A job card's line on the phone (board 16): while it works, what it does now (`liveLine`, as on the computer), else its latest report. */
-export function phoneCardLine(job: Pick<PhoneJob, 'status' | 'step'>, latest: string | null): string | null {
-  return job.status === 'working' ? liveLine({ step: job.step ?? null }) : latest;
+/** A delay comes before the live step, and a companion's summary before the latest report. */
+export function phoneCardLine(job: Pick<PhoneJob, 'status' | 'step' | 'summary' | 'hiccup'>, latest: string | null): string | null {
+  return job.hiccup ?? (job.status === 'working' ? liveLine({ step: job.step ?? null }) : job.summary?.lines.join(' ') ?? latest);
 }
 
 /** The most of a starting message "Started by Nova from your message" shows, before "…". */

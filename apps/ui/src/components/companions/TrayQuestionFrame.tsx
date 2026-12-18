@@ -1,9 +1,10 @@
-import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
+import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { MAX_OWN_ANSWER } from '@seshboard/protocol/client';
 import { Button } from '../ui/Button.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
-import { stopCardClick } from './TrayCardFrame.tsx';
+
+const stopCardClick = (event: MouseEvent): void => event.stopPropagation();
 
 /*
  * A companion's question in the job tray (#424, board 17), closed and open in place. One button covers the card (named
@@ -18,6 +19,8 @@ export const ownAnswer = (draft: string): string | null => draft.trim() || null;
 export function TrayQuestionFrame({
   id,
   question,
+  context,
+  openThread,
   by,
   face,
   open,
@@ -30,10 +33,13 @@ export function TrayQuestionFrame({
   onOwnAnswer,
   busy,
   later,
+  lane,
 }: {
   /** The question's id: the hooks and the id the card's button controls. */
   id: string;
   question: string;
+  context?: string | undefined;
+  openThread?: (() => void) | undefined;
   /** "Nova asks · 2h". */
   by: string;
   face: ReactNode;
@@ -51,6 +57,7 @@ export function TrayQuestionFrame({
   onOwnAnswer(text: string): void;
   busy: boolean;
   later: boolean;
+  lane?: ReactNode;
 }) {
   const detailId = `tray-question-${id}`;
   // Esc anywhere in the open card closes it, before it reaches the session view (which would close a thread or stop the agent).
@@ -70,11 +77,12 @@ export function TrayQuestionFrame({
     // It wraps: the buttons go under the question when they don't fit beside 15rem of it.
     <li
       onKeyDown={onKeyDown}
-      className="relative flex min-h-14 min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[10px] bg-bg py-1.5 pr-1.5 pl-3"
+      className="relative flex min-h-14 min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl border border-warn/35 bg-card p-2.5 pl-3"
       data-job-tray-question={id}
       data-job-tray-question-later={later || undefined}
       data-job-tray-question-state={open ? 'open' : 'closed'}
     >
+      {lane}
       <button
         type="button"
         onClick={onToggle}
@@ -88,9 +96,12 @@ export function TrayQuestionFrame({
       <span className={`pointer-events-none relative flex min-w-0 items-start gap-2 ${open ? 'basis-full' : 'flex-[1_1_15rem]'}`}>
         {face}
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className={`min-w-0 text-ui font-semibold wrap-break-word text-text ${open ? '' : 'line-clamp-2'}`} data-job-tray-question-text>
-            {question}
-          </span>
+          {openThread ? (
+            <button type="button" onClick={openThread} className="pointer-events-auto min-w-0 text-left text-ui font-semibold wrap-break-word text-text hover:underline" data-job-tray-question-text data-tooltip="Open thread">{question}</button>
+          ) : (
+            <span className={`min-w-0 text-ui font-semibold wrap-break-word text-text ${open ? '' : 'line-clamp-2'}`} data-job-tray-question-text>{question}</span>
+          )}
+          {context && <span className="text-ui wrap-break-word text-muted" data-inbox-question-context>{context}</span>}
           <span className="flex min-w-0 items-center gap-1 text-meta text-muted">
             <span className="truncate">{by}</span>
             <ChevronDown size={12} aria-hidden className={`shrink-0 text-faint ${open ? 'rotate-180' : ''}`} />

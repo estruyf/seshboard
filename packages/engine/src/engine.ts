@@ -58,6 +58,7 @@ import {
   type CompanionAsk,
   type ApiRetry,
   type SessionHostInfo,
+  type SendMode,
   type TerminalInfo,
   type SlashCommand,
   type SystemInfo,
@@ -5532,9 +5533,9 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /**
    * To the session (#424, board 10): a reply from a companion's chat goes to one of the sessions it started as your
-   * prompt there (queued while it works), then the chat's row of it. The companion gets no prompt.
+   * prompt there (queued by default), then the chat's row of it. The companion gets no prompt.
    */
-  const relayToSession = async ({ id, sessionId, text, quote, attachments = [] }: { id: string; sessionId: string; text: string; quote?: { key: string; excerpt: string } | undefined; attachments?: Parameters<Handlers<Contract>['session.send']>[0]['attachments'] }) => {
+  const relayToSession = async ({ id, sessionId, text, quote, attachments = [], mode = 'queue' }: { id: string; sessionId: string; text: string; quote?: { key: string; excerpt: string } | undefined; attachments?: Parameters<Handlers<Contract>['session.send']>[0]['attachments']; mode?: SendMode }) => {
     try {
       companions.relayTarget(id, sessionId);
     } catch (error) {
@@ -5546,11 +5547,11 @@ export function createEngine(options: EngineOptions): Engine {
     // The smoke test's sessions are stand-ins: what they would get goes to its log instead.
     // A working stand-in also keeps it in its Up next, as a real session queues it.
     if (options.stubQueueStarts) {
-      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay', attachments: attachments.length })}\n`);
-      if (!there) standInEnqueue(sessionId, text, attachments);
+      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay', delivery: mode, attachments: attachments.length })}\n`);
+      if (!there && mode === 'queue') standInEnqueue(sessionId, text, attachments);
     }
-    else if (there) await requireComputers().call(there.computerId, 'session.send', { sessionId: there.sessionId, text, mode: 'queue', images: attachments, files: [] });
-    else await sendAsYou({ sessionId, text, attachments, fork: false, mode: 'queue' });
+    else if (there) await requireComputers().call(there.computerId, 'session.send', { sessionId: there.sessionId, text, mode, images: attachments, files: [] });
+    else await sendAsYou({ sessionId, text, attachments, fork: false, mode });
     return companions.recordRelay(id, sessionId, text, quote);
   };
   const handlers: Handlers<Contract> = {

@@ -103,6 +103,7 @@ export interface StoredCompanionSession {
   lane: number | null;
   /** The message of yours in the chat that began the turn it was started in (board 16): its uuid and first line. Null: none known. */
   startedFrom: { key: string; excerpt: string } | null;
+  summary: { lines: string[]; at: number } | null;
 }
 
 /**
@@ -157,7 +158,8 @@ export class CompanionStore {
       clearRailPins: db.prepare('UPDATE companions SET rail_pin = NULL WHERE rail_pin IS NOT NULL'),
       setRailPin: db.prepare('UPDATE companions SET rail_pin = ? WHERE id = ?'),
       projects: db.prepare('SELECT companion_id AS companionId, project_root AS projectRoot FROM companion_projects ORDER BY rowid'),
-      sessions: db.prepare('SELECT companion_id AS companionId, session_id AS sessionId, project_root AS projectRoot, title, kind, started_at AS startedAt, lane, started_from_key AS startedFromKey, started_from_excerpt AS startedFromExcerpt FROM companion_sessions ORDER BY started_at, rowid'),
+      sessions: db.prepare('SELECT companion_id AS companionId, session_id AS sessionId, project_root AS projectRoot, title, kind, started_at AS startedAt, lane, started_from_key AS startedFromKey, started_from_excerpt AS startedFromExcerpt, summary_json AS summaryJson FROM companion_sessions ORDER BY started_at, rowid'),
+      setSummary: db.prepare("UPDATE companion_sessions SET summary_json = ? WHERE companion_id = ? AND session_id = ? AND kind != 'own'"),
       rules: db.prepare("SELECT companion_id AS companionId, project_root AS projectRoot, tool, choice, last_applied_at AS lastAppliedAt FROM companion_rules ORDER BY rowid"),
       setRule: db.prepare('INSERT INTO companion_rules (companion_id, project_root, tool, choice) VALUES (?, ?, ?, ?) ON CONFLICT (companion_id, project_root, tool) DO UPDATE SET choice = excluded.choice'),
       removeRule: db.prepare('DELETE FROM companion_rules WHERE companion_id = ? AND project_root = ? AND tool = ?'),
@@ -177,9 +179,9 @@ export class CompanionStore {
       addSuggestion: db.prepare('INSERT INTO companion_suggestions (id, companion_id, project_root, text, state, created_at) VALUES (?, ?, ?, ?, \'new\', ?)'),
       answerSuggestion: db.prepare('UPDATE companion_suggestions SET state = ?, answered_at = ? WHERE id = ?'),
       removeSuggestions: db.prepare('DELETE FROM companion_suggestions WHERE companion_id = ?'),
-      questions: db.prepare("SELECT id, companion_id AS companionId, job, question, choices_json AS choicesJson, asked_at AS askedAt, state FROM companion_questions WHERE companion_id = ? AND state != 'answered' ORDER BY asked_at, rowid"),
-      addQuestion: db.prepare("INSERT INTO companion_questions (id, companion_id, job, question, choices_json, state, asked_at) VALUES (?, ?, ?, ?, ?, 'open', ?)"),
-      replaceQuestion: db.prepare('UPDATE companion_questions SET question = ?, choices_json = ? WHERE id = ?'),
+      questions: db.prepare("SELECT id, companion_id AS companionId, job, question, context, choices_json AS choicesJson, asked_at AS askedAt, state FROM companion_questions WHERE companion_id = ? AND state != 'answered' ORDER BY asked_at, rowid"),
+      addQuestion: db.prepare("INSERT INTO companion_questions (id, companion_id, job, question, context, choices_json, state, asked_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)"),
+      replaceQuestion: db.prepare('UPDATE companion_questions SET question = ?, context = ?, choices_json = ? WHERE id = ?'),
       setQuestionState: db.prepare('UPDATE companion_questions SET state = ?, answered_at = ? WHERE id = ?'),
       removeQuestions: db.prepare('DELETE FROM companion_questions WHERE companion_id = ?'),
       addLook: db.prepare('INSERT INTO companion_looks (companion_id, at, tokens, tokens_unknown, suggestions, error, kind, ref, cards) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
@@ -270,8 +272,12 @@ export class CompanionStore {
     const rules = (this.statements.rules.all() as unknown as Array<Omit<CompanionRule, 'projectRoot' | 'tool' | 'choice'> & { projectRoot: string; tool: string; choice: string }>)
       .filter((r) => isRuleTool(r.tool) && (r.choice === 'ask' || r.choice === 'allow' || r.choice === 'block'))
       .map((r) => ({ ...r, projectRoot: r.projectRoot === '' ? null : r.projectRoot, tool: r.tool as RuleTool, choice: r.choice as RuleChoice }));
-    type SessionRow = Omit<StoredCompanionSession, 'startedFrom'> & { startedFromKey: string | null; startedFromExcerpt: string | null };
-    const sessions = (this.statements.sessions.all() as unknown as SessionRow[]).map(({ startedFromKey, startedFromExcerpt, ...s }) => ({ ...s, startedFrom: startedFromKey ? { key: startedFromKey, excerpt: startedFromExcerpt ?? '' } : null }));
+    type SessionRow = Omit<StoredCompanionSession, 'startedFrom' | 'summary'> & { startedFromKey: string | null; startedFromExcerpt: string | null; summaryJson: string | null };
+    const sessions = (this.statements.sessions.all() as unknown as SessionRow[]).map(({ startedFromKey, startedFromExcerpt, summaryJson, ...s }) => ({
+      ...s,
+      startedFrom: startedFromKey ? { key: startedFromKey, excerpt: startedFromExcerpt ?? '' } : null,
+      summary: summaryJson ? JSON.parse(summaryJson) as StoredCompanionSession['summary'] : null,
+    }));
     this.cache = { companions, sessions, rules };
     return this.cache;
   }
@@ -548,17 +554,17 @@ export class CompanionStore {
 
   /** Its questions not answered yet (open, or under Later), oldest first. */
   questionsOf(id: string): CompanionQuestion[] {
-    const rows = this.statements.questions.all(id) as unknown as Array<Omit<CompanionQuestion, 'choices'> & { choicesJson: string }>;
-    return rows.map(({ choicesJson, ...q }) => ({ ...q, choices: JSON.parse(choicesJson) as string[] }));
+    const rows = this.statements.questions.all(id) as unknown as Array<Omit<CompanionQuestion, 'choices' | 'context'> & { choicesJson: string; context: string | null }>;
+    return rows.map(({ choicesJson, context, ...q }) => ({ ...q, ...(context ? { context } : {}), choices: JSON.parse(choicesJson) as string[] }));
   }
 
   addQuestion(question: Omit<CompanionQuestion, 'state'>): void {
-    this.statements.addQuestion.run(question.id, question.companionId, question.job, question.question, JSON.stringify(question.choices), question.askedAt);
+    this.statements.addQuestion.run(question.id, question.companionId, question.job, question.question, question.context ?? null, JSON.stringify(question.choices), question.askedAt);
   }
 
   /** A second ask of the same question: its words and choices replace the card's, which stays where it is. */
-  replaceQuestion(id: string, question: string, choices: readonly string[]): void {
-    this.statements.replaceQuestion.run(question, JSON.stringify(choices), id);
+  replaceQuestion(id: string, question: string, choices: readonly string[], context?: string): void {
+    this.statements.replaceQuestion.run(question, context ?? null, JSON.stringify(choices), id);
   }
 
   setQuestionState(id: string, state: CompanionQuestionState): void {
@@ -584,6 +590,12 @@ export class CompanionStore {
 
   sessionsOf(companionId: string): StoredCompanionSession[] {
     return this.read().sessions.filter((s) => s.companionId === companionId);
+  }
+
+  /** Replace the job's summary, never appending old lines. */
+  setSummary(companionId: string, sessionId: string, summary: NonNullable<StoredCompanionSession['summary']>): void {
+    this.statements.setSummary.run(JSON.stringify(summary), companionId, sessionId);
+    this.cache = null;
   }
 
   /** The companion that started a session (a worker or an orchestrator, not one of its own), or null. */

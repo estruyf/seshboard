@@ -1,3 +1,4 @@
+import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
 import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, ListEnd, MessageCircleQuestion, Paperclip, Plus, Scissors, Send, TextSelect, X } from 'lucide-react';
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { blanksLeftText, blanksOf, githubUrl, joinPath, linkLabel, MAX_LINKS_PER_MESSAGE, MAX_SIDE_QUESTION_LENGTH, promptPreview, uniqueLabel, type ContextItem, type GithubListItem, type GithubSearchResult, type ImageAttachment, type SavedPrompt, type SessionSummary, type SlashCommand } from '@seshboard/protocol/client';
@@ -1294,7 +1295,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       void (send === 'secondary' ? submitSecondary() : submit());
     } else if (matches(event.nativeEvent, 'claude.stop') && props.running) {
       // With a dialog, menu or popover open, Escape closes that; it must never also stop Claude.
-      if (document.querySelector('[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-context-breakdown]')) return;
+      if (document.querySelector(OVERLAY_SELECTOR)) return;
       event.preventDefault();
       escapeStop.press();
     // Ctrl+Alt+B is AltGr+B on a Windows layout that types a character there (`{` on Czech, Slovak, Hungarian, Croatian).

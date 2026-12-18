@@ -50,7 +50,7 @@ export function askedIn(items: readonly DisplayItem[], question: Pick<CompanionQ
 }
 
 /** The tools that act on one session the companion started. */
-const SESSION_TOOLS = new Set(['message_session', 'read_session', 'wait_for_session']);
+const SESSION_TOOLS = new Set(['message_session', 'read_session', 'wait_for_session', 'set_thread_summary', 'ask_user']);
 
 /** The session a start_session call started: one of `started` its result names ("… as session <id>, …"). */
 export function startedBy(item: DisplayItem, started: readonly JobSession[]): string | null {
@@ -98,7 +98,7 @@ const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'
 /**
  * The jobs an item is about, from the sessions it names (#424, board 16): their ids or titles in a message's text, or
  * the sessions its tool calls act on (start_session's result, message_session, read_session, wait_for_session). In the
- * order the companion started them. A message about several stays in the overview, with a chip for each in its header.
+ * order the companion started them. A message about several appears in each of their threads.
  */
 export function jobsMentioned(item: DisplayItem | RenderItem, started: readonly JobSession[]): string[] {
   const found = new Set<string>();

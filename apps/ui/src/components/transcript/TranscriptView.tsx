@@ -35,7 +35,6 @@ import { useCompanions } from '../../state/companionsStore.ts';
 import { optimisticAsk, useCompanionAsks, useSessionCompanionAsks } from '../../state/companionAsksStore.ts';
 import { remoteCompanionEntries } from '../../state/remoteCompanions.ts';
 import { useComputers } from '../../state/computersStore.ts';
-import { CompanionActivity } from '../companions/CompanionActivity.tsx';
 import { CompanionBackButton, CompanionChatHeader, CompanionCrumb, StartedByMeta } from '../companions/CompanionViewHeader.tsx';
 import { viewHeaderMode } from '../../state/companionView.ts';
 import { useCompanionView } from '../../state/companionViewStore.ts';
@@ -141,10 +140,12 @@ import { useCompanionCards } from '../../state/companionCardsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { aboutJobs, askedIn, jobStarts, jobTags, queuedStarts, QUEUED_JOB } from '../companions/companionJobs.ts';
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
-import { answerQuotes, chatJobs, jobReplyDraft, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadDraft } from '../companions/companionReplyState.ts';
+import { answerQuotes, chatJobs, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadDraft } from '../companions/companionReplyState.ts';
 import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
-import { itemAt, messageHeaders, overviewRows, threadBesideWidth, threadRoomOf } from '../companions/companionChatLayout.ts';
-import { MessageJobHeader, CompanionOverviewContext, ThreadPane, threadBeside, type CompanionOverviewValue, type ThreadTarget } from '../companions/CompanionOverview.tsx';
+import { itemAt, threadBesideWidth, threadRoomOf } from '../companions/companionChatLayout.ts';
+import { CompanionOverviewContext, ThreadPane, ThreadSteps, ThreadHistory, ThreadDivider, threadStepKey, threadBeside, type CompanionOverviewValue, type ThreadTarget } from '../companions/CompanionOverview.tsx';
+import { CompanionInbox } from '../companions/CompanionInbox.tsx';
+import { companionThreads, GENERAL, threadBoundary, threadItems } from '../companions/companionThreads.ts';
 import { JobSessionThread } from '../companions/JobSessionThread.tsx';
 import { sessionReply, startedFrom, threadCall } from '../companions/jobThread.ts';
 import { threadSource } from '../companions/jobThreadSource.ts';
@@ -157,14 +158,13 @@ import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { useThreadNav } from '../companions/useThreadNav.ts';
 import { JobDoneHost, type JobDone } from '../companions/JobDoneHost.tsx';
 import { baselineCompanionSeen, markJobsSeen, setThreadTarget, useThreadTarget, useCompanionSeen } from '../../state/companionSeenStore.ts';
-import { seenNow, seenThrough, trackHalf, trayNews, SEEN_DWELL_MS, type HalfView } from '../../state/companionSeen.ts';
+import { seenThrough, SEEN_DWELL_MS } from '../../state/companionSeen.ts';
 import { escapeAction } from '../../state/companionView.ts';
 import { escapeTarget } from '../../state/companionViewActions.ts';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
 import { useStatusOf } from '../companions/useCompanionFace.ts';
 import { JobAnsweredLines, JobQuestionCard, useJobAsk } from '../companions/JobQuestionCard.tsx';
 import { jobAskId } from '../companions/jobAsk.ts';
-import { CompanionJobTray } from '../companions/CompanionJobTray.tsx';
 import { ToolPlacePicker, ToolPlaceSwitch, useCompanionToolPlace } from '../companions/CompanionToolPlace.tsx';
 import { useReachCanvases } from '../canvas/useReachCanvases.ts';
 import { replyImageGalleries, ReplyImagesContext } from './replyImages.ts';
@@ -1018,19 +1018,25 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const titles = new Map(started.map((s) => [s.sessionId, s.title]));
     return { byKey, starts: jobStarts(items, tags), titles, answers: answerQuotes(items), queued: queuedStarts(items, started), about: aboutJobs(items, tags, started) };
   }, [items, started]);
-  const jobOfRender = useCallback(
-    (item: RenderItem): string | null => {
-      if (!jobs) return null;
+  const overview = useMemo(() => {
+    if (!jobs) return null;
+    const queued = new Map<string, { title: string; at: number }>();
+    const tags = allRenderItems.map((item) => {
       if (item.kind === 'companion-relay') return item.relay.sessionId;
-      if (item.kind !== 'activity') return jobs.byKey.get(item.key) ?? null;
-      // A run of steps is about a job when the steps that have one agree.
-      const found = new Set(item.items.flatMap((i) => (jobs.byKey.has(i.key) ? [jobs.byKey.get(i.key)!] : [])));
-      return found.size === 1 ? [...found][0]! : null;
-    },
-    [jobs],
-  );
-  // A companion's overview (#424, board 14): its jobs as cards where they started, their talk in each job's thread, and
-  // what you haven't seen as NEW in the job tray. The thread opens beside it, or in its place when there's no room.
+      const ids = (item.kind === 'activity' ? item.items : [item]).flatMap((step) => {
+        const title = jobs.queued.get(step.key);
+        if (title !== undefined) {
+          queued.set(step.key, { title, at: itemAt(step) ?? 0 });
+          return [`${QUEUED_JOB}${step.key}`];
+        }
+        const id = jobs.byKey.get(step.key);
+        return id ? [id] : [];
+      });
+      return ids.length ? ids : null;
+    });
+    return { ...threadItems(allRenderItems, tags, jobs.starts, jobs.about), queued };
+  }, [jobs, allRenderItems]);
+  const renderItems = overview?.general ?? allRenderItems;
   const threadJob = useCompanionThread((s) => (chatCompanion ? (s.open[sessionId] ?? null) : null));
   const seen = useCompanionSeen(chatCompanion?.id ?? null);
   const [overviewNow, setOverviewNow] = useState(() => Date.now());
@@ -1044,42 +1050,27 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const jobReviews = useJobReviews(chatCompanion, statusOf);
   // Up to when each job counts as seen: its thread or card seen here, its session read or marked Done anywhere.
   const seenJobs = useMemo(() => seenThrough(seen, [...jobReviews].map(([id, info]) => ({ id, doneAt: info.doneAt, readAt: info.readAt }))), [seen, jobReviews]);
-  const overview = useMemo(() => {
-    if (!jobs) return null;
-    // A run of steps that started several jobs (its start_session calls folded together) is about all of them.
-    // A start that waits in the queue stands as a Queued card in place of its call, until it starts.
-    const queued = new Map<string, string>();
-    const queuedOf = (item: RenderItem): string | null => {
-      const key = item.kind === 'tool' ? item.key : item.kind === 'activity' ? item.items.find((i) => jobs.queued.has(i.key))?.key : undefined;
-      const title = key ? jobs.queued.get(key) : undefined;
-      if (!key || title === undefined) return null;
-      queued.set(`${QUEUED_JOB}${key}`, title);
-      return `${QUEUED_JOB}${key}`;
-    };
-    const tags = allRenderItems.map((item): string | string[] | null => {
-      if (item.kind === 'activity') {
-        const found = [...new Set(item.items.flatMap((i) => (jobs.byKey.has(i.key) ? [jobs.byKey.get(i.key)!] : [])))];
-        if (found.length > 1) return found;
-      }
-      return jobOfRender(item) ?? queuedOf(item);
-    });
-    const rows = overviewRows(allRenderItems, tags, jobs.starts, seenJobs, queued, jobs.about);
-    // The jobs in the companion's messages' headers (board 17), by key: one header per run about the same jobs.
-    const headers = messageHeaders(rows);
-    const lastAt = new Map<string, number | null>();
-    const newsAt = new Map<string, number | null>();
-    const cardAt = new Map<string, number | null>();
-    const counts = new Map<string, number>();
-    // A queued card is no job yet: nothing to mark seen or count.
-    for (const row of rows) if (row.kind === 'job-card' && !row.queued) (lastAt.set(row.job, row.lastAt), newsAt.set(row.job, row.newsAt), cardAt.set(row.job, row.cardAt), counts.set(row.job, row.count));
-    return { rows, tags, lastAt, newsAt, cardAt, counts, headers };
-  }, [jobs, allRenderItems, jobOfRender, seenJobs]);
-  const renderItems = useMemo<RenderItem[]>(
-    () => (overview ? overview.rows.map((row): RenderItem => (row.kind === 'item' ? row.item : { kind: 'companion-job', key: row.key, at: row.lastAt, row })) : allRenderItems),
-    [allRenderItems, overview],
-  );
-  // The open thread's items: the message that started the job, then everything about it, in order.
-  const openThread = useStableCallback((job: string | null) => useCompanionThread.getState().setThread(sessionId, job));
+  const board = useCompanionThread((s) => !!chatCompanion && !!s.board[chatCompanion.id]);
+  const [generalOpen, setGeneralOpen] = useState(false);
+  const onBoard = useStableCallback((value: boolean) => {
+    if (!chatCompanion) return;
+    useCompanionThread.getState().setBoard(chatCompanion.id, value);
+    if (value) {
+      setGeneralOpen(false);
+      useCompanionThread.getState().setThread(sessionId, null);
+    }
+  });
+  const openThread = useStableCallback((job: string | null) => {
+    onBoard(false);
+    setGeneralOpen(job === GENERAL);
+    useCompanionThread.getState().setThread(sessionId, job === GENERAL ? null : job);
+  });
+  useEffect(() => {
+    if (threadJob) {
+      setGeneralOpen(false);
+      onBoard(false);
+    }
+  }, [threadJob, onBoard]);
   /** The first answer after your first message: Auto's line goes above it (-1 before Claude answers). */
   const firstAnswer = useMemo(() => {
     if (!autoPick) return -1;
@@ -1457,7 +1448,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const target = jumpTarget(renderItems, allRenderItems, jumpRequest.key);
     if ('filtered' in target) {
       // It lives in a job's thread: open that thread, and flash it there.
-      const job = jobs?.byKey.get(jumpRequest.key) ?? null;
+      const shared = jobs?.about.get(jumpRequest.key);
+      const job = threadJob && shared?.includes(threadJob) ? threadJob : jobs?.byKey.get(jumpRequest.key) ?? shared?.[0] ?? null;
       useCompanionReplies.getState().jumped();
       if (job) openThread(job);
       setFlashKey(null);
@@ -1509,10 +1501,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const startReply = useStableCallback((key: string) => {
     if (!jobs) return;
     const item = items.find((i) => i.key === key) ?? allRenderItems.find((i) => i.key === key);
-    const job = jobs.byKey.get(key) ?? null;
+    const job = threadJob && jobs.about.get(key)?.includes(threadJob) ? threadJob : jobs.byKey.get(key);
     const target = item ? replyTargetOf(item, job ? { sessionId: job, title: jobs.titles.get(job) ?? 'A session' } : null) : null;
     if (!target) return;
     useCompanionReplies.getState().start(sessionId, { ...target, route: 'companion' });
+    if (narrowInbox) openThread(null);
     useDrafts.getState().requestFocus(sessionId);
   });
   const chatValue = useMemo<CompanionChatValue | null>(
@@ -1548,8 +1541,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // once you leave it for the overview, another job or another session.
   useEffect(() => (threadJob ? holdJobWhileOpen(threadJob) : undefined), [threadJob]);
   const filterJobsById = useMemo(() => new Map(filterJobs.map((j) => [j.id, j])), [filterJobs]);
-  // Previous and next in the open thread, and Done's (and Review later's) move to the next job in that tray state.
-  const threadNav = useThreadNav(chatCompanion?.id ?? null, sessionId, threadJob, filterJobs, overviewNow);
+  const threads = useMemo(() => chatCompanion && overview && companionThreads(overview, filterJobs, overview.queued, seenJobs, chatCompanion.questions ?? [], chatCompanion.name, running, overviewNow), [chatCompanion, overview, filterJobs, seenJobs, running, overviewNow]);
+  const threadNav = useThreadNav(threadJob, openThread);
   // Done in a thread is the sidebar's Done on the job's session (`JobDoneHost`): the job follows its session's Done.
   const jobDone = useRef<JobDone | null>(null);
   const doneJob = useStableCallback((job: string) => {
@@ -1564,13 +1557,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     reviewJobLater(job);
     threadNav.moveOn(job);
   });
-  // Reply on a job's card: a reply about the whole job in the overview's own message box (not its thread's),
-  // sent tagged with the job and posted in the overview too.
-  const replyAboutJob = useStableCallback((job: string) => {
-    const known = filterJobsById.get(job);
-    useCompanionReplies.getState().start(sessionId, jobReplyDraft({ sessionId: job, title: known?.title ?? jobs?.titles.get(job) ?? 'A session' }, known?.lane ?? 0));
-    useDrafts.getState().requestFocus(sessionId);
-  });
   // Each job's card says its session's own summary (board 16): its catch-up card, never the companion's write-up.
   const catchUpCards = useCatchUp((s) => (chatCompanion ? s.cards : NO_CARDS));
   const overviewValue = useMemo<CompanionOverviewValue | null>(
@@ -1579,8 +1565,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         ? {
             jobs: filterJobsById,
             open: (job) => openThread(job),
-            reply: replyAboutJob,
             openAtQuestion: (job) => useCompanionThread.getState().openAtQuestion(sessionId, job),
+            questionSource: (question) => {
+              const key = askedIn(items, question);
+              if (!key || !items.some((item) => item.key === key && item.kind === 'text')) return null;
+              return () => seeStart(key);
+            },
             openJob: threadJob,
             nowLine: (job) => {
               // No report yet: its note, else what it was asked.
@@ -1598,18 +1588,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             nav: { place: threadNav.place, go: threadNav.go },
           }
         : null,
-    [chatCompanion, filterJobsById, threadJob, rows, overviewNow, replyAboutJob, sessionId, catchUpCards, doneJob, laterJob, threadNav.place, threadNav.go],
+    [chatCompanion, filterJobsById, threadJob, rows, overviewNow, sessionId, catchUpCards, doneJob, laterJob, threadNav.place, threadNav.go, items],
   );
-  // The job tray's NEW (board 17): the jobs with something you haven't seen, and their states. A job's progress shows
-  // only here: NEW until its thread is opened, its session read, or it is Done.
-  const trayNewsOf = useMemo(() => {
-    if (!overview) return { jobs: new Set<string>(), states: new Set<string>() };
-    return trayNews(
-      // Its news is its reports only: a new message of yours or the companion's never makes old jobs new.
-      filterJobs.filter((j) => j.id !== threadJob).map((j) => ({ ...j, lastAt: overview.newsAt.get(j.id) ?? null, doneAt: jobReviews.get(j.id)?.doneAt ?? null, readAt: jobReviews.get(j.id)?.readAt ?? null })),
-      seen,
-    );
-  }, [overview, filterJobs, seen, threadJob, jobReviews]);
   // The panel's NEW dots read each job's newest message from here.
   useEffect(() => {
     if (overview) useCompanionThread.getState().setNewsAt(sessionId, overview.newsAt);
@@ -1617,38 +1597,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // The first look at a companion's overview: what is there now counts as seen.
   useEffect(() => {
     if (chatCompanion && overview && status === 'ready') baselineCompanionSeen(chatCompanion.id, overview.lastAt);
-  }, [chatCompanion, overview, status]);
-  // Seen: the open thread at once, up to its newest message; a card at least half in view for its glow while the
-  // window is focused, up to what the card shows (`cardAt`). The companion's own words about a job are news for the job
-  // tray, which keeps its NEW until you open the thread.
-  const cardSince = useRef(new Map<string, HalfView>());
-  useEffect(() => {
-    if (!chatCompanion || !overview) return;
-    const check = () => {
-      const area = scrollRef.current;
-      const box = area?.getBoundingClientRect();
-      const now = Date.now();
-      const cards = [...(area?.querySelectorAll<HTMLElement>('[data-companion-job-card]') ?? [])].map((el) => {
-        const job = el.dataset.companionJobCard!;
-        const r = el.getBoundingClientRect();
-        const visible = box ? Math.max(0, Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top)) : 0;
-        const ratio = r.height > 0 ? visible / r.height : 0;
-        // A new message on a card in view starts its wait again: what came in never counts as seen at once.
-        const half = trackHalf(cardSince.current.get(job), ratio >= 0.5, overview.cardAt.get(job) ?? null, now);
-        if (half) cardSince.current.set(job, half);
-        else cardSince.current.delete(job);
-        return { job, ratio, halfSince: half?.since ?? null };
-      });
-      const fresh = cards.filter((c) => c.ratio >= 0.5 && (overview.cardAt.get(c.job) ?? 0) > (seen[c.job] ?? 0));
-      const jobsSeen = seenNow({ openThread: threadJob, cards: fresh, focused: document.hasFocus() && active, now });
-      const byCard = jobsSeen.filter((job) => job !== threadJob);
-      if (threadJob && jobsSeen.includes(threadJob)) markJobsSeen(chatCompanion.id, [threadJob], overview.lastAt);
-      markJobsSeen(chatCompanion.id, byCard, overview.cardAt);
-    };
-    check();
-    const timer = setInterval(check, SEEN_DWELL_MS / 4);
-    return () => clearInterval(timer);
-  }, [chatCompanion, overview, seen, threadJob, active]);
+  }, [chatCompanion, overview, status, seen]);
   const replyDraft = useCompanionReplies((s) => (chatCompanion ? (s.drafts.get(sessionId) ?? null) : null));
   // The message box in a companion's chat: ⌥↑ and ⌥↓ move a highlight through the messages while it is empty, R
   // replies to the highlighted one.
@@ -2382,9 +2331,14 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const boxLinks = useMemo(() => ({ sessionId, root: projectRoot }), [sessionId, projectRoot]);
   const boxGithub = useMemo(() => ({ root: options.projectActions ? projectRoot : null }), [options.projectActions, projectRoot]);
   const boxStatus = useMemo(() => <ModFooterChips sessionId={sessionId} profileId={profileId} />, [sessionId, profileId]);
-  const submitBox = useStableCallback((text: string, attachments: ImageAttachment[]) => send(toRun(text), attachments, openElsewhere, false, whileWorking));
-  const submitNow = useStableCallback((text: string, attachments: ImageAttachment[]) => send(toRun(text), attachments, false, false, 'now'));
-  const submitOther = useStableCallback((text: string, attachments: ImageAttachment[]) => send(toRun(text), attachments, false, false, otherMode));
+  const submitGeneral = async (text: string, attachments: ImageAttachment[], mode: SendMode, fork = false) => {
+    const result = await send(toRun(text), attachments, fork, false, mode);
+    if (chatCompanion && result !== false) openThread(replyDraft?.to.job?.sessionId ?? GENERAL);
+    return result;
+  };
+  const submitBox = useStableCallback((text: string, attachments: ImageAttachment[]) => submitGeneral(text, attachments, whileWorking, openElsewhere));
+  const submitNow = useStableCallback((text: string, attachments: ImageAttachment[]) => submitGeneral(text, attachments, 'now'));
+  const submitOther = useStableCallback((text: string, attachments: ImageAttachment[]) => submitGeneral(text, attachments, otherMode));
   const boxSecondary = useMemo(() => (canSendNow ? { shortcut: 'composer.send-now' as const, onSubmit: submitNow } : undefined), [canSendNow, submitNow]);
   const boxOthers = useMemo(() => (canSendNow ? [{ shortcut: 'composer.send-other' as const, onSubmit: submitOther, steers: otherMode === 'steer' }] : undefined), [canSendNow, submitOther, otherMode]);
   const recallQueued = useStableCallback(() => {
@@ -2399,11 +2353,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // Drawn while the box renders, so not a stable callback: it changes with what Enter does while Claude works, and
   // Run in background is in its menu only while there is something to send there.
   const queueControl = useCallback(
-    (box: SubmitApi) => (
+    (box: SubmitApi, thread = false) => (
       <QueueButton
         state={queueButtonState({ ...box, whileWorking })}
         onAction={(action) => (action === 'send-now' ? box.submitSecondary() : action === whileWorking ? box.submit() : box.submitOther('composer.send-other'))}
-        onBackground={backgroundable ? background : undefined}
+        onBackground={!thread && backgroundable ? background : undefined}
       />
     ),
     [whileWorking, backgroundable, background],
@@ -2513,9 +2467,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const changesShared = right.tabs || halfPanel;
   const changesSharedWidth = useMemo(() => (changesShared ? { width: panelWidth, setWidth: setRightWidth } : undefined), [changesShared, panelWidth, setRightWidth]);
   // A job's thread (#424, boards 14 and 16): beside the overview when the main area has room for both, else in its place.
-  const threadWidth = usePreferences((s) => s.prefs.companionThreadWidth);
   const threadTarget = useThreadTarget(chatCompanion?.id ?? null);
-  const openThreadJob = threadJob ? (filterJobsById.get(threadJob) ?? null) : null;
+  const currentJob = threadJob ? filterJobsById.get(threadJob) : null;
+  const jobSummary = currentJob && rows.find((row) => row.id === currentJob.id)?.summary;
+  const openThreadJob = currentJob ? { ...currentJob, branch: jobSummary?.worktree?.branch ?? jobSummary?.gitBranch } : null;
   // The room for the chat and the thread together: the session's body (the rail of tools is outside it) less what sits
   // beside them there, such as a panel the rail opened, measured as laid out.
   const [besideThread, setBesideThread] = useState(0);
@@ -2525,27 +2480,68 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const observer = new ResizeObserver(() => measure());
     const parts = () => [...body.children].flatMap((el) => (getComputedStyle(el).display === 'contents' ? [...el.children] : [el])) as HTMLElement[];
     function measure() {
-      observer.disconnect();
-      observer.observe(body!);
-      const beside = parts().filter((el) => !el.matches('[data-chat-column], [data-companion-thread]'));
+      const beside = parts().filter((el) => !el.matches('[data-chat-column], [data-companion-thread], [data-inbox-column]'));
       for (const el of beside) observer.observe(el);
       setBesideThread(threadBesideWidth(beside.map((el) => el.getBoundingClientRect().width)));
     }
-    measure();
-    const children = new MutationObserver(measure);
+    const observe = () => {
+      observer.disconnect();
+      observer.observe(body);
+      measure();
+    };
+    observe();
+    const children = new MutationObserver(observe);
     children.observe(body, { childList: true, subtree: false });
     return () => (observer.disconnect(), children.disconnect());
   }, [chatCompanion]);
   const threadRoom = threadRoomOf(bodyWidth, besideThread);
-  const threadShown = openThreadJob !== null && !terminalMaximized;
+  const narrowInbox = !threadBeside(threadRoom);
+  const hideInboxArea = terminalMaximized || narrowPanel || sharedFullShows || (right.tab === 'web' && !whyRequest && browserPreview && web?.full) || (right.tab === 'files' && !whyRequest && showFiles && filesState.full);
+  const threadShown = !board && openThreadJob !== null && !hideInboxArea;
+  const showGeneral = !!chatCompanion && !hideInboxArea && !board && !threadShown && (!narrowInbox || generalOpen);
+  const historyRef = useRef<HTMLDivElement>(null);
+  const readingThread = threadShown ? threadJob : showGeneral ? GENERAL : null;
+  const newest = readingThread ? overview?.lastAt.get(readingThread) : null;
+  const seenAt = readingThread ? seenJobs[readingThread] ?? 0 : 0;
+  const [generalBoundary, setGeneralBoundary] = useState<ReturnType<typeof threadBoundary> | null>(null);
+  useLayoutEffect(() => {
+    if (!showGeneral) setGeneralBoundary(null);
+    else if (overview && status === 'ready' && Object.keys(seen).length && !generalBoundary) setGeneralBoundary(threadBoundary(overview.byId.get(GENERAL) ?? [], seenJobs[GENERAL] ?? 0));
+  }, [showGeneral, overview, status, seen, seenJobs, generalBoundary]);
+  useEffect(() => {
+    if (!readingThread || !chatCompanion || !active || !newest || newest <= seenAt) return;
+    const el = readingThread === GENERAL ? scrollRef.current : historyRef.current;
+    if (!el) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const atEnd = () => document.hasFocus() && el.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight <= 8;
+    const check = () => {
+      clearTimeout(timer);
+      if (atEnd()) timer = setTimeout(() => {
+        if (atEnd()) markJobsSeen(chatCompanion.id, [readingThread], new Map([[readingThread, newest]]));
+      }, SEEN_DWELL_MS);
+    };
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    el.addEventListener('scroll', check);
+    window.addEventListener('focus', check);
+    window.addEventListener('blur', check);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      el.removeEventListener('scroll', check);
+      window.removeEventListener('focus', check);
+      window.removeEventListener('blur', check);
+    };
+  }, [readingThread, chatCompanion?.id, active, newest, seenAt]);
   // What the open thread's job asks you: its card at the thread's foot, above the message box.
   const threadAsk = useJobAsk(threadShown ? threadJob : null, openThreadJob?.status === 'needs-you');
-  const threadReplaces = threadShown && !threadBeside(threadRoom);
+  const threadReplaces = !!chatCompanion && !showGeneral && !terminalMaximized;
+  const sessionWorking = threadTarget === 'session' && openThreadJob?.state === 'running';
   // The thread's message box (board 16): to the session as your prompt (queued while it works; the companion hears of it
   // as a relay, without a turn), or to the companion about this job. ⌘⇧↩ sends to the other one, once.
-  const sendThreadTo = async (target: ThreadTarget, text: string, attachments: ImageAttachment[]): Promise<void | false> => {
+  const sendThreadTo = async (target: ThreadTarget, text: string, attachments: ImageAttachment[], mode: SendMode = 'queue'): Promise<void | false> => {
     if (!threadJob || !chatCompanion || !client) return false;
-    const call = threadCall(chatCompanion.id, replySend(threadDraft({ sessionId: threadJob, title: filterJobsById.get(threadJob)?.title ?? 'A session' }, target), text), attachments);
+    const call = threadCall(chatCompanion.id, replySend(threadDraft({ sessionId: threadJob, title: filterJobsById.get(threadJob)?.title ?? 'A session' }, target), text), attachments, mode);
     try {
       // Pictures go with your words either way: to the session as your prompt's, or to the companion's chat.
       if (call.kind === 'relay') {
@@ -2558,7 +2554,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       return false;
     }
   };
-  const sendThread = useStableCallback((text: string, attachments: ImageAttachment[]) => sendThreadTo(threadTarget, text, attachments));
+  const sendThread = useStableCallback((text: string, attachments: ImageAttachment[]) => sendThreadTo(threadTarget, text, attachments, sessionWorking ? whileWorking : 'queue'));
   const sendThreadOther = useStableCallback((text: string, attachments: ImageAttachment[]) => sendThreadTo(threadTarget === 'session' ? 'companion' : 'session', text, attachments));
   // Reply on the session's final message: the box sends to the session, with a quote of it (board 16).
   const replyToSession = useStableCallback((message: string) => {
@@ -2585,7 +2581,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // See: the thread closes and the overview scrolls to a message (the one the job started from, or the one a question was
   // asked in), with a flash. A message that lives in a job's thread opens that thread (the jump does it).
   const seeStart = useStableCallback((key: string) => {
-    openThread(null);
+    openThread(GENERAL);
     requestAnimationFrame(() => useCompanionReplies.getState().jumpTo(sessionId, key));
   });
   // Outside the companion's view (there, its own Esc handler does it), Esc closes the thread before anything else.
@@ -2607,16 +2603,237 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const source = openThreadJob ? threadSource(openThreadJob.id, pairedComputers) : null;
     return source?.kind === 'blocked' ? source.line : null;
   }, [openThreadJob, pairedComputers]);
+  const generalComposer = (
+          <div className={`group/composer relative flex max-h-full shrink-0 flex-col bg-bg forced-colors:border-t ${terminalMaximized ? 'hidden' : ''}`} data-composer-area>
+            <div className="composer-fade absolute inset-x-0 bottom-full" aria-hidden data-composer-fade />
+            {/* minmax(0,1fr): the column stays as wide as the pane, so long lines truncate instead of pushing it wider. */}
+            {/* The message box at the catch-up card's width, a size wider than the conversation. A narrow pane (split
+                view, with the rail beside it) keeps less room around it, so notes above the box wrap less. */}
+            {/* In a short pane the notes above the box shrink and scroll, so the box and its tray stay in the pane. */}
+            <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-col gap-2 px-6 pt-3 pb-3 @max-[860px]:px-4 @max-[560px]:px-3 @max-[560px]:pt-2 @max-[560px]:pb-2">
+              {/* Hidden while nothing in it shows (mods' bands render an empty, hidden element), so it adds no gap. */}
+              <div className="-m-1 hidden min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-2 overflow-y-auto p-1 has-[>:not([hidden]):not(:empty)]:grid" data-composer-notes>
+                {(actionsMenu.openEditor || showTodos || backgroundTasks.length > 0 || keepAwake) && (
+                  <div className="grid gap-1.5">
+                    {/* The project's actions on the left; Claude's task list and its background tasks on the right, as small pills. The task list opens below them. */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <ActionPills actions={actionsMenu} />
+                      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                        {showTodos && (
+                          <Pill
+                            tone="muted"
+                            selected={todosOpen}
+                            icon={<ListTodo size={12} aria-hidden />}
+                            onClick={() => useTaskStrip.getState().toggle(sessionId, 'todos')}
+                            aria-expanded={todosOpen}
+                            aria-controls={todosOpen ? todosId : undefined}
+                            data-tooltip={todosOpen ? 'Hide Claude’s task list' : 'Show Claude’s task list'}
+                            data-todo-strip
+                          >
+                            <span className="tabular-nums">
+                              Tasks {todos.filter((t) => t.status === 'completed').length} of {todos.length}
+                            </span>
+                            <ChevronDown size={11} className={`transition-transform ${todosOpen ? 'rotate-180' : ''}`} aria-hidden />
+                          </Pill>
+                        )}
+                        {keepAwake && (
+                          <Pill
+                            tone="muted"
+                            icon={<Coffee size={12} aria-hidden />}
+                            onClick={() => void client?.call('session.keepAwake', { sessionId, on: false }).catch((error: Error) => toast(`Couldn't change Keep awake: ${error.message}`))}
+                            aria-label="Stop keeping awake"
+                            data-tooltip={`${keepAwakeUntilDoneDetail()} Click to stop.`}
+                            data-keep-awake-pill
+                          >
+                            Awake until done
+                          </Pill>
+                        )}
+                        {backgroundTasks.length > 0 && (
+                          <Pill
+                            tone="ok"
+                            shrink
+                            selected={backgroundOpen}
+                            icon={<LoaderCircle size={11} className="shrink-0 animate-[spin_2s_linear_infinite]" aria-hidden />}
+                            onClick={() => useTaskStrip.getState().toggle(sessionId, 'background')}
+                            aria-expanded={backgroundOpen}
+                            aria-controls={backgroundOpen ? backgroundId : undefined}
+                            data-tooltip={backgroundOpen ? 'Hide what runs in the background' : 'Show what runs in the background'}
+                            data-status-background
+                          >
+                            <span className="truncate">{backgroundSummary(backgroundTasks.map((t) => t.type))}</span>
+                            <ChevronDown size={11} className={`shrink-0 transition-transform ${backgroundOpen ? 'rotate-180' : ''}`} aria-hidden />
+                          </Pill>
+                        )}
+                      </div>
+                    </div>
+                    {showTodos && todosOpen && (
+                      <div id={todosId} className="max-h-40 overflow-y-auto px-1" data-todo-list>
+                        <TodoList todos={todos} compact />
+                      </div>
+                    )}
+                    {backgroundOpen && (
+                      <BackgroundTaskList
+                        id={backgroundId}
+                        tasks={backgroundTasks}
+                        onStop={stopTask}
+                        agentFor={(task) => agentForTask(task, agents)}
+                        onOpenAgent={(run) => openAgents(sessionId, run.item.id)}
+                        workflowFor={(task) => workflowForTask(task, workflows)}
+                        onOpenWorkflow={(run) => openAgents(sessionId, workflowKey(run.taskId))}
+                        commandFor={(task) => commandForTask(task, backgroundCommands)}
+                        onOpenCommand={(run) => openCommands(sessionId, run.taskId)}
+                      />
+                    )}
+                  </div>
+                )}
+                {/* Long questions scroll inside here, so the window itself never scrolls. */}
+                {/* Padding (cancelled by the negative margin) so the cards' pink ring isn't clipped by the scroll box. */}
+                {composerPermissions.length > 0 && (
+                  <div className="-m-1 grid max-h-[55vh] grid-cols-[minmax(0,1fr)] gap-2 overflow-y-auto p-1" data-permissions>
+                    {composerPermissions.map((request) => (
+                      <PermissionCard key={request.requestId} request={request} cwd={cwd} />
+                    ))}
+                  </div>
+                )}
+                {/* After an answer here: the session that waited longest, a click away (Settings › Attention). */}
+                <NextWaitingLine sessionId={sessionId} asking={permissions.length > 0} />
+                {/* Mods' bands: under Seshboard's own cards, above Up next. */}
+                <ModBands sessionId={sessionId} profileId={profileId} working={running} />
+                {openElsewhere && otherProvider && (
+                  // Another provider's session can't be forked: it continues here once its own app lets go of it.
+                  <Notice role="note" data-open-elsewhere>
+                    This session is open in {PROVIDER_NAMES[otherProvider]} right now. Close it there to continue it here.
+                  </Notice>
+                )}
+                {openElsewhere && !otherProvider && (
+                  <Notice role="note" data-open-elsewhere>
+                    This session is open in {ORIGIN_LABEL[registryLive.origin] || 'another Claude Code window'} right now. Sending here starts a{' '}
+                    <strong className="font-medium text-text">fork</strong>: a new session that continues from this conversation, leaving the original untouched.
+                  </Notice>
+                )}
+                {leftover && (
+                  <Notice role="note" data-leftover-host>
+                    This session is still running from before Seshboard restarted. Sending stops that process and continues the session here.
+                  </Notice>
+                )}
+                {actionError && (
+                  <Notice tone="error" onDismiss={() => setActionError(null)} data-action-error>
+                    {actionError}
+                  </Notice>
+                )}
+                <AutoSuggestNote sessionId={sessionId} pick={autoPick} items={items} contextTokens={host?.contextTokens ?? null} />
+                {question && <QuestionProjectHint sessionId={sessionId} working={running} />}
+                <LargeContextNotice sessionId={sessionId} live={contextLive} host={host} messages={messages} working={running} chosenModel={activeHost ? (activeHost.model ?? null) : !restart && (!registryLive || leftover) ? savedModel : undefined} onCompact={compact} />
+                {autoPick && <AutoPickPopover sessionId={sessionId} pick={autoPick} items={items} cwd={cwd} />}
+                {actionsMenu.overlays}
+                {restored && (
+                  <DraftBanner
+                    text={sessionDraftBanner(restored, Date.now())}
+                    onDiscard={() => {
+                      useDrafts.getState().removeDraft(sessionId);
+                      setRestored(null);
+                      presetBox('', []);
+                    }}
+                  />
+                )}
+                {host?.state === 'error' && (
+                  <RunFailedNotice host={host} retrying={retrying} retryError={retryError} onRetry={!restart && (host.unsent ?? 0) > 0 ? () => void retry() : null} />
+                )}
+                <SyncRestartNotice sessionId={sessionId} />
+                {profileId && !otherProvider && <SignInNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} />}
+                {profileId && <UsageLimitNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} held={upNext.length} resumeAllowed={resumeAllowed} />}
+                {/* A queued item that starts by itself once this session finishes: next to Up next, under mods' bands. */}
+                <StartsAfterBand sessionId={sessionId} />
+                <UpNext queue={upNext} hold={upNextHold} limited={limitHeld} actions={upNextActions} />
+                <StepStopNotice sessionId={sessionId} />
+              </div>
+              {otherProvider && readOnly ? (
+                <ReadOnlyNotice provider={otherProvider} sessionId={sessionId} />
+              ) : (
+              <div className="relative min-w-0 shrink-0">
+                <Composer
+                  draftKey={sessionId}
+                  ultrathink={!otherProvider}
+                  steers={whileWorking === 'steer'}
+                  savedPrompts={boxSavedPrompts}
+                  links={boxLinks}
+                  github={boxGithub}
+                  status={boxStatus}
+                  onDraftLoaded={onDraftLoaded}
+                  onTextChange={onDraftText}
+                  restored={restored !== null}
+                  preset={boxPreset ?? undefined}
+                  history={promptHistory}
+                  cwd={cwd}
+                  commands={commands}
+                  running={running}
+                  top={boxTop}
+                  onKeyFirst={chatValue ? replyKeys : undefined}
+                  placeholder={
+                    replyDraft && chatCompanion && replyStrip(replyDraft, chatCompanion.name).placeholder
+                      ? replyStrip(replyDraft, chatCompanion.name).placeholder!
+                      : replying && !running && !otherProvider
+                      ? replyPlaceholder(title)
+                      : runPlaceholder && !running && !otherProvider
+                        ? runPlaceholder
+                        : chatCompanion && !running
+                          ? `New job or question for ${chatCompanion.name}…`
+                        : running || activeHost || otherProvider
+                          ? boxPlaceholder({ agent: companionName ?? agentName, running, whileWorking, sendNow: formatKeys(keysFor('composer.send-now')) })
+                          : companionName
+                            ? `Message ${companionName} to ${restart ? 'start this chat again' : 'resume this chat'}`
+                            : restart
+                              ? 'Message Claude to start this session again'
+                              : 'Message Claude to resume this session'
+                  }
+                  submitLabel={openElsewhere && !otherProvider ? 'Fork and send' : undefined}
+                  dropHint={status === 'ready' && messages.length === 0}
+                  disabledReason={!client ? 'Connecting to the engine…' : !cwd ? 'The folder for this session is unknown' : otherProvider && openElsewhere ? `Open in ${PROVIDER_NAMES[otherProvider]} right now` : null}
+                  runningHint={
+                    canSendNow
+                      ? `${whileWorking === 'queue' ? 'Messages wait in Up next' : `Messages go to ${companionName ?? agentName} now`} · ${formatKeys(keysFor('composer.send-other'))} to ${otherMode} · ${formatKeys(keysFor('composer.send-now'))} sends now`
+                      : undefined
+                  }
+                  onSubmit={submitBox}
+                  secondary={boxSecondary}
+                  others={boxOthers}
+                  onRecallQueued={recallQueued}
+                  submitControl={canSendNow ? queueControl : undefined}
+                  onInterrupt={interrupt}
+                  onBackground={backgroundable ? background : undefined}
+                  agent={agentName}
+                  reply={activeHost ? activeHost.suggestion : null}
+                  ask={boxAsk}
+                  onEscape={escapeBox}
+                  onCycleMode={canCycleMode ? cycleMode : undefined}
+                  controls={boxControls}
+                  tools={cwd && !readOnly ? openTools : null}
+                  info={boxInfo}
+                  usage={boxUsage}
+                  meter={boxMeter}
+                  alert={boxAlert}
+                />
+              </div>
+              )}
+            </div>
+          </div>
+  );
   const jobDoneHost = chatCompanion && <JobDoneHost handle={jobDone} />;
-  const threadPane = threadShown && chatCompanion && openThreadJob && (
-    <CompanionOverviewContext.Provider value={overviewValue}>
+  const renderMessage = (item: RenderItem, header?: ReactNode) => {
+    const liveGroup = item.key === activeGroupKey;
+    const content = <TranscriptItem item={item} cwd={cwd} sessionId={sessionId} active={liveGroup} activeLabel={liveGroup ? activeLabel : null} live={liveGroup ? liveTurnInfo : null} reveal={item.key === findKey} />;
+    if (!chatValue) return content;
+    const reply = replyable.get(item.key);
+    return <CompanionItemFrame item={item} replyable={!!reply} toolbar={reply?.toolbar ?? false} text={reply?.text ?? ''} header={header}>{content}</CompanionItemFrame>;
+  };
+  const threadPane = threadShown && chatCompanion && openThreadJob && jobs && overview && (
       <ThreadPane
+        key={openThreadJob.id}
         job={openThreadJob}
         companion={chatCompanion}
         from={threadFrom}
-        width={threadWidth}
-        onWidth={(width) => usePreferences.getState().update({ companionThreadWidth: Math.round(width) })}
-        back={threadReplaces}
+        scrollRef={historyRef}
+        back={narrowInbox}
         target={threadTarget}
         onTarget={(target) => setThreadTarget(chatCompanion.id, target)}
         composer={
@@ -2630,13 +2847,17 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             links={boxLinks}
             github={boxGithub}
             history={promptHistory}
-            running={running}
+            running={threadTarget === 'session' ? sessionWorking : running}
+            steers={sessionWorking && whileWorking === 'steer'}
+            top={sessionWorking ? <p className="mb-1 text-ui text-accent-ink">● The session is working</p> : undefined}
             placeholder={threadTarget === 'session' ? 'Message the session' : `Ask ${chatCompanion.name} about this job`}
             preset={threadPreset}
             agent={chatCompanion.name}
             onEscape={escapeBox}
             onSubmit={sendThread}
-            secondary={{ shortcut: 'companion.thread-send-other', onSubmit: sendThreadOther }}
+            secondary={sessionWorking ? { shortcut: 'composer.send-now', onSubmit: (text, attachments) => sendThreadTo('session', text, attachments, 'now') } : { shortcut: 'companion.thread-send-other', onSubmit: sendThreadOther }}
+            others={sessionWorking ? [{ shortcut: 'composer.send-other', steers: otherMode === 'steer', onSubmit: (text, attachments) => sendThreadTo('session', text, attachments, otherMode) }] : undefined}
+            submitControl={sessionWorking ? (box) => queueControl(box, true) : undefined}
             disabledReason={!client ? 'Connecting to the engine…' : !cwd ? 'The folder for this session is unknown' : threadTarget === 'session' && threadAway ? threadAway : null}
           />
         }
@@ -2646,10 +2867,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         onSee={seeStart}
         onClose={() => openThread(null)}
       >
-        <JobSessionThread key={openThreadJob.id} job={openThreadJob.id} status={openThreadJob.status} relays={relays} onReply={replyToSession} onPrompt={promptToSession} />
+        <ThreadHistory job={openThreadJob} companion={chatCompanion} messages={overview.byId.get(openThreadJob.id) ?? []} seen={seenJobs[openThreadJob.id] ?? 0} about={jobs.about} render={renderMessage} flash={flashKey}>
+          <JobSessionThread job={openThreadJob.id} status={openThreadJob.status} relays={relays} onReply={replyToSession} onPrompt={promptToSession} />
+        </ThreadHistory>
         <JobAnsweredLines job={openThreadJob.id} pending={jobAskId(threadAsk)} />
       </ThreadPane>
-    </CompanionOverviewContext.Provider>
   );
   return (
     // The session's column, then its rail of tools at the right edge, full height.
@@ -2888,9 +3110,33 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       {/* In a narrow pop-out a panel on the right fills the view (the rule in styles.css), as an expanded Changes does. */}
       <div ref={bodyRef} className="flex min-h-0 flex-1" data-narrow-panel={narrowPanel || undefined}>
       <NarrowSheet.Provider value={narrowPanel ? hidePanels : null}>
+          <CompanionOverviewContext.Provider value={overviewValue}>
+          <CompanionChatContext.Provider value={chatValue}>
+          <MessageActionsContext.Provider value={messageActions}>
+          <PromptExpansionContext.Provider value={promptExpansion}>
+          <MessageMenuContext.Provider value={remember.openMenu}>
+          <FileLinksProvider cwd={cwd}>
+          <PreviewOpenerContext.Provider value={openPreviewHere}>
+          <TurnMetaContext.Provider value={turnMeta}>
+          <SkimContext.Provider value={skim}>
+          <ReplyImagesContext.Provider value={replyImages}>
+        {chatCompanion && overviewValue && threads && (
+          <div data-inbox-column className={`@container min-h-0 min-w-0 flex-col ${hideInboxArea || (narrowInbox && (threadShown || showGeneral)) ? 'hidden' : 'flex'} ${board || narrowInbox ? 'flex-1' : 'w-[450px] shrink-0'}`} onKeyDown={(event) => !board && threadStepKey(event, overviewValue.nav)}>
+            <CompanionInbox active={active} companion={chatCompanion} overview={overviewValue} threads={threads} board={board} onBoard={onBoard} onFind={() => openThread(null)} onOrder={threadNav.onOrder} composer={generalComposer} cards={companionCards}
+              approvals={showGeneral ? [] : inlineItems.filter((item) => item.pending).map((item) => ({ at: item.at, node: <li key={item.key}>{renderMessage(item)}</li> }))}
+            />
+          </div>
+        )}
         {/* An expanded Changes panel takes the whole view; the conversation stays mounted (scroll position, drafts) but hidden. */}
         {/* So does the browser in Full: its page is drawn over the panel's slot, which then takes the conversation's room. */}
         <div data-chat-column className={`relative min-w-0 flex-1 flex-col ${narrowPanel || (right.tab === 'changes' && !whyRequest && changesExpanded && !terminalMaximized) || (right.tab === 'web' && !whyRequest && browserPreview && web?.full && !terminalMaximized) || (right.tab === 'files' && !whyRequest && showFiles && filesState.full && !terminalMaximized) || (terminalMaximized && terminalDock === 'right') || sharedFullShows || threadReplaces ? 'hidden' : 'flex'}`}>
+          {showGeneral && chatCompanion && (
+            <header className="flex items-center gap-2 px-4 py-2 text-body font-semibold" data-general-thread onKeyDown={(event) => threadStepKey(event, overviewValue?.nav)}>
+              {narrowInbox && <Button variant="quiet" size="sm" onClick={() => setGeneralOpen(false)} data-companion-thread-back>← Back</Button>}
+              <span className="flex-1 truncate">You and {chatCompanion.name}</span>
+              {threadNav.place && threadNav.place.total > 1 && <ThreadSteps place={threadNav.place} onGo={threadNav.go} />}
+            </header>
+          )}
           {findQuery !== null && !terminalMaximized && (
             <FindBar
               query={findQuery}
@@ -2918,18 +3164,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           {!terminalMaximized && <ParentStepTree sessionId={sessionId} />}
           {/* An orchestrator's sessions, by what needs you first. */}
           {!terminalMaximized && <OrchestratorOverview sessionId={sessionId} />}
-          {!terminalMaximized && <CompanionActivity sessionId={sessionId} compact={viewMode === 'chat'} />}
           {!terminalMaximized && <StepTopLines sessionId={sessionId} />}
-          <CompanionOverviewContext.Provider value={overviewValue}>
-          <CompanionChatContext.Provider value={chatValue}>
-          <MessageActionsContext.Provider value={messageActions}>
-          <PromptExpansionContext.Provider value={promptExpansion}>
-          <MessageMenuContext.Provider value={remember.openMenu}>
-          <FileLinksProvider cwd={cwd}>
-          <PreviewOpenerContext.Provider value={openPreviewHere}>
-          <TurnMetaContext.Provider value={turnMeta}>
-          <SkimContext.Provider value={skim}>
-          <ReplyImagesContext.Provider value={replyImages}>
             {/* The conversation, and the prompt outline beside it in the gutter (outside the scroll, so it stays put). */}
             <div className={`relative min-h-0 flex-1 flex-col ${terminalMaximized ? 'hidden' : 'flex'}`} data-transcript-area>
             <div
@@ -2939,7 +3174,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
               onWheel={onWheel}
               onTouchMove={markUserScroll}
               onPointerDown={markUserScroll}
-              onKeyDown={onScrollKey}
+              onKeyDown={(event) => {
+                if (showGeneral) threadStepKey(event, overviewValue?.nav);
+                if (!event.defaultPrevented) onScrollKey(event);
+              }}
               onClick={(event) => browserPreview && openLinkInBrowser(event, sessionId)}
               role="region"
               aria-label="Conversation"
@@ -2995,35 +3233,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                       style={{ top: row.start }}
                     >
                       {autoPick && row.index === firstAnswer && <AutoPickLine sessionId={sessionId} pick={autoPick} />}
-                      {chatValue ? (
-                        <CompanionItemFrame
-                          item={renderItems[row.index]!}
-                          replyable={replyable.has(row.key as string)}
-                          toolbar={replyable.get(row.key as string)?.toolbar ?? false}
-                          text={replyable.get(row.key as string)?.text ?? ''}
-                          header={overview?.headers.has(row.key as string) ? <MessageJobHeader header={overview.headers.get(row.key as string)!} name={chatValue.companion.name} at={itemAt(renderItems[row.index]!)} /> : undefined}
-                        >
-                          <TranscriptItem
-                            item={renderItems[row.index]!}
-                            cwd={cwd}
-                            sessionId={sessionId}
-                            active={renderItems[row.index]!.key === activeGroupKey}
-                            activeLabel={renderItems[row.index]!.key === activeGroupKey ? activeLabel : null}
-                            live={renderItems[row.index]!.key === activeGroupKey ? liveTurnInfo : null}
-                            reveal={renderItems[row.index]!.key === findKey}
-                          />
-                        </CompanionItemFrame>
-                      ) : (
-                        <TranscriptItem
-                          item={renderItems[row.index]!}
-                          cwd={cwd}
-                          sessionId={sessionId}
-                          active={renderItems[row.index]!.key === activeGroupKey}
-                          activeLabel={renderItems[row.index]!.key === activeGroupKey ? activeLabel : null}
-                          live={renderItems[row.index]!.key === activeGroupKey ? liveTurnInfo : null}
-                          reveal={renderItems[row.index]!.key === findKey}
-                        />
-                      )}
+                      {generalBoundary?.key === row.key && generalBoundary.fresh > 0 && <ThreadDivider count={generalBoundary.fresh} />}
+                      {(!chatCompanion || showGeneral) && renderMessage(renderItems[row.index]!)}
                     </div>
                   ))}
                 </div>
@@ -3065,16 +3276,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             )}
             </div>
             {readReplyNow && createPortal(<ReadMode sessionId={sessionId} title={title} live={live} cwd={cwd} reply={readReplyNow} />, document.body)}
-          </ReplyImagesContext.Provider>
-          </SkimContext.Provider>
-          </TurnMetaContext.Provider>
-          </PreviewOpenerContext.Provider>
-          </FileLinksProvider>
-          </MessageMenuContext.Provider>
-          </PromptExpansionContext.Provider>
-          </MessageActionsContext.Provider>
-          </CompanionChatContext.Provider>
-          </CompanionOverviewContext.Provider>
           {remember.overlay}
           <Announcer sessionId={sessionId} working={working} failed={host?.state === 'error'} permissions={permissions} cwd={cwd} turn={lastTurnRef} />
 
@@ -3129,226 +3330,21 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             />
           )}
 
-          {/* No line over the composer: the conversation fades out under a soft gradient, and the box floats on its shadow. */}
-          <div className={`group/composer relative flex max-h-full shrink-0 flex-col bg-bg forced-colors:border-t ${terminalMaximized ? 'hidden' : ''}`} data-composer-area>
-            <div className="composer-fade absolute inset-x-0 bottom-full" aria-hidden data-composer-fade />
-            {/* minmax(0,1fr): the column stays as wide as the pane, so long lines truncate instead of pushing it wider. */}
-            {/* The message box at the catch-up card's width, a size wider than the conversation. A narrow pane (split
-                view, with the rail beside it) keeps less room around it, so notes above the box wrap less. */}
-            {/* In a short pane the notes above the box shrink and scroll, so the box and its tray stay in the pane. */}
-            <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-col gap-2 px-6 pt-3 pb-3 @max-[860px]:px-4 @max-[560px]:px-3 @max-[560px]:pt-2 @max-[560px]:pb-2">
-              {/* Hidden while nothing in it shows (mods' bands render an empty, hidden element), so it adds no gap. */}
-              <div className="-m-1 hidden min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-2 overflow-y-auto p-1 has-[>:not([hidden]):not(:empty)]:grid" data-composer-notes>
-                {(actionsMenu.openEditor || showTodos || backgroundTasks.length > 0 || keepAwake) && (
-                  <div className="grid gap-1.5">
-                    {/* The project's actions on the left; Claude's task list and its background tasks on the right, as small pills. The task list opens below them. */}
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <ActionPills actions={actionsMenu} />
-                      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-                        {showTodos && (
-                          <Pill
-                            tone="muted"
-                            selected={todosOpen}
-                            icon={<ListTodo size={12} aria-hidden />}
-                            onClick={() => useTaskStrip.getState().toggle(sessionId, 'todos')}
-                            aria-expanded={todosOpen}
-                            aria-controls={todosOpen ? todosId : undefined}
-                            data-tooltip={todosOpen ? 'Hide Claude’s task list' : 'Show Claude’s task list'}
-                            data-todo-strip
-                          >
-                            <span className="tabular-nums">
-                              Tasks {todos.filter((t) => t.status === 'completed').length} of {todos.length}
-                            </span>
-                            <ChevronDown size={11} className={`transition-transform ${todosOpen ? 'rotate-180' : ''}`} aria-hidden />
-                          </Pill>
-                        )}
-                        {keepAwake && (
-                          <Pill
-                            tone="muted"
-                            icon={<Coffee size={12} aria-hidden />}
-                            onClick={() => void client?.call('session.keepAwake', { sessionId, on: false }).catch((error: Error) => toast(`Couldn't change Keep awake: ${error.message}`))}
-                            aria-label="Stop keeping awake"
-                            data-tooltip={`${keepAwakeUntilDoneDetail()} Click to stop.`}
-                            data-keep-awake-pill
-                          >
-                            Awake until done
-                          </Pill>
-                        )}
-                        {backgroundTasks.length > 0 && (
-                          <Pill
-                            tone="ok"
-                            shrink
-                            selected={backgroundOpen}
-                            icon={<LoaderCircle size={11} className="shrink-0 animate-[spin_2s_linear_infinite]" aria-hidden />}
-                            onClick={() => useTaskStrip.getState().toggle(sessionId, 'background')}
-                            aria-expanded={backgroundOpen}
-                            aria-controls={backgroundOpen ? backgroundId : undefined}
-                            data-tooltip={backgroundOpen ? 'Hide what runs in the background' : 'Show what runs in the background'}
-                            data-status-background
-                          >
-                            <span className="truncate">{backgroundSummary(backgroundTasks.map((t) => t.type))}</span>
-                            <ChevronDown size={11} className={`shrink-0 transition-transform ${backgroundOpen ? 'rotate-180' : ''}`} aria-hidden />
-                          </Pill>
-                        )}
-                      </div>
-                    </div>
-                    {showTodos && todosOpen && (
-                      <div id={todosId} className="max-h-40 overflow-y-auto px-1" data-todo-list>
-                        <TodoList todos={todos} compact />
-                      </div>
-                    )}
-                    {backgroundOpen && (
-                      <BackgroundTaskList
-                        id={backgroundId}
-                        tasks={backgroundTasks}
-                        onStop={stopTask}
-                        agentFor={(task) => agentForTask(task, agents)}
-                        onOpenAgent={(run) => openAgents(sessionId, run.item.id)}
-                        workflowFor={(task) => workflowForTask(task, workflows)}
-                        onOpenWorkflow={(run) => openAgents(sessionId, workflowKey(run.taskId))}
-                        commandFor={(task) => commandForTask(task, backgroundCommands)}
-                        onOpenCommand={(run) => openCommands(sessionId, run.taskId)}
-                      />
-                    )}
-                  </div>
-                )}
-                {/* Long questions scroll inside here, so the window itself never scrolls. */}
-                {/* Padding (cancelled by the negative margin) so the cards' pink ring isn't clipped by the scroll box. */}
-                {composerPermissions.length > 0 && (
-                  <div className="-m-1 grid max-h-[55vh] grid-cols-[minmax(0,1fr)] gap-2 overflow-y-auto p-1" data-permissions>
-                    {composerPermissions.map((request) => (
-                      <PermissionCard key={request.requestId} request={request} cwd={cwd} />
-                    ))}
-                  </div>
-                )}
-                {/* After an answer here: the session that waited longest, a click away (Settings › Attention). */}
-                <NextWaitingLine sessionId={sessionId} asking={permissions.length > 0} />
-                {/* Mods' bands: under Seshboard's own cards, above Up next. */}
-                <ModBands sessionId={sessionId} profileId={profileId} working={running} />
-                {openElsewhere && otherProvider && (
-                  // Another provider's session can't be forked: it continues here once its own app lets go of it.
-                  <Notice role="note" data-open-elsewhere>
-                    This session is open in {PROVIDER_NAMES[otherProvider]} right now. Close it there to continue it here.
-                  </Notice>
-                )}
-                {openElsewhere && !otherProvider && (
-                  <Notice role="note" data-open-elsewhere>
-                    This session is open in {ORIGIN_LABEL[registryLive.origin] || 'another Claude Code window'} right now. Sending here starts a{' '}
-                    <strong className="font-medium text-text">fork</strong>: a new session that continues from this conversation, leaving the original untouched.
-                  </Notice>
-                )}
-                {leftover && (
-                  <Notice role="note" data-leftover-host>
-                    This session is still running from before Seshboard restarted. Sending stops that process and continues the session here.
-                  </Notice>
-                )}
-                {actionError && (
-                  <Notice tone="error" onDismiss={() => setActionError(null)} data-action-error>
-                    {actionError}
-                  </Notice>
-                )}
-                <AutoSuggestNote sessionId={sessionId} pick={autoPick} items={items} contextTokens={host?.contextTokens ?? null} />
-                {question && <QuestionProjectHint sessionId={sessionId} working={running} />}
-                <LargeContextNotice sessionId={sessionId} live={contextLive} host={host} messages={messages} working={running} chosenModel={activeHost ? (activeHost.model ?? null) : !restart && (!registryLive || leftover) ? savedModel : undefined} onCompact={compact} />
-                {autoPick && <AutoPickPopover sessionId={sessionId} pick={autoPick} items={items} cwd={cwd} />}
-                {actionsMenu.overlays}
-                {restored && (
-                  <DraftBanner
-                    text={sessionDraftBanner(restored, Date.now())}
-                    onDiscard={() => {
-                      useDrafts.getState().removeDraft(sessionId);
-                      setRestored(null);
-                      presetBox('', []);
-                    }}
-                  />
-                )}
-                {host?.state === 'error' && (
-                  <RunFailedNotice host={host} retrying={retrying} retryError={retryError} onRetry={!restart && (host.unsent ?? 0) > 0 ? () => void retry() : null} />
-                )}
-                <SyncRestartNotice sessionId={sessionId} />
-                {profileId && !otherProvider && <SignInNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} />}
-                {profileId && <UsageLimitNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} held={upNext.length} resumeAllowed={resumeAllowed} />}
-                {/* A queued item that starts by itself once this session finishes: next to Up next, under mods' bands. */}
-                <StartsAfterBand sessionId={sessionId} />
-                <UpNext queue={upNext} hold={upNextHold} limited={limitHeld} actions={upNextActions} />
-                <StepStopNotice sessionId={sessionId} />
-              </div>
-              {/* A companion's job tray, just above the box (under the cards and notes): its jobs by state, and its open questions. */}
-              {overviewValue && chatCompanion && <CompanionJobTray companion={chatCompanion} jobs={filterJobs} news={trayNewsOf} overview={overviewValue} active={active} askedIn={(question) => askedIn(items, question)} onSee={seeStart} />}
-              {otherProvider && readOnly ? (
-                <ReadOnlyNotice provider={otherProvider} sessionId={sessionId} />
-              ) : (
-              <div className="relative min-w-0 shrink-0">
-                <Composer
-                  draftKey={sessionId}
-                  ultrathink={!otherProvider}
-                  steers={whileWorking === 'steer'}
-                  savedPrompts={boxSavedPrompts}
-                  links={boxLinks}
-                  github={boxGithub}
-                  status={boxStatus}
-                  onDraftLoaded={onDraftLoaded}
-                  onTextChange={onDraftText}
-                  restored={restored !== null}
-                  preset={boxPreset ?? undefined}
-                  history={promptHistory}
-                  cwd={cwd}
-                  commands={commands}
-                  running={running}
-                  top={boxTop}
-                  onKeyFirst={chatValue ? replyKeys : undefined}
-                  placeholder={
-                    replyDraft && chatCompanion && replyStrip(replyDraft, chatCompanion.name).placeholder
-                      ? replyStrip(replyDraft, chatCompanion.name).placeholder!
-                      : replying && !running && !otherProvider
-                      ? replyPlaceholder(title)
-                      : runPlaceholder && !running && !otherProvider
-                        ? runPlaceholder
-                        : chatCompanion && !running
-                          ? `Message ${chatCompanion.name}, or start a new job`
-                        : running || activeHost || otherProvider
-                          ? boxPlaceholder({ agent: companionName ?? agentName, running, whileWorking, sendNow: formatKeys(keysFor('composer.send-now')) })
-                          : companionName
-                            ? `Message ${companionName} to ${restart ? 'start this chat again' : 'resume this chat'}`
-                            : restart
-                              ? 'Message Claude to start this session again'
-                              : 'Message Claude to resume this session'
-                  }
-                  submitLabel={openElsewhere && !otherProvider ? 'Fork and send' : undefined}
-                  dropHint={status === 'ready' && messages.length === 0}
-                  disabledReason={!client ? 'Connecting to the engine…' : !cwd ? 'The folder for this session is unknown' : otherProvider && openElsewhere ? `Open in ${PROVIDER_NAMES[otherProvider]} right now` : null}
-                  runningHint={
-                    canSendNow
-                      ? `${whileWorking === 'queue' ? 'Messages wait in Up next' : `Messages go to ${companionName ?? agentName} now`} · ${formatKeys(keysFor('composer.send-other'))} to ${otherMode} · ${formatKeys(keysFor('composer.send-now'))} sends now`
-                      : undefined
-                  }
-                  onSubmit={submitBox}
-                  secondary={boxSecondary}
-                  others={boxOthers}
-                  onRecallQueued={recallQueued}
-                  submitControl={canSendNow ? queueControl : undefined}
-                  onInterrupt={interrupt}
-                  onBackground={backgroundable ? background : undefined}
-                  agent={agentName}
-                  reply={activeHost ? activeHost.suggestion : null}
-                  ask={boxAsk}
-                  onEscape={escapeBox}
-                  onCycleMode={canCycleMode ? cycleMode : undefined}
-                  controls={boxControls}
-                  tools={cwd && !readOnly ? openTools : null}
-                  info={boxInfo}
-                  usage={boxUsage}
-                  meter={boxMeter}
-                  alert={boxAlert}
-                />
-              </div>
-              )}
-            </div>
-          </div>
+          {!chatCompanion && generalComposer}
           {terminalShown && terminalDock === 'bottom' && terminalPanel}
         </div>
         {/* A companion's job thread: between the chat and the panels and tools rail on the right. */}
         {threadPane}
+          </ReplyImagesContext.Provider>
+          </SkimContext.Provider>
+          </TurnMetaContext.Provider>
+          </PreviewOpenerContext.Provider>
+          </FileLinksProvider>
+          </MessageMenuContext.Provider>
+          </PromptExpansionContext.Provider>
+          </MessageActionsContext.Provider>
+          </CompanionChatContext.Provider>
+          </CompanionOverviewContext.Provider>
         {jobDoneHost}
         {/* Behind another tab on the right, the terminal stays mounted but hidden, so it comes back as it was, without loading again. */}
         {terminalShown && terminalDock === 'right' && (

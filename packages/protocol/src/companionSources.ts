@@ -158,7 +158,7 @@ export function toolsOn(tools: readonly SourceTool[], level: SourceLevel, overri
 export const mcpToolName = (server: string, tool: string): string => `mcp__${server.replace(/[^A-Za-z0-9_-]/g, '_')}__${tool}`;
 
 /** The companion's own tools every run has: its notes, notifying you, asking you, and reporting what it did. */
-export const BASE_TOOLS = ['list_projects', 'read_notes', 'write_notes', 'find_notes', 'notify_me', 'ask_user', 'close_question', 'report_action', 'brief_card', 'draft_card', 'duty_result'] as const;
+export const BASE_TOOLS = ['list_projects', 'read_notes', 'write_notes', 'find_notes', 'notify_me', 'ask_user', 'set_thread_summary', 'close_question', 'report_action', 'brief_card', 'draft_card', 'duty_result'] as const;
 
 /** Each built-in's tools by level: Seshboard's by their plain names, and agent tools (`WebSearch`, `Bash(gh:read)`). */
 const BUILTIN_TOOLS: Record<BuiltinSource, Record<SourceLevel, readonly string[]>> = {

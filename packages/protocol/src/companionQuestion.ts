@@ -7,6 +7,7 @@ import { writeCompanionReply } from './companionReply.ts';
 
 /** The longest question, in characters: one sentence. */
 export const MAX_QUESTION = 300;
+export const MAX_QUESTION_CONTEXT = 160;
 /** The longest choice's label, in characters: a short button. */
 export const MAX_CHOICE = 40;
 /** How many choices a question has at most. */
@@ -24,6 +25,8 @@ export interface CompanionQuestion {
   /** The session it is about (a job the companion started), or null. */
   job: string | null;
   question: string;
+  /** Why the decision matters, in one sentence. */
+  context?: string | undefined;
   /** 1 to 3 button labels, the first being the default action. */
   choices: string[];
   askedAt: number;
@@ -36,10 +39,13 @@ export function normalizeQuestion(text: string): string {
 }
 
 /** ask_user's arguments, read and checked: the question, its choices and its job, or what is wrong. */
-export function readAskUser(args: Record<string, unknown>): { question: string; choices: string[]; job: string | null } | { error: string } {
+export function readAskUser(args: Record<string, unknown>): Pick<CompanionQuestion, 'question' | 'choices' | 'job' | 'context'> | { error: string } {
   const question = typeof args.question === 'string' ? args.question.replace(/\s+/g, ' ').trim() : '';
   if (!question) return { error: 'ask_user needs a question.' };
   if (question.length > MAX_QUESTION) return { error: `Keep the question to one sentence (at most ${MAX_QUESTION} characters).` };
+  if (args.context !== undefined && typeof args.context !== 'string') return { error: 'Give context as one sentence.' };
+  const context = args.context?.trim();
+  if (context && context.length > MAX_QUESTION_CONTEXT) return { error: `Keep the context to one sentence (at most ${MAX_QUESTION_CONTEXT} characters).` };
   const raw = Array.isArray(args.choices) ? args.choices : [];
   const choices = [...new Set(raw.flatMap((c) => (typeof c === 'string' && c.trim() ? [c.replace(/\s+/g, ' ').trim()] : [])))];
   if (!choices.length) return { error: 'ask_user needs 1 to 3 choices: short button labels, the default first.' };
@@ -47,7 +53,7 @@ export function readAskUser(args: Record<string, unknown>): { question: string; 
   const long = choices.find((c) => c.length > MAX_CHOICE);
   if (long) return { error: `Keep each choice short (at most ${MAX_CHOICE} characters): "${long.slice(0, 60)}…"` };
   const job = typeof args.job === 'string' && args.job.trim() ? args.job.trim() : null;
-  return { question, choices, job };
+  return { question, choices, job, ...(context ? { context } : {}) };
 }
 
 /**

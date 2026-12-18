@@ -17,6 +17,7 @@ export interface PhoneQuestion {
   id: string;
   job: string | null;
   question: string;
+  context?: string | undefined;
   choices: string[];
   askedAt: number;
   later: boolean;
@@ -190,6 +191,7 @@ export function PhoneQuestionCard({ question, job, companion, now, later, ownAns
           <span className={`text-body font-semibold wrap-break-word text-text ${open ? '' : 'line-clamp-2'}`} data-job-tray-question-text>
             {question.question}
           </span>
+          {open && question.context && <span className="wrap-break-word text-ui text-muted" data-job-tray-question-context>{question.context}</span>}
           <span className="text-meta text-muted">
             {companion.name} asks · {age(question.askedAt, now)}
           </span>

@@ -131,8 +131,8 @@ export function reviewJobLater(job: string): void {
   void client()?.call('sessions.markUnviewed', { sessionId: job }).catch(() => {});
 }
 
-/** Done: read, out of To review at once, and its pending work closed on purpose (until something new happens in it). */
-export function finishJob(companionId: string, job: string): void {
+/** Mark the session read without dismissing any follow-up. */
+export function markJobReviewed(job: string): void {
   releaseRead(job);
   releaseUnread(job);
   const summary = useSessions.getState().sessions.get(job);
@@ -141,7 +141,12 @@ export function finishJob(companionId: string, job: string): void {
     useSessions.getState().patchSummary(job, { unread: false, viewedAt: Date.now() });
     void client()?.call('sessions.markViewed', { sessionId: job }).catch(() => {});
   }
-  markJobDone(companionId, job, Math.max(Date.now(), summary?.updatedAt ?? 0));
+}
+
+/** Done also closes the pending work until something new happens. */
+export function finishJob(companionId: string, job: string): void {
+  markJobReviewed(job);
+  markJobDone(companionId, job, Math.max(Date.now(), useSessions.getState().sessions.get(job)?.updatedAt ?? 0));
 }
 
 /** Opens a job's session from its thread or card: read there, it stays in To review while you look at it. */

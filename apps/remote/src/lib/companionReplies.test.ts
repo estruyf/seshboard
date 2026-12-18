@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneJobSteps, phoneMoveOn, phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneSeenThrough, phoneTrayNews, phoneMessageHeaders, phoneHeaderChips, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, questionJob, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { companionPhoneJobs, phoneJobSteps, phoneMoveOn, phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneSeenThrough, phoneTrayNews, phoneMessageHeaders, phoneHeaderChips, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, questionJob, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -338,6 +338,14 @@ describe('a job card on the phone (board 16)', () => {
     expect(phoneCardLine(job!, 'Fixed it')).toBe('Editing sso/redirect.ts');
     expect(phoneCardLine({ status: 'unread' }, 'Fixed it')).toBe('Fixed it');
     expect(phoneCardLine({ status: 'working' }, null)).toBe('Working');
+  });
+
+  it('shows delays while working and the companion’s latest summary once finished', () => {
+    const companion = { started: ['job-a'], startedSessions: [{ id: 'job-a', title: 'Fix', startedAt: 1, summary: { lines: ['Fixed.', 'Pushed.'], at: 6 } }] };
+    const [held] = companionPhoneJobs(companion, [{ ...sessions[0]!, queueHold: 'saved' }]);
+    expect(phoneCardLine(held!, null)).toBe('Its Up next is on hold');
+    const [finished] = companionPhoneJobs(companion, [{ ...sessions[0]!, status: 'idle' }]);
+    expect(phoneCardLine(finished!, 'Ready to push.')).toBe('Fixed. Pushed.');
   });
 
   it('carries its pull request for the chip, or none', () => {

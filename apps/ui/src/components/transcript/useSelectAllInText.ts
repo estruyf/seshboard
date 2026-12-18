@@ -3,7 +3,7 @@ import { matches } from '../../lib/shortcuts.ts';
 import { selectAllRoot } from './selectAllRoot.ts';
 import { CLEAN_COPY, OWN_COPY } from './selectionClip.ts';
 
-const OVERLAYS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-popover]';
+const OVERLAYS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]:not([data-inbox-threads]), [data-popover]';
 
 /** Select all from the menu bar (Edit › Select All): main sends it as this event and falls back to the window's own Select all when nothing here takes it. */
 export const SELECT_ALL_EVENT = 'seshboard:select-all';

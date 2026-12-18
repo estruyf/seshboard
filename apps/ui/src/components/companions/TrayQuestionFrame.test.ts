@@ -63,7 +63,16 @@ const key = (tree: ReactNode, pressed: string, isComposing = false) => {
   return { ...event, focus };
 };
 
-describe('a question’s card in the tray (board 17)', () => {
+describe('a question’s card in Waiting on you', () => {
+  it('shows the context and opens the associated thread without toggling the answer field', () => {
+    const openThread = vi.fn();
+    const { tree, html, calls } = card({ openThread, context: 'The beta goes out today.' });
+    expect(html).toContain('The beta goes out today.');
+    click(tree, 'data-job-tray-question-text');
+    expect(openThread).toHaveBeenCalledOnce();
+    expect(calls.onToggle).not.toHaveBeenCalled();
+  });
+
   it('opens and closes from a click on the card, through a button (so Enter and Space too)', () => {
     const closed = card();
     const path = click(closed.tree, 'data-job-tray-question-open');

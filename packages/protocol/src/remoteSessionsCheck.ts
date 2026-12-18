@@ -44,6 +44,10 @@ export function isRemoteSession(value: unknown): value is RemoteSession {
     profile: nullable(profile),
     auto: optional((auto) => fields(auto, { picked: nullable(isString), choosing: isBoolean })),
     background: optional(arrayOf(backgroundTask)),
+    usageLimit: optional((hit) => fields(hit, { resetsAt: nullable(isNumber) })),
+    queueHold: optional(isString),
+    compacting: optional(isBoolean),
+    waitLine: optional(isString),
     parentId: optional(isString),
   });
 }
@@ -115,11 +119,12 @@ const isStartedSession = (value: unknown): boolean =>
     title: isString,
     startedAt: isNumber,
     lane: optional(isNumber),
+    summary: optional(nullable((summary) => fields(summary, { lines: arrayOf(isString), at: isNumber }))),
     computer: optional((c) => fields(c, { name: isString, offline: isBoolean, status: nullable(isString), unread: isBoolean, asking: isBoolean, projectName: nullable(isString), updatedAt: nullable(isNumber) })),
   });
 
 export function isRemoteCompanion(value: unknown): value is RemoteCompanion {
-  return fields(value, { id: isString, name: isString, sessionId: nullable(isString), projects: isString, paused: isBoolean, state: isString, working: isNumber, needsYou: isNumber, started: arrayOf(isString), asks: optional(isBoolean), newsAt: optional(nullable(isNumber)), suggestions: optional(arrayOf((s) => fields(s, { id: isString, text: isString, project: nullable(isString) }))), questions: optional(arrayOf((q) => fields(q, { id: isString, job: nullable(isString), question: isString, choices: arrayOf(isString), askedAt: isNumber, later: isBoolean }))), startedSessions: optional(arrayOf(isStartedSession)) });
+  return fields(value, { id: isString, name: isString, sessionId: nullable(isString), projects: isString, paused: isBoolean, state: isString, working: isNumber, needsYou: isNumber, started: arrayOf(isString), asks: optional(isBoolean), newsAt: optional(nullable(isNumber)), suggestions: optional(arrayOf((s) => fields(s, { id: isString, text: isString, project: nullable(isString) }))), questions: optional(arrayOf((q) => fields(q, { id: isString, job: nullable(isString), question: isString, context: optional(isString), choices: arrayOf(isString), askedAt: isNumber, later: isBoolean }))), startedSessions: optional(arrayOf(isStartedSession)) });
 }
 
 /** A checked list, and how many of its entries were left out. */

@@ -72,7 +72,8 @@ import { MAX_TOKENS, MAX_WAKES, WAKE_EVENTS, WORK_MODES, type WakeEvent } from '
 import { CARD_ACTIONS, CARD_ICONS, CARD_KINDS } from './companionCards.ts';
 import { MAX_SOURCE_NOTES, MAX_SOURCE_REPOS, REPO_REACHES, SOURCE_KINDS, SOURCE_LEVELS } from './companionSources.ts';
 import { DUTY_EVENTS, DUTY_OUTCOMES, MAX_DUTY_HOURS, MAX_DUTY_NAME, MAX_DUTY_SENTENCE, MIN_DUTY_HOURS } from './companionDuties.ts';
-import { MAX_CHOICE, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION } from './companionQuestion.ts';
+import { MAX_CHOICE, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION, MAX_QUESTION_CONTEXT } from './companionQuestion.ts';
+import { CompanionSummary } from './companionSummary.ts';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
 import { ActivityDay, ActivityEntry, ActivitySummary, ActivitySummaryExtra, ActivitySummaryState } from './activity.ts';
@@ -246,7 +247,7 @@ const DutyProposalSchema = z.object({ sentence: z.string(), name: z.string(), wh
 /** A suggestion of its background look. */
 const CompanionSuggestionSchema = z.object({ id: z.string(), companionId: z.string(), projectRoot: z.string().nullable(), text: z.string().max(MAX_SUGGESTION), state: z.enum(['new', 'started', 'not-now', 'never']), createdAt: z.number() });
 /** An open question of a companion's (ask_user, board 17): a card in its job tray. */
-const CompanionQuestionSchema = z.object({ id: z.string(), companionId: z.string(), job: z.string().nullable(), question: z.string().max(MAX_QUESTION), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), askedAt: z.number(), state: z.enum(['open', 'later', 'answered']) });
+const CompanionQuestionSchema = z.object({ id: z.string(), companionId: z.string(), job: z.string().nullable(), question: z.string().max(MAX_QUESTION), context: z.string().max(MAX_QUESTION_CONTEXT).optional(), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), askedAt: z.number(), state: z.enum(['open', 'later', 'answered']) });
 /** A companion (#424), as the windows show it (`NamedCompanion`). */
 const NamedCompanionSchema = z.object({
   id: z.string(),
@@ -268,6 +269,8 @@ const NamedCompanionSchema = z.object({
       projectRoot: z.string(),
       startedAt: z.number(),
       kind: z.enum(['worker', 'orchestrator']),
+      summary: CompanionSummary.nullable().optional(),
+      startedFrom: z.object({ key: z.string(), excerpt: z.string() }).nullable().optional(),
       lane: z.number().int().min(0).default(0),
       /** Its pull request, as its session's (the one it opened first, else its branch's): the chip on its job card (board 16). */
       pr: z.object({ number: z.number().int(), url: z.string(), state: z.enum(['open', 'merged', 'closed']) }).nullable().optional(),
@@ -1974,7 +1977,7 @@ export const contract = {
      */
     // `quote`: the session update it replies to; none from a job's thread (board 16).
     // `attachments`: pictures that go with your words to the session (a job's thread, board 16).
-    'companions.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: SessionId, text: Prompt, quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional(), attachments: z.array(ImageAttachment).max(20).default([]) }), result: z.object({ relay: CompanionRelaySchema }) },
+    'companions.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: SessionId, text: Prompt, mode: SendMode.default('queue'), quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional(), attachments: z.array(ImageAttachment).max(20).default([]) }), result: z.object({ relay: CompanionRelaySchema }) },
     /** The replies sent from a companion's chat straight to its sessions, oldest first. */
     'companions.relays': { params: z.object({ sessionId: SessionId }), result: z.object({ relays: z.array(CompanionRelaySchema) }) },
     /** What you have seen of a companion's jobs (#424, board 14): by job, the time of the newest item you saw in it. */

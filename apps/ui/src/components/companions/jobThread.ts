@@ -160,9 +160,9 @@ export function threadReadSummary<S extends { unread: boolean; updatedAt: number
  * What sending from a job's thread calls (board 16): `companions.relay` with your words and pictures to the session (your
  * prompt there, kept for the companion), or the companion's own chat with the prompt about the job and the pictures.
  */
-export function threadCall(companionId: string, out: ReplySend, attachments: readonly ImageAttachment[]): { kind: 'relay'; params: { id: string; sessionId: string; text: string; attachments: ImageAttachment[] } } | { kind: 'companion'; prompt: string; attachments: ImageAttachment[] } {
-  if (out.kind === 'session') return { kind: 'relay', params: { id: companionId, sessionId: out.sessionId, text: out.text, attachments: [...attachments] } };
-  return { kind: 'companion', prompt: out.prompt, attachments: [...attachments] };
+export function threadCall(companionId: string, out: ReplySend, attachments: readonly ImageAttachment[], mode: import('@seshboard/protocol/client').SendMode = 'queue') {
+  if (out.kind === 'session') return { kind: 'relay' as const, params: { id: companionId, sessionId: out.sessionId, text: out.text, mode, attachments: [...attachments] } };
+  return { kind: 'companion' as const, prompt: out.prompt, attachments: [...attachments] };
 }
 
 /** The longest quote Reply puts in the thread's box, before "…". */

@@ -16,7 +16,8 @@ import { MAX_WORKER_TITLE } from './orchestrator.ts';
 import { MAX_COMPANION_NAME } from './companions.ts';
 import { NOTE_FILE_MAX } from './companionNotes.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
-import { MAX_CHOICE, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION } from './companionQuestion.ts';
+import { MAX_CHOICE, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION, MAX_QUESTION_CONTEXT } from './companionQuestion.ts';
+import { CompanionSummary } from './companionSummary.ts';
 import { SESSION_NOTE_MAX } from './sessionNote.ts';
 import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
 import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
@@ -139,6 +140,11 @@ export const RemoteSession = z.object({
   background: z.array(BackgroundTask).optional(),
   /** Claude Code is retrying a failed API call; the line under the conversation says so. Left out when it isn't, and by a Seshboard from before phones knew it. */
   apiRetry: ApiRetry.optional(),
+  /** Only what the job card needs to explain a delay. */
+  usageLimit: z.object({ resetsAt: z.number().nullable() }).optional(),
+  queueHold: z.enum(['stopped', 'error', 'saved']).optional(),
+  compacting: z.boolean().optional(),
+  waitLine: z.string().max(200).optional(),
   /**
    * Claude Code's guess at your next message after its turn ("go"): the box offers it as a chip that sends it. Left
    * out when there is none, and by a Seshboard from before phones knew it.
@@ -328,6 +334,7 @@ export const RemoteCompanion = z.object({
         doneAt: z.number().optional().catch(undefined),
         /** The message of yours it started from (board 16): its uuid in the chat and its first line. Left out when none is known. */
         startedFrom: z.object({ key: z.string().max(200), excerpt: z.string().max(300) }).optional().catch(undefined),
+        summary: CompanionSummary.nullable().optional().catch(undefined),
         computer: z
           .object({
             name: z.string().max(200),
@@ -349,7 +356,7 @@ export const RemoteCompanion = z.object({
    * Its open questions (ask_user, board 17), oldest first: cards under Needs you in the job tray. `later`: put off with
    * Not now. A computer from before sends none; one that sends them answers `companion.question`.
    */
-  questions: z.array(z.object({ id: z.string().max(100), job: z.string().max(200).nullable(), question: z.string().max(MAX_QUESTION), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), askedAt: z.number(), later: z.boolean() })).max(50).optional(),
+  questions: z.array(z.object({ id: z.string().max(100), job: z.string().max(200).nullable(), question: z.string().max(MAX_QUESTION), context: z.string().max(MAX_QUESTION_CONTEXT).optional(), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), askedAt: z.number(), later: z.boolean() })).max(50).optional(),
   /**
    * It waits for your answer itself: an open question, or an unread card that asks you to decide. `state` is then
    * `needs-you`. Left out when it doesn't, and by a computer from before.

@@ -59,6 +59,7 @@ export * from './agentPolicy.ts';
 export * from './agentMessage.ts';
 export * from './companionReply.ts';
 export * from './companionQuestion.ts';
+export * from './companionSummary.ts';
 export * from './companionQueuedStart.ts';
 export * from './companionFollowUp.ts';
 export * from './remoteNoise.ts';

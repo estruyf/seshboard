@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import type { ThreadNav } from '../components/companions/threadNav.ts';
 
 /*
  * The job thread open beside a companion's overview (#424, board 14), by the chat's session id. Window state, never
@@ -8,13 +7,9 @@ import type { ThreadNav } from '../components/companions/threadNav.ts';
 export interface CompanionThreadState {
   /** The open thread's job (its session id), by the companion chat's session id. */
   open: Readonly<Record<string, string>>;
-  /**
-   * Opens a job's thread (null closes it). `nav`: the run through a tray state that previous, next and Done move through
-   * (`threadNav.ts`); without it, a thread opened anew starts a run from its job's state, and one opened again keeps it.
-   */
-  setThread(chatSessionId: string, job: string | null, nav?: ThreadNav): void;
-  /** The open thread's run through its tray state, by the chat's session id, once it started one. */
-  nav: Readonly<Record<string, ThreadNav>>;
+  board: Readonly<Record<string, boolean>>;
+  setBoard(companionId: string, board: boolean): void;
+  setThread(chatSessionId: string, job: string | null): void;
   /** When each job's newest report came, as the chat's overview reads it, by the chat's session id (the panel's NEW). */
   newsAt: Readonly<Record<string, Readonly<Record<string, number>>>>;
   setNewsAt(chatSessionId: string, newsAt: ReadonlyMap<string, number | null>): void;
@@ -30,19 +25,16 @@ export interface CompanionThreadState {
 
 export const useCompanionThread = create<CompanionThreadState>()((set) => ({
   open: {},
-  nav: {},
-  setThread: (chatSessionId, job, nav) =>
+  board: {},
+  setBoard: (id, board) => set((s) => ({ board: { ...s.board, [id]: board } })),
+  setThread: (chatSessionId, job) =>
     set((s) => {
       const same = (s.open[chatSessionId] ?? null) === job;
-      if (same && !nav) return s;
+      if (same) return s;
       const open = { ...s.open };
       if (job) open[chatSessionId] = job;
       else delete open[chatSessionId];
-      // A thread opened from anywhere but its own previous, next or Done starts a new run.
-      const navs = { ...s.nav };
-      if (nav && job) navs[chatSessionId] = nav;
-      else if (!same) delete navs[chatSessionId];
-      return { open, nav: navs };
+      return { open };
     }),
   newsAt: {},
   setNewsAt: (chatSessionId, newsAt) =>
@@ -55,9 +47,7 @@ export const useCompanionThread = create<CompanionThreadState>()((set) => ({
   askFocus: {},
   openAtQuestion: (chatSessionId, job) =>
     set((s) => {
-      const navs = { ...s.nav };
-      if (s.open[chatSessionId] !== job) delete navs[chatSessionId];
-      return { open: { ...s.open, [chatSessionId]: job }, askFocus: { ...s.askFocus, [chatSessionId]: job }, nav: navs };
+      return { open: { ...s.open, [chatSessionId]: job }, askFocus: { ...s.askFocus, [chatSessionId]: job } };
     }),
   clearAskFocus: (chatSessionId) =>
     set((s) => {
@@ -67,11 +57,6 @@ export const useCompanionThread = create<CompanionThreadState>()((set) => ({
       return { askFocus };
     }),
 }));
-
-/** Stores a thread's run (`threadNav.ts`) without opening anything: once, when a thread opens anew. */
-export function keepThreadNav(chatSessionId: string, job: string, nav: ThreadNav): void {
-  if (useCompanionThread.getState().open[chatSessionId] === job) useCompanionThread.getState().setThread(chatSessionId, job, nav);
-}
 
 /** The job whose thread is open beside this chat, or null. */
 export const openThreadOf = (chatSessionId: string | null): string | null => (chatSessionId ? (useCompanionThread.getState().open[chatSessionId] ?? null) : null);

@@ -7,8 +7,7 @@ import { jobStateOf } from './companionReplyState.ts';
 import { jobReviewOf } from '../../state/jobReview.ts';
 import { markReadDelay } from '../../state/markRead.ts';
 import { seenNow, SEEN_DWELL_MS } from '../../state/companionSeen.ts';
-import { aboutJobs, jobStarts, jobTags } from './companionJobs.ts';
-import { overviewRows } from './companionChatLayout.ts';
+import { jobStarts, jobTags } from './companionJobs.ts';
 import { parseCompanionReply } from '@seshboard/protocol/client';
 import { replySend, threadDraft } from './companionReplyState.ts';
 import { appendQuote } from '../composer/editing.ts';
@@ -190,22 +189,6 @@ describe('a job card’s line, from its own session (board 16)', () => {
     expect(jobCardLine({ state: 'done', status: 'idle', live: null, card: null, fallback: 'Fix the redirect' })).toBe('Fix the redirect');
   });
 
-  it('a later companion message changes neither the line nor what the card says is new', () => {
-    const started = [{ sessionId: 'job-a' }];
-    const start: DisplayItem = { kind: 'tool', key: 't1', at: 11, id: 'x', name: 'mcp__seshboard__start_session', input: {}, inputTruncated: false, result: { text: 'Started as session job-a, in its worktree.', isError: false, truncated: false, images: [], at: null }, subagent: false };
-    const update = user('u1', writeSessionUpdate({ sessionId: 'job-a', title: 'Fix', end: 'finished', did: ['Fixed the redirect'], need: null, pr: null }), 20);
-    const before = [user('p1', 'Fix it', 10), start, update];
-    const after = [...before, { kind: 'text', key: 'a1', at: 30, text: 'All three jobs are done and look great.', subagent: false } as DisplayItem];
-    const rowsOf = (items: DisplayItem[]) => {
-      const tags = jobTags(items, started);
-      return overviewRows(items, tags, jobStarts(items, tags), {}, new Map(), aboutJobs(items, tags, started));
-    };
-    const fresh = (items: DisplayItem[]) => rowsOf(items).find((r) => r.kind === 'job-card')?.fresh;
-    expect(fresh(after)).toBe(fresh(before));
-    // The card's line takes only the session's own summary: the companion's text is no input to it.
-    const line = jobCardLine({ state: 'review', status: 'unread', live: null, card: card('finished', ['Fixed the redirect']), fallback: null });
-    expect(line).toBe('Fixed the redirect');
-  });
 });
 
 describe('seen and read are two things (board 16)', () => {
@@ -242,8 +225,8 @@ describe('pictures from the thread (board 16)', () => {
   const picture = { type: 'image' as const, name: 'shot.png', mediaType: 'image/png' as const, data: 'iVBORw0KGgo=' };
 
   it('go with your words to the session, as your prompt there', () => {
-    const call = threadCall('nova', replySend(threadDraft(job, 'session'), 'Like this'), [picture]);
-    expect(call).toEqual({ kind: 'relay', params: { id: 'nova', sessionId: 'job-a', text: 'Like this', attachments: [picture] } });
+    const call = threadCall('nova', replySend(threadDraft(job, 'session'), 'Like this'), [picture], 'steer');
+    expect(call).toEqual({ kind: 'relay', params: { id: 'nova', sessionId: 'job-a', text: 'Like this', mode: 'steer', attachments: [picture] } });
   });
 
   it('go to the companion with Ask Nova instead', () => {

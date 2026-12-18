@@ -87,6 +87,7 @@ export * from './companionQuestion.ts';
 export * from './companionQueuedStart.ts';
 export * from './companionPanel.ts';
 export * from './companionJobFilter.ts';
+export { jobHiccup } from './jobHiccup.ts';
 export * from './companionJobOrder.ts';
 export * from './companionFollowUp.ts';
 export * from './companionTray.ts';

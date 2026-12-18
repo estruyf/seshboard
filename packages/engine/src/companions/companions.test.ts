@@ -733,6 +733,28 @@ describe('Companions: the brief (how it works for you) and its suggestions', () 
   });
 });
 
+describe('Companions: set_thread_summary', () => {
+  it('publishes and replaces only its own job’s summary, keeping the last valid one', async () => {
+    const { companions, changes } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
+    const set = (lines: unknown, job = 'worker-1') => companions.run(id, 'own-1', 'set_thread_summary', { job, lines });
+    const before = changes();
+    await set(['  Tests passed. ', 'Ready to push.']);
+    expect(changes()).toBeGreaterThan(before);
+    expect(companions.infos()[0]!.started[0]?.summary).toEqual({ lines: ['Tests passed.', 'Ready to push.'], at: expect.any(Number) });
+    await set(['Pushed.']);
+    for (const lines of [[], ['a', 'b', 'c', 'd'], [' '], ['one\ntwo'], ['x'.repeat(121)], [42], 'wrong']) {
+      expect(await set(lines)).toMatchObject({ error: true });
+    }
+    for (const job of ['own-1', 'someone-else']) expect(await set(['Not mine.'], job)).toMatchObject({ error: true });
+    expect(companions.infos()[0]!.started[0]?.summary?.lines).toEqual(['Pushed.']);
+    const list = await companions.run(id, 'own-1', 'list_sessions', {});
+    expect(list.text).toContain('Pushed.');
+    expect(list.text).not.toContain('Tests passed.');
+  });
+});
+
 describe('Companions: ask_user, its open questions (board 17)', () => {
   it('asks once: a card in its state, returning at once', async () => {
     const { companions, sent } = setup();
@@ -757,8 +779,8 @@ describe('Companions: ask_user, its open questions (board 17)', () => {
     const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
     await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
     await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push to dev'], job: 'worker-1' });
-    await companions.run(id, 'own-1', 'ask_user', { question: 'push fix login to  dev', choices: ['Push to dev', 'Not yet'], job: 'worker-1' });
-    expect(companions.infos()[0]!.questions).toMatchObject([{ job: 'worker-1', question: 'push fix login to dev', choices: ['Push to dev', 'Not yet'] }]);
+    await companions.run(id, 'own-1', 'ask_user', { question: 'push fix login to  dev', context: 'Tests passed.', choices: ['Push to dev', 'Not yet'], job: 'worker-1' });
+    expect(companions.infos()[0]!.questions).toMatchObject([{ job: 'worker-1', question: 'push fix login to dev', context: 'Tests passed.', choices: ['Push to dev', 'Not yet'] }]);
     // The same words about no job, or another question: their own cards.
     await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Yes'] });
     await companions.run(id, 'own-1', 'ask_user', { question: 'Open a pull request?', choices: ['Yes'], job: 'worker-1' });
@@ -1098,11 +1120,14 @@ describe('Companions: around it', () => {
     const { companions, dir } = setup();
     const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
     await companions.run(id, 'own-1', 'start_session', { title: 'Fix', prompt: 'Go.' });
+    await companions.run(id, 'own-1', 'set_thread_summary', { job: 'worker-1', lines: ['Fixed.', 'Tested.', 'Ready to push.'] });
+    await companions.run(id, 'own-1', 'ask_user', { job: 'worker-1', question: 'Push?', context: 'Tests passed.', choices: ['Yes'] });
     const again = openCacheDatabase(join(dir, 'cache.sqlite'));
     cleanups.unshift(() => again.close());
     const store = new CompanionStore(again.db);
     expect(store.list()).toMatchObject([{ id, name: 'Nova', projects: [APP.root], sessionId: 'own-1' }]);
-    expect(store.starterOf('worker-1')).toMatchObject({ companionId: id, title: 'Fix' });
+    expect(store.starterOf('worker-1')).toMatchObject({ companionId: id, title: 'Fix', summary: { lines: ['Fixed.', 'Tested.', 'Ready to push.'] } });
+    expect(store.questionsOf(id)).toMatchObject([{ question: 'Push?', context: 'Tests passed.' }]);
   });
 });
 
@@ -1124,7 +1149,7 @@ describe('OrchestratorBridge: the companion role', () => {
     expect(calls).toEqual([['c-1', 'own-1', 'read_notes']]);
     // Not a companion's tool.
     expect(await bridge.handle({ id: 2, token, tool: 'hand_off', args: {} })).toMatchObject({ error: true });
-    expect(toolsFor('companion').specs.map((s) => s.name)).toEqual(expect.arrayContaining(['start_session', 'write_notes', 'notify_me', 'usage']));
+    expect(toolsFor('companion').specs.map((s) => s.name)).toEqual(expect.arrayContaining(['start_session', 'write_notes', 'notify_me', 'usage', 'set_thread_summary']));
   });
 });
 

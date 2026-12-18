@@ -7416,7 +7416,7 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string)
 
 /**
  * A companion's job on another computer (#424, board 16): a companion here that started one of Smoke Mac's sessions
- * (the engine's `smokeCompanionJobs`, nothing starts) shows it in its job tray, a click on its card opens its thread,
+ * (the engine's `smokeCompanionJobs`, nothing starts) shows it in its inbox, a click on its row opens its thread,
  * and the thread shows the session's messages, read on Smoke Mac over the paired channel. A job on a computer that isn't
  * paired says so in place of its conversation. The companion goes again at the end. Null when it worked.
  */
@@ -7428,31 +7428,27 @@ async function remoteJobThreadCheck(win: BrowserWindow, computerId: string): Pro
   const gone = 'remote:smoke-gone-computer:00000000-0000-4000-8000-0000000000aa';
   engine.send({ type: 'smokeCompanionJobs', name, jobs: [{ sessionId: job, title: 'Smoke job on Smoke Mac' }, { sessionId: gone, title: 'Smoke job on a gone computer' }] });
   const row = `document.querySelector('[data-companion-row="${name}"]')`;
-  const chat = `document.querySelector('[data-current-session] [data-job-tray]')?.closest('[data-current-session]')`;
-  const card = (id: string) => `${chat}?.querySelector('[data-job-tray-card=${JSON.stringify(id)}]')`;
+  const chat = `document.querySelector('[data-current-session] [data-companion-inbox]')?.closest('[data-current-session]')`;
+  const card = (id: string) => `${chat}?.querySelector('[data-inbox-thread=${JSON.stringify(id)}]')`;
   const thread = (id: string) => `${chat}?.querySelector('[data-companion-thread=${JSON.stringify(id)}]')`;
-  // Its card is under the state its session is in: each state in turn until it shows.
   const openCard = async (id: string): Promise<boolean> => {
-    if (!(await waitInPage(win, `!!${chat}?.querySelector('[data-job-tray-tab]')`, 5_000))) return false;
-    const tabs = (await js(`[...${chat}.querySelectorAll('[data-job-tray-tab]')].map((t) => t.dataset.jobTrayTab)`)) as string[];
-    for (const tab of tabs) {
-      await js(`(() => { const t = ${chat}.querySelector('[data-job-tray-tab="${tab}"]'); if (t.getAttribute('aria-selected') !== 'true' || t.getAttribute('aria-expanded') !== 'true') t.click(); })()`);
-      if (await waitInPage(win, `!!${card(id)}?.querySelector('[data-job-tray-open]')`, 1_000)) {
-        await js(`${card(id)}.querySelector('[data-job-tray-open]').click()`);
-        return waitInPage(win, `!!${thread(id)}`, 3_000);
-      }
-    }
-    return false;
+    await js(`${chat}?.querySelector('[data-inbox-earlier][aria-expanded="false"]')?.click()`);
+    if (!(await waitInPage(win, `!!${card(id)}?.offsetWidth`, 5_000))) return false;
+    await js(`${card(id)}.click()`);
+    const toggle = `${thread(id)}?.querySelector('[data-thread-session-toggle]')`;
+    if (!(await waitInPage(win, `!!${toggle}`, 3_000))) return false;
+    await js(`${toggle}.click()`);
+    return true;
   };
   const closeThread = async () => {
-    await js(`${chat}?.querySelector('[data-companion-thread] [data-companion-thread-close], [data-companion-thread] [data-companion-thread-back]')?.click()`);
+    await js(`(${chat}?.querySelector('[data-companion-thread-back]') ?? ${card('general')})?.click()`);
     return waitInPage(win, `!${chat}?.querySelector('[data-companion-thread]')`, 3_000);
   };
   try {
     await showSessionsList(win);
     if (!(await waitInPage(win, `!!${row}`, 8_000))) return `the companion ${name} with a job on Smoke Mac has no row in the sidebar`;
     await js(`${row}.click()`);
-    if (!(await waitInPage(win, `!!${card(job)} || !!${chat}?.querySelector('[data-job-tray-tab]')`, 8_000))) return `${name}’s chat has no job tray with its job on Smoke Mac`;
+    if (!(await waitInPage(win, `!!${chat}`, 8_000))) return `${name}’s chat has no inbox`;
     if (!(await openCard(job))) return `a click on the card of ${name}’s job on Smoke Mac did not open its thread`;
     const body = `${thread(job)}?.querySelector('[data-companion-thread-body]')`;
     if (!(await waitInPage(win, `${body}?.dataset.jobThreadSource === 'remote' && ${body}.querySelectorAll('[data-job-thread-item]').length > 0`, 10_000))) {

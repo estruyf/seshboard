@@ -20,6 +20,7 @@ import { SessionRow } from '../sidebar/Sidebar.tsx';
 import { useSessionMenu } from '../sidebar/useSessionMenu.tsx';
 import { Button } from '../ui/Button.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
+import { useActivityMenu } from './useActivityMenu.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { laneVars, REVIEW_TEXT } from './CompanionOverview.tsx';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
@@ -54,18 +55,20 @@ function useCompanionActions(companion: NamedCompanion) {
   };
 }
 
-/** The companion's ⋯ menu (the panel's header and its chat's): Pause, Notes, Settings, and its place on the rail. */
+/** The companion's ⋯ menu, shared by the panel and chat headers. */
 export function useCompanionMenu(companion: NamedCompanion): { openBelow(el: HTMLElement): void; node: ReactNode } {
   const actions = useCompanionActions(companion);
   const menu = useMenu();
+  const activity = useActivityMenu(companion, !!menu.at);
   const node = menu.at && (
     <Menu
       x={menu.at.x}
       y={menu.at.y}
-      width={200}
+      width={280}
       label={companion.name}
       onClose={menu.close}
       entries={[
+        ...activity,
         { label: companion.paused ? 'Resume' : 'Pause', detail: companion.paused ? undefined : 'It starts no sessions until you resume it', onSelect: actions.pause, data: { 'data-companion-view-pause': companion.paused ? 'resume' : 'pause' } },
         { label: 'Notes', onSelect: actions.notes, data: { 'data-companion-view-notes': true } },
         { label: 'Settings', onSelect: actions.settings, data: { 'data-companion-view-settings': true } },

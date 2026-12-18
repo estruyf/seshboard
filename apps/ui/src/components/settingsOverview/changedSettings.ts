@@ -210,7 +210,6 @@ export const NOT_SETTINGS: readonly (keyof Preferences)[] = [
   'providerOffersDismissed',
   'companionRulesHintDismissed',
   'companionThreadAskCompanion',
-  'companionThreadWidth',
   'sidebarSort',
   'sidebarGroup',
   'sidebarShowDone',
