@@ -15908,6 +15908,9 @@ async function runUpcomingStep(win: BrowserWindow): Promise<string> {
     const itemId = (await js(`${queued}[0].dataset.queueItem`)) as string;
     await js(`document.querySelector('${view} [data-queue-start="${itemId}"]').click()`);
     if (!(await waitInPage(win, `!document.querySelector('[data-queue-item="${itemId}"]')`, 5_000))) return 'Start now did not take the item off the queue';
+    // The item leaves the queue before its session opens, which takes Upcoming's place: the clean-up below waits for that,
+    // or the session opens over it and leaves the project filter and the schedule behind for later steps.
+    if (!(await waitInPage(win, `!document.querySelector('${view}')`, 5_000))) return 'Start now did not open the session it started';
     return 'ok: Upcoming from the sidebar showed the queue, the scheduled runs and the schedules, its filters in its header over one line; the project filter kept them; Skip this run and Undo; Start now took the item off the queue';
   } finally {
     // Back to all projects, the schedule and any queued item gone, New session empty, the session later steps use.
