@@ -328,6 +328,14 @@ export const SHORTCUTS = [
     section: "general",
   },
   {
+    id: "session.new-from-selection",
+    keys: ["mod+alt+n"],
+    action: "New session from the selected text",
+    section: "general",
+    context: "With text selected in a conversation, a file or the terminal",
+    note: "New session opens with the text quoted. Nothing starts until you send",
+  },
+  {
     id: "palette.commands",
     keys: ["mod+k", "mod+shift+p"],
     action: "Command palette",

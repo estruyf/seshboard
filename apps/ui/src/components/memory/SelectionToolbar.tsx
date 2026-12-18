@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { matches, type ShortcutId } from '../../lib/shortcuts.ts';
 import { copySelection } from '../transcript/selectionClip.ts';
 import { Button } from '../ui/Button.tsx';
 import { placeToolbar, selectionLines, type Rect } from './selectionToolbar.ts';
@@ -94,12 +95,36 @@ export function useSelectionChip(container: RefObject<HTMLElement | null>, sourc
   return { chip, toolbarRef, hide };
 }
 
+/**
+ * New session from selection's key (⌥⌘N): with text selected in `container` (inside `source`), `onNew` gets it. The key
+ * works with or without the toolbar showing; a field with focus keeps its own selection.
+ */
+export function useNewSessionKey(container: RefObject<HTMLElement | null>, onNew: ((text: string) => void) | undefined, source = REMEMBER_SOURCE) {
+  const latest = useRef(onNew);
+  latest.current = onNew;
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (!latest.current || event.defaultPrevented || !matches(event, 'session.new-from-selection')) return;
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && (focused.isContentEditable || /^(INPUT|TEXTAREA)$/.test(focused.tagName))) return;
+      const selected = selectionIn(container.current, source);
+      if (!selected) return;
+      event.preventDefault();
+      latest.current(selected.text);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [container, source]);
+}
+
 /** One button of the selection toolbar. */
 export interface ToolbarAction {
   label: string;
   icon: ReactNode;
   /** The tooltip. */
   tooltip: string;
+  /** The shortcut that does the same, named in the tooltip. */
+  shortcut?: ShortcutId;
   /** Copies the selection itself and says Copied for a moment, instead of calling `onSelect`. */
   copy?: boolean;
   onSelect?(): void;
@@ -204,6 +229,7 @@ export function SelectionToolbar({ anchor, toolbarRef, container, onClose, actio
             icon={item.copy && copied ? <Check size={13} className="text-ok" aria-hidden /> : item.icon}
             {...action(index)}
             onClick={item.copy ? copy : item.onSelect}
+            shortcut={item.shortcut}
             data-tooltip={item.tooltip}
             data-copied={item.copy ? copied || undefined : undefined}
             {...item.data}

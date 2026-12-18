@@ -3,11 +3,12 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { Clipboard, Copy, ExternalLink, Globe, Link, MessageSquareText, Wrench } from 'lucide-react';
+import { Clipboard, Copy, ExternalLink, Globe, Link, MessageSquareText, Plus, Wrench } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useThemes } from '../../state/themeStore.ts';
-import { appKeyInTerminal, matches } from '../../lib/shortcuts.ts';
+import { appKeyInTerminal, formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
+import { startFromSelection } from '../../state/startUnderStore.ts';
 import { currentPlatform } from '../../lib/platform.ts';
 import { contextMenuPoint, isContextMenuKey, type ContextMenuPoint } from '../../lib/contextMenu.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
@@ -74,6 +75,12 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
   exitedRef.current = exited;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  // New session from selection (⌥⌘N, and the menu): the session's project, with what is selected here.
+  const newFromSelection = (selection: string) => {
+    if (sessionId && selection.trim()) startFromSelection(selection, { kind: 'terminal', sessionId });
+  };
+  const newFromSelectionRef = useRef(newFromSelection);
+  newFromSelectionRef.current = newFromSelection;
   const [menu, setMenu] = useState<(ContextMenuPoint & { selection: string; link: TerminalLink | null }) | null>(null);
   // The link under the pointer, for its address at the terminal's edge (`top`: the link itself is at the bottom) and the menu.
   const [hovered, setHovered] = useState<(TerminalLink & { top: boolean }) | null>(null);
@@ -214,6 +221,10 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
           term.clear();
           host.dataset.cleared = String(Number(host.dataset.cleared ?? 0) + 1);
         }
+        return false;
+      }
+      if (matches(event, 'session.new-from-selection') && sessionId && term.hasSelection()) {
+        if (event.type === 'keydown') newFromSelectionRef.current(term.getSelection());
         return false;
       }
       // Shift+F10 and the menu key open the same menu as a right-click, at the terminal's top left.
@@ -391,6 +402,7 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
             'separator',
             { label: 'Explain with Claude', icon: <MessageSquareText size={14} />, disabled: !has, onSelect: () => askClaude('explain', selection) },
             { label: 'Fix with Claude', icon: <Wrench size={14} />, disabled: !has, onSelect: () => askClaude('fix', selection) },
+            { label: 'New session from selection', icon: <Plus size={14} />, disabled: !has, hint: formatKeys(keysFor('session.new-from-selection')), onSelect: () => newFromSelection(selection), data: { 'data-terminal-new-session': true } },
           ] satisfies MenuEntry[])
         : []),
     ];

@@ -551,17 +551,23 @@ function LocalNewSession() {
     setProfileOverride(pin);
     setSwitched(null);
   }, [startAfterRequest]);
-  // Start session from a selection: the session's project (through `startIn`, above, in a new worktree), the text as the
-  // prompt with a link to the session, and the session to go under. Nothing starts until you press Start.
+  // New session from selection: the session's project (through `startIn`, above, as its defaults say), the text quoted
+  // with the line that says where it came from (the session's link), and the session to go under. A quick question or a
+  // companion's chat has no project: the picker opens. Nothing starts until you press Start.
   useEffect(() => {
     if (!startUnderRequest) return;
     const request = useStartUnder.getState().take();
     if (!request) return;
     if (fromLater || fromSchedule) leaveQueued();
+    if (!request.root) {
+      folderFromLink.current = true;
+      setCwd(null);
+      setPickerRequest((n) => n + 1);
+    }
     setRestored(null);
-    setPreset({ text: request.text, context: [{ kind: 'session', sessionId: request.sessionId, label: request.label }], seq: ++presets.current });
-    setDraftPrompt(request.text);
-    setParent({ sessionId: request.sessionId, label: request.label });
+    setPreset({ text: request.prompt, context: request.context, seq: ++presets.current });
+    setDraftPrompt(request.prompt);
+    setParent(request.parent);
   }, [startUnderRequest]);
   // New session from an issue or pull request: its project, then (once gh has read it) the worktree, chip and prompt.
   // Like a link's, it never starts on its own.

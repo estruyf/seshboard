@@ -1,4 +1,4 @@
-import { Copy, MessageCircleQuestion, TextQuote } from 'lucide-react';
+import { Copy, MessageCircleQuestion, Plus, TextQuote } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { LiveSession } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -12,7 +12,8 @@ import { useCleanCopy } from '../transcript/useCleanCopy.ts';
 import { RemoteText } from '../computers/RemoteText.tsx';
 import { RemoteToolList } from '../computers/RemoteToolList.tsx';
 import { overlayOpen } from '../../lib/modalGuards.ts';
-import { SelectionToolbar, useSelectionChip } from '../memory/SelectionToolbar.tsx';
+import { SelectionToolbar, useNewSessionKey, useSelectionChip } from '../memory/SelectionToolbar.tsx';
+import { startFromSelection } from '../../state/startUnderStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { askPrefill } from './askQuote.ts';
 import { readModeKey } from './readKeys.ts';
@@ -52,9 +53,10 @@ const isTyping = (el: EventTarget | null) => el instanceof HTMLElement && (el.is
  * it has the same message actions, file links and tool components as the conversation under it, which stays mounted
  * and keeps its scroll. `remote`: a session on another computer (`RemoteSessionView`, `sessionId` its row id). Its text
  * is `RemoteText` (nothing in it acts here), its tool calls are one line each that open, Reply with quote goes to its
- * message box (`draftKey`) and Ask about this to that computer (`ask`; null while it is not connected).
+ * message box (`draftKey`) and Ask about this to that computer (`ask`; null while it is not connected). New session from a
+ * selection goes to that computer's New session (`newSession`).
  */
-export function ReadMode({ sessionId, title, live, cwd, reply, remote }: { sessionId: string; title: string; live: LiveSession | null; cwd: string | null; reply: ReadReply; remote?: { draftKey: string; ask: AskBackend | null } }) {
+export function ReadMode({ sessionId, title, live, cwd, reply, remote }: { sessionId: string; title: string; live: LiveSession | null; cwd: string | null; reply: ReadReply; remote?: { draftKey: string; ask: AskBackend | null; newSession?: (text: string) => void } }) {
   const prefs = useReadMode((s) => s.prefs);
   const go = useReadMode((s) => s.go);
   const close = useReadMode((s) => s.close);
@@ -145,6 +147,14 @@ export function ReadMode({ sessionId, title, live, cwd, reply, remote }: { sessi
     // After the view behind is reachable again, so the message box can take the caret.
     setTimeout(() => useDrafts.getState().requestQuote(remote?.draftKey ?? sessionId, text));
   };
+  // New session from the selection: reading mode closes, and New session opens with it quoted (this session's project).
+  const newSession = (text: string) => {
+    hide();
+    close('elsewhere');
+    if (remote) remote.newSession?.(text);
+    else startFromSelection(text, { kind: 'session', sessionId }, { title });
+  };
+  useNewSessionKey(scroller, !remote || remote.newSession ? newSession : undefined, SELECTABLE);
   const ask = (text: string) => {
     hide();
     close('elsewhere');
@@ -252,6 +262,7 @@ export function ReadMode({ sessionId, title, live, cwd, reply, remote }: { sessi
           actions={[
             { label: 'Reply with quote', icon: <TextQuote size={13} aria-hidden />, tooltip: 'Close reading mode and quote it in the message box', onSelect: () => quote(chip.text), data: { 'data-read-quote': true } },
             { label: 'Copy', icon: <Copy size={13} aria-hidden />, tooltip: 'Copy', copy: true, data: { 'data-read-copy-selection': true } },
+            ...(!remote || remote.newSession ? [{ label: 'New session', icon: <Plus size={13} aria-hidden />, tooltip: 'Close reading mode and open New session with this text', shortcut: 'session.new-from-selection' as const, onSelect: () => newSession(chip.text), data: { 'data-read-new-session': true } }] : []),
             { label: 'Ask about this', icon: <MessageCircleQuestion size={13} aria-hidden />, tooltip: 'Close reading mode and ask about it', separated: true, onSelect: () => ask(chip.text), data: { 'data-read-ask': true } },
           ]}
         />

@@ -15,7 +15,8 @@ import { CloneCancelled, useCloneJob, type CloneResult } from '../clone/useClone
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { PromptChips } from '../savedPrompts/PromptChips.tsx';
 import { PromptFiller } from '../savedPrompts/PromptFiller.tsx';
-import { clearRemoteDraft, loadRemoteDraft, remoteNewDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
+import { clearRemoteDraft, loadRemoteDraft, remoteNewDraftKey, saveRemoteDraft, useRemoteNewPrompt } from '../../state/remoteDrafts.ts';
+import { withDraft } from '../newSession/fromSelection.ts';
 import { remoteProjectKey } from '../../state/remoteRows.ts';
 import { useRunOn } from '../../state/runOnStore.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -98,6 +99,20 @@ export function RemoteNewSession({ client, computer }: { client: RpcClient<Contr
   const [reload, setReload] = useState(0);
 
   useEffect(() => saveRemoteDraft(draftKey, { text: prompt, ...(fill ? { fill } : {}) }), [draftKey, prompt, fill]);
+  // New session from selection in one of this computer's sessions: the quote goes after what the box holds, the caret under it.
+  const selectionPrompt = useRemoteNewPrompt((s) => (s.request?.computerId === computer.id ? s.request.seq : null));
+  useEffect(() => {
+    if (selectionPrompt === null) return;
+    const text = useRemoteNewPrompt.getState().take(computer.id);
+    if (!text) return;
+    const next = withDraft(box.current?.value ?? prompt, text);
+    setPrompt(next);
+    requestAnimationFrame(() => {
+      box.current?.focus();
+      box.current?.setSelectionRange(next.length, next.length);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectionPrompt]);
 
   useEffect(() => {
     if (!client || !connected) return;

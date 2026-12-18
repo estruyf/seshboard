@@ -19,6 +19,7 @@ import { BaseChip, BranchChip, EffortChip, ModeChip, ModelChip, ProfileChip, Pro
 import { Sheet } from './Sheet.tsx';
 import { toast } from './Toasts.tsx';
 import { Button, Kbd, RoundButton } from './ui.tsx';
+import { withNewSessionPrompt } from '../lib/quote.ts';
 
 /** A computer New session can start on: its name, its connection, what it takes and its sessions. */
 export interface RunOnComputer {
@@ -62,14 +63,14 @@ const DRAFT: DraftKey = { kind: 'new' };
  * row that sums up the choices (what differs from the project's defaults in the accent colour, `lib/newOptions.ts`)
  * with a sheet of rows behind it, and Start session as the floating pill Home has, dim until there is text.
  */
-export function NewSession({ computers, computer, onComputer, banner, onBack, lead = null, onStarted, initialProject = null }: { /** Every paired computer. */ computers: readonly RunOnComputer[]; /** The id of the one it starts on: New session remembers its last project per computer. */ computer: string; /** Run on picked another computer. */ onComputer: (id: string) => void; banner: ReactNode; onBack: (() => void) | null; /** In Back's place on a wide screen whose sidebar folded away: the drawer button. */ lead?: ReactNode; onStarted: (computer: string, sessionId: string) => void; /** Picked from the palette (New session in <project>). */ initialProject?: string | null }) {
+export function NewSession({ computers, computer, onComputer, banner, onBack, lead = null, onStarted, initialProject = null, initialPrompt = null }: { /** Every paired computer. */ computers: readonly RunOnComputer[]; /** The id of the one it starts on: New session remembers its last project per computer. */ computer: string; /** Run on picked another computer. */ onComputer: (id: string) => void; banner: ReactNode; onBack: (() => void) | null; /** In Back's place on a wide screen whose sidebar folded away: the drawer button. */ lead?: ReactNode; onStarted: (computer: string, sessionId: string) => void; /** Picked from the palette (New session in <project>). */ initialProject?: string | null; /** New session from a selection: the quote, after what the box holds. Nothing starts until you send. */ initialPrompt?: string | null }) {
   const target = computers.find((c) => c.id === computer) ?? computers[0]!;
   const { client, features, sessions } = target;
   const runOn = computers.length > 1;
   const [projects, setProjects] = useState<RemoteProject[] | null>(null);
   const [projectId, setProjectId] = useState<string | null>(initialProject);
   const [filter, setFilter] = useState('');
-  const [prompt, setPrompt] = useState(() => loadDraft(DRAFT));
+  const [prompt, setPrompt] = useState(() => (initialPrompt ? withNewSessionPrompt(loadDraft(DRAFT), initialPrompt) : loadDraft(DRAFT)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [options, setOptions] = useState<RemoteOptions | null>(null);

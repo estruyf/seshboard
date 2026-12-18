@@ -81,3 +81,18 @@ export function saveRemoteDraft(key: string, draft: RemoteDraft): void {
 }
 
 export const clearRemoteDraft = (key: string) => saveRemoteDraft(key, { text: '' });
+
+/**
+ * New session from selection, for another computer: the prompt its New session's box takes (after what it holds), once
+ * New session shows that computer.
+ */
+export const useRemoteNewPrompt = create<{ request: { computerId: string; text: string; seq: number } | null; put(computerId: string, text: string): void; take(computerId: string): string | null }>()((set, get) => ({
+  request: null,
+  put: (computerId, text) => set((s) => ({ request: { computerId, text, seq: (s.request?.seq ?? 0) + 1 } })),
+  take: (computerId) => {
+    const request = get().request;
+    if (request?.computerId !== computerId) return null;
+    set({ request: null });
+    return request.text;
+  },
+}));

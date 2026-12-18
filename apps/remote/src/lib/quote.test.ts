@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { quoteDockPlace, quotedText, quotePillPlace } from './quote.ts';
+import { newSessionPrompt, quoteDockPlace, quotedText, quotePillPlace, withNewSessionPrompt } from './quote.ts';
 
 const phone = { width: 390, height: 800 };
 const pill = { width: 100, height: 36 };
@@ -38,5 +38,20 @@ describe('quotedText', () => {
   it('keeps the text without the blank lines around it', () => {
     expect(quotedText('\n\nRate limits\r\nare in  \n\n')).toBe('Rate limits\nare in');
     expect(quotedText(' \n \n')).toBeNull();
+  });
+});
+
+describe('newSessionPrompt', () => {
+  it('quotes the selection, names the session under it and leaves an empty line to type on', () => {
+    expect(newSessionPrompt('\nopencode 1.4 adds plugins.\n\nThey load at start.\n', 'Release notes')).toBe('> opencode 1.4 adds plugins.\n>\n> They load at start.\n\nFrom the session “Release notes”\n\n');
+    expect(newSessionPrompt('Hi', null)).toBe('> Hi\n\nFrom another session\n\n');
+    expect(newSessionPrompt(' \n ', 'x')).toBeNull();
+  });
+
+  it('goes after what New session holds, once', () => {
+    expect(withNewSessionPrompt('', '> Hi\n\n')).toBe('> Hi\n\n');
+    expect(withNewSessionPrompt('An idea\n', '> Hi\n\n')).toBe('An idea\n\n> Hi\n\n');
+    // Back to the same New session (the route again): not a second time.
+    expect(withNewSessionPrompt('An idea\n\n> Hi\n\n', '> Hi\n\n')).toBe('An idea\n\n> Hi\n\n');
   });
 });

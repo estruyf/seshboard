@@ -15,6 +15,7 @@ export type FilesMenuTarget =
 export type FilesAction =
   | 'copy-link'
   | 'copy'
+  | 'new-session'
   | 'add-lines'
   | 'ask-lines'
   | 'add-file'
@@ -41,8 +42,8 @@ export function filesMenu(target: FilesMenuTarget): Array<FilesAction | 'separat
     case 'folder':
       return ['add-folder', ...(target.unsearched ? [] : (['search-folder'] as const)), 'separator', 'reveal', 'separator', 'copy-path', 'copy-relative-path'];
     case 'viewer': {
-      // What the browser's own menu would offer comes first: the link, then the selected text.
-      const copying = [...(target.link ? (['copy-link'] as const) : []), ...(target.copy ? (['copy'] as const) : [])];
+      // What the browser's own menu would offer comes first: the link, then the selected text (and a new session from it).
+      const copying = [...(target.link ? (['copy-link'] as const) : []), ...(target.copy ? (['copy', 'new-session'] as const) : [])];
       return [...copying, ...(copying.length > 0 ? (['separator'] as const) : []), ...(target.lines ? (['add-lines', 'ask-lines'] as const) : []), 'add-file', 'separator', 'find', 'go-to-line', 'open-editor', 'reveal', 'separator', 'copy-path', 'copy-relative-path'];
     }
     case 'tab':
@@ -56,6 +57,7 @@ export function filesActionLabel(action: FilesAction, target: FilesMenuTarget, f
   const labels: Record<FilesAction, string> = {
     'copy-link': 'Copy link',
     copy: 'Copy',
+    'new-session': 'New session from selection',
     'add-lines': `Add ${lines} to message`,
     'ask-lines': `Ask about ${lines}`,
     'add-file': 'Add file to message',

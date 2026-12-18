@@ -27,7 +27,10 @@ import { useMarkRead } from '../transcript/useMarkRead.ts';
 import { useTranscript } from '../transcript/useTranscript.ts';
 import { Button } from '../ui/Button.tsx';
 import { compactThread, finalMessageKey, fromThread, liveRow, THREAD_TURNS, threadReadSummary } from './jobThread.ts';
-import { CornerUpLeft } from 'lucide-react';
+import { Copy, CornerUpLeft, Plus, TextQuote } from 'lucide-react';
+import { SelectionToolbar, useNewSessionKey, useSelectionChip, type ToolbarAction } from '../memory/SelectionToolbar.tsx';
+import { startFromSelection } from '../../state/startUnderStore.ts';
+import { newSessionOnFromSelection } from '../computers/remoteActions.ts';
 
 /*
  * A job's thread shows its session (#424, board 16): the session's own transcript, live, with the transcript's own
@@ -134,10 +137,29 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt }: { j
   const agentOf = source.kind === 'local' ? localSummary : remoteSession;
   const agent = agentNameOf(agentOf);
   const AgentIcon = PROVIDER_ICONS[agentOf?.provider ?? 'claude'];
+
+  // Text selected in the thread: Quote (into the thread's box, to the session), Copy, and New session from the job's
+  // session (its project, here or on its computer), as in a conversation.
+  const { chip, toolbarRef, hide } = useSelectionChip(scrollRef);
+  const newSession =
+    source.kind === 'local'
+      ? (text: string) => startFromSelection(text, { kind: 'session', sessionId: job })
+      : source.kind === 'remote' && remoteSession
+        ? (text: string) => newSessionOnFromSelection(text, { computerId: source.computerId, projectId: remoteSession.projectId, title: remoteSession.title })
+        : undefined;
+  useNewSessionKey(scrollRef, newSession && ((text) => (hide(), newSession(text))));
+  const selectionActions: ToolbarAction[] = chip
+    ? [
+        ...(onReply ? [{ label: 'Quote', icon: <TextQuote size={13} aria-hidden />, tooltip: 'Quote it in the box, to the session', onSelect: () => (hide(), onReply(chip.text)), data: { 'data-quote-selection': true } }] : []),
+        { label: 'Copy', icon: <Copy size={13} aria-hidden />, tooltip: 'Copy', copy: true, data: { 'data-copy-selection': true } },
+        ...(newSession ? [{ label: 'New session', icon: <Plus size={13} aria-hidden />, tooltip: 'Open New session with this text', shortcut: 'session.new-from-selection' as const, onSelect: () => (hide(), newSession(chip.text)), data: { 'data-start-session-selection': true } }] : []),
+      ]
+    : [];
   return (
     <VisualHostContext.Provider value={visualHost}>
     <FileLinksProvider cwd={cwd}>
-      <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-3 pb-2" data-companion-thread-body data-job-thread-session={job} data-job-thread-source={source.kind} data-job-thread-at-end={atEnd || undefined}>
+      {chip && <SelectionToolbar key={`${chip.first.left},${chip.first.top},${chip.text.length}`} anchor={chip} toolbarRef={toolbarRef} container={scrollRef} onClose={hide} hook="data-job-thread-selection" actions={selectionActions} />}
+      <div ref={scrollRef} onScroll={() => (onScroll(), hide())} className="min-h-0 flex-1 overflow-y-auto px-3 pb-2" data-companion-thread-body data-job-thread-session={job} data-job-thread-source={source.kind} data-job-thread-at-end={atEnd || undefined}>
         <p className="pt-2 text-meta text-muted" data-job-thread-label>
           The session's own conversation · live
         </p>

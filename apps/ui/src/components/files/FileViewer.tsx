@@ -21,6 +21,7 @@ import type { FileEditorHandle } from './editor/monacoEditor.ts';
 import { addToMessage, type OpenFilesMenu } from './FilesMenu.tsx';
 import { insideFolder } from './touchedFiles.ts';
 import { fenceLanguage, lineSpan, markdownOutline } from './viewerModel.ts';
+import { startFromSelection } from '../../state/startUnderStore.ts';
 
 /** A match of Search in files to mark in the file: 1-based line and column. */
 export interface ViewerMatch {
@@ -375,6 +376,11 @@ export function FileViewer({ sessionId, cwd, tab, tabs, changed, marks, onShowDi
       // In the editor too: the editor passes ⌘F on to the viewer's find bar.
       event.preventDefault();
       openFind();
+    } else if (matches(event, 'session.new-from-selection') && !isEditing && selectedIn(bodyRef.current)?.trim()) {
+      // New session from the selected text, with the file's path and the lines under it.
+      event.preventDefault();
+      const lines = pickedLines();
+      startFromSelection(selectedIn(bodyRef.current)!, { kind: 'file', sessionId, path: tab.path, lines: lines ? { start: lines.start, end: lines.end } : null }, { cwd, language: fenceLanguage(tab.path) });
     } else if (matches(event, 'files.add-lines')) {
       // In the editor too: the editor passes the app's shortcuts on.
       event.preventDefault();

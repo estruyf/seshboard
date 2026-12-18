@@ -313,6 +313,9 @@ export async function runFilesToMessageStep(win: BrowserWindow, pics?: FilesPict
   if (!(await selectLines())) return 'selecting lines for the menu did not show the toolbar';
   await js(win, `(() => { const n = (${viewer(path)}).querySelector('[data-line="3"]'); const r = n.getBoundingClientRect(); n.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 40, clientY: r.top + 5 })); })()`);
   if (!(await waitInPage(win, "document.querySelector('[data-files-menu-item=\"copy\"]')", 3_000))) return 'a right-click on selected text did not offer Copy';
+  // And New session from selection, right under Copy (it is not chosen here: it would leave the session).
+  const items = (await js(win, "[...document.querySelectorAll('[data-files-menu-item]')].map((el) => el.dataset.filesMenuItem).join(',')")) as string;
+  if (!items.includes('copy,new-session')) return `the menu on selected text has no New session from selection under Copy (${items})`;
   press(win, 'Escape');
   if (!(await waitInPage(win, "!document.querySelector('[data-files-menu-item]')", 3_000))) return 'Escape did not close the Files menu';
   // As the companion does from VS Code's explorer: a right-click on a file of the tree, Add file to message.

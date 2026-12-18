@@ -50,7 +50,7 @@ import { anyMoment } from '../lib/pushSupport.ts';
  * screen (the sessions, where the app opens), and a `home` entry shows it too. `settings` is the Settings page, `done`
  * the sessions in Done.
  */
-export type Route = { kind: 'home' } | { kind: 'list' } | { kind: 'session'; sessionId: string; changes?: boolean; computer?: string } | { kind: 'new'; projectId?: string; computer?: string } | { kind: 'settings' } | { kind: 'done' } | { kind: 'automation' };
+export type Route = { kind: 'home' } | { kind: 'list' } | { kind: 'session'; sessionId: string; changes?: boolean; computer?: string } | { kind: 'new'; projectId?: string; computer?: string; /** New session from a selection: the quote for its box. */ prompt?: string } | { kind: 'settings' } | { kind: 'done' } | { kind: 'automation' };
 
 /** An answer from a notification's Deny or Allow (public/sw.js), sent once connected if the prompt is still open. */
 export interface NotificationAnswer {
@@ -403,7 +403,7 @@ export function Connected({
    * New session, on the computer asked for (Run on, the palette), else where it started last (or, the first time, the
    * one looked at last) while that one is connected, else a connected one.
    */
-  const newRoute = (projectId?: string, on?: string): Route => ({ kind: 'new', ...(projectId ? { projectId } : {}), computer: runOnDefault(computerStates, on, lastRunOn() ?? focus) ?? id });
+  const newRoute = (projectId?: string, on?: string, prompt?: string): Route => ({ kind: 'new', ...(projectId ? { projectId } : {}), computer: runOnDefault(computerStates, on, lastRunOn() ?? focus) ?? id, ...(prompt ? { prompt } : {}) });
   const startNew = (projectId?: string, on?: string) => (wide && !atRoot ? swap(newRoute(projectId, on)) : go(newRoute(projectId, on)));
   /** On a wide screen, picking another session replaces the open one rather than stacking up history. */
   const openSession = (on: string, sessionId: string, options: { changes?: boolean } = {}) => {
@@ -690,6 +690,8 @@ export function Connected({
         computerName={multi ? computer || 'Your computer' : undefined}
         onOpenSession={(sessionId) => openSession(id, sessionId)}
         onMoved={(sessionId) => swap({ ...route, sessionId })}
+        // New session from a selection: on the session's computer, in its project, with the quote in the box.
+        onNewSession={(prompt, projectId) => go(newRoute(projectId ?? undefined, id, prompt))}
       />
     ) : route.kind === 'settings' ? (
       <SettingsView
@@ -723,6 +725,7 @@ export function Connected({
         lead={viewLead}
         onStarted={started}
         initialProject={route.projectId ?? null}
+        initialPrompt={route.prompt ?? null}
       />
     ) : null;
   // A wide screen offers notifications in a strip over the main view; an iPad outside the Home Screen keeps the card,

@@ -1860,9 +1860,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     onRemember: (text, from) => usePaletteBus.getState().showDialog({ kind: 'remember', text, from, sessionId, root: projectRoot }),
     onQuote: (text) => useDrafts.getState().requestQuote(sessionId, text),
     onSavePrompt: (text) => usePaletteBus.getState().showDialog({ kind: 'prompt-editor', editing: null, text, fromMessage: true, root: options.projectActions ? projectRoot : null }),
-    // A task the reply mentions: New session in this project with the text, linked to and under this session. A pop-out
-    // window has no New session of its own.
-    onStartSession: projectRoot && popoutSession !== sessionId ? (text) => startFromSelection({ root: projectRoot, sessionId, label: summary?.title ?? registryLive?.name ?? 'This session', text }) : undefined,
+    // A task the reply mentions: New session in this project with the text quoted, linked to and under this session (a
+    // pop-out's opens in the main window).
+    onStartSession: (text) => startFromSelection(text, { kind: 'session', sessionId }, { title: summary?.title ?? registryLive?.name ?? 'This session', ...(projectRoot ? { projectRoot } : {}) }),
     onOpenInBrowser: (url) => useWebPreview.getState().open(sessionId, url),
   });
 

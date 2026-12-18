@@ -1,24 +1,19 @@
+import type { SelectionOrigin } from '@seshboard/protocol/bridge';
 import { create } from 'zustand';
+import { selectionStart, type SelectionFacts, type SelectionStart } from '../components/newSession/fromSelection.ts';
+import { isQuestionsFolder } from '../lib/questions.ts';
+import { companionOfFolder } from './companions.ts';
+import { popoutSession, showInMain } from './popoutsStore.ts';
 import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
+import { toast } from './toastStore.ts';
 
 /**
- * Start session from a selection in a conversation (the toolbar over the selection, or the message menu): New session
- * opens on that session's project, in a new worktree, with the selected text as the prompt and a link to the session
- * (session linking), so the new one knows where the text came from. Once it starts, it goes under that session in the
- * sidebar. Nothing starts until you press Start.
+ * New session from selection (the toolbar over a selection, the message menu, the terminal's and the Files viewer's
+ * menus, ⌥⌘N): New session opens on the session's project with the text quoted in the box, the line that says where it
+ * came from, and the session it goes under once started. Nothing starts until you press Start.
  */
-export interface StartUnderRequest {
-  /** The project it starts in: the session's. */
-  root: string;
-  /** The session the text came from, which the new one goes under. */
-  sessionId: string;
-  /** That session's title, for the link's chip and the notice. */
-  label: string;
-  /** The selected text, as the prompt. */
-  text: string;
-  seq: number;
-}
+export type StartUnderRequest = SelectionStart & { seq: number };
 
 interface StartUnderState {
   request: StartUnderRequest | null;
@@ -37,10 +32,35 @@ export const useStartUnder = create<StartUnderState>()((set, get) => ({
   },
 }));
 
-/** Opens New session on `root`, in a new worktree, with `text` as the prompt and the session linked. */
-export function startFromSelection(request: Omit<StartUnderRequest, 'seq'>): void {
+/** What the stores know of the session `sessionId`, over what the caller knows already (the session view's own title and project). */
+export function selectionFacts(sessionId: string, known: Partial<SelectionFacts> = {}): SelectionFacts {
+  const summary = useSessions.getState().sessions.get(sessionId);
+  const live = useSessions.getState().live.get(sessionId);
+  const { questionsDirs, companionFolders } = useProjects.getState();
+  const projectRoot = known.projectRoot ?? summary?.projectRoot ?? live?.projectRoot ?? summary?.cwd ?? live?.cwd ?? null;
+  const cwd = known.cwd ?? summary?.cwd ?? live?.cwd ?? null;
+  return {
+    title: known.title ?? summary?.title ?? live?.name ?? 'This session',
+    projectRoot,
+    cwd,
+    question: known.question ?? isQuestionsFolder(projectRoot ?? cwd, questionsDirs),
+    companion: known.companion ?? companionOfFolder(projectRoot ?? cwd, companionFolders)?.name ?? null,
+    ...(known.language ? { language: known.language } : {}),
+  };
+}
+
+/**
+ * Opens New session with `text`, selected where `origin` says. In a pop-out (which has no New session), the main window
+ * does it. A selection too long for the box goes in as Pasted text, and a toast says so.
+ */
+export function startFromSelection(text: string, origin: SelectionOrigin, known?: Partial<SelectionFacts>): void {
+  if (popoutSession && showInMain({ kind: 'new-session-from', text, origin })) return;
+  const start = selectionStart(text, origin, selectionFacts(origin.sessionId, known));
+  if (!start) return;
   const seq = useStartUnder.getState().seq + 1;
-  useStartUnder.setState({ seq, request: { ...request, seq } });
-  useProjects.getState().startIn(request.root, { worktree: true });
+  useStartUnder.setState({ seq, request: { ...start, seq } });
+  // The project as its defaults say (a worktree only when they do), as the + on a session's row starts.
+  useProjects.getState().startIn(start.root);
   useSessions.getState().openNewSession();
+  if (start.long) toast('The selection is long, so it is in the message as Pasted text.');
 }

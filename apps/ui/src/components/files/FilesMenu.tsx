@@ -7,11 +7,13 @@ import { fileManagerName } from '../../lib/platform.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useFilesPanel } from '../../state/filesPanelStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
+import { startFromSelection } from '../../state/startUnderStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { useOpenIn } from '../OpenInButton.tsx';
 import { filesActionLabel, filesMenu, type FilesAction, type FilesMenuTarget } from './filesMenu.ts';
 import { insideFolder } from './touchedFiles.ts';
+import { fenceLanguage } from './viewerModel.ts';
 
 /** What only the viewer can do from its menu: the lines picked in it, and the text selected when the menu opened. */
 export interface ViewerMenuActions {
@@ -60,6 +62,9 @@ export function useFilesMenu(sessionId: string, cwd: string): { open: OpenFilesM
         return target.kind === 'viewer' && target.link ? copy(target.link, 'Link') : undefined;
       case 'copy':
         return viewer?.selectedText ? void navigator.clipboard.writeText(viewer.selectedText).catch(failed('copy the selection')) : undefined;
+      case 'new-session':
+        // The file's path and lines go in the line under the text.
+        return viewer?.selectedText ? startFromSelection(viewer.selectedText, { kind: 'file', sessionId, path, lines: target.kind === 'viewer' ? target.lines : null }, { cwd, language: fenceLanguage(path) }) : undefined;
       case 'add-lines':
         return viewer?.addLines(false);
       case 'ask-lines':
@@ -115,7 +120,7 @@ export function useFilesMenu(sessionId: string, cwd: string): { open: OpenFilesM
         ? 'separator'
         : {
             label: filesActionLabel(action, target, fileManagerName()),
-            ...(action === 'add-lines' || (action === 'add-file' && target.kind === 'viewer' && !target.lines) ? { hint: formatKeys(keysFor('files.add-lines')) } : {}),
+            ...(action === 'add-lines' || (action === 'add-file' && target.kind === 'viewer' && !target.lines) ? { hint: formatKeys(keysFor('files.add-lines')) } : action === 'new-session' ? { hint: formatKeys(keysFor('session.new-from-selection')) } : {}),
             data: { 'data-files-menu-item': action },
             onSelect: () => run(action, target, viewer),
           },

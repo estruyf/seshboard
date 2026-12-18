@@ -109,7 +109,7 @@ import { RemoteToolList } from './RemoteToolList.tsx';
 import { useRemoteFind } from './useRemoteFind.ts';
 import { FindBar } from '../transcript/FindBar.tsx';
 import { waitingThere, waitingThereLine } from './computerApprovals.ts';
-import { approvalTextOf, remoteSessionEntries, respondRemote } from './remoteActions.ts';
+import { approvalTextOf, newSessionOnFromSelection, remoteSessionEntries, respondRemote } from './remoteActions.ts';
 import { paneHandle, paneHeader, remoteLine, type PaneProps } from './ComputerView.tsx';
 import { PaneClose } from '../split/PaneClose.tsx';
 import { RemoteTriggerOriginBar } from '../triggers/TriggerOriginBar.tsx';
@@ -570,6 +570,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       return item && (item.kind === 'user' || item.kind === 'text') ? item.text : null;
     },
     onQuote: (text) => useDrafts.getState().requestQuote(draftKey, text),
+    // New session for that computer, in this session's project (a companion's chat there has none to offer).
+    onStartSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }),
     // The session's browser is on this computer, under the row's id, as a click on a link opens it.
     onOpenInBrowser: (url) => useWebPreview.getState().open(rowId, url),
   });
@@ -783,7 +785,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         </div>
         </div>
         {remember.overlay}
-        {readingReply && createPortal(<ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected ? askBackend : null }} />, document.body)}
+        {readingReply && createPortal(<ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected ? askBackend : null, newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }) }} />, document.body)}
 
         <div className="relative mx-auto grid w-full max-w-4xl shrink-0 grid-cols-[minmax(0,1fr)] gap-2 px-6 pb-3 @max-[860px]:px-4" data-composer-area>
           <div className="composer-fade absolute inset-x-0 bottom-full" aria-hidden data-composer-fade />

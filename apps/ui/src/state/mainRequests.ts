@@ -12,6 +12,7 @@ import { goToAdjacentSession, goToNextNeedsYou } from './sessionNav.ts';
 import { useSessions, type SettingsSection } from './sessionsStore.ts';
 import { toast } from './toastStore.ts';
 import { findCompanion, openCompanionTarget } from './openCompanionTarget.ts';
+import { startFromSelection } from './startUnderStore.ts';
 
 /**
  * Shows what a pop-out asked the main window for (`showInMain`): a pop-out has no Settings, Usage, project pages,
@@ -31,6 +32,9 @@ export function runMainRequest(request: MainWindowRequest): void {
     case 'new-session':
       if (request.cwd) useProjects.getState().startIn(request.cwd, { worktree: request.worktree, current: request.current });
       useSessions.getState().setView('new');
+      return;
+    case 'new-session-from':
+      startFromSelection(request.text, request.origin);
       return;
     case 'go-to': {
       // Opens Go to, never closes it, and waits behind another dialog as the shortcut does.

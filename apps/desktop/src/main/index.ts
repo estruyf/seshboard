@@ -43,7 +43,7 @@ import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
 import { runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
-import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMoreStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep } from './remotePhoneSmoke.ts';
+import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
@@ -10531,10 +10531,11 @@ async function runRememberStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Start session from a selection: select one of Claude's replies and use Start session over it. New session opens on
- * the session's project with the text as the prompt, a link to the session in the context tray and "Goes under …".
- * Started with a stand-in (nothing reaches an agent), `session.create` gets the session as the parent. The stand-in is
- * closed and its prompt forgotten after.
+ * New session from selection: select one of Claude's replies and use New session over it. New session opens on the
+ * session's project (its main checkout, not a worktree) with the text quoted in the box, "From @<the session>" under it
+ * (the link's pill), an empty line for the caret, and "Goes under …". Nothing starts until Start: the step waits to see
+ * no session was made, then starts with a stand-in (nothing reaches an agent), and `session.create` gets the session as
+ * the parent. The stand-in is closed and its prompt forgotten after.
  */
 async function runStartFromSelectionStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -10564,17 +10565,31 @@ async function runStartFromSelectionStep(win: BrowserWindow): Promise<string> {
     }
   };
   const before = created().length;
+  // The project the sidebar lists the session under: New session opens there, also for a session in a worktree.
+  const projectRoot = (await js(`document.querySelector('[data-current-session="${parentId}"]')?.dataset.projectRoot ?? ''`)) as string;
   let started = '';
   let cwd = '';
   try {
     const button = "document.querySelector('[data-remember-selection] [data-start-session-selection]')";
-    if (!(await waitInPage(win, `!!${button}`, 3_000))) return 'no Start session button over the selection';
+    if (!(await waitInPage(win, `!!${button}`, 3_000))) return 'no New session button over the selection';
+    const label = (await js(`${button}.textContent.trim()`)) as string;
+    if (label !== 'New session') return `the button says "${label}", not New session`;
     await js(`${button}.click()`);
     if (!(await waitInPage(win, `!!document.querySelector('${view} [data-parent-notice]')`, 5_000))) return 'New session did not open with "Goes under" the session';
     cwd = (await js(`document.querySelector('${view} [data-folder-select]')?.dataset.value ?? ''`)) as string;
+    if (projectRoot && cwd !== projectRoot) return `New session opened in ${cwd}, not the session's project ${projectRoot}`;
     const prompt = (await js(`document.querySelector('${view} [data-composer]')?.value ?? ''`)) as string;
-    if (prompt.trim() !== selected) return `the prompt is not the selection ("${prompt.slice(0, 40)}")`;
+    // The tags' padding (narrow spaces) is only for the pills.
+    const plain = prompt.replace(/[\u2004\u2005]/g, '');
+    const firstLine = selected.split('\n')[0]!.trim();
+    if (!plain.startsWith(`> ${firstLine}`)) return `the prompt does not start with the selection as a quote ("${plain.slice(0, 40)}")`;
+    if (!/\n\nFrom @[^\n]+\n\n$/.test(plain)) return `no "From @…" line under the quote, with an empty line after it ("${plain.slice(-60)}")`;
+    const caret = (await js(`(() => { const el = document.querySelector('${view} [data-composer]'); return document.activeElement === el && el.selectionStart === el.value.length; })()`)) as boolean;
+    if (!caret) return 'the caret is not on the empty line under the quote';
     if (!(await js(`document.querySelector('${view}').innerText.includes('Goes under')`))) return 'the notice does not say where it goes';
+    // Nothing starts by itself.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    if (created().length !== before) return 'a session started before Start was pressed';
     await shot(win, 'start-from-selection.png');
     engine.send({ type: 'smokeStubCreate', on: true });
     await js(`document.querySelector('${view} [data-composer]').focus()`);
@@ -10585,7 +10600,7 @@ async function runStartFromSelectionStep(win: BrowserWindow): Promise<string> {
     if (made.parentSessionId !== parentId) return `the new session did not go under the session (${String(made.parentSessionId)})`;
     if (!made.prompt.includes(selected.slice(0, 40))) return 'the new session did not get the selected text';
     if (!made.prompt.includes(parentId)) return 'the new session did not get a link to the session';
-    return `ok: ${selected.length} characters became the prompt with a link to the session, "Goes under" showed, and the session started under it`;
+    return `ok: ${selected.length} characters went in as a quote with "From @…" under it, in ${cwd}, nothing started until Start, and the session started under it`;
   } finally {
     engine.send({ type: 'smokeStubCreate', on: false });
     await js('window.getSelection().removeAllRanges()');
@@ -10598,6 +10613,65 @@ async function runStartFromSelectionStep(win: BrowserWindow): Promise<string> {
     }
     await js(`document.querySelector('[data-session-id="${parentId}"]')?.click()`);
     await waitInPage(win, `!!document.querySelector('[data-current-session="${parentId}"]')`, 5_000);
+  }
+}
+
+/**
+ * New session from selection's menu entry and key, without starting anything: right-click on selected text in a reply
+ * offers New session (with ⌥⌘N as its hint), right-click with nothing selected does not; then ⌥⌘N on a selection opens
+ * New session with the text quoted. Nothing is sent; New session's box is emptied and the session shown again after.
+ */
+async function runNewSessionFromSelectionMenuStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  if (!smokeSessionId) return 'ok: no session open to select from';
+  const sessionId = smokeSessionId;
+  await transcriptAtRest(win);
+  const reply = `[data-current-session="${sessionId}"] [data-transcript] [data-remember-from="claude"] p`;
+  if (!(await js(`!!document.querySelector(${JSON.stringify(reply)})`))) return 'ok: no reply of Claude on screen to select';
+  const select = `(() => {
+    const p = document.querySelector(${JSON.stringify(reply)});
+    p.scrollIntoView({ block: 'center' });
+    document.activeElement?.blur();
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return selection.toString().trim();
+  })()`;
+  const rightClick = `(() => { const p = document.querySelector(${JSON.stringify(reply)}); const r = p.getBoundingClientRect(); p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 6 })); })()`;
+  const entry = "document.querySelector('[role=menu] [data-start-session-menu]')";
+  const view = '[data-new-session-view]';
+  let cwd = '';
+  try {
+    const selected = (await js(select)) as string;
+    if (!selected) return 'ok: the reply has no text to select';
+    await js(rightClick);
+    if (!(await waitInPage(win, "!!document.querySelector('[role=menu]')", 3_000))) return 'right-click on the selection opened no menu';
+    if (!(await js(`!!${entry}`))) return 'the menu on a selection has no New session';
+    const hint = (await js(`${entry}.textContent`)) as string;
+    if (!/New session/.test(hint) || !/N/.test(hint.replace('New session', ''))) return `New session in the menu does not name its keys ("${hint}")`;
+    pressKey(win, 'Escape');
+    if (!(await waitInPage(win, "!document.querySelector('[role=menu]')", 2_000))) return 'Escape did not close the menu';
+    await js('window.getSelection().removeAllRanges()');
+    await js(rightClick);
+    if (!(await waitInPage(win, "!!document.querySelector('[role=menu]')", 3_000))) return 'right-click on a reply opened no menu';
+    if (await js(`!!${entry}`)) return 'the menu offers New session with nothing selected';
+    pressKey(win, 'Escape');
+    if (!(await waitInPage(win, "!document.querySelector('[role=menu]')", 2_000))) return 'Escape did not close the menu';
+
+    await js(select);
+    pressKey(win, 'N', ['meta', 'alt']);
+    if (!(await waitInPage(win, `!!document.querySelector('${view} [data-parent-notice]')`, 5_000))) return '⌥⌘N on the selection did not open New session from it';
+    cwd = (await js(`document.querySelector('${view} [data-folder-select]')?.dataset.value ?? ''`)) as string;
+    const prompt = (await js(`document.querySelector('${view} [data-composer]')?.value ?? ''`)) as string;
+    if (!prompt.startsWith('> ')) return `⌥⌘N put no quote in the box ("${prompt.slice(0, 40)}")`;
+    return 'ok: the menu offers New session (with its keys) only on a selection, and ⌥⌘N opens New session with the quote';
+  } finally {
+    await js('window.getSelection().removeAllRanges()');
+    if (cwd) win.webContents.send(IpcChannel.draftsRelayed, { [`new:${cwd}`]: null });
+    await js(`document.querySelector('[data-session-id="${sessionId}"]')?.click()`);
+    await waitInPage(win, `!!document.querySelector('[data-current-session="${sessionId}"]')`, 5_000);
   }
 }
 
@@ -10652,7 +10726,7 @@ async function runSelectionToolbarStep(win: BrowserWindow): Promise<string> {
   await shot(win, 'selection-toolbar.png');
   if (look.covers) return done('the toolbar covers the selection');
   if (!look.solid) return done('the toolbar is see-through');
-  if (look.role !== 'toolbar' || look.labels.join(',') !== 'Quote,CopyCopied,Start session,Remember this…') return done(`the toolbar holds ${JSON.stringify(look.labels)}`);
+  if (look.role !== 'toolbar' || look.labels.join(',') !== 'Quote,CopyCopied,New session,Remember this…') return done(`the toolbar holds ${JSON.stringify(look.labels)}`);
 
   // Keyboard: Tab from the transcript into the toolbar, → to Copy, then Copy.
   // Copy in the conversation writes the clean HTML and the text together (`copySelection`), elsewhere the text alone.
@@ -21304,7 +21378,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   );
   await step('remember this', () => runRememberStep(win));
   await step('selection toolbar', () => runSelectionToolbarStep(win));
-  await step('start from selection: Start session over a reply opens New session with the text, a link and the session to go under', () => runStartFromSelectionStep(win));
+  await step('start from selection: New session over a reply opens New session with the text quoted, a link and the session to go under', () => runStartFromSelectionStep(win));
+  await step('new session from selection: the menu offers it only on a selection, and the key opens it', () => runNewSessionFromSelectionMenuStep(win));
   await step('run code blocks', () => runCodeRunStep(win));
   await step('unsent drafts', () => runDraftStep(win));
   await step('unsent messages', () => runUnsentStep(win));
@@ -21702,6 +21777,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step("remote app on a phone: a finished session's catch-up shows the prompt's title without #, and it opens on the conversation unless Show catch-up first is on", runPhoneCatchUpStep, { timeoutMs: 75_000 });
   await step("remote app on a phone: a session's ⋯ has Ask about this session", runPhoneSessionMoreStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: Quote under a reply, over a selection and in Read', runPhoneQuoteStep, { timeoutMs: 75_000 });
+  await step('remote app on a phone: New session over a selection opens New session with the quote', runPhoneNewFromSelectionStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: a call Seshboard stopped has a card that says what to do on the computer', () => runPhoneBlockedStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a chart Claude drew shows in the conversation, cut off from the app', () => runPhoneVisualStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a path to a file Claude wrote opens in a sheet', runPhoneFileStep, { timeoutMs: 75_000 });

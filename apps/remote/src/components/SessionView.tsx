@@ -26,6 +26,7 @@ import { PhoneJobCard, PhoneSendTo, PhoneThreadHeader } from './CompanionOvervie
 import { replyExcerpt, startOfDay } from '@seshboard/protocol/remote-client';
 import { ReadSheet } from './ReadSheet.tsx';
 import { SelectionQuote } from './SelectionQuote.tsx';
+import { newSessionPrompt } from '../lib/quote.ts';
 import { StreamingMarkdown } from './Markdown.tsx';
 import { formatDuration, turnStart, workingLabel } from '../lib/working.ts';
 import { turnEnds, turnLine } from '../lib/turns.ts';
@@ -94,6 +95,7 @@ export function SessionView({
   computerId,
   onOpenSession,
   onMoved,
+  onNewSession,
 }: {
   client: Client;
   /** The paired computer it is on (drafts are kept per computer). */
@@ -118,6 +120,8 @@ export function SessionView({
   onOpenSession?: (sessionId: string) => void;
   /** The session went on under another id (/clear): show that one. */
   onMoved?: (sessionId: string) => void;
+  /** New session from a selection: New session in `projectId`, with `prompt` in its box. */
+  onNewSession?: (prompt: string, projectId: string | null) => void;
 }) {
   const session = sessions.sessions.find((s) => s.id === sessionId) ?? null;
   // Pipelines (#179): the run this session started, or the run and step it is a sub-session of.
@@ -793,6 +797,11 @@ export function SessionView({
             folded={shown.folds && !unfolded}
             onUnfold={() => setUnfolded(true)}
             onQuote={quote}
+            onNewSession={onNewSession && session ? (text) => {
+              // A companion's chat is in no project: New session asks for one.
+              const prompt = newSessionPrompt(text, session.title);
+              if (prompt) onNewSession(prompt, ownCompanion ? null : session.projectId);
+            } : undefined}
             asks={companionAsks}
             companions={companionList}
             onOpenSession={onOpenSession ?? null}
@@ -1017,6 +1026,7 @@ function Transcript({
   folded,
   onUnfold,
   onQuote,
+  onNewSession,
   asks,
   companions,
   onOpenSession,
@@ -1048,6 +1058,8 @@ function Transcript({
   onUnfold: () => void;
   /** Quote: a reply, or what you selected, into the message box. */
   onQuote: (text: string) => void;
+  /** New session with what you selected quoted. */
+  onNewSession?: (text: string) => void;
   /** Your `@Nova …` questions from this session, put in where you asked them. */
   asks: readonly RemoteCompanionAsk[];
   companions: readonly ListedCompanion[];
@@ -1306,7 +1318,7 @@ function Transcript({
             )}
           </div>
         </div>
-        <SelectionQuote root={scroller} onQuote={onQuote} />
+        <SelectionQuote root={scroller} onQuote={onQuote} onNewSession={onNewSession} />
         {readingEnd && (
           <ReadSheet
             texts={readingEnd.texts}

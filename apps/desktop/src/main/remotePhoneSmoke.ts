@@ -672,6 +672,44 @@ async function openNewSession(js: (code: string) => Promise<unknown>, win: Brows
   return null;
 }
 
+/**
+ * New session from a selection on a phone, read-only: the pill over selected text has New session, which opens the
+ * phone's New session in the session's project with the text quoted and the session named under it. Nothing is sent;
+ * the box is emptied and the session shown again.
+ */
+export function runPhoneNewFromSelectionStep(): Promise<string> {
+  return onPhone(async (js, win) => {
+    const failed = await openFinished(js, win);
+    if (failed) return failed;
+    const view = '[data-remote-session-view]';
+    await js(`document.querySelector('${view} [data-remote-unfold]')?.click()`);
+    const paragraph = `[...document.querySelectorAll('${view} [data-quote-source] p')].find((p) => p.textContent.trim().length > 20)`;
+    await js(`${paragraph}?.scrollIntoView({ block: 'center' })`);
+    await settle(win);
+    const selected = await js(`(() => { const p = ${paragraph}; if (!p) return false; const range = document.createRange(); range.selectNodeContents(p); const s = window.getSelection(); s.removeAllRanges(); s.addRange(range); return true; })()`);
+    if (!selected) return 'the conversation has no paragraph to select';
+    const button = "document.querySelector('[data-remote-new-session-selection]')";
+    try {
+      if (!(await waitInPage(win, `${button} && getComputedStyle(${button}).visibility !== 'hidden'`, 3_000))) return 'no New session over the selection';
+      await js(`${button}.click()`);
+      if (!(await waitInPage(win, "document.querySelector('[data-remote-new-prompt]')?.value.startsWith('> ')", 5_000))) return 'New session did not open with the quote';
+      const value = (await js("document.querySelector('[data-remote-new-prompt]').value")) as string;
+      if (!/\n\nFrom the session “[^”]+”\n\n$/.test(value)) return `the session is not named under the quote (${JSON.stringify(value.slice(-60))})`;
+      // The project's row fills in once the computer's projects are read.
+      await waitInPage(win, "document.querySelector('[data-remote-new-project]')?.dataset.remoteNewProject", 5_000);
+      const picked = (await js("document.querySelector('[data-remote-new-project]')?.dataset.remoteNewProject ?? ''")) as string;
+      if (!picked) return 'New session has no project picked';
+      return `ok: New session over the selection opened New session in ${picked} with the quote and the session named, nothing sent`;
+    } finally {
+      await js('window.getSelection().removeAllRanges()');
+      if (await js("Boolean(document.querySelector('[data-remote-new-prompt]'))")) {
+        await js(TYPE(''));
+        await js('history.back()');
+      }
+    }
+  });
+}
+
 /** Types into New session's box the way a person does, so React sees it. */
 const TYPE = (text: string) => `(() => {
   const box = document.querySelector('[data-remote-new-prompt]');

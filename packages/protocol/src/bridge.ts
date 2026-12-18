@@ -364,7 +364,18 @@ export type MainWindowRequest =
   | { kind: "activity"; day: string | null }
   | { kind: "browser" }
   /** A companion, as its rail face opens it (Quick start): its view here, or its chat on `computerId`. */
-  | { kind: "companion"; id: string; computerId: string | null };
+  | { kind: "companion"; id: string; computerId: string | null }
+  /** New session from text selected in a pop-out: New session opens here, filled in with it. */
+  | { kind: "new-session-from"; text: string; origin: SelectionOrigin };
+
+/**
+ * Where text selected for New session from selection came from: a session's conversation (a companion's chat, a job's
+ * thread, reading mode), a file in its Files panel (with the lines, when known), or its terminal.
+ */
+export type SelectionOrigin =
+  | { kind: "session"; sessionId: string }
+  | { kind: "file"; sessionId: string; path: string; lines: { start: number; end: number } | null }
+  | { kind: "terminal"; sessionId: string };
 
 /** Appearance: follow macOS, or always light or dark. */
 export type ColorScheme = "system" | "light" | "dark";

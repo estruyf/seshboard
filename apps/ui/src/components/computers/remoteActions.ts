@@ -1,9 +1,11 @@
 import { isMine, REMOTE_FEATURE_MARK_UNREAD, runIsActive, type Computer, type Contract, type PermissionDecision, type RemotePrompt, type RemoteRunState, type RemoteSession, type RpcClient } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
+import { useRemoteNewPrompt } from '../../state/remoteDrafts.ts';
 import { useRunOn } from '../../state/runOnStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import type { MenuEntry } from '../Menu.tsx';
+import { remoteSelectionPrompt } from '../newSession/fromSelection.ts';
 import { callComputer } from './callComputer.ts';
 
 /**
@@ -91,6 +93,17 @@ export function newSessionOn(computerId: string, projectId?: string | null): voi
   if (projectId !== undefined) runOn.setProject(computerId, projectId);
   useSessions.getState().openNewSession();
   runOn.setTarget(computerId);
+}
+
+/**
+ * New session from text selected in one of another computer's sessions: New session for that computer, in the session's
+ * project, with the text quoted and the session it came from named under it. Nothing starts until you press Start.
+ */
+export function newSessionOnFromSelection(text: string, session: { computerId: string; projectId: string | null; title: string }): void {
+  const prompt = remoteSelectionPrompt(text, session.title);
+  if (!prompt) return;
+  useRemoteNewPrompt.getState().put(session.computerId, prompt);
+  newSessionOn(session.computerId, session.projectId);
 }
 
 /** Pins or archives a remote session, through its computer. */

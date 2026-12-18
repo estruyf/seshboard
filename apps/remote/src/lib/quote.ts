@@ -1,3 +1,4 @@
+import { asQuote } from './ask.ts';
 /** A box on screen, in CSS pixels from the top left of the viewport. */
 export interface Box {
   left: number;
@@ -41,4 +42,22 @@ export function quoteDockPlace(last: Box, pill: { width: number; height: number 
 export function quotedText(selected: string): string | null {
   const text = selected.replace(/\r\n?/g, '\n').replace(/^\s*\n/, '').replace(/\s+$/, '');
   return text.trim() ? text : null;
+}
+
+/**
+ * New session from a selection: the text as a Markdown quote, the session it came from by name under it, and an empty
+ * line for what to do with it. Nothing starts until you send. Null when there is nothing to quote.
+ */
+export function newSessionPrompt(selected: string, title: string | null): string | null {
+  const text = quotedText(selected);
+  if (!text) return null;
+  const name = (title ?? '').replace(/\s+/g, ' ').trim();
+  return `${asQuote(text)}\n\n${name ? `From the session “${name}”` : 'From another session'}\n\n`;
+}
+
+/** New session's box with `added` after what it holds (a blank line between); as it was when it already ends with it. */
+export function withNewSessionPrompt(draft: string, added: string): string {
+  if (draft.includes(added.trim())) return draft;
+  const before = draft.replace(/\s+$/, '');
+  return before ? `${before}\n\n${added}` : added;
 }

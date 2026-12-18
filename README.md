@@ -216,6 +216,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 |---|---|
 | ⌘N | New session |
 | ⌘⇧N | Quick question (no project) |
+| ⌘⌥N | New session from the selected text (with text selected in a conversation, a file or the terminal; New session opens with the text quoted. Nothing starts until you send) |
 | ⌘K or ⌘⇧P | Command palette (in the terminal ⌘K clears it, so use ⌘⇧P) |
 | ⌘P | Go to a session or project (⌥↩ opens a session beside this one) |
 | ⌘⇧F | Search all conversations |

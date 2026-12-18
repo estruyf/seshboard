@@ -1,11 +1,12 @@
-import { BookmarkPlus, Brain, Copy, ExternalLink, Globe, Link, MessageSquarePlus, TextQuote } from 'lucide-react';
+import { BookmarkPlus, Brain, Copy, ExternalLink, Globe, Link, Plus, TextQuote } from 'lucide-react';
 import { createContext, useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { copySelection, currentClip, type Clip } from '../transcript/selectionClip.ts';
 import { contextMenuPoint, type ContextMenuPoint } from '../../lib/contextMenu.ts';
 import { webPageUrl } from '@seshboard/protocol/client';
+import { formatKeys, keysFor } from '../../lib/shortcuts.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
-import { fromOf, REMEMBER_SOURCE as SOURCE, SelectionToolbar, selectionIn, useSelectionChip, type ToolbarAction } from './SelectionToolbar.tsx';
+import { fromOf, REMEMBER_SOURCE as SOURCE, SelectionToolbar, selectionIn, useNewSessionKey, useSelectionChip, type ToolbarAction } from './SelectionToolbar.tsx';
 
 /**
  * Opens the message menu for a link inside a message, with the link's own entries on top (a file link's Show in Finder,
@@ -21,13 +22,14 @@ export const MessageMenuContext = createContext<OpenMessageMenu | null>(null);
  * Remember this and Quote from the conversation: right-click a message (Copy link on a link, the file actions on a file link, Copy
  * for a selection, then Quote and Remember this…, for the selection or the whole message), or select text in `container` and use
  * the toolbar that shows above it (Quote, Copy, Remember this…). Without `onRemember` (another computer's session, whose
- * memories are there) it is Quote and Copy only. `onStartSession` adds Start session: New session with the text, under
- * this session. `onOpenInBrowser` opens a web link in the session's browser (Open in Seshboard browser, with the browser on);
+ * memories are there) it is Quote and Copy only. `onStartSession` adds New session: New session with the text quoted, from
+ * the toolbar, the menu (only for a selection) and ⌥⌘N. `onOpenInBrowser` opens a web link in the session's browser (Open in Seshboard browser, with the browser on);
  * Open in browser opens it in the system's.
  */
 export function useRememberLayer({ container, textOf, onRemember, onQuote, onSavePrompt, onStartSession, onOpenInBrowser }: { container: RefObject<HTMLElement | null>; textOf(key: string): string | null; onRemember?(text: string, from: 'user' | 'claude'): void; onQuote(text: string): void; onSavePrompt?(text: string): void; onStartSession?(text: string): void; onOpenInBrowser?(url: string): void }) {
   const [menu, setMenu] = useState<{ at: ContextMenuPoint; text: string; selection: boolean; clip: Clip | null; from: 'user' | 'claude'; link: string | null; entries: MenuEntry[] } | null>(null);
   const { chip, toolbarRef, hide } = useSelectionChip(container);
+  useNewSessionKey(container, onStartSession && ((text) => (hide(), onStartSession(text))));
 
   /** Opens the menu for the message `target` is in; false when it is in none, or the message has no text. */
   const open = (target: Element, pointer: { x: number; y: number } | null, entries: MenuEntry[] = []): boolean => {
@@ -75,7 +77,7 @@ export function useRememberLayer({ container, textOf, onRemember, onQuote, onSav
           actions={[
             { label: 'Quote', icon: <TextQuote size={13} aria-hidden />, tooltip: 'Quote it in the message box', onSelect: () => (hide(), onQuote(chip.text)), data: { 'data-quote-selection': true } },
             { label: 'Copy', icon: <Copy size={13} aria-hidden />, tooltip: 'Copy', copy: true, data: { 'data-copy-selection': true } },
-            ...(onStartSession ? [{ label: 'Start session', icon: <MessageSquarePlus size={13} aria-hidden />, tooltip: 'Start a new session with this text, under this one', onSelect: () => (hide(), onStartSession(chip.text)), data: { 'data-start-session-selection': true } }] : []),
+            ...(onStartSession ? [{ label: 'New session', icon: <Plus size={13} aria-hidden />, tooltip: 'Open New session with this text', shortcut: 'session.new-from-selection' as const, onSelect: () => (hide(), onStartSession(chip.text)), data: { 'data-start-session-selection': true } }] : []),
             ...(onRemember ? [{ label: 'Remember this…', icon: <Brain size={13} aria-hidden />, tooltip: 'Save as a memory', separated: true, onSelect: () => (hide(), onRemember(chip.text, chip.from)), data: { 'data-remember-button': true } }] : []),
           ]}
         />
@@ -95,7 +97,7 @@ export function useRememberLayer({ container, textOf, onRemember, onQuote, onSav
             ...(menu.entries.length > 0 ? [...menu.entries, 'separator' as const] : []),
             ...(menu.selection ? [{ label: 'Copy', icon: <Copy size={13} aria-hidden />, onSelect: () => void copySelection(menu.text, menu.clip) }] : []),
             { label: menu.selection ? 'Quote' : 'Quote message', icon: <TextQuote size={13} aria-hidden />, onSelect: () => onQuote(menu.text), data: { 'data-quote-menu': true } },
-            ...(onStartSession ? [{ label: menu.selection ? 'Start session from this' : 'Start session from message', icon: <MessageSquarePlus size={13} aria-hidden />, onSelect: () => onStartSession(menu.text), data: { 'data-start-session-menu': true } }] : []),
+            ...(onStartSession && menu.selection ? [{ label: 'New session', icon: <Plus size={13} aria-hidden />, hint: formatKeys(keysFor('session.new-from-selection')), onSelect: () => onStartSession(menu.text), data: { 'data-start-session-menu': true } }] : []),
             // A message you sent can become a saved prompt.
             ...(onSavePrompt && menu.from === 'user' ? [{ label: 'Save as prompt…', icon: <BookmarkPlus size={13} aria-hidden />, onSelect: () => onSavePrompt(menu.text), data: { 'data-save-as-prompt-menu': true } }] : []),
             ...(onRemember ? [{ label: menu.selection ? 'Remember this…' : 'Remember this message…', icon: <Brain size={13} aria-hidden />, onSelect: () => onRemember(menu.text, menu.from), data: { 'data-remember-menu': true } }] : []),

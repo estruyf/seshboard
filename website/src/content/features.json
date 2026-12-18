@@ -1932,6 +1932,11 @@
       "page": "new-session/quick-questions"
     },
     {
+      "id": "shortcut:session.new-from-selection",
+      "name": "session.new-from-selection",
+      "page": "sessions/conversation"
+    },
+    {
       "id": "shortcut:settings",
       "name": "settings",
       "page": "command-palette"
@@ -6208,7 +6213,7 @@
     },
     {
       "id": "feature:start-session-from-selection",
-      "name": "Start session from a selection: select text in a reply and pick Start session (or Start session from this in the message's menu) to open New session in the same project, in a new worktree, with the text as the prompt and a link to the session; the new session goes under it in the sidebar",
+      "name": "New session from selection: select text in a conversation (a session, a split pane, a pop-out, a companion's chat or job thread, reading mode, a session on another computer, or the phone) and pick New session over it, in the right-click menu, or press ⌥⌘N; also in the terminal's and the Files viewer's menus. New session opens in the session's project (the picker for a quick question or a companion's chat) with the text quoted and a line saying where it came from (a link to the session, or the file's path and lines), and nothing starts until you send. A long selection goes in as Pasted text",
       "page": "sessions/conversation"
     },
     {
