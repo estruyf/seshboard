@@ -111,6 +111,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'companionPanel.ts',
   'companionQuestion.ts',
   'companionQueuedStart.ts',
+  'companionRemoteJobs.ts',
   'companionReply.ts',
   'companionTray.ts',
   'companions.ts',

@@ -1,8 +1,6 @@
 import type { Computer, ContextItem } from '@seshboard/protocol/client';
 import { resolveCompanion, type CompanionQuery, type CompanionTarget, type LinkComputer } from './companionLinks.ts';
-import { useCompanions } from './companionsStore.ts';
-import { companionViewId, useCompanionView } from './companionViewStore.ts';
-import { enterCompanionView, leaveCompanionView } from './companionViewActions.ts';
+import { openCompanion, useCompanions } from './companionsStore.ts';
 import { useComputers } from './computersStore.ts';
 import { useDrafts } from './draftsStore.ts';
 import { remoteCompanionEntries } from './remoteCompanions.ts';
@@ -11,8 +9,7 @@ import { remoteSessionDraftKey, saveRemoteDraft } from './remoteDrafts.ts';
 import { openRow } from './useRemoteRows.ts';
 
 /*
- * Opens a companion from a `seshboard://companion` link or a Quick start pick (#424), as its rail face does: its view
- * for one here, its chat on the other computer for a paired computer's.
+ * Opens a companion from a `seshboard://companion` link or a Quick start pick (#424), as its rail face does, here or on a paired computer.
  */
 
 /** Resolves once `ready()` holds, or after `ms` regardless. */
@@ -62,10 +59,10 @@ export async function openCompanionTarget(target: CompanionTarget, message: stri
   if (target.kind === 'error') return target.message;
   if (target.kind === 'local') {
     const { companion } = target;
-    await enterCompanionView(companion.id);
+    await openCompanion(companion.id);
     // Its session now, started again if it had none.
     const sessionId = useCompanions.getState().companions.find((c) => c.id === companion.id)?.sessionId ?? null;
-    if (companionViewId() !== companion.id || !sessionId) return `${companion.name} could not start.`;
+    if (!sessionId) return `${companion.name} could not start.`;
     if (items.length) useDrafts.getState().addContext(sessionId, [...items]);
     // The cursor in its chat's main box (the overview's, not a thread's) once it shows, unless a dialog or a
     // permission card holds the focus. A message goes in as if typed, after anything unsent, with the caret under it.
@@ -79,7 +76,6 @@ export async function openCompanionTarget(target: CompanionTarget, message: stri
   // Its chat's box reads its draft when it opens.
   const ref = parseRemoteRowId(entry.rowId);
   if (message && ref) saveRemoteDraft(remoteSessionDraftKey(ref.computerId, ref.sessionId), { text: message });
-  if (useCompanionView.getState().id !== null) leaveCompanionView({ restore: false });
   openRow(entry.rowId);
   // Its chat's box takes the cursor, at the end of the text, once it shows (the same soft rule as one here).
   if (ref) useDrafts.getState().requestFocus(remoteSessionDraftKey(ref.computerId, ref.sessionId), { soft: true });

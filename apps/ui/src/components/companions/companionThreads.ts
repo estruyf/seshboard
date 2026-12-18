@@ -40,7 +40,6 @@ function preview(item: RenderItem): string {
 export function threadItems(items: readonly RenderItem[], tags: readonly (string | readonly string[] | null)[], starts: ReadonlyMap<string, string>, about: ReadonlyMap<string, readonly string[]>) {
   const byId = new Map<string, RenderItem[]>();
   const lastAt = new Map<string, number>();
-  const newsAt = new Map<string, number>();
   const general = overviewRows(items, tags, starts, about);
   const kept = new Set(general.map((item) => item.key));
   const add = (id: string, item: RenderItem) => {
@@ -50,7 +49,6 @@ export function threadItems(items: readonly RenderItem[], tags: readonly (string
     const at = itemAt(item);
     if (at === null) return;
     lastAt.set(id, Math.max(at, lastAt.get(id) ?? 0));
-    if (reportLine(item)) newsAt.set(id, Math.max(at, newsAt.get(id) ?? 0));
   };
   items.forEach((item, i) => {
     if (!isMessage(item)) return;
@@ -58,7 +56,7 @@ export function threadItems(items: readonly RenderItem[], tags: readonly (string
     const tag = tags[i];
     for (const id of about.get(item.key) ?? (typeof tag === 'string' ? [tag] : tag ?? [])) add(id, item);
   });
-  return { general, byId, lastAt, newsAt };
+  return { general, byId, lastAt };
 }
 
 /** The inbox order and the board are two views of the same jobs. Only real sessions enter the state groups. */

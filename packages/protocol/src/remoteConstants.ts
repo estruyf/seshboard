@@ -159,6 +159,9 @@ export const REMOTE_FEATURE_COMPANION_RELAY = 'companion-relay';
  */
 export const REMOTE_FEATURE_THREAD_RELAY = 'companion-thread-relay';
 
+/** A companion relay accepts the working session's delivery mode and images. */
+export const REMOTE_FEATURE_COMPANION_RELAY_MODE = 'companion-thread-delivery';
+
 /**
  * In `hello`'s `features`: what you have seen of a companion's jobs is the computer's (#424, board 14): `companion.seen`
  * and `companion.markSeen` answer, and `companion.seen` comes when it changes. Without it the phone keeps its own.

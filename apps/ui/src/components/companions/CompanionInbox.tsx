@@ -7,14 +7,11 @@ import { Button } from '../ui/Button.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { CompanionBoard } from './CompanionBoard.tsx';
-import { SegmentedControl } from '../ui/SegmentedControl.tsx';
-import { CompanionAvatar } from './CompanionAvatar.tsx';
 import type { CompanionOverviewValue } from './CompanionOverview.tsx';
 import { GENERAL, type CompanionThreads } from './companionThreads.ts';
 import { InboxJobCard, InboxRow } from './InboxJob.tsx';
 import { InboxWaiting } from './InboxWaiting.tsx';
 import { inboxRows, type InboxFilter } from './inboxRows.ts';
-import { useAvatarState } from './useCompanionFace.ts';
 
 const chips = [
   { state: 'needs-you', label: 'Waiting', dot: 'bg-warn' },
@@ -23,12 +20,15 @@ const chips = [
   { state: 'done', label: 'Done today', dot: 'bg-ok' },
 ] as const;
 
+export type InboxCompanion = Pick<NamedCompanion, 'id' | 'sessionId' | 'name' | 'body' | 'color' | 'appearance' | 'suggestions'> & {
+  computerId?: string;
+};
+
 interface InboxProps {
-  companion: NamedCompanion;
+  companion: InboxCompanion;
   overview: CompanionOverviewValue;
   threads: CompanionThreads;
   board: boolean;
-  onBoard(value: boolean): void;
   onFind(): void;
   onOrder(ids: string[]): void;
   composer: ReactNode;
@@ -38,8 +38,7 @@ interface InboxProps {
 }
 
 /** A companion's inbox and the full-width board use the same counts, decisions and composer. */
-export function CompanionInbox({ companion, overview, threads, board, onBoard, onFind, onOrder, composer, cards, approvals, active = true }: InboxProps) {
-  const face = useAvatarState(companion);
+export function CompanionInbox({ companion, overview, threads, board, onFind, onOrder, composer, cards, approvals, active = true }: InboxProps) {
   const [filter, setFilter] = useState<InboxFilter | null>(null);
   const [earlier, setEarlier] = useState(false);
   const [more, setMore] = useState(false);
@@ -92,6 +91,12 @@ export function CompanionInbox({ companion, overview, threads, board, onBoard, o
     column?.querySelector('[data-board-list]')?.scrollTo({ top: 0 });
     setFlash(target);
   };
+  useEffect(() => {
+    setFilter(null);
+    setQuery('');
+    setSearch(false);
+  }, [board]);
+
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
     const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]:enabled'));
@@ -113,20 +118,6 @@ export function CompanionInbox({ companion, overview, threads, board, onBoard, o
   return (
     <div ref={root} className="@container flex h-full min-h-0 w-full min-w-0 flex-col bg-bg" data-companion-inbox={companion.id}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-        <span className="size-10 shrink-0"><CompanionAvatar companion={companion} state={face} size={32} className="origin-top-left scale-125" labelled={false} /></span>
-        <h2 className="min-w-0 flex-1 truncate text-title font-bold">{companion.name}</h2>
-        <SegmentedControl
-          mode="radio" label="View" value={board ? 'board' : 'inbox'} onChange={(value) => {
-            setFilter(null);
-            setQuery('');
-            setSearch(false);
-            onBoard(value === 'board');
-          }}
-          segments={[
-            { value: 'inbox', label: 'Inbox', data: { 'data-inbox-view': 'inbox' } },
-            { value: 'board', label: 'Board', data: { 'data-inbox-view': 'board' } },
-          ]}
-        />
         <div className="flex basis-full flex-wrap items-center gap-1">
           {chips.map(({ state, label, dot }) => state === 'done' && !board ? null : (
             <Button key={state} size="sm" variant="quiet" selected={!board && filter === state} aria-pressed={board ? undefined : filter === state} onClick={() => choose(state)} data-inbox-count={state === 'running' ? 'working' : state}>

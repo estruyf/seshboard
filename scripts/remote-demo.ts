@@ -79,10 +79,10 @@ const COMPANION_CHAT = 'a0000000-0000-4000-8000-00000000000f';
 const companionBase = { profileId: null, model: null, effort: null, instructions: '', paused: false, createdAt: Date.now() - 86_400_000 };
 let demoCompanions: NamedCompanion[] = [
   { ...companionBase, id: 'demo-nova', name: 'Nova', projects: null, sessionId: COMPANION_CHAT, folder: '/demo/.seshboard/companions/nova', started: [
-    { sessionId: 'a0000000-0000-4000-8000-000000000004', title: 'Move the login form to the new API', projectRoot: '/demo/tideline', startedAt: Date.now() - 600_000, kind: 'worker' },
+    { sessionId: 'a0000000-0000-4000-8000-000000000004', title: 'Move the login form to the new API', projectRoot: '/demo/tideline', startedAt: Date.now() - 600_000, kind: 'worker', summary: { lines: ['The login form is ready on its branch.'], at: Date.now() - 420_000 } },
     { sessionId: 'a0000000-0000-4000-8000-000000000003', title: 'Pick a cache for the tiles', projectRoot: '/demo/lighthouse', startedAt: Date.now() - 900_000, kind: 'worker' },
   ], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'every', hours: 4 }, lastLookAt: Date.now() - 3_600_000, nextLookAt: Date.now() + 3 * 3_600_000, looking: false, looks: [{ at: Date.now() - 3_600_000, tokens: 41_000, suggestions: 1, error: null }], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', suggestions: [{ id: 'demo-suggestion-1', companionId: 'demo-nova', projectRoot: '/demo/harbor-api', text: 'The upload retry test failed three times this week. Make it wait for the upload instead of a fixed delay.', state: 'new', createdAt: Date.now() - 3_500_000 }],
-    questions: [{ id: 'demo-question-1', companionId: 'demo-nova', job: 'a0000000-0000-4000-8000-000000000004', question: 'Move the login form is ready on its branch, with the old endpoint still behind a flag for the mobile app. Push it to dev now, or wait until the mobile release on Friday so both go out together?', choices: ['Push to dev', 'Wait for Friday'], askedAt: Date.now() - 420_000, state: 'open' }] },
+    questions: [{ id: 'demo-question-1', companionId: 'demo-nova', job: 'a0000000-0000-4000-8000-000000000004', question: 'Move the login form is ready on its branch, with the old endpoint still behind a flag for the mobile app. Push it to dev now, or wait until the mobile release on Friday so both go out together?', context: 'The mobile release is on Friday.', choices: ['Push to dev', 'Wait for Friday'], askedAt: Date.now() - 420_000, state: 'open' }] },
   { ...companionBase, id: 'demo-atlas', name: 'Atlas', projects: ['/demo/harbor-api'], sessionId: null, folder: '/demo/.seshboard/companions/atlas', started: [], rules: [], agent: 'Mistral Vibe', lookAvailable: true, look: { kind: 'off' }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], appearance: 'face', body: 'screen', color: 'teal', voice: 'calm', persona: '' },
 ];
 const SESSIONS: DemoSession[] = [
@@ -729,6 +729,8 @@ const runDemoUpdate = (command: 'check' | 'install', by: string) => {
   steps.forEach((step, i) => setTimeout(() => setDemoUpdate(step), 400 * (i + 1)));
 };
 
+const demoSeen: Record<string, number> = {};
+const demoRelays: import('@seshboard/protocol').CompanionRelay[] = [];
 const hub: RemoteHub = new RemoteHub({
   db: cache.db,
   appState,
@@ -889,6 +891,24 @@ const hub: RemoteHub = new RemoteHub({
   // Companions (#424): Nova started Move the login form (working) and Pick a cache (which asks you); Atlas has no chat yet.
   companions: {
     list: () => demoCompanions,
+    seen: () => demoSeen,
+    markSeen: (id, seen) => {
+      for (const [job, at] of Object.entries(seen)) demoSeen[job] = Math.max(demoSeen[job] ?? 0, at);
+      hub.companionSeenChanged(id, demoSeen);
+    },
+    relays: (chat) => demoRelays.filter((r) => r.chatSessionId === chat),
+    relay: async (companionId, sessionId, text, quote, mode, images) => {
+      const c = demoCompanions.find((c) => c.id === companionId);
+      const job = c?.started.find((s) => s.sessionId === sessionId);
+      if (!job || !c?.sessionId) throw new Error('No such job.');
+      if (linkFile) writeFileSync(`${linkFile}.relay`, mode ?? 'queue');
+      const at = Date.now();
+      if (mode === 'queue' && SESSIONS.find((s) => s.id === sessionId)?.state === 'running') {
+        setUpNext(sessionId, [...(upNextOf.get(sessionId) ?? []), { id: `queued-${at}`, text, attachments: images ?? [], createdAt: at }]);
+      } else deliver(sessionId, text);
+      demoRelays.push({ id: `relay-${at}`, companionId, chatSessionId: c.sessionId, sessionId, text, title: job.title, quoteKey: quote?.key ?? '', excerpt: quote?.excerpt ?? '', at });
+      hub.companionRelaysChanged(c.sessionId, demoRelays);
+    },
     start: async (id) => {
       const companion = demoCompanions.find((c) => c.id === id);
       if (!companion) throw new Error('No such companion.');

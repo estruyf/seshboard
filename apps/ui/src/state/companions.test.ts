@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
-import { companionActivity, filterActivityRows, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, companionsFoldSummary, isCompanionSession, activityStrip } from './companions.ts';
+import { companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, companionsFoldSummary, isCompanionSession } from './companions.ts';
 
 const started = (...statuses: RowStatus[]) => statuses.map((status, i) => ({ sessionId: `w${i}`, title: `Task ${i}`, status }));
 
@@ -14,7 +14,7 @@ describe('companions in the UI', () => {
   });
 
   it('says what the row shows: its own state, a new reply, and what its sessions need', () => {
-    expect(companionRowState('idle', true, [])).toEqual({ status: 'idle', line: 'Idle', unread: false, needs: [] });
+    expect(companionRowState('idle', true, [])).toEqual({ status: 'idle', line: 'Asleep', unread: false, needs: [] });
     expect(companionRowState('running', true, [])).toEqual({ status: 'running', line: 'Working', unread: false, needs: [] });
     expect(companionRowState('idle', true, started('running', 'background', 'needs-you', 'idle'))).toEqual({ status: 'needs-you', line: '2 working', unread: false, needs: [{ sessionId: 'w2', title: 'Task 2' }] });
     expect(companionRowState(undefined, false, [])).toEqual({ status: null, line: 'Not started', unread: false, needs: [] });
@@ -95,41 +95,6 @@ describe('companions in the UI', () => {
       expect(companionAddressIn('@Nova hi', local, 'own-1', [otherNova])).toBeNull();
       expect(companionAddressIn('@Nova@involv-elio hi', local, 'own-1', [otherNova])?.companion.computer?.name).toBe('involv-elio');
     });
-  });
-
-  it('makes its Activity: what it started and how each does, and the questions waiting', () => {
-    const nova = {
-      sessionId: 'own',
-      started: [
-        { sessionId: 'w1', title: 'Fix', projectRoot: '/a', startedAt: 1, kind: 'worker' as const, lane: 0 },
-        { sessionId: 'w2', title: 'Docs', projectRoot: '/a', startedAt: 3, kind: 'worker' as const, lane: 0 },
-        { sessionId: 'o1', title: 'Big job', projectRoot: '/b', startedAt: 2, kind: 'orchestrator' as const, lane: 0 },
-      ],
-    };
-    const status = new Map([['w1', 'running'], ['w2', 'needs-you'], ['o1', 'error']] as const);
-    const activity = companionActivity(nova, (id) => status.get(id as 'w1'), [{ sessionId: 'w2', createdAt: 5 }, { sessionId: 'own', createdAt: 4 }, { sessionId: 'w2', createdAt: 6 }, { sessionId: 'x', createdAt: 1 }]);
-    expect(activity.rows.map((r) => [r.sessionId, r.state])).toEqual([['w2', 'waiting'], ['o1', 'failed'], ['w1', 'working']]);
-    expect(activity.questions).toEqual([{ sessionId: 'own', own: true }, { sessionId: 'w2', own: false }]);
-    expect(activity.line).toBe('1 working · 2 waiting for you · 1 failed');
-    expect(companionActivity({ sessionId: null, started: [] }, () => undefined, []).line).toBe('No sessions yet');
-  });
-
-  it('says which finished sessions are to review and which to follow up in its Activity', () => {
-    const nova = {
-      sessionId: 'own',
-      started: [
-        { sessionId: 'u', title: 'Unread', projectRoot: '/a', startedAt: 3, kind: 'worker' as const, lane: 0 },
-        { sessionId: 'f', title: 'Pending', projectRoot: '/a', startedAt: 2, kind: 'worker' as const, lane: 0 },
-        { sessionId: 'd', title: 'Done', projectRoot: '/a', startedAt: 1, kind: 'worker' as const, lane: 0 },
-      ],
-    };
-    const status = new Map([['u', 'unread'], ['f', 'idle'], ['d', 'idle']] as const);
-    const review = new Map([['u', 'follow-up'], ['f', 'follow-up']] as const);
-    const activity = companionActivity(nova, (id) => status.get(id as 'u'), [], (id) => review.get(id as 'u'));
-    // Unread is to review even with work pending; read with work pending is to follow up.
-    expect(activity.rows.map((r) => [r.sessionId, r.state])).toEqual([['u', 'review'], ['f', 'follow-up'], ['d', 'done']]);
-    expect(activity.line).toBe('1 to review · 1 to follow up');
-    expect(filterActivityRows(activity.rows, 'active')).toEqual({ shown: activity.rows.slice(0, 2), hidden: 1 });
   });
 
   it('names, projects and "Started by"', () => {
@@ -225,29 +190,6 @@ describe('the corner peek', () => {
   it('hides a dismissed question until the next one', () => {
     expect(peekOf(questions, { ...base, dismissed: new Set(['r1']) })).toEqual({ question: questions[1], more: 0 });
     expect(peekOf(questions, { ...base, dismissed: new Set(['r1', 'r2']) })).toBeNull();
-  });
-});
-
-describe('the Started list of a companion’s Activity', () => {
-  it('lists only working and waiting sessions under Active, and counts the rest as hidden', () => {
-    const row = (sessionId: string, state: 'working' | 'waiting' | 'done' | 'failed') => ({ sessionId, title: sessionId, projectRoot: '/p', kind: 'worker' as const, state, startedAt: 0 });
-    const rows = [row('a', 'working'), row('b', 'done'), row('c', 'waiting'), row('d', 'failed'), row('e', 'done')];
-    expect(filterActivityRows(rows, 'active')).toEqual({ shown: [rows[0], rows[2]], hidden: 3 });
-    expect(filterActivityRows(rows, 'all')).toEqual({ shown: rows, hidden: 0 });
-    expect(filterActivityRows([row('b', 'done')], 'active')).toEqual({ shown: [], hidden: 1 });
-    expect(filterActivityRows([], 'active')).toEqual({ shown: [], hidden: 0 });
-  });
-});
-
-
-describe('activityStrip', () => {
-  const row = (title: string, state: 'working' | 'waiting' | 'done' | 'failed') => ({ sessionId: title, title, projectRoot: '/p', kind: 'worker' as const, state, startedAt: 1 });
-  it('says what it did last, newest first, at most three parts', () => {
-    expect(activityStrip({ rows: [row('Docs: new pages', 'working'), row('Date library', 'done'), row('Login', 'failed'), row('Old', 'done')], questions: [{ own: true }], line: '' })).toBe('Asked you something · Started Docs: new pages · finished Date library');
-    expect(activityStrip({ rows: [row('Upgrade', 'waiting')], questions: [], line: '' })).toBe('Upgrade waits for you');
-  });
-  it('falls back to its line when it did nothing yet', () => {
-    expect(activityStrip({ rows: [], questions: [], line: 'No sessions yet' })).toBe('No sessions yet');
   });
 });
 

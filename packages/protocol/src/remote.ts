@@ -1220,7 +1220,8 @@ export const remoteContract = {
     /** Pauses or resumes a companion: paused, it starts no sessions. With `REMOTE_FEATURE_COMPANIONS`. */
     'companion.pause': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean() }), result: z.object({}) },
     /** A companion's tokens (its chat and the sessions it started), today and over the last 7 days. With `REMOTE_FEATURE_COMPANIONS`. */
-    'companion.activity': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ today: z.number(), week: z.number() }) },
+    'companion.activity': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ today: z.number(), week: z.number(), brief: z.object({ schedule: z.string().max(200), last: z.number().nullable(), working: z.boolean() }).optional() }) },
+    'companion.lookNow': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ held: z.string().nullable() }) },
     /** Answers one of a companion's suggestions: Start sends it to the companion, Not now and Never put it away. */
     /** Answers one of a companion's questions (ask_user): a choice sends it the answer, Not now moves it under Later. `text` is your own words, with `REMOTE_FEATURE_COMPANION_OWN_ANSWER`. */
     'companion.question': { params: z.object({ id: z.string().min(1).max(100), questionId: z.string().min(1).max(100), action: z.enum(['answer', 'not-now']), choice: z.string().max(MAX_CHOICE).optional(), text: z.string().trim().min(1).max(MAX_OWN_ANSWER).optional() }), result: z.object({}) },
@@ -1243,7 +1244,9 @@ export const remoteContract = {
     'companion.saveDuty': { params: z.object({ id: z.string().min(1).max(100), proposal: z.string().min(2).max(8000) }), result: z.object({ dutyId: z.string() }) },
     /** A reply from a companion's chat straight to one of its sessions, as your message there; the chat keeps a row of it. */
     // `quote`: the update it replies to; none from a job's thread (`REMOTE_FEATURE_THREAD_RELAY`).
-    'companion.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), text: z.string().trim().min(1).max(MAX_PROMPT_LENGTH), quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional() }), result: z.object({}) },
+    'companion.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), text: z.string().trim().min(1).max(MAX_PROMPT_LENGTH), mode: SendMode.optional(), images: z.array(RemoteImage).max(REMOTE_MAX_IMAGES).optional(), quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional() }), result: z.object({}) },
+    /** Follow a job's Up next without giving up the chat's transcript watch. */
+    'companion.queue': { params: z.object({ chat: SessionId, sessionId: SessionId.nullable() }), result: z.object({}) },
     /** A companion chat's replies sent straight to its sessions, oldest first. */
     'companion.relays': { params: z.object({ sessionId: z.string().min(1).max(200) }), result: z.object({ relays: z.array(RemoteCompanionRelay).max(500) }) },
     /** What you have seen of a companion's jobs, the same as in the computer's windows. With `REMOTE_FEATURE_COMPANION_SEEN`. */

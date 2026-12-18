@@ -113,7 +113,6 @@ export const SETTINGS: readonly Setting[] = [
   field('notifications', 'notifications', 'enabled', onOff),
   field('notifications-reminders', 'notifications', 'reminders', onOff),
   field('notifications-badge-reminders', 'notifications', 'badgeReminders', onOff),
-  choice('notifications-companion-view', 'companionViewHold', { questions: 'Hold everything but questions', all: 'Hold everything', none: 'Hold nothing' }),
   sound('sounds', 'question'),
   sound('sound-needs-you', 'needsYou'),
   sound('sound-finished', 'finished'),

@@ -4,22 +4,8 @@ import { visibleMessages } from './transcript.ts';
 export type ToolUse = Extract<RemoteBlock, { type: 'tool_use' }>;
 type Thinking = Extract<RemoteBlock, { type: 'thinking' }>;
 
-/**
- * The conversation as the phone draws it: your messages, Claude Code's own lines, Claude's text, and runs of tool calls in a row folded into
- * one line ("6 steps · edited 3 files, ran 2 commands"). Thinking between two calls belongs to their run. Pure, so the
- * grouping and the counting are easy to check.
- */
-export type TranscriptItem =
-  | { kind: 'message'; key: string; message: RemoteMessage }
-  /** A line from Claude Code itself: a background task finishing, command output, an interrupt, a compaction. */
-  | { kind: 'notice'; key: string; text: string }
-  | { kind: 'text'; key: string; text: string }
-  | { kind: 'thinking'; key: string; text: string }
-  | { kind: 'image'; key: string }
-  /** A visual Claude drew, where it made it: never folded into a run. */
-  | { kind: 'visual'; key: string; call: ToolUse }
-  /** `steps`: the calls and the thinking between them, in order. */
-  | { kind: 'run'; key: string; steps: Array<ToolUse | Thinking> };
+export type { RemoteTranscriptItem as TranscriptItem } from '@seshboard/protocol/remote-client';
+import type { RemoteTranscriptItem as TranscriptItem } from '@seshboard/protocol/remote-client';
 
 export function transcriptItems(messages: readonly RemoteMessage[]): TranscriptItem[] {
   const items: TranscriptItem[] = [];

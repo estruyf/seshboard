@@ -1,0 +1,49 @@
+import type { ReactNode } from 'react';
+import type { NamedCompanion } from '@seshboard/protocol/client';
+import { useEngineConnection } from '../../engine/useEngine.ts';
+import { editCompanion, pinCompanion, unpinCompanion } from '../../state/companionsStore.ts';
+import { toast } from '../../state/toastStore.ts';
+import { Menu, useMenu } from '../Menu.tsx';
+import { useOpenIn } from '../OpenInButton.tsx';
+import { useActivityMenu } from './useActivityMenu.tsx';
+
+/** Actions shared by the header and its menu. */
+export function useCompanionActions(companion: NamedCompanion) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const openIn = useOpenIn();
+  return {
+    pause: () => void client?.call('companions.setPaused', { id: companion.id, paused: !companion.paused }).catch((e: Error) => toast(`Could not ${companion.paused ? 'resume' : 'pause'} ${companion.name}: ${e.message}`)),
+    notes: () => void openIn(companion.folder).catch((e: Error) => toast(`Could not open the notes: ${e.message}`)),
+    settings: () => editCompanion(companion.id),
+  };
+}
+
+/** The companion's ⋯ menu, with its activity and settings. */
+export function useCompanionMenu(companion: NamedCompanion, actions: ReturnType<typeof useCompanionActions>): { openBelow(el: HTMLElement): void; node: ReactNode } {
+  const menu = useMenu();
+  const activity = useActivityMenu(companion, !!menu.at);
+  const node = menu.at && (
+    <Menu
+      x={menu.at.x}
+      y={menu.at.y}
+      width={280}
+      label={companion.name}
+      onClose={menu.close}
+      entries={[
+        ...activity,
+        { label: companion.paused ? 'Resume' : 'Pause', detail: companion.paused ? undefined : 'It starts no sessions until you resume it', onSelect: actions.pause, data: { 'data-companion-menu-pause': companion.paused ? 'resume' : 'pause' } },
+        { label: 'Notes', onSelect: actions.notes, data: { 'data-companion-menu-notes': true } },
+        { label: 'Settings', onSelect: actions.settings, data: { 'data-companion-menu-settings': true } },
+        companion.pinnedToRail ? { label: 'Unpin from rail', onSelect: () => unpinCompanion(companion.id) } : { label: 'Pin to rail', onSelect: () => pinCompanion(companion.id) },
+      ]}
+    />
+  );
+  return {
+    openBelow: (el) => {
+      const rect = el.getBoundingClientRect();
+      menu.openAt(rect.left, rect.bottom + 4);
+    },
+    node,
+  };
+}

@@ -10,9 +10,6 @@ export interface CompanionThreadState {
   board: Readonly<Record<string, boolean>>;
   setBoard(companionId: string, board: boolean): void;
   setThread(chatSessionId: string, job: string | null): void;
-  /** When each job's newest report came, as the chat's overview reads it, by the chat's session id (the panel's NEW). */
-  newsAt: Readonly<Record<string, Readonly<Record<string, number>>>>;
-  setNewsAt(chatSessionId: string, newsAt: ReadonlyMap<string, number | null>): void;
   /**
    * The job whose question card takes focus when its thread shows, by the chat's session id: set by the clicks that
    * open a thread at its question (Needs you, Waiting for you, a chip, the card's Answer), cleared once the card has it.
@@ -35,14 +32,6 @@ export const useCompanionThread = create<CompanionThreadState>()((set) => ({
       if (job) open[chatSessionId] = job;
       else delete open[chatSessionId];
       return { open };
-    }),
-  newsAt: {},
-  setNewsAt: (chatSessionId, newsAt) =>
-    set((s) => {
-      const next: Record<string, number> = {};
-      for (const [job, at] of newsAt) if (at !== null) next[job] = at;
-      if (JSON.stringify(s.newsAt[chatSessionId] ?? {}) === JSON.stringify(next)) return s;
-      return { newsAt: { ...s.newsAt, [chatSessionId]: next } };
     }),
   askFocus: {},
   openAtQuestion: (chatSessionId, job) =>

@@ -54,7 +54,6 @@ import { SplitPanes } from './components/split/SplitPanes.tsx';
 import { WebPreviewHost } from './components/webPreview/WebPreviewHost.tsx';
 import { BrowserView } from './components/browser/BrowserView.tsx';
 import { followDeletedSessions, followView } from './state/browserViewStore.ts';
-import { useCompanionViewSync } from './state/companionViewActions.ts';
 import { useBrowserTabsSync } from './state/browserTabsSync.ts';
 import { useBrowserFavoritesSync } from './state/browserFavoritesStore.ts';
 import { useBrowserHistorySync } from './state/browserHistory.ts';
@@ -304,7 +303,6 @@ export function App() {
   useBrowserBookmarksSync();
   useBrowserProfilesSync();
   useEffect(followView, []);
-  useCompanionViewSync();
   useEffect(followDeletedSessions, []);
   // Listen for links before telling main the window is ready: main hands over waiting links then.
   useLinksSync();

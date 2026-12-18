@@ -11,8 +11,8 @@ const draw = (signals: IndicatorSignals, mode: 'lively' | 'calm' | 'off' = 'live
 describe('companionIndicator', () => {
   it('idle: no ring, no badge, no motion', () => {
     const i = companionIndicator(idle, 'lively');
-    expect(i).toMatchObject({ ring: 'none', motion: 'still', count: null, unread: false, words: ['idle'] });
-    expect(indicatorTip('Nova', i)).toBe('Nova · idle');
+    expect(i).toMatchObject({ ring: 'none', motion: 'still', count: null, unread: false, words: ['Asleep'] });
+    expect(indicatorTip('Nova', i)).toBe('Nova · Asleep');
     const html = draw(idle);
     expect(html).toContain('data-companion-indicator="none"');
     expect(html).not.toContain('data-companion-ring');
@@ -23,36 +23,36 @@ describe('companionIndicator', () => {
     for (const signals of [{ own: 'running' }, { own: 'idle', started: ['running'] }, { own: 'idle', started: ['background'] }, { own: undefined, starting: true }, { own: 'idle', looking: true }] as const) {
       expect(companionIndicator({ started: [], ...signals } as IndicatorSignals, 'lively')).toMatchObject({ ring: 'working', motion: 'spin' });
     }
-    expect(companionIndicator({ own: 'idle', looking: true, started: [] }, 'lively').words).toEqual(['looking around']);
-    expect(companionIndicator({ own: undefined, starting: true, started: [] }, 'lively').words).toEqual(['starting']);
+    expect(companionIndicator({ own: 'idle', looking: true, started: [] }, 'lively').words).toEqual(['Looking around']);
+    expect(companionIndicator({ own: undefined, starting: true, started: [] }, 'lively').words).toEqual(['Working']);
   });
 
   it('counts the sessions it runs from two, and names them in the tooltip and the label', () => {
     const one = companionIndicator({ own: 'idle', started: ['running', 'idle'] }, 'lively');
     expect(one.count).toBeNull();
-    expect(indicatorTip('Nova', one)).toBe('Nova · working · 1 session running');
+    expect(indicatorTip('Nova', one)).toBe('Nova · Working · 1 session running');
     const two = companionIndicator({ own: 'running', started: ['running', 'background', 'unread'] }, 'lively');
     expect(two.count).toBe(2);
-    expect(indicatorTip('Nova', two)).toBe('Nova · working · 2 sessions running');
-    expect(indicatorLabel('Nova', two)).toBe('Nova, working, 2 sessions running');
+    expect(indicatorTip('Nova', two)).toBe('Nova · Working · 2 sessions running');
+    expect(indicatorLabel('Nova', two)).toBe('Nova, Working, 2 sessions running');
     expect(draw({ own: 'running', started: ['running', 'running'] })).toContain('data-companion-count="2"');
   });
 
-  it('needs you beats working: its own question or a started session waiting, in the attention colour', () => {
+  it('Has a question beats working: its own question or a started session waiting, in the attention colour', () => {
     const own = companionIndicator({ own: 'needs-you', started: ['running'] }, 'lively');
     expect(own).toMatchObject({ ring: 'needs-you', motion: 'pulse' });
-    expect(indicatorTip('Juno', own)).toBe('Juno · needs you · 1 session running');
+    expect(indicatorTip('Juno', own)).toBe('Juno · Has a question · 1 session running');
     const started = companionIndicator({ own: 'idle', started: ['needs-you', 'needs-you'] }, 'lively');
     expect(started.ring).toBe('needs-you');
-    expect(indicatorLabel('Juno', started)).toBe('Juno, needs you, 2 sessions need you');
+    expect(indicatorLabel('Juno', started)).toBe('Juno, Has a question, 2 sessions need you');
     const html = draw({ own: 'needs-you', started: [] });
     expect(html).toContain('border-warn');
     expect(html).toContain('data-companion-ring-pulse');
   });
 
-  it('needs you while it asks on a card of its own', () => {
+  it('Has a question while it asks on a card of its own', () => {
     const i = companionIndicator({ own: 'unread', started: [], asks: true }, 'lively');
-    expect(i).toMatchObject({ ring: 'needs-you', unread: true, words: ['needs you', 'new reply'] });
+    expect(i).toMatchObject({ ring: 'needs-you', unread: true, words: ['Has a question', 'new reply'] });
   });
 
   it('new reply: the unread dot, except where the row has its own or the "?" badge is up', () => {
@@ -61,7 +61,7 @@ describe('companionIndicator', () => {
     expect(draw({ own: 'unread', started: [] })).toContain('data-companion-face-unread');
     expect(draw({ own: 'unread', started: [] }, 'lively', false)).not.toContain('data-companion-face-unread');
     expect(draw({ own: 'unread', started: ['needs-you'] })).not.toContain('data-companion-face-unread');
-    expect(indicatorTip('Nova', companionIndicator({ own: 'unread', started: ['running'] }, 'lively'))).toBe('Nova · working · 1 session running · new reply');
+    expect(indicatorTip('Nova', companionIndicator({ own: 'unread', started: ['running'] }, 'lively'))).toBe('Nova · Working · 1 session running · new reply');
   });
 
   it('Calm turns the working ring slowly and keeps the needs-you ring still', () => {

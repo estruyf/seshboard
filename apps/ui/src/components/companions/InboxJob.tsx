@@ -1,5 +1,5 @@
 import { Clock3, MessageCircle } from 'lucide-react';
-import { jobHiccup } from '@seshboard/protocol/client';
+import { jobHiccup, panelStateLine } from '@seshboard/protocol/client';
 import { shortAge } from '../../lib/format.ts';
 import { useSecondClock } from '../../lib/secondClock.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -45,7 +45,7 @@ function JobLabel({ row, overview, card, question }: RowProps & { card?: boolean
       </span>
       <span className={`flex min-w-0 gap-1.5 text-ui text-muted ${card ? 'flex-col' : 'items-center'}`}>
         {job && !card && <JobState job={job} />}
-        {!job && <span className="text-meta">{state === 'queued' ? 'Queued' : state === 'idle' ? 'Idle' : 'Working'}</span>}
+        {!job && <span className="text-meta">{state === 'queued' ? 'Queued' : panelStateLine(state === 'idle' ? 'idle' : 'working', 0, false)}</span>}
         {preview && <span className={`${question ? 'wrap-break-word text-text' : 'truncate'}`} data-inbox-preview>{running && job && !card ? 'Now: ' : ''}{preview}</span>}
         {card && running && <span className="text-meta text-accent-ink">● now · {minutes} min</span>}
       </span>

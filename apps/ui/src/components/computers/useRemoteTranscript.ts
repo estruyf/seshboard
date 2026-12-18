@@ -22,7 +22,7 @@ export interface RemoteTranscriptState {
  * of its sessions open here takes the watch: each change of the session's `updatedAt` (from its session list) also
  * reads what came after the last message here, so the conversation stays live either way. Nothing while `ref` is null.
  */
-export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { computerId: string; sessionId: string } | null, updatedAt: number | null): RemoteTranscriptState {
+export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { computerId: string; sessionId: string } | null, updatedAt: number | null, watch = true): RemoteTranscriptState {
   const [messages, setMessages] = useState<RemoteMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [status, setStatus] = useState<RemoteTranscriptState['status']>('idle');
@@ -58,13 +58,14 @@ export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { c
         setStatus('error');
       },
     );
-    void callComputer(client, computerId, 'transcript.watch', { sessionId }).catch(() => {});
+    // A companion on that computer needs the connection's one watch for its chat and relays.
+    if (watch) void callComputer(client, computerId, 'transcript.watch', { sessionId }).catch(() => {});
     return () => {
       current = false;
       off();
-      void callComputer(client, computerId, 'transcript.unwatch', { sessionId }).catch(() => {});
+      if (watch) void callComputer(client, computerId, 'transcript.unwatch', { sessionId }).catch(() => {});
     };
-  }, [client, computerId, sessionId]);
+  }, [client, computerId, sessionId, watch]);
 
   // What came since the last message here, each time its session list says it changed.
   useEffect(() => {

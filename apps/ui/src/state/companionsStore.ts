@@ -1,3 +1,4 @@
+import { useSidebarList } from './browserViewStore.ts';
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { moveRailPin, pinToRail, railPinKeys, railPinned, reconcileRemotePins, remotePinKey, remotePinsFor, splitPinKeys, unpinFromRail, type NamedCompanion, type RemoteRailPin } from '@seshboard/protocol/client';
@@ -137,6 +138,7 @@ export async function openCompanion(id: string, focus = false): Promise<void> {
   const sessionId = await ensureCompanionSession(id);
   if (!sessionId) return;
   useSessions.getState().select(sessionId);
+  useSidebarList.getState().setList('sessions');
   if (focus) useDrafts.getState().requestFocus(sessionId, { soft: true });
 }
 

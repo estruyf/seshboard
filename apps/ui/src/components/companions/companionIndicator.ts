@@ -1,4 +1,4 @@
-import type { CompanionAnimations, NamedCompanion } from '@seshboard/protocol/client';
+import { panelStateLine, type CompanionAnimations, type NamedCompanion } from '@seshboard/protocol/client';
 import type { RowStatus } from '../../state/sidebarRows.ts';
 
 /*
@@ -69,13 +69,13 @@ export function companionIndicator(signals: IndicatorSignals, mode: CompanionAni
 
   const words: string[] = [];
   if (needsYou) {
-    words.push('needs you');
+    words.push(panelStateLine('question', 0, false));
     if (waiting > 1) words.push(`${waiting} sessions need you`);
-  } else if (signals.own === 'error' || signals.failed) words.push('ran into a problem');
-  else if (working) words.push(signals.starting ? 'starting' : signals.looking && signals.own !== 'running' && !running ? 'looking around' : 'working');
+  } else if (signals.own === 'error' || signals.failed) words.push(panelStateLine('error', 0, false));
+  else if (working) words.push(panelStateLine(signals.looking && !signals.starting && signals.own !== 'running' && !running ? 'looking' : 'working', 0, false));
   if (running > 0) words.push(`${plural(running, 'session', 'sessions')} running`);
   if (unread) words.push('new reply');
-  if (!words.length) words.push('idle');
+  if (!words.length) words.push(panelStateLine('idle', 0, false));
   return { ring, motion, count: running >= 2 ? running : null, running, unread, words };
 }
 

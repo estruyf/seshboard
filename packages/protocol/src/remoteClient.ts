@@ -22,6 +22,7 @@ export { MAX_SIDE_QUESTION_LENGTH, threadTitle } from './sideQuestionConstants.t
 export { AUTO_MODEL, AUTO_TIERS, tierLabel, type AutoTier } from './autoModel.ts';
 export type { CatchUp, CatchUpNeedKind, CatchUpTests } from './catchUp.ts';
 export * from './remoteConstants.ts';
+export * from './companionRemoteJobs.ts';
 export { companionChatAccess, type CompanionChatAccess } from './remoteCompanionChat.ts';
 export { branchOfBase, isBranchBase, type BranchBase, type WorktreeBase } from './worktreeBase.ts';
 export { remoteBaseChoices, remoteBaseListed, remoteBaseName, remoteFreshBase, type RemoteBaseChoice } from './remoteWorktreeBase.ts';
@@ -46,7 +47,7 @@ export { jobHiccup } from './jobHiccup.ts';
 export { compareJobStart, inJobOrder, type JobStart } from './companionJobOrder.ts';
 export { doneAtOf, readAtOf } from './companionFollowUp.ts';
 export { firstWithJobs, laterLabel, moreRows, trayButtons, trayCounts, trayGroups, trayHeight, trayView, TRAY_LABEL, TRAY_ROWS, TRAY_STATES, type TrayCard, type TrayChoice, type TrayGroups, type TrayQuestion, type TrayState } from './companionTray.ts';
-export { companionPanel, needsCount, sessionPanelStatus, startedComputerOf, startOfDay, type CompanionPanelSections, type PanelSession, type PanelStatus, type StartedLike } from './companionPanel.ts';
+export { companionPanel, needsCount, panelStateLine, sessionPanelStatus, startedComputerOf, startOfDay, type CompanionPanelSections, type PanelSession, type PanelStatus, type StartedLike } from './companionPanel.ts';
 export { parseSessionUpdate, type SessionUpdateView } from './orchestrator.ts';
 export { parseGithubBlocks, withoutContext, type GithubBlock } from './githubContext.ts';
 export type { Pipeline, PipelineClaudeStep, PipelinePushStep, PipelineRunStatus, PipelineStep, PipelineStepStatus, PipelineWait, PushPreview, StepVerdict } from './pipelineSchema.ts';

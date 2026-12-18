@@ -1,4 +1,4 @@
-import type { AvatarState } from '@seshboard/protocol/client';
+import { panelStateLine, type AvatarState } from '@seshboard/protocol/client';
 
 /*
  * Settings › Companions › <name> (#424, boards 11, 12, 16): the page's sections and its sticky index, and the status
@@ -30,14 +30,12 @@ export function activeSectionOf(tops: readonly number[], line: number, atEnd: bo
   return active;
 }
 
-const STATE_WORD: Record<AvatarState, string> = { idle: 'Idle', working: 'Working', question: 'Needs you', done: 'Done', error: 'Ran into a problem', looking: 'Looking around' };
-
 /**
  * The line under its name: "Working · 3 jobs · Proactive · next brief tomorrow 08:30". Paused says so first; no jobs
  * and no mode leave their part out.
  */
 export function companionStatusLine(input: { state: AvatarState; paused: boolean; jobs: number; mode?: string | null; next?: string | null }): string {
-  const parts = [input.paused ? 'Paused' : STATE_WORD[input.state]];
+  const parts = [panelStateLine(input.state, 0, input.paused)];
   if (input.jobs > 0) parts.push(input.jobs === 1 ? '1 job' : `${input.jobs} jobs`);
   if (input.mode) parts.push(input.mode);
   if (input.next) parts.push(input.next);

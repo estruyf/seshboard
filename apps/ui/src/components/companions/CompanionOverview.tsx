@@ -4,6 +4,7 @@ import { JOB_LANES, type CatchUp, type CompanionQuestion, type NamedCompanion } 
 import { trayJobActions } from './companionTrayCards.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { markJobReviewed } from '../../state/useJobReview.ts';
+import { parseRemoteRowId } from '../../state/remoteSelection.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
@@ -66,6 +67,9 @@ export interface JobReviewActions {
 }
 
 export const CompanionOverviewContext = createContext<CompanionOverviewValue | null>(null);
+
+/** The thread only needs the companion's face and the summaries for its jobs. */
+export type ThreadCompanion = Pick<NamedCompanion, 'name' | 'color' | 'body' | 'appearance' | 'started'>;
 
 /** The review state's dot and words, as the sessions view draws a finished session you haven't read (To review). */
 export const REVIEW_DOT = 'bg-unread';
@@ -208,7 +212,7 @@ function ThreadHeader({ job, onOpenSession, onClose, back }: { job: ChatJob; onO
           {job.title}
         </h2>
         <span className="flex min-w-0 items-center gap-1.5 truncate text-meta text-muted">
-          <JobState job={job} />· {job.project} {job.branch && `on ${job.branch}`} as {job.id.slice(0, 8)}
+          <JobState job={job} />· {job.project} {job.branch && `on ${job.branch}`} as {(parseRemoteRowId(job.id)?.sessionId ?? job.id).slice(0, 8)}
         </span>
       </span>
       {job.pr && <JobPrChip job={job.id} pr={job.pr} />}
@@ -255,7 +259,7 @@ export function threadStepKey(event: KeyboardEvent<HTMLElement>, nav: CompanionO
  * The pinned line under the header, in the companion's tint: its head, "Started by Nova from your message: “…”", and
  * See, which closes the thread and scrolls the overview to that message.
  */
-function StartedByLine({ companion, from, onSee }: { companion: NamedCompanion; from: StartedFrom | null; onSee(key: string): void }) {
+function StartedByLine({ companion, from, onSee }: { companion: ThreadCompanion; from: StartedFrom | null; onSee(key: string): void }) {
   return (
     <div className="mx-3 mb-1 flex min-w-0 shrink-0 items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--companion)_12%,transparent)] py-1 pr-1 pl-2 text-meta" style={companionColorVars(companion.color)} data-companion-tint data-job-thread-started={from?.key ?? ''}>
       <span className="relative size-4 shrink-0" aria-hidden>
@@ -291,7 +295,7 @@ export function ThreadHistory({ messages, seen, job, companion, about, render, f
   messages: readonly RenderItem[];
   seen: number;
   job: ChatJob;
-  companion: NamedCompanion;
+  companion: ThreadCompanion;
   about: ReadonlyMap<string, readonly string[]>;
   render(item: RenderItem, header?: ReactNode): ReactNode;
   flash: string | null;
@@ -335,7 +339,7 @@ export function ThreadHistory({ messages, seen, job, companion, about, render, f
 }
 
 /** The switch above the thread's message box: "The session" or "Ask Nova instead", remembered per companion. */
-function SendToSwitch({ companion, value, onChange }: { companion: NamedCompanion; value: ThreadTarget; onChange(value: ThreadTarget): void }) {
+function SendToSwitch({ companion, value, onChange }: { companion: ThreadCompanion; value: ThreadTarget; onChange(value: ThreadTarget): void }) {
   return (
     <SegmentedControl<ThreadTarget>
       mode="radio"
@@ -371,7 +375,7 @@ export function ThreadPane({
   scrollRef,
 }: {
   job: ChatJob;
-  companion: NamedCompanion;
+  companion: ThreadCompanion;
   /** The message it started from (`startedFrom`). */
   from: StartedFrom | null;
   back: boolean;

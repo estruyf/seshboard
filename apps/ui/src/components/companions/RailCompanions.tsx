@@ -1,9 +1,8 @@
 import { Monitor } from 'lucide-react';
 import { useMemo, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
-import { isRemotePinKey, RAIL_PIN_LIMIT, railPinned, remotePinKey, type AvatarState, type NamedCompanion } from '@seshboard/protocol/client';
-import { pinCompanion, pinRemoteCompanion, unpinCompanion, unpinRemoteCompanion, useCompanions } from '../../state/companionsStore.ts';
-import { useCompanionView } from '../../state/companionViewStore.ts';
-import { enterCompanionView, leaveCompanionView } from '../../state/companionViewActions.ts';
+import { isRemotePinKey, panelStateLine, RAIL_PIN_LIMIT, railPinned, remotePinKey, type AvatarState, type NamedCompanion } from '@seshboard/protocol/client';
+import { useSidebarList } from '../../state/browserViewStore.ts';
+import { openCompanion, pinCompanion, pinRemoteCompanion, unpinCompanion, unpinRemoteCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { remoteCompanionState, type RailRemoteCompanion } from '../../state/remoteCompanions.ts';
 import { openRow, useShownRowId } from '../../state/useRemoteRows.ts';
@@ -12,7 +11,6 @@ import { useDrafts } from '../../state/draftsStore.ts';
 import { parseRemoteRowId } from '../../state/remoteSelection.ts';
 import { remoteSessionDraftKey } from '../../state/remoteDrafts.ts';
 import { useComputerTint } from '../computers/ComputerChip.tsx';
-import { companionColorVars } from './companionAsk.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { Menu } from '../Menu.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -32,21 +30,15 @@ export interface RailSlotProps {
   dragging: boolean;
 }
 
-/**
- * A companion pinned to the rail: its 32px face with its live state, moving as in the sidebar, and the "?" badge (the initial and its status dot
- * for Plain initial). A click enters its view (`companionView.ts`); the tooltip and the label say its name and state;
- * drag it anywhere on the rail, as an item; the context menu unpins it. In another companion's view it keeps its face
- * but doesn't loop (`quiet`).
- */
-export function RailCompanion({ companion, face, slot, quiet = false }: { companion: NamedCompanion; face: AvatarState; slot: RailSlotProps; quiet?: boolean }) {
-  const inView = useCompanionView((s) => s.id === companion.id);
-  const chatOpen = useSessions((s) => s.view === 'session' && companion.sessionId !== null && s.selectedId === companion.sessionId);
-  const selected = inView || chatOpen;
+/** A pinned companion is selected only while its chat is the active pane. */
+export function RailCompanion({ companion, face, slot }: { companion: NamedCompanion; face: AvatarState; slot: RailSlotProps }) {
+  const selected = useSessions((s) => s.view === 'session' && companion.sessionId !== null && s.selectedId === companion.sessionId);
   const starting = useCompanions((s) => s.starting.has(companion.id));
   const moment = useCompanionMoment(companion);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   // Its state at a glance: a ring while it works, the attention ring while it needs you, the unread dot (#424).
   const indicator = useCompanionIndicator(companion, useStatusOf());
+  const label = { words: [panelStateLine(face, indicator.running, companion.paused)] };
   const onContextMenu = (event: MouseEvent<HTMLButtonElement>) => {
     // Its own menu, not the rail's Customize menu.
     event.preventDefault();
@@ -59,26 +51,24 @@ export function RailCompanion({ companion, face, slot, quiet = false }: { compan
         type="button"
         {...slot.drag}
         {...slot.roving}
-        aria-label={indicatorLabel(companion.name, indicator)}
+        aria-label={indicatorLabel(companion.name, label)}
         aria-current={selected ? 'page' : undefined}
         aria-busy={starting || undefined}
-        data-tooltip={indicatorTip(companion.name, indicator)}
+        data-tooltip={indicatorTip(companion.name, label)}
         data-tooltip-placement="right"
         data-nav-companion={companion.name}
         data-nav-companion-slot={slot.slot}
         data-companion-face={face}
         data-selected={selected || undefined}
-        data-companion-view-on={inView || undefined}
-        onClick={() => void enterCompanionView(companion.id, { focus: true })}
+        onClick={() => void openCompanion(companion.id, true)}
         onContextMenu={onContextMenu}
         onKeyDown={(event) => menuKey(event, setMenu)}
         className={`relative flex size-9 shrink-0 items-center justify-center rounded-[9px] ${selected ? 'bg-selected' : 'hover:bg-border/50'} ${slot.dragging ? 'shadow-lg ring-1 ring-border' : ''}`}
       >
         {slot.mark && <span aria-hidden className={`pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-accent-ink ${slot.mark === 'before' ? '-top-[3px]' : '-bottom-[3px]'}`} data-nav-drop={slot.mark} />}
-        {/* In its view the bar at the rail's edge is in its colour (`--companion-light`/`-dark`, as its answers' boxes). */}
-        {selected && <span aria-hidden className={`absolute inset-y-2 -left-2 w-[3px] rounded-r ${inView ? '' : 'bg-text'}`} style={inView ? companionColorVars(companion.color) : undefined} data-companion-bar={inView || undefined} data-nav-current />}
+        {selected && <span aria-hidden className="absolute inset-y-2 -left-2 w-[3px] rounded-r bg-text" data-nav-current />}
         <CompanionIndicatorView indicator={indicator} ring="chrome">
-          <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop={!quiet} moments={!quiet} moment={moment} className="[&_.ring-sidebar]:ring-chrome" />
+          <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop moments moment={moment} className="[&_.ring-sidebar]:ring-chrome" />
         </CompanionIndicatorView>
       </button>
       {menu && (
@@ -89,7 +79,7 @@ export function RailCompanion({ companion, face, slot, quiet = false }: { compan
           label={companion.name}
           onClose={() => setMenu(null)}
           entries={[
-            { label: `Open ${companion.name}`, onSelect: () => void enterCompanionView(companion.id), data: { 'data-nav-companion-open': true } },
+            { label: `Open ${companion.name}`, onSelect: () => void openCompanion(companion.id, true), data: { 'data-nav-companion-open': true } },
             { label: 'Unpin from rail', onSelect: () => unpinCompanion(companion.id), data: { 'data-nav-companion-unpin': true } },
           ]}
         />
@@ -108,13 +98,8 @@ function menuKey(event: KeyboardEvent<HTMLButtonElement>, open: (at: { x: number
   }
 }
 
-/**
- * Opens a pinned remote companion as its sidebar row does: its chat on that computer, by its remote row. There is no
- * companion view for another computer's companion (it needs that computer's jobs and sessions), so a companion view
- * here closes first. Offline or without a chat yet, it says so.
- */
 export function openRailRemoteCompanion(remote: Pick<RailRemoteCompanion, 'offline' | 'computerName' | 'pin' | 'entry'>): void {
-  if (remote.offline) {
+  if (remote.offline && !remote.entry?.rowId) {
     toast(`${remote.computerName} is offline`);
     return;
   }
@@ -123,8 +108,8 @@ export function openRailRemoteCompanion(remote: Pick<RailRemoteCompanion, 'offli
     toast(`${remote.pin.name} has no chat on ${remote.computerName} yet`);
     return;
   }
-  if (useCompanionView.getState().id !== null) leaveCompanionView({ restore: false });
   openRow(rowId);
+  useSidebarList.getState().setList('sessions');
   // Its chat's box takes the cursor once it shows, unless a dialog or a permission card holds it.
   const ref = parseRemoteRowId(rowId);
   if (ref) useDrafts.getState().requestFocus(remoteSessionDraftKey(ref.computerId, ref.sessionId), { soft: true });
@@ -138,7 +123,7 @@ export function openRailRemoteCompanion(remote: Pick<RailRemoteCompanion, 'offli
  */
 export function RailRemoteCompanion({ remote, slot }: { remote: RailRemoteCompanion; slot: RailSlotProps }) {
   const shown = useShownRowId();
-  const selected = !remote.offline && remote.entry?.rowId != null && shown === remote.entry.rowId;
+  const selected = remote.entry?.rowId != null && shown === remote.entry.rowId;
   const mode = useCompanionMotionMode();
   const tint = useComputerTint(remote.pin.computerId);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -146,7 +131,7 @@ export function RailRemoteCompanion({ remote, slot }: { remote: RailRemoteCompan
   const look = remote.entry?.look ?? { name: remote.pin.name, appearance: remote.pin.appearance, body: remote.pin.body, color: remote.pin.color };
   const name = remote.entry?.name ?? remote.pin.name;
   const where = `on ${remote.computerName}`;
-  const words = remote.offline ? [`${remote.computerName} is offline`] : (live?.indicator.words ?? ['idle']);
+  const words = remote.offline ? [`${remote.computerName} is offline`] : [panelStateLine(live?.face ?? 'idle', live?.indicator.running ?? 0, !!remote.entry?.paused)];
   const tip = remote.offline ? `${remote.computerName} is offline` : [name, where, ...words].join(' · ');
   const label = [name, where, ...words].join(', ');
   const indicator = live && !remote.offline ? live.indicator : { ring: 'none' as const, motion: 'still' as const, count: null, running: 0, unread: false, words };

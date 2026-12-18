@@ -121,7 +121,7 @@ describe('settingsOrigin', () => {
 
 describe('back and forward through a companion’s job threads', () => {
   it('makes each thread opened beside the chat a step of its own, and closing it another', () => {
-    const chat = { view: 'session' as const, layout: leaf('chat'), active: 'chat', companion: 'nova' };
+    const chat = { view: 'session' as const, layout: leaf('chat'), active: 'chat' };
     let h = record(emptyHistory, chat, 1_000);
     h = record(h, { ...chat, thread: 'job-a' }, 5_000);
     h = record(h, { ...chat, thread: 'job-b' }, 9_000);

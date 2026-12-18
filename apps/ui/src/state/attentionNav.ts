@@ -1,5 +1,6 @@
 import { attentionModeNeedsNotifications, withAttentionMode, withSoundColumn, type AttentionMode, type PermissionRequest, type SessionHostInfo } from '@seshboard/protocol/client';
 import { RENDER_COUNTS } from '../lib/renderCounts.ts';
+import { useComputers } from './computersStore.ts';
 import { nextWaiting } from './attention.ts';
 import { useHosts } from './hostsStore.ts';
 import { useCatchUp } from './catchUpStore.ts';
@@ -43,6 +44,10 @@ export function goToNextWaiting(): void {
  */
 if (RENDER_COUNTS && typeof window !== 'undefined') {
   const smoke = ((window as unknown as { __smoke?: Record<string, unknown> }).__smoke ??= {});
+  smoke.computerOffline = (id: string, offline: boolean) => {
+    const { status, setStatus } = useComputers.getState();
+    if (status) setStatus({ ...status, computers: status.computers.map((c) => c.id === id ? { ...c, state: offline ? 'offline' : 'connected' } : c) });
+  };
   const seeded: { hosts: string[]; requests: string[]; unread: string[] } = { hosts: [], requests: [], unread: [] };
   const host = (sessionId: string, state: SessionHostInfo['state'], error: string | null = null): SessionHostInfo => ({
     sessionId,

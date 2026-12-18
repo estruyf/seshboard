@@ -1,5 +1,6 @@
-import { avatarState, BODY_LABELS, inJobOrder, companionMention, computerSlug, isSameOrInside, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
+import { avatarState, BODY_LABELS, companionMention, computerSlug, isSameOrInside, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
+import { panelStateLine } from '@seshboard/protocol/client';
 
 /*
  * Companions (#424): the rules the sidebar section, the session header and the palette share. Pure, so tests import it.
@@ -45,7 +46,7 @@ export function companionEntries(companions: readonly Pick<NamedCompanion, 'fold
 export interface CompanionRowState {
   /** The icon's state: its own session's, or Needs you when one of its sessions waits on you. */
   status: RowStatus;
-  /** "New reply · 2 working", or "Idle"; "Not started" without a session. */
+  /** "New reply · 2 working", or "Asleep"; "Not started" without a session. */
   line: string;
   /**
    * Its own chat has a reply you haven't read (a summary after a Session update, say), or a card it put there on its
@@ -67,7 +68,7 @@ export function companionRowState(own: RowStatus | undefined, hasSession: boolea
   // What waits on you is named on lines of its own under the row, so the line says the rest.
   const ownWord = own === 'needs-you' || asks ? 'Needs you' : own === 'running' ? 'Working' : unread ? 'New reply' : null;
   const parts = [ownWord, working ? `${working} working` : null].filter(Boolean);
-  return { status, line: parts.length ? parts.join(' · ') : 'Idle', unread, needs };
+  return { status, line: parts.length ? parts.join(' · ') : panelStateLine('idle', 0, false), unread, needs };
 }
 
 /** A companion the `@` list offers: one here, or one on another paired computer (#424). */
@@ -143,90 +144,6 @@ export function companionAddressIn(text: string, companions: readonly LocalPickS
 }
 
 /**
- * How a session a companion started is doing, as its Activity says it: finished and not read yet is to review, read with
- * work still pending (`followUpOf`) to follow up.
- */
-export type ActivityState = 'working' | 'waiting' | 'review' | 'follow-up' | 'done' | 'failed';
-export const ACTIVITY_WORD: Record<ActivityState, string> = { working: 'Working', waiting: 'Waiting for you', review: 'To review', 'follow-up': 'Follow up', done: 'Done', failed: 'Failed' };
-
-/** A row of the Activity feed: a session it started, newest first. */
-export interface ActivityRow {
-  sessionId: string;
-  title: string;
-  projectRoot: string;
-  kind: 'worker' | 'orchestrator';
-  state: ActivityState;
-  startedAt: number;
-}
-
-/**
- * A companion's Activity (#424, section 7): the sessions it started with how each is doing, newest first, and the
- * questions waiting for you in its own chat or in those sessions (by session, oldest first). `reviewOf` says which
- * finished ones are to review or to follow up (`useJobReviews`); without it, an unread one is to review.
- */
-export function companionActivity(
-  companion: Pick<NamedCompanion, 'sessionId' | 'started'>,
-  statusOf: (sessionId: string) => RowStatus | undefined,
-  waiting: ReadonlyArray<{ sessionId: string; createdAt: number }>,
-  reviewOf: (sessionId: string) => 'to-review' | 'follow-up' | 'done' | null | undefined = () => undefined,
-): { rows: ActivityRow[]; questions: Array<{ sessionId: string; own: boolean }>; line: string } {
-  // The jobs' order (`compareJobStart`), as the panel and the job tray: a row stays put while its session works.
-  const rows = inJobOrder(companion.started, (s) => ({ id: s.sessionId, startedAt: s.startedAt }))
-    .map((s): ActivityRow => {
-      const status = statusOf(s.sessionId);
-      const review = reviewOf(s.sessionId);
-      const state: ActivityState =
-        status === 'running' || status === 'background' ? 'working' : status === 'needs-you' ? 'waiting' : status === 'error' ? 'failed' : review === 'done' ? 'done' : status === 'unread' || review === 'to-review' ? 'review' : review === 'follow-up' ? 'follow-up' : 'done';
-      return { sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, kind: s.kind, state, startedAt: s.startedAt };
-    });
-  const mine = new Set([...(companion.sessionId ? [companion.sessionId] : []), ...companion.started.map((s) => s.sessionId)]);
-  const seen = new Set<string>();
-  const questions = [...waiting]
-    .sort((a, b) => a.createdAt - b.createdAt)
-    .filter((w) => mine.has(w.sessionId) && !seen.has(w.sessionId) && seen.add(w.sessionId))
-    .map((w) => ({ sessionId: w.sessionId, own: w.sessionId === companion.sessionId }));
-  const count = (state: ActivityState) => rows.filter((r) => r.state === state).length;
-  const parts = [
-    count('working') ? `${count('working')} working` : null,
-    questions.length ? `${questions.length} waiting for you` : null,
-    count('review') ? `${count('review')} to review` : null,
-    count('follow-up') ? `${count('follow-up')} to follow up` : null,
-    count('failed') ? `${count('failed')} failed` : null,
-  ].filter(Boolean);
-  return { rows, questions, line: parts.length ? parts.join(' · ') : rows.length ? 'Nothing running' : 'No sessions yet' };
-}
-
-/**
- * The Activity folded to one line in a companion's view (#424, board 8): what it did last, newest first ("Started Docs:
- * new pages · asked you something · finished Date library check"), at most `max` parts; its line when it did nothing yet.
- */
-export function activityStrip(activity: { rows: readonly ActivityRow[]; questions: ReadonlyArray<{ own: boolean }>; line: string }, max = 3): string {
-  const parts: string[] = [];
-  if (activity.questions.some((q) => q.own)) parts.push('asked you something');
-  for (const row of activity.rows) {
-    if (parts.length >= max) break;
-    parts.push(row.state === 'working' ? `Started ${row.title}` : row.state === 'waiting' ? `${row.title} waits for you` : row.state === 'failed' ? `${row.title} failed` : row.state === 'follow-up' ? `${row.title} to follow up` : `finished ${row.title}`);
-  }
-  if (!parts.length) return activity.line;
-  const text = parts.join(' · ');
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-/** Which of its sessions the Activity lists: the ones that need attention (Active), or all of them. */
-export type ActivityFilter = 'active' | 'all';
-
-/**
- * The rows the Activity's Started list shows under a filter. Active keeps the sessions working, waiting for you, to
- * review or to follow up; done and failed ones are hidden (failed still shows in the card's line), and `hidden` counts
- * them for the heading.
- */
-export function filterActivityRows(rows: readonly ActivityRow[], filter: ActivityFilter): { shown: ActivityRow[]; hidden: number } {
-  if (filter === 'all') return { shown: [...rows], hidden: 0 };
-  const shown = rows.filter((r) => r.state === 'working' || r.state === 'waiting' || r.state === 'review' || r.state === 'follow-up');
-  return { shown, hidden: rows.length - shown.length };
-}
-
-/**
  * A companion's face now (#424), from what is known already: its own session's row (needs you, running, failed,
  * finished and unread), the sessions it started, whether its session is starting, and its background look (running, or
  * its last one failed). One state by `avatarState`'s priority. Done clears as its session's unread does, when you open it.
@@ -242,9 +159,6 @@ export function companionAvatarState(companion: Pick<NamedCompanion, 'sessionId'
     done: own === 'unread',
   });
 }
-
-/** The face an Activity entry shows: the state that entry stands for, not the companion's now. */
-export const ACTIVITY_AVATAR: Record<ActivityState, AvatarState> = { working: 'working', waiting: 'question', review: 'done', 'follow-up': 'done', done: 'done', failed: 'error' };
 
 /** The body picker shows for a playful face only: the plain initial has no body. */
 export const showsBody = (appearance: CompanionAppearance): boolean => appearance === 'face';

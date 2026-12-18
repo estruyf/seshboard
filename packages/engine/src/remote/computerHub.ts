@@ -485,7 +485,7 @@ export function pairingMessage(error: unknown): string {
 }
 
 /** The requests from here that start a turn in a session there: its end is unread here (`RemoteReadState`). */
-const TURNS_FROM_HERE: ReadonlySet<ComputerMethod> = new Set<ComputerMethod>(['session.create', 'session.send', 'session.queue.sendNow', 'session.respond']);
+const TURNS_FROM_HERE: ReadonlySet<ComputerMethod> = new Set<ComputerMethod>(['session.create', 'session.send', 'companion.relay', 'session.queue.sendNow', 'session.respond']);
 
 /**
  * The session a request from here makes mine there (`isMine`): the one New session or Run on started, or the one it
@@ -504,6 +504,7 @@ export function mineOf(method: ComputerMethod, params: unknown, result: unknown,
     case 'session.create':
       return id(result, 'sessionId');
     case 'session.send':
+    case 'companion.relay':
     case 'session.queue.sendNow':
     case 'limits.resume':
       return id(params, 'sessionId');

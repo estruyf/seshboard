@@ -1,4 +1,4 @@
-import { companionPanel, faceSvg, facePaint, isCompanionBody, isCompanionColor, sessionPanelStatus } from '@seshboard/protocol/remote-client';
+import { companionPanel, faceSvg, facePaint, isCompanionBody, isCompanionColor, panelStateLine, sessionPanelStatus } from '@seshboard/protocol/remote-client';
 import type { AvatarState, PanelSession, PanelStatus, RemoteCompanion, RemoteCompanionAsk, RemoteSessions, StartedLike } from '@seshboard/protocol/remote-client';
 
 /*
@@ -49,10 +49,10 @@ export function companionBadge(companion: Pick<ListedCompanion, 'sessionKey' | '
   return prompts.filter((p) => mine.has(p.sessionId)).length + (companion.suggestions?.length ?? 0);
 }
 
-/** The line under its name: "Paused", "Needs you · 2 working", "New reply", "2 working · 1 needs you", "Working" or "Idle". */
+/** The companion's state, with the jobs working or waiting on you. */
 export function companionLine(companion: Pick<RemoteCompanion, 'state' | 'paused' | 'working' | 'needsYou' | 'sessionId' | 'asks'> & { unread?: boolean }): string {
   const parts = [companion.asks ? 'Needs you' : companion.unread ? 'New reply' : null, companion.working ? `${companion.working} working` : null, companion.needsYou ? `${companion.needsYou} need${companion.needsYou === 1 ? 's' : ''} you` : null].filter(Boolean);
-  const state = parts.length ? parts.join(' · ') : !companion.sessionId ? 'Not started' : companion.state === 'working' ? 'Working' : companion.state === 'needs-you' ? 'Needs you' : 'Idle';
+  const state = parts.length ? parts.join(' · ') : !companion.sessionId ? 'Not started' : panelStateLine(companion.state === 'needs-you' ? 'question' : companion.state === 'working' ? 'working' : 'idle', 0, false);
   return companion.paused ? `Paused · ${state}` : state;
 }
 

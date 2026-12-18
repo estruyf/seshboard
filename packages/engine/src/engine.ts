@@ -4808,7 +4808,8 @@ export function createEngine(options: EngineOptions): Engine {
         relays: (sessionId) => companions.relays(sessionId),
         seen: (id) => companions.seen(id),
         markSeen: (id, seen) => companions.markSeen(id, seen),
-        relay: async (id, sessionId, text, quote) => void (await relayToSession({ id, sessionId, text, quote })),
+        lookNow: (id) => companions.lookNow(id),
+        relay: async (id, sessionId, text, quote, mode = 'queue', attachments = []) => void (await relayToSession({ id, sessionId, text, quote, mode, attachments })),
         activity: (id) => {
           const a = companions.activity(id);
           return { today: a.own.today + a.started.today, week: a.own.week + a.started.week };

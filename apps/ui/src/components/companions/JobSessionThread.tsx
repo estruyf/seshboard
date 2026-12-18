@@ -46,7 +46,7 @@ import { newSessionOnFromSelection } from '../computers/remoteActions.ts';
 /** Within this many px of the bottom counts as at the end: the thread follows, and reading it can count. */
 const AT_END_PX = 24;
 
-export function JobSessionThread({ job, status, relays, onReply, onPrompt }: { job: string; status: RowStatus | undefined; relays: readonly CompanionRelay[]; /** Reply on its final message: quotes it into the thread's box, to the session. */ onReply?(text: string): void; /** A visual's `sendPrompt`: the text in the thread's box, to the session. */ onPrompt(text: string): void }) {
+export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch = true }: { job: string; status: RowStatus | undefined; relays: readonly CompanionRelay[]; watch?: boolean; /** Reply on its final message: quotes it into the thread's box, to the session. */ onReply?(text: string): void; /** A visual's `sendPrompt`: the text in the thread's box, to the session. */ onPrompt(text: string): void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const computers = useComputers((s) => s.status?.computers);
@@ -55,7 +55,7 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt }: { j
   const remoteSession = remoteSessionOf(source, lists);
   const local = useTranscript(source.kind === 'local' ? job : null);
   const remoteRef = useMemo(() => (source.kind === 'remote' ? { computerId: source.computerId, sessionId: source.sessionId } : null), [source]);
-  const remote = useRemoteTranscript(client, remoteRef, remoteSession?.updatedAt ?? null);
+  const remote = useRemoteTranscript(client, remoteRef, remoteSession?.updatedAt ?? null, watch);
   const localSummary = useSessions((s) => (source.kind === 'local' ? (s.sessions.get(job) ?? null) : null));
   // A remote session's own unread and last change, from its computer's list: what the read rule needs.
   const summary = source.kind === 'local' ? localSummary : remoteSession ? { unread: remoteSession.unread, updatedAt: remoteSession.updatedAt } : null;

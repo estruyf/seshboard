@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   toBase64Url,
+  lookScheduleLine,
   type CardActionKind,
   type CompanionCard,
   type RemoteCompanionCard,
@@ -268,6 +269,7 @@ export interface RemoteHubOptions {
     setPaused(id: string, paused: boolean): void;
     notes(id: string, path?: string): string;
     activity(id: string): { today: number; week: number };
+    lookNow?(id: string): Promise<string | null>;
     answer(id: string, suggestionId: string, action: 'start' | 'not-now' | 'never'): Promise<void>;
     /** Answers one of its questions (ask_user): a choice, your own words (`text`), or Not now. */
     answerQuestion(id: string, questionId: string, action: 'answer' | 'not-now', choice?: string, text?: string): Promise<void>;
@@ -279,7 +281,7 @@ export interface RemoteHubOptions {
     seen?(id: string): Record<string, number>;
     markSeen?(id: string, seen: Readonly<Record<string, number>>): void;
     /** Sends a reply from a companion's chat straight to one of its sessions, and keeps the chat's row of it. */
-    relay?(id: string, sessionId: string, text: string, quote?: { key: string; excerpt: string }): Promise<void>;
+    relay?(id: string, sessionId: string, text: string, quote?: { key: string; excerpt: string }, mode?: SendMode, images?: RemoteImage[]): Promise<void>;
     /** Its cards in its chat (#424, board 23), and a button on one. */
     cards?(id: string): readonly CompanionCard[];
     cardAction?(id: string, cardId: string, action: CardActionKind, item?: number): Promise<void>;
@@ -447,6 +449,7 @@ export function remoteAppOrigins(appUrl: string, previewApp: boolean): string[] 
 /** What a phone watches: one transcript at a time. */
 interface Watch {
   sessionId: string;
+  job?: string | null;
   stop(): void;
 }
 
@@ -761,7 +764,7 @@ export class RemoteHub {
   }
 
   upNextChanged(sessionId: string, queue: QueuedMessage[]): void {
-    for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('upNext.changed', { sessionId, queue });
+    for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId || watch.job === sessionId) phone.emit('upNext.changed', { sessionId, queue });
   }
 
   /**
@@ -1942,7 +1945,18 @@ export class RemoteHub {
         this.log('info', `Remote: ${device.name} ${paused ? 'paused' : 'resumed'} a companion`);
         return {};
       },
-      'companion.activity': ({ id }) => this.companions().activity(id),
+      'companion.activity': ({ id }) => {
+        const companions = this.companions();
+        const tokens = companions.activity(id);
+        const c = companions.lookNow && companions.list().find((c) => c.id === id);
+        if (!c) return tokens;
+        return { ...tokens, brief: { schedule: c.work.mode === 'on-demand' ? 'off (on demand)' : lookScheduleLine(c.look), last: c.lastLookAt, working: c.looking } };
+      },
+      'companion.lookNow': async ({ id }) => {
+        const lookNow = this.companions().lookNow;
+        if (!lookNow) throw new RpcError('UNSUPPORTED', 'This computer can’t run a brief');
+        return { held: await lookNow(id) };
+      },
       'companion.question': async ({ id, questionId, action, choice, text }) => {
         try {
           await this.companions().answerQuestion(id, questionId, action, choice, text);
@@ -1988,12 +2002,23 @@ export class RemoteHub {
         }
         return {};
       },
-      'companion.relay': async ({ id, sessionId, text, quote }) => {
+      'companion.queue': ({ chat, sessionId }, phone) => {
+        const watch = this.watches.get(phone);
+        if (watch?.sessionId !== chat) return {};
+        if (sessionId) {
+          this.checkSession(sessionId);
+          phone.emit('upNext.changed', { sessionId, queue: this.options.upNext(sessionId) });
+        }
+        watch.job = sessionId;
+        return {};
+      },
+      'companion.relay': async ({ id, sessionId, text, quote, mode = 'queue', images = [] }) => {
         const relay = this.companions().relay;
         if (!relay) throw new RpcError('NOT_FOUND', 'This computer can’t send a reply straight to a session');
         this.checkSession(sessionId);
+        checkAttachments(images, []);
         try {
-          await relay(id, sessionId, text, quote);
+          await relay(id, sessionId, text, quote, mode, images);
         } catch (error) {
           if (error instanceof RpcError) throw error;
           throw new RpcError('INVALID_PARAMS', (error as Error).message);

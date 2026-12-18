@@ -39,7 +39,7 @@ export interface CompanionChatValue {
 export const CompanionChatContext = createContext<CompanionChatValue | null>(null);
 
 /** A 14px head: the 16px face, drawn a little smaller. */
-export function SmallHead({ companion }: { companion: NamedCompanion }) {
+export function SmallHead({ companion }: { companion: Pick<NamedCompanion, 'name' | 'color' | 'body' | 'appearance'> }) {
   return (
     <span className="relative size-3.5 shrink-0" aria-hidden>
       <span className="absolute top-0 left-0 origin-top-left scale-[0.875]">

@@ -53,7 +53,7 @@ export function useJobReviews(companion: Pick<NamedCompanion, 'id' | 'started'> 
   const sessions = useSessions((s) => (on ? s.sessions : NONE_MAP));
   const seen = useCompanionSeen(companion?.id ?? null);
   const rows = useRows((s) => (on ? s.byId : NONE_MAP));
-  // A job on a paired computer: its row from that computer's lists (Done there too), only in a companion's view.
+  // A job on a paired computer: its row from that computer's lists (Done there too), only in a companion's inbox.
   const computers = useComputers((s) => (on ? (s.status?.computers ?? NO_COMPUTERS) : NO_COMPUTERS));
   const lists = useComputers((s) => (on ? s.lists : NONE_MAP));
   const doneThere = useComputers((s) => (on ? s.done : NONE_MAP));

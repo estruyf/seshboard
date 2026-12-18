@@ -2,8 +2,7 @@ import { AVATAR_STATE_WORDS, type AvatarState } from './companionFaces.ts';
 import { enteredGroup, inGroupOrder, type GroupEntries, type JobGroup } from './companionJobOrder.ts';
 
 /*
- * The panel of a companion's view (#424, board 8): its header lines, and its world in sections (what needs you, what
- * runs, what finished today). Shared by the app's panel and the phone's, so both sort the same sessions the same way.
+ * Shared companion header lines and session status, plus the phone's job sections.
  * Plain TypeScript, no zod.
  */
 

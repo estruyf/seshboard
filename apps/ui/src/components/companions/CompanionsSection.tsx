@@ -1,3 +1,4 @@
+import { panelStateLine } from '@seshboard/protocol/client';
 import { MoreHorizontal, Plus } from 'lucide-react';
 import { useMemo, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { Computer } from '@seshboard/protocol/client';
@@ -10,9 +11,10 @@ import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { useComputers } from '../../state/computersStore.ts';
 import { pinOf, remoteCompanionEntries, remoteCompanionState, type RemoteCompanionEntry } from '../../state/remoteCompanions.ts';
 import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
-import { openRow, useShownRowId } from '../../state/useRemoteRows.ts';
+import { useShownRowId } from '../../state/useRemoteRows.ts';
+import { openRailRemoteCompanion } from './RailCompanions.tsx';
 import { ComputerChip } from '../computers/ComputerChip.tsx';
-import { enterCompanionView, openCompanionQuestion } from '../../state/companionViewActions.ts';
+import { openCompanionQuestion } from '../../state/companionNavigation.ts';
 import { editCompanion, openCompanion, pinCompanion, pinRemoteCompanion, unpinCompanion, unpinRemoteCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
@@ -152,9 +154,9 @@ function RemoteCompanionRow({ entry }: { entry: RemoteCompanionEntry }) {
   const pins = useRailPinKeys();
   const pinned = pins.includes(entry.key);
   const menu = useMenu();
-  const line = entry.offline ? 'Offline' : entry.paused ? `Paused · ${state.line}` : state.line;
+  const line = entry.offline ? `${entry.computerName} is offline` : panelStateLine(face, indicator.running, entry.paused);
   const open = () => {
-    if (entry.rowId) openRow(entry.rowId);
+    openRailRemoteCompanion({ entry, pin: pinOf(entry), computerName: entry.computerName, offline: entry.offline });
   };
   const openMenu = (event: MouseEvent) => {
     event.preventDefault();
@@ -245,9 +247,9 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
   // A renamed session goes by its name now; only the waiting ones' titles are read, so other sessions don't redraw it.
   const needTitles = useSessions((s) => state.needs.map((n) => s.sessions.get(n.sessionId)?.title ?? n.title).join('\n')).split('\n');
   const where = companionProjectsLine(companion.projects, (root) => projects.get(root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root);
-  const line = starting ? 'Starting…' : companion.paused ? `Paused · ${state.line}` : state.line;
   const face = companionAvatarState(companion, statusOf, starting, asks);
   const indicator = useCompanionIndicator(companion, statusOf);
+  const line = panelStateLine(face, indicator.running, companion.paused) + (state.unread ? ' · New reply' : '');
   const openMenu = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -289,7 +291,7 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
         <ul className="flex flex-col pb-0.5 pl-[3.25rem]">
           {state.needs.slice(0, NEEDS_SHOWN).map((n, i) => (
             <li key={n.sessionId}>
-              {/* Its thread in the companion's view, at the question, to answer there. */}
+              {/* Its thread in the chat, at the question, to answer there. */}
               <button type="button" onClick={() => void openCompanionQuestion(companion.id, n.sessionId)} className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left hover:bg-border/45" data-companion-needs={n.sessionId}>
                 <span className="relative flex size-2 shrink-0" aria-hidden>
                   <span className="absolute inline-flex size-full animate-ping rounded-full bg-warn opacity-60" />
@@ -327,7 +329,6 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
           label={companion.name}
           onClose={menu.close}
           entries={[
-            { label: `Open ${companion.name}`, detail: 'Its own view: its chat and its sessions', onSelect: () => void enterCompanionView(companion.id), data: { 'data-companion-open-view': true } },
             { label: `Message ${companion.name}`, onSelect: () => void openCompanion(companion.id, true), data: { 'data-companion-message': true } },
             { label: 'Edit…', onSelect: () => editCompanion(companion.id), data: { 'data-companion-edit': true } },
             {

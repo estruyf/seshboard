@@ -304,6 +304,10 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       activity: () => ({ today: 0, week: 0 }),
       answer: async () => {},
       answerQuestion: async () => {},
+      relay: async (id, sessionId, text, _quote, mode, images) => {
+        calls.push(`relay ${id} ${sessionId} ${mode} ${text}`);
+        sentImages.push(images ?? []);
+      },
       asks: (sessionId) => [{ id: 'a1', companionId: 'c1', companionName: 'Nova', fromSessionId: sessionId, text: 'Is it green?', attachments: 0, at: 1, state: 'answered', answer: 'Yes.', error: null, doneAt: 2 }],
     },
     brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
@@ -1733,6 +1737,20 @@ describe('Remote hub', () => {
     hub.limitsChanged();
     await until(() => heard.length >= 2);
     expect(heard).toEqual([`${SESSION}:null`, `${SESSION}:7000`]);
+  });
+
+  it('delivers paired thread replies with their mode and images only to visible sessions', async () => {
+    const { hub, port, on, calls, sentImages } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const reply = { id: 'c1', sessionId: SESSION, text: 'Go' };
+    const image = { type: 'image' as const, mediaType: 'image/jpeg' as const, data: 'aGVsbG8=', name: 'screen.jpg' };
+    await remote.call('companion.relay', reply);
+    await remote.call('companion.relay', { ...reply, mode: 'steer', images: [image] });
+    await remote.call('companion.relay', { ...reply, mode: 'now' });
+    await expect(remote.call('companion.relay', { ...reply, sessionId: HIDDEN })).rejects.toThrow();
+    expect(calls.filter((c) => c.startsWith('relay '))).toEqual(['queue', 'steer', 'now'].map((mode) => `relay c1 ${SESSION} ${mode} Go`));
+    expect(sentImages).toEqual([[], [image], []]);
   });
 
   it('gives a phone the @Nova questions of a session it may see, and tells it when they change', async () => {

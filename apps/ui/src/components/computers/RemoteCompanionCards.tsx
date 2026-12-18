@@ -36,7 +36,7 @@ export function useRemoteCompanionCards(client: RpcClient<Contract>, computer: P
       off();
     };
   }, [client, computer.id, companionId, on]);
-  return useMemo(() => (on && companionId ? cards.flatMap((card) => fromRemoteCard(card, companionId) ?? []) : []), [cards, companionId, on]);
+  return useMemo(() => (companionId ? cards.flatMap((card) => fromRemoteCard(card, companionId) ?? []) : []), [cards, companionId]);
 }
 
 /** A remote companion as its cards draw it: its id, name and face. */

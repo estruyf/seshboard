@@ -30,7 +30,6 @@ import { seshboardHome } from './seshboardHome.ts';
 import { namedProfile } from './namedProfile.ts';
 import { adoptLegacyEnv, cameFromSwitchboard, legacyDataFolder } from './rename.ts';
 import { DEEP_LINK_SCHEME, isShowLink, LEGACY_DEEP_LINK_SCHEME, linkFromArgv, parseDeepLink } from './deepLink.ts';
-import { parseCompanionView } from './companionHold.ts';
 import { Notifier, type RecordedAlert } from './notifier.ts';
 import { Presence } from './presence.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
@@ -737,11 +736,6 @@ function sessionMoved(from: string, to: string): void {
   rekey(browserPopoutTabs, from, to);
   for (const [windowId, id] of focusedSessions) if (id === from) focusedSessions.set(windowId, to);
 }
-
-// A companion's view came on, switched or went (#424): the notifier holds what comes from outside its world.
-ipcMain.on(IpcChannel.companionView, (_event, view: unknown) => {
-  notifier?.setCompanionView(parseCompanionView(view));
-});
 
 // The VS Code companion sent context and asked to see it: the editor is in front, so take focus from it.
 ipcMain.on(IpcChannel.focusWindow, (event) => {
@@ -7407,6 +7401,56 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string)
   if (!(await waitInPage(win, `${railOrder}.indexOf(${JSON.stringify(slot)}) === ${sessionsAt} - 1`, 3_000))) return `⌥↑ did not move its face above Sessions: ${String(await js(`JSON.stringify(${railOrder})`))}`;
   await js(`${face}.click()`);
   if (!(await waitInPage(win, `${row}?.getAttribute('aria-current') === 'true' && ${face}?.dataset.selected === 'true' && !!document.querySelector('[data-remote-header]')`, 5_000))) return 'a click on its face did not open its chat on Smoke Mac';
+  const inbox = `document.querySelector('[data-companion-inbox="demo-nova"]')`;
+  if (!(await waitInPage(win, `!!${inbox}?.querySelector('[data-inbox-waiting]') && !!${inbox}.querySelector('[data-inbox-thread="general"]')`, 5_000))) return 'Nova on Smoke Mac has no inbox with decisions and a general thread';
+  const question = `${inbox}.querySelector('[data-job-tray-question="demo-question-1"]')`;
+  if (!(await js(`${question}?.querySelector('[data-inbox-question-context]')?.textContent.includes('Friday')`))) return 'Nova’s paired question has no context';
+  const offline = (value: boolean) => js(`window.__smoke.computerOffline(${JSON.stringify(computerId)}, ${value})`);
+  await offline(true);
+  try {
+    if (!(await waitInPage(win, `document.querySelector('[data-companion-header="Nova"] [data-companion-state]')?.innerText === 'Smoke Mac is offline'
+      && !!document.querySelector('[data-companion-header="Nova"] [data-avatar-size="64"].opacity-50:not([class*="companion-loop"])')
+      && !!${inbox}?.querySelector('[data-computer-composer]:disabled') && !!${question}?.querySelector('button:disabled')`, 3_000))) return 'the offline companion did not keep its inbox with a still face and disabled controls';
+  } finally {
+    await offline(false);
+  }
+  if (!(await waitInPage(win, `!!${question}?.querySelector('[data-job-tray-choice]:enabled')`, 5_000))) return 'the paired question did not re-enable';
+  await js(`${question}.querySelector('[data-job-tray-choice="Wait for Friday"]').click()`);
+  if (!(await waitInPage(win, `!${question}`, 3_000))) return 'answering the paired question did not remove it from Waiting';
+  const heading = `document.querySelector('[data-remote-header][data-companion-header="Nova"]')`;
+  if (!(await js(`!!${heading}?.querySelector('[data-avatar-size="64"]') && !!${heading}.querySelector('[data-remote-chip]')`))) return 'the pinned companion has no paired header';
+  await js(`${row}.click()`);
+  if (!(await waitInPage(win, `!!${heading} && !!${inbox}`, 3_000))) return 'the paired sidebar row did not show the same companion';
+  await js(`${heading}.querySelector('[data-inbox-view="board"]').click()`);
+  const job = `remote:${computerId}:a0000000-0000-4000-8000-000000000004`;
+  const card = `document.querySelector('[data-board-job=${JSON.stringify(job)}] [data-inbox-job-open]')`;
+  if (!(await waitInPage(win, `!!${card}`, 3_000))) return 'Nova’s board has no job on Smoke Mac';
+  await js(`${card}.click()`);
+  const thread = `document.querySelector('[data-companion-thread=${JSON.stringify(job)}]')`;
+  if (!(await waitInPage(win, `${thread}?.querySelector('[data-thread-summary]')?.innerText.includes('login form is ready') && !!${thread}.querySelector('[data-remote-composer]')`, 5_000))) return 'the paired job did not open with its summary and reply box';
+  await js(`${thread}.querySelector('[data-thread-session-toggle]').click()`);
+  if (!(await waitInPage(win, `!!${thread}?.querySelector('[data-job-thread-source="remote"]')`, 5_000))) return 'the paired companion’s thread did not read its session on Smoke Mac';
+  await js(`(() => {
+    const box = ${thread}.querySelector('[data-computer-composer]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'Check the login tests');
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  if (!(await waitInPage(win, `!!${thread}.querySelector('[data-composer-submit]:enabled')`, 3_000))) return 'the paired thread could not send a reply';
+  await js(`${thread}.querySelector('[data-composer-submit]').click()`);
+  if (!(await waitInPage(win, `[...${thread}.querySelectorAll('[data-thread-item]')].some(el => el.textContent.includes('Check the login tests')) && !!${thread}.querySelector('[data-queue-item-row]')`, 5_000))) return 'the paired reply did not reach both the thread and the session’s Up next';
+  await js(`(() => {
+    const box = ${thread}.querySelector('[data-computer-composer]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'Focus on the login form');
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  if (!(await waitInPage(win, `!!${thread}.querySelector('[data-send-menu]:enabled')`, 3_000))) return 'the paired job has no delivery menu';
+  await js(`${thread}.querySelector('[data-send-menu]').click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-steer-message]:enabled')`, 3_000))) return 'the paired job has no Steer';
+  await js(`document.querySelector('[role=menu] [data-steer-message]').click()`);
+  const delivery = `${process.env.SESHBOARD_SMOKE_COMPUTER_LINK}.relay`;
+  if (!(await until(() => existsSync(delivery) && readFileSync(delivery, 'utf8') === 'steer', 5_000))) return 'Smoke Mac did not receive the job reply with Steer';
+  await js(`${thread}.querySelector('[data-companion-thread-open]').click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-current-session=${JSON.stringify(job)}] [data-remote-header]')`, 5_000))) return 'Open session did not select the job on Smoke Mac';
   await js(`${face}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 160 }))`);
   if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-nav-companion-unpin]')`, 2_000))) return 'its face on the rail has no Unpin from rail';
   await js(`document.querySelector('[role=menu] [data-nav-companion-unpin]').click()`);
@@ -21530,6 +21574,11 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Companions run as two steps that share one companion (each near a minute): the first makes it and checks its jobs,
   // the second its work and Delete. `--only "companions:"` runs both.
   const companionsDeps: CompanionsSmoke = {
+    outsideNotification: () => {
+      const start = recordedNotifications.length;
+      notifier.smokeHandle([{ kind: 'needs-you', sessionId: 'smoke-other-chat', title: 'Claude needs you', body: 'Another chat' }]);
+      return recordedNotifications.slice(start).some((event) => event.sessionId === 'smoke-other-chat' && event.notify && !event.suppressed);
+    },
     shot: (name) => shot(win, name),
     paletteCommand: (title, id) => runPaletteCommand(win, title, id),
     tool: (sessionId, tool, args) => engine.send({ type: 'smokeSessionTool', sessionId, tool, args }),

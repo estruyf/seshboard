@@ -44,8 +44,6 @@ import { bottomStart, isCanvasSlot, isCompanionSlot, moveNavItem, NAV_RAIL_NAMES
 import { NavPeek, usePeek } from './NavPeek.tsx';
 import { railPinned } from '@seshboard/protocol/client';
 import { useCompanions } from '../../state/companionsStore.ts';
-import { useCompanionView } from '../../state/companionViewStore.ts';
-import { leaveCompanionView } from '../../state/companionViewActions.ts';
 import { RailCompanion, RailRemoteCompanion } from '../companions/RailCompanions.tsx';
 import { railRemoteCompanions } from '../../state/remoteCompanions.ts';
 import { useShownRowId } from '../../state/useRemoteRows.ts';
@@ -167,11 +165,8 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   const remotePinned = useMemo(() => railRemoteCompanions(prefs.navRailRemoteCompanions, computerList ?? [], computerLists), [prefs.navRailRemoteCompanions, computerList, computerLists]);
   const pinnedSlots = [...pinned.map((c) => `@${c.id}` as const), ...remotePinned.map((r) => r.slot)];
   const shownRow = useShownRowId();
-  // A companion's view (#424, board 10): the other pinned companions keep their faces without looping. The rail keeps
-  // its counts, since the title bar's chip counts only what waits outside the view, not Upcoming or the others.
-  const viewOn = useCompanionView((s) => s.id);
   // A pinned companion's chat is open: its face is the selected place, not Sessions (as `RailCompanion` marks it).
-  const companionOpen = useSessions((s) => s.view === 'session' && s.selectedId !== null && pinned.some((c) => c.sessionId === s.selectedId)) || (shownRow !== null && remotePinned.some((r) => !r.offline && r.entry?.rowId === shownRow));
+  const companionOpen = useSessions((s) => s.view === 'session' && s.selectedId !== null && pinned.some((c) => c.sessionId === s.selectedId)) || (shownRow !== null && remotePinned.some((r) => r.entry?.rowId === shownRow));
   const available = { browser: prefs.browserEnabled, computers: remoteFooterShown || computerCount > 0, running: focus.limit !== null, canvases: canvasesOn };
   // The canvases you picked get a button of their own: below the Canvases item, or wherever you dragged them.
   const canvasView = useCanvasView((s) => s.id);
@@ -202,19 +197,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   /** An item's click: its page in the main area (if it has one) and its list in the panel, or the panel closed. */
   const select = (item: NavList) => {
     peek.close();
-    // In a companion's view: Sessions leaves it and puts back what was there; any other view leaves it for itself.
-    if (useCompanionView.getState().id !== null) {
-      leaveCompanionView({ restore: item === 'sessions' });
-      if (item === 'sessions') {
-        // What comes back can be Settings (the view was entered from it): Sessions shows the sessions, never Settings.
-        if (useSessions.getState().view !== 'session') useSessions.getState().setView('session');
-        useSidebarList.getState().setList('sessions');
-        useSidebar.getState().setState('open');
-        return;
-      }
-    }
     const step = navClick(item, { panelOpen, list });
-    // Read now, not from the render: leaving a companion's view above may have changed it.
     const page = navPageStep(item, useSessions.getState());
     // Settings is a sheet over the view: its second click closes it, and the panel shows that view's list again. An
     // item whose list is already in the panel closes Settings over its page before it closes the panel.
@@ -446,7 +429,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
       const remote = remotePinned.find((r) => r.slot === entry.id);
       if (remote) return <RailRemoteCompanion key={entry.id} remote={remote} slot={slot} />;
       const c = pinned.find((p) => `@${p.id}` === entry.id)!;
-      return <RailCompanion key={entry.id} companion={c} face={faces.get(c.id) ?? 'idle'} quiet={viewOn !== null && viewOn !== c.id} slot={{ slot: entry.id, roving: roving(index), drag: drag.props(entry.id), mark: drag.markFor(entry.id), dragging: drag.dragging === entry.id }} />;
+      return <RailCompanion key={entry.id} companion={c} face={faces.get(c.id) ?? 'idle'} slot={{ slot: entry.id, roving: roving(index), drag: drag.props(entry.id), mark: drag.markFor(entry.id), dragging: drag.dragging === entry.id }} />;
     }
     return itemButton(entry.id, looks[entry.id], index, true);
   });
@@ -519,7 +502,6 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
       inert={inert}
       className="flex h-full w-13 shrink-0 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto border-r border-border bg-chrome py-2.5 [scrollbar-width:none] forced-colors:border-r"
       data-nav-rail
-      data-companion-view={viewOn ?? undefined}
     >
       {/* The window's one primary action: a yellow fill. With an unsent New session prompt it carries a pen, and opens New
           session on that prompt's project (or on the computer Run on last picked, for a prompt typed for it). */}

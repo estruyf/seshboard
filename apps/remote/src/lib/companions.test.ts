@@ -40,7 +40,7 @@ describe('companions on the phone', () => {
     const [nova] = listCompanions([{ id: 'a', sessions: { companions: [companion({ started: ['w1', 'w2'] })] } }]);
     expect(companionBadge(nova!, [{ sessionId: 'a:own' }, { sessionId: 'a:w2' }, { sessionId: 'a:other' }])).toBe(2);
     expect(companionBadge({ ...nova!, suggestions: [{ id: 's', text: 'Fix it', project: null }] }, [])).toBe(1);
-    expect(companionLine(companion())).toBe('Idle');
+    expect(companionLine(companion())).toBe('Asleep');
     expect(companionLine(companion({ working: 2, needsYou: 1, state: 'needs-you' }))).toBe('2 working · 1 needs you');
     expect(companionLine(companion({ paused: true, state: 'working' }))).toBe('Paused · Working');
     expect(companionLine(companion({ sessionId: null }))).toBe('Not started');

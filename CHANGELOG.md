@@ -6,7 +6,9 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
-- **A companion’s inbox** puts questions first and gives each job its own thread with a short summary, new messages and live progress. Switch to Board to see jobs by state, or queue, steer or send a reply now while a session works.
+- **The rail opens the same companion chat as Sessions**, here or on a paired computer. Switch between Inbox and Board in the header. Your sidebar stays put and notifications continue as usual.
+
+- **A companion’s inbox** puts questions first and gives each job its own thread with a short summary, new messages and live progress, here and on paired computers. Switch to Board to see jobs by state, or queue, steer or send a reply now while a session works.
 
 - **A companion's job and its session are done together.** Mark a job's session Done anywhere (its sidebar row, E, Home, your phone or the computer it runs on) and the job moves to Done in its companion's tray and panel. **Done** in the job's thread marks the session Done too, as the sidebar does: a session that still works asks first, and **Undo** in the toast brings both back. Reopen the session, or send it a message, and the job is back in Working, In review or To follow up. In the thread's header, **previous** and **next** (K and J, or ⌥↑ and ⌥↓) go through the jobs you opened it from, with "2 of 3", and Done or Review later opens the next one. Your phone has them on a job's page too.
 - **Start a new session from text you select.** Select text in a conversation and pick **New session** over it, in the right-click menu, or press ⌥⌘N. New session opens in that session's project with the text quoted and a link to where it came from, ready for you to say what to do with it. Nothing starts until you send. It works in split panes, pop-outs, companion chats and job threads, reading mode, sessions on another computer and on your phone, and from a selection in the terminal or a file (with its path and lines). A long selection goes in as Pasted text.

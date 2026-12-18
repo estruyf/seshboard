@@ -398,6 +398,7 @@ describe('Other computers', () => {
     const list = { prompts: [{ requestId: 'r1', sessionId: 's1' }] } as unknown as Parameters<typeof mineOf>[3];
     expect(mineOf('session.create', {}, { sessionId: 'new' }, undefined)).toBe('new');
     expect(mineOf('session.send', { sessionId: 's2' }, { queued: false }, undefined)).toBe('s2');
+    expect(mineOf('companion.relay', { id: 'nova', sessionId: 'job' }, {}, undefined)).toBe('job');
     expect(mineOf('session.queue.sendNow', { sessionId: 's3', id: 'q' }, {}, undefined)).toBe('s3');
     expect(mineOf('limits.arm', { sessionId: 's4', armed: true }, {}, undefined)).toBe('s4');
     expect(mineOf('limits.arm', { sessionId: 's4', armed: false }, {}, undefined)).toBeNull();

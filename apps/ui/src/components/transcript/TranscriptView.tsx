@@ -35,9 +35,6 @@ import { useCompanions } from '../../state/companionsStore.ts';
 import { optimisticAsk, useCompanionAsks, useSessionCompanionAsks } from '../../state/companionAsksStore.ts';
 import { remoteCompanionEntries } from '../../state/remoteCompanions.ts';
 import { useComputers } from '../../state/computersStore.ts';
-import { CompanionBackButton, CompanionChatHeader, CompanionCrumb, StartedByMeta } from '../companions/CompanionViewHeader.tsx';
-import { viewHeaderMode } from '../../state/companionView.ts';
-import { useCompanionView } from '../../state/companionViewStore.ts';
 import { popOut, popoutSession, showInMain, useBrowserPopouts } from '../../state/popoutsStore.ts';
 import { currentPlatform } from '../../lib/platform.ts';
 import { openInProviderCli, runAndSendOutput, runInTerminal, useTerminals } from '../../state/terminalsStore.ts';
@@ -159,8 +156,10 @@ import { useThreadNav } from '../companions/useThreadNav.ts';
 import { JobDoneHost, type JobDone } from '../companions/JobDoneHost.tsx';
 import { baselineCompanionSeen, markJobsSeen, setThreadTarget, useThreadTarget, useCompanionSeen } from '../../state/companionSeenStore.ts';
 import { seenThrough, SEEN_DWELL_MS } from '../../state/companionSeen.ts';
-import { escapeAction } from '../../state/companionView.ts';
-import { escapeTarget } from '../../state/companionViewActions.ts';
+import { escapeTarget } from '../../state/companionNavigation.ts';
+import { CompanionCrumb, StartedByMeta } from '../companions/CompanionCrumb.tsx';
+import { startedBy } from '@seshboard/protocol/client';
+import { CompanionHeader, COMPANION_HEADER } from '../companions/CompanionHeader.tsx';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
 import { useStatusOf } from '../companions/useCompanionFace.ts';
 import { JobAnsweredLines, JobQuestionCard, useJobAsk } from '../companions/JobQuestionCard.tsx';
@@ -579,13 +578,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // A companion's own chat (its folder): the header shows no icon for it, and its message box names the companion.
   const companionName = useProjects((s) => companionOfFolder(projectRoot, s.companionFolders)?.name ?? null);
   const companionChat = companionName !== null;
-  // A companion's view (#424): its chat gets a slim header; its sessions a way back to it.
-  const viewId = useCompanionView((s) => s.id);
-  const viewCompanion = useCompanions((s) => (viewId ? (s.companions.find((c) => c.id === viewId) ?? null) : null));
-  const viewMode = viewHeaderMode(viewCompanion, sessionId);
   // A companion's own chat (#424): replies that went straight to one of its sessions, each item's job, the job its chips
   // show, and the folders its Terminal and Files open in (its own folder is no project, so they ask with several).
   const chatCompanion = useCompanions((s) => (companionChat ? (s.companions.find((c) => c.sessionId === sessionId) ?? null) : null));
+  const starter = useCompanions((s) => startedBy(s.companions, sessionId));
   const terminalPlace = useCompanionToolPlace(chatCompanion, 'terminal');
   const filesPlace = useCompanionToolPlace(chatCompanion, 'files');
 
@@ -1549,7 +1545,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     if (!chatCompanion) return;
     const moveOn = () => threadNav.moveOn(job);
     if (jobDone.current?.(job, { then: moveOn })) return;
-    // No session row to mark (not indexed yet): closed in the companion's view only, as before.
+    // No session row to mark (not indexed yet): closed in the inbox only.
     finishJob(chatCompanion.id, job);
     moveOn();
   });
@@ -1590,10 +1586,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         : null,
     [chatCompanion, filterJobsById, threadJob, rows, overviewNow, sessionId, catchUpCards, doneJob, laterJob, threadNav.place, threadNav.go, items],
   );
-  // The panel's NEW dots read each job's newest message from here.
-  useEffect(() => {
-    if (overview) useCompanionThread.getState().setNewsAt(sessionId, overview.newsAt);
-  }, [overview, sessionId]);
   // The first look at a companion's overview: what is there now counts as seen.
   useEffect(() => {
     if (chatCompanion && overview && status === 'ready') baselineCompanionSeen(chatCompanion.id, overview.lastAt);
@@ -2584,13 +2576,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     openThread(GENERAL);
     requestAnimationFrame(() => useCompanionReplies.getState().jumpTo(sessionId, key));
   });
-  // Outside the companion's view (there, its own Esc handler does it), Esc closes the thread before anything else.
   useEffect(() => {
     if (!threadShown || !active) return;
     const onKey = (event: KeyboardEvent) => {
-      if (useCompanionView.getState().id !== null) return;
-      const action = escapeAction({ key: event.key, defaultPrevented: event.defaultPrevented, overlayOpen: document.querySelector(`${OVERLAY_SELECTOR}, [data-popover]`) !== null, findOpen: document.querySelector('[data-find-bar]') !== null, threadOpen: true, ...escapeTarget() });
-      if (action !== 'close-thread') return;
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector(`${OVERLAY_SELECTOR}, [data-popover], [data-find-bar]`)) return;
+      const { target, composerEmpty } = escapeTarget();
+      if (target === 'field' || !composerEmpty) return;
       event.preventDefault();
       openThread(null);
     };
@@ -2881,19 +2872,18 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     {/* `@container`: the header compacts itself when the pane is narrow (two sessions side by side). */}
     <div className="@container flex min-w-0 flex-1 flex-col">
       <header
-        className={PANE_HEADER}
+        className={chatCompanion ? COMPANION_HEADER : PANE_HEADER}
+        data-companion-header={chatCompanion?.name}
         data-scrolled={!transcriptEdge.atTop || undefined}
         data-session-header
         data-pane={tiled ? sessionId : undefined}
         data-pane-active={tiled ? active : undefined}
       >
-        {viewMode === 'chat' && viewCompanion ? (
-          <CompanionChatHeader companion={viewCompanion} />
+        {inPopout && currentPlatform() === 'darwin' && <span className="w-11 shrink-0" aria-hidden />}
+        {chatCompanion ? (
+          <CompanionHeader companion={chatCompanion} tiled={tiled} board={board} onBoard={onBoard} />
         ) : (
         <>
-        {viewMode === 'inside' && viewCompanion && <CompanionBackButton companion={viewCompanion} />}
-        {/* A pop-out's traffic lights sit over its header's left end (macOS); elsewhere the window has its own title bar. */}
-        {inPopout && currentPlatform() === 'darwin' && <span className="w-11 shrink-0" aria-hidden />}
         {/* In a pane under 400px wide the header has no room for the icon: the title and the buttons come first. */}
         {/* A companion's own chat has no icon here: its title and its line say whose it is, its face is on its page. */}
         {projectRoot && !minimal && !companionChat && (
@@ -2904,7 +2894,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         {/* With several panes this is the handle to drag the pane by (useTileDrag); it can't be part of the window's drag region, which takes the mouse. */}
         <div className={`min-w-24 flex-1 @max-[560px]:min-w-16 ${tiled ? 'no-drag cursor-grab select-none' : ''}`} data-pane-handle={tiled ? true : undefined}>
           <h1 className="flex min-w-0 items-center gap-1.5 text-body leading-snug font-semibold" data-tooltip={titleTooltip}>
-            {viewMode === 'inside' && viewCompanion ? <CompanionCrumb companion={viewCompanion} title={title} /> : <span className="truncate">{title}</span>}
+            {starter ? <CompanionCrumb companion={starter} sessionId={sessionId} title={title} /> : <span className="truncate">{title}</span>}
             <SessionAttentionChip sessionId={sessionId} />
           </h1>
           {/* Status · project · branch. In a narrow pane: the dot and the branch. */}
@@ -2982,10 +2972,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 </button>
               </>
             )}
-            {viewMode === 'inside' && viewCompanion && (
+            {starter && (
               <>
                 <Sep />
-                <StartedByMeta companion={viewCompanion} sessionId={sessionId} />
+                <StartedByMeta companion={starter} sessionId={sessionId} />
               </>
             )}
           </div>
@@ -3038,6 +3028,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
               : null
           }
         />
+        </>
+        )}
         {minimal && !inPopout ? null : !inPopout ? (
           <Button
             variant="quiet"
@@ -3098,13 +3090,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             className="no-drag shrink-0"
           />
         )}
-        </>
-        )}
       </header>
       <SharedTabsBar key={sessionId} sessionId={sessionId} />
       <TriggerOriginBar sessionId={sessionId} />
-      {/* In the companion's view its line says who started it. */}
-      {viewMode !== 'inside' && <SubSessionBar sessionId={sessionId} />}
+      {!starter && <SubSessionBar sessionId={sessionId} />}
       <RemoteStarterBar sessionId={sessionId} />
 
       {/* In a narrow pop-out a panel on the right fills the view (the rule in styles.css), as an expanded Changes does. */}
@@ -3122,7 +3111,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           <ReplyImagesContext.Provider value={replyImages}>
         {chatCompanion && overviewValue && threads && (
           <div data-inbox-column className={`@container min-h-0 min-w-0 flex-col ${hideInboxArea || (narrowInbox && (threadShown || showGeneral)) ? 'hidden' : 'flex'} ${board || narrowInbox ? 'flex-1' : 'w-[450px] shrink-0'}`} onKeyDown={(event) => !board && threadStepKey(event, overviewValue.nav)}>
-            <CompanionInbox active={active} companion={chatCompanion} overview={overviewValue} threads={threads} board={board} onBoard={onBoard} onFind={() => openThread(null)} onOrder={threadNav.onOrder} composer={generalComposer} cards={companionCards}
+            <CompanionInbox active={active} companion={chatCompanion} overview={overviewValue} threads={threads} board={board} onFind={() => openThread(null)} onOrder={threadNav.onOrder} composer={generalComposer} cards={companionCards}
               approvals={showGeneral ? [] : inlineItems.filter((item) => item.pending).map((item) => ({ at: item.at, node: <li key={item.key}>{renderMessage(item)}</li> }))}
             />
           </div>

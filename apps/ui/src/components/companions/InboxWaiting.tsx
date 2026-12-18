@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, Lightbulb, LoaderCircle } from 'lucide-react';
-import { laterLabel, type CompanionCard, type CompanionQuestion, type CompanionSuggestion, type NamedCompanion, type SuggestionAction } from '@seshboard/protocol/client';
+import { laterLabel, type CompanionCard, type CompanionQuestion, type CompanionSuggestion, type SuggestionAction } from '@seshboard/protocol/client';
+import type { InboxCompanion } from './CompanionInbox.tsx';
+import { callComputer } from '../computers/callComputer.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { shortAge } from '../../lib/format.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -14,7 +16,7 @@ import { trayQuestionActions } from './companionTrayCards.ts';
 import { TrayQuestionFrame } from './TrayQuestionFrame.tsx';
 
 interface Context {
-  companion: NamedCompanion;
+  companion: InboxCompanion;
   overview: CompanionOverviewValue;
 }
 
@@ -66,7 +68,9 @@ function Question({ companion, overview, question }: Context & { question: Compa
     if (busy !== null || connection.status !== 'connected') return;
     setBusy(answer && 'choice' in answer ? answer.choice : answer ? 'text' : 'later');
     try {
-      await connection.client.call('companions.question', { id: companion.id, questionId: question.id, ...(answer === null ? { action: 'not-now' as const } : { action: 'answer' as const, ...answer }) });
+      const params = { id: companion.id, questionId: question.id, ...(answer === null ? { action: 'not-now' as const } : { action: 'answer' as const, ...answer }) };
+      if (companion.computerId) await callComputer(connection.client, companion.computerId, 'companion.question', params);
+      else await connection.client.call('companions.question', params);
     } catch (error) {
       toast((error as Error).message, { tone: 'error' });
     } finally {
@@ -101,16 +105,18 @@ function Question({ companion, overview, question }: Context & { question: Compa
   );
 }
 
-function Suggestion({ companion, suggestion }: { companion: NamedCompanion; suggestion: CompanionSuggestion }) {
+function Suggestion({ companion, suggestion }: { companion: InboxCompanion; suggestion: CompanionSuggestion }) {
   const connection = useEngineConnection();
   const [busy, setBusy] = useState<SuggestionAction | null>(null);
   const answer = async (action: SuggestionAction) => {
     if (connection.status !== 'connected' || busy) return;
     setBusy(action);
     try {
-      await connection.client.call('companions.suggestion', { id: companion.id, suggestionId: suggestion.id, action });
+      const params = { id: companion.id, suggestionId: suggestion.id, action };
+      if (companion.computerId) await callComputer(connection.client, companion.computerId, 'companion.suggestion', params);
+      else await connection.client.call('companions.suggestion', params);
       if (action === 'start') toast(`Sent to ${companion.name}`);
-      if (action === 'never') useCompanions.getState().moment(companion.id, 'away');
+      if (action === 'never' && !('computerId' in companion)) useCompanions.getState().moment(companion.id, 'away');
     } catch (e) {
       toast(`Could not answer it: ${(e as Error).message}`, { tone: 'error' });
     } finally {

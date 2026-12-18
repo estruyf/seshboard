@@ -1564,19 +1564,6 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
   }
 }
 
-/* The bar at the rail's edge beside a companion in its view (`RailCompanion`): its colour, by the mode. */
-[data-companion-bar] {
-  background: var(--companion-light);
-}
-@media (prefers-color-scheme: dark) {
-  [data-companion-bar] {
-    background: var(--companion-dark);
-  }
-}
-.theme-dark [data-companion-bar] {
-  background: var(--companion-dark);
-}
-
 /*
  * A companion's state around its face (`CompanionIndicatorView`): the working ring turns (Lively, slower with Calm), the
  * needs-you ring sends out a soft pulse (Lively). With Off or Reduce motion the classes aren't there: the rings stay,
