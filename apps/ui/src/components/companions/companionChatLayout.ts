@@ -38,6 +38,12 @@ export const THREAD_SIDE_BY_SIDE = 1000;
  */
 export const COMPANION_COMPOSER_FOOT = 'pb-3';
 
+/**
+ * The room around a message box at the foot of a session view or a companion's list, the same for a chat here and one
+ * on another computer: narrower in a narrow pane (the nearest `@container`). Add the room under it.
+ */
+export const COMPOSER_AREA = 'mx-auto flex min-h-0 w-full max-w-4xl flex-col gap-2 px-6 pt-3 @max-[860px]:px-4 @max-[560px]:px-3 @max-[560px]:pt-2';
+
 /** Whether a job's thread opens beside the overview (else it takes its place, with a back arrow). */
 export const threadBeside = (areaWidth: number | null): boolean => areaWidth === null || areaWidth >= THREAD_SIDE_BY_SIDE;
 

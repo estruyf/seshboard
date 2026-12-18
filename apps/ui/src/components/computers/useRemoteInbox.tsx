@@ -10,7 +10,7 @@ import { toast } from '../../state/toastStore.ts';
 import { markJobReviewed, reviewJobLater } from '../../state/useJobReview.ts';
 import { CompanionInbox, type InboxCompanion } from '../companions/CompanionInbox.tsx';
 import { CompanionOverviewContext, ThreadDivider, ThreadHistory, ThreadPane, ThreadSteps, threadBeside, threadStepKey, type CompanionOverviewValue, type ThreadTarget } from '../companions/CompanionOverview.tsx';
-import { chatSide, reportLine } from '../companions/companionChatLayout.ts';
+import { chatSide, COMPANION_COMPOSER_FOOT, COMPOSER_AREA, reportLine } from '../companions/companionChatLayout.ts';
 import { GENERAL, threadBoundary } from '../companions/companionThreads.ts';
 import { JobQuestionCard, useJobAsk } from '../companions/JobQuestionCard.tsx';
 import { JobSessionThread } from '../companions/JobSessionThread.tsx';
@@ -180,7 +180,14 @@ export function useRemoteInbox(client: RpcClient<Contract>, computer: Computer, 
       {showList && <fieldset disabled={!connected} data-tooltip={!connected ? `${computer.name} is offline` : undefined} className={board || narrow ? 'min-w-0 flex-1' : 'w-[450px] min-w-0 shrink-0'}>
         <RemoteCardHandlers client={client} computerId={id} companionId={owner}>
           <CompanionInbox companion={inbox} overview={overview} threads={model.threads} board={board} onOrder={nav.onOrder}
-            onFind={back} active={active} cards={cards} approvals={approvals} composer={generalBox} />
+            onFind={back} active={active} cards={cards} approvals={approvals} composer={
+              // The room around the box that a companion's chat here has (`generalComposer` in TranscriptView): the box
+              // alone would run to the list's edges. On the list's surface, the board's otherwise.
+              <div className={`relative shrink-0 ${board ? 'bg-bg' : 'bg-sidebar [--composer-fade-to:var(--sb-sidebar)]'}`} data-composer-area>
+                <div className="composer-fade absolute inset-x-0 bottom-full" aria-hidden data-composer-fade />
+                <div className={`${COMPOSER_AREA} ${COMPANION_COMPOSER_FOOT}`}>{generalBox}</div>
+              </div>
+            } />
         </RemoteCardHandlers>
       </fieldset>}
       {!board && job && raw && <ThreadPane key={current} job={job} companion={thread} from={model.from(raw)} back={narrow} scrollRef={history}

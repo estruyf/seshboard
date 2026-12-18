@@ -139,7 +139,7 @@ import { aboutJobs, askedIn, jobStarts, jobTags, queuedStarts, QUEUED_JOB, turnW
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { answerQuotes, chatJobs, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadDraft } from '../companions/companionReplyState.ts';
 import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
-import { COMPANION_COMPOSER_FOOT, itemAt, threadBesideWidth, threadRoomOf } from '../companions/companionChatLayout.ts';
+import { COMPANION_COMPOSER_FOOT, COMPOSER_AREA, itemAt, threadBesideWidth, threadRoomOf } from '../companions/companionChatLayout.ts';
 import { CompanionOverviewContext, ThreadPane, ThreadSteps, ThreadHistory, ThreadDivider, threadStepKey, threadBeside, type CompanionOverviewValue, type ThreadTarget } from '../companions/CompanionOverview.tsx';
 import { CompanionInbox } from '../companions/CompanionInbox.tsx';
 import { companionThreads, GENERAL, threadBoundary, threadItems } from '../companions/companionThreads.ts';
@@ -2606,7 +2606,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 view, with the rail beside it) keeps less room around it, so notes above the box wrap less. */}
             {/* In a short pane the notes above the box shrink and scroll, so the box and its tray stay in the pane. */}
             {/* A companion's box keeps the room under it of a thread's beside it (`COMPANION_COMPOSER_FOOT`), so the two line up. */}
-            <div className={`mx-auto flex min-h-0 w-full max-w-4xl flex-col gap-2 px-6 pt-3 @max-[860px]:px-4 @max-[560px]:px-3 @max-[560px]:pt-2 ${chatCompanion ? COMPANION_COMPOSER_FOOT : 'pb-3 @max-[560px]:pb-2'}`}>
+            <div className={`${COMPOSER_AREA} ${chatCompanion ? COMPANION_COMPOSER_FOOT : 'pb-3 @max-[560px]:pb-2'}`}>
               {/* Hidden while nothing in it shows (mods' bands render an empty, hidden element), so it adds no gap. */}
               <div className="-m-1 hidden min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-2 overflow-y-auto p-1 has-[>:not([hidden]):not(:empty)]:grid" data-composer-notes>
                 {(actionsMenu.openEditor || showTodos || backgroundTasks.length > 0 || keepAwake) && (

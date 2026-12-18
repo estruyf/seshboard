@@ -7422,6 +7422,20 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string)
   if (!(await waitInPage(win, `${row}?.getAttribute('aria-current') === 'true' && ${face}?.dataset.selected === 'true' && !!document.querySelector('[data-remote-header]')`, 5_000))) return 'a click on its face did not open its chat on Smoke Mac';
   const inbox = `document.querySelector('[data-companion-inbox="demo-nova"]')`;
   if (!(await waitInPage(win, `!!${inbox}?.querySelector('[data-inbox-waiting]') && !!${inbox}.querySelector('[data-inbox-thread="general"]')`, 5_000))) return 'Nova on Smoke Mac has no inbox with decisions and a general thread';
+  // Its message box has the room around it that a companion's here has, not the inbox's edges.
+  const inset = (await js(`(() => {
+    const inbox = ${inbox};
+    const box = inbox.querySelector('[data-remote-composer]')?.getBoundingClientRect();
+    const row = inbox.querySelector('[data-inbox-threads] [data-inbox-thread]')?.getBoundingClientRect();
+    const edge = inbox.getBoundingClientRect();
+    if (!box || !row) return 'Nova on Smoke Mac has no message box or thread row in its inbox';
+    // The same room on both sides, at least the rows' own (the session view's rule, as a companion's here has it).
+    const left = box.left - edge.left, right = edge.right - box.right;
+    if (Math.abs(left - right) > 1 || left < row.left - edge.left - 1) return 'Nova’s message box on Smoke Mac runs to the inbox’s edge: ' + JSON.stringify({ box: [box.left, box.right], row: row.left, inbox: [edge.left, edge.right] });
+    return '';
+  })()`)) as string;
+  if (inset) return inset;
+  await shot(win, 'remote-companion-composer.png');
   const question = `${inbox}.querySelector('[data-job-tray-question="demo-question-1"]')`;
   if (!(await js(`${question}?.querySelector('[data-inbox-question-context]')?.textContent.includes('Friday')`))) return 'Nova’s paired question has no context';
   const offline = (value: boolean) => js(`window.__smoke.computerOffline(${JSON.stringify(computerId)}, ${value})`);
@@ -7657,6 +7671,7 @@ async function runInboxFooterStep(win: BrowserWindow): Promise<string> {
       if (when === 'at rest' && Math.abs(lt - rt) > 1) return `${when}, the two message boxes start at different heights (list ${lt}–${lb}, thread ${rt}–${rb})`;
       return '';
     };
+    if (!(await js(`Math.abs(${inbox}.querySelector('[data-composer-card]').getBoundingClientRect().left - ${inbox}.querySelector('[data-inbox-threads] [data-inbox-thread]').getBoundingClientRect().left) <= 1`))) return 'the chat’s message box is not in line with the list’s rows';
     const rest = await level('at rest');
     if (rest) return rest;
     for (const colorScheme of ['light', 'dark'] as const) {
