@@ -11530,7 +11530,7 @@ async function runReadModeStep(win: BrowserWindow): Promise<string> {
       const toolbar = "document.querySelector('[data-read-selection][data-side]')";
       if (!(await waitInPage(win, toolbar, 3_000))) return 'no popover over the selection in reading mode';
       const labels = (await js(`[...${toolbar}.querySelectorAll('button')].map((b) => b.textContent.trim())`)) as string[];
-      if (labels.join(',') !== 'Reply with quote,CopyCopied,Ask about this') return `the reading popover holds ${JSON.stringify(labels)}`;
+      if (labels.join(',') !== 'Reply with quote,CopyCopied,New session,Ask about this') return `the reading popover holds ${JSON.stringify(labels)}`;
       if (!(await js(`!!${toolbar}.querySelector('[data-read-quote]') && !!${toolbar}.querySelector('[data-read-ask]')`))) return 'the reading popover lacks its data-read-quote or data-read-ask hook';
       await js(`${toolbar}.querySelector('[data-read-quote]').click()`);
       if (!(await waitInPage(win, "!document.querySelector('[data-read-mode]')", 3_000))) return 'Reply with quote did not close reading mode';
