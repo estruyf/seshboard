@@ -227,7 +227,7 @@ export function UsageView() {
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div role="tabpanel" id="usage-tab-panel" aria-labelledby={`usage-tab-${tab}`} className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)] gap-4 px-6 py-5">
+        <div role="tabpanel" id="usage-tab-panel" aria-labelledby={`usage-tab-${tab}`} className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)] gap-4 px-6 py-5 @max-[860px]:px-4">
           {tab === 'tokens' ? (
             <TokensTab profileId={profileId} profileName={profile?.name ?? 'Claude'} period={period} />
           ) : provider ? (
