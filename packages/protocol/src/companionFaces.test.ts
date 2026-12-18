@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { assignMissingLanes, firstFreeLane, JOB_LANES, laneColor, avatarState, COMPANION_BODIES, COMPANION_COLORS, darken, faceSvg, facePaint, firstUnusedBody, firstUnusedColor, voiceLine, AVATAR_STATES, type AvatarSignals } from './companionFaces.ts';
+import { assignMissingLanes, firstFreeLane, JOB_LANES, laneColor, avatarState, BODY_LABELS, COMPANION_BODIES, COMPANION_COLORS, COMPANION_COLOR_NAMES, darken, lighten, faceSvg, facePaint, firstUnusedBody, firstUnusedColor, voiceLine, AVATAR_STATES, type AvatarSignals } from './companionFaces.ts';
+import { bodyDrawing, GLOW, INK } from './companionBodies.ts';
 import { companionSystemText } from './companions.ts';
 
 /** WCAG contrast of two hex colours. */
@@ -32,6 +33,19 @@ describe('companion faces: the model', () => {
       for (const surface of ['#ffffff', '#f4f6fa']) expect(contrast(light, surface)).toBeGreaterThanOrEqual(3);
       for (const surface of ['#15181f', '#202736']) expect(contrast(dark, surface)).toBeGreaterThanOrEqual(3);
     }
+  });
+
+  it('keeps every two colours far enough apart to tell their companions from each other, in light and in dark', () => {
+    /** CIELAB, where a distance is about how different two colours look. */
+    const lab = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)) as [number, number, number];
+      const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+      const [x, y, z] = [f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505), f(0.2126 * r + 0.7152 * g + 0.0722 * b), f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089)];
+      return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+    };
+    const distance = (a: string, b: string) => Math.hypot(...lab(a).map((v, i) => v - lab(b)[i]!));
+    for (const mode of ['light', 'dark'] as const)
+      for (const [i, a] of COMPANION_COLOR_NAMES.entries()) for (const b of COMPANION_COLOR_NAMES.slice(0, i)) expect(distance(COMPANION_COLORS[a][mode], COMPANION_COLORS[b][mode]), `${a} and ${b}, ${mode}`).toBeGreaterThan(20);
   });
 
   it('adds one line to its instructions for a voice, and none for Calm', () => {
@@ -78,9 +92,10 @@ describe('companion faces: the state', () => {
 });
 
 describe('companion faces: the drawing', () => {
-  it('darkens the companion colour for its darker parts and the cup’s visor', () => {
+  it('lightens and darkens the companion colour for its lit and shaded parts and the cup’s visor', () => {
+    expect(lighten('#7c4dd6', 0.3)).toBe('#a382e2');
     expect(darken('#7c4dd6', 0.2)).toBe('#633eab');
-    expect(facePaint('violet', false)).toEqual({ main: '#7c4dd6', shade: '#633eab', visor: darken('#7c4dd6', 0.55) });
+    expect(facePaint('violet', false)).toEqual({ main: '#7c4dd6', light: lighten('#7c4dd6', 0.3), shade: '#633eab', visor: darken('#7c4dd6', 0.55) });
   });
 
   it('draws the visor head at 24px and less, the body at 32, and the sign from 64', () => {
@@ -90,8 +105,34 @@ describe('companion faces: the drawing', () => {
     expect(faceSvg('blob', 'question', 32, paint)).not.toContain('#005cc5');
     expect(faceSvg('blob', 'question', 64, paint)).toContain('#005cc5');
     // The cup stays cream, its visor the companion colour darkened.
-    expect(faceSvg('cup', 'idle', 32, paint)).toContain('#f5eee2');
+    expect(faceSvg('cup', 'idle', 32, paint)).toContain('#f7efe1');
     expect(faceSvg('cup', 'idle', 32, paint)).toContain(paint.visor);
+  });
+
+  it('draws every body, each its own, in the companion’s colour, without ids (a page draws a face many times)', () => {
+    const drawn = new Set<string>();
+    for (const body of COMPANION_BODIES) {
+      for (const color of COMPANION_COLOR_NAMES) {
+        const paint = facePaint(color, false);
+        const svg = faceSvg(body, 'idle', 32, paint);
+        expect(svg, body).toContain(paint.main);
+        expect(svg, body).not.toMatch(/undefined|NaN|\bid=|url\(/);
+        // Every group it opens is closed: the eyes, the body, the mirrored halves.
+        expect(svg.split('<g').length, body).toBe(svg.split('</g>').length);
+      }
+      drawn.add(faceSvg(body, 'default', 32, facePaint('violet', false)));
+    }
+    expect(drawn.size).toBe(COMPANION_BODIES.length);
+    expect(new Set(Object.values(BODY_LABELS)).size).toBe(COMPANION_BODIES.length);
+  });
+
+  it('keeps the eyes off the companion’s colour: on a visor they glow, on a cream part they are dark', () => {
+    for (const body of COMPANION_BODIES) for (const color of COMPANION_COLOR_NAMES) for (const dark of [false, true]) {
+      const { eyes, svg } = bodyDrawing(body, facePaint(color, dark));
+      expect([GLOW, INK], body).toContain(eyes.c);
+      const on = eyes.c === INK ? '#f7efe1' : svg.includes(`fill="${INK}"/><path`) ? INK : facePaint(color, dark).visor;
+      expect(contrast(eyes.c, on), `${body}, ${color}`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it('draws each state of a body the same way every time', () => {

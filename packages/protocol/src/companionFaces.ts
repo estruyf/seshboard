@@ -2,17 +2,15 @@
  * Companion faces (#424): a small body with a face that shows a companion's state at a glance, or the plain initial.
  * Pure: the drawings are SVG strings built from these constants and a colour from the palette below, so the desktop
  * app and the phone draw the same companion. Nothing here reads input as markup: every value that goes into a string is
- * a number or a colour from `COMPANION_COLORS`.
+ * a number or a colour from `COMPANION_COLORS`. The bodies themselves are in `companionBodies.ts`.
  */
+import { bodyDrawing, COMPANION_BODIES, GLOW, INK, type CompanionBody, type FacePaint } from './companionBodies.ts';
+
+export { BODY_LABELS, COMPANION_BODIES, type CompanionBody, type FacePaint } from './companionBodies.ts';
 
 /** A playful face with a body, or the plain initial on a round tile. */
 export type CompanionAppearance = 'face' | 'initial';
 export const COMPANION_APPEARANCES: readonly CompanionAppearance[] = ['face', 'initial'];
-
-/** The bodies, in the order a new companion is given the first one no other companion has. */
-export const COMPANION_BODIES = ['blob', 'screen', 'bowl', 'cup', 'mushroom'] as const;
-export type CompanionBody = (typeof COMPANION_BODIES)[number];
-export const BODY_LABELS: Record<CompanionBody, string> = { blob: 'Blob', screen: 'Screen', bowl: 'Bowl', cup: 'Cup', mushroom: 'Mushroom' };
 
 /** How it writes its own messages; Calm adds nothing to its instructions. */
 export const COMPANION_VOICES = ['calm', 'cheerful', 'terse'] as const;
@@ -21,7 +19,9 @@ export const VOICE_LABELS: Record<CompanionVoice, string> = { calm: 'Calm', chee
 
 /**
  * A companion's colour: drawing colours, like a profile's, each with a value for light mode and one for dark mode that
- * keep 3:1 against the app's `bg`, `sidebar` and `card` (Demo Time's, checked in the tests).
+ * keep 3:1 against the app's `bg`, `sidebar` and `card`, and far enough apart to tell two companions from each other
+ * (Demo Time's surfaces; both checked in the tests). A new one goes at the end: a new companion gets the first colour no
+ * other one has, and a computer or phone on an older Seshboard shows the plain initial for a colour it doesn't know.
  */
 export const COMPANION_COLORS = {
   violet: { label: 'Violet', light: '#7c4dd6', dark: '#a98bf0' },
@@ -31,6 +31,13 @@ export const COMPANION_COLORS = {
   rose: { label: 'Rose', light: '#d6336c', dark: '#f27aa6' },
   green: { label: 'Green', light: '#2f8a3e', dark: '#63c174' },
   orange: { label: 'Orange', light: '#d9480f', dark: '#ff8c5a' },
+  cyan: { label: 'Cyan', light: '#0b84ab', dark: '#58d0f0' },
+  magenta: { label: 'Magenta', light: '#b02bb8', dark: '#e27af0' },
+  lime: { label: 'Lime', light: '#648a00', dark: '#b6dc4a' },
+  red: { label: 'Red', light: '#b3202c', dark: '#f4595f' },
+  gold: { label: 'Gold', light: '#8a7400', dark: '#f2d648' },
+  brown: { label: 'Brown', light: '#7a4f32', dark: '#c49a7a' },
+  slate: { label: 'Slate', light: '#56637a', dark: '#a9b6cb' },
 } as const;
 export type CompanionColor = keyof typeof COMPANION_COLORS;
 export const COMPANION_COLOR_NAMES = Object.keys(COMPANION_COLORS) as CompanionColor[];
@@ -106,16 +113,6 @@ export const AVATAR_STATE_WORDS: Record<AvatarState, string> = { idle: 'asleep',
 /** The five sizes, nothing in between. 64 and up draw the sign over the head; 24 and 16 only the visor head. */
 export type AvatarSize = 96 | 64 | 32 | 24 | 16;
 
-const VISOR = '#1d1b2a';
-const GLOW = '#fff3d1';
-const CUP = { body: '#f5eee2', shade: '#d3c4ab', rim: '#d6c8b1' };
-/**
- * The outline of the cream parts (the screen's frame and stand, the cup, the mushroom's stem, the bowl's base): without it they vanish on a light surface,
- * since cream on the light sidebar is under 1.2:1. About 1px at 32px.
- */
-const EDGE = '#9c8f7b';
-const edge = `stroke="${EDGE}" stroke-width="3.5" stroke-linejoin="round"`;
-
 /** A hex colour darkened by `amount` (0 to 1), mixed toward black. */
 export function darken(hex: string, amount: number): string {
   const n = Number.parseInt(hex.slice(1), 16);
@@ -123,17 +120,16 @@ export function darken(hex: string, amount: number): string {
   return `#${[16, 8, 0].map((s) => part(s).toString(16).padStart(2, '0')).join('')}`;
 }
 
-/** The colours a drawing takes: the companion's, and its darker parts. */
-export interface FacePaint {
-  main: string;
-  shade: string;
-  /** The cup's visor: the companion colour darkened by about 55% (coffee for amber). */
-  visor: string;
+/** A hex colour lightened by `amount` (0 to 1), mixed toward white. */
+export function lighten(hex: string, amount: number): string {
+  const n = Number.parseInt(hex.slice(1), 16);
+  const part = (shift: number) => Math.round(((n >> shift) & 255) + (255 - ((n >> shift) & 255)) * amount);
+  return `#${[16, 8, 0].map((s) => part(s).toString(16).padStart(2, '0')).join('')}`;
 }
 
 export function facePaint(color: CompanionColor, dark: boolean): FacePaint {
   const main = COMPANION_COLORS[color][dark ? 'dark' : 'light'];
-  return { main, shade: darken(main, 0.2), visor: darken(main, 0.55) };
+  return { main, light: lighten(main, 0.3), shade: darken(main, 0.2), visor: darken(main, 0.55) };
 }
 
 /** The eyes for a state, centred at (cx, cy), `s` apart from the centre, in colour `c`; `scale` makes the pills larger. */
@@ -168,9 +164,9 @@ export function eyesSvg(state: AvatarState | 'default', cx: number, cy: number, 
 export function signSvg(state: AvatarState, main: string): string {
   switch (state) {
     case 'idle':
-      return `<text class="companion-z" x="92" y="30" font-size="18" font-weight="800" font-family="system-ui, sans-serif" fill="${main}">z<tspan font-size="12">z</tspan></text>`;
+      return `<text class="companion-z" x="101" y="17" font-size="18" font-weight="800" font-family="system-ui, sans-serif" fill="${main}">z<tspan font-size="12">z</tspan></text>`;
     case 'working':
-      return `<g fill="${main}"><circle class="companion-dot" cx="48" cy="14" r="3.5"/><circle class="companion-dot" cx="60" cy="14" r="3.5" opacity=".6"/><circle class="companion-dot" cx="72" cy="14" r="3.5" opacity=".3"/></g>`;
+      return `<g fill="${main}"><circle class="companion-dot" cx="91" cy="10" r="3.5"/><circle class="companion-dot" cx="102" cy="10" r="3.5" opacity=".6"/><circle class="companion-dot" cx="113" cy="10" r="3.5" opacity=".3"/></g>`;
     case 'question':
       return `<g class="companion-mark"><rect x="88" y="4" width="26" height="26" rx="13" fill="#fff" stroke="#005cc5" stroke-width="2.5"/><text x="101" y="23" text-anchor="middle" font-size="17" font-weight="800" font-family="system-ui, sans-serif" fill="#005cc5">?</text></g>`;
     case 'done':
@@ -178,46 +174,10 @@ export function signSvg(state: AvatarState, main: string): string {
     case 'error':
       return `<circle class="companion-smoke" cx="98" cy="20" r="9" fill="#cfd3da"/><circle class="companion-smoke" cx="108" cy="10" r="6" fill="#e1e4e9"/>`;
     case 'looking':
-      return `<g class="companion-magnifier"><circle cx="100" cy="22" r="11" fill="#fff" fill-opacity=".6" stroke="${VISOR}" stroke-width="4"/><line x1="92" y1="30" x2="84" y2="38" stroke="${VISOR}" stroke-width="5" stroke-linecap="round"/></g>`;
+      // Over a pale halo, so the dark ring shows on a dark surface too.
+      return `<g class="companion-magnifier"><path d="M96 24l-8 8" stroke="#fff" stroke-width="9" stroke-linecap="round"/><circle cx="104" cy="16" r="11" fill="none" stroke="#fff" stroke-width="8"/><circle cx="104" cy="16" r="11" fill="#fff" fill-opacity=".6" stroke="${INK}" stroke-width="4"/><path d="M96 24l-8 8" stroke="${INK}" stroke-width="5" stroke-linecap="round"/></g>`;
   }
 }
-
-const shadow = (cx = 60, ry = 4, rx = 30, cy = 112) => `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="#000" opacity=".08"/>`;
-
-/** A body without its eyes, and where its eyes go (centre, spacing, colour). */
-function bodyParts(body: CompanionBody, p: FacePaint): { svg: string; eyes: { cx: number; cy: number; s: number; c: string } } {
-  switch (body) {
-    case 'blob':
-      return {
-        svg: `${shadow()}<ellipse cx="20" cy="70" rx="8" ry="12" fill="${p.shade}"/><ellipse cx="100" cy="70" rx="8" ry="12" fill="${p.shade}"/><ellipse cx="46" cy="104" rx="11" ry="7" fill="${p.shade}"/><ellipse cx="74" cy="104" rx="11" ry="7" fill="${p.shade}"/><circle cx="60" cy="62" r="40" fill="${p.main}"/><ellipse cx="46" cy="38" rx="14" ry="8" fill="#fff" opacity=".28"/><rect x="32" y="46" width="56" height="30" rx="15" fill="${VISOR}"/><rect x="38" y="49" width="19.6" height="3" rx="1.5" fill="#fff" opacity=".12"/>`,
-        eyes: { cx: 60, cy: 61, s: 11.2, c: GLOW },
-      };
-    case 'screen':
-      return {
-        svg: `${shadow()}<path d="M50 70h20l-6 22 14 14H42l10-14z" fill="#ece7df" ${edge}/><rect x="38" y="104" width="44" height="6" rx="3" fill="#cfc8bc" ${edge}/><rect x="22" y="18" width="76" height="56" rx="12" fill="#f4f0e8" ${edge}/><rect x="29" y="25" width="62" height="42" rx="7" fill="${p.main}"/>`,
-        eyes: { cx: 60, cy: 46, s: 12, c: VISOR },
-      };
-    case 'bowl':
-      return {
-        svg: `${shadow()}<rect x="30" y="98" width="60" height="10" rx="5" fill="#d9d4cc" ${edge}/><circle cx="60" cy="62" r="26" fill="${p.main}"/><circle cx="34" cy="62" r="5" fill="${p.shade}"/><circle cx="86" cy="62" r="5" fill="${p.shade}"/><rect x="42" y="53" width="36" height="18" rx="9" fill="${VISOR}"/><rect x="48" y="56" width="12.6" height="3" rx="1.5" fill="#fff" opacity=".12"/>`,
-        eyes: { cx: 60, cy: 62, s: 7.2, c: GLOW },
-      };
-    case 'cup':
-      return {
-        svg: `${shadow(59, 3.5, 28, 107)}<ellipse cx="47" cy="100" rx="9" ry="6" fill="${CUP.shade}" ${edge}/><ellipse cx="71" cy="100" rx="9" ry="6" fill="${CUP.shade}" ${edge}/><circle cx="88" cy="68" r="10" fill="none" stroke="${EDGE}" stroke-width="8"/><path d="M28 48h62c0 26-10 48-31 48S28 74 28 48z" fill="${CUP.body}" ${edge}/><ellipse cx="59" cy="48" rx="31" ry="6" fill="${CUP.body}" ${edge}/><ellipse cx="59" cy="48.5" rx="27" ry="4.2" fill="${CUP.rim}"/><rect x="33" y="56" width="4" height="18" rx="2" fill="#fff" opacity=".7"/><rect x="42" y="58" width="34" height="24" rx="10" fill="${p.visor}"/>`,
-        eyes: { cx: 59, cy: 70, s: 7, c: CUP.body },
-      };
-    case 'mushroom':
-      return {
-        svg: `${shadow()}<ellipse cx="48" cy="106" rx="9" ry="6" fill="#e6d6bf" ${edge}/><ellipse cx="72" cy="106" rx="9" ry="6" fill="#e6d6bf" ${edge}/><rect x="36" y="52" width="48" height="54" rx="22" fill="#f6ead8" ${edge}/><path d="M14 60C14 24 106 24 106 60c0 6-6 8-46 8S14 66 14 60z" fill="${p.main}"/><circle cx="38" cy="49" r="6" fill="#fff" opacity=".9"/><circle cx="66" cy="44" r="7" fill="#fff" opacity=".9"/><circle cx="89" cy="53" r="4" fill="#fff" opacity=".9"/>`,
-        eyes: { cx: 60, cy: 82, s: 10, c: VISOR },
-      };
-  }
-}
-
-/** The bowl's glass dome and antenna, drawn over the robot and its eyes. */
-const bowlDome = (p: FacePaint) =>
-  `<circle cx="60" cy="58" r="42" fill="#dff1f7" opacity=".35"/><circle cx="60" cy="58" r="42" fill="none" stroke="#7f9fab" stroke-width="3.5"/><path d="M30 40a36 36 0 0 1 18-16" stroke="#fff" stroke-width="5" stroke-linecap="round" fill="none" opacity=".8"/><line x1="60" y1="16" x2="60" y2="8" stroke="${p.shade}" stroke-width="3"/><circle cx="60" cy="7" r="5" fill="${p.main}"/>`;
 
 /**
  * The inside of a companion's drawing on a `0 0 120 120` view box: the full body with the state's eyes (and the sign at
@@ -226,10 +186,10 @@ const bowlDome = (p: FacePaint) =>
 export function faceSvgContent(body: CompanionBody, state: AvatarState | 'default', size: AvatarSize, paint: FacePaint): string {
   // The eyes in a group of their own (`companion-eyes`), so the page can blink them and turn them toward the cursor.
   const group = (eyes: string, cx: number, cy: number) => `<g class="companion-eyes" style="transform-origin:${cx}px ${cy}px">${eyes}</g>`;
-  if (size <= 24) return `<circle cx="60" cy="60" r="58" fill="${paint.main}"/><rect x="16" y="40" width="88" height="40" rx="20" fill="${VISOR}"/>${group(eyesSvg(state, 60, 60, 18, GLOW, 1.5), 60, 60)}`;
-  const { svg, eyes } = bodyParts(body, paint);
+  if (size <= 24) return `<circle cx="60" cy="60" r="58" fill="${paint.main}"/><rect x="16" y="40" width="88" height="40" rx="20" fill="${INK}"/>${group(eyesSvg(state, 60, 60, 18, GLOW, 1.5), 60, 60)}`;
+  const { svg, eyes, over = '' } = bodyDrawing(body, paint);
   // The body and its eyes in one group (`companion-body`), the sign in another (`companion-sign`): the app moves each.
-  const face = `<g class="companion-body">${svg}${group(eyesSvg(state, eyes.cx, eyes.cy, eyes.s, eyes.c), eyes.cx, eyes.cy)}${body === 'bowl' ? bowlDome(paint) : ''}</g>`;
+  const face = `<g class="companion-body">${svg}${group(eyesSvg(state, eyes.cx, eyes.cy, eyes.s, eyes.c), eyes.cx, eyes.cy)}${over}</g>`;
   return size >= 64 && state !== 'default' ? `${face}<g class="companion-sign">${signSvg(state, paint.main)}</g>` : face;
 }
 

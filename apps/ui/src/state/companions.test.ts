@@ -176,13 +176,14 @@ describe('companionAvatarState', () => {
 });
 
 describe('the look fields', () => {
-  it('shows the body select for a playful face only', () => {
+  it('shows the body picker for a playful face only', () => {
     expect(showsBody('face')).toBe(true);
     expect(showsBody('initial')).toBe(false);
   });
 
   it('says when another companion has the body picked', () => {
     expect(sameBodyHint('screen', [{ name: 'Atlas', body: 'screen' }])).toBe('Atlas is a screen too');
+    expect(sameBodyHint('owl', [{ name: 'Atlas', body: 'owl' }])).toBe('Atlas is an owl too');
     expect(sameBodyHint('blob', [{ name: 'Atlas', body: 'screen' }])).toBeNull();
   });
 

@@ -164,7 +164,7 @@ describe('faces on the phone', () => {
     expect(phoneFace({ state: 'working' })).toBe('working');
     const image = faceImage({ appearance: 'face', body: 'cup', color: 'amber', state: 'idle' }, false);
     expect(image).toMatch(/^data:image\/svg\+xml;utf8,%3Csvg/);
-    expect(decodeURIComponent(image!)).toContain('#f5eee2');
+    expect(decodeURIComponent(image!)).toContain('#f7efe1');
     expect(faceImage({ appearance: 'initial', body: 'cup', color: 'amber', state: 'idle' }, false)).toBeNull();
     expect(faceImage({ state: 'idle' }, false)).toBeNull();
   });

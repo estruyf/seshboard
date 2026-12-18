@@ -21,7 +21,7 @@ import { Row } from './CompanionSettingsRow.tsx';
 import { SourcesRow } from './CompanionSources.tsx';
 import { DutiesSection } from './CompanionDuties.tsx';
 import { CompanionWorkSettings, OffWhileOnDemand, workIsOff } from './CompanionWorkSettings.tsx';
-import { BodySelect, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
+import { BodyPicker, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { lookDraft, showsBody } from '../../state/companions.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
@@ -264,11 +264,13 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
               <ColorSelect value={look.color} onChange={(color) => setLook({ ...look, color })} />
             </div>
           </Row>
-          <Row label={showsBody(look.appearance) ? 'Body and voice' : 'Voice'}>
-            <div className="flex flex-wrap items-center gap-2" data-companion-settings-body-voice>
-              {showsBody(look.appearance) && <BodySelect value={look.body} onChange={(body) => setLook({ ...look, body })} others={otherBodies} />}
-              <VoiceSelect value={voice} onChange={setVoice} />
-            </div>
+          {showsBody(look.appearance) && (
+            <Row label="Body">
+              <BodyPicker value={look.body} color={look.color} onChange={(body) => setLook({ ...look, body })} others={otherBodies} />
+            </Row>
+          )}
+          <Row label="Voice">
+            <VoiceSelect value={voice} onChange={setVoice} />
           </Row>
           <Row label="Persona" htmlFor={`${id}-persona`} help="How it writes and the angle it takes, never what it may do. Its chat reads it when it starts or resumes.">
             <textarea id={`${id}-persona`} value={persona} maxLength={MAX_COMPANION_PERSONA} onChange={(e) => setPersona(e.target.value)} rows={2} placeholder="A patient senior engineer who explains trade-offs and likes small steps." className={`${FIELD} w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-persona />

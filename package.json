@@ -25,6 +25,7 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm run test",
     "docs:shortcuts": "node apps/ui/scripts/docs-shortcuts.ts",
+    "companions:sheet": "node scripts/companion-sheet.ts",
     "website:dev": "npm run build -w @seshboard/remote && npm run dev -w @seshboard/website",
     "website:build": "npm run build -w @seshboard/remote && npm run build -w @seshboard/website",
     "website:screenshots": "node --run build && node scripts/website-screenshots.ts",

@@ -155,6 +155,28 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await clickNext();
     // Step 3, Look: its face and how it writes.
     if (!(await dialogStep(3)) || !(await js(win, `!!document.querySelector('[data-companion-dialog] [data-companion-voice]')`))) return 'Next did not go to step 3 (Look) with its voice';
+    // Its body, from the pictures: a pick shows in the preview over them at once, then back to the one it was given.
+    const bodyTile = (body: string) => `document.querySelector('[data-companion-dialog] [data-companion-body-option="${body}"]')`;
+    const given = (await js(win, `document.querySelector('[data-companion-dialog] [data-companion-body]').dataset.companionBody`)) as string;
+    await js(win, `${bodyTile('owl')}.click()`);
+    if (!(await waitInPage(win, `${bodyTile('owl')}.getAttribute('aria-checked') === 'true' && !!document.querySelector('[data-companion-dialog] [data-companion-appearance="face"] [data-avatar-body="owl"]')`, 2_000))) return 'picking the owl did not show it as the companion’s face';
+    if (await js(win, `(() => { const d = document.querySelector('[data-companion-dialog] form'); return d.scrollWidth > d.clientWidth + 1; })()`)) return 'step 3 scrolls sideways';
+    await deps.shotBoth('companion-new-look');
+    // Its colour: the whole list in the window, and the pick on every body at once.
+    const colour = `document.querySelector('[data-companion-dialog] [data-companion-color]')`;
+    const givenColour = (await js(win, `${colour}.dataset.companionColor`)) as string;
+    const pickColour = async (value: string, shot = false) => {
+      await js(win, `${colour}.click()`);
+      if (!(await waitInPage(win, `!!document.querySelector('[data-select-list] [data-option-value="${value}"]')`, 2_000))) return `the colour list has no ${value}`;
+      if (!(await js(win, `[...document.querySelectorAll('[data-select-list] [data-option-value]')].every((o) => { const r = o.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })`))) return 'the colour list runs out of the window';
+      if (shot) await deps.shotBoth('companion-new-colour');
+      await js(win, `document.querySelector('[data-select-list] [data-option-value="${value}"]').click()`);
+      return (await waitInPage(win, `${colour}?.dataset.companionColor === '${value}'`, 2_000)) ? null : `picking ${value} did not take`;
+    };
+    const coloured = (await pickColour('gold', true)) ?? (await pickColour(givenColour));
+    if (coloured) return coloured;
+    await js(win, `${bodyTile(given)}.click()`);
+    if (!(await waitInPage(win, `${bodyTile(given)}.getAttribute('aria-checked') === 'true'`, 2_000))) return 'its first body did not come back';
     await clickNext();
     // Step 4, How much on its own: three presets, Ask me every time picked, and what always asks.
     if (!(await dialogStep(4))) return 'Next did not go to step 4 (How much on its own)';

@@ -249,6 +249,15 @@ The notes stay a file in `~/.seshboard/companions/<id>/`, through `seshboardHome
 - **Command palette:** *Message Nova*, *Go to Nova*, *New companion*.
 - **Session header:** "Started by Nova", which opens the companion.
 
+### Faces
+
+A companion is a playful face or its plain initial. A face is a **body** in the companion's colour, with eyes and a sign for its state. Everything about the drawing is plain SVG strings in `packages/protocol`, so the app and the phone draw the same one:
+
+- `companionBodies.ts`: the bodies, one entry each in `BODIES` (its label and its drawing). The rules for drawing one are at the top of the file.
+- `companionFaces.ts`: the colours, the states with their eyes and signs, and the size rules: at 24px and less every companion is the same visor head in its colour.
+
+**To add a body**, add an entry at the end of `BODIES`, look at it with `npm run companions:sheet -- <name>` (every state and colour, light and dark), then add its name to `feature:companion-faces` in `website/src/content/features.json`. Nothing else lists them: the pickers (`BodyPicker`), the contracts and the tests read `COMPANION_BODIES`, and a new companion gets the first body no other one has, in that order. A colour works the same way: one entry at the end of `COMPANION_COLORS`, with a value for light and one for dark (the tests check their contrast and that no two look alike). Don't rename or remove a key: it is what `companions.body` and `companions.color` store. A computer or a phone on an older Seshboard doesn't know a new body or colour and shows the plain initial (`keepCompanions`, `faceImage`).
+
 ## Phases
 
 1. **Core:** `companions`, `companion_projects`, `companion_sessions`. New companion, the sidebar row, its long-lived session and role, its notes, the `companion` role with `start_session` and the read tools across projects, "Started by", the palette commands. This computer only.

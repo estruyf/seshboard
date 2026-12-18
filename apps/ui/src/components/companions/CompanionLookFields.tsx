@@ -3,6 +3,7 @@ import { BODY_LABELS, COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_COLORS,
 import { useDarkMode } from '../../lib/useMedia.ts';
 import { sameBodyHint, showsBody } from '../../state/companions.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
+import { ChoiceTile } from '../ui/Choice.tsx';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
@@ -32,18 +33,26 @@ export function ColorSelect({ value, onChange, dataAttrs }: { value: CompanionCo
   return <Select label="Colour" value={value} options={options} onChange={onChange} className={SELECT_FIELD} dataAttrs={{ 'data-companion-color': value, ...dataAttrs }} />;
 }
 
-/** The body select, with its hint when another companion has the same body. */
-export function BodySelect({ value, onChange, others }: { value: CompanionBody; onChange(body: CompanionBody): void; others: ReadonlyArray<{ name: string; body: CompanionBody }> }) {
+/**
+ * The body picker: every body drawn in the colour picked, eight to a row, with the picked one's name under them and a
+ * hint when another companion has the same body. A body added in `companionBodies.ts` shows here by itself.
+ */
+export function BodyPicker({ value, color, onChange, others }: { value: CompanionBody; color: CompanionColor; onChange(body: CompanionBody): void; others: ReadonlyArray<{ name: string; body: CompanionBody }> }) {
   const hint = sameBodyHint(value, others);
   return (
-    <span className="flex items-center gap-2">
-      <Select label="Body" value={value} options={COMPANION_BODIES.map((b) => ({ value: b, label: BODY_LABELS[b] }))} onChange={onChange} className={SELECT_FIELD} dataAttrs={{ 'data-companion-body': value }} />
-      {hint && (
-        <span className="text-meta text-muted" data-companion-body-hint>
-          {hint}
-        </span>
-      )}
-    </span>
+    <div className="flex min-w-0 flex-col gap-1" data-companion-body={value}>
+      <RadioGroup label="Body" className="-ml-1 flex max-w-95 flex-wrap gap-1">
+        {COMPANION_BODIES.map((b) => (
+          <ChoiceTile key={b} value={b} current={value} label={BODY_LABELS[b]} attr="data-companion-body-option" onSelect={onChange}>
+            <CompanionAvatar companion={{ name: BODY_LABELS[b], appearance: 'face', body: b, color }} state="default" size={32} labelled={false} />
+          </ChoiceTile>
+        ))}
+      </RadioGroup>
+      <p className="text-meta text-muted">
+        {BODY_LABELS[value]}
+        {hint && <span data-companion-body-hint> · {hint}</span>}
+      </p>
+    </div>
   );
 }
 
@@ -51,7 +60,7 @@ export function VoiceSelect({ value, onChange }: { value: CompanionVoice; onChan
   return <Select label="Voice" value={value} options={COMPANION_VOICES.map((v) => ({ value: v, label: VOICE_LABELS[v] }))} onChange={onChange} className={SELECT_FIELD} dataAttrs={{ 'data-companion-voice': value }} />;
 }
 
-/** A select with its name above it, for a row of them. */
+/** A field with its name above it. */
 function Captioned({ caption, children }: { caption: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
@@ -62,12 +71,11 @@ function Captioned({ caption, children }: { caption: string; children: ReactNode
 }
 
 /**
- * New companion's Look: Playful face or Plain initial, each with a live 32px preview in the chosen colour, then one row of
- * captioned selects: the body (for the face only), the colour and the voice.
+ * New companion's Look: Playful face or Plain initial, each with a live 32px preview in the chosen colour, then the body
+ * (for the face only), and one row of captioned selects: the colour and the voice.
  */
 export function LookRadios({ name, look, onChange, others, voice, onVoice }: { name: string; look: LookChoice; onChange(look: LookChoice): void; others: ReadonlyArray<{ name: string; body: CompanionBody }>; voice: CompanionVoice; onVoice(voice: CompanionVoice): void }) {
   const preview = (appearance: CompanionAppearance) => ({ name: name.trim() || 'Nova', appearance, body: look.body, color: look.color });
-  const hint = showsBody(look.appearance) ? sameBodyHint(look.body, others) : null;
   return (
     <div className="flex flex-col gap-3" data-companion-look-fields>
       <RadioGroup label="Look" className="flex flex-wrap items-center gap-x-6 gap-y-2">
@@ -84,12 +92,12 @@ export function LookRadios({ name, look, onChange, others, voice, onVoice }: { n
           </span>
         </Radio>
       </RadioGroup>
+      {showsBody(look.appearance) && (
+        <Captioned caption="Body">
+          <BodyPicker value={look.body} color={look.color} onChange={(body) => onChange({ ...look, body })} others={others} />
+        </Captioned>
+      )}
       <div className="flex flex-wrap items-end gap-3">
-        {showsBody(look.appearance) && (
-          <Captioned caption="Body">
-            <Select label="Body" value={look.body} options={COMPANION_BODIES.map((b) => ({ value: b, label: BODY_LABELS[b] }))} onChange={(body) => onChange({ ...look, body })} className={SELECT_FIELD} dataAttrs={{ 'data-companion-body': look.body }} />
-          </Captioned>
-        )}
         <Captioned caption="Colour">
           <ColorSelect value={look.color} onChange={(color) => onChange({ ...look, color })} />
         </Captioned>
@@ -97,11 +105,6 @@ export function LookRadios({ name, look, onChange, others, voice, onVoice }: { n
           <VoiceSelect value={voice} onChange={onVoice} />
         </Captioned>
       </div>
-      {hint && (
-        <p className="-mt-1.5 text-meta text-muted" data-companion-body-hint>
-          {hint}
-        </p>
-      )}
     </div>
   );
 }
