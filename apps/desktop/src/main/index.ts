@@ -10628,9 +10628,11 @@ async function runNewSessionFromSelectionMenuStep(win: BrowserWindow): Promise<s
   await transcriptAtRest(win);
   const reply = `[data-current-session="${sessionId}"] [data-transcript] [data-remember-from="claude"] p`;
   if (!(await js(`!!document.querySelector(${JSON.stringify(reply)})`))) return 'ok: no reply of Claude on screen to select';
+  // Scrolled first and left to settle: the list is virtualised, and a row drawn again after the selection would drop it.
+  await js(`document.querySelector(${JSON.stringify(reply)})?.scrollIntoView({ block: 'center' })`);
+  await settle(win);
   const select = `(() => {
     const p = document.querySelector(${JSON.stringify(reply)});
-    p.scrollIntoView({ block: 'center' });
     document.activeElement?.blur();
     const range = document.createRange();
     range.selectNodeContents(p);
@@ -10644,11 +10646,11 @@ async function runNewSessionFromSelectionMenuStep(win: BrowserWindow): Promise<s
   const view = '[data-new-session-view]';
   let cwd = '';
   try {
-    const selected = (await js(select)) as string;
+    // Selected and right-clicked in one go, so nothing in between can take the selection away.
+    const selected = (await js(`(() => { const text = ${select}; if (text) ${rightClick}; return text; })()`)) as string;
     if (!selected) return 'ok: the reply has no text to select';
-    await js(rightClick);
     if (!(await waitInPage(win, "!!document.querySelector('[role=menu]')", 3_000))) return 'right-click on the selection opened no menu';
-    if (!(await js(`!!${entry}`))) return 'the menu on a selection has no New session';
+    if (!(await js(`!!${entry}`))) return `the menu on a selection has no New session (${String(await js("JSON.stringify(document.querySelector('[role=menu]')?.innerText)"))}, selection ${String(await js('JSON.stringify(window.getSelection().toString().slice(0, 40))'))})`;
     const hint = (await js(`${entry}.textContent`)) as string;
     if (!/New session/.test(hint) || !/N/.test(hint.replace('New session', ''))) return `New session in the menu does not name its keys ("${hint}")`;
     pressKey(win, 'Escape');
