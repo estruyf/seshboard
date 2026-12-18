@@ -558,6 +558,7 @@ function TabStrip({ tabs, activeId, onNewTab }: { tabs: readonly BrowserTab[]; a
                 onClick={() => useWebPreview.getState().selectTab(t.id)}
                 onDoubleClick={() => askRename(t)}
                 onMouseDown={middleDown}
+                onMouseUp={middleUp}
                 onAuxClick={(e) => middleClose(e, t.id)}
                 onContextMenu={(e) => openMenu(e, t)}
                 className={`flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 text-left text-ui ${hasSound(t) ? 'pr-11' : 'pr-6'}`}
@@ -843,6 +844,14 @@ function FindBar({ tabId, focus, matches, active }: { tabId: string; focus: numb
 
 /** A middle press on a tab: no scrolling, the click that follows closes it (`middleClose`). */
 export function middleDown(event: MouseEvent<HTMLElement>): void {
+  if (event.button === 1) event.preventDefault();
+}
+
+/**
+ * Its release: on Linux Chromium then pastes the selected text into the field with the focus, after the click closed the
+ * tab, so into the address bar of the New tab it left (or the message box).
+ */
+export function middleUp(event: MouseEvent<HTMLElement>): void {
   if (event.button === 1) event.preventDefault();
 }
 

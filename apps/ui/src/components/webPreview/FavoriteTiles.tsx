@@ -9,7 +9,7 @@ import { useSessions } from '../../state/sessionsStore.ts';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
 import { favoriteOf } from './favorites.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
-import { TabIcon } from './BrowserPane.tsx';
+import { middleDown, middleUp, TabIcon } from './BrowserPane.tsx';
 import { BROWSER_OWNER, favoriteTab, frontTab, sameAddress, type BrowserTab } from './browserTabs.ts';
 
 /**
@@ -72,7 +72,8 @@ export function FavoriteBar() {
                 type="button"
                 onClick={() => openFavorite(favorite.url)}
                 onContextMenu={(e) => setMenu({ ...menuAt(e), favorite })}
-                onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+                onMouseDown={middleDown}
+                onMouseUp={middleUp}
                 onAuxClick={(e) => {
                   if (e.button !== 1 || !open) return;
                   e.preventDefault();

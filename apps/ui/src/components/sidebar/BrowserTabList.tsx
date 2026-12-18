@@ -10,7 +10,7 @@ import { useWebPreview } from '../../state/webPreviewStore.ts';
 import { Menu } from '../Menu.tsx';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { Button } from '../ui/Button.tsx';
-import { hasSound, middleClose, middleDown, SoundButton, TabIcon, tabLabel, TabTitle } from '../webPreview/BrowserPane.tsx';
+import { hasSound, middleClose, middleDown, middleUp, SoundButton, TabIcon, tabLabel, TabTitle } from '../webPreview/BrowserPane.tsx';
 import { BROWSER_OWNER, closeTabButton, listedTabs, sameGroup, tabName, type BrowserTab } from '../webPreview/browserTabs.ts';
 import { FavoriteBar } from '../webPreview/FavoriteTiles.tsx';
 import { tabMenu } from '../webPreview/tabMenu.tsx';
@@ -80,6 +80,7 @@ export function BrowserTabList() {
                   onClick={() => show(tab)}
                   onContextMenu={(e) => openMenu(e, tab)}
                   onMouseDown={middleDown}
+                  onMouseUp={middleUp}
                   onAuxClick={(e) => middleClose(e, tab.id)}
                   aria-current={selected ? 'page' : undefined}
                   aria-label={tabLabel(tab, confirming === tab.id)}
