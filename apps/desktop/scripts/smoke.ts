@@ -139,13 +139,14 @@ const otherComputer = spawn(process.execPath, ['--experimental-transform-types',
 childEnv.SESHBOARD_SMOKE_COMPUTER_LINK = computerLink;
 
 // Two more for the Computers strip step, which pairs both to fill the strip's line: one with a long name, cut on its chip.
+// Neither has a profile on the account this app asks about, so the Usage view says twice why a computer isn't counted.
 const stripComputers = await Promise.all(
   ['Studio Mac', 'Render workstation'].map(async (name) => {
     const dir = mkdtempSync(join(tmpdir(), 'seshboard-smoke-strip-'));
     const link = join(dir, 'link.txt');
     const port = await freePortNow();
     const proc = spawn(process.execPath, ['--experimental-transform-types', '--no-warnings', join(appDir, '..', '..', 'scripts', 'remote-demo.ts')], {
-      env: { ...process.env, SESHBOARD_DEMO_DIR: dir, SESHBOARD_DEMO_NAME: name, SESHBOARD_DEMO_LINK_FILE: link, PORT: String(port) },
+      env: { ...process.env, SESHBOARD_DEMO_DIR: dir, SESHBOARD_DEMO_NAME: name, SESHBOARD_DEMO_NO_ACCOUNT: '1', SESHBOARD_DEMO_LINK_FILE: link, PORT: String(port) },
       stdio: 'ignore',
     });
     return { dir, link, proc };

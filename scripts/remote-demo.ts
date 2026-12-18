@@ -14,6 +14,7 @@
  * `pairing-link: …` is the link to paste. A pairing link is good for two minutes, so with `SESHBOARD_DEMO_LINK_FILE`
  * a fresh one is written there every minute. New session there adds a session with the prompt as its title.
  * `SESHBOARD_DEMO_APPROVAL=1` has "Publish the beta" also ask to save a schedule, on Seshboard's approval card.
+ * `SESHBOARD_DEMO_NO_ACCOUNT=1` answers that no profile here signs in to the account the app's Usage view asks about.
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -855,8 +856,9 @@ const hub: RemoteHub = new RemoteHub({
   ask: (sessionId, question, threadId) => demoAsk(sessionId, question, threadId),
   askThreads: (sessionId) => ({ threads: askThreads.get(sessionId) ?? [] }),
   usage: async (profileId) => ({ usage: USAGE[profileId as keyof typeof USAGE] ?? null, error: null }),
-  // A demo answers for whichever account asks, so the app's Usage view has another computer to count.
-  tokens: (_account, params) => demoTokens(params),
+  // A demo answers for whichever account asks, so the app's Usage view has another computer to count; with
+  // `SESHBOARD_DEMO_NO_ACCOUNT=1` no profile here signs in to it.
+  tokens: (_account, params) => (process.env.SESHBOARD_DEMO_NO_ACCOUNT === '1' ? null : demoTokens(params)),
   // Each demo session's tokens at list prices; a window counts the sessions that last worked in it.
   sessionCost: (sessionId) => (TOKENS[sessionId] ? { usd: costOf(TOKENS[sessionId]!.tokens, TOKENS[sessionId]!.model) ?? 0, partial: false } : null),
   windowCosts: (_account, windows) =>

@@ -7768,13 +7768,10 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * The Computers list with two paired computers (smoke.ts starts them: Studio Mac and Render workstation): one row per
- * computer in the nav rail's Computers popover, This Mac first; a hidden computer in the summary and as a mark on the
- * rail; Mine on a row; Show all; ↓ between rows, the menu from a right-click, Esc. Pairs both and removes them again.
+ * Pairs the two made-up computers of the Computers list's step (`SESHBOARD_SMOKE_STRIP_LINKS`) through Settings › Remote
+ * and closes Settings again. Answers their ids, or what went wrong. `names` matches the computers `links` belong to.
  */
-async function runComputersStripStep(win: BrowserWindow): Promise<string> {
-  const links = JSON.parse(process.env.SESHBOARD_SMOKE_STRIP_LINKS ?? '[]') as string[];
-  if (links.length < 2) return 'ok: skipped, no computers for the strip (run through npm run smoke)';
+async function pairStripComputers(win: BrowserWindow, links: string[], names = /Studio Mac|Render workstation/): Promise<string[] | string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
   if (!(await until(() => links.every((link) => existsSync(link)), 20_000))) return 'the strip’s computers wrote no pairing link';
@@ -7787,12 +7784,51 @@ async function runComputersStripStep(win: BrowserWindow): Promise<string> {
     await setFieldValue(win, '[data-computers-link]', readFileSync(link, 'utf8').trim());
     await click('[data-computers-add]');
     // Its own two only: a computer an earlier step left paired doesn't count.
-    if (!(await waitInPage(win, `[...document.querySelectorAll('[data-computer][data-computer-state="connected"]')].filter((el) => /Studio Mac|Render workstation/.test(el.innerText)).length >= ${i + 1}`, 20_000))) return `computer ${i + 1} for the strip did not connect`;
+    if (!(await waitInPage(win, `[...document.querySelectorAll('[data-computer][data-computer-state="connected"]')].filter((el) => ${names}.test(el.innerText)).length >= ${i + 1}`, 20_000))) return `computer ${i + 1} for the strip did not connect`;
   }
-  const ids = (await js("[...document.querySelectorAll('[data-computer]')].filter((el) => /Studio Mac|Render workstation/.test(el.innerText)).map((el) => el.dataset.computer)")) as string[];
+  const ids = (await js(`[...document.querySelectorAll('[data-computer]')].filter((el) => ${names}.test(el.innerText)).map((el) => el.dataset.computer)`)) as string[];
   pressKey(win, 'Escape');
   if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000))) await js("document.querySelector('[data-close-settings]')?.click()");
   if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000))) return 'Settings did not close';
+  return ids;
+}
+
+/** Removes the computers `pairStripComputers` added, through the row's ⋯, and says whether they are gone. */
+async function removeStripComputers(win: BrowserWindow, ids: string[]): Promise<boolean> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  await click('[data-open-settings]');
+  await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000);
+  await click('[data-settings-section="remote"]');
+  for (const id of ids) {
+    // Remove… is in the row's ⋯.
+    const more = `[data-computer=${JSON.stringify(id)}] [data-computer-more]`;
+    if (!(await waitInPage(win, `document.querySelector(${JSON.stringify(more)})`, 3_000))) continue;
+    await click(more);
+    if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-forget]')", 2_000))) continue;
+    await click('[role=menu] [data-computer-forget]');
+    await waitInPage(win, "document.querySelector('[data-confirm-strip] [data-confirm]')", 2_000);
+    await click('[data-confirm-strip] [data-confirm]');
+    await waitInPage(win, `!document.querySelector(${JSON.stringify(`[data-computer=${JSON.stringify(id)}]`)})`, 5_000);
+  }
+  // Its own two only: the strip stays while a computer an earlier step paired is still there.
+  const removed = await waitInPage(win, `!${JSON.stringify(ids)}.some((id) => document.querySelector(\`[data-computer-chip-of="\${id}"]\`))`, 5_000);
+  pressKey(win, 'Escape');
+  return removed;
+}
+
+/**
+ * The Computers list with two paired computers (smoke.ts starts them: Studio Mac and Render workstation): one row per
+ * computer in the nav rail's Computers popover, This Mac first; a hidden computer in the summary and as a mark on the
+ * rail; Mine on a row; Show all; ↓ between rows, the menu from a right-click, Esc. Pairs both and removes them again.
+ */
+async function runComputersStripStep(win: BrowserWindow): Promise<string> {
+  const links = JSON.parse(process.env.SESHBOARD_SMOKE_STRIP_LINKS ?? '[]') as string[];
+  if (links.length < 2) return 'ok: skipped, no computers for the strip (run through npm run smoke)';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  const ids = await pairStripComputers(win, links);
+  if (typeof ids === 'string') return ids;
   const result = await (async () => {
     if (ids.length !== 2) return `the strip’s two computers are not both in Settings › Remote (${ids.length})`;
     // The list is in the nav rail's Computers popover, 320px wide.
@@ -7840,25 +7876,109 @@ async function runComputersStripStep(win: BrowserWindow): Promise<string> {
   })();
 
   // Clean up: both computers removed.
-  await click('[data-open-settings]');
-  await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000);
-  await click('[data-settings-section="remote"]');
-  for (const id of ids) {
-    // Remove… is in the row's ⋯.
-    const more = `[data-computer=${JSON.stringify(id)}] [data-computer-more]`;
-    if (!(await waitInPage(win, `document.querySelector(${JSON.stringify(more)})`, 3_000))) continue;
-    await click(more);
-    if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-forget]')", 2_000))) continue;
-    await click('[role=menu] [data-computer-forget]');
-    await waitInPage(win, "document.querySelector('[data-confirm-strip] [data-confirm]')", 2_000);
-    await click('[data-confirm-strip] [data-confirm]');
-    await waitInPage(win, `!document.querySelector(${JSON.stringify(`[data-computer=${JSON.stringify(id)}]`)})`, 5_000);
-  }
-  // Its own two only: the strip stays while a computer an earlier step paired is still there.
-  const removed = await waitInPage(win, `!${JSON.stringify(ids)}.some((id) => document.querySelector(\`[data-computer-chip-of="\${id}"]\`))`, 5_000);
-  pressKey(win, 'Escape');
+  const removed = await removeStripComputers(win, ids);
   if (result.startsWith('ok') && !removed) return 'the strip’s computers did not go after Remove';
   return result;
+}
+
+/**
+ * The Usage view in a narrow pane, with one paired computer counted and two that have no profile on this account: from wide
+ * to narrow (what doesn't shrink again shows up that way), nothing runs past its card and the page doesn't scroll
+ * sideways, on both tabs and with a model's details open. The note is one sentence for both computers, and cost and
+ * share show whole in What used this window. The demo home gets a made-up login for this, taken out again.
+ */
+async function runUsageFitsStep(win: BrowserWindow): Promise<string> {
+  const links = JSON.parse(process.env.SESHBOARD_SMOKE_STRIP_LINKS ?? '[]') as string[];
+  const counted = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
+  const configDir = process.env.CLAUDE_CONFIG_DIR;
+  if (!process.env.SESHBOARD_SMOKE_DEMO || !configDir || !counted || links.length < 2) return 'ok: skipped, needs the demo home and its computers (npm run smoke:demo)';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const login = join(configDir, '.claude.json');
+  const before = existsSync(login) ? readFileSync(login, 'utf8') : null;
+  const [width, height] = win.getContentSize() as [number, number];
+  const [minWidth, minHeight] = win.getMinimumSize() as [number, number];
+  const sidebar = (await js("Boolean(document.querySelector('[data-sidebar-open]'))")) as boolean;
+  const ids = await pairStripComputers(win, [counted, ...links], /Smoke Mac|Studio Mac|Render workstation/);
+  if (typeof ids === 'string') return ids;
+  /** What runs past its card, or the page itself when it scrolls sideways. A table that scrolls in its card is left out. */
+  const outside = () =>
+    js(`(() => {
+      const panel = document.querySelector('#usage-tab-panel');
+      const scroller = panel.parentElement;
+      const found = [];
+      const name = (el) => (el.dataset.usageRow ? 'a row' : (el.innerText ?? el.textContent ?? '').trim().replace(/\\s+/g, ' ').slice(0, 40) || el.tagName);
+      if (scroller.scrollWidth > scroller.clientWidth) found.push('the page scrolls sideways by ' + (scroller.scrollWidth - scroller.clientWidth) + 'px');
+      const tabs = document.querySelector('[data-usage-view] [role=tablist]').parentElement;
+      const view = document.querySelector('[data-usage-view]').getBoundingClientRect();
+      for (const el of tabs.querySelectorAll('*')) if (el.getBoundingClientRect().right > view.right + 1) { found.push('the tabs row: ' + name(el) + ' by ' + Math.round(el.getBoundingClientRect().right - view.right) + 'px'); break; }
+      for (const card of panel.querySelectorAll('section, article')) {
+        const right = card.getBoundingClientRect().right;
+        for (const el of card.querySelectorAll('*')) {
+          if (el.closest('[role=table]') && !el.matches('[role=table]')) continue;
+          const over = el.getBoundingClientRect().right - right;
+          if (over > 1) found.push((card.getAttribute('aria-label') ?? 'a card') + ': ' + name(el) + ' by ' + Math.round(over) + 'px');
+        }
+      }
+      return found;
+    })()`) as Promise<string[]>;
+  const result = await (async () => {
+    writeFileSync(login, JSON.stringify({ ...(before ? JSON.parse(before) : {}), oauthAccount: { emailAddress: 'sam@example.com', organizationName: 'Example' } }));
+    if (!(await openPalette(win, 'K', ['meta'], 'commands'))) return '⌘K did not open the commands';
+    await setFieldValue(win, '[data-palette-input]', 'Open usage');
+    if (!(await waitInPage(win, "[...document.querySelectorAll('[data-command-palette] [role=option]')].some((el) => el.innerText.includes('Open usage'))", 3_000))) return 'the palette has no Open usage';
+    pressKey(win, 'Return');
+    if (!(await waitInPage(win, "document.querySelector('[data-usage-view]')", 5_000))) return 'the Usage view did not open';
+    await js("document.querySelector('[data-usage-tab=\"limits\"]').click(); document.querySelector('[data-usage-computers-choice=\"all\"]').click(); document.querySelector('[data-usage-period=\"window\"]').click()");
+    const note = "(document.querySelector('[data-usage-window] [data-usage-uncounted]')?.innerText ?? '')";
+    if (!(await waitInPage(win, `/No profile on (Studio Mac or Render workstation|Render workstation or Studio Mac) signs in to this account\\./.test(${note}) && document.querySelector('[data-usage-window] [data-usage-row-computer]')`, 15_000))) return `the window's card does not say why two computers aren't counted (${String(await js(note))})`;
+    // Only the nav rail beside it, so the window can be narrow; its own minimum is wider, as a side panel would narrow the view.
+    if (sidebar) pressKey(win, 'B', [MOD_MODIFIER]);
+    // Measured once it has slid away: the view is the window without the nav rail.
+    if (!(await waitInPage(win, "!document.querySelector('[data-sidebar-open]') && window.innerWidth - document.querySelector('[data-usage-view]').clientWidth < 100", 3_000))) return 'the sidebar did not close';
+    await settle(win);
+    win.setMinimumSize(400, minHeight);
+    const problems: string[] = [];
+    const check = async (pane: number, at: string) => {
+      for (const tab of ['limits', 'tokens']) {
+        await js(`document.querySelector('[data-usage-tab="${tab}"]').click()`);
+        if (!(await waitInPage(win, tab === 'limits' ? "document.querySelector('[data-usage-window] [data-usage-row]')" : "document.querySelector('[data-usage-breakdown] [data-usage-row]')", 10_000))) return problems.push(`no rows on ${tab} ${at}`);
+        if (tab === 'tokens') {
+          await js("document.querySelector('[data-usage-group=\"model\"]').click()");
+          if (!(await waitInPage(win, "document.querySelector('[data-usage-breakdown=\"model\"] [data-usage-row][tabindex]')", 5_000))) return problems.push(`no models ${at}`);
+          await js("document.querySelector('[data-usage-model-panel]') || document.querySelector('[data-usage-breakdown=\"model\"] [data-usage-row][tabindex]').click()");
+          if (!(await waitInPage(win, "document.querySelector('[data-usage-model-panel] svg')", 5_000))) return problems.push(`no model details ${at}`);
+        }
+        await js("document.querySelector('[data-usage-window], [data-usage-model-panel]')?.scrollIntoView({ block: 'center' })");
+        await settle(win);
+        for (const what of await outside()) problems.push(`${tab} ${at}: ${what}`);
+        if (tab === 'limits' && (await js("(() => { const t = document.querySelector('[data-usage-window-table]'); return t.scrollWidth > t.clientWidth; })()"))) problems.push(`the window's table scrolls ${at}`);
+        await shot(win, `usage-fits-${tab}-${at.replace(/\W+/g, '-')}.png`);
+      }
+      return pane;
+    };
+    const chrome = ((await js('window.innerWidth')) as number) - ((await js("document.querySelector('[data-usage-view]').clientWidth")) as number);
+    const widthIs = (pane: number) => waitInPage(win, `document.querySelector('[data-usage-view]').clientWidth === ${pane}`, 2_000);
+    for (const pane of [1280, 900, 603, 400]) {
+      win.setContentSize(pane + chrome, 900);
+      if (!(await widthIs(pane))) return `the view is not ${pane}px wide (${String(await js("document.querySelector('[data-usage-view]').clientWidth"))})`;
+      await check(pane, `at ${pane}px`);
+    }
+    // A panel beside it in a wide window: the layout follows the view's width, not the window's.
+    win.setContentSize(1400, 900);
+    await js("document.querySelector('[data-usage-view]').style.width = '400px'");
+    if (!(await widthIs(400))) return 'the view did not narrow in a wide window';
+    await check(400, 'at 400px in a 1400px window');
+    return problems.length > 0 ? `runs out of its card: ${problems.join('; ')}` : `ok: everything inside its card from 1280px to 400px on both tabs, and at 400px in a wide window (${String(await js("document.querySelector('[data-usage-uncounted]')?.innerText ?? ''"))})`;
+  })();
+  win.setMinimumSize(minWidth, minHeight);
+  win.setContentSize(width, height);
+  await waitInPage(win, `window.innerWidth === ${width}`, 3_000);
+  if (sidebar && !(await js("Boolean(document.querySelector('[data-sidebar-open]'))"))) pressKey(win, 'B', [MOD_MODIFIER]);
+  await js("document.querySelector('[data-usage-group=\"session\"]')?.click(); document.querySelector('[data-usage-tab=\"limits\"]')?.click(); document.querySelector('[data-usage-close]')?.click()");
+  if (before === null) rmSync(login, { force: true });
+  else writeFileSync(login, before);
+  const removed = await removeStripComputers(win, ids);
+  return result.startsWith('ok') && !removed ? 'the computers did not go after Remove' : result;
 }
 
 /**
@@ -21563,6 +21683,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });
   await step('other computers: a schedule’s approval card of a session there shows whole, and Save answers it', () => runRemoteApprovalStep(win), { timeoutMs: 60_000 });
   await step('computers list: a row per computer, the summary, Show all and the rail’s mark, keys', () => runComputersStripStep(win), { timeoutMs: 75_000 });
+  await step('usage view: everything inside its card from 1280px to 400px, with two computers not counted', () => runUsageFitsStep(win), { timeoutMs: 90_000 });
   // The remote app on a phone, in a window of its own (remotePhoneSmoke.ts). The first of these to run pairs it, which
   // waits for Vite's first build of the app on a fresh runner.
   await step('remote app on a phone: the menu button opens the drawer, no app icon, Settings and the computer at the bottom', runPhoneDrawerStep, { timeoutMs: 75_000 });

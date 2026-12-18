@@ -347,6 +347,8 @@ export function RateLine({ points, labels, height = 140, format }: { points: Arr
   const low = known.length ? Math.max(0, Math.floor((Math.min(...known) * 100 - 5) / 10) * 10) / 100 : 0;
   const x = (i: number) => left + (points.length > 1 ? (i / (points.length - 1)) * plotW : plotW / 2);
   const y = (v: number) => top + plotH - ((v - low) / Math.max(0.01, 1 - low)) * plotH;
+  // Each point's hit target; the first and last stay inside the chart, so the card's edge is not part of them.
+  const slot = plotW / Math.max(1, points.length);
   const path = points.flatMap((p, i) => (p === null ? [] : [`${x(i)},${y(p)}`])).join(' ');
   return (
     <div ref={ref} className="relative" onMouseLeave={() => setHover(null)}>
@@ -366,7 +368,7 @@ export function RateLine({ points, labels, height = 140, format }: { points: Arr
               <text x={x(i)} y={height - 4} textAnchor="middle" fontSize="11" fill={AXIS}>
                 {label}
               </text>
-              <rect x={x(i) - plotW / Math.max(1, points.length) / 2} y={top} width={plotW / Math.max(1, points.length)} height={plotH} fill="transparent" onMouseEnter={() => setHover(i)} />
+              <rect x={Math.max(0, x(i) - slot / 2)} y={top} width={Math.min(width, x(i) + slot / 2) - Math.max(0, x(i) - slot / 2)} height={plotH} fill="transparent" onMouseEnter={() => setHover(i)} />
             </g>
           ))}
           {hover !== null && points[hover] !== null && <circle cx={x(hover)} cy={y(points[hover]!)} r="4" fill="var(--sb-text)" stroke="var(--sb-card)" strokeWidth="2" />}

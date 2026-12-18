@@ -4,7 +4,7 @@ import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { callComputer } from '../computers/callComputer.ts';
-import { addWindowCosts, computersToAsk, notCounted, type ComputerRef, type Uncounted } from './usageMerge.ts';
+import { addWindowCosts, computersToAsk, type ComputerRef, type Uncounted } from './usageMerge.ts';
 
 /** How often a usage bar asks again, to pick up new turns between the engine's notices. */
 const POLL_MS = 60_000;
@@ -92,7 +92,7 @@ export function useWindowCosts(profileId: string, enabled = true): WindowCosts {
     for (const computer of ask) {
       const answer = answers.get(computer.id);
       if (!answer) continue;
-      if (answer === 'failed' || answer === 'no-account') missing.push(notCounted(computer, answer));
+      if (answer === 'failed' || answer === 'no-account') missing.push({ computer, reason: answer });
       else {
         counted.push(computer);
         lists.push(answer);

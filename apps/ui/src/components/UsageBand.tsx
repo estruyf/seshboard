@@ -9,6 +9,7 @@ import { Meter } from './ui/Meter.tsx';
 import type { UsageLine } from './session/foldedMeter.ts';
 import { costComputersNotes, countdown, FOCUS_MAX_AGE_MS, limitCosts, limitLabel, nextUsageEntry, spokenLimit, usageMessage, usageSummary, visibleLimits, type UsageEntry } from './usageFormat.ts';
 import { usePreferences } from '../state/preferencesStore.ts';
+import { uncountedSentences } from './usage/usageMerge.ts';
 import { useWindowCosts } from './usage/useWindowCosts.ts';
 import { openUsage } from '../state/usageViewStore.ts';
 import { thisComputerName } from '../lib/platform.ts';
@@ -149,7 +150,7 @@ export function UsageBand({ profileId, compact = false, footer = false, cost = t
   const currency = usePreferences((s) => s.prefs.costCurrency);
   const priced = useWindowCosts(id, showCost && limits.length > 0);
   const costs = limitCosts(limits, priced.windows, showCost ? currency : null);
-  const costNotes = costComputersNotes(thisComputerName(), priced.counted, priced.uncounted.map((u) => u.reason));
+  const costNotes = costComputersNotes(thisComputerName(), priced.counted, uncountedSentences(priced.uncounted));
   if (!usage || limits.length === 0) return null;
   // Each pill is a meter, read as one sentence ("5-hour limit: 6% used, resets in 4h3m") instead of "6% 5h".
   const meter = (limit: UsageLimit) => ({

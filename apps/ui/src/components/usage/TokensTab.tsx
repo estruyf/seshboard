@@ -431,7 +431,7 @@ function Breakdown({
   };
 
   return (
-    <section className="grid min-w-0 rounded-xl border border-border bg-card" aria-label="Breakdown" data-usage-breakdown={groupBy}>
+    <section className="grid min-w-0 grid-cols-[minmax(0,1fr)] rounded-xl border border-border bg-card" aria-label="Breakdown" data-usage-breakdown={groupBy}>
       <header className="flex flex-wrap items-center gap-3 px-4 py-3">
         <h2 className="text-ui font-semibold">Breakdown</h2>
         <SegmentedControl<UsageViewGroup>
@@ -515,7 +515,7 @@ function ModelPanel({ profileId, period, model }: { profileId: string; period: U
   const input = data.totals.tokens.input + data.totals.tokens.cacheRead + data.totals.tokens.cacheWrite;
   const points = data.buckets.map((b) => cacheHitRate(b.tokens));
   return (
-    <section className="m-4 mt-3 grid gap-3 rounded-lg border border-edge p-4" aria-label={`${modelName(model)} details`} data-usage-model-panel={model}>
+    <section className="m-4 mt-3 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-edge p-4" aria-label={`${modelName(model)} details`} data-usage-model-panel={model}>
       <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 className="text-title font-semibold">{modelName(model)}</h3>
         <p className="text-meta text-muted">

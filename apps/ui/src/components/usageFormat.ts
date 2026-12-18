@@ -90,7 +90,7 @@ export function usageSummary(limits: UsageLimit[], now = Date.now(), costs: Read
 
 /**
  * Which computers a plan window's cost counts, once other computers are paired: "Counts This PC and mystic" and
- * "Not counted: studio is offline." (`reasons` are `Uncounted` sentences). Nothing while no other computer is paired.
+ * "Not counted: studio is offline." (`reasons` are `uncountedSentences`). Nothing while no other computer is paired.
  */
 export function costComputersNotes(thisComputer: string, counted: ReadonlyArray<{ name: string }>, reasons: readonly string[]): string[] {
   const notes = counted.length > 0 ? [`Counts ${[thisComputer, ...counted.map((c) => c.name)].join(' and ')}`] : [];

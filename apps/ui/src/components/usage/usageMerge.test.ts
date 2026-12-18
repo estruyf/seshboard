@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REMOTE_FEATURE_COSTS, REMOTE_FEATURE_USAGE_TOKENS, type Computer, type RemoteUsageBreakdown, type TokenCounts, type UsageBreakdown, type UsageRow } from '@seshboard/protocol/client';
-import { addWindowCosts, computersToAsk, engineGroup, mergeBreakdowns, notCounted, THIS_COMPUTER_KEY } from './usageMerge.ts';
+import { addWindowCosts, computersToAsk, engineGroup, mergeBreakdowns, THIS_COMPUTER_KEY, uncountedSentences, type UncountedReason } from './usageMerge.ts';
 
 const HOUR = 3_600_000;
 const T0 = Date.UTC(2026, 9, 16, 8);
@@ -146,18 +146,42 @@ describe('computersToAsk', () => {
   it('asks connected computers that answer usage.tokens, and says why the others are not counted', () => {
     const { ask, uncounted } = computersToAsk([computer('studio', 'connected'), computer('old', 'connected', ['attachments']), computer('laptop', 'offline'), computer('mini', 'unpaired'), computer('new', 'connecting')]);
     expect(ask).toEqual([{ id: 'studio', name: 'Studio' }]);
-    expect(uncounted.map((u) => u.reason)).toEqual(['Old needs a newer Seshboard.', 'Laptop is offline.', 'Mini is offline.', 'Connecting to New.']);
+    expect(uncounted.map((u) => [u.computer.name, u.reason])).toEqual([['Old', 'outdated'], ['Laptop', 'offline'], ['Mini', 'offline'], ['New', 'connecting']]);
+    expect(uncountedSentences(uncounted)).toEqual(['Old needs a newer Seshboard.', 'Laptop and Mini are offline.', 'Connecting to New.']);
   });
 
   it("asks for the plan windows' costs only computers that answer them", () => {
     const { ask, uncounted } = computersToAsk([computer('studio', 'connected', [REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_COSTS]), computer('old', 'connected')], REMOTE_FEATURE_COSTS);
     expect(ask).toEqual([{ id: 'studio', name: 'Studio' }]);
-    expect(uncounted.map((u) => u.reason)).toEqual(['Old needs a newer Seshboard.']);
+    expect(uncounted.map((u) => [u.computer.name, u.reason])).toEqual([['Old', 'outdated']]);
   });
 
-  it('says why an asked computer is not counted', () => {
-    expect(notCounted(studio, 'no-account').reason).toBe('No profile on Studio signs in to this account.');
-    expect(notCounted(studio, 'failed').reason).toBe("Couldn't get the usage from Studio.");
+});
+
+describe('uncountedSentences', () => {
+  const missing = (...entries: Array<[string, UncountedReason]>) => entries.map(([name, reason]) => ({ computer: { id: name.toLowerCase(), name }, reason }));
+
+  it('says why one computer is not counted', () => {
+    const one = (reason: UncountedReason) => uncountedSentences(missing(['Studio', reason]));
+    expect(one('no-account')).toEqual(['No profile on Studio signs in to this account.']);
+    expect(one('failed')).toEqual(["Couldn't get the usage from Studio."]);
+    expect(one('offline')).toEqual(['Studio is offline.']);
+    expect(one('outdated')).toEqual(['Studio needs a newer Seshboard.']);
+    expect(one('connecting')).toEqual(['Connecting to Studio.']);
+  });
+
+  it('names every computer with the same reason in one sentence', () => {
+    const all = (reason: UncountedReason) => uncountedSentences(missing(['A', reason], ['B', reason], ['C', reason]));
+    expect(uncountedSentences(missing(['involv', 'no-account'], ['involv-elio', 'no-account']))).toEqual(['No profile on involv or involv-elio signs in to this account.']);
+    expect(all('failed')).toEqual(["Couldn't get the usage from A, B or C."]);
+    expect(all('offline')).toEqual(['A, B and C are offline.']);
+    expect(all('outdated')).toEqual(['A, B and C need a newer Seshboard.']);
+    expect(all('connecting')).toEqual(['Connecting to A, B and C.']);
+  });
+
+  it('keeps different reasons apart, in the order they came', () => {
+    expect(uncountedSentences(missing(['A', 'offline'], ['B', 'no-account'], ['C', 'offline']))).toEqual(['A and C are offline.', 'No profile on B signs in to this account.']);
+    expect(uncountedSentences([])).toEqual([]);
   });
 });
 

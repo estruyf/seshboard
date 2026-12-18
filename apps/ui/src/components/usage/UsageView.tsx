@@ -177,7 +177,8 @@ export function UsageView() {
       </ViewHeader>
       {/* The tabs, under the header. */}
       <div className="shrink-0 border-b border-border px-6 @max-[860px]:px-4">
-        <div className="no-drag flex items-end gap-3">
+        {/* Wraps upwards in a narrow pane: the controls go on a line above, so the tabs keep the line under them. */}
+        <div className="no-drag flex flex-wrap-reverse items-start gap-x-3">
           <div role="tablist" aria-label="Usage" className="-mb-px flex gap-1" onKeyDown={onTabKey}>
             {TABS.map(({ id, label }) => (
               <button
@@ -200,27 +201,29 @@ export function UsageView() {
               </button>
             ))}
           </div>
-          {paired && !noPeriods && (
-            <SegmentedControl<UsageComputers>
+          <div className="ml-auto flex flex-wrap justify-end gap-x-3 @max-[700px]:pt-1.5">
+            {paired && !noPeriods && (
+              <SegmentedControl<UsageComputers>
+                mode="radio"
+                label="Computers"
+                className="mb-1.5"
+                value={computers}
+                onChange={setComputers}
+                segments={[
+                  { value: 'this', label: thisComputerName(), data: { 'data-usage-computers-choice': 'this' } },
+                  { value: 'all', label: 'All computers', tooltip: 'Add the tokens this account used on your paired computers', data: { 'data-usage-computers-choice': 'all' } },
+                ]}
+              />
+            )}
+            <SegmentedControl<UsagePeriod>
               mode="radio"
-              label="Computers"
-              className="mb-1.5 ml-auto"
-              value={computers}
-              onChange={setComputers}
-              segments={[
-                { value: 'this', label: thisComputerName(), data: { 'data-usage-computers-choice': 'this' } },
-                { value: 'all', label: 'All computers', tooltip: 'Add the tokens this account used on your paired computers', data: { 'data-usage-computers-choice': 'all' } },
-              ]}
+              label="Period"
+              className={`mb-1.5 ${noPeriods ? 'invisible @max-[700px]:hidden' : ''}`}
+              value={period}
+              onChange={setPeriod}
+              segments={PERIODS.map((value, i) => ({ value, label: PERIOD_LABEL[value], kbd: String(i + 1), data: { 'data-usage-period': value } }))}
             />
-          )}
-          <SegmentedControl<UsagePeriod>
-            mode="radio"
-            label="Period"
-            className={`mb-1.5 ${paired ? '' : 'ml-auto'} ${noPeriods ? 'invisible' : ''}`}
-            value={period}
-            onChange={setPeriod}
-            segments={PERIODS.map((value, i) => ({ value, label: PERIOD_LABEL[value], kbd: String(i + 1), data: { 'data-usage-period': value } }))}
-          />
+          </div>
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">

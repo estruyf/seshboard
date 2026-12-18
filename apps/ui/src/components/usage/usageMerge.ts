@@ -33,10 +33,34 @@ export type MergedBreakdown = Omit<UsageBreakdown, 'rows'> & {
 /** The key of the Computer row for this computer. */
 export const THIS_COMPUTER_KEY = 'this-computer';
 
-/** A paired computer whose tokens aren't counted, and why, in a sentence. */
+/**
+ * Why a paired computer's tokens aren't counted: not connected (yet), a Seshboard too old to answer, no profile there
+ * that signs in to the account, or a request that failed.
+ */
+export type UncountedReason = 'connecting' | 'offline' | 'outdated' | 'no-account' | 'failed';
+
+/** A paired computer whose tokens aren't counted, and why. */
 export interface Uncounted {
   computer: ComputerRef;
-  reason: string;
+  reason: UncountedReason;
+}
+
+/** "A", "A and B", "A, B and C", or with another last word. */
+const list = (names: readonly string[], last: 'and' | 'or' = 'and') => (names.length > 1 ? `${names.slice(0, -1).join(', ')} ${last} ${names.at(-1)}` : (names[0] ?? ''));
+
+const REASON_TEXT: Record<UncountedReason, (names: readonly string[]) => string> = {
+  connecting: (names) => `Connecting to ${list(names)}.`,
+  offline: (names) => `${list(names)} ${names.length > 1 ? 'are' : 'is'} offline.`,
+  outdated: (names) => `${list(names)} ${names.length > 1 ? 'need' : 'needs'} a newer Seshboard.`,
+  'no-account': (names) => `No profile on ${list(names, 'or')} signs in to this account.`,
+  failed: (names) => `Couldn't get the usage from ${list(names, 'or')}.`,
+};
+
+/** Why computers aren't counted, as a sentence per reason that names every computer it holds for, the first one's reason first. */
+export function uncountedSentences(uncounted: readonly Uncounted[]): string[] {
+  const names = new Map<UncountedReason, string[]>();
+  for (const { computer, reason } of uncounted) names.set(reason, [...(names.get(reason) ?? []), computer.name]);
+  return [...names].map(([reason, computers]) => REASON_TEXT[reason](computers));
 }
 
 /**
@@ -48,19 +72,13 @@ export function computersToAsk(computers: readonly Computer[], feature: string =
   const uncounted: Uncounted[] = [];
   for (const { id, name, state, features } of computers) {
     const computer = { id, name };
-    if (state === 'connecting') uncounted.push({ computer, reason: `Connecting to ${name}.` });
-    else if (state !== 'connected') uncounted.push({ computer, reason: `${name} is offline.` });
-    else if (!features.includes(feature)) uncounted.push({ computer, reason: `${name} needs a newer Seshboard.` });
+    if (state === 'connecting') uncounted.push({ computer, reason: 'connecting' });
+    else if (state !== 'connected') uncounted.push({ computer, reason: 'offline' });
+    else if (!features.includes(feature)) uncounted.push({ computer, reason: 'outdated' });
     else ask.push(computer);
   }
   return { ask, uncounted };
 }
-
-/** Why an asked computer isn't counted: no profile there signs in to the account, or the request failed. */
-export const notCounted = (computer: ComputerRef, answer: 'no-account' | 'failed'): Uncounted => ({
-  computer,
-  reason: answer === 'no-account' ? `No profile on ${computer.name} signs in to this account.` : `Couldn't get the usage from ${computer.name}.`,
-});
 
 const add = (into: TokenCounts, from: TokenCounts) => {
   into.input += from.input;

@@ -6,7 +6,7 @@ import { useComputers } from '../../state/computersStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useUsageView } from '../../state/usageViewStore.ts';
 import { callComputer } from '../computers/callComputer.ts';
-import { computersToAsk, engineGroup, mergeBreakdowns, notCounted, type ComputerRef, type MergedBreakdown, type Uncounted, type UsageViewGroup } from './usageMerge.ts';
+import { computersToAsk, engineGroup, mergeBreakdowns, type ComputerRef, type MergedBreakdown, type Uncounted, type UsageViewGroup } from './usageMerge.ts';
 
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
@@ -111,8 +111,8 @@ export function useCountedBreakdown(profileId: string | null, period: UsagePerio
     for (const computer of ask) {
       const answer = answers.get(computer.id);
       if (!answer) continue;
-      if ('failed' in answer) missing.push(notCounted(computer, 'failed'));
-      else if (!answer.breakdown) missing.push(notCounted(computer, 'no-account'));
+      if ('failed' in answer) missing.push({ computer, reason: 'failed' });
+      else if (!answer.breakdown) missing.push({ computer, reason: 'no-account' });
       else others.push({ computer, breakdown: answer.breakdown });
     }
     return {

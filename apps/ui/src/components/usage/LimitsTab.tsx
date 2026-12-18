@@ -16,7 +16,7 @@ import { useCostFormat } from './useCost.ts';
 import { useWindowCosts } from './useWindowCosts.ts';
 import { ChartCard, ChartTable, LegendItem, PercentLines } from './charts.tsx';
 import { ShareInfo } from './ShareInfo.tsx';
-import type { MergedRow, Uncounted } from './usageMerge.ts';
+import { uncountedSentences, type MergedRow, type Uncounted } from './usageMerge.ts';
 import { useBreakdown, useCountedBreakdown, usePlanHistory } from './useUsageData.ts';
 import { computersLabel, foldRows, formatShare, historyTooShort, isLow, limitTitle, modelName, percentLeft, PERIOD_SHORT, recordedSince, resetsIn, seriesColor, seriesName, sinceLabel, visibleSeries } from './usageModel.ts';
 
@@ -98,10 +98,10 @@ export function ShareBar({ share, compact = false }: { share: number; compact?: 
 /** A session row's model, with a bolt when some of its turns ran in fast mode. */
 export function ModelCell({ model, fastTurns }: { model: string | null; fastTurns: number }) {
   return (
-    <span className="flex items-center gap-1">
-      {modelName(model)}
+    <span className="flex min-w-0 items-center gap-1">
+      <span className="truncate">{modelName(model)}</span>
       {fastTurns > 0 && (
-        <span data-tooltip={`Fast mode turns: ${fastTurns}`} aria-label={`${fastTurns} fast mode turns`} role="img" className="text-accent-ink">
+        <span data-tooltip={`Fast mode turns: ${fastTurns}`} aria-label={`${fastTurns} fast mode turns`} role="img" className="shrink-0 text-accent-ink">
           <Zap size={12} aria-hidden />
         </span>
       )}
@@ -149,27 +149,32 @@ export function RowComputer({ row }: { row: MergedRow }) {
 }
 
 /** Why paired computers' tokens aren't in the numbers: offline, an older Seshboard, another account, or no account here. */
-export function NotCounted({ uncounted, noAccount, inline = false }: { uncounted: readonly Uncounted[]; noAccount: boolean; inline?: boolean }) {
+export function NotCounted({ uncounted, noAccount }: { uncounted: readonly Uncounted[]; noAccount: boolean }) {
   if (!noAccount && uncounted.length === 0) return null;
-  const text = noAccount ? "This profile isn't signed in to a claude.ai account, so other computers can't be matched to it." : `Not counted: ${uncounted.map((u) => u.reason).join(' ')}`;
+  const text = noAccount ? "This profile isn't signed in to a claude.ai account, so other computers can't be matched to it." : `Not counted: ${uncountedSentences(uncounted).join(' ')}`;
   return (
-    <Notice icon={<Monitor size={14} aria-hidden />} inline={inline} data-tooltip={inline ? text : undefined} data-usage-uncounted>
+    <Notice icon={<Monitor size={14} aria-hidden />} data-usage-uncounted>
       {text}
     </Notice>
   );
 }
 
-/** Which sessions used the current window: the top five and the rest folded into one line. */
+/**
+ * Which sessions used the current window: the top five and the rest folded into one line. In a card under 430px the
+ * model goes under the session's name, so the cost and share keep their columns; under 344px the table scrolls sideways
+ * in its card, like the Tokens tab's.
+ */
 function WindowSessions({ profileId }: { profileId: string }) {
   const { data, counted, uncounted, noAccount } = useCountedBreakdown(profileId, 'window', 'session');
   const nameOf = useProjectName();
   const open = useOpenSession();
   const { shown, rest } = useMemo(() => foldRows(data?.rows ?? [], 5), [data]);
   const cost = useCostFormat();
-  // Session, model, cost (while it shows) and share.
-  const cols = cost ? 'grid-cols-[minmax(0,1fr)_auto_auto_auto]' : 'grid-cols-[minmax(0,1fr)_auto_auto]';
+  // Session, model (in a wide enough card), cost (while it shows) and share.
+  const cols = cost ? 'grid-cols-[minmax(0,1fr)_auto_auto] @min-[430px]/window:grid-cols-[minmax(0,1fr)_auto_auto_auto]' : 'grid-cols-[minmax(0,1fr)_auto] @min-[430px]/window:grid-cols-[minmax(0,1fr)_auto_auto]';
+  const modelColumn = 'hidden w-14 @min-[430px]/window:block';
   return (
-    <section className="grid min-w-0 content-start rounded-xl border border-border bg-card" aria-label="What used this window" data-usage-window>
+    <section className="@container/window grid min-w-0 grid-cols-[minmax(0,1fr)] content-start rounded-xl border border-border bg-card" aria-label="What used this window" data-usage-window>
       <header className="flex flex-wrap items-baseline gap-x-2 px-4 pt-4 pb-3">
         <h2 className="text-ui font-semibold">What used this window</h2>
         {data && (
@@ -180,58 +185,68 @@ function WindowSessions({ profileId }: { profileId: string }) {
         )}
       </header>
       {(noAccount || uncounted.length > 0) && (
-        <div className="px-4 pb-2">
-          <NotCounted uncounted={uncounted} noAccount={noAccount} inline />
+        <div className="px-4 pb-3">
+          <NotCounted uncounted={uncounted} noAccount={noAccount} />
         </div>
       )}
-      <div className={`grid ${cols} items-center gap-x-4 border-b border-border px-4 pb-2 text-meta tracking-wide text-muted uppercase`}>
-        <span>Session</span>
-        <span className="w-14">Model</span>
-        {cost && <span className="w-16 text-right">Cost (est.)</span>}
-        <ShareInfo className="w-24 text-right uppercase hover:text-text" data-usage-share-header>
-          Share (est.)
-        </ShareInfo>
-      </div>
-      {data && data.rows.length === 0 && <p className="px-4 py-3 text-ui text-muted">Nothing used this window yet.</p>}
-      {shown.map((row) => {
-        const onOpen = open(row);
-        return (
-          <button
-            key={row.key}
-            type="button"
-            disabled={!onOpen}
-            onClick={onOpen ?? undefined}
-            className={`grid ${cols} items-center gap-x-4 border-b border-border px-4 py-2 text-left text-ui enabled:hover:bg-border/45`}
-            data-usage-row={row.sessionId ?? row.key}
-          >
-            <span className="flex min-w-0 items-center gap-2.5">
-              <RowProjectIcon row={row} size={20} />
-              <span className="grid min-w-0">
-                <span className="truncate font-medium text-text">{row.label}</span>
-                <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
-                  <span className="truncate">{rowProjectName(row, nameOf)}</span>
-                  <RowComputer row={row} />
+      <div className="overflow-x-auto" data-usage-window-table>
+        <div className="grid min-w-[344px] grid-cols-[minmax(0,1fr)]">
+          <div className={`grid ${cols} items-center gap-x-4 border-b border-border px-4 pb-2 text-meta tracking-wide text-muted uppercase`}>
+            <span>Session</span>
+            <span className={modelColumn}>Model</span>
+            {cost && <span className="w-16 text-right">Cost (est.)</span>}
+            <ShareInfo className="w-24 text-right uppercase hover:text-text" data-usage-share-header>
+              Share (est.)
+            </ShareInfo>
+          </div>
+          {data && data.rows.length === 0 && <p className="px-4 py-3 text-ui text-muted">Nothing used this window yet.</p>}
+          {shown.map((row) => {
+            const onOpen = open(row);
+            return (
+              <button
+                key={row.key}
+                type="button"
+                disabled={!onOpen}
+                onClick={onOpen ?? undefined}
+                className={`grid ${cols} items-center gap-x-4 border-b border-border px-4 py-2 text-left text-ui outline-offset-[-2px]! enabled:hover:bg-border/45`}
+                data-usage-row={row.sessionId ?? row.key}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <RowProjectIcon row={row} size={20} />
+                  <span className="grid min-w-0">
+                    <span className="truncate font-medium text-text">{row.label}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted @max-[430px]/window:flex-wrap">
+                      <span className="flex min-w-0 items-center gap-1">
+                        <span className="truncate">{rowProjectName(row, nameOf)}</span>
+                        <span className="flex max-w-20 shrink-0 items-center gap-1 @min-[430px]/window:hidden">
+                          <span aria-hidden>·</span>
+                          <ModelCell model={row.model} fastTurns={row.fastTurns} />
+                        </span>
+                      </span>
+                      <RowComputer row={row} />
+                    </span>
+                  </span>
                 </span>
-              </span>
-            </span>
-            <span className="w-14 text-muted">
-              <ModelCell model={row.model} fastTurns={row.fastTurns} />
-            </span>
-            {cost && <span className="w-16 text-right text-muted tabular-nums">{cost(row.cost)}</span>}
-            <span className="w-24">
-              <ShareBar share={row.share} compact />
-            </span>
-          </button>
-        );
-      })}
-      {rest && (
-        <p className={`grid ${cols} gap-x-4 border-b border-border px-4 py-2 text-ui text-muted`}>
-          <span>{rest.count} more</span>
-          <span className="w-14" />
-          {cost && <span className="w-16 text-right tabular-nums">{cost(rest.cost)}</span>}
-          <span className="w-24 text-right tabular-nums">{formatShare(rest.share)}</span>
-        </p>
-      )}
+                <span className={`text-muted ${modelColumn}`}>
+                  <ModelCell model={row.model} fastTurns={row.fastTurns} />
+                </span>
+                {cost && <span className="w-16 text-right text-muted tabular-nums">{cost(row.cost)}</span>}
+                <span className="w-24">
+                  <ShareBar share={row.share} compact />
+                </span>
+              </button>
+            );
+          })}
+          {rest && (
+            <p className={`grid ${cols} gap-x-4 border-b border-border px-4 py-2 text-ui text-muted`}>
+              <span>{rest.count} more</span>
+              <span className={modelColumn} />
+              {cost && <span className="w-16 text-right tabular-nums">{cost(rest.cost)}</span>}
+              <span className="w-24 text-right tabular-nums">{formatShare(rest.share)}</span>
+            </p>
+          )}
+        </div>
+      </div>
       <p className="flex gap-2 px-4 py-3 text-meta text-muted">
         <Info size={13} className="mt-px shrink-0 text-link" aria-hidden />
         <span>
@@ -315,7 +330,7 @@ export function LimitsTab({ profileId, period }: { profileId: string; period: Us
           ))}
         </div>
       )}
-      <div className="grid items-start gap-4 min-[1200px]:grid-cols-[minmax(0,1.4fr)_minmax(380px,1fr)]">
+      <div className="grid items-start gap-4 @min-[860px]:grid-cols-[minmax(0,1.4fr)_minmax(380px,1fr)]">
         <ChartCard
           title="% used over time"
           subtitle={`${period === 'window' ? 'current window' : `last ${PERIOD_SHORT[period]}`}${startedAt && !tooShort ? ` · recorded since ${startedAt}` : ''}${weeklyOnly ? ' · the 5h session shows at 24 hours and less' : ''}`}
