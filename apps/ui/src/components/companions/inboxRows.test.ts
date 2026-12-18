@@ -13,7 +13,17 @@ it('keeps General available and queued starts visible but out of previous and ne
   expect(list.visible.map((r) => r.id)).toEqual(['q', 'a', 'general']);
   expect(list.order).toEqual(['a', 'general']);
   expect(list.earlierCount).toBe(1);
-  expect(inboxRows(rows, null, true, '').order).toEqual(['a', 'b', 'general']);
+  const opened = inboxRows(rows, null, true, '');
+  expect(opened.visible.map((r) => r.id)).toEqual(['q', 'a', 'general']);
+  expect(opened.older.map((r) => r.id)).toEqual(['b']);
+  expect(opened.order).toEqual(['a', 'general', 'b']);
+});
+
+it('keeps Earlier in one list with today while a filter or a search is on', () => {
+  const rows = [row('a', 'review'), row('b', 'review', false)];
+  expect(inboxRows(rows, 'review', true, '').older).toEqual([]);
+  expect(inboxRows(rows, 'review', true, '').visible.map((r) => r.id)).toEqual(['a', 'b']);
+  expect(inboxRows(rows, null, true, 'b').older).toEqual([]);
 });
 
 it('finds older jobs and counts follow-up as review without changing the message order', () => {

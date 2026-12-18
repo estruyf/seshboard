@@ -7535,6 +7535,82 @@ async function remoteJobThreadCheck(win: BrowserWindow, computerId: string): Pro
   }
 }
 
+/**
+ * A companion's inbox with more jobs than it lists (the engine's `smokeCompanionJobs`, nothing starts): ten today
+ * and three from days ago. "2 more today" sits in a footer row of its own under the rows, its text in line with
+ * theirs, and whole inside the list once scrolled to the end, at the inbox's width and in a narrow one. Earlier is a
+ * section header that opens its rows under it, and ↓ goes on from today's rows into them.
+ */
+async function runInboxFooterStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const name = 'Ledger';
+  const now = Date.now();
+  const cwd = join(tmpdir(), 'seshboard-smoke-ledger');
+  const jobs = Array.from({ length: 13 }, (_, i) => ({ id: randomUUID(), title: `Ledger job ${i + 1}`, cwd, unread: false, startedByCompanion: name, updatedAt: i < 10 ? now - i * 60_000 : now - (3 + i) * 86_400_000 }));
+  const row = `document.querySelector('[data-companion-row="${name}"]')`;
+  const inbox = `document.querySelector('[data-current-session] [data-companion-inbox]')`;
+  const list = `${inbox}?.querySelector('[data-inbox-list]')`;
+  const column = `${inbox}?.closest('[data-inbox-column]')`;
+  // The footer and the Earlier header inside the list's visible box once it is scrolled to the end, lined up with the rows.
+  const placed = `(() => {
+    const list = ${list};
+    list.scrollTop = list.scrollHeight;
+    const box = list.getBoundingClientRect();
+    const rows = [...list.querySelectorAll('[data-inbox-threads] [data-inbox-thread]')];
+    const last = rows.at(-1).getBoundingClientRect();
+    const footer = list.querySelector('[data-inbox-footer]');
+    const more = footer?.querySelector('[data-inbox-more]');
+    const earlier = list.querySelector('[data-inbox-earlier]');
+    const threads = [...list.querySelectorAll('h3')].find((h) => h.textContent.startsWith('Threads'));
+    if (!footer || !more || !earlier || !threads) return 'no footer, Earlier or Threads header';
+    const f = footer.getBoundingClientRect(), e = earlier.getBoundingClientRect();
+    const inside = (r) => r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5 && r.left >= box.left - 0.5 && r.right <= box.right + 0.5;
+    if (!inside(f) || !inside(e)) return 'cut off: ' + JSON.stringify({ list: [box.top, box.bottom, box.left, box.right], footer: [f.top, f.bottom, f.left, f.right], earlier: [e.top, e.bottom] });
+    if (f.top < last.bottom + 2) return 'the footer has no room above it: ' + (f.top - last.bottom);
+    const textOf = (el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft);
+    const rowText = textOf(rows[0]);
+    if (Math.abs(textOf(more) - rowText) > 1) return 'More today is not in line with the rows: ' + textOf(more) + ' vs ' + rowText;
+    if (Math.abs(e.left - threads.getBoundingClientRect().left) > 1) return 'Earlier is not in line with Threads';
+    if (/·/.test(footer.textContent)) return 'the footer still has a dot';
+    return '';
+  })()`;
+  try {
+    await showSessionsList(win);
+    if (!(await js(`window.__smoke.summaries.seed(${JSON.stringify(jobs)})`))) return 'could not seed the stand-in jobs';
+    engine.send({ type: 'smokeCompanionJobs', name, jobs: jobs.map((j) => ({ sessionId: j.id, title: j.title })) });
+    if (!(await waitInPage(win, `!!${row}`, 8_000))) return `the companion ${name} has no row in the sidebar`;
+    await js(`${row}.click()`);
+    const ready = `${inbox}?.querySelector('[data-inbox-more]')?.innerText.trim() === '2 more today' && ${inbox}.querySelector('[data-inbox-earlier]')?.innerText.includes('3')`;
+    if (!(await waitInPage(win, ready, 8_000))) return `the inbox has no "2 more today" and Earlier · 3 (${String(await js(`${list}?.innerText.replace(/\\s+/g, ' ').slice(-160) ?? 'no list'`))})`;
+    const wide = (await js(placed)) as string;
+    if (wide) return `at the inbox's width, ${wide}`;
+    await shot(win, 'companion-inbox-footer.png');
+    await js(`Object.assign(${column}.style, { width: '330px', flex: 'none' })`);
+    await settle(win);
+    const narrow = (await js(placed)) as string;
+    if (narrow) return `in a 330px inbox, ${narrow}`;
+    await shot(win, 'companion-inbox-footer-narrow.png');
+    await js(`(() => { const c = ${column}; c.style.width = ''; c.style.flex = ''; })()`);
+    // Opened, Earlier's rows come under its header, not above it, and the keys go on into them.
+    await js(`${inbox}.querySelector('[data-inbox-earlier]').click()`);
+    const older = `[...${inbox}.querySelectorAll('[data-inbox-threads="earlier"] [data-inbox-thread]')]`;
+    if (!(await waitInPage(win, `${older}.length === 3 && !${inbox}.querySelector('[data-inbox-more]')`, 3_000))) return 'opening Earlier did not list its three jobs under it';
+    if (!(await js(`${inbox}.querySelector('[data-inbox-earlier]').getBoundingClientRect().bottom <= ${older}[0].getBoundingClientRect().top`))) return 'the Earlier header is not above its rows';
+    await js(`(() => { const today = [...${inbox}.querySelectorAll('[data-inbox-threads]:not([data-inbox-threads="earlier"]) [role=option]:enabled')].at(-1); today.focus(); today.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); })()`);
+    if (!(await js(`document.activeElement === ${older}[0]`))) return '↓ on the last of today’s rows did not go on to Earlier’s first';
+    await js(`(() => { const l = ${list}; l.scrollTop = l.scrollHeight; })()`);
+    await shot(win, 'companion-inbox-earlier-open.png');
+    await js(`${inbox}.querySelector('[data-inbox-earlier]').click()`);
+    if (!(await waitInPage(win, `${older}.length === 0`, 3_000))) return 'Earlier did not close again';
+    return 'ok: More today in its own row, Earlier a section that opens under its header, at 450px and 330px';
+  } finally {
+    await js(`(() => { const c = ${column}; if (c) { c.style.width = ''; c.style.flex = ''; } })()`);
+    engine.send({ type: 'smokeCompanionJobs', name, remove: true });
+    await waitInPage(win, `!${row}`, 5_000);
+    await js('window.__smoke.summaries.clear()');
+  }
+}
+
 async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const linkFile = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
   if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
@@ -21657,6 +21733,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Needs the companion of the step above.
   await step('companions: Waiting for you, its links, how it works for you, Delete and a companion on Vibe', () => runCompanionsWorkStep(win, companionsDeps), { timeoutMs: 120_000 });
   await finishCompanionsSteps(win, companionsDeps);
+  await step('companions: the inbox lists More today in a footer and Earlier as a section', () => runInboxFooterStep(win));
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
   await step('compacting: the status stays after switching to another session and back', () => runCompactingStep(win));
