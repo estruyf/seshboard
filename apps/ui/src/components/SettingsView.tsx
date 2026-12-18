@@ -62,6 +62,7 @@ import { clickKeysFor, formatKeys, keysFor, matches } from '../lib/shortcuts.ts'
 import { groupByPage, searchSettings, type SettingEntry } from './settingsSearch/searchSettings.ts';
 import { jumpToSetting, resultId, SettingsSearchField, SettingsSearchResults } from './settingsSearch/SettingsSearch.tsx';
 import { settingsIndex } from './settingsSearch/settingsIndex.ts';
+import { openingFocus, searchFieldPlace, settingsSummary } from './settingsSearch/searchPlace.ts';
 import { BrowserSearchSettings } from './webPreview/BrowserSearchSettings.tsx';
 import { inCreate, navGroups, SETTINGS_GROUP_LABEL, SETTINGS_SECTIONS, settingsPageOrder, settingsPageShown, settingsSectionLabel, type SettingsPage } from './settingsSections.ts';
 import { BrowserProfilesSettings } from './webPreview/BrowserProfilesSettings.tsx';
@@ -810,6 +811,7 @@ interface SearchState {
   setQuery(query: string): void;
   /** Results per page, for the counts in the list; empty while there is no query. */
   counts: Map<SettingsSection, number>;
+  /** The menu's small field; null while the Overview shows the big one. */
   field: ReactNode;
 }
 
@@ -817,8 +819,17 @@ interface SearchState {
  * Settings' sections under the search field: in the panel beside the nav rail while it shows Settings (`inPanel`), else
  * on the left of the Settings sheet.
  */
-export function SettingsNav({ search, inPanel = false }: { search: SearchState; inPanel?: boolean }) {
+export function SettingsNav({ search, inPanel = false, focusRowUntil = 0 }: { search: SearchState; inPanel?: boolean; focusRowUntil?: number }) {
   const section = useSessions((s) => s.settingsSection);
+  const navRef = useRef<HTMLElement>(null);
+  // As Settings opens on a page, the keyboard starts on its row. The menu can mount twice then (on the sheet, then in
+  // the panel once the panel has its slot), so each mount takes it until `focusRowUntil`, unless Settings has it.
+  useEffect(() => {
+    if (performance.now() > focusRowUntil) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && (document.querySelector('[data-settings]')?.contains(active) || navRef.current?.contains(active))) return;
+    navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+  }, [focusRowUntil]);
   const openSettings = useSessions((s) => s.openSettings);
   const searching = search.query.trim() !== '';
   // Create is open until you fold it. Folded, it still shows when you open one of its pages from anywhere (the palette,
@@ -868,6 +879,7 @@ export function SettingsNav({ search, inPanel = false }: { search: SearchState; 
   const bottom = groups.find((g) => g.group === 'bottom');
   return (
     <nav
+      ref={navRef}
       aria-label="Settings sections"
       onKeyDown={moveBetweenPages}
       className={inPanel ? 'flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2' : 'flex w-52 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border p-2 pt-3'}
@@ -946,14 +958,18 @@ export function SettingsView() {
   const sheet = useRef<HTMLDivElement>(null);
   /** The page's scroll area: long pages (all sessions) virtualise their lists against it. */
   const scroller = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   // What had focus before Settings opened (its button, the message box), read before the effect below moves it.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
   // Start keyboard focus in Settings (not a trap: the sidebar stays reachable with Tab), and give it back
   // on close. The sheet is a region, not a dialog, so `useModalFocus` doesn't do this; by the time this
   // runs the sheet has left the page and its focus fell to `body`, unless something else took it.
+  // On the Overview the keyboard starts in its search field, so you can type at once; on another page, on its row in
+  // the menu, which the menu does itself (`focusRowUntil`) because it may mount twice (`openingFocus`).
+  const [focusRowUntil] = useState(() => (openingFocus(useSessions.getState().settingsSection) === 'page' ? performance.now() + 1_000 : 0));
   useEffect(() => {
     const root = sheet.current;
-    if (!root?.contains(document.activeElement)) root?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+    if (!root?.contains(document.activeElement) && openingFocus(useSessions.getState().settingsSection) === 'search') field.current?.focus();
     return () => {
       const active = document.activeElement;
       if (!opener?.isConnected || opener === document.body || root?.contains(opener)) return;
@@ -965,7 +981,6 @@ export function SettingsView() {
   // Search: while there is a query, the page shows what it found in every page instead.
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
-  const field = useRef<HTMLInputElement>(null);
   const listId = useId();
   // Settings › Browser's settings are found only while it is shown.
   const browser = usePreferences((s) => s.prefs.browserEnabled);
@@ -1028,11 +1043,15 @@ export function SettingsView() {
       else close();
     }
   };
+  // One query, one field on screen: big on the Overview, small in the menu on the other pages.
+  const place = searchFieldPlace(shown);
+  const fieldProps = { query, onQuery: changeQuery, onKeyDown: onFieldKey, inputRef: field, listId, activeIndex: active, count: ordered.length };
+  const summary = useMemo(() => settingsSummary(entries), [entries]);
   const search: SearchState = {
     query,
     setQuery: changeQuery,
     counts,
-    field: <SettingsSearchField query={query} onQuery={changeQuery} onKeyDown={onFieldKey} inputRef={field} listId={listId} activeIndex={active} count={ordered.length} />,
+    field: place === 'nav' ? <SettingsSearchField {...fieldProps} /> : null,
   };
 
   // Settings takes the whole main area (the sidebar keeps its session list next to it). The view it
@@ -1046,9 +1065,9 @@ export function SettingsView() {
       data-settings
     >
       {/* Its sections are in the panel while it shows them (a portal), else on the sheet's left. */}
-      {slot && createPortal(<SettingsNav search={search} inPanel />, slot)}
+      {slot && createPortal(<SettingsNav search={search} inPanel focusRowUntil={focusRowUntil} />, slot)}
       <div className="flex min-h-0 flex-1">
-        {!slot && <SettingsNav search={search} />}
+        {!slot && <SettingsNav search={search} focusRowUntil={focusRowUntil} />}
         <div className="relative flex min-w-0 flex-1 flex-col">
           {/* The top strip keeps the window draggable, like every other view's header. */}
           {/* Same padding as the session header, so the close button stays put when Settings opens over it. */}
@@ -1056,6 +1075,12 @@ export function SettingsView() {
             <Button variant="quiet" iconOnly icon={<X size={15} aria-hidden />} shortcut="settings.close" onClick={close} data-close-settings aria-label="Close settings" className="no-drag" />
           </div>
           <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+            {/* The Overview's search stays over its results while you type, so the keyboard stays in it. */}
+            {place === 'overview' && (
+              <div className={`mx-auto min-w-0 ${SETTINGS_PAGE} ${SETTINGS_WIDTH}`}>
+                <SettingsSearchField {...fieldProps} variant="overview" summary={summary} />
+              </div>
+            )}
             {searching ? (
               <div className={`mx-auto min-w-0 ${SETTINGS_PAGE} ${SETTINGS_WIDTH}`}>
                 <SettingsSearchResults query={query} groups={groups} pages={SETTINGS_SECTIONS} listId={listId} activeIndex={active} onHover={setActive} onChoose={choose} />

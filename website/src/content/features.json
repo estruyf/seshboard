@@ -2113,7 +2113,7 @@
     },
     {
       "id": "settings:overview",
-      "name": "Settings: Overview (what you changed, with Reset, and the Quiet, Lean and Minimal presets)",
+      "name": "Settings: Overview (a big search field the keyboard starts in, what you changed, with Reset, and the Quiet, Lean and Minimal presets)",
       "page": "settings"
     },
     {

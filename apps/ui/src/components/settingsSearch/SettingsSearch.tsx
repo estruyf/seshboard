@@ -1,6 +1,7 @@
 import { Search, type LucideIcon } from 'lucide-react';
-import type { KeyboardEvent, RefObject } from 'react';
+import { useId, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react';
 import type { SettingsSection } from '../../state/sessionsStore.ts';
+import { FIELD } from '../ui/fieldStyles.ts';
 import { Kbd } from '../ui/Kbd.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import type { SettingEntry, SettingMatch, Span } from './searchSettings.ts';
@@ -32,7 +33,11 @@ function Marked({ text, spans }: { text: string; spans: Span[] }) {
   );
 }
 
-/** The search field at the top of Settings' list: a combobox, so ↑ ↓ move through the results while you type. */
+/**
+ * Settings' search field: a combobox, so ↑ ↓ move through the results while you type. Small at the top of the menu
+ * (`nav`); big, with its label and the line over it, at the top of the Overview (`overview`). Settings shows one of
+ * the two at a time, on the same query.
+ */
 export function SettingsSearchField({
   query,
   onQuery,
@@ -41,6 +46,8 @@ export function SettingsSearchField({
   listId,
   activeIndex,
   count,
+  variant = 'nav',
+  summary,
 }: {
   query: string;
   onQuery(query: string): void;
@@ -49,28 +56,45 @@ export function SettingsSearchField({
   listId: string;
   activeIndex: number;
   count: number;
+  variant?: 'nav' | 'overview';
+  /** The Overview's line over the field: how many settings there are. */
+  summary?: string;
 }) {
+  const inputId = useId();
   const open = query.trim() !== '' && count > 0;
+  const combobox = {
+    ref: inputRef,
+    type: 'search',
+    role: 'combobox',
+    'aria-expanded': open,
+    'aria-controls': listId,
+    'aria-autocomplete': 'list',
+    'aria-activedescendant': open ? resultId(listId, activeIndex) : undefined,
+    value: query,
+    onChange: (e: ChangeEvent<HTMLInputElement>) => onQuery(e.target.value),
+    onKeyDown,
+    spellCheck: false,
+    'data-settings-search': variant,
+  } as const;
+  if (variant === 'overview') {
+    return (
+      <div className="grid gap-2 pt-6" data-settings-overview-search>
+        {summary && <p className="text-ui text-muted">{summary} Search, pick a preset, or review what you changed.</p>}
+        <label htmlFor={inputId} className="text-ui font-semibold">
+          Search settings
+        </label>
+        <div className="relative">
+          <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
+          <input {...combobox} id={inputId} placeholder="Try: sound, model, quit, worktree" className={`${FIELD} h-10 w-full min-w-0 pr-14 pl-9 text-body`} />
+          {!query && <Kbd shortcut="settings.search" tone="plain" aria-hidden className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2" />}
+        </div>
+      </div>
+    );
+  }
   return (
     <label className="mx-0.5 mb-2 flex h-7 shrink-0 items-center gap-2 rounded-md border border-edge bg-bg px-2.5 text-faint focus-within:border-accent-ink/60">
       <Search size={13} className="shrink-0" aria-hidden />
-      <input
-        ref={inputRef}
-        type="search"
-        role="combobox"
-        aria-label="Search settings"
-        aria-expanded={open}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        aria-activedescendant={open ? resultId(listId, activeIndex) : undefined}
-        value={query}
-        onChange={(e) => onQuery(e.target.value)}
-        onKeyDown={onKeyDown}
-        placeholder="Search settings"
-        spellCheck={false}
-        className="h-full min-w-0 flex-1 bg-transparent text-ui text-text outline-none placeholder:text-muted"
-        data-settings-search
-      />
+      <input {...combobox} aria-label="Search settings" placeholder="Search settings" className="h-full min-w-0 flex-1 bg-transparent text-ui text-text outline-none placeholder:text-muted" />
       {!query && <Kbd shortcut="settings.search" tone="plain" aria-hidden />}
     </label>
   );

@@ -5160,6 +5160,76 @@ async function runSettingsOverviewStep(win: BrowserWindow): Promise<string> {
   }
 }
 
+/**
+ * Settings opened on the Overview puts the keyboard in its big search field, with no second field in the menu: typing
+ * searches, Escape empties the field and then closes Settings, and the keyboard goes back to the button that opened
+ * it. Opened on another page, the keyboard starts on that page's row and the small field is in the menu. In the
+ * smallest window the big field fits its column. Read-only.
+ */
+async function runSettingsOpenSearchStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const key = (keyCode: string) => {
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+  };
+  const big = '[data-settings-search="overview"]';
+  const small = '[data-settings-search="nav"]';
+  const opener = "document.querySelector('[data-open-settings]')";
+  // Settings opens on the page it showed last: go to that page, close, then open it again from its button.
+  const openOn = async (section: string) => {
+    await js("document.querySelector('[data-settings]') || document.querySelector('[data-open-settings]').click()");
+    const row = `document.querySelector('[data-settings-nav] [data-settings-section="${section}"]')`;
+    if (!(await waitInPage(win, row, 3_000))) return false;
+    await js(`${row}.click()`);
+    await js("document.querySelector('[data-close-settings]').click()");
+    if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 2_000))) return false;
+    await js(`${opener}.focus(); ${opener}.click()`);
+    return waitInPage(win, "document.querySelector('[data-settings]')", 3_000);
+  };
+  try {
+    if (!(await openOn('overview'))) return 'could not open Settings on the Overview';
+    if (!(await waitInPage(win, `document.activeElement === document.querySelector('${big}')`, 2_000))) return `Settings opened on the Overview with the keyboard on ${String(await js('document.activeElement?.outerHTML.slice(0, 120)'))}, not in its search field`;
+    if (await js(`Boolean(document.querySelector('${small}'))`)) return 'the menu showed its own search field next to the Overview\'s';
+    if (!(await js(`document.querySelector('${big}').placeholder === 'Try: sound, model, quit, worktree' && document.querySelector('[data-settings-overview-search] label').textContent.trim() === 'Search settings'`))) return 'the Overview\'s field lacks its label or placeholder';
+    await win.webContents.insertText('quit');
+    if (!(await waitInPage(win, `document.querySelector('[data-setting-result][aria-selected=true]')?.dataset.settingResult === 'confirm-quit' && document.activeElement === document.querySelector('${big}')`, 2_000))) return 'typing straight away did not search, or the keyboard left the field';
+    if (!(await js("document.querySelector('[data-settings-nav] [data-settings-section=\"general\"] [data-settings-section-count]')"))) return 'the menu did not count the results of the Overview\'s search';
+    await shot(win, 'settings-overview-search.png');
+    key('Down');
+    if (!(await waitInPage(win, "document.querySelector('[data-setting-result][aria-selected=true]')?.dataset.settingResult !== 'confirm-quit'", 2_000))) return '↓ did not move to the next result';
+    key('Escape');
+    if (!(await waitInPage(win, `document.querySelector('${big}')?.value === '' && document.querySelector('[data-settings-page="overview"]') && document.activeElement === document.querySelector('${big}')`, 2_000))) return 'Escape did not empty the field and bring the Overview back';
+    key('Escape');
+    if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 2_000))) return 'Escape in the empty field did not close Settings';
+    if (!(await waitInPage(win, `document.activeElement === ${opener}`, 2_000))) return 'closing Settings did not give the keyboard back to its button';
+
+    if (!(await openOn('general'))) return 'could not open Settings on General';
+    if (!(await waitInPage(win, "document.activeElement?.matches('[data-settings-section=\"general\"][aria-current=page]')", 2_000))) return `Settings opened on General with the keyboard on ${String(await js('document.activeElement?.outerHTML.slice(0, 120)'))}, not on its row`;
+    if (!(await js(`Boolean(document.querySelector('${small}')) && !document.querySelector('${big}')`))) return 'General did not have the small field in the menu, and only that one';
+
+    // The smallest window: the field fits its column, nothing scrolls sideways.
+    if (!(await openOn('overview'))) return 'could not open Settings on the Overview again';
+    const [width, height] = win.getSize();
+    win.setSize(WINDOW_MIN.width, height!);
+    try {
+      const fits = `(() => {
+        const input = document.querySelector('${big}');
+        const column = input?.closest('[data-settings-overview-search]')?.getBoundingClientRect();
+        const box = input?.getBoundingClientRect();
+        const scroller = input?.closest('.overflow-y-auto');
+        return Boolean(box && column && box.width > 150 && box.right <= column.right + 0.5 && scroller.scrollWidth <= scroller.clientWidth);
+      })()`;
+      if (!(await waitInPage(win, fits, 3_000))) return 'in the smallest window the Overview\'s field overflowed its column';
+      await shot(win, 'settings-overview-search-narrow.png');
+    } finally {
+      win.setSize(width!, height!);
+    }
+    return 'ok: the Overview opens with the keyboard in its search field, typing searches, Escape empties then closes back to the button; General opens on its row; the field fits the smallest window';
+  } finally {
+    await js("document.querySelector('[data-close-settings]')?.click()");
+  }
+}
+
 async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const key = (keyCode: string) => {
@@ -21643,6 +21713,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('settings search: ⌘F, results per page, Enter and Escape, and every setting opens at its row', () => runSettingsSearchStep(win), { timeoutMs: 90_000 });
   await step('settings outline: a page lists its sections under its row, the one on screen marked, a click scrolls to it', () => runSettingsOutlineStep(win));
   await step('settings overview: a changed setting shows with its default, Reset and Undo, a preset previews first, and What wins says who decides', () => runSettingsOverviewStep(win));
+  await step('settings open search: on the Overview the keyboard is in its search field, typing searches, Escape closes back to the opener; another page opens on its row', () => runSettingsOpenSearchStep(win));
   await step('settings groups: four headers and the bottom block, Create is open and folds, ↓ skips headers, Pipelines opens, search keeps the groups in order, a short window scrolls', () => runSettingsGroupsStep(win));
   await step('focus limit', () => runFocusStep(win));
   await step('settings › sessions: archive days, deleting asks first, overview picks a month (nothing deleted)', () => runSessionsSettingsStep(win));
