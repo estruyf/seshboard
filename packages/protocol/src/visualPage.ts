@@ -180,7 +180,12 @@ const RUNNER = `
     // Code written for a page that is still loading waits for these.
     document.dispatchEvent(new Event('DOMContentLoaded'));
     window.dispatchEvent(new Event('load'));
-    await new Promise((done) => requestAnimationFrame(() => done()));
+    // A frame, or a short wait: Chromium holds back frames in a cross-origin frame it counts as hidden (this one is 0px
+    // high until it says it is drawn), so a frame alone can wait for ever on a slow machine. Measuring lays it out anyway.
+    await new Promise((done) => {
+      requestAnimationFrame(() => done());
+      setTimeout(done, 50);
+    });
     drawn = true;
     last = measure();
     send.drawn(last);

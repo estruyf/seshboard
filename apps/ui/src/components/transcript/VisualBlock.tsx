@@ -137,8 +137,9 @@ function VisualFrame({ id, visual, title, sessionId }: { id: string; visual: Vis
         src={VISUAL_FRAME_URL}
         sandbox="allow-scripts"
         title={title}
-        // The frame's page takes the same scheme, so its background stays see-through.
-        style={{ height: height ?? 0, colorScheme: dark ? 'dark' : 'light' }}
+        // The frame's page takes the same scheme, so its background stays see-through. At least 1px while it loads (it is
+        // out of the flow then): Chromium counts a cross-origin frame with no area as hidden and holds back its drawing.
+        style={{ height: height ?? 1, colorScheme: dark ? 'dark' : 'light' }}
         className={`block w-full border-0 ${shown ? '' : 'pointer-events-none absolute inset-x-0 top-0 opacity-0'}`}
         tabIndex={shown ? undefined : -1}
         aria-hidden={shown ? undefined : true}

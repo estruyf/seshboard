@@ -235,7 +235,8 @@ function VisualFrame({ id, visual, title }: { id: string; visual: Visual; title:
         sandbox="allow-scripts"
         title={title}
         referrerPolicy="no-referrer"
-        style={{ height, colorScheme: mode }}
+        // At least 1px while it loads (it is out of the flow then): a cross-origin frame with no area counts as hidden.
+        style={{ height: drawn ? height : Math.max(height, 1), colorScheme: mode }}
         className={`block w-full border-0 ${drawn ? '' : 'pointer-events-none absolute inset-x-0 top-0 opacity-0'}`}
         tabIndex={drawn ? undefined : -1}
         aria-hidden={drawn ? undefined : true}
