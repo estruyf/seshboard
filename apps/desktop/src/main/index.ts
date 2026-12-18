@@ -7432,6 +7432,8 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string)
     // The same room on both sides, at least the rows' own (the session view's rule, as a companion's here has it).
     const left = box.left - edge.left, right = edge.right - box.right;
     if (Math.abs(left - right) > 1 || left < row.left - edge.left - 1) return 'Nova’s message box on Smoke Mac runs to the inbox’s edge: ' + JSON.stringify({ box: [box.left, box.right], row: row.left, inbox: [edge.left, edge.right] });
+    // And the room under it (its tray included) that a companion's box here has, 12px.
+    if (Math.abs(edge.bottom - box.bottom - 12) > 1) return 'Nova’s message box on Smoke Mac does not keep 12px under it: ' + (edge.bottom - box.bottom);
     return '';
   })()`)) as string;
   if (inset) return inset;
@@ -7672,6 +7674,8 @@ async function runInboxFooterStep(win: BrowserWindow): Promise<string> {
       return '';
     };
     if (!(await js(`Math.abs(${inbox}.querySelector('[data-composer-card]').getBoundingClientRect().left - ${inbox}.querySelector('[data-inbox-threads] [data-inbox-thread]').getBoundingClientRect().left) <= 1`))) return 'the chat’s message box is not in line with the list’s rows';
+    const under = (await js(`${inbox}.getBoundingClientRect().bottom - ${inbox}.querySelector('[data-composer-root]').getBoundingClientRect().bottom`)) as number;
+    if (Math.abs(under - 12) > 1) return `the chat’s message box does not keep 12px under it (${under})`;
     const rest = await level('at rest');
     if (rest) return rest;
     for (const colorScheme of ['light', 'dark'] as const) {
