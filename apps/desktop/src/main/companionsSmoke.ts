@@ -1224,6 +1224,29 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (reviewed) return reviewed;
     const order = await runJobOrder(win, deps, { chat, ownFolder: ids.ownFolder, jobs: [first, second, third] });
     if (!order.startsWith('ok')) return order;
+    // Under your message, what it led to: the sessions its turn started, and one it wrote to with its answer.
+    const chatColumn = `${chat}?.querySelector('[data-chat-column]')`;
+    if (!(await closeThread())) return 'could not return to General for what your messages led to';
+    const workLine = `${chatColumn}?.querySelector('[data-turn-work="${opening.uuid}"]')`;
+    const startedJobs = `[...(${workLine}?.querySelectorAll('[data-turn-work-kind="started"]') ?? [])].map((b) => b.dataset.turnWorkJob).join()`;
+    if (!(await waitInPage(win, atTop(chatColumn, `${startedJobs} === ${JSON.stringify([first, second, third].join())}`), 5_000))) return `your first message does not list the three sessions it started (${String(await js(win, startedJobs))})`;
+    const passedOn = record('user', 'Ask the redirect fix to add a test for the expired token.');
+    const call = `toolu_${randomUUID().replaceAll('-', '').slice(0, 20)}`;
+    at = Math.max(at, Date.now());
+    deps.live(ownId, [
+      passedOn,
+      record('assistant', [{ type: 'tool_use', id: call, name: 'mcp__seshboard__message_session', input: { sessionId: first, message: 'Add a test for the expired token.' } }]),
+      record('user', [{ type: 'tool_result', tool_use_id: call, content: 'Sent.' }]),
+      record('assistant', [{ type: 'text', text: 'Asked the redirect fix to add the expired-token test.' }]),
+    ]);
+    const sentLine = `${chatColumn}?.querySelector('[data-turn-work="${passedOn.uuid}"]')`;
+    const sentShown = `!!${sentLine}?.querySelector('[data-turn-work-kind="sent"][data-turn-work-job="${first}"]') && (${sentLine}.querySelector('[data-turn-work-reply]')?.innerText ?? '').includes('Asked the redirect fix') && ${chatColumn}.querySelectorAll('[data-message-key="${passedOn.uuid}"]').length > 0`;
+    if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, ${sentShown})`, 5_000))) return `your message that ${name} passed on has no "Sent to" line with its answer (${String(await js(win, `${sentLine}?.innerText ?? 'none'`))})`;
+    if (await js(win, `[...${chatColumn}.querySelectorAll('[data-message-key]')].some((el) => el.innerText.includes('Asked the redirect fix') && !el.closest('[data-turn-work]'))`)) return 'the answer that went to the job’s thread shows in full in General too';
+    await deps.shotBoth('companion-turn-work');
+    await js(win, `${sentLine}.querySelector('[data-turn-work-job="${first}"]').click()`);
+    if (!(await waitInPage(win, `!!${thread(first)}`, 3_000))) return 'Sent to did not open the job’s thread';
+    if (!(await closeThread())) return 'the thread Sent to opened did not close';
     return `ok: the inbox showed state, report and new count, Where it stands and the divider opened with the thread, and Also in named both jobs. Board counts matched, a card opened its thread, and Back worked on a narrow screen. The session received messages, pictures, Steer and Send now, queued messages could be removed and drained, and Ask ${name} went only to the companion. Waiting on you showed a repeated question once, accepted words and choices and put a question off for later. Review later, follow-up, Done and Undo moved jobs between groups; ${order.slice(4)}`;
   } finally {
     win.setContentSize(width, height);

@@ -26,6 +26,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **More room for a companion's messages on your phone.** The bars around a companion's chat are fewer: Activity is now in the ⋯ menu, the catch-up line only shows when there is something to review, and the job counts are one line with only the states that have a job (jobs from earlier days are in ⋯ › Earlier jobs). Its suggestions and cards fold into one line too; tap it to open them. Copy, Read, Listen and Reply under a message are icons on one line with its time.
 - **A companion's inbox shows what still needs you.** Done jobs leave the thread list: the new **Done today** chip lists them, today's first and older ones under **Earlier**, and search still finds them. Your chat with the companion is always the first thread. The list now has its own background beside the open thread, in light and dark.
 - **With a thread open, its message box and your companion's line up.** Both boxes now start and end at the same height. The thread's "sees what you send here" line sits on a tray under its box, like the options under your companion's box.
+- **Your companion's chat shows what your message led to.** Under a message that gave your companion work, a line names each session it started or sent a message to, here or on another computer. Click it to open that thread. When the answer went to the thread, its first line shows here too.
 
 ### Fixed
 

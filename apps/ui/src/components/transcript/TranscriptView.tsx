@@ -135,7 +135,7 @@ import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts'
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { useCompanionCards } from '../../state/companionCardsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
-import { aboutJobs, askedIn, jobStarts, jobTags, queuedStarts, QUEUED_JOB } from '../companions/companionJobs.ts';
+import { aboutJobs, askedIn, jobStarts, jobTags, queuedStarts, QUEUED_JOB, turnWork } from '../companions/companionJobs.ts';
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { answerQuotes, chatJobs, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadDraft } from '../companions/companionReplyState.ts';
 import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
@@ -1012,7 +1012,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const byKey = new Map<string, string>();
     items.forEach((item, i) => tags[i] && byKey.set(item.key, tags[i]!));
     const titles = new Map(started.map((s) => [s.sessionId, s.title]));
-    return { byKey, starts: jobStarts(items, tags), titles, answers: answerQuotes(items), queued: queuedStarts(items, started), about: aboutJobs(items, tags, started) };
+    const about = aboutJobs(items, tags, started);
+    return { byKey, starts: jobStarts(items, tags), titles, answers: answerQuotes(items), queued: queuedStarts(items, started), about, work: turnWork(items, tags, started, about) };
   }, [items, started]);
   const overview = useMemo(() => {
     if (!jobs) return null;
@@ -1516,9 +1517,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             reply: startReply,
             jump: (key) => useCompanionReplies.getState().jumpTo(sessionId, key),
             highlighted: replyHighlight,
+            workOf: (key) => jobs.work.get(key) ?? null,
+            openJob: (job) => openThread(job),
           }
         : null,
-    [chatCompanion, jobs, sessionId, startReply, replyHighlight],
+    [chatCompanion, jobs, sessionId, startReply, replyHighlight, openThread],
   );
   // The job filter over the chat: every job the companion started, with its state, project and last activity.
   const rows = useRows((s) => s.rows);
