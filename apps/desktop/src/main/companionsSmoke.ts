@@ -870,9 +870,37 @@ async function answerFromThread(win: BrowserWindow, deps: CompanionsSmoke, ids: 
 }
 
 /** Back to the list on a narrow screen, then General. On a wide screen the list never went away. */
+/** Turns the Done chip of a companion's inbox on or off (a list chip: the board's have no `aria-pressed`). */
+async function doneFilter(win: BrowserWindow, inbox: string, on: boolean): Promise<boolean> {
+  const chip = `${inbox}?.querySelector('[data-inbox-count="done"]')`;
+  await js(win, `if (${chip}?.getAttribute('aria-pressed') === '${!on}') ${chip}.click()`);
+  return waitInPage(win, `${chip}?.getAttribute('aria-pressed') !== '${!on}'`, 2_000);
+}
+
+/** A done job leaves the inbox's list: it is gone from it, and under the Done chip as done. The chip is off again after. */
+async function inDone(win: BrowserWindow, inbox: string, id: string): Promise<boolean> {
+  const row = `${inbox}?.querySelector('[data-inbox-thread="${id}"]')`;
+  if (!(await waitInPage(win, `!${row}`, 5_000))) return false;
+  await doneFilter(win, inbox, true);
+  const listed = await waitInPage(win, `${row}?.dataset.inboxState === 'done'`, 3_000);
+  return (await doneFilter(win, inbox, false)) && listed;
+}
+
+/** Opens a job's thread from its row, through the Done chip when it is done, and lets the chip go again. */
+async function openInboxRow(win: BrowserWindow, inbox: string, id: string): Promise<boolean> {
+  const row = `${inbox}?.querySelector('[data-inbox-thread="${id}"]')`;
+  if (!(await waitInPage(win, `!!${row}`, 1_000))) {
+    await doneFilter(win, inbox, true);
+    if (!(await waitInPage(win, `!!${row}`, 3_000))) return false;
+  }
+  await js(win, `${row}.click()`);
+  return doneFilter(win, inbox, false);
+}
+
 async function returnToGeneral(win: BrowserWindow, ownId: string): Promise<boolean> {
   const chat = `document.querySelector('[data-current-session="${ownId}"]')`;
   const general = `${chat}?.querySelector('[data-inbox-thread="general"]')`;
+  await doneFilter(win, `${chat}?.querySelector('[data-companion-inbox]')`, false);
   await js(win, `${chat}?.querySelector('[data-companion-thread-back]')?.click()`);
   if (!(await waitInPage(win, `!!${general}?.offsetWidth`, 3_000))) return false;
   await js(win, `${general}.click()`);
@@ -955,7 +983,9 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
   try {
     win.setContentSize(1500, height);
     await js(win, `${row}.click()`);
-    if (!(await waitInPage(win, `!!${inboxRow('general')} && !!${inboxRow(first)} && !!${inboxRow(second)} && !!${inboxRow(third)}`, 8_000))) return 'the inbox did not show General and the three started jobs';
+    // The list holds the jobs still going, with General first; a finished one that was read is behind the Done chip.
+    const listed = async (id: string) => (await waitInPage(win, `!!${inboxRow(id)}`, 2_000)) || (await inDone(win, inbox, id));
+    if (!(await waitInPage(win, `${inbox}?.querySelector('[data-inbox-threads] [data-inbox-thread]')?.dataset.inboxThread === 'general'`, 8_000)) || !(await listed(first)) || !(await listed(second)) || !(await listed(third))) return `the inbox did not show General and the three started jobs (${String(await js(win, `JSON.stringify([...(${inbox}?.querySelectorAll('[data-inbox-thread]') ?? [])].map((r) => [r.innerText.split('\\n')[0], r.dataset.inboxState]))`))})`;
     if (!(await closeThread())) return 'could not open General';
     const general = `${chat}?.querySelector('[data-chat-column]')`;
     if (!(await waitInPage(win, atTop(general, `!!${general}?.querySelector('[data-message-key="${opening.uuid}"]')`), 5_000))) return 'General did not show the opening message';
@@ -1046,7 +1076,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (await js(win, `!!${thread(first)}.querySelector('[data-composer-chips], [data-model-chip]')`)) return 'the thread’s message box shows the session’s option chips';
     await setFieldValue(win, threadBox, 'A draft about the redirect');
     if (!(await closeThread())) return 'the thread did not close to keep its draft';
-    await js(win, `${firstRow}.click()`);
+    if (!(await openInboxRow(win, inbox, first))) return 'the first job has no row, in the list or under Done';
     if (!(await waitInPage(win, `document.querySelector('${threadBox}')?.value === 'A draft about the redirect'`, 3_000))) return `the thread’s draft was not kept (${String(await js(win, `document.querySelector('${threadBox}')?.value ?? 'no box'`))})`;
     await setFieldValue(win, threadBox, '');
 
@@ -1113,7 +1143,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     const shared = 'Fix the smoke redirect is done, and Allowed by a rule waits for a look.';
     deps.live(ownId, [record('assistant', [{ type: 'text', text: shared }])]);
     for (const [id, otherTitle] of [[first, 'Allowed by a rule'], [second, 'Fix the smoke redirect']] as const) {
-      await js(win, `${inboxRow(id)}.click()`);
+      if (!(await openInboxRow(win, inbox, id))) return `the inbox has no row for ${id}, in its list or under Done`;
       if (!(await waitInPage(win, `[...(${thread(id)}?.querySelectorAll('[data-thread-item]') ?? [])].some((el) => el.innerText.includes(${JSON.stringify(shared)}) && el.innerText.includes('Also in') && el.innerText.includes(${JSON.stringify(otherTitle)}))`, 5_000))) return `the shared message in ${id} did not say Also in ${otherTitle}`;
       if (id === first) {
         const earlier = `${thread(first)}.querySelector('[data-thread-earlier]')`;
@@ -1214,6 +1244,7 @@ async function jobReviewChecks(
   ctx: { name: string; chat: string; inboxRow(id: string): string; thread(id: string): string; closeThread(): Promise<boolean>; projectPath: string; toReview: string; alsoInReview: string; followUp: string },
 ): Promise<string | null> {
   const { inboxRow, thread, toReview, alsoInReview, followUp } = ctx;
+  const inbox = `${ctx.chat}?.querySelector('[data-companion-inbox]')`;
   await deps.endTurn(toReview, 'Ran the smoke again.');
   deps.live(toReview, [
     { type: 'user', uuid: randomUUID(), content: 'Run the smoke once more.', timestamp: new Date(Date.now() - 2_000).toISOString() },
@@ -1273,7 +1304,7 @@ async function jobReviewChecks(
     if (!(await ctx.closeThread())) return 'the job’s thread did not close again';
     if (!(await waitInPage(win, `${sectionOf(toReview)} === 'follow-up'`, 3_000))) return `the read job did not move to To follow up (${await where()})`;
     await js(win, `window.__smoke.summaries.tidied(${JSON.stringify(toReview)})`);
-    if (!(await waitInPage(win, `${sectionOf(toReview)} === 'done' && ${inReview(alsoInReview)}`, 3_000))) return `the tidied job did not move alone to Done today (${await where()})`;
+    if (!(await inDone(win, inbox, toReview)) || !(await js(win, inReview(alsoInReview)))) return `the tidied job did not move alone to Done today (${await where()})`;
     await js(win, `${inboxRow(followUp)}.click()`);
     if (!(await waitInPage(win, `!!${thread(followUp)}?.querySelector('[data-job-done]')`, 5_000))) return 'the follow-up’s thread has no Done';
     // Done is the sidebar's Done on its session. The engine indexes no stand-in, so seed the changed flag.
@@ -1282,14 +1313,14 @@ async function jobReviewChecks(
     if (!(await waitInPage(win, `${doneToast}?.innerText.startsWith('Done: ') && !!${doneToast}.querySelector('[data-toast-undo]')`, 3_000))) return 'Done in the thread showed no “Done: …” toast with Undo';
     if (!(await ctx.closeThread())) return 'the follow-up’s thread did not close';
     await js(win, `window.__smoke.summaries.flag(${JSON.stringify(followUp)}, true)`);
-    if (!(await waitInPage(win, `${sectionOf(followUp)} === 'done'`, 5_000))) return `Done did not move the follow-up to Done today (${await where()})`;
+    if (!(await inDone(win, inbox, followUp))) return `Done did not move the follow-up to Done today (${await where()})`;
     // Undo reopens its session, and the job is back where it belongs: To follow up, its changes still pending.
     await js(win, `${doneToast}.querySelector('[data-toast-undo]').click()`);
     await js(win, `window.__smoke.summaries.flag(${JSON.stringify(followUp)}, false)`);
     if (!(await waitInPage(win, `${sectionOf(followUp)} === 'follow-up'`, 5_000))) return `Undo did not bring the job back to To follow up (${await where()})`;
     // Marked Done elsewhere (the sidebar, the phone, another computer): the job goes to Done with no action here.
     await js(win, `window.__smoke.summaries.flag(${JSON.stringify(followUp)}, true)`);
-    if (!(await waitInPage(win, `${sectionOf(followUp)} === 'done'`, 5_000))) return `the session marked Done elsewhere did not move its job to Done today (${await where()})`;
+    if (!(await inDone(win, inbox, followUp))) return `the session marked Done elsewhere did not move its job to Done today (${await where()})`;
     return null;
   } finally {
     await js(win, 'window.__smoke.summaries.clear()');

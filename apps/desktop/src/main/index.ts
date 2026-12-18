@@ -7496,7 +7496,12 @@ async function remoteJobThreadCheck(win: BrowserWindow, computerId: string): Pro
   const thread = (id: string) => `${chat}?.querySelector('[data-companion-thread=${JSON.stringify(id)}]')`;
   const openCard = async (id: string): Promise<boolean> => {
     await js(`${chat}?.querySelector('[data-inbox-earlier][aria-expanded="false"]')?.click()`);
-    if (!(await waitInPage(win, `!!${card(id)}?.offsetWidth`, 5_000))) return false;
+    if (!(await waitInPage(win, `!!${card(id)}?.offsetWidth`, 3_000))) {
+      // A job that is done (the one on a gone computer, read and with no state) is behind the Done chip.
+      await js(`${chat}?.querySelector('[data-inbox-count="done"][aria-pressed="false"]')?.click()`);
+      await js(`${chat}?.querySelector('[data-inbox-earlier][aria-expanded="false"]')?.click()`);
+      if (!(await waitInPage(win, `!!${card(id)}?.offsetWidth`, 5_000))) return false;
+    }
     await js(`${card(id)}.click()`);
     const toggle = `${thread(id)}?.querySelector('[data-thread-session-toggle]')`;
     if (!(await waitInPage(win, `!!${toggle}`, 3_000))) return false;
@@ -7504,6 +7509,7 @@ async function remoteJobThreadCheck(win: BrowserWindow, computerId: string): Pro
     return true;
   };
   const closeThread = async () => {
+    await js(`${chat}?.querySelector('[data-inbox-count="done"][aria-pressed="true"]')?.click()`);
     await js(`(${chat}?.querySelector('[data-companion-thread-back]') ?? ${card('general')})?.click()`);
     return waitInPage(win, `!${chat}?.querySelector('[data-companion-thread]')`, 3_000);
   };
@@ -7536,21 +7542,30 @@ async function remoteJobThreadCheck(win: BrowserWindow, computerId: string): Pro
 }
 
 /**
- * A companion's inbox with more jobs than it lists (the engine's `smokeCompanionJobs`, nothing starts): ten today
- * and three from days ago. "2 more today" sits in a footer row of its own under the rows, its text in line with
- * theirs, and whole inside the list once scrolled to the end, at the inbox's width and in a narrow one. Earlier is a
- * section header that opens its rows under it, and ↓ goes on from today's rows into them.
+ * A companion's inbox with more jobs than it lists (the engine's `smokeCompanionJobs`, nothing starts): thirteen to
+ * review (ten today, three from days ago) and five done (three today, two older). The list shows what is still alive,
+ * with the chat with the companion first: no done job, "2 more today" in a footer row of its own under the rows, its
+ * text in line with theirs and whole inside the list once scrolled to the end, at the inbox's width and in a narrow
+ * one. Earlier is a section header that opens its rows under it, and ↓ goes on from today's rows into them. The Done
+ * chip lists the done jobs by day the same way. The list is a surface of its own beside the open chat, in light and dark.
  */
 async function runInboxFooterStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const name = 'Ledger';
   const now = Date.now();
+  const day = 86_400_000;
   const cwd = join(tmpdir(), 'seshboard-smoke-ledger');
-  const jobs = Array.from({ length: 13 }, (_, i) => ({ id: randomUUID(), title: `Ledger job ${i + 1}`, cwd, unread: false, startedByCompanion: name, updatedAt: i < 10 ? now - i * 60_000 : now - (3 + i) * 86_400_000 }));
+  const job = (title: string, unread: boolean, updatedAt: number) => ({ id: randomUUID(), title, cwd, unread, startedByCompanion: name, updatedAt });
+  const jobs = [
+    ...Array.from({ length: 13 }, (_, i) => job(`Ledger job ${i + 1}`, true, i < 10 ? now - i * 60_000 : now - (i - 7) * day)),
+    ...Array.from({ length: 5 }, (_, i) => job(`Ledger done ${i + 1}`, false, i < 3 ? now - (i + 11) * 60_000 : now - (i + 2) * day)),
+  ];
   const row = `document.querySelector('[data-companion-row="${name}"]')`;
   const inbox = `document.querySelector('[data-current-session] [data-companion-inbox]')`;
   const list = `${inbox}?.querySelector('[data-inbox-list]')`;
   const column = `${inbox}?.closest('[data-inbox-column]')`;
+  const rows = `[...${inbox}.querySelectorAll('[data-inbox-threads] [data-inbox-thread]')]`;
+  const chip = `${inbox}.querySelector('[data-inbox-count="done"]')`;
   // The footer and the Earlier header inside the list's visible box once it is scrolled to the end, lined up with the rows.
   const placed = `(() => {
     const list = ${list};
@@ -7574,6 +7589,8 @@ async function runInboxFooterStep(win: BrowserWindow): Promise<string> {
     if (/·/.test(footer.textContent)) return 'the footer still has a dot';
     return '';
   })()`;
+  const [width, height] = win.getContentSize() as [number, number];
+  const scheme = preferences.get().colorScheme;
   try {
     await showSessionsList(win);
     if (!(await js(`window.__smoke.summaries.seed(${JSON.stringify(jobs)})`))) return 'could not seed the stand-in jobs';
@@ -7581,7 +7598,12 @@ async function runInboxFooterStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!!${row}`, 8_000))) return `the companion ${name} has no row in the sidebar`;
     await js(`${row}.click()`);
     const ready = `${inbox}?.querySelector('[data-inbox-more]')?.innerText.trim() === '2 more today' && ${inbox}.querySelector('[data-inbox-earlier]')?.innerText.includes('3')`;
-    if (!(await waitInPage(win, ready, 8_000))) return `the inbox has no "2 more today" and Earlier · 3 (${String(await js(`${list}?.innerText.replace(/\\s+/g, ' ').slice(-160) ?? 'no list'`))})`;
+    if (!(await waitInPage(win, ready, 8_000))) return `the inbox has no "2 more today" and Earlier · 3 (${String(await js(`${list}?.innerText.replace(/\\s+/g, ' ').slice(-200) ?? 'no list'`))})`;
+    const listed = (await js(`JSON.stringify(${rows}.map((r) => [r.dataset.inboxThread, r.dataset.inboxState]))`)) as string;
+    const shown = JSON.parse(listed) as Array<[string, string]>;
+    if (shown[0]?.[0] !== 'general') return `the chat with ${name} is not the first row: ${listed}`;
+    if (shown.some(([, state]) => state === 'done')) return `the list shows done jobs without a filter: ${listed}`;
+    if (shown.length !== 9) return `the list does not show General and eight jobs: ${listed}`;
     const wide = (await js(placed)) as string;
     if (wide) return `at the inbox's width, ${wide}`;
     await shot(win, 'companion-inbox-footer.png');
@@ -7602,8 +7624,29 @@ async function runInboxFooterStep(win: BrowserWindow): Promise<string> {
     await shot(win, 'companion-inbox-earlier-open.png');
     await js(`${inbox}.querySelector('[data-inbox-earlier]').click()`);
     if (!(await waitInPage(win, `${older}.length === 0`, 3_000))) return 'Earlier did not close again';
-    return 'ok: More today in its own row, Earlier a section that opens under its header, at 450px and 330px';
+    // Done is a chip like the others: it lists the done jobs, today's and then the older ones under Earlier.
+    if (!(await js(`!!${chip} && ${chip}.innerText.includes('3')`))) return `the list has no Done chip with today's three (${String(await js(`${chip}?.innerText ?? 'none'`))})`;
+    await js(`${chip}.click()`);
+    if (!(await waitInPage(win, `${chip}.getAttribute('aria-pressed') === 'true' && ${rows}.length === 3 && ${rows}.every((r) => r.dataset.inboxState === 'done') && ${inbox}.querySelector('[data-inbox-earlier]')?.innerText.includes('2')`, 3_000))) {
+      return `the Done chip did not list the three done today and Earlier · 2 (${String(await js(`JSON.stringify(${rows}.map((r) => [r.innerText.split('\\n')[0], r.dataset.inboxState]))`))})`;
+    }
+    await js(`${chip}.click()`);
+    if (!(await waitInPage(win, `${chip}.getAttribute('aria-pressed') === 'false' && ${rows}[0]?.dataset.inboxThread === 'general'`, 3_000))) return 'a second click on Done did not bring the list back';
+    // Beside the open chat, the list is a surface of its own, in light and in dark.
+    win.setContentSize(1600, height);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session] [data-general-thread]') && !!${column} && getComputedStyle(${column}).display !== 'none'`, 5_000))) return 'the chat with the companion did not open beside the list in a wide window';
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await setColorScheme(win, colorScheme);
+      const surfaces = (await js(`JSON.stringify([getComputedStyle(${inbox}).backgroundColor, getComputedStyle(document.querySelector('[data-current-session] [data-chat-column]')).backgroundColor, getComputedStyle(document.querySelector('[data-current-session] [data-general-thread]').closest('[data-current-session]')).backgroundColor])`)) as string;
+      const [listBg, chatBg, viewBg] = JSON.parse(surfaces) as string[];
+      const chatSurface = chatBg === 'rgba(0, 0, 0, 0)' ? viewBg : chatBg;
+      if (listBg === chatSurface) return `in ${colorScheme}, the list and the open chat have the same background (${listBg})`;
+      await shot(win, `companion-inbox-zones-${colorScheme}.png`);
+    }
+    return 'ok: alive jobs with General first, Done behind its chip, More today in its own row, Earlier a section, the list its own surface';
   } finally {
+    updatePreferences({ colorScheme: scheme });
+    win.setContentSize(width, height);
     await js(`(() => { const c = ${column}; if (c) { c.style.width = ''; c.style.flex = ''; } })()`);
     engine.send({ type: 'smokeCompanionJobs', name, remove: true });
     await waitInPage(win, `!${row}`, 5_000);
@@ -21733,7 +21776,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Needs the companion of the step above.
   await step('companions: Waiting for you, its links, how it works for you, Delete and a companion on Vibe', () => runCompanionsWorkStep(win, companionsDeps), { timeoutMs: 120_000 });
   await finishCompanionsSteps(win, companionsDeps);
-  await step('companions: the inbox lists More today in a footer and Earlier as a section', () => runInboxFooterStep(win));
+  await step('companions: the inbox lists alive jobs with its own chat first, Done behind its chip, More today in a footer and Earlier as a section', () => runInboxFooterStep(win), { timeoutMs: 60_000 });
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
   await step('compacting: the status stays after switching to another session and back', () => runCompactingStep(win));

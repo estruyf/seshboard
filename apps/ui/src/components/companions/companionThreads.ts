@@ -72,7 +72,8 @@ export function companionThreads(overview: ReturnType<typeof threadItems>, jobs:
   const rows = jobs.map((job) => row(job.id, job.title, job.state, job.at, job));
   rows.push(row(GENERAL, `You and ${name}`, running ? 'running' : 'idle', 0, null));
   for (const [key, { title, at }] of queued) rows.push(row(`${QUEUED_JOB}${key}`, title, 'queued', at, null));
-  rows.sort((a, b) => b.lastAt - a.lastAt);
+  // The chat with the companion is never done: it leads, whatever its state or time. The jobs follow by activity.
+  rows.sort((a, b) => Number(b.id === GENERAL) - Number(a.id === GENERAL) || b.lastAt - a.lastAt);
   const groups = trayGroups(jobs, questions.filter((q) => q.state !== 'answered').map((q) => ({ ...q, later: q.state === 'later' })), day);
   return { rows, groups, counts: trayCounts(groups) };
 }

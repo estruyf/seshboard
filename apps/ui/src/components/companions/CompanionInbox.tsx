@@ -117,10 +117,11 @@ export function CompanionInbox({ companion, overview, threads, board, onFind, on
   const hasWaiting = waitingCount > 0 || groups.later.length > 0;
   const waiting = <InboxWaiting companion={companion} overview={overview} groups={groups} cards={decisions} approvals={approvals} jobCard={jobCard} />;
   return (
-    <div ref={root} className="@container flex h-full min-h-0 w-full min-w-0 flex-col bg-bg" data-companion-inbox={companion.id}>
+    // The list is a side panel next to the open thread (`bg-sidebar`, as the sidebar is), the board the whole view.
+    <div ref={root} className={`@container flex h-full min-h-0 w-full min-w-0 flex-col ${board ? 'bg-bg' : 'bg-sidebar forced-colors:border-r'}`} data-companion-inbox={companion.id}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
         <div className="flex basis-full flex-wrap items-center gap-1">
-          {chips.map(({ state, label, dot }) => state === 'done' && !board ? null : (
+          {chips.map(({ state, label, dot }) => (
             <Button key={state} size="sm" variant="quiet" selected={!board && filter === state} aria-pressed={board ? undefined : filter === state} onClick={() => choose(state)} data-inbox-count={state === 'running' ? 'working' : state}>
               <span className={`size-1.5 rounded-full ${dot}`} aria-hidden />
               {label}
@@ -155,7 +156,7 @@ export function CompanionInbox({ companion, overview, threads, board, onFind, on
               </div>
             )}
             {/* A section of its own: the toggle stays above the rows it opens, however many there are. */}
-            {!filter && !query.trim() && earlierCount > 0 && (
+            {earlierCount > 0 && (
               <section className="mt-3" data-inbox-earlier-section>
                 <SectionHeader as="h3" count={earlierCount} className="h-6" toggle={{ expanded: earlier, onToggle: () => setEarlier(!earlier), data: { 'data-inbox-earlier': true } }}>Earlier</SectionHeader>
                 {earlier && (
