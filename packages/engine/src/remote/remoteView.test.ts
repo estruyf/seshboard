@@ -296,6 +296,8 @@ describe('a companion’s chat in the list (#424)', () => {
     const list = remoteSessions(sources, { ...options, companions: [mrTime] });
     expect(list.sessions.map((s) => s.id)).toEqual(['work', 'chat']);
     expect(list.companions?.[0]?.sessionId).toBe('chat');
+    expect(list.companions?.[0]).not.toHaveProperty('personaName');
+    expect(remoteSessions(sources, { ...options, companions: [{ ...mrTime, personaId: 'builtin:tester', personaName: 'Tester' }] }).companions?.[0]?.personaName).toBe('Tester');
     expect(remoteArchived(sources, { ...options, companions: [mrTime] }).map((s) => s.id)).toEqual(['old']);
   });
 

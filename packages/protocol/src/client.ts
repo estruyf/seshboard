@@ -97,6 +97,7 @@ export * from './appUpdate.ts';
 export type * from './mods.ts';
 export * from './modsConstants.ts';
 export * from './savedPrompts.ts';
+export * from './personas.ts';
 export type * from './savedPromptSchema.ts';
 export * from './focus.ts';
 export * from './queueStates.ts';

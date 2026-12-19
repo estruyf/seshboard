@@ -18,6 +18,7 @@ export const SESHBOARD_PARTS: Record<string, string> = {
   trigger: 'Triggers',
   pipeline: 'Pipelines',
   prompt: 'Saved prompts',
+  persona: 'Personas',
   'action-order': 'Order of actions',
   later: 'Queue',
   'browser-profile': 'Browser profiles',

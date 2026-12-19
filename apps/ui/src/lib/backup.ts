@@ -11,6 +11,7 @@ export const SECTION_INFO: Record<BackupSection, { label: string; detail: string
   triggers: { label: 'Triggers', detail: 'Triggers with their sources, prompts and choices. They come in paused: check each one, then resume it.' },
   pipelines: { label: 'Pipelines', detail: 'Your pipelines with their steps. Built-in ones are always there, and runs stay on this computer.' },
   prompts: { label: 'Saved prompts', detail: 'Your saved prompts for every project and for one project. Prompts shared in a project’s .seshboard.json stay with the project.' },
+  personas: { label: 'Personas', detail: 'Personas you wrote or adapted. The built-in ones are always there, and which companion uses one stays on this computer.' },
   later: { label: 'Queue', detail: 'Prompts waiting in the queue, with their choices. One for a folder that isn’t on this computer is skipped.' },
   browser: { label: 'Browser', detail: 'Browser profiles, bookmarks and favourites. Logins and other data of the pages stay on this computer.' },
   choices: { label: 'App choices', detail: 'Default editor, New session defaults, Claude Code update checks, clone settings, built-in pipelines shown.' },

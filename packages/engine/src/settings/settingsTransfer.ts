@@ -13,6 +13,8 @@ import {
   OFF_UNTIL_MAX_MS,
   Pipeline,
   isBuiltInPipeline,
+  samePersona,
+  type Persona,
   SavedPrompt,
   SavedPromptInput,
   BrowserBookmark,
@@ -56,6 +58,8 @@ import type { TriggerStore } from '../triggers/triggerStore.ts';
 import type { AutomationSettingsStore } from '../triggers/automationSettings.ts';
 import type { PipelineStore } from '../pipelines/pipelineStore.ts';
 import type { SavedPromptStore } from '../prompts/savedPromptStore.ts';
+import type { PersonaStore } from '../personas/personaStore.ts';
+import { readStoredPersona } from '../sync/personaItems.ts';
 import type { LaterStore } from '../later/laterStore.ts';
 import { BrowserProfileError, type BrowserProfiles } from '../browser/profiles.ts';
 import type { BrowserBookmarks } from '../browser/bookmarks.ts';
@@ -214,6 +218,8 @@ export interface SettingsStores {
   pipelines?: PipelineStore;
   /** Your saved prompts; a file's prompts are skipped without it. */
   prompts?: SavedPromptStore;
+  /** Your personas; a file's personas are skipped without it. */
+  personas?: PersonaStore;
   /** The queue; a file's queue is skipped without it. */
   later?: LaterStore;
   /** Browser profiles, bookmarks and favourites; a file's browser section is skipped without them. */
@@ -371,6 +377,7 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
     }
     file.prompts = { global, projects: [...byProject].map(([path, prompts]) => ({ path, prompts })) };
   }
+  if (want.has('personas') && stores.personas) file.personas = stores.personas.own().map(({ builtIn: _builtIn, ...persona }) => persona);
   if (want.has('later') && stores.later) file.later = stores.later.list();
   if (want.has('browser') && stores.browser) {
     // The pages' cookies and storage stay on this computer: only the profiles' names, colours and projects go.
@@ -1014,6 +1021,23 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     const text = [value.name, value.title, value.prompt].find((v): v is string => typeof v === 'string' && v.trim() !== '');
     return text ? (text.length > 60 ? `${text.slice(0, 59)}…` : text) : fallback;
   };
+
+  // --- Personas -----------------------------------------------------------------------------
+  if (has('personas') && stores.personas) {
+    const personaStore = stores.personas;
+    byId<Persona>('personas', file.personas!, {
+      current: personaStore.own(),
+      read: (raw, index) => {
+        const label = nameOf(raw, `Persona ${index + 1}`);
+        const entry = readStoredPersona(raw, Date.now());
+        return entry ? { entry, label } : { skip: 'not readable', label };
+      },
+      label: (p) => p.name,
+      same: samePersona,
+      save: (p) => personaStore.restore(p),
+      remove: (p) => personaStore.remove(p.id),
+    });
+  }
 
   // --- The queue ----------------------------------------------------------------------------
   if (has('later') && stores.later) {

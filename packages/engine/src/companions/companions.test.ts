@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultWork, newCompanionWork, type BriefRule, type CompanionDuty, type SourceRepos, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, parseSessionUpdate, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
+import { PersonaStore } from '../personas/personaStore.ts';
 import { CompanionStore } from './companionStore.ts';
 import { Companions, readCompanionDraft, type CompanionsDeps } from './companions.ts';
 
@@ -2380,5 +2381,63 @@ describe('Companions: New companion’s How it works for you', () => {
     expect(companions.infos().find((c) => c.id === id)!.work.mode).toBe('on-demand');
     const vibe = await companions.create({ ...DRAFT, name: 'Vibey', profileId: 'vibe-1', work: newCompanionWork('check-in') });
     expect(companions.infos().find((c) => c.id === vibe.id)!.work.mode).toBe('on-demand');
+  });
+});
+
+describe('Companions: personas', () => {
+  const draft = { name: 'Mine', tagline: 'Short', traits: ['calm'], kind: 'general' as const, text: 'You are calm.' };
+  async function withPersonas() {
+    const cache = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
+    cleanups.unshift(() => cache.close());
+    const personas = new PersonaStore(cache.db);
+    const made = setup({ persona: (id) => personas.get(id) });
+    personas.onRemove = (p) => made.companions.personaRemoved(p);
+    return { ...made, personas };
+  }
+
+  it('goes by the persona it links to, and an edit to it reaches its chat with the next message', async () => {
+    const { companions, personas } = await withPersonas();
+    const mine = personas.save(draft);
+    const { id } = await companions.create({ ...DRAFT, personaId: mine.id });
+    expect(companions.infos()[0]).toMatchObject({ personaId: mine.id, personaName: 'Mine', persona: '' });
+    const started = companions.systemTextFor('own-1')!;
+    expect(started).toContain('Your persona, from the user: You are calm.');
+    personas.save({ ...draft, id: mine.id, text: 'You are loud.' });
+    expect(companions.systemOutdated('own-1', started)).toBe(true);
+    expect(companions.systemTextFor('own-1')).toContain('You are loud.');
+    // An edit that leaves the persona out keeps the link; null takes it off.
+    companions.update(id, DRAFT);
+    expect(companions.infos()[0]!.personaId).toBe(mine.id);
+    companions.update(id, { ...DRAFT, personaId: null, persona: '' });
+    expect(companions.systemTextFor('own-1')).not.toContain('Your persona');
+  });
+
+  it('a built-in links too, and a persona that is gone is refused', async () => {
+    const { companions } = await withPersonas();
+    await companions.create({ ...DRAFT, personaId: 'builtin:tester' });
+    expect(companions.infos()[0]!.personaName).toBe('Tester');
+    await expect(companions.create({ ...DRAFT, name: 'Atlas', personaId: 'nope' })).rejects.toThrow('That persona is gone');
+    expect(companions.infos()).toHaveLength(1);
+  });
+
+  it('keeps a text when its persona is deleted: its own when it had one, else the persona’s', async () => {
+    const { companions, personas } = await withPersonas();
+    const mine = personas.save(draft);
+    await companions.create({ ...DRAFT, personaId: mine.id });
+    await companions.create({ ...DRAFT, name: 'Atlas', personaId: mine.id, persona: 'Blunt.' });
+    personas.remove(mine.id);
+    expect(companions.infos().map((c) => [c.name, c.personaId, c.persona])).toEqual([
+      ['Nova', null, 'You are calm.'],
+      ['Atlas', null, 'Blunt.'],
+    ]);
+  });
+
+  it('moves the companions of a built-in to your copy when you ask', async () => {
+    const { companions, personas } = await withPersonas();
+    await companions.create({ ...DRAFT, personaId: 'builtin:tester' });
+    await companions.create({ ...DRAFT, name: 'Atlas', personaId: 'builtin:writer' });
+    const copy = personas.save({ ...draft, basedOn: 'builtin:tester' });
+    companions.relinkPersona('builtin:tester', copy.id);
+    expect(companions.infos().map((c) => c.personaId)).toEqual([copy.id, 'builtin:writer']);
   });
 });

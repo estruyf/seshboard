@@ -5,6 +5,7 @@ import type { CompanionWork } from './companionWork.ts';
 import type { SourceView } from './companionSources.ts';
 import type { DutyView } from './companionDuties.ts';
 import { MAX_CHOICE, MAX_CHOICES, MAX_QUESTION, MAX_QUESTION_CONTEXT, type CompanionQuestion } from './companionQuestion.ts';
+import { MAX_PERSONA_TEXT } from './personas.ts';
 import { NOTE_FILE_MAX, NOTE_FILES_MAX, NOTES_INDEX_MAX } from './companionNotes.ts';
 
 /*
@@ -18,8 +19,8 @@ import { NOTE_FILE_MAX, NOTE_FILES_MAX, NOTES_INDEX_MAX } from './companionNotes
 export const MAX_COMPANION_NAME = 24;
 /** The longest instructions you give a companion, as Orchestrator instructions are per project. */
 export const MAX_COMPANION_INSTRUCTIONS = 16_000;
-/** The most a companion's persona (who it is, in a few lines) may hold. */
-export const MAX_COMPANION_PERSONA = 2_000;
+/** The most a companion's own persona text may hold: as much as a persona in the gallery, so one can become the other. */
+export const MAX_COMPANION_PERSONA = MAX_PERSONA_TEXT;
 /** The most folders a companion reaches besides its projects (its reach `folders`). */
 export const MAX_COMPANION_FOLDERS = 50;
 /** Names New companion suggests, in order: the first one not taken. */
@@ -121,8 +122,11 @@ export interface NamedCompanion {
   body: CompanionBody;
   color: CompanionColor;
   voice: CompanionVoice;
-  /** Who it is, in the user's words; empty: none. */
+  /** Its own persona text, in the user's words; empty: none. Kept while it links to a persona, and not used then. */
   persona: string;
+  /** The persona it links to (`personas.ts`), and that one's name; null when it has its own text or none. */
+  personaId?: string | null;
+  personaName?: string | null;
   /** Pinned to the nav rail (never by default), and its place among the pinned ones (0 first; null when not pinned). */
   pinnedToRail: boolean;
   railOrder: number | null;
@@ -154,6 +158,8 @@ export interface CompanionDraft {
   voice?: CompanionVoice;
   /** Who it is, in a few lines of the user's (at most `MAX_COMPANION_PERSONA`); empty by default. */
   persona?: string;
+  /** The persona it links to, whose text it then goes by; null: none. Left out: as it is (none for a new one). */
+  personaId?: string | null;
   /** How it works for you (New companion's last step); left out: On demand for a new one, as it is for an edit. */
   work?: CompanionWork;
 }
@@ -261,6 +267,7 @@ export interface CompanionSystemInput {
   notes: string;
   notesPath: string;
   voice?: CompanionVoice;
+  /** The persona text it goes by: its linked persona's, or its own (`personaTextOf`). */
   persona?: string;
 }
 
@@ -303,7 +310,7 @@ export function companionRoleText(c: Omit<CompanionSystemInput, 'notes'>): strin
   // Its persona: who it is, in the user's words, after its role and before the instructions. Like the voice, it shapes
   // how it writes and the angle it takes, never its rules, tools or limits.
   const persona = c.persona?.trim();
-  if (persona) lines.push(`Your persona, from the user: ${persona}\nIt shapes how you write and the angle you take, never your rules, your tools or your limits.`);
+  if (persona) lines.push(`Your persona, from the user:${persona.includes('\n') ? '\n' : ' '}${persona}\n${persona.includes('\n') ? '\n' : ''}It shapes how you write and the angle you take, never your rules, your tools or your limits.`);
   // Its voice: one line on how it writes its own messages (Calm adds none). It never changes what it does.
   const voice = c.voice ? voiceLine(c.voice) : null;
   if (voice) lines.push(voice);
