@@ -3413,6 +3413,24 @@ async function typeInShell(win: BrowserWindow, line: string, ran: () => boolean)
 }
 
 /**
+ * Waits until the shell has the width the terminal on screen has now, which it is told a moment after the panel beside it
+ * closes. Told later, bash draws its prompt again over the row above when the prompt wrapped at the old width (a long
+ * computer name does that), which is the end of a link printed meanwhile. Windows has no `stty`, and its links fit one row.
+ */
+async function shellKnowsWidth(win: BrowserWindow, marker: string): Promise<boolean> {
+  if (process.platform === 'win32') return true;
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  if (!(await waitInPage(win, "!document.querySelector('[data-current-session] [data-web-preview]')", 3_000))) return false;
+  await settle(win);
+  const terminal = "[...document.querySelectorAll('[data-terminal-panel] [data-terminal]')].find((el) => el.checkVisibility())";
+  const cols = Number(await js(`${terminal}?.dataset.cols`));
+  if (!cols) return false;
+  rmSync(marker, { force: true });
+  await js(`${terminal}.querySelector('textarea').focus()`);
+  return typeInShell(win, `until [ "$(stty size | cut -d ' ' -f 2)" = ${cols} ]; do sleep 0.05; done; touch ${JSON.stringify(marker)}`, () => existsSync(marker));
+}
+
+/**
  * Links in the terminal on screen, with `at` on its first row and the browser on: a right-click opens nothing and its
  * menu copies the whole address, a wrapped one included. A link the program marked itself (OSC 8) opens as a plain one
  * does, never through xterm's own question, and one that shows another site's address asks first. Made-up addresses;
@@ -3558,6 +3576,7 @@ async function runTerminalStep(win: BrowserWindow): Promise<string> {
     }
     if (!(await js(`${address}?.value.includes('smoke-terminal-link')`))) return 'failed: a click on a link in the terminal did not open it in the session\'s browser';
     await js("document.querySelector('[data-current-session] [data-web-preview-close]')?.click()");
+    if (!(await shellKnowsWidth(win, marker))) return 'failed: the shell was not told the width of the terminal after the browser closed';
     const links = await terminalLinkMenu(win, marker, at);
     if (!links.startsWith('ok')) return links;
     // Middle-click on a tab closes it.
