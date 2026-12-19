@@ -10,6 +10,7 @@ import { useTerminals } from '../../state/terminalsStore.ts';
 import { CommitDialog } from '../git/CommitDialog.tsx';
 import type { CatchUpActionId } from './catchUpModel.ts';
 import { archiveTree } from '../pipelines/RunTreeDialogs.tsx';
+import { archiveOpenSession } from '../sidebar/StopAndArchive.tsx';
 
 export interface CatchUpActions {
   run(id: CatchUpActionId): void;
@@ -54,12 +55,14 @@ export function useCatchUpActions({ card, cwd, changes }: { card: CatchUp; cwd: 
         // The sessions to go through, worked out before this one leaves them.
         const order = passOrderNow();
         // The parent of a pipeline run archives with its sub-sessions (asking first while the run goes on).
-        if (!archiveTree(sessionId, true, useSessions.getState().sessions.get(sessionId)?.title ?? '')) {
+        if (archiveTree(sessionId, true, useSessions.getState().sessions.get(sessionId)?.title ?? '')) return moveOn(sessionId, 'done', order);
+        // Background tasks still running ask to stop first, as the sidebar does.
+        archiveOpenSession(sessionId, () => {
           useSessions.getState().patchSummary(sessionId, { archivedAt: Date.now(), unread: false });
           void client?.call('sessions.setFlags', { sessionId, archived: true }).catch(fail('mark it done'));
-        }
-        // On to the next one, as Skip does; Home when none is left.
-        moveOn(sessionId, 'done', order);
+          // On to the next one, as Skip does; Home when none is left.
+          moveOn(sessionId, 'done', order);
+        });
         return;
       }
     }

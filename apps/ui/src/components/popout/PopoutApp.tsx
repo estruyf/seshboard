@@ -29,6 +29,7 @@ import { useRemoteSync } from '../../state/useRemoteSync.ts';
 import { useSessionsSync } from '../../state/useSessionsSync.ts';
 import { AddContextDialogHost } from '../composer/AddContextDialog.tsx';
 import { ArchiveDraftDialog } from '../drafts/ArchiveDraftDialog.tsx';
+import { StopArchiveDialog } from '../sidebar/StopAndArchive.tsx';
 import { SessionNoteDialog } from '../notes/SessionNoteDialog.tsx';
 import { RemindDialog } from '../notes/RemindDialog.tsx';
 import { EngineStalledNotice } from '../EngineStalledNotice.tsx';
@@ -129,6 +130,7 @@ export function PopoutApp({ sessionId: opened }: { sessionId: string }) {
       <FocusGateDialog />
       <RepoTrustDialog />
       <ArchiveDraftDialog />
+      <StopArchiveDialog />
       <SessionNoteDialog />
       <RemindDialog />
       <EngineStalledNotice />
