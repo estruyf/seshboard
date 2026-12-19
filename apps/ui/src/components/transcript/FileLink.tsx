@@ -5,6 +5,9 @@ import { createPathResolver, fileUrl, type FileRef, type PathResolver } from './
 
 const FileLinkContext = createContext<PathResolver | null>(null);
 
+/** The session's folder, which a relative image in a reply (`ReplyImage`) is read from; null without one. */
+export const SessionFolderContext = createContext<string | null>(null);
+
 /**
  * Lets the Markdown inside turn file paths into links that show in the file manager or open in the editor. Relative paths are
  * looked up from `cwd`, the session's folder. Without it (or without the engine) paths stay text.
@@ -13,7 +16,11 @@ export function FileLinksProvider({ cwd, children }: { cwd: string | null; child
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const resolver = useMemo(() => (client ? createPathResolver((paths) => client.call('files.resolve', { cwd, paths }).then((r) => r.paths)) : null), [client, cwd]);
-  return <FileLinkContext.Provider value={resolver}>{children}</FileLinkContext.Provider>;
+  return (
+    <SessionFolderContext.Provider value={cwd}>
+      <FileLinkContext.Provider value={resolver}>{children}</FileLinkContext.Provider>
+    </SessionFolderContext.Provider>
+  );
 }
 
 /** How long a path has to stay the same before it's looked up: while Claude writes, it grows a letter at a time. */

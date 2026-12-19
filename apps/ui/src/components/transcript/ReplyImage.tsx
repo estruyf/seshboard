@@ -1,11 +1,61 @@
-import type { ReactNode } from 'react';
+import { ImageOff } from 'lucide-react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { basename } from '../../lib/format.ts';
+import type { RemoteFileSession } from '../filePreview/remotePreview.ts';
+import { useFileImage } from '../filePreview/useFileImage.ts';
+import { SessionFolderContext } from './FileLink.tsx';
+import { parseDataUrl } from './imageFile.ts';
+import { replyImageAddress } from './replyImageAddress.ts';
+import { TranscriptImage } from './TranscriptImage.tsx';
+
+/** Set inside a link: an image there is part of the link, so it has no button or link of its own. */
+export const InLinkContext = createContext(false);
+
+/** What an image that isn't shown was: its alt text. */
+export function ImageAlt({ alt }: { alt?: string }): ReactNode {
+  return alt ? <span className="text-muted">[{alt}]</span> : null;
+}
+
+/** An image on the web: a link to it, as the app loads nothing from an address a reply names (it could carry what Claude read). */
+export function WebImage({ src, alt }: { src: string; alt?: string }): ReactNode {
+  if (useContext(InLinkContext)) return <>{alt || 'Image'}</>;
+  return (
+    <a href={src} target="_blank" rel="noreferrer" className="text-link underline decoration-link/40 underline-offset-2" data-reply-image-web>
+      {alt || src}
+    </a>
+  );
+}
+
+/** An image in a file, on this computer or another one (`remote`): framed in the text, full size with a click. */
+export function FileImage({ path, alt, remote }: { path: string; alt?: string; remote: RemoteFileSession | null }): ReactNode {
+  const { url, error } = useFileImage(path, remote);
+  const inLink = useContext(InLinkContext);
+  const data = useMemo(() => (url ? parseDataUrl(url) : null), [url]);
+  if (url && inLink) return <img src={url} alt={alt ?? ''} className="inline-block h-auto max-w-full rounded-md" data-reply-image="loaded" />;
+  if (url && data) {
+    const image = { imageId: path, mediaType: data.mediaType, bytes: Math.floor((data.data.length * 3) / 4), url, fileName: basename(path), alt: alt || undefined };
+    return (
+      <span className="my-2 block" data-reply-image="loaded">
+        {/* Keyed by its image, so a new one under the same name gets a frame of its own shape. */}
+        <TranscriptImage key={url.length} sessionId="" image={image} variant="reply" />
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex max-w-full items-center gap-1 rounded bg-card px-1.5 py-0.5 text-ui text-muted" data-tooltip={error ?? undefined} data-reply-image={error ? 'failed' : 'pending'}>
+      {error && <ImageOff size={12} className="shrink-0" aria-hidden />}
+      <span className="truncate">{alt || basename(path)}</span>
+    </span>
+  );
+}
 
 /**
- * An image in a reply. One whose address `fileUrlTransform` blocked (a share, a relative path) arrives with an empty `src`:
- * it shows its alt text, as an image does in another computer's transcript, instead of an `<img>` that loads nothing.
+ * An image in a reply (`![chart](/a/chart.png)`): a file on this computer, read through the engine; a relative path is
+ * read from the session's folder. One whose address `fileUrlTransform` blocked (a share) arrives with an empty `src`: it
+ * shows its alt text, instead of an `<img>` that loads nothing.
  */
 export function ReplyImage({ src, alt }: { src?: string | Blob; alt?: string }): ReactNode {
-  if (typeof src !== 'string' || !src) return alt ? <span className="text-muted">[{alt}]</span> : null;
-  // A full-size screenshot stays inside the column, in its proportions.
-  return <img src={src} alt={alt ?? ''} className="h-auto max-w-full" />;
+  const address = replyImageAddress(typeof src === 'string' ? src : undefined, useContext(SessionFolderContext));
+  if (!address) return <ImageAlt alt={alt} />;
+  return 'web' in address ? <WebImage src={address.web} alt={alt} /> : <FileImage path={address.path} alt={alt} remote={null} />;
 }

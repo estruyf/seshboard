@@ -5,6 +5,7 @@ import type { ToolUse } from '../lib/steps.ts';
 import { modeNow, subscribeMode } from '../lib/themeApply.ts';
 import { toast } from './Toasts.tsx';
 import { Button } from './ui.tsx';
+import { useNear } from './useNear.ts';
 
 /** What a visual needs of its session: its computer's name, its code when that was left out, and where its text goes. */
 export interface PhoneVisualHost {
@@ -23,8 +24,6 @@ export const VisualResizedContext = createContext<() => void>(() => {});
 const FRAME_URL = `${import.meta.env.BASE_URL}visual.html`;
 /** How long a visual may take to draw, its scripts from a CDN included. */
 const DRAW_LIMIT_MS = 20_000;
-/** How far outside the screen a visual starts to load and draw. */
-const NEAR_PX = 600;
 /** The height each visual drew at, by its call, so it keeps its room when you come back to the session. */
 const heights = new Map<string, number>();
 
@@ -39,7 +38,7 @@ export function PhoneVisual({ call, failed }: { call: ToolUse; failed: boolean }
   const resized = useContext(VisualResizedContext);
   const computer = host?.computer ?? 'your computer';
   const ref = useRef<HTMLDivElement>(null);
-  const [near, setNear] = useState(false);
+  const near = useNear(ref);
   const [loaded, setLoaded] = useState<RemoteVisualCall | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState(false);
@@ -51,16 +50,6 @@ export function PhoneVisual({ call, failed }: { call: ToolUse; failed: boolean }
   const shown = sent.state === 'later' ? (loaded ?? before.current ?? sent) : sent;
   const title = shown.state === 'ready' ? visualTitle(shown.visual.title) : shown.title;
   const code = shown.state === 'later' ? null : (shown.visual?.code ?? null);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (near || !el) return;
-    let root = el.parentElement;
-    while (root && !/auto|scroll/.test(getComputedStyle(root).overflowY)) root = root.parentElement;
-    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setNear(true), { root, rootMargin: `${NEAR_PX}px 0px` });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [near]);
 
   const load = host?.load ?? null;
   const wanted = near && shown.state === 'later' && error === null;

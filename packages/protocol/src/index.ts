@@ -91,6 +91,7 @@ export * from './pipelineView.ts';
 export * from './pipelineSchema.ts';
 export * from './filePreview.ts';
 export * from './sessionFileLinks.ts';
+export * from './fileImageCache.ts';
 export * from './remoteSessionsCheck.ts';
 export * from './triggerOrigin.ts';
 export * from './visuals.ts';

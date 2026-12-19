@@ -3662,6 +3662,11 @@
       "page": "sessions/conversation"
     },
     {
+      "id": "feature:reply-images",
+      "name": "Images in an agent's reply (![alt](path)): shown in the conversation here, on another computer and on the phone, full size with a click",
+      "page": "sessions/conversation"
+    },
+    {
       "id": "feature:import-claude-export",
       "name": "Import from Claude export…",
       "page": "memory/import"

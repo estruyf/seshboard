@@ -1,9 +1,7 @@
 import { ImageOff } from 'lucide-react';
-import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useContext, useMemo, useRef, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
-import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useFilePreview } from '../../state/filePreviewStore.ts';
-import { callComputer } from '../computers/callComputer.ts';
 import { fileUrl } from '../transcript/fileRefs.ts';
 import { markdownComponents, PROSE } from '../transcript/Markdown.tsx';
 import { useCleanCopy } from '../transcript/useCleanCopy.ts';
@@ -11,46 +9,16 @@ import { useFileLinkActions } from '../transcript/useFileLinkActions.tsx';
 import { FILE_REHYPE_PLUGINS, FILE_REMARK_PLUGINS, fileUrlTransform } from './markdownPlugins.ts';
 import { RemoteFileContext, type RemoteFileSession } from './remotePreview.ts';
 import { resolveRelative } from './resolveRelative.ts';
+import { useFileImage } from './useFileImage.ts';
 
 /** The prose of a previewed file: the conversation's styles (raw HTML, alerts, task lists and all), plus images and code blocks. */
 const FILE_PROSE = `select-text ${PROSE} [&_img]:inline-block [&_img]:max-w-full [&_pre]:my-2`;
 
-/** Images already read, by path (and computer), so Reload and scrolling back don't fetch them again; a small LRU. */
-const images = new Map<string, Promise<string>>();
-const IMAGE_CACHE = 40;
-
-/**
- * An image of the file, through the engine (the renderer never loads `file://`), or through the other computer for a
- * file there (which gives only images the session made). Without it, or when it can't be read, the alt text shows.
- */
+/** An image of the file (`useFileImage`). Until it is read, or when it can't be, the alt text shows. */
 function PreviewImage({ path, alt }: { path: string; alt: string }) {
-  const connection = useEngineConnection();
-  const client = connection.status === 'connected' ? connection.client : null;
-  const remote = useContext(RemoteFileContext);
-  const [state, setState] = useState<{ path: string; url: string | null; failed: boolean }>({ path, url: null, failed: false });
-  useEffect(() => {
-    if (!client) return;
-    let cancelled = false;
-    const key = remote ? `${remote.computerId}:${remote.sessionId}:${path}` : path;
-    let pending = images.get(key);
-    if (!pending) {
-      const read = remote ? callComputer(client, remote.computerId, 'files.image', { sessionId: remote.sessionId, path }) : client.call('files.image', { path });
-      pending = read.then(({ mediaType, data }) => `data:${mediaType};base64,${data}`);
-      pending.catch(() => images.delete(key));
-      images.set(key, pending);
-      if (images.size > IMAGE_CACHE) images.delete(images.keys().next().value!);
-    }
-    pending.then(
-      (url) => !cancelled && setState({ path, url, failed: false }),
-      () => !cancelled && setState({ path, url: null, failed: true }),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [client, path, remote]);
-  const own = state.path === path ? state : { url: null, failed: false };
-  if (own.url) return <img src={own.url} alt={alt} data-file-preview-image="loaded" />;
-  return <ImageFallback alt={alt} failed={own.failed} />;
+  const { url, error } = useFileImage(path, useContext(RemoteFileContext));
+  if (url) return <img src={url} alt={alt} data-file-preview-image="loaded" />;
+  return <ImageFallback alt={alt} failed={error !== null} />;
 }
 
 function ImageFallback({ alt, failed }: { alt: string; failed: boolean }) {

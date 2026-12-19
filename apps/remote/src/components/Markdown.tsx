@@ -4,6 +4,7 @@ import { parseMarkdown, type Block, type Inline } from '../lib/markdown.ts';
 import { healMarkdown, splitBlocks } from '../lib/streamingMarkdown.ts';
 import { withoutSkimMarks } from '@seshboard/protocol/remote-client';
 import { FileOpenerContext } from './fileOpener.ts';
+import { ReplyImage } from './ReplyImage.tsx';
 import { toast } from './Toasts.tsx';
 
 const PROSE = 'markdown flex min-w-0 flex-col gap-2 text-body break-words';
@@ -121,6 +122,8 @@ function InlineView({ node }: { node: Inline }) {
       return <br />;
     case 'file':
       return <FileLink path={node.path} code={node.code} />;
+    case 'image':
+      return <ReplyImage path={node.path} alt={node.alt} />;
     case 'link':
       return node.href ? (
         <a href={node.href} target="_blank" rel="noopener noreferrer" className="text-link underline decoration-link/40 underline-offset-2 hover:decoration-link">
