@@ -57,7 +57,7 @@ function Items({ items, sizeOf }: { items: readonly WorktreeCleanupItem[]; sizeO
             {group.items.map((item) => {
               const bytes = sizeOf?.(item) ?? null;
               return (
-                <li key={item.path} className="flex min-w-0 items-baseline gap-3 rounded-md px-1 py-1 hover:bg-border/45" data-cleanup-worktree={item.path} data-cleanup-result={item.result} data-cleanup-code={item.code ?? undefined}>
+                <li key={item.path} className="flex min-w-0 items-center gap-3 rounded-md px-1 py-1 hover:bg-border/45" data-cleanup-worktree={item.path} data-cleanup-result={item.result} data-cleanup-code={item.code ?? undefined}>
                   <span className="max-w-[45%] shrink-0 truncate text-ui text-text" data-tooltip={item.path}>
                     {item.name}
                   </span>
@@ -225,7 +225,7 @@ export function WorktreeCleanupSettings() {
       <div className="grid gap-3 rounded-xl border border-border bg-card px-4 py-3.5">
         <div>
           <Row
-            label="Clean up worktrees by themselves"
+            label="Clean up worktrees"
             detail={!settings.enabled ? 'Off. Worktrees stay until you remove them.' : next ? `Next run: ${formatNext(next.at, now)}${next.skipped ? ', skipped by you' : ''}. It also shows in Upcoming.` : 'On.'}
           >
             {next?.skipped && (
@@ -233,7 +233,7 @@ export function WorktreeCleanupSettings() {
                 Don’t skip it
               </Button>
             )}
-            <Switch checked={settings.enabled} disabled={!loaded} onChange={(enabled) => void saveCleanup({ enabled })} label="Clean up worktrees by themselves" dataAttrs={{ 'data-cleanup-enabled': true, 'data-on': settings.enabled }} />
+            <Switch checked={settings.enabled} disabled={!loaded} onChange={(enabled) => void saveCleanup({ enabled })} label="Clean up worktrees" dataAttrs={{ 'data-cleanup-enabled': true, 'data-on': settings.enabled }} />
           </Row>
           <Row label="When" detail="If Seshboard is closed or the computer asleep at that time, it runs once, a few minutes after it is back.">
             <Select

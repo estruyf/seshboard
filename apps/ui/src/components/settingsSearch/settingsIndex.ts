@@ -254,7 +254,7 @@ export function settingsIndex(): SettingEntry[] {
     {
       id: 'worktree-cleanup',
       page: 'sessions',
-      label: 'Clean up worktrees by themselves',
+      label: 'Clean up worktrees',
       detail: 'Removes worktrees whose work is merged, on a schedule, in all your projects. Off until you turn it on.',
       keywords: 'worktree automatic remove merged finished disk space weekly daily schedule run now preview history',
       target: '[data-cleanup-enabled]',
