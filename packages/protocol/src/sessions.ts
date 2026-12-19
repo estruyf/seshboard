@@ -166,6 +166,8 @@ export const ProjectDefaults = z.object({
   sessionTools: z.enum(['sessions', 'all']).optional(),
   /** The project's canvases (`.seshboard/canvases`) turned off in its settings: they run nowhere and show on no rail. */
   canvasesOff: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/)).max(50).optional(),
+  /** Never clean up this project's worktrees on the schedule (Settings › Clean up worktrees); left out: they take part. */
+  keepWorktrees: z.boolean().optional(),
 });
 export type ProjectDefaults = z.infer<typeof ProjectDefaults>;
 
@@ -176,7 +178,7 @@ export const ModelMenu: z.ZodType<ModelMenuOrder> = z.object({ order: z.array(z.
  * What a new session with a Claude profile starts with, where its project sets nothing. Null fields
  * fall back to the global defaults. No branch, no default branch and no branch to start a worktree from: branches belong to a repository.
  */
-export const ProfileDefaults = ProjectDefaults.omit({ branch: true, defaultBranch: true, globalModel: true, globalEffort: true, globalPermissionMode: true, globalFallbackModel: true, browserSites: true, browserScriptSites: true, orchestratorInstructions: true, planModeInstructions: true, sessionTools: true, canvasesOff: true }).extend({
+export const ProfileDefaults = ProjectDefaults.omit({ branch: true, defaultBranch: true, globalModel: true, globalEffort: true, globalPermissionMode: true, globalFallbackModel: true, browserSites: true, browserScriptSites: true, orchestratorInstructions: true, planModeInstructions: true, sessionTools: true, canvasesOff: true, keepWorktrees: true }).extend({
   baseRef: z.enum(['fresh', 'head']).nullable().default(null),
   /** A provider profile's model menu (Settings › Profiles): its models in your order, some hidden (`inMenuOrder`). */
   modelMenu: ModelMenu.nullable().optional(),

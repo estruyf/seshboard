@@ -1,5 +1,5 @@
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { isSameOrInside, joinPath, type WorktreeBranchBase } from '@seshboard/protocol';
 import { git, GitError } from './gitChanges.ts';
 import { firstUsefulLine } from './pullRequest.ts';
@@ -162,6 +162,57 @@ export async function makeWorktree(root: string, name: string, baseRef: 'fresh' 
   await changeRepo(root, ['worktree', 'add', '--quiet', '--no-track', '-b', branch, path, 'HEAD'], { env: { ...options.env, GIT_TERMINAL_PROMPT: '0' }, timeout: WORKTREE_ADD_MS });
   await copyIncluded(root, path);
   return { path, branch };
+}
+
+/** How a removed worktree can be made again: its folder, its branch, and what still has the branch's commits. */
+export interface WorktreeAgain {
+  path: string;
+  branch: string;
+  from: 'branch' | 'recoveryRef';
+  /** What it starts from: the branch, or the recovery ref a clean-up saved. */
+  ref: string;
+}
+
+/** The newest recovery ref saved for `branch` (`saveRecoveryRef`): the latest day, then the highest number. */
+export function newestRecoveryRef(refs: readonly string[], branch: string): string | null {
+  const prefix = `refs/switchboard/removed/${branch}-`;
+  const saved = refs.flatMap((ref) => {
+    const match = ref.startsWith(prefix) ? /^(\d{4}-\d{2}-\d{2})(?:-(\d+))?$/.exec(ref.slice(prefix.length)) : null;
+    return match ? [{ ref, day: match[1]!, n: Number(match[2] ?? 1) }] : [];
+  });
+  return saved.sort((a, b) => b.day.localeCompare(a.day) || b.n - a.n)[0]?.ref ?? null;
+}
+
+/**
+ * How the removed worktree at `path` can be made again, from the first of `branches` (the likeliest first) that still
+ * exists, else from the newest recovery ref of one. Null when the folder is there, when it isn't one of
+ * `.claude/worktrees`, or when nothing has its commits any more. A branch checked out somewhere else can't be used.
+ */
+export async function worktreeAgain(root: string, path: string, branches: readonly string[]): Promise<WorktreeAgain | null> {
+  if (existsSync(path) || path !== worktreePath(root, basename(path))) return null;
+  const names = [...new Set(branches)].filter((b) => b && !b.startsWith('-'));
+  const refs = (await git(root, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/switchboard/removed'])).split('\n').filter(Boolean);
+  for (const branch of names) {
+    if (!refs.includes(`refs/heads/${branch}`)) continue;
+    const at = await checkedOutAt(root, branch);
+    // Git still lists a folder somebody deleted: that one is this worktree's own.
+    if (at === null || resolve(at) === resolve(path)) return { path, branch, from: 'branch', ref: branch };
+  }
+  for (const branch of names) {
+    const ref = refs.includes(`refs/heads/${branch}`) ? null : newestRecoveryRef(refs, branch);
+    if (ref) return { path, branch, from: 'recoveryRef', ref };
+  }
+  return null;
+}
+
+/** Makes a removed worktree again at the same folder, on the same branch (`worktreeAgain`), and copies in what a new one gets. */
+export async function makeWorktreeAgain(root: string, again: WorktreeAgain, options: WorktreeOptions = {}): Promise<void> {
+  const env = { ...options.env, GIT_TERMINAL_PROMPT: '0' };
+  // --force only for a folder git still lists though it is gone; the branch is known not to be checked out elsewhere.
+  const listed = (await git(root, ['worktree', 'list', '--porcelain'])).split('\n').some((line) => line.startsWith('worktree ') && resolve(line.slice('worktree '.length)) === resolve(again.path));
+  const what = again.from === 'branch' ? [again.path, again.branch] : ['-b', again.branch, again.path, again.ref];
+  await changeRepo(root, ['worktree', 'add', '--quiet', ...(listed ? ['--force'] : []), ...what], { env, timeout: WORKTREE_ADD_MS });
+  await copyIncluded(root, again.path);
 }
 
 /**
