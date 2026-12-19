@@ -30,6 +30,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Steps stay folded on your phone while the agent works.** A run of steps opened by itself until it was done. It is now one line with the step the agent is on, and a tap shows them all.
 - **Recent on your phone lists the session that changed last first.** Pinned sessions, and ones that need you or work, came before newer ones in the menu. **All sessions** still shows them in their groups.
 - **Closing the last tab no longer closes a session's browser.** The panel stays open on a new tab with your favourites, at the size it had. Close it with its own **×**. **⌘W** on a new tab, also with a favourite focused, now closes that tab and never the window.
 - **A companion's inbox lists its older threads tidily.** **N more today** now sits on its own line under the threads, in line with them, and no longer runs off the bottom of a narrow inbox. **Earlier** is a section header: it opens its threads right under it, and closes them again from the same place.
