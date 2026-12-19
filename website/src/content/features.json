@@ -6752,7 +6752,7 @@
       "page": "new-session/quick-questions"
     },
     {
-      "id": "feature:worktree-cleanup",
+      "id": "feature:worktree-cleanup-schedule",
       "name": "Finished worktrees cleaned up on a schedule (Settings › Projects and sessions › Clean up worktrees, off by default): every day or week, only after 3 to 30 quiet days, with merged branches too if you like (a recovery ref keeps them); See what would go now, Run now, past runs with why the rest stayed, a switch per project, the next run in Upcoming with Skip this run, and one notification",
       "page": "projects/worktrees"
     },
