@@ -36,7 +36,7 @@ import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 import { runChangesReloadStep } from './changesReloadSmoke.ts';
 import { runWorkflowFromDiskStep, runWorkflowViewStep } from './workflowSmoke.ts';
 import { runAgentCommandStep } from './backgroundTasksSmoke.ts';
-import { finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, type CompanionsSmoke } from './companionsSmoke.ts';
+import { finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, runPersonasStep, type CompanionsSmoke } from './companionsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
@@ -21817,7 +21817,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   };
   // Its overview and threads (#424, board 14) add three jobs, a report and a thread's replies to it.
   await step('companions: New companion from the palette, its row opens its session, start_session asks on a card, Started by on the new session, its jobs', () => runCompanionsStep(win, companionsDeps), { timeoutMs: 120_000 });
-  // Needs the companion of the step above.
+  // Both need the companion of the step above.
+  await step('companions: personas, adapt a built-in, reset it, link and unlink', () => runPersonasStep(win, companionsDeps), { timeoutMs: 60_000 });
   await step('companions: Waiting for you, its links, how it works for you, Delete and a companion on Vibe', () => runCompanionsWorkStep(win, companionsDeps), { timeoutMs: 120_000 });
   await finishCompanionsSteps(win, companionsDeps);
   await step('companions: the inbox lists alive jobs with its own chat first, Done behind its chip, More today in a footer and Earlier as a section', () => runInboxFooterStep(win), { timeoutMs: 60_000 });

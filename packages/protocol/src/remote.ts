@@ -371,6 +371,8 @@ export const RemoteCompanion = z.object({
   appearance: z.enum(['face', 'initial']).optional(),
   body: z.enum(COMPANION_BODIES).optional(),
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]).optional(),
+  /** The name of the persona it links to. Left out when it has its own text or none, and by an older computer. */
+  personaName: z.string().max(100).optional(),
 });
 export type RemoteCompanion = z.infer<typeof RemoteCompanion>;
 

@@ -28,6 +28,7 @@ import { syncedBy } from '../memory/personal.ts';
 import { removeTree } from '../util/removeTree.ts';
 import { FolderBackend, GitBackend, gitProblem, isEmptyFolder, moveClone, repoVisibility, type BackendState, type ClashResolver, type GitRunner, type SyncBackend } from './backends.ts';
 import { ITEM_FORMAT, STORE_FORMAT, contentHash, isNewer, itemBytes, newVersion, type ItemFiles, type SyncItem } from './itemFormat.ts';
+import { PERSONA_ITEMS } from './personaItems.ts';
 import { isMergeableJson, mergeJsonText, sameItemFiles } from './jsonMerge.ts';
 import { CanvasSource, canvasCodeDiffers, canvasNameOf, isCanvasItem } from './canvasItems.ts';
 import type { ItemSource, LocalRead, RestartScope } from './itemSources.ts';
@@ -314,7 +315,8 @@ export class SyncService {
         for (const id of read.skipped) out.add(id);
         under.push(...(read.skippedUnder ?? []));
         // A folder with nothing in it may be one that isn't there now (a drive that is off): never read as all deleted.
-        if (!read.items.length && source.prefix !== 'seshboard/') under.push(source.prefix);
+        // Seshboard's own items and personas are in its database, which is always there.
+        if (!read.items.length && source.prefix !== 'seshboard/' && source.prefix !== PERSONA_ITEMS) under.push(source.prefix);
       } catch (error) {
         this.o.log('warn', `Sync: reading ${source.prefix} for this device's own version failed: ${(error as Error).message}`);
         under.push(source.prefix);

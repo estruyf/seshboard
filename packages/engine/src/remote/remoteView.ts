@@ -340,6 +340,7 @@ export function remoteCompanions(
       appearance: c.appearance,
       body: c.body,
       color: c.color,
+      ...(c.personaName ? { personaName: c.personaName } : {}),
     };
   });
 }

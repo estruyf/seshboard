@@ -26,6 +26,8 @@ import { AddContextDialogHost } from './components/composer/AddContextDialog.tsx
 import { CommandPalette } from './components/palette/CommandPalette.tsx';
 import { FilePreviewDialog } from './components/filePreview/FilePreviewDialog.tsx';
 import { PaletteDialogs } from './components/palette/PaletteDialogs.tsx';
+import { PersonaDialogs } from './components/personas/PersonaDialogs.tsx';
+import { usePersonasSync } from './state/personasStore.ts';
 import { CompanionDialogHost } from './components/companions/CompanionDialog.tsx';
 import { useCompanionsSync, useRemoteRailPinsSync } from './state/companionsStore.ts';
 import { useCompanionSeenSync, useJobReadWatch } from './state/companionSeenStore.ts';
@@ -276,6 +278,7 @@ export function App() {
   usePipelinesSync();
   useOrchestratorSync();
   useCompanionsSync();
+  usePersonasSync();
   useCompanionSeenSync();
   useJobReadWatch();
   useRemoteRailPinsSync();
@@ -383,6 +386,7 @@ export function App() {
       <SelectionMenu />
       <PaletteDialogs />
       <CompanionDialogHost />
+      <PersonaDialogs />
       <RailRoomDialog />
       {/* After the first launch setup, which has its own Welcome: the tour, or a release's highlights. */}
       {!setupOpen && <WhatsNewHost />}

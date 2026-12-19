@@ -12,7 +12,7 @@ export const ITEM_FORMAT = 1;
 export const STORE_FORMAT = 1;
 
 /** What an item belongs to; the first part of its id. */
-export const SYNC_KINDS = ['claude', 'codex', 'copilot', 'memory', 'project-memory', 'seshboard', 'canvas', 'shared-schedule'] as const;
+export const SYNC_KINDS = ['claude', 'codex', 'copilot', 'memory', 'project-memory', 'seshboard', 'canvas', 'shared-schedule', 'persona'] as const;
 export type SyncKind = (typeof SYNC_KINDS)[number];
 
 /** An item's files: path inside the item (with `/`) → text. A one-file item has one entry, named after the file. */

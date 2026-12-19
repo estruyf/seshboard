@@ -15,7 +15,7 @@ import {
   isSameOrInside,
   isCompanionReach,
   type CompanionReach,
-  MAX_COMPANION_FOLDERS, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_PERSONA,
+  MAX_COMPANION_FOLDERS, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_PERSONA, personaTextOf, unlinkPersona, type Persona,
   findInNotes,
   indexLine,
   NOTE_FILE_MAX,
@@ -349,6 +349,8 @@ export interface CompanionsDeps {
    * model, with no tools, answered as JSON. Left out (tests, the smoke): the sentence alone proposes it.
    */
   propose?(companion: StoredCompanion, prompt: string): Promise<{ answer: string | null; tokens: number | null }>;
+  /** A persona by its id (built-in or yours); null when there is none. Left out (tests): nothing to link to. */
+  persona?(id: string): Persona | null;
   /** Its cards changed: every window and phone gets them again. */
   cardsChanged?(companionId: string, cards: CompanionCard[]): void;
   /** Something the windows show changed. */
@@ -573,11 +575,42 @@ export class Companions {
       color: c.color,
       voice: c.voice,
       persona: c.persona,
+      personaId: this.personaOf(c)?.id ?? null,
+      personaName: this.personaOf(c)?.name ?? null,
       pinnedToRail: c.railPin !== null,
       railOrder: c.railPin,
       sources: this.sourceViews(c),
       duties: this.dutyViews(c),
     }));
+  }
+
+  /** The persona it links to; null when it has its own text or none, or the one it linked to isn't here any more. */
+  private personaOf(companion: StoredCompanion): Persona | null {
+    return companion.personaId === null ? null : (this.deps.persona?.(companion.personaId) ?? null);
+  }
+
+  /** The persona text its session and runs read. */
+  private personaText(companion: StoredCompanion): string {
+    return personaTextOf(companion, this.personaOf(companion));
+  }
+
+  /** A draft that links to a persona that isn't here (deleted meanwhile) is refused, rather than saved without one. */
+  private checkPersona(draft: CompanionDraft): void {
+    if (draft.personaId && !this.deps.persona?.(draft.personaId)) throw new Error('That persona is gone. Pick another one.');
+  }
+
+  /** A persona is about to be deleted: each companion that links to it goes on with its own text, or with this one's. */
+  personaRemoved(persona: Persona): void {
+    const linked = this.deps.store.list().filter((c) => c.personaId === persona.id);
+    for (const c of linked) this.deps.store.setPersona(c.id, unlinkPersona(c, persona.text));
+    if (linked.length) this.deps.changed();
+  }
+
+  /** You adapted a persona and want your copy used: the companions linked to it link to the copy. */
+  relinkPersona(from: string, to: string): void {
+    const linked = this.deps.store.list().filter((c) => c.personaId === from);
+    for (const c of linked) this.deps.store.setPersona(c.id, { personaId: to, persona: c.persona });
+    if (linked.length) this.deps.changed();
   }
 
   private names(except: string | null = null): string[] {
@@ -591,6 +624,7 @@ export class Companions {
   async create(draft: CompanionDraft): Promise<{ id: string; sessionId: string | null }> {
     const checked = readCompanionDraft(draft, this.names());
     if ('error' in checked) throw new Error(checked.error);
+    this.checkPersona(checked);
     const id = randomUUID();
     const folder = this.folderOf(id);
     mkdirSync(folder, { recursive: true });
@@ -637,6 +671,7 @@ export class Companions {
     if (!companion) throw new Error('No such companion.');
     const checked = readCompanionDraft(draft, this.names(id));
     if ('error' in checked) throw new Error(checked.error);
+    this.checkPersona(checked);
     this.deps.store.update(id, checked);
     if (checked.name !== companion.name && companion.sessionId) this.deps.retitle?.(companion.sessionId, companion.name, checked.name);
     if (checked.profileId !== companion.profileId) {
@@ -904,7 +939,7 @@ export class Companions {
 
   /** What a companion's session reads after its agent's system prompt: who it is, its projects, your instructions, its notes. */
   systemText(companion: StoredCompanion): string {
-    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, folders: companion.folders, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
+    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, folders: companion.folders, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: this.personaText(companion) });
   }
 
   /** The same for a session as it resumes, when it is a companion's own; null for any other. */
@@ -921,7 +956,7 @@ export class Companions {
   systemOutdated(sessionId: string, startedWith: string | null): boolean {
     const companion = this.ofSession(sessionId);
     if (!companion) return false;
-    const role = companionRoleText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, folders: companion.folders, instructions: companion.instructions, notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
+    const role = companionRoleText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, folders: companion.folders, instructions: companion.instructions, notesPath: this.notesPath(companion.id), voice: companion.voice, persona: this.personaText(companion) });
     return !(startedWith ?? '').startsWith(role);
   }
 
