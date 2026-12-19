@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findSessionFiles, sessionFileKind } from './sessionFileLinks.ts';
+import { findSessionFiles, replyImageFile, sessionFileKind } from './sessionFileLinks.ts';
 
 describe('sessionFileKind', () => {
   it('knows the preview kinds and images, not other files', () => {
@@ -28,5 +28,23 @@ describe('findSessionFiles', () => {
 
   it('leaves out web addresses, relative paths and files that do not open', () => {
     expect(paths('https://example.com/a.md src/a.ts ./b.md /a/report.pdf /usr/bin/node a/b/c.md')).toEqual([]);
+  });
+});
+
+describe('replyImageFile', () => {
+  it('takes an absolute path to an image, of either platform, plain or as a file address', () => {
+    expect(replyImageFile('/tmp/claude-501/x/scratchpad/shot.png')).toBe('/tmp/claude-501/x/scratchpad/shot.png');
+    expect(replyImageFile('/a/my%20shot.PNG')).toBe('/a/my shot.PNG');
+    expect(replyImageFile('/a/my shot.webp')).toBe('/a/my shot.webp');
+    expect(replyImageFile('/a/100%.png')).toBe('/a/100%.png');
+    expect(replyImageFile('file:///a/chart.svg')).toBe('/a/chart.svg');
+    expect(replyImageFile('file:///C:/a/shot.jpeg')).toBe('C:/a/shot.jpeg');
+    expect(replyImageFile('C:\\a\\shot.gif')).toBe('C:\\a\\shot.gif');
+  });
+
+  it('refuses web addresses, relative paths, shares and other files', () => {
+    for (const src of ['', 'https://example.com/a.png', 'a.png', './a.png', '../a.png', '//host/a.png', '\\\\host\\a.png', '/%5Chost/a.png', '%2F%2Fhost/a.png', 'file://host/a.png', 'file:////host/a.png', 'C://host/a.png', 'data:image/png;base64,AAAA', '/a\n.png', '/etc/passwd', '/a/.env']) {
+      expect(replyImageFile(src), JSON.stringify(src)).toBeNull();
+    }
   });
 });

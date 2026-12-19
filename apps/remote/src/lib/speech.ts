@@ -19,6 +19,8 @@ const words = (inlines: readonly Inline[]): string =>
           return inline.text;
         case 'file':
           return inline.path.split(/[\\/]/).pop() ?? inline.path;
+        case 'image':
+          return inline.alt;
         case 'br':
           return ' ';
         default:

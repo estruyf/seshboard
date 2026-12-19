@@ -609,9 +609,10 @@ export function runPhoneBlockedStep(shot?: (win: BrowserWindow, name: string) =>
 
 /**
  * A path in a finished reply to a file Claude wrote on the computer (scripts/remote-demo.ts writes `review.md`) is a
- * link: a tap opens the file in a sheet, read by the computer (`files.read`), and the back gesture closes it.
+ * link: a tap opens the file in a sheet, read by the computer (`files.read`), and the back gesture closes it. The image
+ * in the reply (in the session's scratchpad there) shows in the text, and a tap opens it the same way.
  */
-export function runPhoneFileStep(): Promise<string> {
+export function runPhoneFileStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
   return onPhone(async (js, win) => {
     const failed = await openFinished(js, win);
     if (failed) return failed;
@@ -626,12 +627,22 @@ export function runPhoneFileStep(): Promise<string> {
     }
     await js('history.back()');
     if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'the back gesture did not close the file';
+    const image = `document.querySelector('${view} [data-remote-reply-image="loaded"] img')`;
+    await js(`document.querySelector('${view} [data-remote-reply-image]')?.scrollIntoView({ block: 'center' })`);
+    if (!(await waitInPage(win, `${image}?.naturalWidth === 960`, 10_000))) return `the image in the reply did not load: ${await js(`document.querySelector('${view} [data-remote-reply-image]')?.outerHTML.slice(0, 300) ?? 'no image'`)}`;
+    const fits = (await js(`(() => { const r = ${image}.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.height > 40; })()`)) as boolean;
+    if (!fits) return 'the image in the reply does not fit the screen';
+    await shot?.(win, 'phone-reply-image.png');
+    await js(`${image}.closest('button').click()`);
+    if (!(await waitInPage(win, `document.querySelector('${sheet} [data-remote-file="image"] img')`, 10_000))) return 'a tap on the image did not open it in a sheet';
+    await js('history.back()');
+    if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'the back gesture did not close the image';
     // The address in your own prompt is a link too, without its full stop, and opens outside the app.
     const issue = `document.querySelector('${view} [data-quote-source] a[data-text-link]')`;
     if (!(await waitInPage(win, `${issue}?.getAttribute('href') === 'https://github.com/acme/webhooks/issues/42' && ${issue}.target === '_blank'`, 3_000))) {
       return `the address in your prompt is not a link: ${await js(`document.querySelector('${view} [data-quote-source]')?.innerHTML.slice(0, 300) ?? 'no prompt'`)}`;
     }
-    return 'ok: the path in the reply opened review.md in a sheet, read by the computer, and Back closed it; the address in the prompt is a link';
+    return 'ok: the path in the reply opened review.md in a sheet, read by the computer, and Back closed it; the image in the reply shows and opens; the address in the prompt is a link';
   });
 }
 

@@ -33,7 +33,7 @@ import { turnEnds, turnLine } from '../lib/turns.ts';
 import { answer } from './answer.ts';
 import { CatchUpCard, CatchUpStrip } from './CatchUpCard.tsx';
 import { ChangesSheet, CommitSheet, type ChangesState } from './ChangesSheet.tsx';
-import { FileOpenerContext } from './fileOpener.ts';
+import { SessionFiles } from './SessionFiles.tsx';
 import { FileSheet } from './FileSheet.tsx';
 import { useNow } from './SessionList.tsx';
 import { AnchoredMenu, MenuButton, type MenuItem } from './Menu.tsx';
@@ -706,7 +706,7 @@ export function SessionView({
   const asked = card ? turnPrompt(messages, card.turnId) : null;
 
   return (
-    <FileOpenerContext.Provider value={openFile}>
+    <SessionFiles client={client} computerId={computerId} sessionId={sessionId} open={openFile}>
       <div className="flex h-full bg-bg" style={frame ? { position: 'fixed', left: 0, right: 0, top: frame.top, height: frame.height, zIndex: 20 } : undefined} data-remote-session-view>
         <div className="flex min-w-0 flex-1 flex-col">
           {wide ? (
@@ -1019,7 +1019,7 @@ export function SessionView({
         )}
       </div>
       {file && <FileSheet client={client} sessionId={sessionId} path={file} onOpen={setFile} onClose={() => setFile(null)} />}
-    </FileOpenerContext.Provider>
+    </SessionFiles>
   );
 }
 

@@ -1,4 +1,4 @@
-import { createElement, useContext } from 'react';
+import { createContext, createElement, useContext } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { BlockWritingContext } from './blockWriting.ts';
@@ -10,6 +10,7 @@ vi.mock('./MermaidBlock.tsx', () => ({
 }));
 vi.mock('./CodeBlock.tsx', () => ({ CodeBlock: ({ code }: { code: string }) => createElement('pre', null, code) }));
 vi.mock('./FileLink.tsx', () => ({ FileLink: ({ children }: { children: unknown }) => children }));
+vi.mock('./ReplyImage.tsx', () => ({ InLinkContext: createContext(false), ReplyImage: () => null }));
 
 const { Markdown, StreamingMarkdown } = await import('./Markdown.tsx');
 

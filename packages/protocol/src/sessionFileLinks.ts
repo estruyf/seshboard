@@ -48,3 +48,24 @@ export function findSessionFiles(text: string): FoundPath[] {
   }
   return found;
 }
+
+/** The images a reply may show: what `files.image` reads. SVG too, as an `<img>` never runs what is in it. */
+const REPLY_IMAGE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+
+/**
+ * The file a Markdown image in a session's reply (`![chart](/a/chart.png)`) names on the computer it runs on, for
+ * `files.image`, or null when it names none: a web address, a relative path, a share (`//host/…`, `\\host\…`,
+ * `file://host/…`), or a file that is no image. Absolute, of either platform, plain or as `file:///…`.
+ */
+export function replyImageFile(src: string): string | null {
+  let path = src.trim().replace(/^file:\/\/(?:localhost)?(?=\/)/i, '');
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // Not percent-encoding: a file name with a `%` in it, as written.
+  }
+  // `file:///C:/a.png` is `C:/a.png`.
+  path = path.replace(/^\/(?=[A-Za-z]:[\\/])/, '');
+  if (/[\u0000-\u001f\u007f]/.test(path) || !/^(?:\/|[A-Za-z]:[\\/])(?![\\/])/.test(path)) return null;
+  return REPLY_IMAGE.test(path) ? path : null;
+}

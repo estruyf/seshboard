@@ -17,7 +17,7 @@
  * `SESHBOARD_DEMO_NO_ACCOUNT=1` answers that no profile here signs in to the account the app's Usage view asks about.
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
@@ -25,6 +25,7 @@ import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
 import { NO_GLOBAL_MODEL } from '../packages/engine/src/remote/remoteView.ts';
+import { demoChartPng } from './demo-chart.ts';
 import { openCacheDatabase } from '../packages/engine/src/db/database.ts';
 import { RemoteHub, type RemotePipelines } from '../packages/engine/src/remote/remoteHub.ts';
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
@@ -392,6 +393,17 @@ ${[62, 88, 71, 104, 96, 120, 83].map((n, i) => `<rect x="${20 + i * 88}" y="${15
 <script>document.body.dataset.scripted = 'yes';</script>`;
 const DRAWN = process.env.SESHBOARD_DEMO_VISUAL === '1';
 
+/** A chart Claude saved in the session's scratchpad, where the hub lets a device read it (`sessionFiles.ts`), and shows in its reply. */
+function savedChart(sessionId: string): string {
+  const folder = join(dir, 'claude-501', 'demo', sessionId, 'scratchpad');
+  const path = join(folder, 'requests.png');
+  if (!existsSync(path)) {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path, demoChartPng());
+  }
+  return path;
+}
+
 function transcript(sessionId: string): TranscriptMessage[] {
   const p = sessionId.slice(-2);
   // A file Claude wrote, by its absolute path: the reply names it, and the app previews it through `files.read`.
@@ -447,6 +459,7 @@ function transcript(sessionId: string): TranscriptMessage[] {
         '',
         'See [the RFC](https://www.rfc-editor.org/rfc/rfc6585#section-4) for `429`. <script>alert(1)</script> stays text.',
         '',
+        ...(DRAWN ? [`![Requests per day](${savedChart(sessionId)})`, ''] : []),
         `My review notes are in ${review}.`,
       ].join('\n'),
       34,
@@ -745,6 +758,7 @@ const hub: RemoteHub = new RemoteHub({
   projects: () => PROJECTS.map((p, order) => ({ ...p, exists: true, added: true, order, defaults: { ...NO_DEFAULTS, branch: null } })),
   profiles: () => ({ profiles: PROFILES, defaultId: 'default' }),
   readTranscript: async (sessionId) => transcript(sessionId),
+  scratchpadRoots: async () => [realpathSync(dir)],
   watchTranscript: (sessionId, listener) => {
     const set = watchers.get(sessionId) ?? new Set();
     watchers.set(sessionId, set.add(listener));

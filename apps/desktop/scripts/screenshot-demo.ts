@@ -15,6 +15,7 @@ import { CODEX_DEMO_THREADS, codexDemoRollout } from '../../../packages/engine/s
 import { AGY_DEMO_SESSIONS, agyDemoLog } from '../../../packages/engine/src/providers/antigravity/agyDemo.ts';
 import { agyLogFile } from '../../../packages/engine/src/providers/antigravity/agyFiles.ts';
 import { VIBE_DEMO_SESSIONS, vibeDemoJournalLine } from '../../../packages/engine/src/providers/vibe/vibeDemo.ts';
+import { demoChartPng } from '../../../scripts/demo-chart.ts';
 import type { PipelineClaudeStep, StepActionResult } from '../../../packages/protocol/src/pipelineSchema.ts';
 
 const VERSION = '2.1.287';
@@ -744,7 +745,11 @@ export function createDemoWorld(home =realpathSync.native(mkdtempSync(join(tmpdi
     .say(READING_SECOND);
   reading.write(configDir, 'Speed up the checkout page');
 
-  // Two images in one reply and one in the next, for the lightbox (the smoke test's "image viewer").
+  // Two images in one reply and one in the next, for the lightbox (the smoke test's "image viewer"), then one Claude
+  // shows in its answer, and one that is gone.
+  const chart = join(home, 'Pictures', 'banner sizes.png');
+  mkdirSync(dirname(chart), { recursive: true });
+  writeFileSync(chart, demoChartPng());
   new Transcript(acme, 'main', now - 6 * HOUR)
     .user('Check the banner sizes in public/banners.')
     .readImage(`${acme}/public/banners/square.png`, YELLOW_PNG)
@@ -752,7 +757,7 @@ export function createDemoWorld(home =realpathSync.native(mkdtempSync(join(tmpdi
     .say('Both banners are sharp.')
     .user('And the tall one?')
     .readImage(`${acme}/public/banners/tall.png`, BLUE_PNG)
-    .say('That one is sharp too.')
+    .say(`That one is sharp too. Their sizes side by side:\n\n![Banner sizes in KB](<${chart}>)\n\nThe old chart was ![the old chart](/gone/old.png), and the build is ![passing](https://example.com/badge.svg).`)
     .write(configDir, 'Check the banner sizes');
 
   // A visual between the text of a reply, as the Claude desktop app writes it (the smoke test's "inline visual").
