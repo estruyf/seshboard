@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { connect as connectSocket } from 'node:net';
@@ -1123,6 +1123,56 @@ describe('engine over a MessagePort', () => {
     engine.setGlobalFallbackModel(null);
     expect(await start({ profileId: work })).toBeUndefined();
   });
+
+  it('cleans up finished worktrees, keeps the ones something uses, and makes a removed one again for its session', async () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-cleanup-')));
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    const old = new Date(Date.now() - 30 * 86_400_000);
+    const run = (...args: string[]) => git(repo, args, { env: { GIT_AUTHOR_DATE: old.toISOString(), GIT_COMMITTER_DATE: old.toISOString() } });
+    const wt = (name: string) => join(repo, '.claude', 'worktrees', name);
+    await run('init', '-q', '-b', 'main');
+    await run('config', 'user.email', 'test@example.com');
+    await run('config', 'user.name', 'Test');
+    writeFileSync(join(repo, '.gitignore'), '.claude/\n');
+    await run('add', '.');
+    await run('commit', '-qm', 'initial');
+    for (const name of ['done', 'pinned', 'queued', 'scheduled', 'project']) {
+      await run('worktree', 'add', '-q', '-b', `worktree-${name}`, wt(name));
+      utimesSync(wt(name), old, old);
+    }
+    const sessionIn = (id: string, name: string) => ({ sessionId: id, summary: name, lastModified: old.getTime(), cwd: wt(name), gitBranch: `worktree-${name}` });
+    const DONE = '11111111-1111-4111-8111-111111111111';
+    const PINNED = '22222222-2222-4222-8222-222222222222';
+    const source: SessionSource = { ...fakeSource, list: async () => [sessionIn(DONE, 'done'), sessionIn(PINNED, 'pinned')] };
+    const { client } = connect({ path: process.env.PATH ?? '', source });
+    await until(async () => (await client.call('sessions.list', {})).sessions.length === 2);
+    await client.call('projects.add', { path: repo });
+    await client.call('sessions.setFlags', { sessionId: PINNED, pinned: true });
+    await client.call('later.add', { draft: { cwd: wt('queued'), prompt: 'Later' } });
+    await client.call('schedules.save', { schedule: { name: 'S', draft: { cwd: wt('scheduled'), prompt: 'x' }, rule: { kind: 'weekdays', time: '08:00' }, missed: 'skip', paused: true } });
+
+    expect(await client.call('worktreeCleanup.get', {})).toMatchObject({ settings: { enabled: false }, next: null, running: false });
+    const codes = (items: Array<{ name: string; result: string; code: string | null }>) => Object.fromEntries(items.map((i) => [i.name, i.code ?? i.result]));
+    expect(codes((await client.call('worktreeCleanup.preview', {})).items)).toEqual({ done: 'would', pinned: 'PINNED', queued: 'QUEUED', scheduled: 'SCHEDULE', project: 'would' });
+    await client.call('projects.setDefaults', { root: repo, defaults: { ...(await client.call('projects.list', {})).projects[0]!.defaults, keepWorktrees: true } });
+    // A save that doesn't name it (the defaults editor) keeps it.
+    const { keepWorktrees: _named, ...without } = (await client.call('projects.list', {})).projects[0]!.defaults;
+    await client.call('projects.setDefaults', { root: repo, defaults: without });
+    expect((await client.call('worktreeCleanup.preview', {})).projects).toEqual([{ root: repo, project: basename(repo), reason: 'Turned off for this project' }]);
+    await client.call('projects.setDefaults', { root: repo, defaults: { ...without, keepWorktrees: false } });
+
+    const { run: cleaned } = await client.call('worktreeCleanup.runNow', {});
+    expect(cleaned.removed).toBe(2);
+    expect([existsSync(wt('done')), existsSync(wt('pinned')), existsSync(wt('queued')), existsSync(wt('scheduled'))]).toEqual([false, true, true, true]);
+    expect((await client.call('worktreeCleanup.history', {})).runs).toEqual([cleaned]);
+
+    expect(await client.call('worktrees.gone', { sessionId: PINNED })).toEqual({ gone: null });
+    expect(await client.call('worktrees.gone', { sessionId: DONE })).toEqual({ gone: { path: wt('done'), name: 'done', root: repo, again: { branch: 'worktree-done', from: 'branch' } } });
+    expect(await client.call('worktrees.makeAgain', { sessionId: DONE })).toEqual({ path: wt('done'), branch: 'worktree-done' });
+    expect(existsSync(join(wt('done'), '.gitignore'))).toBe(true);
+    expect(await client.call('worktrees.gone', { sessionId: DONE })).toEqual({ gone: null });
+    await expect(client.call('worktrees.makeAgain', { sessionId: DONE })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  }, 60_000);
 
   it('starts a queued worktree from a saved branch, and lets Claude Code make the others', async () => {
     const created: Array<{ cwd?: string; worktree?: string | null }> = [];
