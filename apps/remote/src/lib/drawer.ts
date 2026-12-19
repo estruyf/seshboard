@@ -76,10 +76,13 @@ export function drawerPlaces(queued: number | null): DrawerPlace[] {
 export const RECENT = 8;
 
 /**
- * The drawer's Recent: the sessions in the order of their groups (what needs you, what works, then the newest), the
- * first `limit` of them, and whether there are more for All sessions.
+ * The drawer's Recent: the sessions changed last, newest first whatever their group, the first `limit` of them, and
+ * whether there are more for All sessions. While a finger is on the list, `held` is the ids on screen: those keep their
+ * places, so nothing moves under a tap (#261).
  */
-export function recentOf<S>(groups: readonly { sessions: readonly S[] }[], limit = RECENT): { sessions: S[]; more: boolean } {
-  const all = groups.flatMap((g) => g.sessions);
+export function recentOf<S extends { id: string; updatedAt: number }>(sessions: readonly S[], held: readonly string[] | null = null, limit = RECENT): { sessions: S[]; more: boolean } {
+  const newest = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+  const kept = (held ?? []).flatMap((id) => newest.find((s) => s.id === id) ?? []);
+  const all = [...kept, ...newest.filter((s) => !kept.includes(s))];
   return { sessions: all.slice(0, limit), more: all.length > limit };
 }

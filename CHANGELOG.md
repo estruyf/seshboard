@@ -27,6 +27,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Recent on your phone lists the session that changed last first.** Pinned sessions, and ones that need you or work, came before newer ones in the menu. **All sessions** still shows them in their groups.
 - **Closing the last tab no longer closes a session's browser.** The panel stays open on a new tab with your favourites, at the size it had. Close it with its own **×**. **⌘W** on a new tab, also with a favourite focused, now closes that tab and never the window.
 - **A middle click on a browser tab no longer pastes on Linux.** It closed the tab, and also pasted the text you had selected into the address bar or the message box.
 - **A schedule, trigger or queued prompt never runs with another account.** When its profile wasn't on this computer, Seshboard used the project's profile without saying so. It now waits, says which profile it needs, and has **Match…** to pick it.
