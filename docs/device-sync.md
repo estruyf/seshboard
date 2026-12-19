@@ -225,6 +225,14 @@ A schedule runs on one computer, by its device id, or on every one. `SchedulePla
 - **Never by itself:** a computer that is off keeps its schedules. `ownerGone` (protocol) says it was last seen, once runs came due.
 - **What can still go wrong.** Twice: the old computer can't reach the sync at the time of a run, or the push takes over 2 minutes; a 1.6.0 that hasn't pulled the paused copy yet. Not at all: the computer is off, also while a move away from it waits to be sent; runs it missed before the move are not made up for.
 
+### Personas
+
+`personaItems.ts` (#560): the **Personas** line, one item per persona of yours (`persona/<id>`). Built-in ones never sync, and neither does which companion uses one: companions stay on their computer.
+
+- **Not under `seshboard/`.** An older Seshboard answers for every id there, takes in one it doesn't know without keeping it, and then syncs it as deleted. It leaves an unknown kind alone.
+- **A persona with a secret or an email address is held back**, as memory is, and Settings › Sync and backup says why.
+- **One that doesn't read here** (a newer Seshboard's) waits instead of counting as synced, so this device never reads it as your delete.
+
 ### Your canvases
 
 `canvasItems.ts` (#384): the **Your canvases** group, one item per canvas in your canvases folder (`canvas/<folder name>`).

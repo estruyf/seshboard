@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
-import { ALL_PROJECTS_ONLY, menuChoices, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, lookSkipLine, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionReach, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
+import { ALL_PROJECTS_ONLY, menuChoices, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, lookSkipLine, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionReach, type CompanionVoice, type Effort, type NamedCompanion, type PersonaChoice, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -11,6 +11,9 @@ import { FIELD } from '../ui/fieldStyles.ts';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
+import { PersonaField } from '../personas/PersonaField.tsx';
+import { NewPersonaButton, PersonasSettings } from '../personas/PersonasSettings.tsx';
+import { usePersonas } from '../../state/personasStore.ts';
 import { ProjectMultiSelect } from '../projects/ProjectMultiSelect.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
@@ -80,12 +83,40 @@ export function NewCompanionButton() {
   );
 }
 
+/** What the page's header adds: a companion, or a persona while it shows those. */
+export function CompanionsPageAction() {
+  return usePersonas((s) => s.tab) === 'personas' ? <NewPersonaButton /> : <NewCompanionButton />;
+}
+
+const TABS = [
+  { value: 'companions', label: 'Companions', data: { 'data-companions-tab': 'companions' } },
+  { value: 'personas', label: 'Personas', data: { 'data-companions-tab': 'personas' } },
+] as const;
+
+/** Settings › Companions: your companions, or the personas they can link to (#560). */
+export function CompanionsSettings() {
+  const tab = usePersonas((s) => s.tab);
+  const setTab = usePersonas((s) => s.setTab);
+  const focus = useCompanions((s) => s.focus);
+  // Edit… on a companion's row shows that companion, whichever list was open.
+  useEffect(() => {
+    if (focus) setTab('companions');
+  }, [focus, setTab]);
+  useEffect(() => () => setTab('companions'), [setTab]);
+  return (
+    <div className="flex flex-col gap-4">
+      <SegmentedControl<'companions' | 'personas'> mode="radio" label="Companions or personas" segments={TABS} value={tab} onChange={setTab} className="self-start" />
+      {tab === 'personas' ? <PersonasSettings /> : <CompanionList />}
+    </div>
+  );
+}
+
 /**
- * Settings › Companions (#424): a list of companions on the left and the one picked on the right, with its fields,
+ * The companions (#424): a list of companions on the left and the one picked on the right, with its fields,
  * Pause, look and rules (section 6). New companion stays a dialog; the sidebar row's Edit… opens this page on that
  * companion. On a narrow pane the list sits above the companion.
  */
-export function CompanionsSettings() {
+function CompanionList() {
   const companions = useCompanions((s) => s.companions);
   const focus = useCompanions((s) => s.focus);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -160,7 +191,10 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   const [editingInstructions, setEditingInstructions] = useState(false);
   const [look, setLook] = useState<LookChoice>({ appearance: companion.appearance, body: companion.body, color: companion.color });
   const [voice, setVoice] = useState<CompanionVoice>(companion.voice);
-  const [persona, setPersona] = useState(companion.persona);
+  const savedPersona: PersonaChoice = { personaId: companion.personaId ?? null, persona: companion.persona };
+  const [persona, setPersona] = useState(savedPersona);
+  // Changed outside this form (its persona deleted, or your copy took the built-in's place): as it is now.
+  useEffect(() => setPersona({ personaId: companion.personaId ?? null, persona: companion.persona }), [companion.personaId, companion.persona]);
   const otherBodies = useOtherBodies(companion.id);
   // Its face as it is now, with its sign, in the look picked below.
   const face = useAvatarState(companion);
@@ -192,7 +226,8 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     look.body !== companion.body ||
     look.color !== companion.color ||
     voice !== companion.voice ||
-    persona.trim() !== companion.persona;
+    persona.personaId !== savedPersona.personaId ||
+    persona.persona.trim() !== savedPersona.persona;
   const canSave = changed && !busy && !nameError && (all || picked.length > 0);
 
   const save = async () => {
@@ -200,7 +235,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     setBusy(true);
     setError(null);
     try {
-      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions, persona, ...lookDraft(look, voice) } });
+      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions, ...persona, ...lookDraft(look, voice) } });
       toast(`Saved ${name.trim()}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -219,7 +254,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     setInstructions(companion.instructions);
     setLook({ appearance: companion.appearance, body: companion.body, color: companion.color });
     setVoice(companion.voice);
-    setPersona(companion.persona);
+    setPersona(savedPersona);
     setError(null);
   };
   const nameOf = (root: string) => projects.find((p) => p.root === root)?.name ?? basename(root);
@@ -272,8 +307,8 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
           <Row label="Voice">
             <VoiceSelect value={voice} onChange={setVoice} />
           </Row>
-          <Row label="Persona" htmlFor={`${id}-persona`} help="How it writes and the angle it takes, never what it may do. Its chat reads it when it starts or resumes.">
-            <textarea id={`${id}-persona`} value={persona} maxLength={MAX_COMPANION_PERSONA} onChange={(e) => setPersona(e.target.value)} rows={2} placeholder="A patient senior engineer who explains trade-offs and likes small steps." className={`${FIELD} w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-persona />
+          <Row label="Persona" help="How it writes and the angle it takes, never what it may do. It reads a change with its next message.">
+            <PersonaField companion={name.trim() || companion.name} choice={persona} onChange={setPersona} hook="companion-settings" />
           </Row>
           <Row label="Agent" help={(profileId === BUILTIN_PROFILE_ID ? null : profileId) !== companion.profileId ? 'Its next message starts a new chat on this agent, with its notes and a brief of this one.' : undefined}>
             <div className="flex flex-wrap items-center gap-2">

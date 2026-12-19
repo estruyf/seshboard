@@ -1,9 +1,10 @@
 import { useId, useMemo, useRef, useState } from 'react';
-import { briefDays, briefRule, DEFAULT_BRIEF, NEW_COMPANION_MODE, newCompanionWork, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type BriefRule, type WorkMode, firstUnusedBody, firstUnusedColor, BUILTIN_PROFILE_ID, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, companionNameError, suggestCompanionName, type AutonomyPreset, type CompanionReach, type CompanionVoice } from '@seshboard/protocol/client';
+import { briefDays, briefRule, DEFAULT_BRIEF, NEW_COMPANION_MODE, newCompanionWork, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type BriefRule, type WorkMode, firstUnusedBody, firstUnusedColor, BUILTIN_PROFILE_ID, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, companionNameError, suggestCompanionName, type AutonomyPreset, type CompanionReach, type CompanionVoice, type PersonaChoice } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { Button } from '../ui/Button.tsx';
+import { PersonaField } from '../personas/PersonaField.tsx';
 import { ProjectMultiSelect } from '../projects/ProjectMultiSelect.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
@@ -53,7 +54,7 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
   const [folders, setFolders] = useState<string[]>([]);
   const [profileId, setProfileId] = useState(BUILTIN_PROFILE_ID);
   const [instructions, setInstructions] = useState('');
-  const [persona, setPersona] = useState('');
+  const [persona, setPersona] = useState<PersonaChoice>({ personaId: null, persona: '' });
   const [voice, setVoice] = useState<CompanionVoice>('calm');
   const [preset, setPreset] = useState<AutonomyPreset>('ask');
   const [mode, setMode] = useState<WorkMode>(NEW_COMPANION_MODE);
@@ -79,7 +80,7 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
     setBusy(true);
     setError(null);
     // An agent that can't run the brief works On demand: the engine sees to that.
-    const draft = { name: name.trim(), projects: all ? null : picked, reach, folders, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: null, effort: null, instructions, persona, ...lookDraft(look, voice), work: newCompanionWork(mode, brief) };
+    const draft = { name: name.trim(), projects: all ? null : picked, reach, folders, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: null, effort: null, instructions, ...persona, ...lookDraft(look, voice), work: newCompanionWork(mode, brief) };
     let created: { id: string; sessionId: string | null };
     try {
       created = await client.call('companions.create', { draft });
@@ -186,21 +187,11 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <label htmlFor={`${id}-persona`} className="text-ui font-medium text-text">
+              <span className="text-ui font-medium text-text">
                 Persona <span className="font-normal text-muted">(optional)</span>
-              </label>
-              <textarea
-                id={`${id}-persona`}
-                value={persona}
-                maxLength={MAX_COMPANION_PERSONA}
-                onChange={(e) => setPersona(e.target.value)}
-                rows={2}
-                aria-describedby={`${id}-persona-hint`}
-                placeholder="A patient senior engineer who explains trade-offs and likes small steps."
-                className={`${FIELD} w-full resize-y px-2.5 py-1.5 text-ui`}
-                data-companion-persona
-              />
-              <p id={`${id}-persona-hint`} className="text-meta text-muted">
+              </span>
+              <PersonaField companion={name.trim() || 'Nova'} choice={persona} onChange={setPersona} hook="companion" />
+              <p className="text-meta text-muted">
                 Who it is: how it writes and the angle it takes, never what it may do.
               </p>
             </div>

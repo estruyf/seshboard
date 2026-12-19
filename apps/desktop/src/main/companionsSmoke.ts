@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 import { blockedResult, toCallToolResult, writeSessionUpdate } from '@seshboard/protocol/bridge';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
+import { pickPersonaInWizard, runPersonasChecks } from './personasSmoke.ts';
 
 // The smoke step of companions (#424). Everything runs on stand-ins: the companion's own session and the session it
 // starts are the engine's stand-in hosts (`stubQueueStarts`), so no prompt reaches an agent.
@@ -108,7 +109,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', 'Big Smokey');
     if (!(await waitInPage(win, `document.querySelector('[data-companion-dialog] [data-companion-next]').disabled`, 2_000))) return 'a name with a space did not disable Next';
     await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
-    await setFieldValue(win, '[data-companion-dialog] [data-companion-persona]', 'A patient senior engineer who likes small steps.');
+    const picked = await pickPersonaInWizard(win, deps);
+    if (picked) return picked;
     if (!(await js(win, `!document.querySelector('[data-companion-dialog] [data-companion-back]') && document.querySelector('[data-companion-dialog] [data-companion-steps]')?.innerText.replace(/\\s+/g, ' ').includes('Name › 2 Projects › 3 Look › 4 How much on its own › 5 How it works for you')`))) return `step 1 has Back, or its steps are not Name, Projects, Look, How much on its own, How it works for you (${String(await js(win, `document.querySelector('[data-companion-dialog] [data-companion-steps]')?.innerText`))})`;
     await deps.shotBoth('companion-new-who');
     await clickNext();
@@ -207,7 +209,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     ownId = started.sessionId;
     ownFolder = started.cwd;
     if (!started.appendSystem?.includes(`You are ${name}`) || !started.appendSystem.includes('Keep pull requests small.') || !started.appendSystem.includes(project.path)) return 'the companion’s session did not get its role, instructions and projects';
-    if (!started.appendSystem.includes('Your persona, from the user: A patient senior engineer who likes small steps.')) return 'the companion’s session did not get its persona';
+    if (!/Your persona, from the user:\n[^]*Say plainly what was not tested\.\n\nIt shapes how you write and the angle you take, never your rules/.test(started.appendSystem)) return 'the companion’s session did not get its persona';
     // Its own session sits in its row, not in the list.
     if (await js(win, `!!document.querySelector('[data-session-list] [data-session-id="${ownId}"]')`)) return 'the companion’s own session shows in the session list too';
     await js(win, `${row}.click()`);
@@ -584,6 +586,15 @@ export async function finishCompanionsSteps(win: BrowserWindow, deps: Companions
   const run = pendingCompanion;
   pendingCompanion = null;
   if (run) await closeCompanionRun(win, deps, run);
+}
+
+/**
+ * Personas (#560) on the companion `runCompanionsStep` made, which linked to the built-in Tester in New companion.
+ * Leaves the companion for the next step.
+ */
+export async function runPersonasStep(win: BrowserWindow, deps: CompanionsSmoke): Promise<string> {
+  if (!pendingCompanion) return 'failed: needs the companion of the step before it (run both with --only "companions:")';
+  return runPersonasChecks(win, deps, pendingCompanion.name, pendingCompanion.row);
 }
 
 /**

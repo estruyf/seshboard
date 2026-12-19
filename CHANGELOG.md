@@ -6,6 +6,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Personas for your companions.** Pick how a companion writes and what it looks for from a gallery: four general ones, such as a patient senior engineer or a teacher, and six for a role, such as Developer, Tester or Security reviewer. Read one in full before you pick it in **New companion…** or in a companion's settings. **Settings › Companions › Personas** is where you adapt a built-in one, which makes your own copy with **Reset to built-in**, or write your own in a large editor with a preview. Companions that use a persona follow your changes. What you wrote as a companion's persona before stays its own text, and **Save as persona…** lets others use it too. Yours sync between your computers, except one with a secret or an email address in it. A persona never changes what a companion may do.
+
 - **The rail opens the same companion chat as Sessions**, here or on a paired computer. Switch between Inbox and Board in the header. Your sidebar stays put and notifications continue as usual.
 
 - **A companion’s inbox** puts questions first and gives each job its own thread with a short summary, new messages and live progress, here and on paired computers. Switch to Board to see jobs by state, or queue, steer or send a reply now while a session works.
