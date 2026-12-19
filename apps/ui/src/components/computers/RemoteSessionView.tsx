@@ -8,6 +8,7 @@ import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { clearRemoteDraft, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
+import { useMidTurnReplies } from '../../state/midTurnReplies.ts';
 import { askThrough, closeAsk, newAskThread, openAskThrough, pickAskThread, retryAskThrough, useAsk, useSessionAsk, type AskBackend } from '../../state/askStore.ts';
 import { useRightPanel, useRightTab, useSidePanelFull } from '../../state/rightPanelStore.ts';
 import { panelWidthFor, rightPanel } from '../ask/askWidth.ts';
@@ -98,7 +99,8 @@ import { useScrollEdge } from '../ui/useScrollEdge.ts';
 import { PANE_HEADER } from '../ui/paneHeader.ts';
 import { sentLine } from '../transcript/turnFormat.ts';
 import { LiveTurnParts, TurnMetaContext, TurnMetaLine, type LiveTurnInfo, type TurnMetaValue } from '../transcript/TurnMeta.tsx';
-import { MessageToolbar, REVEAL_IN_REPLY_ROW } from '../transcript/messageActions.tsx';
+import { MessageToolbar, messageUuid, REVEAL_IN_REPLY_ROW } from '../transcript/messageActions.tsx';
+import { MidTurnReplyNote } from '../transcript/MidTurnReplyNote.tsx';
 import { unquoteMarkdown } from '../transcript/unquote.ts';
 import { readableTurns, readReply } from '../transcript/readReply.ts';
 import { ReadMode } from '../readMode/ReadMode.tsx';
@@ -201,6 +203,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     const offs = [
       onComputerEvent(client, id, 'transcript.updated', (update) => update.sessionId === session.id && setMessages((m) => applyUpdate(m, update))),
       onComputerEvent(client, id, 'upNext.changed', (event) => event.sessionId === session.id && setQueue(event.queue)),
+      onComputerEvent(client, id, 'midTurnReplies.changed', (event) => event.sessionId === session.id && useMidTurnReplies.getState().set(rowId, event.replies)),
       onComputerEvent(client, id, 'limits.changed', (event) => event.sessionId === session.id && setLimit(event.limit)),
       onComputerEvent(client, id, 'session.stream', (delta) => delta.sessionId === session.id && setStreaming((s) => applyStream(s, delta))),
       onComputerEvent(client, id, 'catchup.changed', (event) => event.sessionId === session.id && setCatchUp(event.catchUp)),
@@ -747,7 +750,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                   </RemoteCardHandlers>
                 )
               ) : item.kind === 'user' ? (
-                <div key={item.key} className="flex justify-end">
+                <div key={item.key} className="flex flex-col items-end">
                   <div className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5" data-prompt-bubble data-remember-from="user" data-message-key={item.key} data-tooltip={item.at !== null ? sentLine(item.at, item.device) : undefined}>
                     <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
                       <LinkedText text={item.text} />
@@ -755,6 +758,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                     {item.device && <p className="mt-1 text-meta text-faint">from {item.device}</p>}
                     <MessageToolbar itemKey={item.key} kind="user" text={item.text} copyOnly />
                   </div>
+                  <MidTurnReplyNote messageUuid={messageUuid(item.key)} />
                 </div>
               ) : item.kind === 'notice' ? (
                 <p key={item.key} className="text-center text-meta whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">

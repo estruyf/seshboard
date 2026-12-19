@@ -45,6 +45,7 @@ import { toast } from '../../state/toastStore.ts';
 import type { MenuEntry } from '../Menu.tsx';
 import { keepAwakeUntilDoneDetail } from '../general/keepAwake.ts';
 import { useUpNext } from '../../state/upNextStore.ts';
+import { useMidTurnRepliesSync } from '../../state/midTurnReplies.ts';
 import { useLimits } from '../../state/limitsStore.ts';
 import { UsageLimitNotice } from '../session/UsageLimitNotice.tsx';
 import { SignInNotice } from '../session/SignInNotice.tsx';
@@ -1974,6 +1975,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // Up next: the messages queued while Claude works. Edit brings one back into the message box. A session that isn't
   // running here (stopped, or from before the app quit) shows what the engine kept, waiting for you.
   const keptUpNext = useUpNext((s) => s.queues.get(sessionId));
+  // Claude's answers to messages sent while it worked, under them here and in Up next.
+  useMidTurnRepliesSync(sessionId);
   const { queue: upNext, hold: upNextHold } = sessionUpNext(activeHost, keptUpNext);
   // The profile is at a usage limit: Up next waits for it rather than sending into it.
   const limitHeld = useLimits((s) => profileId !== null && s.state.limits.some((l) => l.profileId === profileId));

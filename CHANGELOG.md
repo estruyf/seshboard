@@ -6,6 +6,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Claude answers while it works.** Send or queue a message while Claude is busy, and a short answer shows under it within seconds. Claude keeps working, and still handles your message when it gets to it. Remove or edit a message in Up next and its answer goes too. It works for sessions on another computer and on your phone. Needs a recent Claude Code, uses a little of your plan, and Claude Code gives no answer while a `UserPromptSubmit` hook is set up. Turn it off in **Settings › Conversation › Answer while working**.
+
 - **The rail opens the same companion chat as Sessions**, here or on a paired computer. Switch between Inbox and Board in the header. Your sidebar stays put and notifications continue as usual.
 
 - **A companion’s inbox** puts questions first and gives each job its own thread with a short summary, new messages and live progress, here and on paired computers. Switch to Board to see jobs by state, or queue, steer or send a reply now while a session works.

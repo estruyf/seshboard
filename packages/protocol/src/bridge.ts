@@ -770,6 +770,11 @@ export interface Preferences {
   /** What Enter does in the message box while Claude is working (Settings › Conversation). */
   whileWorking: WhileWorking;
   /**
+   * Settings › Conversation: "Answer while working". On, Claude gives a short answer to a message you send while its turn
+   * runs, under that message, and the turn goes on. Only where Claude Code can (`quick_reply_v1`).
+   */
+  midTurnReplies: boolean;
+  /**
    * Settings › Conversation: "Press Esc twice to stop". On, the first Esc in the message box while the agent works
    * only says that a second one stops it, so a stray Esc never stops a turn. Off, one Esc stops it. On by default.
    */
@@ -975,6 +980,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   doneOnMerge: true,
   markReadAfter: DEFAULT_MARK_READ_AFTER,
   whileWorking: "queue",
+  midTurnReplies: true,
   escapeTwiceToStop: true,
   quickReplies: true,
   autoModel: DEFAULT_AUTO_MODEL,
@@ -1245,6 +1251,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     out.markReadAfter = { enabled: reading.enabled, seconds };
   if (oneOf(["queue", "steer"] as const, raw.whileWorking))
     out.whileWorking = raw.whileWorking;
+  if (typeof raw.midTurnReplies === "boolean") out.midTurnReplies = raw.midTurnReplies;
   if (typeof raw.escapeTwiceToStop === "boolean") out.escapeTwiceToStop = raw.escapeTwiceToStop;
   if (typeof raw.quickReplies === "boolean") out.quickReplies = raw.quickReplies;
   const autoModel = sanitizeAutoModel(raw.autoModel);

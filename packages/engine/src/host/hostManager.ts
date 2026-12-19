@@ -50,6 +50,7 @@ import type { ModsEvents, ModsSurface } from './modsSurface.ts';
 import { buildOptions, claudeEffort, SessionHost, systemPromptFor, toModelOption, usableFallback, type HostConfig, type StartQuery, type TurnOutcome } from './sessionHost.ts';
 import { ASK_MAX_TURNS, ASK_TIMEOUT_MS, isReadOnlyTool, NO_TOOLS_REASON, readUsage, READ_ONLY_REASON, refusalFor, sumByModel, type AskResult, type AskText, type AskUsage, type WorkToolCall } from './sideQuestions.ts';
 import { createMemorySessionSettings, type SessionSettingsStore } from './sessionSettings.ts';
+import type { MidTurnChange } from './midTurnReplies.ts';
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitPrefixes, type LimitStop } from '../usageLimit/usageLimit.ts';
 import type { McpStdioServer } from '../providers/provider.ts';
@@ -153,6 +154,8 @@ export interface HostManagerDeps {
   upNext?: { list(sessionId: string): StoredUpNext[]; all(): Array<{ sessionId: string; queue: QueuedMessage[] }>; save(sessionId: string, messages: readonly StoredUpNext[]): void };
   /** A session's Up next changed (running or not), for windows showing it. */
   onUpNext?: (sessionId: string, queue: QueuedMessage[]) => void;
+  /** Answer while working (`MidTurnReplies`): what a session's host reports, and Up next going on under another id (/clear). */
+  midTurn?: { apply(sessionId: string, change: MidTurnChange): void; move(from: string, to: string, messageUuids: readonly string[]): void };
   /** A session's turn ended: finished, or stopped with an error. */
   onTurnEnd?: (sessionId: string, outcome: TurnOutcome) => void;
   /**
@@ -371,6 +374,7 @@ export class HostManager {
   private visualize: McpStdioServer | null = null;
   private skimMarks = false;
   private showThinking = false;
+  private midTurnReplies = false;
   private readonly modAsks = new Map<string, (answer: ModPromptAnswer | null) => void>();
 
   constructor(private readonly deps: HostManagerDeps) {
@@ -493,9 +497,10 @@ export class HostManager {
   /**
    * Sends a message. While Claude is busy, `mode` decides: `queue` holds it until the turn ends, `steer` hands it to
    * Claude to read at its next step, `now` stops the turn first (and any message waiting in the queue stays queued).
-   * A fork, or an idle session, just sends.
+   * A fork, or an idle session, just sends. `person`: you wrote it (the message box, a phone, a paired computer), so
+   * Claude may answer it while it works; what an agent, a companion, a trigger or a pipeline sends never sets it.
    */
-  async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; fork: boolean; mode?: SendMode }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
+  async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; fork: boolean; mode?: SendMode; person?: boolean }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
     if (!params.fork) await this.deps.ensureFolder?.(params.sessionId);
     if (!params.fork) await this.refreshSystem(params.sessionId);
     const [host] = await Promise.all([this.ensureHost(params.sessionId, params.fork, 'This session is open in another Claude Code window. Fork it to continue here.'), this.deps.links?.warm(params.text)]);
@@ -503,12 +508,12 @@ export class HostManager {
     let messageUuid: string;
     let queued = false;
     if (!params.fork && host.busy && mode === 'queue') {
-      messageUuid = host.enqueue(params.text, params.attachments);
+      messageUuid = host.enqueue(params.text, params.attachments, params.person);
       queued = true;
     } else if (!params.fork && host.busy && mode === 'now') {
       this.denyPending(host.sessionId, 'Interrupted by the user.');
       messageUuid = await host.sendNow(params.text, params.attachments);
-    } else messageUuid = host.send(params.text, params.attachments);
+    } else messageUuid = host.send(params.text, params.attachments, undefined, undefined, params.person);
     // Wait for a fork to start, so a fork that fails says so, and in case Claude Code settled on another id than the one we gave it.
     const sessionId = params.fork ? await host.initialized : host.sessionId;
     if (params.fork) {
@@ -585,6 +590,7 @@ export class HostManager {
     const taken = stored.find((m) => m.id === id);
     if (!taken) return null;
     this.saveQueue(sessionId, stored.filter((m) => m !== taken));
+    this.deps.midTurn?.apply(sessionId, { kind: 'dropped', messageUuid: id });
     return { text: taken.text, attachments: taken.attachments };
   }
 
@@ -1351,6 +1357,12 @@ export class HostManager {
     this.discardWarm();
   }
 
+  /** Answer while working, on or off: in running sessions too, from their next message on. */
+  setMidTurnReplies(enabled: boolean): void {
+    this.midTurnReplies = enabled;
+    for (const host of this.hosts.values()) if (host.active) host.setMidTurnReplies(enabled);
+  }
+
   /** The mods surface of a running session (NOT_RUNNING otherwise). */
   mods(sessionId: string): ModsSurface {
     return this.require(sessionId).mods;
@@ -1582,6 +1594,7 @@ export class HostManager {
         sessions: warm || orchestrate || config.readOnly ? null : ((await this.deps.sessionsServer?.(() => hostRef?.sessionId ?? null, config.cwd)) ?? null),
         skimMarks: this.skimMarks,
         showThinking: this.showThinking,
+        midTurnReplies: this.midTurnReplies,
         planModeInstructions: this.deps.planModeInstructionsFor?.(config.cwd) ?? null,
         ...this.scopeGuardOf(config.cwd),
       },
@@ -1598,6 +1611,7 @@ export class HostManager {
         // onInfo stores this session's new list right after.
         commandsChanged: () => this.forgetCommands(config.profileId),
         queue: (sessionId, messages) => this.saveQueue(sessionId, messages),
+        midTurn: (sessionId, change) => this.deps.midTurn?.apply(sessionId, change),
         turnEnded: (sessionId, outcome) => {
           this.callsBeforeMode.delete(sessionId);
           this.deps.onTurnEnd?.(sessionId, outcome);
@@ -1640,6 +1654,7 @@ export class HostManager {
     if (queue.length > 0) {
       this.saveQueue(to, queue);
       this.saveQueue(from, []);
+      this.deps.midTurn?.move(from, to, queue.map((m) => m.id));
     }
     if (this.moveWhenIdle.delete(from)) this.moveWhenIdle.add(to);
     const starting = this.starting.get(from);

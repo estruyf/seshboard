@@ -6,6 +6,8 @@ import { setThreadTarget, useThreadTarget } from '../../state/companionSeenStore
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
+import { useMidTurnReplies } from '../../state/midTurnReplies.ts';
+import { remoteRowId } from '../../state/remoteSelection.ts';
 import { toast } from '../../state/toastStore.ts';
 import { markJobReviewed, reviewJobLater } from '../../state/useJobReview.ts';
 import { CompanionInbox, type InboxCompanion } from '../companions/CompanionInbox.tsx';
@@ -98,9 +100,11 @@ export function useRemoteInbox(client: RpcClient<Contract>, computer: Computer, 
     setQueue(null);
     if (!queueId) return;
     const off = onComputerEvent(client, id, 'upNext.changed', (e) => { if (e.sessionId === queueId) setQueue(e); });
+    const offReplies = onComputerEvent(client, id, 'midTurnReplies.changed', (e) => { if (e.sessionId === queueId) useMidTurnReplies.getState().set(remoteRowId({ computerId: id, sessionId: queueId }), e.replies); });
     void callComputer(client, id, 'companion.queue', { chat: session.id, sessionId: queueId }).catch(fail);
     return () => {
       off();
+      offReplies();
       void callComputer(client, id, 'companion.queue', { chat: session.id, sessionId: null }).catch(fail);
     };
   }, [client, id, queueId, session.id]);

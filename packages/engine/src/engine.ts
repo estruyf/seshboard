@@ -88,6 +88,7 @@ import {
   type ResumeAtLimit,
   type AutoPick,
   type CatchUp,
+  type MidTurnReply,
   type QueuedMessage,
   type StreamDelta,
   type ToolOutput,
@@ -183,6 +184,7 @@ import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
 import { DeletedTriggers, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
 import { queueReadiness, scheduleRunsOf } from './triggers/capInputs.ts';
+import { MidTurnReplies, MidTurnReplyStore, type MidTurnChange } from './host/midTurnReplies.ts';
 import { summarise, UpNextStore } from './host/upNextStore.ts';
 import { ToolOutputs } from './host/toolOutputs.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
@@ -604,6 +606,10 @@ export interface Engine {
   setSkimMarks(enabled: boolean): void;
   /** Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text. */
   setShowThinking(enabled: boolean): void;
+  /** Settings › Conversation › Answer while working: in running Claude Code sessions too. */
+  setMidTurnReplies(enabled: boolean): void;
+  /** The smoke test (`stubQueueStarts` only): what Claude Code would report about answering a message while it works. */
+  smokeMidTurn(sessionId: string, change: MidTurnChange): void;
   /** Settings › Conversation › Helper model, from main: the provider profile and model the helpers ask in place of Haiku, or null. */
   setHelperModel(choice: HelperModel | null): void;
   /** Visuals in replies: the `visualize` server new and resumed sessions get, or null when it is off. */
@@ -798,6 +804,10 @@ export function createEngine(options: EngineOptions): Engine {
     if (name === 'upNext.changed') {
       const { sessionId, queue } = payload as { sessionId: string; queue: QueuedMessage[] };
       remote?.upNextChanged(sessionId, queue);
+    }
+    if (name === 'midTurnReplies.changed') {
+      const { sessionId, replies } = payload as { sessionId: string; replies: MidTurnReply[] };
+      remote?.midTurnRepliesChanged(sessionId, replies);
     }
     if (name === 'catchup.changed') {
       const { sessionId, catchUp: card } = payload as { sessionId: string; catchUp: CatchUp | null };
@@ -1476,6 +1486,8 @@ export function createEngine(options: EngineOptions): Engine {
 
   // Up next is kept per session, so it outlives the process (Stop, the idle timeout) and the app.
   const upNext = new UpNextStore(cache.db);
+  /** Claude's answers to messages you sent while it worked (Answer while working). */
+  const midTurnReplies = new MidTurnReplies(new MidTurnReplyStore(cache.db), (sessionId, replies) => broadcast('midTurnReplies.changed', { sessionId, replies }));
   // --- Usage limits -------------------------------------------------------------------------------------------------
   /** Main sends Settings › Conversation › "Resume after a usage limit resets" when the engine starts and after each change. */
   let resumeAtLimit: ResumeAtLimit = 'ask';
@@ -2615,6 +2627,7 @@ export function createEngine(options: EngineOptions): Engine {
     sessionSettings,
     upNext,
     onUpNext: (sessionId, queue) => broadcast('upNext.changed', { sessionId, queue }),
+    midTurn: midTurnReplies,
     links: hostLinks,
     readOnly: (id) => runner?.isReadOnly(id) ?? false,
     planApproved: (id, plan) => runner?.planApproved(id, plan) ?? null,
@@ -3409,7 +3422,10 @@ export function createEngine(options: EngineOptions): Engine {
   /** A stand-in's queued message, taken out (Remove, Edit) or sent now: null when it has no such message. */
   const standInDequeue = (sessionId: string, id: string): QueuedMessage | null => {
     const found = smokeHosts.get(sessionId)?.queue.find((m) => m.id === id) ?? null;
-    if (found) standInQueue(sessionId, (queue) => queue.filter((m) => m.id !== id));
+    if (found) {
+      standInQueue(sessionId, (queue) => queue.filter((m) => m.id !== id));
+      midTurnReplies.apply(sessionId, { kind: 'dropped', messageUuid: id });
+    }
     return found;
   };
   /** A stand-in's made-up permission prompt, as a host sends one. */
@@ -4842,7 +4858,7 @@ export function createEngine(options: EngineOptions): Engine {
         // A person's prompt from a phone or another computer counts as yours (`Orchestrator.prompted`).
         orchestrator.prompted(sessionId);
         companions.prompted(sessionId);
-        const sent = await hosts.send({ sessionId, text, attachments: images, fork: false, mode });
+        const sent = await hosts.send({ sessionId, text, attachments: images, fork: false, mode, person: true });
         if (sent.sessionId === sessionId) sessions.wake(sessionId);
         companions.noteTurnStart(sessionId, sent.messageUuid, text);
         return { messageUuid: sent.messageUuid, queued: sent.queued };
@@ -4855,6 +4871,7 @@ export function createEngine(options: EngineOptions): Engine {
       },
       moveQueued: (sessionId, id, toIndex) => hosts.moveQueued(sessionId, id, toIndex),
       upNext: (sessionId) => upNext.list(sessionId).map(summarise),
+      midTurnReplies: (sessionId) => midTurnReplies.list(sessionId),
       limit: (sessionId) => remoteLimit(limits.state(), sessionId, sessionProfile(sessionId)),
       resumeLimit: (sessionId) => limits.resumeNow(sessionId),
       armLimit: (sessionId, armed) => limits.arm(sessionId, armed),
@@ -5385,6 +5402,7 @@ export function createEngine(options: EngineOptions): Engine {
     companions.sessionRemoved(sessionId);
     catchUp.forget(sessionId);
     upNext.save(sessionId, []);
+    midTurnReplies.forget(sessionId);
     askStore.forget(sessionId);
     providerNotes.forget(sessionId);
     providerForks.forget(sessionId);
@@ -5526,7 +5544,7 @@ export function createEngine(options: EngineOptions): Engine {
     // Your prompt: the messages its agent sends other sessions count from zero again.
     orchestrator.prompted(params.sessionId);
     companions.prompted(params.sessionId);
-    const sent = await hosts.send(params);
+    const sent = await hosts.send({ ...params, person: true });
     if (sent.sessionId === params.sessionId) sessions.wake(params.sessionId);
     // In a companion's chat: a job it starts in this turn started from your message (board 16).
     if (!params.fork) companions.noteTurnStart(params.sessionId, sent.messageUuid, request.text);
@@ -5973,6 +5991,7 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'upNext.list': () => ({ queues: hosts.upNextLists() }),
+    'session.midTurnReplies': ({ sessionId }) => ({ replies: midTurnReplies.list(sessionId) }),
     'browser.pinned.list': () => ({ tabs: pinnedTabs.list() }),
     'browser.pinned.save': ({ tab }) => (pinnedTabs.save(tab), {}),
     'browser.pinned.remove': ({ id }) => (pinnedTabs.remove(id), {}),
@@ -7953,6 +7972,10 @@ export function createEngine(options: EngineOptions): Engine {
       hosts.setSkimMarks(enabled);
     },
     setShowThinking: (enabled) => hosts.setShowThinking(enabled),
+    setMidTurnReplies: (enabled) => hosts.setMidTurnReplies(enabled),
+    smokeMidTurn: (sessionId, change) => {
+      if (options.stubQueueStarts) midTurnReplies.apply(sessionId, change);
+    },
     setHelperModel: (choice) => {
       helperModel = choice;
     },

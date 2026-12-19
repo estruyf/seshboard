@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
 import { BlockedCard } from './BlockedCard.tsx';
-import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type MidTurnReply, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
@@ -16,6 +16,7 @@ import { transcriptItems } from '../lib/steps.ts';
 import { appendMessages, applyStream, applyUpdate, NOT_STREAMING, prependMessages, resultsByCall, type Streaming } from '../lib/transcript.ts';
 import type { Client } from './Connected.tsx';
 import { ItemView, type ReplyChat } from './MessageView.tsx';
+import { MidTurnRepliesContext, MidTurnReplyNote } from './MidTurnReplyNote.tsx';
 import { PhoneVisualContext, VisualResizedContext, type PhoneVisualHost } from './PhoneVisual.tsx';
 import { PhoneHeaderJobs, PhoneTrayRow, PhoneTraySheet, usePhoneTray, type PhoneAnswer, type PhoneQuestion } from './PhoneJobTray.tsx';
 import { PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
@@ -185,6 +186,8 @@ export function SessionView({
   const [hasMore, setHasMore] = useState(false);
   const [streaming, setStreaming] = useState<Streaming>(NOT_STREAMING);
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
+  /** Claude's answers to messages sent while it worked; all of them come when the watch starts. */
+  const [midTurnReplies, setMidTurnReplies] = useState<MidTurnReply[]>([]);
   /** How the session stands with its profile's usage limit; null while it isn't at one. */
   const [limit, setLimit] = useState<RemoteLimitStanding | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -283,6 +286,7 @@ export function SessionView({
       }),
       client.on('session.stream', (delta) => delta.sessionId === sessionId && setStreaming((current) => applyStream(current, delta))),
       client.on('upNext.changed', (event) => event.sessionId === sessionId && setQueue(event.queue)),
+      client.on('midTurnReplies.changed', (event) => event.sessionId === sessionId && setMidTurnReplies(event.replies)),
       client.on('session.idChanged', (event) => event.from === sessionId && onMoved?.(event.to)),
       client.on('limits.changed', (event) => event.sessionId === sessionId && setLimit(event.limit)),
       client.on('catchup.changed', (event) => event.sessionId === sessionId && setCatchUp(event.catchUp)),
@@ -798,6 +802,7 @@ export function SessionView({
               }
             />
           )}
+          <MidTurnRepliesContext.Provider value={midTurnReplies}>
           <PhoneVisualContext.Provider value={visualHost}>
           <Transcript
             messages={messages}
@@ -827,6 +832,7 @@ export function SessionView({
             header={shown.card && card && <CatchUpCard card={card} prompt={asked} now={now} wide={wide} committed={committed === card.turnId} onChanges={() => (panelFits ? showPanel(true) : setSheet('changes'))} onCommit={() => (panelFits ? showPanel(true) : setSheet('commit'))} canCommit={Boolean(client) && files > 0} />}
           />
           </PhoneVisualContext.Provider>
+          </MidTurnRepliesContext.Provider>
           {error && (
             <div className="px-3 pt-2 sm:px-6">
               <p role="alert" className="mx-auto flex w-full max-w-3xl items-start gap-2 rounded-lg bg-error/10 px-3 py-2 text-ui text-error">
@@ -843,6 +849,7 @@ export function SessionView({
           {queue.length > 0 && (
             <UpNext
               queue={queue}
+              replies={midTurnReplies}
               onRemove={(id) => void client?.call('session.queue.remove', { sessionId, id }).catch((e: Error) => setError(e.message))}
               onSendNow={features.includes(REMOTE_FEATURE_QUEUE_SEND_NOW) ? (id) => void client?.call('session.queue.sendNow', { sessionId, id }).catch((e: Error) => setError(e.message)) : null}
               onMove={features.includes(REMOTE_FEATURE_QUEUE_MOVE) ? (id, toIndex) => void client?.call('session.queue.move', { sessionId, id, toIndex }).catch((e: Error) => setError(e.message)) : null}
@@ -1411,14 +1418,16 @@ function BackgroundLine({ text }: { text: string }) {
  * What waits for the turn to end. Send now (from a computer that takes it) stops Claude and sends that one at once, and
  * Move up (from a computer that takes it) puts one before the message above it.
  */
-function UpNext({ queue, onRemove, onSendNow, onMove }: { queue: QueuedMessage[]; onRemove: (id: string) => void; onSendNow: ((id: string) => void) | null; onMove: ((id: string, toIndex: number) => void) | null }) {
+function UpNext({ queue, replies, onRemove, onSendNow, onMove }: { queue: QueuedMessage[]; /** Claude's answers to messages that still wait, each under its row. */ replies: MidTurnReply[]; onRemove: (id: string) => void; onSendNow: ((id: string) => void) | null; onMove: ((id: string, toIndex: number) => void) | null }) {
   return (
+    <MidTurnRepliesContext.Provider value={replies}>
     <section aria-label="Up next" className="px-3 pt-2 sm:px-6">
       <div className="mx-auto w-full max-w-3xl px-1">
         <h2 className="text-meta font-semibold tracking-wide text-faint uppercase">Up next</h2>
         <ul>
           {queue.map((item, index) => (
-            <li key={item.id} className="flex items-center gap-2 py-0.5">
+            <li key={item.id}>
+              <div className="flex items-center gap-2 py-0.5">
               <span className="min-w-0 flex-1 truncate text-ui">{item.text}</span>
               {onMove && index > 0 && (
                 <Button variant="quiet" size="md" aria-label="Move up" title="Move up" onClick={() => onMove(item.id, index - 1)} className="px-2!" data-remote-move-up={item.id}>
@@ -1434,11 +1443,14 @@ function UpNext({ queue, onRemove, onSendNow, onMove }: { queue: QueuedMessage[]
               <Button variant="quiet" size="md" aria-label="Remove from Up next" onClick={() => onRemove(item.id)} className="px-2!">
                 <X className="size-4" aria-hidden />
               </Button>
+              </div>
+              <MidTurnReplyNote messageUuid={item.id} className="pb-1 pl-2" />
             </li>
           ))}
         </ul>
       </div>
     </section>
+    </MidTurnRepliesContext.Provider>
   );
 }
 

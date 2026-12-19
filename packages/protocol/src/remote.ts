@@ -9,7 +9,7 @@ import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
 import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
 import { ChangedFile } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
-import { ApiRetry, ApprovalCard, ApprovalChoice, AutoTierSchema, BackgroundTask, Effort, ElicitationCard, ImageAttachment, LiveStepSchema, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
+import { ApiRetry, ApprovalCard, ApprovalChoice, AutoTierSchema, BackgroundTask, Effort, ElicitationCard, ImageAttachment, LiveStepSchema, MidTurnReply, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
 import { Pipeline, PipelineRun, PipelineRunStep, PushPreview } from './pipelineSchema.ts';
 import { ProfileColor } from './profiles.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
@@ -1275,6 +1275,11 @@ export const remoteContract = {
     'transcript.updated': RemoteTranscriptUpdate,
     'session.stream': StreamDelta,
     'upNext.changed': z.object({ sessionId: z.string(), queue: z.array(QueuedMessage) }),
+    /**
+     * Claude's answers to messages sent while it worked, of the session the phone watches: all of them, when the watch
+     * starts and after each change. An older phone or computer has no listener for it and shows nothing.
+     */
+    'midTurnReplies.changed': z.object({ sessionId: z.string(), replies: z.array(MidTurnReply) }),
     /** The session the phone watches went on under another id (/clear starts a new transcript): the phone shows the new one, which is listed. */
     'session.idChanged': z.object({ from: z.string(), to: z.string() }),
     /** An answer to Ask about this session coming in, and its end: for the session the phone watches, and for questions it asked. */

@@ -20,6 +20,7 @@ import {
   FolderEntry,
   RewindResult,
   ContextUsage,
+  MidTurnReply,
   QueuedMessage,
   SendMode,
   SessionHostInfo,
@@ -903,6 +904,8 @@ export const contract = {
     'browser.profiles.reset': { params: z.object({ id: z.string().uuid().nullable(), history: z.boolean() }), result: z.object({}) },
     /** Every session's Up next as it is kept (also sessions that aren't running); `upNext.changed` follows each change. */
     'upNext.list': { params: z.object({}), result: z.object({ queues: z.array(z.object({ sessionId: z.string(), queue: z.array(QueuedMessage) })) }) },
+    /** Claude's answers to messages you sent while it worked (Answer while working), oldest first; `midTurnReplies.changed` follows each change. */
+    'session.midTurnReplies': { params: z.object({ sessionId: SessionId }), result: z.object({ replies: z.array(MidTurnReply) }) },
     /**
      * Asks about the session (Ask about this session, or `/btw`): Claude answers from the session's conversation and
      * the project, with read-only tools (read files, search, git status, diff, log and show), and nothing is added to
@@ -2651,6 +2654,8 @@ export const contract = {
     'runs.notice': z.object({ notice: PipelineNotice }),
     /** A session's Up next changed; an empty `queue` means nothing is waiting. */
     'upNext.changed': z.object({ sessionId: z.string(), queue: z.array(QueuedMessage) }),
+    /** A session's answers while working changed: all of them again. */
+    'midTurnReplies.changed': z.object({ sessionId: z.string(), replies: z.array(MidTurnReply) }),
     /** The browser profiles changed (in any window): the whole list. */
     'browser.profiles.changed': z.object({ profiles: z.array(BrowserProfile) }),
     /** A profile hit or left a usage limit, or a resume was armed, fired or gave up. */

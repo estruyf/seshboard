@@ -361,6 +361,7 @@ function setup(
     planModeInstructionsFor?: HostManagerDeps['planModeInstructionsFor'];
     claudeProblem?: HostManagerDeps['claudeProblem'];
     onIdChanged?: HostManagerDeps['onIdChanged'];
+    midTurn?: HostManagerDeps['midTurn'];
   } = {},
 ) {
   const upNextEvents: Array<{ sessionId: string; queue: QueuedMessage[] }> = [];
@@ -450,6 +451,7 @@ function setup(
     planModeInstructionsFor: opts.planModeInstructionsFor,
     claudeProblem: opts.claudeProblem,
     onIdChanged: opts.onIdChanged,
+    midTurn: opts.midTurn,
     upNext: opts.upNext,
     onUpNext: (sessionId, queue) => upNextEvents.push({ sessionId, queue }),
     onModels: (m) => models.push(m),
@@ -1391,6 +1393,25 @@ describe('HostManager', () => {
       t.manager.close(id);
       expect(store.list(id)).toHaveLength(1);
       t.manager.closeAll();
+    });
+
+    it('keeps who wrote a message in Up next: you, and not an agent or a trigger; windows don’t see it', async () => {
+      const store = memoryUpNext();
+      const t = setup({ upNext: store });
+      const id = await busy(t);
+      await t.manager.send({ sessionId: id, text: 'mine', attachments: [], fork: false, person: true });
+      await t.manager.send({ sessionId: id, text: 'an agent’s', attachments: [], fork: false });
+      expect(store.list(id).map((m) => [m.text, m.person ?? false])).toEqual([['mine', true], ['an agent’s', false]]);
+      expect(t.upNextEvents.at(-1)!.queue.some((m) => 'person' in m)).toBe(false);
+      t.manager.closeAll();
+    });
+
+    it('drops Claude’s answer with the message you take out of a stopped session’s Up next', () => {
+      const changes: unknown[] = [];
+      const t = setup({ cwds: { old: '/w' }, upNext: memoryUpNext({ old: [kept('a', 'a'), kept('b', 'b')] }), midTurn: { apply: (sessionId, change) => changes.push([sessionId, change]), move: () => {} } });
+      t.manager.dequeue('old', 'a');
+      t.manager.dequeue('old', 'gone');
+      expect(changes).toEqual([['old', { kind: 'dropped', messageUuid: 'a' }]]);
     });
 
     const kept = (id: string, text: string): StoredUpNext => ({ id, text, attachments: [], createdAt: 1 });

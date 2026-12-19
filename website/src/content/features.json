@@ -3007,6 +3007,11 @@
       "page": "sessions/conversation"
     },
     {
+      "id": "feature:answer-while-working",
+      "name": "Answer while working: Claude answers a message you send or queue while it works with a short reply under it, and keeps working",
+      "page": "sessions/conversation"
+    },
+    {
       "id": "feature:escape-twice-to-stop",
       "name": "Press Esc twice to stop the agent, or once with Settings › Conversation › Press Esc twice to stop turned off",
       "page": "sessions/conversation"

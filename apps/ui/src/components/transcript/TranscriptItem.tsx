@@ -30,6 +30,7 @@ import { ClampedPrompt } from './ClampedPrompt.tsx';
 import { isOwnThinking, type DisplayItem, type RenderItem } from './displayItems.ts';
 import { Markdown } from './Markdown.tsx';
 import { MessageToolbar, messageUuid } from './messageActions.tsx';
+import { MidTurnReplyNote } from './MidTurnReplyNote.tsx';
 import { MessageText, SkimContext, Speaker } from './MessageText.tsx';
 import { sentLine } from './turnFormat.ts';
 import type { LiveTurnInfo } from './TurnMeta.tsx';
@@ -344,7 +345,7 @@ function PromptItem({ item, sessionId }: { item: Extract<DisplayItem, { kind: 'u
   if (message) return <AgentMessageNote message={message} at={item.at} />;
   return (
     // Your prompt sits on the right as a card, so the conversation reads like a chat.
-    <div className="flex justify-end">
+    <div className="flex flex-col items-end">
       <div
         className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5"
         data-remember-from={item.subagent ? undefined : 'user'}
@@ -376,6 +377,7 @@ function PromptItem({ item, sessionId }: { item: Extract<DisplayItem, { kind: 'u
         <LinkedRuns runs={runs} divided={briefs.length === 0} />
         <GithubAttached blocks={issues} at={item.at} divided={briefs.length === 0 && runs.length === 0} />
       </div>
+      {!item.subagent && <MidTurnReplyNote messageUuid={messageUuid(item.key)} />}
     </div>
   );
 }
