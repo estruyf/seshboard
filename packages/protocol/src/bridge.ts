@@ -1606,8 +1606,10 @@ export interface SeshboardBridge {
   onPreferencesChanged(
     listener: (preferences: Preferences) => void,
   ): () => void;
-  /** Seshboard → Settings… (⌘,) in the menu bar, or Check for Updates… (which opens About). */
-  onOpenSettings(listener: (section: "about" | "sync" | null) => void): () => void;
+  /** Seshboard → Settings… (⌘,) in the menu bar, Check for Updates… (which opens About), or a notification's click. */
+  onOpenSettings(
+    listener: (section: "about" | "sync" | "worktree-cleanup" | null) => void,
+  ): () => void;
   /** Help › Keyboard Shortcuts (⌘/) in the menu bar: open the shortcuts sheet, or close it. */
   onToggleShortcuts(listener: () => void): () => void;
   /** Read once when the page loads. */

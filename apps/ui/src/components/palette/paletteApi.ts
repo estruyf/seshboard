@@ -47,6 +47,8 @@ import { useSetup } from '../../state/setupStore.ts';
 import { openUsage } from '../../state/usageViewStore.ts';
 import { openUpcoming } from '../../state/upcomingStore.ts';
 import { openTriggers } from '../../state/triggersViewStore.ts';
+import { askToCleanUp } from '../../state/worktreeCleanupStore.ts';
+import { openSetting } from '../settingsSearch/openSetting.ts';
 import { turnAllAutomationOff, turnSchedulesOff, turnSchedulesOn, turnTriggersOff, turnTriggersOn } from '../../state/triggersActions.ts';
 import { openActivity } from '../../state/activityStore.ts';
 import { openToSchedule } from '../../state/schedulesStore.ts';
@@ -148,6 +150,8 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     manageProjects: () => manage(),
     openProject: (root, tab) => openProject(root, tab),
     cleanUpWorktrees: (root) => cleanUpWorktrees(root),
+    cleanUpAllWorktrees: () => askToCleanUp(),
+    openWorktreeCleanup: () => openSetting('worktree-cleanup'),
     memoryTransfer: (kind) => (kind === 'import-export' ? void importFromClaudeExport() : kind === 'paste' ? pasteFromClaudeApp() : copyForClaudeApp()),
     addProject: () => useProjects.getState().showAdd(true),
     checkClaudeUpdate: () => {

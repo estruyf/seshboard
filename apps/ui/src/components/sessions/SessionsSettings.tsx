@@ -29,6 +29,7 @@ import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Stepper } from '../ui/Stepper.tsx';
 import { Switch } from '../ui/Toggle.tsx';
+import { WorktreeCleanupSettings } from '../worktrees/WorktreeCleanupSettings.tsx';
 import { formatBytes } from '../worktrees/worktreeGroups.ts';
 import { CLAUDE_CLEANUP_DEFAULT, CleanupPeriodDialog, DeleteArchivedDialog, MoveToTrashDialog, type ProfileCleanup } from './SessionDialogs.tsx';
 import {
@@ -111,7 +112,7 @@ type Asking = { mode: 'turn-on' | 'shorter' | 'archive'; afterDays: number; due:
 
 /**
  * Settings › Projects and sessions: how long finished sessions stay in the sidebar, whether archived ones go to the Trash and when,
- * Claude Code's own clean-up per profile, and every session in one table to find, unarchive and delete.
+ * Claude Code's own clean-up per profile, cleaning up finished worktrees, and every session in one table to find, unarchive and delete.
  */
 export function SessionsSettings({ scrollRef }: { scrollRef: RefObject<HTMLDivElement | null> }) {
   const connection = useEngineConnection();
@@ -270,6 +271,8 @@ export function SessionsSettings({ scrollRef }: { scrollRef: RefObject<HTMLDivEl
           )}
         </div>
       </section>
+
+      <WorktreeCleanupSettings />
 
       <div ref={overviewRef} className="scroll-mt-4">
         <SessionOverview rows={rows} now={now} scrollRef={scrollRef} />
