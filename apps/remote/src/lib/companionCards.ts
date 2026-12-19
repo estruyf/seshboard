@@ -24,6 +24,16 @@ export function phoneCards(cards: readonly RemoteCompanionCard[], now: number): 
   return [...(brief ? [brief] : []), ...(skipped ? [skipped] : []), ...open].sort((a, b) => b.at - a.at).slice(0, STRIP_CARDS);
 }
 
+/**
+ * The one line a phone folds a companion's suggestions and cards into: what it says when there is one, else how many of
+ * each ("2 suggestions · 1 card"). Null with nothing to show.
+ */
+export function phoneWaitingLine(suggestions: ReadonlyArray<{ text: string }>, cards: ReadonlyArray<Pick<RemoteCompanionCard, 'title'>>): string | null {
+  if (suggestions.length + cards.length === 1) return (suggestions[0]?.text ?? cards[0]!.title).split('\n')[0]!;
+  const count = (n: number, one: string) => (n ? `${n} ${one}${n === 1 ? '' : 's'}` : null);
+  return [count(suggestions.length, 'suggestion'), count(cards.length, 'card')].filter(Boolean).join(' · ') || null;
+}
+
 /** A proposed duty, as its card carries it (Review and save, Save a new one, Update it). */
 export interface PhoneProposal {
   name: string;

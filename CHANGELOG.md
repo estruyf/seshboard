@@ -23,6 +23,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 - **Type to search as soon as Settings opens.** The Overview now starts with a big **Search settings** field, and the keyboard is already in it, so you can type right away. The results and keys are the same as before: ↑ ↓ to move, Enter to open, Esc to clear or close. On every other page, the search field stays at the top of the menu.
 - **A companion's chat shows only what matters.** When a job reports back, its card updates in place with **NEW**, and no extra line appears at the bottom of the chat. The job tray shows the progress: a state with something new has a dot, and the job's card there shows **NEW** until you open its thread, read it or mark it Done. Reading a session or marking it Done anywhere counts too, so a new message no longer brings back old jobs. Only a job's own reports count as new. The same goes for your phone.
+- **More room for a companion's messages on your phone.** The bars around a companion's chat are fewer: Activity is now in the ⋯ menu, the catch-up line only shows when there is something to review, and the job counts are one line with only the states that have a job (jobs from earlier days are in ⋯ › Earlier jobs). Its suggestions and cards fold into one line too; tap it to open them. Copy, Read, Listen and Reply under a message are icons on one line with its time.
 
 ### Fixed
 

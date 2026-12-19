@@ -10,6 +10,7 @@ import { LinkedText } from './LinkedText.tsx';
 import { CompanionBox, type BoxCompanion } from './CompanionParts.tsx';
 import { ReadAloudButton } from './ReadAloud.tsx';
 import { PhoneVisual } from './PhoneVisual.tsx';
+import { actionClass } from './messageActions.ts';
 import { toast } from './Toasts.tsx';
 
 /** What a companion's own chat adds to its items (#424, board 10): jobs, quotes, the filter and replies. */
@@ -44,6 +45,10 @@ export interface ItemReply {
   companion: ListedCompanion;
   onReply: (() => void) | null;
   onJump: (key: string) => void;
+  /** On a phone: the actions as icons on one line with the turn's time, and no Quote (Reply quotes the message). */
+  compact?: boolean;
+  /** The finished turn's time and length, at the start of that line. */
+  meta?: string | null;
 }
 
 /**
@@ -54,6 +59,7 @@ export interface ItemReply {
  * so a selection in them can be quoted too (`SelectionQuote`). Listen reads a finished reply aloud (`ReadAloud`).
  */
 export function ItemView({ item, results, live, onRead, onQuote, companionOf, onOpenSession, reply = null }: { reply?: ItemReply | null; item: TranscriptItem; results: ReturnType<typeof resultsByCall>; live: boolean; onRead?: () => void; onQuote?: (text: string) => void; /** The companion whose own session this is, for a message one sends (its box, not the dashed note). */ companionOf?: (sessionId: string) => BoxCompanion | null; onOpenSession?: ((sessionId: string) => void) | null }) {
+  const compact = reply?.compact ?? false;
   switch (item.kind) {
     case 'message':
       return <UserMessage message={item.message} companionOf={companionOf} onOpenSession={onOpenSession ?? null} reply={reply} />;
@@ -66,12 +72,17 @@ export function ItemView({ item, results, live, onRead, onQuote, companionOf, on
             <Markdown text={item.text} />
           </div>
           {!live && item.text && (
-            <div className="-ml-1.5 flex flex-wrap items-center gap-1">
-              <CopyButton text={item.text} label="Copy as Markdown" kind="reply" />
-              {onQuote && <QuoteButton onClick={() => onQuote(item.text)} />}
-              {onRead && <ReadButton onClick={onRead} />}
-              <ReadAloudButton id={item.key} text={item.text} />
-              {reply?.onReply && <ReplyButton onClick={reply.onReply} />}
+            <div className={compact ? '-mr-2.5 flex items-center justify-end' : '-ml-1.5 flex flex-wrap items-center gap-1'}>
+              {compact && reply?.meta && (
+                <span className="mr-auto min-w-0 truncate text-meta text-faint tabular-nums" data-turn-meta>
+                  {reply.meta}
+                </span>
+              )}
+              <CopyButton text={item.text} label="Copy as Markdown" kind="reply" compact={compact} />
+              {onQuote && !compact && <QuoteButton onClick={() => onQuote(item.text)} />}
+              {onRead && <ReadButton onClick={onRead} compact={compact} />}
+              <ReadAloudButton id={item.key} text={item.text} compact={compact} />
+              {reply?.onReply && <ReplyButton onClick={reply.onReply} compact={compact} />}
             </div>
           )}
         </div>
@@ -92,7 +103,7 @@ export function ItemView({ item, results, live, onRead, onQuote, companionOf, on
 }
 
 /** Copies a text as it is (Claude's reply as Markdown, your message). There is no hover on a phone, so it is always there, quiet. */
-function CopyButton({ text, label, kind }: { text: string; label: string; kind: 'reply' | 'message' }) {
+function CopyButton({ text, label, kind, compact = false }: { text: string; label: string; kind: 'reply' | 'message'; compact?: boolean }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -104,9 +115,9 @@ function CopyButton({ text, label, kind }: { text: string; label: string; kind: 
     }
   };
   return (
-    <button type="button" onClick={() => void copy()} aria-label={copied ? 'Copied' : label} className="flex min-h-8 w-fit items-center gap-1 rounded-md px-1.5 text-meta text-faint hover:bg-border/50 hover:text-text pointer-fine:min-h-6" data-remote-copy={kind}>
-      {copied ? <Check className="size-3.5 text-ok" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-      {copied ? 'Copied' : 'Copy'}
+    <button type="button" onClick={() => void copy()} aria-label={copied ? 'Copied' : label} className={`${actionClass(compact)} text-faint`} data-remote-copy={kind}>
+      {copied ? <Check className={`${compact ? 'size-4' : 'size-3.5'} text-ok`} aria-hidden /> : <Copy className={compact ? 'size-4' : 'size-3.5'} aria-hidden />}
+      {!compact && (copied ? 'Copied' : 'Copy')}
     </button>
   );
 }
@@ -114,7 +125,7 @@ function CopyButton({ text, label, kind }: { text: string; label: string; kind: 
 /** Quote: the whole reply into the message box, as a quote. Quiet, beside Copy under a finished reply. */
 function QuoteButton({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} aria-label="Quote in message" className="flex min-h-8 w-fit items-center gap-1 rounded-md px-1.5 text-meta text-faint hover:bg-border/50 hover:text-text pointer-fine:min-h-6" data-remote-quote>
+    <button type="button" onClick={onClick} aria-label="Quote in message" className={`${actionClass(false)} text-faint`} data-remote-quote>
       <TextQuote className="size-3.5" aria-hidden />
       Quote
     </button>
@@ -122,11 +133,11 @@ function QuoteButton({ onClick }: { onClick: () => void }) {
 }
 
 /** Read: the turn's replies in full, in a sheet (`ReadSheet`). Quiet, beside Copy under a finished reply. */
-function ReadButton({ onClick }: { onClick: () => void }) {
+function ReadButton({ onClick, compact = false }: { onClick: () => void; compact?: boolean }) {
   return (
-    <button type="button" onClick={onClick} className="flex min-h-8 w-fit items-center gap-1 rounded-md px-1.5 text-meta text-faint hover:bg-border/50 hover:text-text pointer-fine:min-h-6" data-remote-read>
-      <BookOpen className="size-3.5" aria-hidden />
-      Read
+    <button type="button" onClick={onClick} aria-label={compact ? 'Read' : undefined} className={`${actionClass(compact)} text-faint`} data-remote-read>
+      <BookOpen className={compact ? 'size-4' : 'size-3.5'} aria-hidden />
+      {!compact && 'Read'}
     </button>
   );
 }
@@ -201,8 +212,8 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
       </div>
       {(text || reply?.onReply) && (
         <div className="flex justify-end">
-          {reply?.onReply && <ReplyButton onClick={reply.onReply} />}
-          {text && <CopyButton text={text} label="Copy message" kind="message" />}
+          {reply?.onReply && <ReplyButton onClick={reply.onReply} compact={reply.compact} />}
+          {text && <CopyButton text={text} label="Copy message" kind="message" compact={reply?.compact} />}
         </div>
       )}
     </div>

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { Square, Volume2 } from 'lucide-react';
 import { speakableParts } from '../lib/speech.ts';
+import { actionClass } from './messageActions.ts';
 import { toast } from './Toasts.tsx';
 
 /**
@@ -56,7 +57,7 @@ function speak(key: string, text: string) {
 }
 
 /** Read aloud under a finished reply, and Stop while it speaks. Quiet, beside Copy. */
-export function ReadAloudButton({ id, text }: { id: string; text: string }) {
+export function ReadAloudButton({ id, text, compact = false }: { id: string; text: string; compact?: boolean }) {
   const current = useSyncExternalStore(subscribe, () => speaking);
   if (!canSpeak()) return null;
   const on = current === id;
@@ -65,11 +66,12 @@ export function ReadAloudButton({ id, text }: { id: string; text: string }) {
       type="button"
       onClick={() => (on ? stopSpeaking() : speak(id, text))}
       aria-pressed={on}
-      className={`flex min-h-8 w-fit items-center gap-1 rounded-md px-1.5 text-meta hover:bg-border/50 hover:text-text pointer-fine:min-h-6 ${on ? 'text-accent-ink' : 'text-faint'}`}
+      aria-label={compact ? (on ? 'Stop' : 'Listen') : undefined}
+      className={`${actionClass(compact)} ${on ? 'text-accent-ink' : 'text-faint'}`}
       data-remote-read-aloud={on ? 'speaking' : 'idle'}
     >
-      {on ? <Square className="size-3.5" aria-hidden /> : <Volume2 className="size-3.5" aria-hidden />}
-      {on ? 'Stop' : 'Listen'}
+      {on ? <Square className={compact ? 'size-4' : 'size-3.5'} aria-hidden /> : <Volume2 className={compact ? 'size-4' : 'size-3.5'} aria-hidden />}
+      {!compact && (on ? 'Stop' : 'Listen')}
     </button>
   );
 }
