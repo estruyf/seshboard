@@ -1622,7 +1622,7 @@ const quitApp = () => (smokeOutDir ? (quitRecorded = true) : app.quit());
 /** Set once the app is quitting, so closing its windows on the way out doesn't ask again. */
 let quitting = false;
 
-function openSettings(section: 'about' | 'sync' | null = null): void {
+function openSettings(section: 'about' | 'sync' | 'worktree-cleanup' | null = null): void {
   sendToWindow(showWindow(), IpcChannel.openSettings, section, { latestOnly: true });
 }
 
@@ -22177,6 +22177,7 @@ app.whenReady().then(() => {
     openSession,
     openUpcoming: (scheduleId) => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'upcoming', filter: null, scheduleId } satisfies MainWindowRequest),
     openSyncSettings: () => openSettings('sync'),
+    openWorktreeCleanup: () => openSettings('worktree-cleanup'),
     // Which sync issues were notified, so a restart doesn't notify them again (a scripted run keeps them in memory).
     syncNotified: {
       load: () => {

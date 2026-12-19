@@ -251,6 +251,17 @@ export function settingsIndex(): SettingEntry[] {
       target: '[data-claude-cleanup]',
       fallback: '[data-sessions-settings]',
     },
+    {
+      id: 'worktree-cleanup',
+      page: 'sessions',
+      label: 'Clean up worktrees by themselves',
+      detail: 'Removes worktrees whose work is merged, on a schedule, in all your projects. Off until you turn it on.',
+      keywords: 'worktree automatic remove merged finished disk space weekly daily schedule run now preview history',
+      target: '[data-cleanup-enabled]',
+    },
+    { id: 'worktree-cleanup-when', page: 'sessions', label: 'Clean up worktrees: when', detail: 'Every day, or every week on a day, at a time.', keywords: 'worktree schedule time day weekly daily', target: '[data-cleanup-repeat]' },
+    { id: 'worktree-cleanup-after', page: 'sessions', label: 'Clean up worktrees: only after', detail: 'Days without activity before a worktree may go.', keywords: 'worktree inactive days old', target: '[data-cleanup-after]' },
+    { id: 'worktree-cleanup-branches', page: 'sessions', label: 'Also delete merged branches', detail: 'The local branch goes with its worktree. A recovery ref keeps its commits.', keywords: 'worktree branch delete merged recovery ref clean up', target: '[data-cleanup-branches]' },
     { id: 'all-sessions', page: 'sessions', label: 'All sessions', detail: 'Every session, grouped by month, with filters. Reopen them or move them to the ' + trash + '.', keywords: 'manage overview table disk size unarchive', target: '[data-session-manager]' },
 
     // Projects

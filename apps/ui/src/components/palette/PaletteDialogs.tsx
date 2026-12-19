@@ -22,6 +22,7 @@ import { ImportDialog } from '../memory/ImportDialog.tsx';
 import { RememberDialog } from '../memory/RememberDialog.tsx';
 import { PromptEditor } from '../savedPrompts/PromptEditor.tsx';
 import { ShareDialog } from '../memory/ShareDialog.tsx';
+import { CleanUpNowDialog } from '../worktrees/CleanUpNowDialog.tsx';
 import { RenameProjectDialog } from '../projects/RenameProjectDialog.tsx';
 import { GithubStartDialog } from '../github/GithubStartDialog.tsx';
 import { RenameSessionDialog } from '../RenameSessionDialog.tsx';
@@ -86,6 +87,8 @@ export function PaletteDialogs() {
       return <RenameSessionDialog sessionId={dialog.sessionId} title={dialog.title} onClose={close} />;
     case 'rename-project':
       return <RenameProjectDialog root={dialog.root} onClose={close} />;
+    case 'clean-up-worktrees':
+      return <CleanUpNowDialog onClose={close} />;
     case 'github-start':
       return <GithubStartDialog type={dialog.type} root={dialog.root} onClose={close} />;
     case 'prompt-editor':
