@@ -1,6 +1,7 @@
 import { parseCompanionReply, parseRunBriefs, type SessionSummary } from '@seshboard/protocol/client';
 import type { DisplayItem } from '../transcript/displayItems.ts';
 import { matches } from '../../lib/shortcuts.ts';
+import { companionOfFolder } from '../../state/companions.ts';
 
 /** `older` is ↑ (further back), `newer` is ↓ (towards your draft). */
 export type HistoryDirection = 'older' | 'newer';
@@ -140,13 +141,15 @@ export function sessionHistory(items: readonly DisplayItem[]): string[] {
 const NEW_SESSION_HISTORY_MAX = 100;
 
 /**
- * New session's history, newest first: the first message of each session you started yourself. A session a pipeline,
- * an agent, a trigger or a companion started holds no prompt you typed.
- * shortcut: the engine keeps a first prompt on one line and cut at 500 characters, so a long or multi-line one comes
- * back that way; keep the prompts New session sends if that matters.
+ * New session's history, newest first: the first message of each session. Left out: sessions under another one (a
+ * pipeline's steps, an orchestrator's workers, a fork), ones an agent, a companion or another device started, and a
+ * companion's own chat (`companionFolders`), whose first message Seshboard wrote. A trigger's or schedule's session has
+ * no mark of its own, so its prompt is in the list: you wrote that prompt too.
+ * shortcut: the engine keeps a first prompt on one line and cut at 500 characters, with its files and pictures as text,
+ * so a long or multi-line one comes back that way; keep the prompts New session sends if that matters.
  */
-export function newSessionHistory(sessions: Iterable<SessionSummary>): string[] {
-  const own = [...sessions].filter((s) => s.firstPrompt?.trim() && !s.parentId && !s.startedBy && !s.startedByAgent && !s.startedByCompanion);
+export function newSessionHistory(sessions: Iterable<SessionSummary>, companionFolders: ReadonlyArray<{ folder: string }> = []): string[] {
+  const own = [...sessions].filter((s) => s.firstPrompt?.trim() && !s.parentId && !s.startedBy && !s.startedByAgent && !s.startedByCompanion && !companionOfFolder(s.projectRoot, companionFolders));
   own.sort((a, b) => (b.createdAt ?? b.updatedAt) - (a.createdAt ?? a.updatedAt));
   return [...new Set(own.map((s) => s.firstPrompt!))].slice(0, NEW_SESSION_HISTORY_MAX);
 }

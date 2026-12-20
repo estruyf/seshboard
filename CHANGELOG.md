@@ -6,7 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
-- **↑ in New session brings back an earlier message.** In the empty box, ↑ goes through the first message of each session you started, newest first. ↓ goes forward again, and Esc puts back what you were typing.
+- **↑ in New session brings back an earlier message.** At the start of the box, ↑ goes through the first message of each session you started, newest first. ↓ goes forward again, and Esc puts back what you were typing.
 
 - **The rail opens the same companion chat as Sessions**, here or on a paired computer. Switch between Inbox and Board in the header. Your sidebar stays put and notifications continue as usual.
 

@@ -129,7 +129,8 @@ function LocalNewSession() {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const sessions = useSessions((s) => s.sessions);
-  const promptHistory = useMemo(() => newSessionHistory(sessions.values()), [sessions]);
+  const companionFolders = useProjects((s) => s.companionFolders);
+  const promptHistory = useMemo(() => newSessionHistory(sessions.values(), companionFolders), [sessions, companionFolders]);
   const baseRows = useRows((s) => s.rows);
   const select = useSessions((s) => s.select);
   const models = useHosts((s) => s.models);
@@ -1999,7 +2000,8 @@ function LocalNewSession() {
               savedPrompts={{ root: cwd && !question ? cwd : null, projectName: projectName ?? 'This project' }}
               links={{ sessionId: null, root: cwd }}
               // ↑ brings back the first message of a session you started earlier.
-              history={promptHistory}
+              // Not while editing a queued or scheduled prompt: that box holds one message already.
+              history={fromLater || fromSchedule ? undefined : promptHistory}
               projectTags={
                 tagging
                   ? {

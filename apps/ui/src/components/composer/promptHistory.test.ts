@@ -181,8 +181,19 @@ describe('newSessionHistory', () => {
       summary('d', 4, null),
       summary('e', 5, 'step two', { parentId: 'b' }),
       summary('f', 6, 'brief', { startedByAgent: 'b' }),
-      summary('g', 7, 'from a trigger', { startedBy: 'trigger' }),
+      summary('g', 7, 'from the phone', { startedBy: 'iPhone' }),
+      summary('h', 8, 'from a companion', { startedByCompanion: 'c1' }),
+      summary('i', 9, '   '),
+      summary('j', 10, 'You were just set up in Seshboard.', { projectRoot: '/home/me/.seshboard/companions/smokey' }),
+      { ...summary('k', 0, 'no start time'), createdAt: null, updatedAt: 11 },
     ];
-    expect(newSessionHistory(sessions)).toEqual(['add a test', 'fix the build']);
+    expect(newSessionHistory(sessions, [{ folder: '/home/me/.seshboard/companions/smokey' }])).toEqual(['no start time', 'add a test', 'fix the build']);
+  });
+
+  it('keeps the newest 100', () => {
+    const many = Array.from({ length: 120 }, (_, i) => summary(`s${i}`, i, `prompt ${i}`));
+    const list = newSessionHistory(many);
+    expect(list).toHaveLength(100);
+    expect(list[0]).toBe('prompt 119');
   });
 });

@@ -20012,7 +20012,6 @@ async function runHistoryStep(win: BrowserWindow): Promise<string> {
   if (!restored) return `↓ did not put the draft back (${JSON.stringify(afterDown.value.slice(0, 60))})`;
   if (afterDown.said.trim() !== 'Back to your draft') return `↓ announced ${JSON.stringify(afterDown.said)}`;
   if (left !== '') return 'could not empty the message box afterwards';
-
   return `ok: ↑ brought back the last of ${afterUp.total} messages, ↓ put the draft back, nothing sent`;
 }
 
