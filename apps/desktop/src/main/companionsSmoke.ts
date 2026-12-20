@@ -924,8 +924,10 @@ async function returnToGeneral(win: BrowserWindow, ownId: string): Promise<boole
   const chat = `document.querySelector('[data-current-session="${ownId}"]')`;
   const general = `${chat}?.querySelector('[data-inbox-thread="general"]')`;
   await doneFilter(win, `${chat}?.querySelector('[data-companion-inbox]')`, false);
-  await js(win, `${chat}?.querySelector('[data-companion-thread-back]')?.click()`);
-  if (!(await waitInPage(win, `!!${general}?.offsetWidth`, 3_000))) return false;
+  const back = `${chat}?.querySelector('[data-companion-thread-back]')?.click()`;
+  await js(win, back);
+  // Just after the window got narrow, Back is not there yet and the list is about to go: press it once it shows.
+  if (!(await waitInPage(win, `!!${general}?.offsetWidth || (${back}, false)`, 3_000))) return false;
   await js(win, `${general}.click()`);
   return waitInPage(win, `!${chat}?.querySelector('[data-companion-thread]') && !!${chat}?.querySelector('[data-general-thread]')`, 3_000);
 }
