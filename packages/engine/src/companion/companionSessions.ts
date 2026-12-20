@@ -207,12 +207,16 @@ export function inFolders(session: Pick<CompanionSession, 'cwd' | 'projectRoot'>
 
 const URGENCY: Record<CompanionStatus, number> = { 'needs-you': 0, working: 1, error: 2, unread: 3, background: 4, idle: 5, stopped: 6 };
 
-/** The sessions for some folders: what needs you first, then what is working, then the most recent. */
+/**
+ * The sessions for some folders: what needs you first, then what is working, then the most recent. Past `limit`, what
+ * needs you or works stays, and the rest are the newest: many old unread sessions don't push out the one you just used.
+ */
 export function sessionsFor(all: readonly CompanionSession[], folders: readonly string[], limit = 50): CompanionSession[] {
-  return all
-    .filter((s) => inFolders(s, folders))
-    .sort((a, b) => URGENCY[a.status] - URGENCY[b.status] || b.updatedAt - a.updatedAt)
-    .slice(0, limit);
+  const inScope = all.filter((s) => inFolders(s, folders));
+  const urgent = (s: CompanionSession) => s.status === 'needs-you' || s.status === 'working';
+  const newest = [...inScope].sort((a, b) => b.updatedAt - a.updatedAt);
+  const kept = new Set([...newest.filter(urgent), ...newest].map((s) => s.id).filter((id, i, ids) => ids.indexOf(id) === i).slice(0, limit));
+  return inScope.filter((s) => kept.has(s.id)).sort((a, b) => URGENCY[a.status] - URGENCY[b.status] || b.updatedAt - a.updatedAt);
 }
 
 /** The prompts of these sessions, oldest first. */

@@ -390,6 +390,21 @@ describe('session matching', () => {
     );
     expect(list.map((s) => s.id)).toEqual(['ask', 'busy', 'old', 'new']);
   });
+
+  it('past the limit keeps what needs you or works, then the newest, not old unread ones', () => {
+    const base = { title: '', cwd: '/repo', projectRoot: '/repo', branch: null, inApp: true };
+    const list = sessionsFor(
+      [
+        { ...base, id: 'unread-old', status: 'unread', updatedAt: 1 },
+        { ...base, id: 'unread-older', status: 'unread', updatedAt: 0 },
+        { ...base, id: 'just-used', status: 'idle', updatedAt: 9 },
+        { ...base, id: 'busy-old', status: 'working', updatedAt: -5 },
+      ],
+      [],
+      2,
+    );
+    expect(list.map((s) => s.id)).toEqual(['busy-old', 'just-used']);
+  });
 });
 
 describe('which sessions are listed', () => {
