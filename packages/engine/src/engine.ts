@@ -3370,8 +3370,11 @@ export function createEngine(options: EngineOptions): Engine {
     // A stand-in an orchestrator started tells it how the turn ended, as a real session's does.
     if (state === 'idle' && outcome) orchestrator.turnEnded(sessionId, outcome, null);
     if (state === 'idle' && outcome) companions.turnEnded(sessionId, outcome, null);
-    if (state === 'closed') smokeHosts.delete(sessionId);
-    else smokeHosts.set(sessionId, info);
+    if (state === 'closed') {
+      smokeHosts.delete(sessionId);
+      // The cards its tools raised (`smokeSessionTool`) go with it, as a real session's do: nobody can answer them any more.
+      hosts.close(sessionId);
+    } else smokeHosts.set(sessionId, info);
     if (fast || before?.model === SMOKE_FAST_MODEL.value) broadcast('models.changed', { models: withStandInModel(hosts.listModels()) });
     awakeForLink(info);
     awake.update(sessionId, info);
