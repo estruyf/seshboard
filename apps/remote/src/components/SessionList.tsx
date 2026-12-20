@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { doneQuestion } from '../lib/background.ts';
 import { CalendarClock, ChevronRight, CircleDashed, House, ListTree, MoreHorizontal, NotebookPen, Plus, Search, X } from 'lucide-react';
 import { REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PIPELINES } from '@seshboard/protocol/remote-client';
 import type { ConnectionState } from '../lib/connection.ts';
@@ -258,6 +259,9 @@ export function SessionList({
     const client = clientOf(session);
     if (!client) return;
     const run = treeRun(session);
+    // One that still works asks first: the computer stops it, then moves it to Done. A run's tree says so itself.
+    const question = run ? null : doneQuestion(session);
+    if (question && !confirm(question)) return;
     const sessionId = session.sessionId;
     const flags = (archived: boolean) => (run ? client.call('runs.archive', { runId: run.run.id, archived }) : client.call('session.setFlags', { sessionId, archived }));
     void flags(true)
@@ -696,6 +700,7 @@ function SessionRow({
         aria-current={selected ? 'page' : undefined}
         data-remote-session={session.sessionId}
         data-remote-session-computer={session.computer}
+        data-remote-session-status={session.status}
         data-remote-run-row={session.runRow || undefined}
         data-remote-nav="row"
         data-remote-profile={profile?.id}

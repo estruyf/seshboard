@@ -3,6 +3,8 @@ import type { EngineClient } from '../../engine/connection.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { isActiveHost, useHosts } from '../../state/hostsStore.ts';
 import { stopRun, usePipelines } from '../../state/pipelinesStore.ts';
+import { useComputers } from '../../state/computersStore.ts';
+import { remoteRows } from '../../state/remoteRows.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { isRunRowId } from '../../state/runSelection.ts';
 import { runGoesOn, treeRunsOf } from '../../state/runTree.ts';
@@ -23,12 +25,21 @@ export function needsStop(data: SessionRowData): boolean {
 /** Asks to stop the session, then runs `archive`. */
 export const askStopArchive = (data: SessionRowData, archive: () => void) => useStopArchive.setState({ request: { data, archive } });
 
+/** A session's sidebar row, of this computer or another (`sessionId` is then its `remoteRowId`). */
+function rowOf(sessionId: string): SessionRowData | undefined {
+  const local = useRows.getState().byId.get(sessionId);
+  if (local) return local;
+  const { status, lists, done } = useComputers.getState();
+  return remoteRows(status?.computers ?? [], lists, done).find((row) => row.id === sessionId);
+}
+
 /**
- * Mark done from inside a session (the palette, the catch-up card): one that still works asks to stop first, as the
- * sidebar does. Marked done while it works, it would come back to the list when its turn ends.
+ * Mark done from inside a session (the palette, the catch-up card, another computer's session menu): one that still
+ * works asks to stop first, as the sidebar does. Marked done while it works, it would come back to the list when its
+ * turn ends. A session on another computer goes by its `remoteRowId`.
  */
 export function archiveOpenSession(sessionId: string, archive: () => void): void {
-  const row = useRows.getState().byId.get(sessionId);
+  const row = rowOf(sessionId);
   if (row && needsStop(row)) askStopArchive(row, archive);
   else archive();
 }

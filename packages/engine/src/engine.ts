@@ -1,3 +1,4 @@
+import { stopBeforeDone } from './host/stopBeforeDone.ts';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -4917,10 +4918,16 @@ export function createEngine(options: EngineOptions): Engine {
       },
       markRead: (sessionId) => sessions.markViewed(sessionId),
       markUnread: (sessionId) => sessions.markUnviewed(sessionId),
-      setFlags: (sessionId, flags) => {
+      setFlags: async (sessionId, flags) => {
+        if (flags.archived === true) await stopBeforeDone(sessionId, hosts, () => catchUp.interrupt(sessionId));
         sessions.setFlags(sessionId, flags);
-        // Archived: a trigger's issue loses its working or needs input label.
-        if (flags.archived === true) triggerWatcher?.released(sessionId);
+        // Archived, as on this computer: background tasks end, a trigger's issue loses its working or needs input label,
+        // and its checks stop being followed.
+        if (flags.archived === true) {
+          endBackgroundWork(sessionId);
+          triggerWatcher?.released(sessionId);
+          checksWatcher.release(sessionId);
+        }
       },
       setModel: (sessionId, model) => hosts.setModel(sessionId, model),
       setEffort: (sessionId, effort) => hosts.setEffort(sessionId, effort),

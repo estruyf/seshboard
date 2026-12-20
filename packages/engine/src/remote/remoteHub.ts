@@ -344,7 +344,8 @@ export interface RemoteHubOptions {
   markRead(sessionId: string): void;
   /** Unread again, as before it was read: Undo after Mark as read. */
   markUnread(sessionId: string): void;
-  setFlags(sessionId: string, flags: { pinned?: boolean; archived?: boolean }): void;
+  /** Done stops a turn that still goes on first, so it may take a moment. */
+  setFlags(sessionId: string, flags: { pinned?: boolean; archived?: boolean }): void | Promise<void>;
   setModel(sessionId: string, model: string | null): Promise<void>;
   setEffort(sessionId: string, effort: Effort | null): Promise<void>;
   setPermissionMode(sessionId: string, mode: PermissionMode): Promise<void>;
@@ -1209,7 +1210,7 @@ export class RemoteHub {
   private async reopen(sessionId: string): Promise<void> {
     const run = this.options.pipelines?.runs().find((r) => r.run.parentSessionId === sessionId);
     if (run) await this.requirePipelines().archive(run.run.id, false);
-    else this.options.setFlags(sessionId, { archived: false });
+    else await this.options.setFlags(sessionId, { archived: false });
   }
 
   private projectName(root: string): string {
@@ -1687,7 +1688,7 @@ export class RemoteHub {
         if (!undo) this.checkSession(sessionId);
         if (archived === true) this.archivedFromPhone.set(sessionId, { deviceId: device.id, at: Date.now() });
         else if (archived === false) this.archivedFromPhone.delete(sessionId);
-        this.options.setFlags(sessionId, { ...(pinned !== undefined ? { pinned } : {}), ...(archived !== undefined ? { archived } : {}) });
+        await this.options.setFlags(sessionId, { ...(pinned !== undefined ? { pinned } : {}), ...(archived !== undefined ? { archived } : {}) });
         this.sessionsChanged();
         return {};
       },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backgroundKind, backgroundLine, backgroundSummary, inBackground } from './background.ts';
+import { backgroundKind, backgroundLine, backgroundSummary, inBackground, doneQuestion } from './background.ts';
 
 const task = (type: string) => ({ type });
 
@@ -28,5 +28,15 @@ describe('inBackground', () => {
   it('says what runs when the computer says', () => {
     expect(backgroundLine([task('local_bash')])).toBe('1 background command running');
     expect(backgroundLine(undefined)).toBe('Running in the background');
+  });
+});
+
+describe('doneQuestion', () => {
+  it('asks for a session that works, waits for you or runs tasks, and not for an idle one', () => {
+    expect(doneQuestion({ title: 'Fix login', status: 'working' })).toBe('Stop it and mark it done? “Fix login” is still working. It is stopped first, then moved to Done.');
+    expect(doneQuestion({ title: 'Fix login', status: 'needs-you' })).toContain('is waiting for you');
+    expect(doneQuestion({ title: 'Fix login', status: 'idle', background: [{ taskId: 't', type: 'shell' } as never] })).toContain('running tasks in the background');
+    expect(doneQuestion({ title: 'Fix login', status: 'idle' })).toBeNull();
+    expect(doneQuestion(null)).toBeNull();
   });
 });

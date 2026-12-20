@@ -50,5 +50,17 @@ export function inBackground(session: Pick<RemoteSession, 'status' | 'background
   return session.status === 'background' || Boolean(session.background?.length);
 }
 
+/**
+ * What Done asks first for a session that still works, waits for you or runs tasks in the background, as the computer's
+ * Stop and mark done does; null to mark it done at once. The computer stops it before it moves it to Done.
+ */
+export function doneQuestion(session: Pick<RemoteSession, 'title' | 'status' | 'background'> | null): string | null {
+  if (!session) return null;
+  const title = session.title.length > 60 ? `${session.title.slice(0, 59)}…` : session.title;
+  if (session.status === 'working' || session.status === 'needs-you') return `Stop it and mark it done? “${title}” is ${session.status === 'needs-you' ? 'waiting for you' : 'still working'}. It is stopped first, then moved to Done.`;
+  if (inBackground(session)) return `Stop it and mark it done? “${title}” is still running tasks in the background. They are stopped, then it is moved to Done.`;
+  return null;
+}
+
 /** The line at the end of the conversation while it runs in the background: what runs, when the computer says. */
 export const backgroundLine = (tasks: readonly Pick<BackgroundTask, 'type'>[] | undefined): string => (tasks?.length ? `${backgroundSummary(tasks)} running` : 'Running in the background');

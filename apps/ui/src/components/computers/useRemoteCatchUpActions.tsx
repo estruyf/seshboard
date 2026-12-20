@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useSessions } from '../../state/sessionsStore.ts';
+import { archiveOpenSession } from '../sidebar/StopAndArchive.tsx';
 import type { CatchUp, Computer, Contract, RpcClient } from '@seshboard/protocol/client';
 import { useCatchUp } from '../../state/catchUpStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
@@ -48,10 +50,14 @@ export function useRemoteCatchUpActions({
       case 'reply':
         return useDrafts.getState().requestFocus(draftKey);
       case 'archive': {
-        // As here: on to the next session to go through, worked out while this one is still listed.
-        const order = passOrderNow();
-        setRemoteFlags(client, computer.id, sessionId, { archived: true, pinned: false });
-        moveOn(remoteRowId({ computerId: computer.id, sessionId }), 'done', order);
+        // As here: background tasks still running there ask to stop first, then on to the next session to go
+        // through, worked out while this one is still listed.
+        const rowId = remoteRowId({ computerId: computer.id, sessionId });
+        archiveOpenSession(rowId, () => {
+          const order = passOrderNow();
+          setRemoteFlags(client, computer.id, sessionId, { archived: true, pinned: false });
+          if (useSessions.getState().selectedId === rowId) moveOn(rowId, 'done', order);
+        });
         return;
       }
     }
