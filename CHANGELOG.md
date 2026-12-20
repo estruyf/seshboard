@@ -7,6 +7,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 ### Added
 
 - **Open the files of a project from a session on another computer, or on your phone.** When Claude names a file there, such as `src/app.ts:12` or `plans/week.zwo`, click or tap the path to see it, as in a session here. Only paths that computer opens are links. It shows files in the session's project folder or worktree, and never files that git ignores or that usually hold secrets, such as `.env` and private keys. Both computers need this version.
+
 - **The rail opens the same companion chat as Sessions**, here or on a paired computer. Switch between Inbox and Board in the header. Your sidebar stays put and notifications continue as usual.
 
 - **A companion’s inbox** puts questions first and gives each job its own thread with a short summary, new messages and live progress, here and on paired computers. Switch to Board to see jobs by state, or queue, steer or send a reply now while a session works.
@@ -23,7 +24,6 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 ### Changed
 
 - **Writing to a session in Done from your phone brings it back**, as it does on your computer. Before, the phone said "No such session" until you reopened it by hand.
-
 - **Type to search as soon as Settings opens.** The Overview now starts with a big **Search settings** field, and the keyboard is already in it, so you can type right away. The results and keys are the same as before: ↑ ↓ to move, Enter to open, Esc to clear or close. On every other page, the search field stays at the top of the menu.
 - **A companion's chat shows only what matters.** When a job reports back, its card updates in place with **NEW**, and no extra line appears at the bottom of the chat. The job tray shows the progress: a state with something new has a dot, and the job's card there shows **NEW** until you open its thread, read it or mark it Done. Reading a session or marking it Done anywhere counts too, so a new message no longer brings back old jobs. Only a job's own reports count as new. The same goes for your phone.
 - **More room for a companion's messages on your phone.** The bars around a companion's chat are fewer: Activity is now in the ⋯ menu, the catch-up line only shows when there is something to review, and the job counts are one line with only the states that have a job (jobs from earlier days are in ⋯ › Earlier jobs). Its suggestions and cards fold into one line too; tap it to open them. Copy, Read, Listen and Reply under a message are icons on one line with its time.
