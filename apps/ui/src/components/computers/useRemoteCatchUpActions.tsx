@@ -50,7 +50,7 @@ export function useRemoteCatchUpActions({
       case 'reply':
         return useDrafts.getState().requestFocus(draftKey);
       case 'archive': {
-        // As here: background tasks still running there ask to stop first, then on to the next session to go
+        // As here: a session still working there asks to stop first, then on to the next session to go
         // through, worked out while this one is still listed.
         const rowId = remoteRowId({ computerId: computer.id, sessionId });
         archiveOpenSession(rowId, () => {
