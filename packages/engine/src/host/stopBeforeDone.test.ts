@@ -23,6 +23,12 @@ describe('stopBeforeDone', () => {
     expect(calls).toEqual([]);
   });
 
+  it('stops a host that is busy outside a turn, without ending a catch-up', async () => {
+    const { hosts, calls } = fakeHosts(false, 2);
+    expect(await stopBeforeDone('s1', hosts, () => calls.push('catch-up'))).toBe(true);
+    expect(calls).toEqual(['interrupt s1 hold stop']);
+  });
+
   it('stops the turn with its tasks and waits until it no longer works', async () => {
     const { hosts, calls } = fakeHosts(true, 3);
     expect(await stopBeforeDone('s1', hosts, () => calls.push('catch-up'))).toBe(true);

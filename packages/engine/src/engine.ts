@@ -4919,7 +4919,8 @@ export function createEngine(options: EngineOptions): Engine {
       markRead: (sessionId) => sessions.markViewed(sessionId),
       markUnread: (sessionId) => sessions.markUnviewed(sessionId),
       setFlags: async (sessionId, flags) => {
-        if (flags.archived === true) await stopBeforeDone(sessionId, hosts, () => catchUp.interrupt(sessionId));
+        // The phone asked before: a stop that fails still marks it done.
+        if (flags.archived === true) await stopBeforeDone(sessionId, hosts, () => catchUp.interrupt(sessionId)).catch((e: Error) => log('warn', `Done from another device: stopping ${sessionId} failed: ${e.message}`));
         sessions.setFlags(sessionId, flags);
         // Archived, as on this computer: background tasks end, a trigger's issue loses its working or needs input label,
         // and its checks stop being followed.
