@@ -88,13 +88,17 @@ export function StopArchiveDialog() {
       confirmLabel={stoppable ? 'Stop and mark done' : 'Mark done'}
       data={{ 'data-stop-archive-confirm': stoppable ? 'stop' : 'archive' }}
       onConfirm={async () => {
-        if (stoppable && (working || data.remote)) {
+        // The row as it is now: a session that went idle, or started a turn, while the question was open.
+        const now = data.remote ? data : (useRows.getState().byId.get(data.id) ?? data);
+        const nowWorking = rowStatus(now) === 'running' || rowStatus(now) === 'needs-you';
+        if (stoppable && (nowWorking || data.remote)) {
           await stopSession(client, data, true);
           if (!data.remote) await untilStopped(data.id);
         }
         archive();
       }}
-      onClose={() => useStopArchive.setState({ request: null })}
+      // Only its own: a confirm still stopping one session must not close the question asked about the next.
+      onClose={() => useStopArchive.setState((s) => (s.request === request ? { request: null } : s))}
     />
   );
 }

@@ -203,6 +203,7 @@ import { ProviderUsage } from '../providers/ProviderUsage.tsx';
 import { hasPlanUsage } from '../providers/quotaText.ts';
 import { archiveSessions } from '../drafts/ArchiveDraftDialog.tsx';
 import { archiveOpenSession } from '../sidebar/StopAndArchive.tsx';
+import { archiveTree } from '../pipelines/RunTreeDialogs.tsx';
 import { ProviderSessionControls } from '../providers/ProviderSessionControls.tsx';
 import { ReadOnlyNotice } from '../providers/ReadOnlyNotice.tsx';
 import { useProvider, useProviderQuota, useProviderReadiness } from '../../state/providersStore.ts';
@@ -3024,7 +3025,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   onTools: () => useOverlay.getState().show('tools'),
                   lastReply,
                   onOpenCli: activeHost || !client ? null : () => void openInProviderCli(client, sessionId).catch((e: Error) => setActionError(e.message)),
-                  onArchive: () => archiveOpenSession(sessionId, () => archiveSessions([{ id: sessionId, title }], () => void client?.call('sessions.setFlags', { sessionId, archived: true }).catch((e: Error) => setActionError(e.message)))),
+                  onArchive: () => archiveTree(sessionId, true, title) || archiveOpenSession(sessionId, () => archiveSessions([{ id: sessionId, title }], () => void client?.call('sessions.setFlags', { sessionId, archived: true }).catch((e: Error) => setActionError(e.message)))),
                 }
               : null
           }

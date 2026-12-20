@@ -26,8 +26,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
-- **Mark as done inside a session works like the sidebar's Done.** A session that still works, waits for you or runs background tasks asks to stop first. Before, it went to Done, kept working and came back to the list when its turn ended. This goes for the palette, the catch-up card and another agent's menu.
-
+- **Mark as done inside a session works like the sidebar's Done.** A session that still works, waits for you or runs background tasks asks to stop first. Before, it went to Done, kept working and came back to the list when its turn ended. This goes for the palette, the catch-up card and the ⋯ menu of a Copilot or Codex session. A session that failed now goes to Done too.
 - **Closing the last tab no longer closes a session's browser.** The panel stays open on a new tab with your favourites, at the size it had. Close it with its own **×**. **⌘W** on a new tab, also with a favourite focused, now closes that tab and never the window.
 - **A middle click on a browser tab no longer pastes on Linux.** It closed the tab, and also pasted the text you had selected into the address bar or the message box.
 - **A schedule, trigger or queued prompt never runs with another account.** When its profile wasn't on this computer, Seshboard used the project's profile without saying so. It now waits, says which profile it needs, and has **Match…** to pick it.

@@ -52,16 +52,20 @@ export function useCatchUpActions({ card, cwd, changes }: { card: CatchUp; cwd: 
         useDrafts.getState().requestFocus(sessionId);
         return;
       case 'archive': {
-        // The sessions to go through, worked out before this one leaves them.
-        const order = passOrderNow();
+        // On to the next one, as Skip does; Home when none is left. Not when you went elsewhere while it asked first.
+        const onward = (order: ReturnType<typeof passOrderNow>) => {
+          if (useSessions.getState().selectedId === sessionId) moveOn(sessionId, 'done', order);
+        };
         // The parent of a pipeline run archives with its sub-sessions (asking first while the run goes on).
-        if (archiveTree(sessionId, true, useSessions.getState().sessions.get(sessionId)?.title ?? '')) return moveOn(sessionId, 'done', order);
+        const treeOrder = passOrderNow();
+        if (archiveTree(sessionId, true, useSessions.getState().sessions.get(sessionId)?.title ?? '', () => onward(treeOrder))) return;
         // Background tasks still running ask to stop first, as the sidebar does.
         archiveOpenSession(sessionId, () => {
+          // The sessions to go through, worked out before this one leaves them.
+          const order = passOrderNow();
           useSessions.getState().patchSummary(sessionId, { archivedAt: Date.now(), unread: false });
           void client?.call('sessions.setFlags', { sessionId, archived: true }).catch(fail('mark it done'));
-          // On to the next one, as Skip does; Home when none is left.
-          moveOn(sessionId, 'done', order);
+          onward(order);
         });
         return;
       }
