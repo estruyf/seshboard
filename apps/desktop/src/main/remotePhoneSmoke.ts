@@ -166,10 +166,15 @@ export function runPhoneDoneStep(): Promise<string> {
     const busyId = (await js(`${busy}.dataset.remoteSession`)) as string;
     const busyRow = `document.querySelector('[data-remote-list] [data-remote-session=${JSON.stringify(busyId)}]')`;
     await js("window.__asked = []; window.__confirm = window.confirm; window.confirm = (q) => (window.__asked.push(q), false); true");
-    await js(`${busyRow}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 300 }))`);
-    if (!(await waitInPage(win, `Boolean(${doneItem})`, 3_000))) return "the working row's menu has no Done";
-    await js(`${doneItem}.click()`);
-    const asked = (await js('(window.confirm = window.__confirm, window.__asked)')) as string[];
+    let asked: string[] = [];
+    try {
+      await js(`${busyRow}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 300 }))`);
+      if (!(await waitInPage(win, `Boolean(${doneItem})`, 3_000))) return "the working row's menu has no Done";
+      await js(`${doneItem}.click()`);
+    } finally {
+      // The next steps get the page's own confirm back, also after a failure.
+      asked = (await js('(window.confirm = window.__confirm, window.__asked)')) as string[];
+    }
     if (!asked[0]?.startsWith('Stop it and mark it done?')) return `Done on a working session asked ${JSON.stringify(asked)}`;
     await new Promise((resolve) => setTimeout(resolve, 300));
     if (!(await js(`Boolean(${busyRow})`))) return 'Cancel took the working session out of the list anyway';

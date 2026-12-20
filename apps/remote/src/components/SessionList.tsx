@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { doneQuestion } from '../lib/background.ts';
 import { CalendarClock, ChevronRight, CircleDashed, House, ListTree, MoreHorizontal, NotebookPen, Plus, Search, X } from 'lucide-react';
-import { REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PIPELINES } from '@seshboard/protocol/remote-client';
+import { REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_STOP_ON_DONE } from '@seshboard/protocol/remote-client';
 import type { ConnectionState } from '../lib/connection.ts';
 import type { ListedPrompt, ListedRun, ListedSession, ListedSessions } from '../lib/everywhere.ts';
 import { childLine, keepOpenTrees, listTree, openTrees, runOfRow, treeLine, type ChildTone } from '../lib/runs.ts';
@@ -260,8 +260,9 @@ export function SessionList({
     if (!client) return;
     const run = treeRun(session);
     // One that still works asks first: the computer stops it, then moves it to Done. A run's tree says so itself.
-    const question = run ? null : doneQuestion(session);
-    if (question && !confirm(question)) return;
+    const question = run || !computerOf(session.computer).features.includes(REMOTE_FEATURE_STOP_ON_DONE) ? null : doneQuestion(session);
+    if (question && !confirm(question)) return false;
+    if (question) toast(`Stopping ${session.title}…`);
     const sessionId = session.sessionId;
     const flags = (archived: boolean) => (run ? client.call('runs.archive', { runId: run.run.id, archived }) : client.call('session.setFlags', { sessionId, archived }));
     void flags(true)

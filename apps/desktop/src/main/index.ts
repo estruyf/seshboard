@@ -7217,6 +7217,16 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "document.querySelector('[data-computer-scope-menu] [data-computer-scope-option=\"all\"]')", 3_000))) return 'the chip’s menu has no All';
     await click('[data-computer-scope-menu] [data-computer-scope-option="all"]');
     pressKey(win, 'Escape');
+    // A session that works there asks first, as one here does, and Cancel keeps it.
+    await filterSessions(win, 'Move the login form to the new API');
+    const busy = `[...document.querySelectorAll('[data-session-list] [data-remote-row=${JSON.stringify(computerId)}]')].find((r) => r.innerText.includes('Move the login form to the new API'))`;
+    if (!(await waitInPage(win, `Boolean(${busy})`, 10_000))) return 'the search did not find the working session on the other computer';
+    await js(`(() => { const row = ${busy}; const r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 })); })()`);
+    if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-remote-archive]')", 3_000))) return 'the working remote row’s menu has no Done';
+    await click('[role=menu] [data-remote-archive]');
+    if (!(await waitInPage(win, "document.querySelector('[data-stop-archive-confirm=\"stop\"]')", 3_000))) return 'Done on a working session on the other computer did not ask first';
+    await js("[...document.querySelectorAll('[data-stop-archive-confirm] button')].find((b) => b.innerText === 'Cancel').click()");
+    if (!(await waitInPage(win, `!document.querySelector('[data-stop-archive-confirm]') && ${busy}?.dataset.archived !== 'true'`, 3_000))) return 'Cancel marked the working session on the other computer done anyway';
     // The search narrows the list to the one session, Done included, so the virtualised list has it on screen.
     await filterSessions(win, 'Upgrade to Node 24');
     const row = `[...document.querySelectorAll('[data-session-list] [data-remote-row=${JSON.stringify(computerId)}]')].find((r) => r.innerText.includes('Upgrade to Node 24'))`;
@@ -7238,7 +7248,7 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
     await js(`${row}.click()`);
     if (!(await waitInPage(win, `${row}?.dataset.archived !== 'true' && document.querySelector('[data-remote-reopened-toast]')`, 10_000))) return 'a click did not reopen it';
     if (!(await waitInPage(win, `${row}?.getAttribute('aria-current') === 'true'`, 5_000))) return 'the click reopened it but did not open it';
-    return `ok: Done took "Upgrade to Node 24" to this sidebar’s Done; its menu has ${items}; a click reopened and opened it`;
+    return `ok: Done on a working session there asked first; Done took "Upgrade to Node 24" to this sidebar’s Done; its menu has ${items}; a click reopened and opened it`;
   })();
   // Clean up: the search cleared, the computer removed through ⋯ › Remove….
   await filterSessions(win, '');
