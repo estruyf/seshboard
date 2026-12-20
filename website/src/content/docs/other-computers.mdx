@@ -58,7 +58,7 @@ While the session runs in Seshboard there, the chips under the message box show 
 
 Under the message box, *Cost ≈$12.40* says what the session would cost at API prices, as that computer counts it from its own transcripts. It needs this version of Seshboard on both computers. See [Estimated cost](/usage/#estimated-cost).
 
-What needs the session's folder stays on that computer: Files, the terminal, opening the folder in your editor, pull requests and links to files other than [the ones the session wrote](#files-the-session-wrote). The **⋯** menu says so: *Files are on mystic. Not available from here.* Nothing in another computer's conversation runs on yours: only web links open.
+What needs the session's folder stays on that computer: Files, the terminal, opening the folder in your editor, pull requests and links to files other than [the session's own](#files-in-the-conversation). The **⋯** menu says so: *Files are on mystic. Not available from here.* Nothing in another computer's conversation runs on yours: only web links open.
 
 ### The rail of tools
 
@@ -97,9 +97,14 @@ Both computers need a Seshboard version newer than 1.6.0. With an older one ther
 
 Only you can answer a card. An agent or a companion never can, whatever [agents may do](#choose-what-agents-may-do) there.
 
-### Files the session wrote
+### Files in the conversation
 
-When Claude names a file it wrote on that computer, such as a review in its scratchpad, click the path to see it: Markdown, HTML, code and images. That computer only shows files the session wrote or keeps in its scratchpad, never other files on its disk. Both computers need this version of Seshboard.
+When Claude names a file, such as `src/app.ts:12` or a review in its scratchpad, click the path to see it: Markdown, HTML, code, images and other text files. That computer says which paths it opens, and only those are links. It shows:
+
+- files in the session's project folder or worktree
+- files the session wrote, and files in its scratchpad
+
+It never shows files that git ignores, files that usually hold secrets (such as `.env`, private keys and credential files), or other files on its disk. You can look at a file, not change it. Project files need this version of Seshboard on both computers.
 
 ### Visuals there
 
