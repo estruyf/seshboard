@@ -33,6 +33,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Pair a device after the tunnel's address changed.** Settings › Remote showed only Reconnect a paired device then. Pair a device is next to it now.
+
 - **Closing a terminal on Windows no longer ends another program.** When its shell had already stopped, Seshboard could end a program that had just started, such as one of its own windows or a Git command, 5 seconds later.
 - **Steps stay folded on your phone while the agent works.** A run of steps opened by itself until it was done. It is now one line with the step the agent is on, and a tap shows them all.
 - **Recent on your phone lists the session that changed last first.** Pinned sessions, and ones that need you or work, came before newer ones in the menu. **All sessions** still shows them in their groups.
