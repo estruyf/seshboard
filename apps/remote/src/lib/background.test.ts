@@ -33,13 +33,14 @@ describe('inBackground', () => {
 
 describe('doneQuestion', () => {
   it('asks for a session that works, waits for you or runs tasks, and not for an idle one', () => {
-    expect(doneQuestion({ title: 'Fix login', status: 'working' })).toBe('Stop it and mark it done? “Fix login” is still working. It is stopped first, then moved to Done.');
-    expect(doneQuestion({ title: 'Fix login', status: 'needs-you' })).toContain('is waiting for you');
-    expect(doneQuestion({ title: 'Fix login', status: 'idle', background: [{ taskId: 't', type: 'shell' } as never] })).toContain('running tasks in the background');
-    expect(doneQuestion({ title: 'Fix login', status: 'background' })).toContain('running tasks in the background');
-    expect(doneQuestion({ title: 'x'.repeat(61), status: 'working' })).toContain(`“${'x'.repeat(59)}…”`);
-    expect(doneQuestion({ title: 'x'.repeat(60), status: 'working' })).toContain(`“${'x'.repeat(60)}”`);
-    expect(doneQuestion({ title: 'Fix login', status: 'idle' })).toBeNull();
+    expect(doneQuestion({ title: 'Fix login', status: 'working', permissionMode: 'default' })).toBe('Stop it and mark it done? “Fix login” is still working. It is stopped first, then moved to Done.');
+    expect(doneQuestion({ title: 'Fix login', status: 'needs-you', permissionMode: 'default' })).toContain('is waiting for you');
+    expect(doneQuestion({ title: 'Fix login', status: 'idle', permissionMode: 'default', background: [{ taskId: 't', type: 'shell' } as never] })).toContain('running tasks in the background');
+    expect(doneQuestion({ title: 'Fix login', status: 'background', permissionMode: 'default' })).toContain('running tasks in the background');
+    expect(doneQuestion({ title: 'Fix login', status: 'working', permissionMode: null })).toBe('Mark it done while it works? “Fix login” is still working in another app. It keeps running there after you mark it done.');
+    expect(doneQuestion({ title: 'x'.repeat(61), status: 'working', permissionMode: 'default' })).toContain(`“${'x'.repeat(59)}…”`);
+    expect(doneQuestion({ title: 'x'.repeat(60), status: 'working', permissionMode: 'default' })).toContain(`“${'x'.repeat(60)}”`);
+    expect(doneQuestion({ title: 'Fix login', status: 'idle', permissionMode: null })).toBeNull();
     expect(doneQuestion(null)).toBeNull();
   });
 });

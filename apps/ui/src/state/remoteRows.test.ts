@@ -84,6 +84,10 @@ describe('remote rows', () => {
     });
     expect(isRemoteProjectKey(row!.projectRoot)).toBe(true);
     expect(sourceOf(row!)).toBe('m1');
+    // No permission mode: another app runs it there, so its Seshboard can't stop it.
+    expect(row!.remote?.elsewhere).toBe(true);
+    const [hosted] = remoteRows([mystic], new Map([['m1', { sessions: [session('s1', 'working', { permissionMode: 'default' })], prompts: [] }]]));
+    expect(hosted!.remote?.elsewhere).toBe(false);
     expect(sourceOf(local('a'))).toBe(THIS_COMPUTER);
   });
 

@@ -99,11 +99,11 @@ export function StopArchiveDialog() {
   // Idle with background tasks: there is no turn to stop, and archiving ends the tasks itself (the engine does).
   const working = status === 'running' || status === 'needs-you';
   const state = status === 'needs-you' ? 'waiting for you' : working ? 'still working' : 'still running tasks in the background';
-  const stoppable = isActiveHost(hosts.get(data.id)) || !!data.remote;
+  const stoppable = data.remote ? !data.remote.elsewhere : isActiveHost(hosts.get(data.id));
   return (
     <ConfirmDialog
       title={stoppable ? 'Stop it and mark it done?' : 'Mark it done while it works?'}
-      body={stoppable ? `“${title}” is ${state}. ${working ? 'It is stopped first, then moved to Done.' : 'They are stopped, then it is moved to Done.'}` : `“${title}” is ${state} in another app. It keeps running there after you mark it done.`}
+      body={stoppable ? `“${title}” is ${state}. ${working ? 'It is stopped first, then moved to Done.' : 'They are stopped, then it is moved to Done.'}` : `“${title}” is ${state} in another app${data.remote ? ` on ${data.remote.computerName}` : ''}. It keeps running there after you mark it done.`}
       confirmLabel={stoppable ? 'Stop and mark done' : 'Mark done'}
       data={{ 'data-stop-archive-confirm': stoppable ? 'stop' : 'archive' }}
       onConfirm={async () => {
