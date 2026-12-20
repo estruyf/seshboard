@@ -197,6 +197,8 @@ export function SessionList({
   // session on its own, so a step is found by its name too.
   const tree = useMemo(() => listTree(sessions.sessions, sessions.runs), [sessions.sessions, sessions.runs]);
   const [open, setOpen] = useState(openTrees);
+  // Rows whose Done is still on its way (the computer stops a working one first): a second tap sends nothing.
+  const archiving = useRef(new Set<string>());
   const toggleTree = (id: string) =>
     setOpen((current) => {
       const next = new Set(current);
@@ -257,13 +259,14 @@ export function SessionList({
   /** Archive, with Undo. A run's parent or run row goes with its sub-sessions, as on the computer. */
   const archive = (session: ListedSession) => {
     const client = clientOf(session);
-    if (!client) return;
+    if (!client || archiving.current.has(session.id)) return false;
     const run = treeRun(session);
     // One that still works asks first: the computer stops it, then moves it to Done. A run's tree says so itself.
     const question = run || !computerOf(session.computer).features.includes(REMOTE_FEATURE_STOP_ON_DONE) ? null : doneQuestion(session);
     if (question && !confirm(question)) return false;
     if (question?.startsWith('Stop')) toast(`Stopping ${session.title}…`);
     const sessionId = session.sessionId;
+    archiving.current.add(session.id);
     const flags = (archived: boolean) => (run ? client.call('runs.archive', { runId: run.run.id, archived }) : client.call('session.setFlags', { sessionId, archived }));
     void flags(true)
       .then(() => {
@@ -271,7 +274,8 @@ export function SessionList({
         onArchived(session.id);
       })
       // A run that still goes on can't be archived: its own words say so ("Stop it first").
-      .catch((error: Error) => (run && (error as { code?: string }).code !== 'DISCONNECTED' ? toast(error.message, { tone: 'error' }) : failed()));
+      .catch((error: Error) => (run && (error as { code?: string }).code !== 'DISCONNECTED' ? toast(error.message, { tone: 'error' }) : failed()))
+      .finally(() => archiving.current.delete(session.id));
   };
   const archiveLabel = (session: ListedSession) => {
     const steps = tree.children.get(session.id)?.length ?? 0;
