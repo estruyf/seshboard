@@ -5,7 +5,7 @@ import type { CompanionWork } from './companionWork.ts';
 import type { SourceView } from './companionSources.ts';
 import type { DutyView } from './companionDuties.ts';
 import { MAX_CHOICE, MAX_CHOICES, MAX_QUESTION, MAX_QUESTION_CONTEXT, type CompanionQuestion } from './companionQuestion.ts';
-import { COMPANION_SIMPLE_CHAT, companionCanvasLine, type ChatStyle, type CompanionCanvas } from './companionChat.ts';
+import { COMPANION_SIMPLE_CHAT, companionCanvasAbout, companionCanvasLine, type ChatStyle, type CompanionCanvas } from './companionChat.ts';
 import { NOTE_FILE_MAX, NOTE_FILES_MAX, NOTES_INDEX_MAX } from './companionNotes.ts';
 
 /*
@@ -279,6 +279,8 @@ export interface CompanionSystemInput {
   chatStyle?: ChatStyle;
   /** Its own canvas, which it keeps up to date. */
   canvas?: CompanionCanvas | null;
+  /** What that canvas said about itself when it last ran. */
+  canvasAbout?: { name: string; description: string | null } | null;
 }
 
 /**
@@ -286,7 +288,7 @@ export interface CompanionSystemInput {
  * restarts with a new one when this changes (you picked other projects), so the agent never works from an old scope.
  * The notes stay out: they change with every write_notes, and read_notes has the latest anyway.
  */
-export function companionRoleText(c: Omit<CompanionSystemInput, 'notes'>): string {
+export function companionRoleText(c: Omit<CompanionSystemInput, 'notes' | 'canvasAbout'>): string {
   const reach = c.projects.length ? c.projects.map((p) => `- ${p.name} (${p.root})`).join('\n') : '- none yet: the user adds projects in Seshboard';
   const names = c.projects.map((p) => p.name).join(', ');
   const anywhere = c.reach === 'anywhere';
@@ -332,9 +334,11 @@ export function companionRoleText(c: Omit<CompanionSystemInput, 'notes'>): strin
   return lines.join('\n\n');
 }
 
-/** What goes after the agent's own system prompt in a companion's session: `companionRoleText`, then its notes index. */
+/** What goes after the agent's own system prompt in a companion's session: `companionRoleText`, what its canvas is, then its notes index. */
 export function companionSystemText(c: CompanionSystemInput): string {
   const lines = [companionRoleText(c)];
+  const about = c.canvas ? companionCanvasAbout(c.canvasAbout ?? null) : null;
+  if (about) lines.push(about);
   const notes = c.notes.trim();
   if (!notes) lines.push('You have no notes yet.');
   else if (notes.length > NOTES_INDEX_MAX) {

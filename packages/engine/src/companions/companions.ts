@@ -924,6 +924,13 @@ export class Companions {
     return { chatStyle: companion.chat.chatStyle, canvas: this.canvasOf(companion) };
   }
 
+  /** What its canvas says it is (its name and description, from when it last ran); null without one, or while it never ran. */
+  private canvasAbout(companion: StoredCompanion): { name: string; description: string | null } | null {
+    const own = this.canvasOf(companion);
+    if (!own) return null;
+    return this.deps.canvases?.list(own.project ?? this.folderOf(companion.id)).find((c) => c.id === own.id) ?? null;
+  }
+
   private readNotes(id: string): string {
     try {
       return readFileSync(this.notesPath(id), 'utf8');
@@ -934,7 +941,7 @@ export class Companions {
 
   /** What a companion's session reads after its agent's system prompt: who it is, its projects, your instructions, its notes. */
   systemText(companion: StoredCompanion): string {
-    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, folders: companion.folders, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona, ...this.chatText(companion) });
+    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, folders: companion.folders, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona, ...this.chatText(companion), canvasAbout: this.canvasAbout(companion) });
   }
 
   /** The same for a session as it resumes, when it is a companion's own; null for any other. */

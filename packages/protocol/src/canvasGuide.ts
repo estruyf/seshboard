@@ -112,26 +112,46 @@ ${themeVars}
 
 ## Saying what changed
 
-An action that changes what the canvas shows may return \`changed\`, next to anything else it returns. Seshboard then shows the change as a card in the conversation, with **Show in <canvas>** and **Undo**:
+Any action that changes what the canvas shows may return \`changed\`, next to its own result. It works for every kind of canvas. Seshboard then shows the change as a card in the conversation, with **Show in <canvas>** and **Undo**:
 
-    set_day: {
-      description: 'Plan a workout on a day',
-      input: { type: 'object', properties: { day: { type: 'string' }, workout: { type: 'object' } }, required: ['day'] },
-      async run({ day, workout }, ctx) {
-        const before = await plan(ctx.folder).set(day, workout);
+    {
+      changed: {
+        title: string,                                                  // one line: what changed, in the user's words
+        lines?: [{ label?: string, before?: string, after?: string }],  // at most 5
+        show?: { action: string, input?: unknown },                     // an action that brings the change into view
+        undo?: { action: string, input?: unknown },                     // an action that puts it back
+      },
+    }
+
+In an action:
+
+    move_books: {
+      description: 'Move books to another shelf',
+      input: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } }, shelf: { type: 'string' } }, required: ['ids', 'shelf'] },
+      async run({ ids, shelf }, ctx) {
+        const { books, from } = await shelves(ctx.folder).move(ids, shelf);
         return {
           changed: {
-            title: 'Thursday changed in This week',
-            lines: [{ label: 'Thu', before: describe(before), after: describe(workout) }],
-            show: { action: 'show_day', input: { day } },
-            undo: { action: 'set_day', input: { day, workout: before } },
+            title: \`Moved \${books.length} books to \${shelf}\`,
+            lines: books.slice(0, 5).map((book) => ({ label: shelf, after: book.title })),
+            undo: { action: 'move_books', input: { ids, shelf: from } },
           },
         };
       },
     },
 
-- \`title\` is required. \`lines\` (at most 20) are \`{ label, before, after }\`: short text, with \`before\` or \`after\` left out for something added or removed.
-- \`show\` and \`undo\` are optional. Each names an action of this same canvas with its input, and runs when the user presses the button. Leave \`undo\` out when the change can't be taken back.
+More examples:
+
+- A training week: \`{ title: 'Thursday changed in This week', lines: [{ label: 'Thu', before: 'VO2max 5×4 min', after: 'Sweet spot 2×20 min' }], show: { action: 'show_day', input: { day: 'thu' } } }\`
+- A diary calendar: \`{ title: "Added today's entry", lines: [{ label: '20 Dec', after: 'Knee felt stiff, walked 40 min' }], show: { action: 'open_entry', input: { date: '2026-12-20' } } }\`
+- A reading list: \`{ title: 'Moved 2 books to Done', lines: [{ label: 'Done', after: 'Project Hail Mary' }, { label: 'Done', after: 'Piranesi' }], undo: { action: 'move_books', input: { ids: ['hail-mary', 'piranesi'], shelf: 'Reading' } } }\`
+
+The rules:
+
+- \`title\` is required. With more than 5 lines, no card shows: name the most important ones, and say the rest in the title.
+- In a line, \`before\` and \`after\` together are an edit, \`after\` alone something added, \`before\` alone something removed. Keep them short.
+- \`show\` and \`undo\` each name an action of this same canvas with its input, and run when the user presses the button. Leave \`undo\` out when the change can't be taken back.
+- Seshboard reads only these fields. Anything else in the result is yours, for the agent.
 
 ## Working with the agent
 

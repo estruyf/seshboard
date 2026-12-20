@@ -176,7 +176,7 @@ childEnv.SESHBOARD_SMOKE_MODS = JSON.stringify({ pluginDir: join(modsDir, 'smoke
 
 // Canvases: the fixture canvas the step copies into the demo session's folder (docs/canvases.md).
 childEnv.SESHBOARD_SMOKE_CANVAS = join(appDir, '..', '..', 'tests', 'fixtures', 'smoke-canvas', 'canvas.mjs');
-childEnv.SESHBOARD_SMOKE_WEEK_CANVAS = join(appDir, '..', '..', 'tests', 'fixtures', 'week-canvas', 'canvas.mjs');
+childEnv.SESHBOARD_SMOKE_LIST_CANVAS = join(appDir, '..', '..', 'tests', 'fixtures', 'list-canvas', 'canvas.mjs');
 
 // The app's throwaway profile, named here so it can be removed once the app has exited.
 const profileDir = mkdtempSync(join(tmpdir(), 'seshboard-smoke-profile-'));

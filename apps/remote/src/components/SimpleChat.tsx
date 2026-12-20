@@ -303,7 +303,7 @@ export function PhoneCanvasChange({ call, color }: { call: CanvasChangeCall; /**
         <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 pl-4 text-ui">
           {change.lines.map((line, i) => (
             <div key={i} className="contents">
-              <dt className="max-w-24 truncate font-medium text-muted">{line.label}</dt>
+              <dt className="max-w-32 font-medium text-muted [overflow-wrap:anywhere]">{line.label}</dt>
               <dd className="min-w-0 [overflow-wrap:anywhere]">
                 {line.before && <del className="block text-muted line-through" data-canvas-change-before><span className="sr-only">Was: </span>{line.before}</del>}
                 {line.after && <ins className="block no-underline" data-canvas-change-after>{line.after}</ins>}

@@ -165,16 +165,17 @@ export interface CanvasChangedStep {
 }
 
 /**
- * What an action changed, returned as `changed` next to anything else it returns: Seshboard shows it as a card in the
+ * What an action changed, whatever the canvas shows: a list, a calendar, a budget. Returned as `changed` next to anything else it returns: Seshboard shows it as a card in the
  * conversation, with Show (`show`) and Undo (`undo`). Both run an action of this same canvas when the user presses them.
  */
 export interface CanvasChanged {
-  /** Such as "Thursday changed in This week". */
+  /** One line, in the user's words: "Moved 2 books to Done", "Added today's entry". */
   title: string;
-  /** What changed, in short text: at most 20. Leave `before` out for something new, `after` for something removed. */
+  /** What changed, in short text: at most 5 (with more, no card shows). Leave `before` out for something new, `after` for something removed. */
   lines?: Array<{ label?: string; before?: string; after?: string }>;
+  /** Brings the change into view in the canvas. */
   show?: CanvasChangedStep;
-  /** Leave it out when the change can't be taken back. */
+  /** Puts it back. Leave it out when the change can't be taken back. */
   undo?: CanvasChangedStep;
 }
 
