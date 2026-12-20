@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DisplayItem } from '../transcript/displayItems.ts';
-import { PromptHistory, recallAnnouncement, routeArrow, sessionHistory, type ArrowKey } from './promptHistory.ts';
+import type { SessionSummary } from '@seshboard/protocol/client';
+import { newSessionHistory, PromptHistory, recallAnnouncement, routeArrow, sessionHistory, type ArrowKey } from './promptHistory.ts';
 
 const up: ArrowKey = { key: 'ArrowUp', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false };
 const down: ArrowKey = { ...up, key: 'ArrowDown' };
@@ -166,5 +167,22 @@ describe('sessionHistory', () => {
   it('drops a message that repeats the one just before it', () => {
     const items = [user('1', 'again'), user('2', 'retry'), user('3', 'retry'), user('4', 'again')];
     expect(sessionHistory(items)).toEqual(['again', 'retry', 'again']);
+  });
+});
+
+describe('newSessionHistory', () => {
+  const summary = (id: string, createdAt: number, firstPrompt: string | null, extra: Partial<SessionSummary> = {}) => ({ id, createdAt, updatedAt: createdAt, firstPrompt, ...extra }) as SessionSummary;
+
+  it('lists the first prompts of your own sessions, newest first, once each', () => {
+    const sessions = [
+      summary('a', 1, 'fix the build'),
+      summary('b', 3, 'add a test'),
+      summary('c', 2, 'fix the build'),
+      summary('d', 4, null),
+      summary('e', 5, 'step two', { parentId: 'b' }),
+      summary('f', 6, 'brief', { startedByAgent: 'b' }),
+      summary('g', 7, 'from a trigger', { startedBy: 'trigger' }),
+    ];
+    expect(newSessionHistory(sessions)).toEqual(['add a test', 'fix the build']);
   });
 });

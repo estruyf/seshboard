@@ -1,4 +1,4 @@
-import { parseCompanionReply, parseRunBriefs } from '@seshboard/protocol/client';
+import { parseCompanionReply, parseRunBriefs, type SessionSummary } from '@seshboard/protocol/client';
 import type { DisplayItem } from '../transcript/displayItems.ts';
 import { matches } from '../../lib/shortcuts.ts';
 
@@ -134,6 +134,21 @@ export function sessionHistory(items: readonly DisplayItem[]): string[] {
     if (text.trim()) entries.push(text);
   }
   return withoutRepeats(entries);
+}
+
+/** How many earlier prompts ↑ goes through in New session. */
+const NEW_SESSION_HISTORY_MAX = 100;
+
+/**
+ * New session's history, newest first: the first message of each session you started yourself. A session a pipeline,
+ * an agent, a trigger or a companion started holds no prompt you typed.
+ * shortcut: the engine keeps a first prompt on one line and cut at 500 characters, so a long or multi-line one comes
+ * back that way; keep the prompts New session sends if that matters.
+ */
+export function newSessionHistory(sessions: Iterable<SessionSummary>): string[] {
+  const own = [...sessions].filter((s) => s.firstPrompt?.trim() && !s.parentId && !s.startedBy && !s.startedByAgent && !s.startedByCompanion);
+  own.sort((a, b) => (b.createdAt ?? b.updatedAt) - (a.createdAt ?? a.updatedAt));
+  return [...new Set(own.map((s) => s.firstPrompt!))].slice(0, NEW_SESSION_HISTORY_MAX);
 }
 
 /** The parts of a key press that decide where ↑ and ↓ go. */
