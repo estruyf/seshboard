@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { BrowserWindow } from 'electron';
 import { checkRemoteVisual } from './visualsSmoke.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
@@ -385,6 +386,75 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-settings-switch="companion:Nova"]')) && Boolean(document.querySelector('[data-remote-settings-switch="companion:Atlas"]'))`, 15_000))) return 'Settings has no notifications switch per companion';
     await js("document.querySelector('[data-remote-settings-back]')?.click()");
     return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, its suggestion was one line that opened its card and Not now put it away, its chat stayed out of the list, the card named Nova, its ⋯ had Activity, whose sheet listed what it started with its tokens, its job tray was one line of states with counts above the box (no job row, Since you looked or About rows), its question opened on a tap with all of it, its job and your own answer, which sent, a state’s sheet listed a job whose card opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
+  });
+}
+
+/**
+ * Simple chat on the phone (a companion's Chat style): the made-up computer gets Coach (scripts/demo-coach.ts) for this
+ * step. Its chat is bubbles with one plain line for what it did, its jobs on one line each, the job that waits with its
+ * card in plain words and the exact request under Details, a canvas's change as a card without Show or Undo, and its
+ * question as chips. A long press has the time and Details; Show details shows the chat as Detailed until you leave.
+ */
+export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  const coachFile = process.env.SESHBOARD_SMOKE_PHONE_LINK ? join(dirname(process.env.SESHBOARD_SMOKE_PHONE_LINK), 'simple-chat') : null;
+  return onPhone(async (js, win) => {
+    if (!coachFile) return 'ok: skipped, no made-up computer';
+    writeFileSync(coachFile, '');
+    try {
+      const chip = `document.querySelector('[data-remote-companions="chips"] [data-remote-companion="Coach"]')`;
+      if (!(await waitInPage(win, `Boolean(${chip})`, 5_000))) return 'Home has no Coach';
+      await js(`${chip}.click()`);
+      const view = "document.querySelector('[data-remote-session-view]')";
+      const chat = `${view}?.querySelector('[data-chat-style="simple"]')`;
+      if (!(await waitInPage(win, `!!${chat}?.querySelector('[data-simple-question]') && !!${chat}.querySelector('[data-simple-bubble="you"]')`, 8_000))) return `Coach’s chat is not Simple chat (${String(await js(`${view}?.innerText.slice(0, 200) ?? 'none'`))})`;
+      const lines = (await js(`[...${chat}.querySelectorAll('[data-simple-line]')].map((l) => l.innerText.trim())`)) as string[];
+      if (lines.join('|') !== 'Looked at your notes and Strava') return `what it did reads ${JSON.stringify(lines)}`;
+      const chrome = (await js(`['[data-remote-run]', '[data-turn-meta]', '[data-job-tray]', '[data-companion-job-card]', '[data-message-job-header]', '[data-remote-companion-bar]', '[data-session-update]'].filter((s) => ${view}.querySelector(s))`)) as string[];
+      if (chrome.length) return `Simple chat still shows ${chrome.join(', ')}`;
+      if (!(await js(`${view}.querySelector('[data-simple-header]')?.innerText.includes('training diary')`))) return 'its header does not name its project';
+      const job = (id: string) => `${chat}?.querySelector('[data-simple-job="a0000000-0000-4000-8000-0000000000${id}"]')`;
+      if (!(await js(`${job('c1')}?.dataset.simpleJobState === 'done' && ${job('c1')}.innerText.includes('The letter to your coach mentions the knee.')`))) return `its finished job reads ${String(await js(`${job('c1')}?.innerText ?? 'nothing'`))}`;
+      if (!(await js(`!!${chat}.querySelector('[data-canvas-change-card]') && !${chat}.querySelector('[data-canvas-change-show], [data-canvas-change-undo]')`))) return 'the canvas’s change shows no card, or one with Show or Undo';
+      // The job that waits: plain words, and the exact request one tap away on the card itself.
+      const ask = `${job('c2')}?.querySelector('[data-simple-job-ask]')`;
+      if (!(await js(`${job('c2')}?.dataset.simpleJobState === 'waiting' && ${ask}?.innerText.includes('May I look this up online?') && !${ask}.innerText.includes('routes.example')`))) return `the job that waits reads ${String(await js(`${job('c2')}?.innerText ?? 'nothing'`))}`;
+      await shotBoth(win, 'phone-simple-chat-job-asks');
+      await js(`${ask}.querySelector('[data-remote-prompt-details]').click()`);
+      if (!(await waitInPage(win, `${ask}?.querySelector('[data-remote-prompt-exact]')?.innerText.includes('https://routes.example/flat-60k')`, 2_000))) return 'Details on the job’s card do not show the exact address';
+      await js(`${ask}.querySelector('[data-remote-allow]').click()`);
+      if (!(await waitInPage(win, `!${ask}`, 5_000))) return 'Allow did not answer the job’s card';
+      // A long press on a bubble: its time and Details, which open the turn under it.
+      const bubble = `[...${chat}.querySelectorAll('[data-simple-bubble="companion"]')][0]`;
+      await js(`(() => { const b = ${bubble}; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'touch', clientX: r.left + 20, clientY: r.top + 10 })); })()`);
+      if (!(await waitInPage(win, `!!${chat}.querySelector('[data-simple-actions] [data-simple-time]') && !!${chat}.querySelector('[data-simple-actions] [data-simple-details-toggle]')`, 2_000))) return 'a long press on a bubble did not show its time and Details';
+      await js(`${bubble}.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, isPrimary: true, pointerType: 'touch' })); ${chat}.querySelector('[data-simple-actions] [data-simple-details-toggle]').click()`);
+      if (!(await waitInPage(win, `!!${chat}.querySelector('[data-simple-details] [data-remote-run]') && !${chat}.querySelector('[data-simple-actions]')`, 2_000))) return 'Details did not show what the turn did';
+      await shotBoth(win, 'phone-simple-chat');
+      await js(`${chat}.querySelector('[data-simple-details-close]').click()`);
+      // Its question: a chip answers it, and its guess at your next message is a chip under its reply.
+      const question = `${chat}?.querySelector('[data-simple-question="demo-question-coach"]')`;
+      await js(`${question}.scrollIntoView({ block: 'end' })`);
+      await shotBoth(win, 'phone-simple-chat-question');
+      await js(`${question}.querySelector('[data-simple-choice="Two hours"]').click()`);
+      if (!(await waitInPage(win, `!${question} && [...${chat}.querySelectorAll('[data-simple-bubble="you"]')].at(-1)?.innerText.trim() === 'Two hours' && !!${chat}.querySelector('[data-simple-suggestion]')`, 5_000))) return 'a chip did not answer its question, or its suggested reply has no chip';
+      // Show details: the chat as Detailed, for this visit.
+      const menuItem = `document.querySelector('[data-remote-menu-item="companion-details"]')`;
+      const more = "document.querySelector('[data-remote-session-more]').click()";
+      await js(more);
+      if (!(await waitInPage(win, `!!${menuItem}`, 2_000))) return 'its ⋯ has no Show details';
+      await js(`${menuItem}.click()`);
+      if (!(await waitInPage(win, `!${chat} && !!${view}.querySelector('[data-remote-run]') && !!${view}.querySelector('[data-canvas-change-card]')`, 3_000))) return 'Show details did not show its steps';
+      await js(more);
+      await waitInPage(win, `!!${menuItem}`, 2_000);
+      await js(`${menuItem}.click()`);
+      if (!(await waitInPage(win, `!!${job('c1')}`, 3_000))) return 'Simple chat did not come back from its ⋯';
+      // A job's Details: its thread, full screen.
+      await js(`${job('c1')}.querySelector('[data-simple-job-details]').click()`);
+      if (!(await waitInPage(win, `${view}?.querySelector('h1')?.innerText === 'Tell the coach about the knee' && !!document.querySelector('[data-remote-started-by-companion="Coach"]')`, 5_000))) return 'Details of a job did not open its thread';
+      return 'ok: bubbles, one plain line for what it did, a finished job and one that waits with its card in plain words and the exact request under Details, a canvas’s change without Show or Undo, the time and Details on a long press, a chip that answered its question, its suggested reply as a chip, Show details and back, and a job’s thread full screen';
+    } finally {
+      rmSync(coachFile, { force: true });
+    }
   });
 }
 

@@ -1,4 +1,4 @@
-import { simplePrompt, simpleStream, TIDIED, VISUAL_TOOL, type PlainTool, type SimpleRow, type SimpleSource, type SimpleStreamOptions } from '@seshboard/protocol/client';
+import { simpleNotice, simplePrompt, simpleStream, VISUAL_TOOL, type PlainTool, type SimpleRow, type SimpleSource, type SimpleStreamOptions } from '@seshboard/protocol/client';
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 import { answeredQuestions } from '../transcript/questionAnswers.ts';
 
@@ -8,8 +8,6 @@ import { answeredQuestions } from '../transcript/questionAnswers.ts';
  * outline work as in Detailed; only what has no item of its own (a plain line, a job, a question, an opened turn) is
  * a `simple` row. Pure, so tests import it.
  */
-
-const COMPACTED = new Set(['Conversation compacted', 'Compacted while idle']);
 
 const plainTool = (item: Extract<DisplayItem, { kind: 'tool' }>): PlainTool => ({ id: item.id, name: item.name, input: item.input, result: item.result && { text: item.result.text, isError: item.result.isError } });
 
@@ -34,9 +32,10 @@ export function simpleSource(item: RenderItem): SimpleSource<RenderItem> {
       if (!item.result?.isError && (item.name === VISUAL_TOOL || item.app)) return { ...base, as: 'keep' };
       if (item.name === 'ExitPlanMode' || (item.name === 'AskUserQuestion' && answeredQuestions(item) !== null)) return { ...base, as: 'keep' };
       return { ...base, as: 'work', tool: plainTool(item) };
-    case 'notice':
-      if (COMPACTED.has(item.text)) return { ...base, as: 'note', text: TIDIED };
-      return item.text === 'Interrupted by you' ? { ...base, as: 'note', text: 'Stopped' } : { ...base, as: 'hidden' };
+    case 'notice': {
+      const text = simpleNotice(item.text);
+      return text ? { ...base, as: 'note', text } : { ...base, as: 'hidden' };
+    }
     case 'companion-question':
       return { ...base, as: item.pending ? 'keep' : 'hidden' };
     case 'companion-ask':

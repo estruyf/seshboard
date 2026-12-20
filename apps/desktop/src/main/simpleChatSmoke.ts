@@ -1,7 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { CompanionsSmoke } from './companionsSmoke.ts';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 
@@ -267,5 +267,43 @@ export async function runSimpleChatStep(win: BrowserWindow, deps: CompanionsSmok
       deps.host(ownId, ownFolder, 'closed');
     }
     await deps.home();
+  }
+}
+
+/**
+ * A companion in Simple chat on another computer: the made-up computer gets Coach (scripts/demo-coach.ts) for this
+ * check. Its chat here is the same bubbles and plain lines, its canvas's change without Show or Undo, the job that
+ * waits with its card in plain words and the exact request under Details, and a chip answers its question there. Null
+ * when it all worked, else what went wrong.
+ */
+export async function remoteSimpleChatCheck(win: BrowserWindow, computerId: string, shotBoth: (name: string) => Promise<void>): Promise<string | null> {
+  const link = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
+  if (!link) return null;
+  const coachFile = join(dirname(link), 'simple-chat');
+  const row = `document.querySelector('[data-companion-remote-row="Coach"][data-companion-computer=${JSON.stringify(computerId)}]')`;
+  writeFileSync(coachFile, '');
+  try {
+    if (!(await waitInPage(win, `!!${row}`, 8_000))) return 'the other computer’s Coach has no row in the sidebar';
+    await js(win, `${row}.click()`);
+    const chat = `document.querySelector('[data-chat-style="simple"]')`;
+    if (!(await waitInPage(win, `!!document.querySelector('[data-remote-header][data-companion-header="Coach"]') && !!${chat}?.querySelector('[data-simple-bubble="you"]') && !!${chat}.querySelector('[data-simple-question]')`, 8_000))) return 'Coach on Smoke Mac did not open in Simple chat';
+    const lines = (await js(win, `[...${chat}.querySelectorAll('[data-simple-line]')].map((l) => l.innerText.trim().split('\\n')[0])`)) as string[];
+    if (lines.join('|') !== 'Looked at your notes and Strava') return `what Coach on Smoke Mac did reads ${JSON.stringify(lines)}`;
+    const chrome = (await js(win, `['[data-remote-tools]', '[data-companion-inbox]', '[data-job-tray]', '[data-inbox-view]', '[data-composer-tray]'].filter((s) => [...document.querySelectorAll(s)].some((e) => e.offsetWidth))`)) as string[];
+    if (chrome.length) return `Simple chat on Smoke Mac still shows ${chrome.join(', ')}`;
+    if (!(await js(win, `!!${chat}.querySelector('[data-canvas-change-card]') && !${chat}.querySelector('[data-canvas-change-show], [data-canvas-change-undo]')`))) return 'the canvas’s change on Smoke Mac shows no card, or one with Show or Undo';
+    const jobs = (await js(win, `[...${chat}.querySelectorAll('[data-simple-job]')].map((j) => j.dataset.simpleJobState)`)) as string[];
+    if (jobs.join() !== 'done,waiting') return `Coach’s jobs on Smoke Mac stand at ${JSON.stringify(jobs)}`;
+    const waits = `${chat}?.querySelector('[data-simple-job-state="waiting"]')`;
+    if (!(await waitInPage(win, `${waits}?.innerText.includes('May I look this up online?') && !${waits}.innerText.includes('routes.example')`, 3_000))) return `its job that waits reads ${String(await js(win, `${waits}?.innerText ?? 'nothing'`))}`;
+    await shotBoth('simple-chat-other-computer');
+    await js(win, `${waits}.querySelector('[data-permission-details]').click()`);
+    if (!(await waitInPage(win, `${waits}?.querySelector('[data-permission-exact]')?.innerText.includes('https://routes.example/flat-60k')`, 2_000))) return 'Details on its job’s card do not show the exact address';
+    await js(win, `${chat}.querySelector('[data-simple-choice="Two hours"]').click()`);
+    if (!(await waitInPage(win, `!${chat}?.querySelector('[data-simple-choice]') && ${chat}.innerText.includes('Two hours it is.')`, 5_000))) return 'a chip did not answer Coach’s question on Smoke Mac';
+    return null;
+  } finally {
+    rmSync(coachFile, { force: true });
+    await waitInPage(win, `!${row}`, 5_000);
   }
 }

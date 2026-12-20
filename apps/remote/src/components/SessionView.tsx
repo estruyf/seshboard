@@ -1,14 +1,14 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
 import { BlockedCard } from './BlockedCard.tsx';
-import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, canvasChangeCall, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type PlainPlaces, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
 import { RunBar, RunPipelineSheet, RunSheet } from './RunParts.tsx';
 import { AgentLinksBar, BackToOrchestrator, OrchestratorBar, OrchestratorSheet, overviewOf } from './OrchestratorParts.tsx';
 import { CompanionActivityBar, CompanionActivitySheet, CompanionAskView, CompanionNotesSheet, RenameCompanionSheet, StartedByCompanion, SuggestionCards } from './CompanionParts.tsx';
-import { companionOwning, companionPanelView, companionStarting, listCompanions, withCompanionAsks, type ListedCompanion } from '../lib/companions.ts';
+import { companionLine, companionOwning, companionPanelView, companionStarting, listCompanions, withCompanionAsks, type ListedCompanion } from '../lib/companions.ts';
 import { asksSomething, catchUpView, commitTitle, showsCatchUp } from '../lib/catchUp.ts';
 import { useCatchUpFirst } from '../lib/catchUpChoice.ts';
 import { clearDraft, loadDraft, saveDraft, type DraftKey } from '../lib/drafts.ts';
@@ -25,6 +25,7 @@ import { companionPhoneJobs, phoneAnswerQuotes, phoneItemFacts, phoneJobReplyDra
 import { PhoneJobCard, PhoneSendTo, PhoneThreadHeader } from './CompanionOverview.tsx';
 import { replyExcerpt, startOfDay } from '@seshboard/protocol/remote-client';
 import { ReadSheet } from './ReadSheet.tsx';
+import { PhoneCanvasChange, SimpleConversation, type PhoneSimpleChat } from './SimpleChat.tsx';
 import { SelectionQuote } from './SelectionQuote.tsx';
 import { newSessionPrompt } from '../lib/quote.ts';
 import { StreamingMarkdown } from './Markdown.tsx';
@@ -147,6 +148,11 @@ export function SessionView({
   const ownCompanion = companionOwning(companionList, `${computerId}:${sessionId}`);
   /** A companion's chat on a phone: as few bars around the messages as it can (its Activity is in the ⋯ menu). */
   const calm = Boolean(ownCompanion) && !wide;
+  // Simple chat: its Chat style on the computer, until you pick Show details for this visit.
+  const simpleStyle = ownCompanion?.chatStyle === 'simple' && features.includes(REMOTE_FEATURE_COMPANION_SIMPLE);
+  const [detailed, setDetailed] = useState(false);
+  useEffect(() => setDetailed(false), [sessionId]);
+  const simple = simpleStyle && !detailed;
   const starter = ownCompanion ? null : companionStarting(companionList, `${computerId}:${sessionId}`);
   const [companionSheet, setCompanionSheet] = useState<'rename' | 'activity' | { notes: string | null } | null>(null);
   // Its Activity, from this computer's list (the keys are the list's, `<computer>:<id>`).
@@ -181,7 +187,7 @@ export function SessionView({
   const canOpenParent = runParentId !== null && (listed.has(runParentId) || runs.step?.state.run.parentSessionId === null);
   const stepName = runs.step ? runs.step.state.run.pipeline.steps[runs.step.index]?.name : undefined;
   // A companion's own chat names the companion in its box, whatever agent runs it.
-  const idlePlaceholder = ownCompanion ? `Message ${ownCompanion.name}, or start a new job` : runs.parent ? PARENT_PLACEHOLDER : runs.step && waitsOnStep(runs.step.state, runs.step.index, runs.step.round) ? replyToStepPlaceholder(stepName ?? 'the step') : undefined;
+  const idlePlaceholder = simple && ownCompanion ? `Message ${ownCompanion.name}` : ownCompanion ? `Message ${ownCompanion.name}, or start a new job` : runs.parent ? PARENT_PLACEHOLDER : runs.step && waitsOnStep(runs.step.state, runs.step.index, runs.step.round) ? replyToStepPlaceholder(stepName ?? 'the step') : undefined;
   const prompts = sessions.prompts.filter((p) => p.sessionId === sessionId);
   const [messages, setMessages] = useState<RemoteMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -527,6 +533,28 @@ export function SessionView({
               },
         }
       : null;
+  const simpleProjects = ownCompanion?.projectNames;
+  const places = useMemo<PlainPlaces>(() => ({ projects: simpleProjects ?? [] }), [simpleProjects]);
+  const simpleTimes = useMemo(() => new Map(messages.map((m) => [m.uuid, m.timestamp])), [messages]);
+  const simpleTimeOf = useCallback((key: string) => simpleTimes.get(key.split(':')[0]!.split('#')[0]!) ?? null, [simpleTimes]);
+  // A job whose session the phone's list no longer has (Done) opens as its part of this chat, so that one is never bubbles.
+  const simpleChat: PhoneSimpleChat | null =
+    simple && ownCompanion && !jobFilter
+      ? {
+          companion: ownCompanion,
+          places,
+          jobs: chat?.jobs ?? [],
+          prompts: sessions.prompts,
+          client,
+          suggestion: session?.suggestion ?? null,
+          timeOf: simpleTimeOf,
+          send: (text) => send(text),
+          answerQuestion: answerQuestion,
+          openJob,
+          onRefresh,
+          computer: computerName ?? undefined,
+        }
+      : null;
   const fail = (e: Error) => !lostConnection(e) && setError(e.message);
   // A run's parent goes to Archived with its sub-sessions, as on the computer.
   const treeRun = takesPipelines ? runs.parent : null;
@@ -534,9 +562,10 @@ export function SessionView({
   const setArchived = (archived: boolean) => (treeRun ? client!.call('runs.archive', { runId: treeRun.run.id, archived }) : client!.call('session.setFlags', { sessionId, archived }));
   const companionItems: MenuItem[] = ownCompanion
     ? [
-        ...(calm && activity ? [{ label: 'Activity', hint: activity.line, hook: 'companion-activity', onSelect: () => setCompanionSheet('activity') }] : []),
+        ...(simpleStyle ? [{ label: simple ? 'Show details' : 'Simple chat', hint: simple ? 'Until you leave' : undefined, hook: 'companion-details', onSelect: () => (setDetailed(simple), setJobFilter(null)) }] : []),
+        ...(calm && activity && !simple ? [{ label: 'Activity', hint: activity.line, hook: 'companion-activity', onSelect: () => setCompanionSheet('activity') }] : []),
         // Done has no button in the tray while nothing finished today: what finished before is here.
-        ...(calm && !tray.counts.done && tray.groups.earlier.length ? [{ label: 'Earlier jobs', hint: String(tray.groups.earlier.length), hook: 'companion-earlier-jobs', onSelect: () => setTraySheet('done') }] : []),
+        ...(calm && !simple && !tray.counts.done && tray.groups.earlier.length ? [{ label: 'Earlier jobs', hint: String(tray.groups.earlier.length), hook: 'companion-earlier-jobs', onSelect: () => setTraySheet('done') }] : []),
         { label: `Rename ${ownCompanion.name}…`, disabled: !client, hook: 'companion-rename', onSelect: () => setCompanionSheet('rename') },
         {
           label: ownCompanion.paused ? 'Resume' : 'Pause',
@@ -565,7 +594,7 @@ export function SessionView({
     ...companionItems,
     ...(working ? [{ label: 'Stop', onSelect: () => void client?.call('session.interrupt', { sessionId }).catch(fail) }] : []),
     { label: 'Mark as read', disabled: !client || !unread, onSelect: () => void client?.call('session.markRead', { sessionId }).catch(fail) },
-    ...(takesPipelines && session && !runs.step ? [{ label: 'Run pipeline…', disabled: !client, onSelect: () => setPipelineSheet(true) }] : []),
+    ...(takesPipelines && session && !runs.step && !simple ? [{ label: 'Run pipeline…', disabled: !client, onSelect: () => setPipelineSheet(true) }] : []),
   ];
   const archiveItem: MenuItem = {
     label: treeSteps ? `Done, with ${treeSteps === 1 ? 'its step' : `its ${treeSteps} steps`}` : 'Done',
@@ -585,7 +614,7 @@ export function SessionView({
   /** The sidebar layout's `⋯`, with Ask and Changes as buttons in the header. */
   const menu: MenuItem[] = [...others, archiveItem];
   const open = prompts[0];
-  const card = showsCatchUp(catchUp, working || background, Boolean(open)) && (!calm || asksSomething(catchUp)) ? catchUp : null;
+  const card = !simple && showsCatchUp(catchUp, working || background, Boolean(open)) && (!calm || asksSomething(catchUp)) ? catchUp : null;
   const shown = catchUpView(card, catchUpFirst, catchUpOpen);
   const files = changes?.files.length ?? 0;
   const send = (text: string, images: RemoteImage[] = [], files: RemoteFile[] = [], mode: SendMode = 'queue') => client!.call('session.send', { sessionId, text, mode, images, ...(files.length ? { files } : {}) }).then(() => setUnfolded(true));
@@ -652,7 +681,7 @@ export function SessionView({
   const setModel = (model: string | null) => void client?.call('session.setModel', { sessionId, model }).catch(fail);
   const setEffort = (effort: Effort | null) => void client?.call('session.setEffort', { sessionId, effort }).catch(fail);
   const setMode = (mode: RemotePermissionMode) => void client?.call('session.setPermissionMode', { sessionId, mode }).catch(fail);
-  const canAsk = sessionCan(options, session?.provider, 'ask');
+  const canAsk = !simple && sessionCan(options, session?.provider, 'ask');
   const modelAndMode =
     claudeChips && options && session
       ? `${autoFace(session.auto) ?? modelLabel(options.models, session.model)} · ${MODE_SHORT[session.permissionMode!]}`
@@ -674,7 +703,7 @@ export function SessionView({
   const phoneMenu: MenuItem[] = [
     // Ask forks the session in its own tool: another provider's when it can (Copilot can, on a recent computer).
     ...(!canAsk ? [] : [{ label: ask.ready ? 'Ask about this session, an answer is ready' : 'Ask about this session', icon: <MessageCircleQuestion aria-hidden />, hint: ask.ready ? 'Ready' : undefined, onSelect: () => openAsk(client, sessionId), hook: 'ask' } satisfies MenuItem]),
-    ...(changes ? [{ label: 'Changes', icon: <FileDiff aria-hidden />, hint: `${files} ${files === 1 ? 'file' : 'files'}`, disabled: files === 0, onSelect: openChanges, hook: 'changes' }] : []),
+    ...(changes && !simple ? [{ label: 'Changes', icon: <FileDiff aria-hidden />, hint: `${files} ${files === 1 ? 'file' : 'files'}`, disabled: files === 0, onSelect: openChanges, hook: 'changes' }] : []),
     { label: 'Copy the last reply', icon: <Copy aria-hidden />, disabled: !reply, onSelect: copyReply, hook: 'copy' },
     { kind: 'separator' },
     archiveItem,
@@ -688,6 +717,10 @@ export function SessionView({
         <p className="flex items-center gap-1.5 truncate text-meta text-muted">
           {computerName && <ComputerTag name={computerName} />}
           <StatusDot status={session.status} />
+          {simple && ownCompanion ? (
+            <span className="min-w-0 truncate" data-simple-header>{companionLine({ ...ownCompanion, working: 0, needsYou: 0 })} · {ownCompanion.projects}</span>
+          ) : (
+            <>
           {/* A companion works in a folder of its own, named after it: no project or branch to say. */}
           {STATUS_LABEL[session.status]}
           {calm ? '' : ` · ${session.projectName}${session.branch ? ` · ${session.branch}` : ''}`}
@@ -698,6 +731,8 @@ export function SessionView({
                 <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${PROFILE_DOT[profile.color]}`} />
                 {profile.name}
               </span>
+            </>
+          )}
             </>
           )}
         </p>
@@ -715,7 +750,7 @@ export function SessionView({
             <header className={`safe-top flex items-center gap-2 border-b border-border bg-bg pb-2 pointer-fine:pb-2.5 ${lead ? 'px-2' : 'px-5'}`}>
               {lead}
               <div className="min-w-0 flex-1">{titleLine}</div>
-              {modelAndMode && (
+              {modelAndMode && !simple && (
                 <span className="hidden shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-0.5 text-meta text-muted lg:inline-flex" title="Model and permission mode. Change them under the message box." data-remote-model-mode>
                   <span aria-hidden className={`size-1.5 rounded-full ${MODE_DOT[session!.permissionMode!]}`} />
                   {modelAndMode}
@@ -738,7 +773,7 @@ export function SessionView({
                 {ask.ready && <span aria-hidden className="absolute top-1 right-1 size-2 rounded-full bg-link ring-2 ring-bg" data-remote-ask-ready />}
               </Button>
               )}
-              {(files > 0 || changes) && (
+              {(files > 0 || changes) && !simple && (
                 <Button variant="quiet" size="md" onClick={openChanges} aria-pressed={panelOpen || undefined} aria-label={`Changes, ${files} ${files === 1 ? 'file' : 'files'}`} className={`px-2! ${panelOpen ? 'bg-selected text-text!' : ''}`} data-remote-changes>
                   <FileDiff className="size-4" aria-hidden />
                   <span>Changes</span>
@@ -774,8 +809,8 @@ export function SessionView({
           )}
           {overview && <OrchestratorBar groups={overview} onOpen={() => setOverviewSheet(true)} />}
           {startedBy && startedByTitle && onOpenSession && <BackToOrchestrator title={startedByTitle} onOpen={() => onOpenSession(startedBy.sessionId)} />}
-          {session?.agentLinks?.length && onOpenSession ? <AgentLinksBar links={session.agentLinks} canOpen={(id) => listed.has(id)} onOpen={onOpenSession} /> : null}
-          {ownCompanion && activity && wide && <CompanionActivityBar line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.ownAsks || activity.needs.some((r) => r.state === 'waiting')} onOpen={() => setCompanionSheet('activity')} />}
+          {session?.agentLinks?.length && onOpenSession && !simple ? <AgentLinksBar links={session.agentLinks} canOpen={(id) => listed.has(id)} onOpen={onOpenSession} /> : null}
+          {ownCompanion && activity && wide && !simple && <CompanionActivityBar line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.ownAsks || activity.needs.some((r) => r.state === 'waiting')} onOpen={() => setCompanionSheet('activity')} />}
           {waitingLine && ownCompanion && companionSheet !== 'activity' && (
             <PhoneWaitingFold key={sessionId} name={ownCompanion.name} line={waitingLine}>
               {suggestionCards}
@@ -804,6 +839,7 @@ export function SessionView({
           <Transcript
             messages={messages}
             chat={replyChat}
+            simple={simpleChat}
             compact={calm}
             results={results}
             streaming={streaming}
@@ -850,8 +886,8 @@ export function SessionView({
               onMove={features.includes(REMOTE_FEATURE_QUEUE_MOVE) ? (id, toIndex) => void client?.call('session.queue.move', { sessionId, id, toIndex }).catch((e: Error) => setError(e.message)) : null}
             />
           )}
-          {tasks.length > 0 && <BackgroundTasks tasks={tasks} onStop={client ? stopTask : null} />}
-          <DockedPrompt prompts={prompts} client={client} sessionTitle={session?.title} onGone={onRefresh} hints={wide} typing={typing && !fine} agent={agentName(session?.provider)} computer={computerName} />
+          {tasks.length > 0 && !simple && <BackgroundTasks tasks={tasks} onStop={client ? stopTask : null} />}
+          <DockedPrompt prompts={prompts} client={client} sessionTitle={session?.title} onGone={onRefresh} hints={wide} typing={typing && !fine} agent={simple && ownCompanion ? ownCompanion.name : agentName(session?.provider)} computer={computerName} plain={simpleChat?.places} />
           {client &&
             waitingLines(sessionId, session?.status === 'needs-you', prompts.length, sessions.waiting, computerName).map((line, i) => (
               <p key={i} role="status" className="px-3 pt-2 sm:px-6" data-remote-waiting-there>
@@ -859,7 +895,7 @@ export function SessionView({
               </p>
             ))}
           {/* A companion's job tray, just above the message box (under the prompts and Up next), in its column. */}
-          {chat && (chat.jobs.length > 0 || questions.length > 0) && <PhoneTrayRow counts={tray.counts} news={trayNews.states} onOpen={setTraySheet} wide={wide} />}
+          {chat && !simple && (chat.jobs.length > 0 || questions.length > 0) && <PhoneTrayRow counts={tray.counts} news={trayNews.states} onOpen={setTraySheet} wide={wide} />}
           {/* A job's own chat: the box sends to the session, or to its companion (board 16). */}
           {jobThread && starter && <PhoneSendTo name={starter.name} value={threadTarget} onChange={setThreadTarget} />}
           {session?.readOnly ? (
@@ -872,10 +908,10 @@ export function SessionView({
               features={features}
               wide={wide}
               modelMode={
-                (claudeChips || providerChoices) && options && session ? <ModelModeChip options={options} session={session} {...(providerChoices ? { provider: providerChoices } : {})} disabled={!client} onModel={setModel} onEffort={setEffort} onMode={setMode} /> : null
+                !simple && (claudeChips || providerChoices) && options && session ? <ModelModeChip options={options} session={session} {...(providerChoices ? { provider: providerChoices } : {})} disabled={!client} onModel={setModel} onEffort={setEffort} onMode={setMode} /> : null
               }
               chips={
-                claudeChips && options && session ? (
+                simple ? null : claudeChips && options && session ? (
                   <>
                     <ModelChip options={options} value={session.model} auto={session.auto} placement="above" disabled={!client} onPick={setModel} />
                     {/* Only from a Seshboard that sends the effort, and for a model that takes one. */}
@@ -890,7 +926,8 @@ export function SessionView({
               working={working}
               elsewhere={jobThread && threadTarget === 'companion'}
               answering={Boolean(open)}
-              reply={session?.suggestion ?? null}
+              // In Simple chat it is a chip under the last reply.
+              reply={simple ? null : (session?.suggestion ?? null)}
               idle={replyDraft?.to.job ? `Reply about ${replyDraft.to.job.title}` : jobFilter && chat ? `Reply about ${chat.titles.get(jobFilter) ?? 'this job'}` : jobThread && starter ? (threadTarget === 'session' ? 'Message the session' : `Ask ${starter.name} about this job`) : idlePlaceholder}
               who={ownCompanion?.name ?? 'Claude'}
               focus={replyFocus}
@@ -1050,8 +1087,11 @@ function Transcript({
   onOpenSession,
   startJump = null,
   chat = null,
+  simple = null,
   compact = false,
 }: {
+  /** Simple chat: bubbles and plain lines instead of the rows below. */
+  simple?: PhoneSimpleChat | null;
   /** The message (its uuid) to go to once it is loaded: a job's "Started by" line opened this chat (board 16). */
   startJump?: string | null;
   /** A companion's own chat: its jobs, quotes, filter and replies (#424, board 10). */
@@ -1168,6 +1208,8 @@ function Transcript({
   const since = useMemo(() => turnStart(messages), [messages]);
   // When each finished turn ended and how long it took, under its last reply.
   const ends = useMemo(() => turnEnds(messages, working), [messages, working]);
+  // The ages on the job lines.
+  const now = useNow();
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -1266,6 +1308,9 @@ function Transcript({
                     </Button>
                   </div>
                 )}
+                {simple ? (
+                  <SimpleConversation chat={simple} items={items} results={results} blocked={blocked} streaming={streaming} working={working} slow={retry !== null} flash={flash} now={now} />
+                ) : (
                 <div className="flex flex-col gap-4">
                   {/* A job's thread, full screen: back to the overview. */}
                   {chat?.filter && jobById.get(chat.filter) && <PhoneThreadHeader job={jobById.get(chat.filter)!} count={chat.counts.get(chat.filter) ?? 0} onBack={() => chat.onFilter(null)} />}
@@ -1281,7 +1326,8 @@ function Transcript({
                       const companion = companions.find((c) => c.id === row.ask.companionId) ?? null;
                       return <CompanionAskView key={row.key} ask={row.ask} companion={companion} onOpen={openChat(companion)} />;
                     }
-                    const item = row.item;
+                    const changed = row.item.kind === 'run' ? row.item.steps.flatMap((step) => (step.type === 'tool_use' ? (canvasChangeCall({ ...step, result: results.get(step.id) ?? null }) ?? []) : [])) : [];
+                    const item = changed.length && row.item.kind === 'run' ? { ...row.item, steps: row.item.steps.filter((step) => step.type !== 'tool_use' || !changed.some((c) => c.callId === step.id)) } : row.item;
                     const end = item.kind === 'text' ? ends.get(item.key) : undefined;
                     const replyable = chat && !(working && item.key === lastKey) ? phoneReplyTarget(item, null) !== null : false;
                     const answer = chat?.answers.get(item.key);
@@ -1313,7 +1359,9 @@ function Transcript({
                               <PhoneQuote to={{ key: answer.replyKey, who: 'you', job: null, excerpt: replyExcerpt(answer.reply.text) }} companion={chat.companion} onJump={jump} />
                             </div>
                           )}
-                          {replyable ? <SwipeToReply onReply={() => chat!.onReply(item.key)}>{view}</SwipeToReply> : view}
+                          {/* What a canvas's action changed is a card in place of its step. */}
+                          {item.kind === 'run' && !item.steps.length ? null : replyable ? <SwipeToReply onReply={() => chat!.onReply(item.key)}>{view}</SwipeToReply> : view}
+                          {changed.map((call) => <div key={call.callId} className={item.kind === 'run' && item.steps.length ? 'mt-2' : ''}><PhoneCanvasChange call={call} color={null} /></div>)}
                         </div>
                         {item.kind === 'run' && blocked.map((notice) => item.steps.some((step) => step.type === 'tool_use' && step.id === notice.callId) && <BlockedCard key={notice.key} notice={notice} />)}
                         {end && !(compact && chat) && (
@@ -1335,6 +1383,7 @@ function Transcript({
                     background && <BackgroundLine text={background} />
                   )}
                 </div>
+                )}
               </>
             )}
           </div>

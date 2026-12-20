@@ -232,6 +232,11 @@ export function simplePrompt(text: string): string | null {
   return /^Answer to “[^\n]*?”: ([\s\S]+)$/.exec(said)?.[1] ?? said;
 }
 
+const COMPACTED = new Set(['Conversation compacted', 'Compacted while idle']);
+
+/** What a line of the agent's own ("Interrupted by you", a compaction) says here; null for one that says nothing here. */
+export const simpleNotice = (text: string): string | null => (COMPACTED.has(text) ? TIDIED : text === 'Interrupted by you' ? 'Stopped' : null);
+
 /** The tool `ask_user`, whichever server lists it. */
 export const isAskUser = (name: string): boolean => name.startsWith('mcp__') && splitTool(name).tool === 'ask_user';
 const isCanvasAction = (name: string): boolean => splitTool(name).server === 'seshboard' && splitTool(name).tool === 'canvas_action';

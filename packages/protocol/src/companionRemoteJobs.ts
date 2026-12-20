@@ -58,6 +58,33 @@ export interface PhoneStartedSession {
 }
 
 /**
+ * The session each start_session step started, by the step's id: named in its result, or a queued one matched by its
+ * title once it started (`sessions`). `queued`: the steps whose session still waits in the queue, with its title.
+ */
+export function phoneJobCalls(items: readonly RemoteTranscriptItem[], started: readonly string[], results: ReadonlyMap<string, { text: string; isError: boolean }>, sessions: readonly PhoneStartedSession[] = []): { begun: Map<string, string>; queued: Map<string, string> } {
+  const begun = new Map<string, string>();
+  const waiting: Array<{ id: string; title: string; at: null }> = [];
+  for (const item of items) {
+    if (item.kind !== 'run') continue;
+    for (const step of item.steps) {
+      if (step.type !== 'tool_use' || toolName(step.name) !== 'start_session') continue;
+      const result = results.get(step.id);
+      if (!result || result.isError) continue;
+      const named = started.find((id) => result.text.includes(id)) ?? /\bas session ([^\s,]+?)[.,]?(?:\s|$)/.exec(result.text)?.[1] ?? null;
+      if (named) begun.set(step.id, named);
+      else {
+        const title = queuedStartTitle(result.text);
+        if (title !== null) waiting.push({ id: step.id, title, at: null });
+      }
+    }
+  }
+  const matched = waiting.length ? matchQueuedStarts(waiting, sessions.map((s) => ({ sessionId: s.id, title: s.title, startedAt: s.startedAt })), new Set(begun.values())) : [];
+  const queued = new Map<string, string>();
+  waiting.forEach((call, i) => (matched[i] ? begun.set(call.id, matched[i]!) : queued.set(call.id, call.title)));
+  return { begun, queued };
+}
+
+/**
  * Each item's job by its key, by the computer's rules (`companionJobs.ts`): a session update, a reply about a job and a
  * started session's message have theirs; a start_session call the session it started (a queued one once it started,
  * by its title in `sessions`); a run of message_session, read_session or wait_for_session calls on one job that job;
@@ -66,27 +93,7 @@ export interface PhoneStartedSession {
  */
 export function phoneJobTags(items: readonly RemoteTranscriptItem[], started: readonly string[], results: ReadonlyMap<string, { text: string; isError: boolean }>, sessions: readonly PhoneStartedSession[] = []): Map<string, string> {
   const tags = new Map<string, string>();
-  // The session each start_session step started, by its id: named in its result, or a queued one matched by title.
-  const begunBy = new Map<string, string>();
-  const queued: Array<{ id: string; title: string; at: null }> = [];
-  for (const item of items) {
-    if (item.kind !== 'run') continue;
-    for (const step of item.steps) {
-      if (step.type !== 'tool_use' || toolName(step.name) !== 'start_session') continue;
-      const result = results.get(step.id);
-      if (!result || result.isError) continue;
-      const named = started.find((id) => result.text.includes(id)) ?? /\bas session ([^\s,]+?)[.,]?(?:\s|$)/.exec(result.text)?.[1] ?? null;
-      if (named) begunBy.set(step.id, named);
-      else {
-        const title = queuedStartTitle(result.text);
-        if (title !== null) queued.push({ id: step.id, title, at: null });
-      }
-    }
-  }
-  if (queued.length) {
-    const matched = matchQueuedStarts(queued, sessions.map((s) => ({ sessionId: s.id, title: s.title, startedAt: s.startedAt })), new Set(begunBy.values()));
-    queued.forEach((call, i) => matched[i] && begunBy.set(call.id, matched[i]!));
-  }
+  const begunBy = phoneJobCalls(items, started, results, sessions).begun;
   let i = 0;
   while (i < items.length) {
     let end = i + 1;

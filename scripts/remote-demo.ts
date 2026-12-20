@@ -15,9 +15,10 @@
  * a fresh one is written there every minute. New session there adds a session with the prompt as its title.
  * `SESHBOARD_DEMO_APPROVAL=1` has "Publish the beta" also ask to save a schedule, on Seshboard's approval card.
  * `SESHBOARD_DEMO_NO_ACCOUNT=1` answers that no profile here signs in to the account the app's Usage view asks about.
+ * `SESHBOARD_DEMO_SIMPLE=1` adds Coach, a companion in Simple chat (`demo-coach.ts`).
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
@@ -29,6 +30,7 @@ import { openCacheDatabase } from '../packages/engine/src/db/database.ts';
 import { RemoteHub, type RemotePipelines } from '../packages/engine/src/remote/remoteHub.ts';
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
 import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.ts';
+import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
 import { VIBE_MODES } from '../packages/engine/src/providers/vibe/vibeModes.ts';
 
 const APP_URL = process.env.SESHBOARD_REMOTE_APP_URL ?? 'http://localhost:5199/remote/';
@@ -393,6 +395,7 @@ ${[62, 88, 71, 104, 96, 120, 83].map((n, i) => `<rect x="${20 + i * 88}" y="${15
 const DRAWN = process.env.SESHBOARD_DEMO_VISUAL === '1';
 
 function transcript(sessionId: string): TranscriptMessage[] {
+  if (sessionId === COACH_CHAT) return [...coachMessages];
   const p = sessionId.slice(-2);
   // A file Claude wrote, by its absolute path: the reply names it, and the app previews it through `files.read`.
   const review = join(dir, 'review.md');
@@ -742,6 +745,37 @@ const runDemoUpdate = (command: 'check' | 'install', by: string) => {
   steps.forEach((step, i) => setTimeout(() => setDemoUpdate(step), 400 * (i + 1)));
 };
 
+// Coach (`demo-coach.ts`): there while its file is, so one smoke step can have it without another one counting it.
+let coachMessages: TranscriptMessage[] = [];
+const coachFile = join(dir, 'simple-chat');
+if (process.env.SESHBOARD_DEMO_SIMPLE === '1') writeFileSync(coachFile, '');
+else rmSync(coachFile, { force: true });
+const coachThere = () => demoCompanions.some((c) => c.id === COACH);
+const setCoach = (on: boolean) => {
+  const at = Date.now();
+  const ids = new Set(coachSessions.map((s) => s.id));
+  demoCompanions = demoCompanions.filter((c) => c.id !== COACH);
+  permissions = permissions.filter((p) => p.requestId !== COACH_PROMPT);
+  for (const s of SESSIONS.filter((s) => ids.has(s.id))) SESSIONS.splice(SESSIONS.indexOf(s), 1);
+  if (PROJECTS.includes(coachProject)) PROJECTS.splice(PROJECTS.indexOf(coachProject), 1);
+  if (on) {
+    coachMessages = coachTranscript(at);
+    demoCompanions = [...demoCompanions, coach(companionBase, at)];
+    permissions = [...permissions, coachPrompt(at)];
+    // Minutes ago count from this script's start.
+    SESSIONS.push(...coachSessions.map((s) => ({ ...s, minutesAgo: s.minutesAgo - Math.round((at - now) / MINUTE) })));
+    PROJECTS.push(coachProject);
+  }
+};
+/** Your answer to its question is a message in its chat, and it says something back. */
+const coachAnswered = (choice: string) => {
+  const at = Date.now();
+  const line = (uuid: string, role: 'user' | 'assistant', body: string): TranscriptMessage => ({ ...text(uuid, role, body, 0), timestamp: at });
+  const added = [line(`c0-answer-${at}`, 'user', `Answer to “How long do you want to ride on Sunday?”: ${choice}`), line(`c0-reply-${at}`, 'assistant', `${choice} it is. I’ll keep it flat.`)];
+  coachMessages.push(...added);
+  suggestions.set(COACH_CHAT, 'Thanks, put it in the week');
+  for (const listener of watchers.get(COACH_CHAT) ?? []) listener({ sessionId: COACH_CHAT, mode: 'append', messages: added, error: null } as TranscriptUpdate);
+};
 const demoSeen: Record<string, number> = {};
 const demoRelays: import('@seshboard/protocol').CompanionRelay[] = [];
 const hub: RemoteHub = new RemoteHub({
@@ -943,6 +977,7 @@ const hub: RemoteHub = new RemoteHub({
     answerQuestion: async (id, questionId, action, choice, text) => {
       console.log(`Nova's question: ${action} ${choice ?? text ?? ''}`);
       demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, questions: (c.questions ?? []).flatMap((q) => (q.id !== questionId ? [q] : action === 'not-now' ? [{ ...q, state: 'later' as const }] : [])) } : c));
+      if (id === COACH && choice) coachAnswered(choice);
       hub.sessionsChanged();
     },
     activity: (id) => (id === 'demo-nova' ? { today: 182_000, week: 2_400_000 } : { today: 0, week: 0 }),
@@ -1001,6 +1036,10 @@ if (linkFile) writeLink(url);
 
 // Allow every phone that asks, as you would click Allow on the computer.
 const allow = setInterval(() => {
+  if (existsSync(coachFile) !== coachThere()) {
+    setCoach(existsSync(coachFile));
+    hub.sessionsChanged();
+  }
   const asked = hub.status().pairing.request;
   if (asked) {
     hub.decidePairing(asked.id, true);
