@@ -136,8 +136,9 @@ export function remoteRow(computer: RowComputer, session: RemoteSession, prompts
       profile: session.profile,
       offline: computer.state !== 'connected',
       lastSeen: computer.lastSeen,
-      // Only a session Seshboard runs there has a permission mode.
-      elsewhere: session.permissionMode === null,
+      // Only a session Seshboard runs there has a permission mode. Its own status, not its tree's: a run's steps that
+      // work under a closed parent are stopped through the run.
+      elsewhere: session.permissionMode === null && (session.status === 'working' || session.status === 'needs-you') && !runOfParent(runs, session.id),
       parentRowId: session.parentId ? remoteRowId({ computerId: computer.id, sessionId: session.parentId }) : null,
       mine,
       startedBy: mine ? null : startedByOf(session, computer),

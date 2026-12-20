@@ -88,6 +88,8 @@ describe('remote rows', () => {
     expect(row!.remote?.elsewhere).toBe(true);
     const [hosted] = remoteRows([mystic], new Map([['m1', { sessions: [session('s1', 'working', { permissionMode: 'default' })], prompts: [] }]]));
     expect(hosted!.remote?.elsewhere).toBe(false);
+    const [idle] = remoteRows([mystic], new Map([['m1', { sessions: [session('s1', 'idle')], prompts: [] }]]));
+    expect(idle!.remote?.elsewhere).toBe(false);
     expect(sourceOf(local('a'))).toBe(THIS_COMPUTER);
   });
 
@@ -181,6 +183,9 @@ describe('pipeline runs on another computer', () => {
     expect(rows.map((r) => r.id)).toEqual(['remote:m1:s1']);
     expect(rows[0]!.remote).toMatchObject({ treeRunId: 'run-1' });
     expect(rows[0]!.remote?.runRow).toBeUndefined();
+    // A parent with a run is stopped through its run, not taken for a session another app runs.
+    const [parent] = remoteRows([mystic], new Map([['m1', { ...list, sessions: [session('s1', 'working')] }]]));
+    expect(parent!.remote?.elsewhere).toBe(false);
   });
 
   it('puts a run row’s steps under it in step order, and lifts a parent while its run waits for you', () => {

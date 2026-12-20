@@ -568,7 +568,7 @@ export function SessionView({
       const question = treeRun || !features.includes(REMOTE_FEATURE_STOP_ON_DONE) ? null : doneQuestion(session);
       if (archiving.current || (question && !confirm(question))) return;
       archiving.current = true;
-      if (question?.startsWith('Stop')) toast(`Stopping ${session?.title ?? 'the session'}…`);
+      if (question && session?.permissionMode != null) toast(`Stopping ${session?.title ?? 'the session'}…`);
       void setArchived(true)
         .then(() => {
           toast(`Done: ${session?.title ?? 'the session'}`, { action: { label: 'Undo', run: () => void setArchived(false).catch(fail) } });

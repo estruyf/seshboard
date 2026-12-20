@@ -264,7 +264,7 @@ export function SessionList({
     // One that still works asks first: the computer stops it, then moves it to Done. A run's tree says so itself.
     const question = run || !computerOf(session.computer).features.includes(REMOTE_FEATURE_STOP_ON_DONE) ? null : doneQuestion(session);
     if (question && !confirm(question)) return false;
-    if (question?.startsWith('Stop')) toast(`Stopping ${session.title}…`);
+    if (question && session.permissionMode !== null) toast(`Stopping ${session.title}…`);
     const sessionId = session.sessionId;
     archiving.current.add(session.id);
     const flags = (archived: boolean) => (run ? client.call('runs.archive', { runId: run.run.id, archived }) : client.call('session.setFlags', { sessionId, archived }));
