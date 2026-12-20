@@ -6,6 +6,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Simple chat for companions.** A coach, a diary or a reading buddy can now look like a messaging app: bubbles, one plain line for what it did, and choices you tap. Tools, models and tokens stay out of sight, with **Details** one click away. Sessions it starts run in the background, as one line under the message that started them. Pick **Simple chat** or **Detailed** under **Settings › Companions › Chat style**, or choose **Personal** in **New companion…**. A companion can also have **its canvas** beside its chat, such as your training week. It keeps that canvas up to date, and each change shows as a card with **Show** and **Undo**. It works on your phone and paired computers too, without Show and Undo. Any session can use it with **⋯ › Simple chat**.
+
 - **Open the files of a project from a session on another computer, or on your phone.** When Claude names a file there, such as `src/app.ts:12` or `plans/week.zwo`, click or tap the path to see it, as in a session here. Only paths that computer opens are links. It shows files in the session's project folder or worktree, and never files that git ignores or that usually hold secrets, such as `.env` and private keys. Both computers need this version.
 
 - **The rail opens the same companion chat as Sessions**, here or on a paired computer. Switch between Inbox and Board in the header. Your sidebar stays put and notifications continue as usual.

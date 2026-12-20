@@ -6327,6 +6327,16 @@
       "page": "companions/overview"
     },
     {
+      "id": "feature:companion-simple-chat",
+      "name": "Simple chat for a companion (Settings › Companions › Chat style, or Personal in New companion): your chat as bubbles, one plain line for what it did (\"Looked at your notes and Strava\"), questions with choices to tap, permissions in plain words with the exact request under Details, and each session it starts as one line under the message that started it (working, waiting with its card, done, couldn't finish); Details on a reply shows that turn, ⋯ › Show details the whole chat for this visit; also on your phone and for a companion on a paired computer, and for any session with ⋯ › Simple chat",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-canvas",
+      "name": "A companion's canvas: pick one of its projects' canvases or your own in Settings › Companions › Its canvas, and it opens beside the chat with a pin and \"Updated by\" while a change is recent; the companion lists, opens and acts on canvases within its rules (Use canvases) and its projects; an action that says what it changed shows a card in the chat with the old and new value, Show and Undo (without those two on your phone or a paired computer); in a narrow pane a button in the header opens the canvas over the chat, with a dot for a change you haven't seen",
+      "page": "companions/overview"
+    },
+    {
       "id": "feature:companion-messages",
       "name": "A session's agent finds companions with find_sessions and messages one (companion:Nova) after you allow it once on a card, and can wait for its reply; a companion's notify_me says its name; Pause stops a companion starting sessions",
       "page": "companions/overview"
