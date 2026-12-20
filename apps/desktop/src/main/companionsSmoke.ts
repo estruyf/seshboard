@@ -94,22 +94,41 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!!${intro}`, 5_000))) return 'no card about companions in the sidebar';
     await deps.shot('companions-intro.png');
     await js(win, `${intro}.querySelector('[data-companions-intro-open]').click()`);
-    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]') && !${intro}`, 3_000))) return 'the companions card did not open New companion and go';
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-purpose]') && !${intro}`, 3_000))) return 'the companions card did not open New companion and go';
     await js(win, `[...document.querySelectorAll('[data-companion-dialog] button')].find((b) => b.innerText.trim() === 'Cancel')?.click()`);
     if (!(await waitInPage(win, `!document.querySelector('[data-companion-dialog]')`, 3_000))) return 'Cancel did not close New companion';
     if (!(await deps.paletteCommand('New companion', 'new-companion'))) return 'the palette did not run New companion…';
-    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]')`, 3_000))) return 'New companion did not open its dialog';
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-purpose]')`, 3_000))) return 'New companion did not open its dialog';
+    // What is it for, first: Work on my projects by default. Personal leaves its projects up to you and offers a canvas.
+    const purpose = (value: string) => `document.querySelector('[data-companion-dialog] [data-companion-purpose="${value}"]')`;
+    if (!(await js(win, `${purpose('projects')}.getAttribute('aria-checked') === 'true' && !document.querySelector('[data-companion-dialog] [data-companion-back]')`))) return 'New companion does not start on Work on my projects, or has Back on its first step';
+    await js(win, `${purpose('personal')}.click()`);
+    if (!(await waitInPage(win, `${purpose('personal')}.getAttribute('aria-checked') === 'true'`, 2_000))) return 'picking Personal did not take';
+    await deps.shotBoth('companion-new-purpose');
+    for (let i = 0; i < 2; i++) {
+      await js(win, `document.querySelector('[data-companion-dialog] [data-companion-next]').click()`);
+      await waitInPage(win, `document.querySelector('[data-companion-dialog]')?.dataset.companionStep === '${i + 2}'`, 3_000);
+    }
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-project-picker]') && !!document.querySelector('[data-companion-dialog] [data-companion-canvas-select]') && !document.querySelector('[data-companion-dialog] [data-companion-next]').disabled`, 3_000))) return 'Personal does not make its projects optional, or offers no canvas';
+    await deps.shotBoth('companion-new-personal');
+    for (let i = 0; i < 2; i++) {
+      await js(win, `document.querySelector('[data-companion-dialog] [data-companion-back]').click()`);
+      await waitInPage(win, `document.querySelector('[data-companion-dialog]')?.dataset.companionStep === '${2 - i}'`, 3_000);
+    }
+    await js(win, `${purpose('projects')}.click()`);
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-next]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]')`, 3_000))) return 'New companion’s Next did not go to its name';
     const suggested = (await js(win, `document.querySelector('[data-companion-dialog] [data-companion-name]').value`)) as string;
     if (!suggested) return 'New companion suggested no name';
-    // Step 1, Who: a bad name holds up Next.
-    const dialogStep = (n: number) => waitInPage(win, `document.querySelector('[data-companion-dialog]')?.dataset.companionStep === '${n}'`, 3_000);
+    // Step 1 after the question, Who: a bad name holds up Next.
+    const dialogStep = (n: number) => waitInPage(win, `document.querySelector('[data-companion-dialog]')?.dataset.companionStep === '${n + 1}'`, 3_000);
     const clickNext = () => js(win, `document.querySelector('[data-companion-dialog] [data-companion-next]').click()`);
     if (!(await dialogStep(1))) return 'New companion did not open on its first step';
     await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', 'Big Smokey');
     if (!(await waitInPage(win, `document.querySelector('[data-companion-dialog] [data-companion-next]').disabled`, 2_000))) return 'a name with a space did not disable Next';
     await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
     await setFieldValue(win, '[data-companion-dialog] [data-companion-persona]', 'A patient senior engineer who likes small steps.');
-    if (!(await js(win, `!document.querySelector('[data-companion-dialog] [data-companion-back]') && document.querySelector('[data-companion-dialog] [data-companion-steps]')?.innerText.replace(/\\s+/g, ' ').includes('Name › 2 Projects › 3 Look › 4 How much on its own › 5 How it works for you')`))) return `step 1 has Back, or its steps are not Name, Projects, Look, How much on its own, How it works for you (${String(await js(win, `document.querySelector('[data-companion-dialog] [data-companion-steps]')?.innerText`))})`;
+    if (!(await js(win, `!!document.querySelector('[data-companion-dialog] [data-companion-back]') && document.querySelector('[data-companion-dialog] [data-companion-steps]')?.innerText.replace(/\\s+/g, ' ').includes('Name › 3 Projects › 4 Look › 5 How much on its own › 6 How it works for you')`))) return `its name step has no Back, or the steps are not Name, Projects, Look, How much on its own, How it works for you (${String(await js(win, `document.querySelector('[data-companion-dialog] [data-companion-steps]')?.innerText`))})`;
     await deps.shotBoth('companion-new-who');
     await clickNext();
     // Step 2, Projects: the projects, the reach, the agent and its instructions.
@@ -1414,7 +1433,9 @@ async function runVibeCompanion(win: BrowserWindow, deps: CompanionsSmoke, befor
   const row = `document.querySelector('[data-sidebar-companions] [data-companion-row="${name}"]')`;
   try {
     if (!(await deps.paletteCommand('New companion', 'new-companion'))) return 'the palette did not run New companion… again';
-    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]')`, 3_000))) return 'New companion did not open again';
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-purpose]')`, 3_000))) return 'New companion did not open again';
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-next]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]')`, 3_000))) return 'New companion did not go to its name again';
     await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-next]').click()`);
     const picker = `document.querySelector('[data-companion-dialog] [data-companion-profile]')`;
@@ -1429,7 +1450,7 @@ async function runVibeCompanion(win: BrowserWindow, deps: CompanionsSmoke, befor
     // Next through the steps to Create.
     for (let i = 0; i < 4 && !(await js(win, `!!document.querySelector('[data-companion-dialog] [data-companion-save]')`)); i++) {
       await js(win, `document.querySelector('[data-companion-dialog] [data-companion-next]')?.click()`);
-      await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-save]') || document.querySelector('[data-companion-dialog]')?.dataset.companionStep === '${i + 3}'`, 2_000);
+      await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-save]') || document.querySelector('[data-companion-dialog]')?.dataset.companionStep === '${i + 4}'`, 2_000);
     }
     if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-save]')`, 3_000))) return 'Next did not reach Create on Vibe';
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').click()`);
