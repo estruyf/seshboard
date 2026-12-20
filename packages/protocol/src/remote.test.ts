@@ -49,6 +49,7 @@ describe('the remote contracts', () => {
       'device.visibility',
       'files.image',
       'files.read',
+      'files.resolve',
       'hello',
       'later.add',
       'limits.arm',

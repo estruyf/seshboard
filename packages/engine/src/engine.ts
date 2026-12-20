@@ -4838,6 +4838,7 @@ export function createEngine(options: EngineOptions): Engine {
       },
       readOnlyProviders: () => new Map(providerCatalog(providerOptions).filter((p) => !p.canStart).map((p) => [p.id, p.resumeCommand])),
       readTranscript: (sessionId) => transcripts.readWithHeld(sessionId),
+      sessionFolder: sessionCwd,
       watchTranscript: (sessionId, listener) => transcripts.watch(sessionId, listener),
       send: async (sessionId, text, mode, images) => {
         // Send now stops the turn first: its end is yours, not news (as on this computer).

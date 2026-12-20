@@ -2,8 +2,8 @@ import { memo, useContext, useMemo, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { parseMarkdown, type Block, type Inline } from '../lib/markdown.ts';
 import { healMarkdown, splitBlocks } from '../lib/streamingMarkdown.ts';
-import { withoutSkimMarks } from '@seshboard/protocol/remote-client';
-import { FileOpenerContext } from './fileOpener.ts';
+import { isAbsolutePath, withoutSkimMarks } from '@seshboard/protocol/remote-client';
+import { FileOpenerContext, useOpens } from './fileOpener.ts';
 import { toast } from './Toasts.tsx';
 
 const PROSE = 'markdown flex min-w-0 flex-col gap-2 text-body break-words';
@@ -39,7 +39,8 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({ text }: { tex
 });
 
 const Blocks = memo(function Blocks({ text }: { text: string }) {
-  const blocks = useMemo(() => parseMarkdown(text), [text]);
+  const asks = Boolean(useContext(FileOpenerContext)?.resolver);
+  const blocks = useMemo(() => parseMarkdown(text, { asks }), [text, asks]);
   return blocks.map((block, i) => <BlockView key={i} block={block} />);
 });
 
@@ -120,7 +121,7 @@ function InlineView({ node }: { node: Inline }) {
     case 'br':
       return <br />;
     case 'file':
-      return <FileLink path={node.path} code={node.code} />;
+      return <FileLink node={node} />;
     case 'link':
       return node.href ? (
         <a href={node.href} target="_blank" rel="noopener noreferrer" className="text-link underline decoration-link/40 underline-offset-2 hover:decoration-link">
@@ -133,12 +134,16 @@ function InlineView({ node }: { node: Inline }) {
 }
 
 /** A path to a file on the computer: it opens in a sheet where the computer reads its sessions' files, else it is text. */
-function FileLink({ path, code }: { path: string; code: boolean }) {
-  const open = useContext(FileOpenerContext);
-  const text = code ? <code className="rounded bg-code px-1 py-px font-mono text-[0.88em] break-all">{path}</code> : <span className="break-all">{path}</span>;
-  if (!open) return text;
+function FileLink({ node }: { node: Extract<Inline, { type: 'file' }> }) {
+  const opener = useContext(FileOpenerContext);
+  // A link in an open file starts at that file's folder; a path in Claude's text at the session's.
+  const path = node.link && opener?.baseDir && !isAbsolutePath(node.path) && !node.path.startsWith('~') ? `${opener.baseDir}/${node.path}` : node.path;
+  const opens = useOpens(path);
+  const written = node.text ?? node.path;
+  const text = node.link ? inlines(node.link) : node.code ? <code className="rounded bg-code px-1 py-px font-mono text-[0.88em] break-all">{written}</code> : <span className="break-all">{written}</span>;
+  if (!opener || !opens) return <>{text}</>;
   return (
-    <button type="button" onClick={() => open(path)} className="inline text-left text-link underline decoration-link/40 underline-offset-2 hover:decoration-link" data-remote-file-link={path}>
+    <button type="button" onClick={() => opener.open(path)} className="inline text-left text-link underline decoration-link/40 underline-offset-2 hover:decoration-link" data-remote-file-link={path}>
       {text}
     </button>
   );

@@ -609,9 +609,10 @@ export function runPhoneBlockedStep(shot?: (win: BrowserWindow, name: string) =>
 
 /**
  * A path in a finished reply to a file Claude wrote on the computer (scripts/remote-demo.ts writes `review.md`) is a
- * link: a tap opens the file in a sheet, read by the computer (`files.read`), and the back gesture closes it.
+ * link: a tap opens the file in a sheet, read by the computer (`files.read`), and the back gesture closes it. So is a
+ * relative path to a file of the session's project, and not one to its `.env`.
  */
-export function runPhoneFileStep(): Promise<string> {
+export function runPhoneFileStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
   return onPhone(async (js, win) => {
     const failed = await openFinished(js, win);
     if (failed) return failed;
@@ -626,12 +627,26 @@ export function runPhoneFileStep(): Promise<string> {
     }
     await js('history.back()');
     if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'the back gesture did not close the file';
+    // A file of the project by its relative path, of a type the app doesn't know; the .env beside it stays text.
+    const inProject = `document.querySelector('${view} [data-remote-file-link="load/peak.scn"]')`;
+    if (!(await waitInPage(win, `Boolean(${inProject})`, 5_000))) return 'a relative path to a file in the project is not a link';
+    if (await js(`Boolean(document.querySelector('${view} [data-remote-file-link$=".env"]'))`)) return 'the .env of the project is a link';
+    await js(`${inProject}.scrollIntoView({ block: 'center' })`);
+    await shot?.(win, 'phone-project-file-link.png');
+    await js(`${inProject}.click()`);
+    if (!(await waitInPage(win, `document.querySelector('${sheet} [data-remote-file="text"]')?.innerText.includes('rate 120 per minute')`, 10_000))) {
+      return `the project file did not open in a sheet: ${await js(`document.querySelector('${sheet}')?.innerText.replace(/\\s+/g, ' ').slice(0, 160) ?? 'no sheet'`)}`;
+    }
+    await settle(win);
+    await shot?.(win, 'phone-project-file.png');
+    await js('history.back()');
+    if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'the back gesture did not close the project file';
     // The address in your own prompt is a link too, without its full stop, and opens outside the app.
     const issue = `document.querySelector('${view} [data-quote-source] a[data-text-link]')`;
     if (!(await waitInPage(win, `${issue}?.getAttribute('href') === 'https://github.com/acme/webhooks/issues/42' && ${issue}.target === '_blank'`, 3_000))) {
       return `the address in your prompt is not a link: ${await js(`document.querySelector('${view} [data-quote-source]')?.innerHTML.slice(0, 300) ?? 'no prompt'`)}`;
     }
-    return 'ok: the path in the reply opened review.md in a sheet, read by the computer, and Back closed it; the address in the prompt is a link';
+    return 'ok: the path in the reply opened review.md in a sheet, read by the computer, a relative path opened a file of the project, the .env stayed text, and Back closed them; the address in the prompt is a link';
   });
 }
 

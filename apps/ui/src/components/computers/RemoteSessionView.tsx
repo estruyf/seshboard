@@ -103,6 +103,7 @@ import { MessageToolbar, REVEAL_IN_REPLY_ROW } from '../transcript/messageAction
 import { unquoteMarkdown } from '../transcript/unquote.ts';
 import { readableTurns, readReply } from '../transcript/readReply.ts';
 import { ReadMode } from '../readMode/ReadMode.tsx';
+import { RemoteFileLinksProvider } from '../transcript/FileLink.tsx';
 import { RemoteFileContext, type RemoteFileSession } from '../filePreview/remotePreview.ts';
 import { useRememberLayer } from '../memory/RememberLayer.tsx';
 import { appendQuote, appendText, applyEdit, editKey } from '../composer/editing.ts';
@@ -277,7 +278,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const runState = ownRun ?? stepOf?.state ?? null;
   const runNow = useNow(!!runState && runIsActive(runState));
   const takesPipelines = computer.features.includes(REMOTE_FEATURE_PIPELINES);
-  // Paths in the conversation preview the file through that computer, which gives only files the session made.
+  // Paths in the conversation preview the file through that computer, which gives only files of its project and files it made.
   const readsFiles = computer.features.includes(REMOTE_FEATURE_FILES);
   const fileSession = useMemo<RemoteFileSession | null>(() => (readsFiles ? { computerId: id, sessionId: session.id } : null), [readsFiles, id, session.id]);
   const [pipelines, setPipelines] = useState<RemotePipeline[]>([]);
@@ -633,6 +634,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   return (
     <VisualHostContext.Provider value={visualHost}>
     <RemoteFileContext.Provider value={fileSession}>
+    <RemoteFileLinksProvider computerId={id} sessionId={session.id}>
       <div className="flex h-full min-h-0" style={computerTint(computer.color)} data-current-session={rowId} data-remote-session={session.id} data-remote-computer={id} data-remote-unread={session.unread || undefined} data-drop-zone>
       {/* `@container`: the header compacts itself when the pane is narrow. The rail of tools sits beside it, as in a session here. */}
       <div className="@container flex min-w-0 flex-1 flex-col">
@@ -954,6 +956,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       </div>
       <ToolRail items={railItems} />
       </div>
+    </RemoteFileLinksProvider>
     </RemoteFileContext.Provider>
     </VisualHostContext.Provider>
   );

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { blockedNotices } from '@seshboard/protocol/bridge';
 import type { CompanionRelay } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -22,7 +22,7 @@ import { PROVIDER_ICONS } from '../providers/ProviderMark.tsx';
 import { agentNameOf } from '../sidebar/rowLabel.ts';
 import { formatDuration } from '../transcript/ActivityGroup.tsx';
 import { buildDisplayItems, groupActivity, withBlockedCards, type RenderItem } from '../transcript/displayItems.ts';
-import { FileLinksProvider } from '../transcript/FileLink.tsx';
+import { FileLinksProvider, RemoteFileLinksProvider } from '../transcript/FileLink.tsx';
 import { TranscriptItem } from '../transcript/TranscriptItem.tsx';
 import { useMarkRead } from '../transcript/useMarkRead.ts';
 import { useTranscript } from '../transcript/useTranscript.ts';
@@ -60,7 +60,7 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
   const localSummary = useSessions((s) => (source.kind === 'local' ? (s.sessions.get(job) ?? null) : null));
   // A remote session's own unread and last change, from its computer's list: what the read rule needs.
   const summary = source.kind === 'local' ? localSummary : remoteSession ? { unread: remoteSession.unread, updatedAt: remoteSession.updatedAt } : null;
-  // Paths in a remote conversation are that computer's: nothing here opens them.
+  // Paths in a remote conversation are that computer's: it says which open, and they open in the preview.
   const cwd = localSummary?.cwd ?? localSummary?.projectRoot ?? null;
   const messages = useMemo(() => (source.kind === 'local' ? local.messages : remoteTranscript(remote.messages)), [source.kind, local.messages, remote.messages]);
   const loadStatus = source.kind === 'local' ? local.status : remote.status === 'ready' ? 'ready' : remote.status === 'error' ? 'error' : 'loading';
@@ -158,7 +158,7 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
     : [];
   return (
     <VisualHostContext.Provider value={visualHost}>
-    <FileLinksProvider cwd={cwd}>
+    <ThreadFileLinks cwd={cwd} remote={remoteRef}>
       {chip && <SelectionToolbar key={`${chip.first.left},${chip.first.top},${chip.text.length}`} anchor={chip} toolbarRef={toolbarRef} container={scrollRef} onClose={hide} hook="data-job-thread-selection" actions={selectionActions} />}
       {/* It scrolls at the edges of the thread's column, so its messages keep the column's own edges. */}
       <div ref={scrollRef} onScroll={() => (onScroll(), hide())} className={`-mx-[var(--chat-inset)] min-h-0 flex-1 overflow-y-auto pr-[calc(var(--chat-inset)-var(--thread-gutter,0px))] pb-2 pl-[var(--chat-inset)] ${COMPANION_SCROLL}`} data-companion-thread-body data-job-thread-session={job} data-job-thread-source={source.kind} data-job-thread-at-end={atEnd || undefined}>
@@ -226,7 +226,12 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
           </div>
         )}
       </div>
-    </FileLinksProvider>
+    </ThreadFileLinks>
     </VisualHostContext.Provider>
   );
+}
+
+/** Paths in the thread are looked up where its session runs: here, or on its paired computer. */
+function ThreadFileLinks({ cwd, remote, children }: { cwd: string | null; remote: { computerId: string; sessionId: string } | null; children: ReactNode }) {
+  return remote ? <RemoteFileLinksProvider {...remote}>{children}</RemoteFileLinksProvider> : <FileLinksProvider cwd={cwd}>{children}</FileLinksProvider>;
 }

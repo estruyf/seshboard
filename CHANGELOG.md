@@ -6,6 +6,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Open the files of a project from a session on another computer, or on your phone.** When Claude names a file there, such as `src/app.ts:12` or `plans/week.zwo`, click or tap the path to see it, as in a session here. Only paths that computer opens are links. It shows files in the session's project folder or worktree, and never files that git ignores or that usually hold secrets, such as `.env` and private keys. Both computers need this version.
+
 - **The rail opens the same companion chat as Sessions**, here or on a paired computer. Switch between Inbox and Board in the header. Your sidebar stays put and notifications continue as usual.
 
 - **A companion’s inbox** puts questions first and gives each job its own thread with a short summary, new messages and live progress, here and on paired computers. Switch to Board to see jobs by state, or queue, steer or send a reply now while a session works.

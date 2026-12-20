@@ -102,6 +102,12 @@ export const REMOTE_FEATURE_ARCHIVED = 'sessions.archived';
  */
 export const REMOTE_FEATURE_FILES = 'files.read';
 
+/**
+ * In `hello`'s `features`: `files.read` and `files.image` also give the files of the session's project folder, by a
+ * relative path too, `files.read` gives other text files (`text`), and `files.resolve` says which paths open.
+ */
+export const REMOTE_FEATURE_PROJECT_FILES = 'files.project';
+
 /** In `hello`'s `features`: `session.commands` answers, so the / menu of another computer's session lists its skills and commands. */
 export const REMOTE_FEATURE_COMMANDS = 'session.commands';
 
@@ -260,6 +266,8 @@ export const REMOTE_FEATURE_ELICITATION_FORMS = 'elicitation.forms';
  */
 export const REMOTE_FILE_TEXT_BYTES = 1_000_000;
 export const REMOTE_FILE_IMAGE_BYTES = 2_500_000;
+/** The most paths one `files.resolve` takes. */
+export const REMOTE_FILE_PATHS = 100;
 
 /** The first version that can be updated from another computer (`REMOTE_FEATURE_UPDATE`), for "needs … or later". */
 export const REMOTE_UPDATE_SINCE = '1.3.0';

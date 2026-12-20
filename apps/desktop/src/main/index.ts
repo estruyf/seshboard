@@ -7891,6 +7891,21 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (await js("Boolean(document.querySelector('[data-file-preview] button[aria-label=\"Open in editor\"], [data-file-preview] [data-file-preview-dock]'))")) return 'the preview of a file on the other computer offers Open in editor or Dock to the side';
   pressKey(win, 'Escape');
   if (!(await waitInPage(win, "!document.querySelector('[data-file-preview]')", 3_000))) return 'Esc did not close the preview of the other computer’s file';
+  // A file of its project too, by the relative path in the reply, of a type Seshboard doesn't know, at the line it names.
+  // Only what that computer opens is a link: not the .env in the same sentence, and not `handle`'s `/hooks/:id`.
+  const projectFile = '[data-remote-session] [data-session-file-link="load/peak.scn"]';
+  if (!(await waitInPage(win, `document.querySelector('${projectFile}')`, 5_000))) return 'a relative path to a file in the other computer’s project is not a link';
+  if (await js("Boolean(document.querySelector('[data-remote-session] [data-session-file-link$=\".env\"]'))")) return 'the .env of the other computer’s project is a link';
+  await js(`document.querySelector('${projectFile}').scrollIntoView({ block: 'center' })`);
+  await shot(win, 'remote-project-file-link.png');
+  await click(projectFile);
+  const projectSource = "document.querySelector('[data-file-preview][data-file-preview-kind=text] [data-file-preview-source]')";
+  if (!(await waitInPage(win, `${projectSource}?.innerText.includes('rate 120 per minute')`, 10_000))) {
+    return `the project file did not open in the preview: ${await js("document.querySelector('[data-file-preview]')?.innerText.replace(/\\s+/g, ' ').slice(0, 200) ?? 'no preview'")}`;
+  }
+  await shot(win, 'remote-project-file.png');
+  pressKey(win, 'Escape');
+  if (!(await waitInPage(win, "!document.querySelector('[data-file-preview]')", 3_000))) return 'Esc did not close the preview of the other computer’s project file';
 
   // 3a'. With the browser on, a web link in the reply opens in the session's browser, on this computer, beside the
   // conversation; its × closes it again. The page itself may not load (no network needed): the address bar shows where
@@ -22098,7 +22113,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: New session over a selection opens New session with the quote', runPhoneNewFromSelectionStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: a call Seshboard stopped has a card that says what to do on the computer', () => runPhoneBlockedStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a chart Claude drew shows in the conversation, cut off from the app', () => runPhoneVisualStep(shot), { timeoutMs: 75_000 });
-  await step('remote app on a phone: a path to a file Claude wrote opens in a sheet', runPhoneFileStep, { timeoutMs: 75_000 });
+  await step('remote app on a phone: a path to a file Claude wrote and one of the project open in a sheet', () => runPhoneFileStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, a model picked in Options shows in the accent colour', runPhoneOptionsStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, Start is dim while empty and ready with a task', runPhoneStartStep, { timeoutMs: 75_000 });
