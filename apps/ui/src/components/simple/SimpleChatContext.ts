@@ -1,0 +1,40 @@
+import { createContext } from 'react';
+import type { CanvasChangeCall, PlainJob, PlainPlaces, SimpleQuestion } from '@seshboard/protocol/client';
+import type { ReactNode } from 'react';
+import type { AvatarCompanion } from '../companions/CompanionAvatarView.tsx';
+
+/** A background job as its line needs it. */
+export interface SimpleJob extends PlainJob {
+  /** When something last happened in it, for a finished one's age. */
+  at: number;
+}
+
+/**
+ * What Simple chat's rows need, from the view that draws them: the session's own here, or a paired computer's. Null
+ * outside Simple chat, so a card inside it knows to ask in plain words.
+ */
+export interface SimpleChatValue {
+  /** Whose chat it is; null in a plain session, which has no face. */
+  companion: AvatarCompanion | null;
+  places: PlainPlaces;
+  /** It is on a turn now: Retry and the suggested reply wait. */
+  working: boolean;
+  /** Sends a message as if you typed it. */
+  send(text: string): void;
+  /** The turns opened with Details, and opening or closing one. */
+  opened: ReadonlySet<string>;
+  toggleTurn(turn: string): void;
+  /** The reply it expects from you, under its last message; null for none. */
+  suggestion: { key: string; text: string } | null;
+  jobOf(id: string): SimpleJob | null;
+  openJob(id: string): void;
+  /** What a job waits on, as a card under its line; null for nothing to answer here. */
+  jobAsk(id: string): ReactNode;
+  /** Your answer to a question: one of its choices, or null for Not now. */
+  answer(question: SimpleQuestion, choice: string | null): Promise<void>;
+  /** A canvas change's card (`CanvasChangeCard`), as this view can act on it. */
+  changeCard(call: CanvasChangeCall): ReactNode;
+  now: number;
+}
+
+export const SimpleChatContext = createContext<SimpleChatValue | null>(null);

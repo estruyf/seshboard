@@ -105,6 +105,19 @@ function Question({ companion, overview, question }: Context & { question: Compa
   );
 }
 
+/** What a look suggests doing next, where there is no inbox for it: at the end of a Simple chat. */
+export function CompanionSuggestions({ companion, className }: { companion: InboxCompanion; className: string }) {
+  const open = companion.suggestions.filter((s) => s.state === 'new');
+  if (!open.length) return null;
+  return (
+    <ul className={`flex min-w-0 flex-col gap-2 ${className}`} aria-label={`${companion.name} suggests`}>
+      {open.map((suggestion) => (
+        <Suggestion key={suggestion.id} companion={companion} suggestion={suggestion} />
+      ))}
+    </ul>
+  );
+}
+
 function Suggestion({ companion, suggestion }: { companion: InboxCompanion; suggestion: CompanionSuggestion }) {
   const connection = useEngineConnection();
   const [busy, setBusy] = useState<SuggestionAction | null>(null);

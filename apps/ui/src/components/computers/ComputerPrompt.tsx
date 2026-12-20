@@ -1,9 +1,10 @@
-import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ClipboardList, MessageCircleQuestion, Plug, ShieldQuestion, SquareTerminal } from 'lucide-react';
-import type { ElicitationCard, PermissionDecision, RemotePrompt } from '@seshboard/protocol/client';
-import { DenyButton, ErrorLine, FeedbackField, OptionRow, useCardShortcuts, Waiting } from '../session/PermissionCard.tsx';
+import { plainPermission, type ElicitationCard, type PermissionDecision, type RemotePrompt } from '@seshboard/protocol/client';
+import { CardDetails, DenyButton, ErrorLine, FeedbackField, OptionRow, SIMPLE_QUESTION, useCardShortcuts, Waiting } from '../session/PermissionCard.tsx';
 import { ElicitationBody } from '../session/ElicitationCard.tsx';
 import { formAnswer, initialValues, type FormValues } from '../session/elicitationForm.ts';
+import { SimpleChatContext } from '../simple/SimpleChatContext.ts';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { RadioGroup } from '../ui/Radio.tsx';
@@ -44,7 +45,7 @@ export function ComputerPrompt({ prompt, respond, agent = 'Claude', computerName
       {prompt.approval ? (
         <div className="grid gap-2.5">
           <Header prompt={prompt} titleId={titleId} agent={agent} icon={<ShieldQuestion size={15} />} wrap />
-          <ComputerApproval key={prompt.requestId} card={prompt.approval} computerName={computerName} loadText={loadText} cardRef={cardRef} busy={busy} respond={send} agent={agent} />
+          <ComputerApproval what={promptTitle(prompt, agent)} key={prompt.requestId} card={prompt.approval} computerName={computerName} loadText={loadText} cardRef={cardRef} busy={busy} respond={send} agent={agent} />
         </div>
       ) : prompt.elicitation ? (
         <Form key={prompt.requestId} card={prompt.elicitation} prompt={prompt} titleId={titleId} cardRef={cardRef} busy={busy} respond={send} agent={agent} />
@@ -68,21 +69,38 @@ interface CardProps {
   agent: string;
 }
 
+/** The card's heading: in Simple chat the question in plain words, with what exactly it is about under Details. */
+function usePromptTitle(prompt: RemotePrompt, agent: string): string {
+  const simple = useContext(SimpleChatContext);
+  const kind = promptKind(prompt);
+  if (simple && kind === 'question') return SIMPLE_QUESTION;
+  return (simple && kind === 'tool' && !prompt.elicitation && plainPermission(prompt.toolName, prompt.input, simple.places)) || promptTitle(prompt, agent);
+}
+
 function Header({ icon, prompt, titleId, agent, wrap = false }: { /** An approval card's title says what and which: never cut. */ wrap?: boolean; icon: ReactNode; prompt: RemotePrompt; titleId: string; agent: string }) {
+  const title = usePromptTitle(prompt, agent);
   return (
     <div className="flex items-center gap-2.5">
       <span className="flex size-6.5 shrink-0 items-center justify-center rounded-md bg-warn/15 text-warn" aria-hidden>
         {icon}
       </span>
       <h2 id={titleId} className={`min-w-0 flex-1 text-body font-semibold ${wrap ? '[overflow-wrap:anywhere]' : 'truncate'}`}>
-        {promptTitle(prompt, agent)}
+        {title}
       </h2>
       <Waiting since={prompt.createdAt} />
     </div>
   );
 }
 
+/** Stays on the card in Simple chat too, outside Details: Allow approves more than it can show. */
+const TRUNCATED = (
+  <Notice tone="caution" data-permission-truncated>
+    This is too long to show in full. Allow approves all of it.
+  </Notice>
+);
+
 function Tool({ prompt, titleId, cardRef, busy, respond, agent }: CardProps) {
+  const simple = useContext(SimpleChatContext) !== null;
   const [feedback, setFeedback] = useState('');
   const subject = promptSubject(prompt);
   const command = typeof (prompt.input as { command?: unknown } | null)?.command === 'string';
@@ -92,13 +110,14 @@ function Tool({ prompt, titleId, cardRef, busy, respond, agent }: CardProps) {
   return (
     <div className="grid gap-2.5">
       <Header prompt={prompt} titleId={titleId} agent={agent} icon={command ? <SquareTerminal size={15} /> : <ShieldQuestion size={15} />} />
-      {subject && <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-bg px-3 py-2 font-mono text-ui whitespace-pre-wrap break-all select-text">{subject}</pre>}
-      {prompt.truncated && (
-        <Notice tone="caution" data-permission-truncated>
-          This is too long to show in full. Allow approves all of it.
-        </Notice>
-      )}
-      {prompt.description && prompt.description.trim() !== subject.trim() && <p className="text-ui text-muted">{prompt.description}</p>}
+      {prompt.truncated && simple && TRUNCATED}
+      <CardDetails what={promptTitle(prompt, agent)}>
+        {subject && <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-bg px-3 py-2 font-mono text-ui whitespace-pre-wrap break-all select-text">{subject}</pre>}
+        {prompt.truncated && !simple && TRUNCATED}
+        {prompt.description && prompt.description.trim() !== subject.trim() && <p className="text-ui text-muted">{prompt.description}</p>}
+        {simple && <pre className="max-h-56 overflow-auto rounded-lg bg-bg px-3 py-2 font-mono text-meta whitespace-pre-wrap text-muted select-text [overflow-wrap:anywhere]">{JSON.stringify(prompt.input, null, 2)}</pre>}
+        {simple && prompt.alwaysLabel && <p className="text-meta text-muted [overflow-wrap:anywhere]">Always allow: {prompt.alwaysLabel}</p>}
+      </CardDetails>
       <div className="flex flex-wrap items-center gap-1.5">
         <Button variant="primary" size="lg" shortcut="permission.allow" disabled={busy} onClick={allow} data-computer-allow>
           Allow
@@ -154,6 +173,7 @@ function Form({ card, prompt, titleId, cardRef, busy, respond, agent }: CardProp
 }
 
 function Questions({ prompt, titleId, cardRef, busy, respond, agent }: CardProps) {
+  const simple = useContext(SimpleChatContext) !== null;
   const questions = promptQuestions(prompt);
   const [picks, setPicks] = useState<Record<string, string[]>>({});
   const [step, setStep] = useState(0);
@@ -198,7 +218,7 @@ function Questions({ prompt, titleId, cardRef, busy, respond, agent }: CardProps
         return (
           <fieldset key={q.question} className="grid gap-1.5" onFocus={() => setStep(qi)}>
             <legend className="mb-1.5 text-body font-medium">
-              {q.header && <span className="mr-2 rounded bg-border/70 px-1.5 py-0.5 text-meta text-muted uppercase">{q.header}</span>}
+              {q.header && !simple && <span className="mr-2 rounded bg-border/70 px-1.5 py-0.5 text-meta text-muted uppercase">{q.header}</span>}
               {q.question}
             </legend>
             {q.multiSelect ? (

@@ -437,6 +437,8 @@ function BuiltInItem({
   if (item.kind === 'companion-card') return <CompanionCardRow card={item.card} />;
   // Seshboard stopped the agent's call above: what fixes it.
   if (item.kind === 'blocked') return <BlockedCard notice={item.notice} sessionId={sessionId} />;
+  // Simple chat's own rows are drawn by the view (`SimpleRowView`).
+  if (item.kind === 'simple') return null;
   if (item.kind === 'activity') return <ActivityGroupView group={item} cwd={cwd} sessionId={sessionId} active={active} activeLabel={activeLabel} live={live} reveal={reveal} />;
   if (item.kind === 'user') return item.peer ? <PeerMessageItem item={item} peer={item.peer} /> : <PromptItem item={item} sessionId={sessionId} />;
   const indent = 'subagent' in item && item.subagent ? 'ml-6 border-l border-border pl-3' : '';

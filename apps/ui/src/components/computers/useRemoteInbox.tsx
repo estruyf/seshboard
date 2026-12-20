@@ -46,7 +46,8 @@ const fail = (e: Error) => toast(e.message, { tone: 'error' });
 /** Keep the companion chat watched while its jobs use the paired session reader. */
 export function useRemoteInbox(client: RpcClient<Contract>, computer: Computer, companion: RemoteCompanion | null, chat: string, session: RemoteSession,
   items: DisplayItem[], loaded: boolean, cards: CompanionCard[], active: boolean, width: number | null, general: RefObject<HTMLDivElement | null>,
-  approvals: { at: number; node: ReactNode }[], composer: (sent: () => void, draft?: RemoteThreadDraft, destination?: RemoteSession) => ReactNode) {
+  approvals: { at: number; node: ReactNode }[], composer: (sent: () => void, draft?: RemoteThreadDraft, destination?: RemoteSession) => ReactNode,
+  /** Simple chat: one stream with no inbox, board or threads beside it; a job's thread opens with its line's Details. */ simple = false) {
   const id = computer.id;
   const owner = companion?.id;
   const list = useComputers((s) => owner ? s.lists.get(id) : null);
@@ -69,15 +70,15 @@ export function useRemoteInbox(client: RpcClient<Contract>, computer: Computer, 
   const model = useMemo(() => companion && list ? remoteInbox(id, companion, list, items, replies, seen ?? {}, Date.now()) : null,
     [id, companion, list, items, replies, seen]);
   const selected = useCompanionThread((s) => s.open[chat]);
-  const board = useCompanionThread((s) => !!s.board[chat]);
+  const board = useCompanionThread((s) => !!s.board[chat]) && !simple;
   const onBoard = (value: boolean) => useCompanionThread.getState().setBoard(chat, value);
   const [showGeneral, setGeneral] = useState(false);
   const job = selected ? model?.jobs.get(selected) : undefined;
   const current = job?.id ?? GENERAL;
   const raw = model?.raw.get(current);
   const narrow = !threadBeside(width);
-  const showList = board || !narrow || (!job && !showGeneral);
-  const showChat = !board && !job && (!narrow || showGeneral);
+  const showList = !simple && (board || !narrow || (!job && !showGeneral));
+  const showChat = simple ? !job || !narrow : !board && !job && (!narrow || showGeneral);
   const open = (key: string) => {
     onBoard(false);
     setGeneral(key === GENERAL);
@@ -90,6 +91,17 @@ export function useRemoteInbox(client: RpcClient<Contract>, computer: Computer, 
   const history = useRef<HTMLDivElement>(null);
   const last = model?.history.lastAt.get(current);
   const through = model?.through[current] ?? 0;
+  // In Simple chat the stream's end is the end of every job's news too: reading it reads them all.
+  const unseen = useMemo(() => {
+    if (!model || !last) return null;
+    const keys = simple && current === GENERAL ? [...model.history.lastAt.keys()] : [current];
+    const fresh = keys.flatMap((key): Array<[string, number]> => {
+      const at = model.history.lastAt.get(key) ?? 0;
+      const id = model.raw.get(key);
+      return id && at > (model.through[key] ?? 0) ? [[id, at]] : [];
+    });
+    return fresh.length ? Object.fromEntries(fresh) : null;
+  }, [model, last, simple, current]);
   const complete = loaded && (!relay || ready) && (!shared || seen !== null);
   const visible = !!owner && !board && (!!job || showChat) && complete;
   const [queue, setQueue] = useState<{ sessionId: string; queue: QueuedMessage[] } | null>(null);
@@ -120,14 +132,14 @@ export function useRemoteInbox(client: RpcClient<Contract>, computer: Computer, 
   }, [visible, current, scroll]);
   useEffect(() => {
     const el = scroll.current;
-    if (!el || !active || !connected || !visible || !owner || !raw || !last || last <= through) return;
+    if (!el || !active || !connected || !visible || !owner || !unseen) return;
     let timer: ReturnType<typeof setTimeout>;
     const check = () => {
       clearTimeout(timer);
       if (!document.hasFocus() || !el.clientHeight || el.scrollHeight - el.clientHeight - el.scrollTop > 40) return;
       timer = setTimeout(() => {
-        if (shared) void callComputer(client, id, 'companion.markSeen', { id: owner, seen: { [raw]: last } }).catch(fail);
-        else setSeen((old) => ({ ...old, [raw]: last }));
+        if (shared) void callComputer(client, id, 'companion.markSeen', { id: owner, seen: unseen }).catch(fail);
+        else setSeen((old) => ({ ...old, ...unseen }));
       }, SEEN_DWELL_MS);
     };
     check();
@@ -135,7 +147,7 @@ export function useRemoteInbox(client: RpcClient<Contract>, computer: Computer, 
     window.addEventListener('focus', check);
     window.addEventListener('blur', check);
     return () => { clearTimeout(timer); el.removeEventListener('scroll', check); window.removeEventListener('focus', check); window.removeEventListener('blur', check); };
-  }, [active, connected, visible, owner, raw, last, through, shared, client, id, scroll]);
+  }, [active, connected, visible, owner, unseen, shared, client, id, scroll]);
   if (!companion || !model || !owner) return null;
   const face = cardCompanionOf(companion);
   const inbox: InboxCompanion = { ...face, computerId: id, sessionId: chat,
@@ -169,9 +181,10 @@ export function useRemoteInbox(client: RpcClient<Contract>, computer: Computer, 
   const quote = (text: string) => { setThreadTarget(chat, 'session'); useDrafts.getState().requestQuote(draftKey, text); };
   const generalBox = composer(() => open(GENERAL));
   return {
+    simple: simple ? { model, openSession, open } : null,
     hidden: model.hidden, showChat, generalBox: showChat && !showList ? generalBox : null,
-    divider: boundary?.fresh ? { key: boundary.key, node: <ThreadDivider count={boundary.fresh} /> } : null,
-    header: <div className="flex items-center gap-2 px-3 py-2 text-ui font-semibold" onKeyDown={(event) => threadStepKey(event, nav)}>
+    divider: boundary?.fresh && !simple ? { key: boundary.key, node: <ThreadDivider count={boundary.fresh} /> } : null,
+    header: !simple && <div className="flex items-center gap-2 px-3 py-2 text-ui font-semibold" onKeyDown={(event) => threadStepKey(event, nav)}>
       {narrow && <Button variant="quiet" iconOnly icon={<ArrowLeft size={15} />} aria-label="Back to inbox" onClick={back} data-inbox-back />}
       You and {companion.name}{nav.place && <ThreadSteps place={nav.place} onGo={open} />}
     </div>,

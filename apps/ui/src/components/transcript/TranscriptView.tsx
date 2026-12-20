@@ -7,7 +7,7 @@ import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, parseAgentMessage, parseSessionUpdate, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
+import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, parseAgentMessage, parseSessionUpdate, pathInside, projectPrBase, PROVIDER_NAMES, simpleQuestions, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
@@ -135,7 +135,7 @@ import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts'
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { useCompanionCards } from '../../state/companionCardsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
-import { aboutJobs, askedIn, jobStarts, jobTags, queuedStarts, QUEUED_JOB, turnWork } from '../companions/companionJobs.ts';
+import { aboutJobs, askedIn, isQueuedJob, jobStarts, jobTags, queuedStarts, QUEUED_JOB, startedSessions, turnWork } from '../companions/companionJobs.ts';
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { answerQuotes, chatJobs, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadDraft } from '../companions/companionReplyState.ts';
 import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
@@ -168,10 +168,17 @@ import { jobAskId } from '../companions/jobAsk.ts';
 import { ToolPlacePicker, ToolPlaceSwitch, useCompanionToolPlace } from '../companions/CompanionToolPlace.tsx';
 import { useReachCanvases } from '../canvas/useReachCanvases.ts';
 import { replyImageGalleries, ReplyImagesContext } from './replyImages.ts';
+import { useSimpleChat } from '../../state/simpleChatStore.ts';
+import { SimpleChatContext, type SimpleChatValue, type SimpleJob } from '../simple/SimpleChatContext.ts';
+import { simpleGap, simpleItems } from '../simple/simpleItems.ts';
+import { SimpleBubble, SimpleRowView, SimpleTyping } from '../simple/SimpleRows.tsx';
+import { CompanionSuggestions } from '../companions/InboxWaiting.tsx';
+import { SimplePrompt } from '../simple/SimplePrompt.tsx';
+import { SimpleJobAsk, useOpenTurns, usePlainPlaces, useSuggestion } from '../simple/useLocalSimpleChat.tsx';
 import { SkimContext, type SkimValue } from './MessageText.tsx';
 import { foldedMessages, foldedThinking, latestTests } from './skim.ts';
 import { durationWords, liveParts, tokenWords } from './turnFormat.ts';
-import { LiveTurnParts, TurnMetaContext, type LiveTurnInfo, type TurnMetaValue } from './TurnMeta.tsx';
+import { LiveTurnParts, TurnMetaContext, TurnMetaLine, type LiveTurnInfo, type TurnMetaValue } from './TurnMeta.tsx';
 import { claudeMs, liveTurn, type Turn } from './turns.ts';
 import { useAgentTokens, useTurns } from './useTurns.ts';
 import { createPortal } from 'react-dom';
@@ -184,7 +191,7 @@ import { MessageMenuContext, useRememberLayer } from '../memory/RememberLayer.ts
 import { FindBar } from './FindBar.tsx';
 import { findMatches, searchableText, startMatch } from './findInSession.ts';
 import { FileLinksProvider } from './FileLink.tsx';
-import { StreamingMarkdown } from './Markdown.tsx';
+import { Markdown, StreamingMarkdown } from './Markdown.tsx';
 import { AgentsPanel } from '../agents/AgentsPanel.tsx';
 import { FilesPanel } from '../files/FilesPanel.tsx';
 import { touchedFiles } from '../files/touchedFiles.ts';
@@ -303,7 +310,7 @@ const GITHUB_RAIL_ICON = <GitHubIcon size={18} aria-hidden />;
  * What Claude is writing now, or the working line. The only part of the view that reads the streaming text: it renders
  * once per frame while a reply streams, and keeps the end in view itself (`onGrow`), so the view doesn't render with it.
  */
-const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndicator, live, onGrow }: { sessionId: string; since: number | null; showIndicator: boolean; live: LiveTurnInfo; onGrow(): void }) {
+const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndicator, live, onGrow, simple }: { sessionId: string; since: number | null; showIndicator: boolean; live: LiveTurnInfo; onGrow(): void; /** Simple chat: a bubble, or three dots, without the time and the tokens. */ simple: boolean }) {
   const block = useStreaming((s) => s.blocks.get(sessionId));
   // Before anything measures the view (its scroll edges), so following the end never shows a frame away from it.
   useLayoutEffect(() => onGrow(), [block, onGrow]);
@@ -323,6 +330,16 @@ const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndi
   // The agent waits on something of its own (its MCP servers starting, a safety check): say what.
   const waitLine = useHosts((s) => s.hosts.get(sessionId)?.waitLine);
   const now = useTicker((choosing || preparing || !!apiRetry) && showIndicator);
+  if (simple) {
+    const writing = block?.kind === 'text' && !compacting ? block.text : null;
+    // While a card waits for you, the dots would say the opposite.
+    if (!writing && ((!running && !preparing && !choosing) || live.waitingSince !== null)) return null;
+    return (
+      <div className={`${CHAT_COLUMN} pt-3 pb-2`} data-streaming>
+        <SimpleTyping line={compacting ? 'Tidying up our conversation…' : apiRetry ? 'This takes a little longer than usual…' : null}>{writing && <StreamingMarkdown text={writing} html />}</SimpleTyping>
+      </div>
+    );
+  }
   if (preparing) {
     return (
       <div className={`${CHAT_COLUMN} pt-3 pb-2`} data-streaming data-preparing-worktree>
@@ -582,6 +599,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // A companion's own chat (#424): replies that went straight to one of its sessions, each item's job, the job its chips
   // show, and the folders its Terminal and Files open in (its own folder is no project, so they ask with several).
   const chatCompanion = useCompanions((s) => (companionChat ? (s.companions.find((c) => c.sessionId === sessionId) ?? null) : null));
+  // Simple chat: the companion's Chat style unless you switched to Detailed for this visit (⋯ › Show details), or the
+  // plain session's own switch (⋯ › Simple chat).
+  const simpleSession = useSimpleChat((s) => s.sessions.has(sessionId));
+  const detailedNow = useSimpleChat((s) => s.detailed.has(sessionId));
+  const simple = chatCompanion ? chatCompanion.chatStyle === 'simple' && !detailedNow : !companionChat && simpleSession;
+  useEffect(() => () => useSimpleChat.getState().setDetailed(sessionId, false), [sessionId]);
   const starter = useCompanions((s) => startedBy(s.companions, sessionId));
   const terminalPlace = useCompanionToolPlace(chatCompanion, 'terminal');
   const filesPlace = useCompanionToolPlace(chatCompanion, 'files');
@@ -1034,7 +1057,25 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     });
     return { ...threadItems(allRenderItems, tags, jobs.starts, jobs.about), queued };
   }, [jobs, allRenderItems]);
-  const renderItems = overview?.general ?? allRenderItems;
+  // Simple chat: one stream of bubbles and plain lines, with every job as a line under the message that started it.
+  const simplePlaces = usePlainPlaces(chatCompanion, projectRoot);
+  const openTurns = useOpenTurns(sessionId);
+  const questions = chatCompanion?.questions;
+  const simpleView = useMemo(() => {
+    if (!simple) return null;
+    const calls = new Map([...startedSessions(items, started ?? [])].map(([index, job]) => [items[index]!.key, job]));
+    for (const key of jobs?.queued.keys() ?? []) calls.set(key, `${QUEUED_JOB}${key}`);
+    const called = new Set(calls.values());
+    const from = items.find((item) => item.at !== null)?.at ?? Infinity;
+    return simpleItems(withTimed(withCompanionAsks(withBlockedCards(items, blocked), companionAsks), [...inlineItems, ...cardItems]), {
+      places: simplePlaces,
+      opened: openTurns.opened,
+      jobs: calls,
+      looseJobs: (started ?? []).filter((s) => !called.has(s.sessionId) && s.startedAt >= from).map((s) => ({ id: s.sessionId, at: s.startedAt })),
+      questions: simpleQuestions(questions ?? []),
+    });
+  }, [simple, items, started, jobs, blocked, companionAsks, inlineItems, cardItems, simplePlaces, openTurns.opened, questions]);
+  const renderItems = simpleView?.items ?? overview?.general ?? allRenderItems;
   const threadJob = useCompanionThread((s) => (chatCompanion ? (s.open[sessionId] ?? null) : null));
   const seen = useCompanionSeen(chatCompanion?.id ?? null);
   const [overviewNow, setOverviewNow] = useState(() => Date.now());
@@ -1048,7 +1089,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const jobReviews = useJobReviews(chatCompanion, statusOf);
   // Up to when each job counts as seen: its thread or card seen here, its session read or marked Done anywhere.
   const seenJobs = useMemo(() => seenThrough(seen, [...jobReviews].map(([id, info]) => ({ id, doneAt: info.doneAt, readAt: info.readAt }))), [seen, jobReviews]);
-  const board = useCompanionThread((s) => !!chatCompanion && !!s.board[chatCompanion.id]);
+  // Simple chat has no board: the chat is the only view, whatever Detailed showed last.
+  const board = useCompanionThread((s) => !!chatCompanion && !!s.board[chatCompanion.id]) && !simple;
   const [generalOpen, setGeneralOpen] = useState(false);
   const onBoard = useStableCallback((value: boolean) => {
     if (!chatCompanion) return;
@@ -2329,7 +2371,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const boxStatus = useMemo(() => <ModFooterChips sessionId={sessionId} profileId={profileId} />, [sessionId, profileId]);
   const submitGeneral = async (text: string, attachments: ImageAttachment[], mode: SendMode, fork = false) => {
     const result = await send(toRun(text), attachments, fork, false, mode);
-    if (chatCompanion && result !== false) openThread(replyDraft?.to.job?.sessionId ?? GENERAL);
+    if (chatCompanion && !simple && result !== false) openThread(replyDraft?.to.job?.sessionId ?? GENERAL);
     return result;
   };
   const submitBox = useStableCallback((text: string, attachments: ImageAttachment[]) => submitGeneral(text, attachments, whileWorking, openElsewhere));
@@ -2494,18 +2536,20 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const narrowInbox = !threadBeside(threadRoom);
   const hideInboxArea = terminalMaximized || narrowPanel || sharedFullShows || (right.tab === 'web' && !whyRequest && browserPreview && web?.full) || (right.tab === 'files' && !whyRequest && showFiles && filesState.full);
   const threadShown = !board && openThreadJob !== null && !hideInboxArea;
-  const showGeneral = !!chatCompanion && !hideInboxArea && !board && !threadShown && (!narrowInbox || generalOpen);
+  const showGeneral = !!chatCompanion && !simple && !hideInboxArea && !board && !threadShown && (!narrowInbox || generalOpen);
   const historyRef = useRef<HTMLDivElement>(null);
-  const readingThread = threadShown ? threadJob : showGeneral ? GENERAL : null;
-  const newest = readingThread ? overview?.lastAt.get(readingThread) : null;
-  const seenAt = readingThread ? seenJobs[readingThread] ?? 0 : 0;
+  const readingThread = threadShown ? threadJob : showGeneral || (simple && chatCompanion) ? GENERAL : null;
+  // Simple chat's one stream has every job's news in it, so reading its end reads them all.
+  const readingJobs = useMemo(() => (readingThread === GENERAL && simple && overview ? [...overview.lastAt.keys()] : readingThread ? [readingThread] : []), [readingThread, simple, overview]);
+  const unseenJobs = readingJobs.filter((job) => (overview?.lastAt.get(job) ?? 0) > (seenJobs[job] ?? 0));
+  const newest = unseenJobs.length ? Math.max(...unseenJobs.map((job) => overview?.lastAt.get(job) ?? 0)) : null;
   const [generalBoundary, setGeneralBoundary] = useState<ReturnType<typeof threadBoundary> | null>(null);
   useLayoutEffect(() => {
     if (!showGeneral) setGeneralBoundary(null);
     else if (overview && status === 'ready' && Object.keys(seen).length && !generalBoundary) setGeneralBoundary(threadBoundary(overview.byId.get(GENERAL) ?? [], seenJobs[GENERAL] ?? 0));
   }, [showGeneral, overview, status, seen, seenJobs, generalBoundary]);
   useEffect(() => {
-    if (!readingThread || !chatCompanion || !active || !newest || newest <= seenAt) return;
+    if (!readingThread || !chatCompanion || !active || !newest) return;
     const el = readingThread === GENERAL ? scrollRef.current : historyRef.current;
     if (!el) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2513,7 +2557,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const check = () => {
       clearTimeout(timer);
       if (atEnd()) timer = setTimeout(() => {
-        if (atEnd()) markJobsSeen(chatCompanion.id, [readingThread], new Map([[readingThread, newest]]));
+        if (atEnd()) markJobsSeen(chatCompanion.id, unseenJobs, new Map(unseenJobs.map((job) => [job, overview?.lastAt.get(job) ?? newest])));
       }, SEEN_DWELL_MS);
     };
     const observer = new ResizeObserver(check);
@@ -2528,10 +2572,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       window.removeEventListener('focus', check);
       window.removeEventListener('blur', check);
     };
-  }, [readingThread, chatCompanion?.id, active, newest, seenAt]);
+  }, [readingThread, chatCompanion?.id, active, newest, unseenJobs.join('\n')]);
   // What the open thread's job asks you: its card at the thread's foot, above the message box.
   const threadAsk = useJobAsk(threadShown ? threadJob : null, openThreadJob?.status === 'needs-you');
-  const threadReplaces = !!chatCompanion && !showGeneral && !terminalMaximized;
+  const threadReplaces = !!chatCompanion && !terminalMaximized && (simple ? threadShown && narrowInbox : !showGeneral);
   const sessionWorking = threadTarget === 'session' && openThreadJob?.state === 'running';
   // The thread's message box (board 16): to the session as your prompt (queued while it works; the companion hears of it
   // as a relay, without a turn), or to the companion about this job. ⌘⇧↩ sends to the other one, once.
@@ -2600,7 +2644,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   }, [openThreadJob, pairedComputers]);
   const generalComposer = (
           // Under a companion's list it is on the list's surface (`bg-sidebar`), and so is its fade; the board keeps the view's.
-          <div className={`group/composer relative flex max-h-full shrink-0 flex-col ${chatCompanion && !board ? 'bg-sidebar [--composer-fade-to:var(--sb-sidebar)]' : 'bg-bg'} forced-colors:border-t ${terminalMaximized ? 'hidden' : ''}`} data-composer-area>
+          <div className={`group/composer relative flex max-h-full shrink-0 flex-col ${chatCompanion && !board && !simple ? 'bg-sidebar [--composer-fade-to:var(--sb-sidebar)]' : 'bg-bg'} forced-colors:border-t ${terminalMaximized ? 'hidden' : ''}`} data-composer-area>
             <div className="composer-fade absolute inset-x-0 bottom-full" aria-hidden data-composer-fade />
             {/* minmax(0,1fr): the column stays as wide as the pane, so long lines truncate instead of pushing it wider. */}
             {/* The message box at the catch-up card's width, a size wider than the conversation. A narrow pane (split
@@ -2610,7 +2654,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             <div className={`${COMPOSER_AREA} ${chatCompanion ? COMPANION_COMPOSER_FOOT : 'pb-3 @max-[560px]:pb-2'}`}>
               {/* Hidden while nothing in it shows (mods' bands render an empty, hidden element), so it adds no gap. */}
               <div className="-m-1 hidden min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-2 overflow-y-auto p-1 has-[>:not([hidden]):not(:empty)]:grid" data-composer-notes>
-                {(actionsMenu.openEditor || showTodos || backgroundTasks.length > 0 || keepAwake) && (
+                {!simple && (actionsMenu.openEditor || showTodos || backgroundTasks.length > 0 || keepAwake) && (
                   <div className="grid gap-1.5">
                     {/* The project's actions on the left; Claude's task list and its background tasks on the right, as small pills. The task list opens below them. */}
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -2718,10 +2762,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                     {actionError}
                   </Notice>
                 )}
-                <AutoSuggestNote sessionId={sessionId} pick={autoPick} items={items} contextTokens={host?.contextTokens ?? null} />
+                {!simple && <AutoSuggestNote sessionId={sessionId} pick={autoPick} items={items} contextTokens={host?.contextTokens ?? null} />}
                 {question && <QuestionProjectHint sessionId={sessionId} working={running} />}
-                <LargeContextNotice sessionId={sessionId} live={contextLive} host={host} messages={messages} working={running} chosenModel={activeHost ? (activeHost.model ?? null) : !restart && (!registryLive || leftover) ? savedModel : undefined} onCompact={compact} />
-                {autoPick && <AutoPickPopover sessionId={sessionId} pick={autoPick} items={items} cwd={cwd} />}
+                <LargeContextNotice sessionId={sessionId} live={contextLive} host={host} messages={messages} working={running} chosenModel={activeHost ? (activeHost.model ?? null) : !restart && (!registryLive || leftover) ? savedModel : undefined} onCompact={compact} quiet={simple} />
+                {!simple && autoPick && <AutoPickPopover sessionId={sessionId} pick={autoPick} items={items} cwd={cwd} />}
                 {actionsMenu.overlays}
                 {restored && (
                   <DraftBanner
@@ -2765,7 +2809,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   commands={commands}
                   running={running}
                   top={boxTop}
-                  onKeyFirst={chatValue ? replyKeys : undefined}
+                  onKeyFirst={chatValue && !simple ? replyKeys : undefined}
                   placeholder={
                     replyDraft && chatCompanion && replyStrip(replyDraft, chatCompanion.name).placeholder
                       ? replyStrip(replyDraft, chatCompanion.name).placeholder!
@@ -2773,6 +2817,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                       ? replyPlaceholder(title)
                       : runPlaceholder && !running && !otherProvider
                         ? runPlaceholder
+                        : simple && chatCompanion
+                          ? `Message ${chatCompanion.name}`
                         : chatCompanion && !running
                           ? `New job or question for ${chatCompanion.name}…`
                         : running || activeHost || otherProvider
@@ -2799,16 +2845,17 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   onInterrupt={interrupt}
                   onBackground={backgroundable ? background : undefined}
                   agent={agentName}
-                  reply={activeHost ? activeHost.suggestion : null}
-                  ask={boxAsk}
+                  reply={activeHost && !simple ? activeHost.suggestion : null}
+                  ask={simple ? undefined : boxAsk}
                   onEscape={escapeBox}
                   onCycleMode={canCycleMode ? cycleMode : undefined}
-                  controls={boxControls}
-                  tools={cwd && !readOnly ? openTools : null}
-                  info={boxInfo}
-                  usage={boxUsage}
-                  meter={boxMeter}
-                  alert={boxAlert}
+                  // Simple chat has no chips, cost or context under the box.
+                  controls={simple ? null : boxControls}
+                  tools={cwd && !readOnly && !simple ? openTools : null}
+                  info={simple ? null : boxInfo}
+                  usage={simple ? null : boxUsage}
+                  meter={simple ? null : boxMeter}
+                  alert={simple ? null : boxAlert}
                 />
               </div>
               )}
@@ -2822,6 +2869,60 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     if (!chatValue) return content;
     const reply = replyable.get(item.key);
     return <CompanionItemFrame item={item} replyable={!!reply} toolbar={reply?.toolbar ?? false} text={reply?.text ?? ''} header={header}>{content}</CompanionItemFrame>;
+  };
+  const suggestion = useSuggestion(simpleView, activeHost?.suggestion);
+  const sendSimple = useStableCallback((text: string) => void send(text, []).catch((e: Error) => setActionError(e.message)));
+  const toggleTurn = useStableCallback(openTurns.toggle);
+  const simpleJobOf = (id: string): SimpleJob | null => {
+    if (isQueuedJob(id)) {
+      const title = jobs?.queued.get(id.slice(QUEUED_JOB.length));
+      return title === undefined ? null : { id, title, state: 'running', failed: false, at: overviewNow };
+    }
+    const job = filterJobsById.get(id);
+    const summary = started?.find((s) => s.sessionId === id)?.summary ?? null;
+    return job ? { id, title: job.title, state: job.state, failed: job.status === 'error', summary, at: summary?.at ?? job.at } : null;
+  };
+  const simpleValue: SimpleChatValue | null = !simple
+    ? null
+    : {
+        companion: chatCompanion,
+        places: simplePlaces,
+        working: running,
+        send: sendSimple,
+        opened: openTurns.opened,
+        toggleTurn,
+        suggestion,
+        jobOf: simpleJobOf,
+        openJob: openThread,
+        jobAsk: (job) => <SimpleJobAsk chatSessionId={sessionId} job={job} />,
+        answer: async (asked, choice) => {
+          if (!client || !chatCompanion) throw new Error('Not connected to the engine');
+          await client.call('companions.question', { id: chatCompanion.id, questionId: asked.id, ...(choice === null ? { action: 'not-now' as const } : { action: 'answer' as const, choice }) });
+        },
+        changeCard: () => null,
+        now: overviewNow,
+      };
+  /** A turn opened with Details: each step, the thinking and the reports, then the turn's line. */
+  const renderTurn = (turn: string, steps: readonly unknown[]) => {
+    const said = simpleView?.rows.findLast((row) => row.kind === 'bubble' && row.side === 'companion' && row.turn === turn);
+    return (
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
+        {(steps as readonly RenderItem[]).map((item) => (
+          <TranscriptItem key={item.key} item={item} cwd={cwd} sessionId={sessionId} />
+        ))}
+        {steps.length === 0 && <p className="text-ui text-muted">It only wrote this answer.</p>}
+        {said && <TurnMetaLine itemKey={said.key} />}
+      </div>
+    );
+  };
+  /** A row of the conversation: in Simple chat its bubble or plain line, otherwise as Detailed shows it. */
+  const renderRow = (item: RenderItem) => {
+    if (!simpleView) return renderMessage(item);
+    if (item.kind === 'simple') return <SimpleRowView row={item.row} renderTurn={renderTurn} />;
+    const bubble = simpleView.bubbles.get(item.key);
+    if (!bubble) return <TranscriptItem item={item} cwd={cwd} sessionId={sessionId} />;
+    if (item.kind === 'text') return <SimpleBubble row={bubble} text={item.text}><Markdown text={item.text} html /></SimpleBubble>;
+    return item.kind === 'user' || item.kind === 'command' ? <SimplePrompt row={bubble} item={item} sessionId={sessionId} /> : null;
   };
   const threadPane = threadShown && chatCompanion && openThreadJob && jobs && overview && (
       <ThreadPane
@@ -2887,7 +2988,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       >
         {inPopout && currentPlatform() === 'darwin' && <span className="w-11 shrink-0" aria-hidden />}
         {chatCompanion ? (
-          <CompanionHeader companion={chatCompanion} tiled={tiled} board={board} onBoard={onBoard} />
+          <CompanionHeader companion={chatCompanion} tiled={tiled} board={board} onBoard={onBoard} simple={simple} />
         ) : (
         <>
         {/* In a pane under 400px wide the header has no room for the icon: the title and the buttons come first. */}
@@ -3009,7 +3110,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         <ModsChip sessionId={sessionId} profileId={profileId} />
         <MoreMenu
           sessionId={sessionId}
-          extra={minimal && !inPopout ? [{ label: 'Open in new window', icon: <AppWindow size={13} aria-hidden />, hint: formatKeys(keysFor('session.new-window')), data: { 'data-open-in-new-window': true }, onSelect: () => popOut(sessionId) }] : undefined}
+          extra={[
+            ...(minimal && !inPopout ? [{ label: 'Open in new window', icon: <AppWindow size={13} aria-hidden />, hint: formatKeys(keysFor('session.new-window')), data: { 'data-open-in-new-window': true }, onSelect: () => popOut(sessionId) }] : []),
+            { label: 'Simple chat', checkbox: true, checked: simple, detail: 'Just the conversation, without tools and details', data: { 'data-simple-chat-toggle': true }, onSelect: () => useSimpleChat.getState().setSession(sessionId, !simple) },
+          ]}
           actions={actionsMenu}
           cwd={cwd}
           agents={{ total: agents.length + workflows.length, running: agentsRunning }}
@@ -3115,7 +3219,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           <TurnMetaContext.Provider value={turnMeta}>
           <SkimContext.Provider value={skim}>
           <ReplyImagesContext.Provider value={replyImages}>
-        {chatCompanion && overviewValue && threads && (
+        {chatCompanion && !simple && overviewValue && threads && (
           <div data-inbox-column className={`@container min-h-0 min-w-0 flex-col ${hideInboxArea || (narrowInbox && (threadShown || showGeneral)) ? 'hidden' : 'flex'} ${board || narrowInbox ? 'flex-1' : 'w-[450px] shrink-0'}`} onKeyDown={(event) => !board && threadStepKey(event, overviewValue.nav)}>
             <CompanionInbox active={active} companion={chatCompanion} overview={overviewValue} threads={threads} board={board} onFind={() => openThread(null)} onOrder={threadNav.onOrder} composer={generalComposer} cards={companionCards}
               approvals={showGeneral ? [] : inlineItems.filter((item) => item.pending).map((item) => ({ at: item.at, node: <li key={item.key}>{renderMessage(item)}</li> }))}
@@ -3124,6 +3228,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         )}
         {/* An expanded Changes panel takes the whole view; the conversation stays mounted (scroll position, drafts) but hidden. */}
         {/* So does the browser in Full: its page is drawn over the panel's slot, which then takes the conversation's room. */}
+        <SimpleChatContext.Provider value={simpleValue}>
         <div data-chat-column className={`relative min-w-0 flex-1 flex-col ${narrowPanel || (right.tab === 'changes' && !whyRequest && changesExpanded && !terminalMaximized) || (right.tab === 'web' && !whyRequest && browserPreview && web?.full && !terminalMaximized) || (right.tab === 'files' && !whyRequest && showFiles && filesState.full && !terminalMaximized) || (terminalMaximized && terminalDock === 'right') || sharedFullShows || threadReplaces ? 'hidden' : 'flex'}`}>
           {showGeneral && chatCompanion && (
             <header className="flex items-center gap-2 px-4 py-2 text-body font-semibold" data-general-thread onKeyDown={(event) => threadStepKey(event, overviewValue?.nav)}>
@@ -3178,6 +3283,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
               aria-label="Conversation"
               className={`min-h-0 flex-1 overflow-y-auto ${chatCompanion ? COMPANION_SCROLL : ''} ${terminalMaximized ? 'hidden' : ''}`}
               data-transcript
+              data-chat-style={simple ? 'simple' : 'detailed'}
               // How many items the conversation has: the list is virtualised, so the rows in the DOM are only the ones in view.
               data-transcript-count={renderItems.length}
             >
@@ -3224,18 +3330,18 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                       data-transcript-item
                       data-item-kind={renderItems[row.index]!.kind}
                       ref={virtualizer.measureElement}
-                      className={`${CHAT_COLUMN_ROW} pt-3 ${row.key === highlightKey ? 'search-highlight' : ''} ${row.key === flashKey ? 'reply-flash' : ''} ${row.key === landingKey ? 'prompt-landing' : ''}`}
+                      className={`${CHAT_COLUMN_ROW} ${simpleView ? simpleGap(renderItems[row.index]!, simpleView, renderItems[row.index - 1]) : 'pt-3'} ${row.key === highlightKey ? 'search-highlight' : ''} ${row.key === flashKey ? 'reply-flash' : ''} ${row.key === landingKey ? 'prompt-landing' : ''}`}
                       style={{ top: row.start }}
                     >
-                      {autoPick && row.index === firstAnswer && <AutoPickLine sessionId={sessionId} pick={autoPick} />}
+                      {!simple && autoPick && row.index === firstAnswer && <AutoPickLine sessionId={sessionId} pick={autoPick} />}
                       {generalBoundary?.key === row.key && generalBoundary.fresh > 0 && <ThreadDivider count={generalBoundary.fresh} />}
-                      {(!chatCompanion || showGeneral) && renderMessage(renderItems[row.index]!)}
+                      {(!chatCompanion || showGeneral || simple) && renderRow(renderItems[row.index]!)}
                     </div>
                   ))}
                 </div>
                 </>
               )}
-              {autoPick && firstAnswer < 0 && renderItems.length > 0 && (
+              {!simple && autoPick && firstAnswer < 0 && renderItems.length > 0 && (
                 <div className={`${CHAT_COLUMN} pt-3`}>
                   <AutoPickLine sessionId={sessionId} pick={autoPick} />
                 </div>
@@ -3248,8 +3354,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   <StepVerdictCard sessionId={sessionId} items={items} working={running} />
                 </div>
               )}
+              {simple && chatCompanion && <CompanionSuggestions companion={chatCompanion} className={`${CHAT_COLUMN} pt-3`} />}
               <div ref={tailRef}>
-                <StreamingBlock sessionId={sessionId} since={turnStart} showIndicator={activeGroupKey === null} live={liveTurnInfo} onGrow={followTheEnd} />
+                <StreamingBlock sessionId={sessionId} since={turnStart} showIndicator={activeGroupKey === null} live={liveTurnInfo} onGrow={followTheEnd} simple={simple} />
               </div>
               {/* Sticks to the bottom of the view while you read further up; takes no room at the end. */}
               {away && (
@@ -3325,9 +3432,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             />
           )}
 
-          {!chatCompanion && generalComposer}
+          {(!chatCompanion || simple) && generalComposer}
           {terminalShown && terminalDock === 'bottom' && terminalPanel}
         </div>
+        </SimpleChatContext.Provider>
         {/* A companion's job thread: between the chat and the panels and tools rail on the right. */}
         {threadPane}
           </ReplyImagesContext.Provider>

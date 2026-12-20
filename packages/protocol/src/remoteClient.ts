@@ -66,3 +66,6 @@ export { SESSION_NOTE_MAX } from './sessionNote.ts';
 export * from './visuals.ts';
 export { liveLine, liveStepOf, shortPath, LIVE_COMMAND_MAX, type LiveStep } from './liveLine.ts';
 export { jobPrLabel, type JobPr } from './jobPr.ts';
+export { CHAT_STYLE_TEXT, type ChatStyle } from './companionChat.ts';
+export type { CanvasChange, CanvasChangeLine, CanvasChangeStep } from './canvasChange.ts';
+export * from './simpleChat.ts';

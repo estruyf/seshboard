@@ -1,10 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol/client';
 import { useCompanionAnswers } from '../../state/companionAnswersStore.ts';
 import { answeredLine, outcomeOf, type AnsweredQuestion } from '../../state/companionQuestions.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
-import { CardLookContext, PermissionBody, permissionTitle, Waiting, type CardLook } from '../session/PermissionCard.tsx';
+import { CardLookContext, PermissionBody, useCardTitle, Waiting, type CardLook } from '../session/PermissionCard.tsx';
+import { SimpleChatContext } from '../simple/SimpleChatContext.ts';
 import type { CompanionQuestionItem } from '../transcript/displayItems.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 
@@ -30,8 +31,10 @@ function PendingCard({ request, cwd }: { request: PermissionRequest; cwd: string
   const name = companion?.name ?? 'Claude';
   const titleId = useId();
   const cardRef = useRef<HTMLElement>(null);
-  const title = permissionTitle(request, cwd, name);
-  const context = contextOf(request);
+  const title = useCardTitle(request, cwd, name);
+  // Simple chat has what it says about the request under Details.
+  const simple = useContext(SimpleChatContext) !== null;
+  const context = simple ? null : contextOf(request);
   const look = useMemo<CardLook>(
     () => ({
       inline: true,

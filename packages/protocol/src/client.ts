@@ -18,6 +18,7 @@ export type * from './canvases.ts';
 export * from './canvasChange.ts';
 export * from './canvasIcon.ts';
 export * from './companionChat.ts';
+export * from './simpleChat.ts';
 export * from './canvasTheme.ts';
 export { ACTION_ICONS, type ActionIcon } from './actionIcons.ts';
 export type * from './usage.ts';

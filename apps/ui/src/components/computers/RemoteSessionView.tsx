@@ -121,6 +121,10 @@ import { JobCrumb } from '../companions/CompanionCrumb.tsx';
 import { useRemoteCompanionHeader } from './RemoteCompanionHeader.tsx';
 import { threadRoomOf } from '../companions/companionChatLayout.ts';
 import { useRemoteInbox, type RemoteThreadDraft } from './useRemoteInbox.tsx';
+import { useRemoteSimpleChat } from './useRemoteSimpleChat.tsx';
+import { SimpleChatContext } from '../simple/SimpleChatContext.ts';
+import { SimpleTyping } from '../simple/SimpleRows.tsx';
+import { useSimpleChat } from '../../state/simpleChatStore.ts';
 import { formatTokens } from '../usage/usageModel.ts';
 import { shortAge } from '../../lib/format.ts';
 
@@ -316,11 +320,15 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const openMenu = (at: { x: number; y: number }) =>
     setMenu({
       ...at,
-      entries: companion ? companionHeader.entries : [
+      entries: companion ? [
+        ...(companion.chatStyle === 'simple' && hasPanel ? [{ label: 'Show details', detail: 'Tools, jobs and details, until you leave this chat', checkbox: true, checked: !simple, onSelect: () => useSimpleChat.getState().setDetailed(rowId, simple), data: { 'data-companion-menu-details': true } } satisfies MenuEntry] : []),
+        ...companionHeader.entries,
+      ] : [
         // Done takes the run's tree with it, as from the sidebar.
         ...remoteSessionEntries(client, computer, { ...session, treeRunId: ownRun?.run.id ?? null }, { open: false }),
         ...pipelineEntries,
         { label: 'Copy last reply', disabled: !lastReply, onSelect: () => void navigator.clipboard.writeText(unquoteMarkdown(lastReply ?? '')).then(() => toast('Copied the last reply'), () => toast("Couldn't copy")), data: { 'data-remote-copy-last-reply': true } },
+        { label: 'Simple chat', checkbox: true, checked: simple, detail: 'Just the conversation, without tools and details', onSelect: () => useSimpleChat.getState().setSession(rowId, !simple), data: { 'data-simple-chat-toggle': true } },
         'separator',
         { label: 'Open folder in editor', disabled: true, onSelect: () => {} },
         { label: 'Create pull request…', disabled: true, onSelect: () => {} },
@@ -620,16 +628,26 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const waitingSince = prompts.length ? Math.min(...prompts.map((p) => p.createdAt)) : null;
   const live = useMemo<LiveTurnInfo>(() => ({ turn: openTurn, waitingSince, mode: turnDetails }), [openTurn, waitingSince, turnDetails]);
   const hasPanel = computer.features.includes(REMOTE_FEATURE_COMPANION_PANEL) && !!companion?.startedSessions;
+  // Simple chat: its Chat style there, until you pick Show details; a plain session's is this window's (⋯ › Simple chat).
+  const detailedNow = useSimpleChat((s) => s.detailed.has(rowId));
+  const simpleHere = useSimpleChat((s) => s.sessions.has(rowId));
+  const simple = companion ? companion.chatStyle === 'simple' && hasPanel && !detailedNow : simpleHere;
+  useEffect(() => () => useSimpleChat.getState().setDetailed(rowId, false), [rowId]);
   const inbox = useRemoteInbox(client, computer, hasPanel ? companion : null, rowId, session, display.items, loaded, companionCards, pane.active && !conversationHidden,
     threadRoomOf(bodyWidth, right.tab || showLauncher ? panelWidth : 0), scroller,
     connected ? prompts.map((prompt) => ({ at: prompt.createdAt, node: <li key={prompt.requestId}><ComputerPrompt prompt={prompt} respond={(decision) => respond(prompt, decision)} agent={agentName(session.provider)} computerName={name} loadText={approvalTextOf(client, id, prompt.requestId)} /></li> })) : [],
     (sent, thread, destination = session) => destination.readOnly
       ? <ReadOnlyNotice provider={destination.provider ?? null} sessionId={destination.id} command={destination.readOnly.resumeCommand} />
       : <RemoteComposer key={thread?.key ?? rowId} client={client} computer={computer} session={destination} thread={thread}
-          hint={thread ? thread.target === 'session' ? 'Message the session' : `Ask ${companion?.name} about this job` : `New job or question for ${companion?.name}…`}
+          hint={thread ? thread.target === 'session' ? 'Message the session' : `Ask ${companion?.name} about this job` : simple ? `Message ${companion?.name}` : `New job or question for ${companion?.name}…`} simple={simple}
           working={destination.status === 'working'} answering={prompts.length > 0}
           onSent={() => { if (!thread) atBottom.current = true; sent(); }}
-          onStop={() => void callComputer(client, id, 'session.interrupt', { sessionId: destination.id }).catch((e: Error) => toast(e.message))} />);
+          onStop={() => void callComputer(client, id, 'session.interrupt', { sessionId: destination.id }).catch((e: Error) => toast(e.message))} />, simple);
+  const sendSimple = useStableCallback((text: string) => {
+    atBottom.current = true;
+    void callComputer(client, id, 'session.send', { sessionId: session.id, text, mode: 'queue', images: [] }).catch((e: Error) => toast(e.message));
+  });
+  const simpleChat = useRemoteSimpleChat({ on: simple, client, computer, session, rowId, companion, messages, items: display.items, cards: companionCards, jobs: inbox?.simple ?? null, working, send: sendSimple });
 
   return (
     <VisualHostContext.Provider value={visualHost}>
@@ -639,7 +657,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       {/* `@container`: the header compacts itself when the pane is narrow. The rail of tools sits beside it, as in a session here. */}
       <div className="@container flex min-w-0 flex-1 flex-col">
         <header className={`${companion ? COMPANION_HEADER : PANE_HEADER} ${remoteLine(pane)}`} data-companion-header={companion?.name} data-scrolled={!edge.atTop || undefined} data-remote-header {...paneHeader(pane)}>
-          {companion ? companionHeader.heading(inbox, pane.tiled) : <>
+          {companion ? companionHeader.heading(simple ? null : inbox, pane.tiled, simple) : <>
           <span className="flex shrink-0 @max-[400px]:hidden">
             <ProjectIcon project={undefined} root={session.projectId} name={session.projectName} size={22} remote />
           </span>
@@ -698,7 +716,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
 
         {/* The conversation and the message box, with the side panel (Changes, Browser, Ask) on the right. */}
         <div ref={bodyRef} className={`flex min-h-0 flex-1 ${inbox ? COMPANION_CHAT_INSET : ''}`}>
-        {!conversationHidden && inbox?.panes}
+        {!conversationHidden && !simple && inbox?.panes}
+        <SimpleChatContext.Provider value={simpleChat?.value ?? null}>
         <div className={`min-w-0 flex-1 flex-col ${conversationHidden || (inbox && !inbox.showChat) ? 'hidden' : 'flex'}`}>
         {inbox?.header}
         {/* The conversation, with Find over its top right corner. */}
@@ -722,9 +741,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           aria-label="Conversation"
           className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto ${inbox ? COMPANION_SCROLL : ''}`}
           data-transcript
+          data-chat-style={simple ? 'simple' : 'detailed'}
         >
           <TurnMetaContext.Provider value={turnMeta}>
-          <div className={`grid ${CHAT_COLUMN} grid-cols-[minmax(0,1fr)] gap-3 pt-3 pb-6`} data-chat-list>
+          <div className={`grid ${CHAT_COLUMN} grid-cols-[minmax(0,1fr)] ${simple ? '' : 'gap-3'} pt-3 pb-6`} data-chat-list>
             {error && <Notice tone="error">{error}</Notice>}
             {!loaded && !error && (
               <p className="p-8 text-center text-ui text-muted" role="status">
@@ -736,7 +756,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 Show earlier messages
               </Button>
             )}
-            {rows.flatMap((item) => {
+            {simpleChat ? simpleChat.rows : rows.flatMap((item) => {
               if (inbox && (inbox.hidden.has(item.key) || (item.kind === 'card' && item.card.state === 'open' && (item.card.kind === 'proposal' || item.card.kind === 'change')))) return [];
               return inbox?.divider?.key === item.key ? [{ kind: 'divider' as const, key: 'new', node: inbox.divider.node }, item] : [item];
             }).map((item) =>
@@ -796,12 +816,17 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 <ToolRun key={item.key} tools={item.tools} />
               ),
             )}
-            {streaming.kind === 'text' && streaming.text && (
+            {simpleChat && connected && (working || (streaming.kind === 'text' && streaming.text)) && status !== 'needs-you' && (
+              <div className="pt-3">
+                <SimpleTyping line={retry ? 'This takes a little longer than usual…' : null}>{streaming.kind === 'text' && streaming.text ? <RemoteText text={streaming.text} /> : null}</SimpleTyping>
+              </div>
+            )}
+            {!simpleChat && streaming.kind === 'text' && streaming.text && (
               <div className="text-body">
                 <RemoteText text={streaming.text} />
               </div>
             )}
-            {(working || status === 'needs-you') && connected && (
+            {!simpleChat && (working || status === 'needs-you') && connected && (
               <p className="flex h-6.5 items-center gap-2 text-ui text-text/85" role="status" data-computer-working>
                 <span className="flex w-4 shrink-0 justify-center">
                   <WorkingPanel state={status === 'needs-you' ? 'waiting' : 'working'} />
@@ -810,7 +835,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 <LiveTurnParts live={live} startedAt={null} />
               </p>
             )}
-            {!working && background && connected && (
+            {!simpleChat && !working && background && connected && (
               <p className="flex h-6.5 items-center gap-2 text-ui text-ok" role="status" data-computer-background>
                 <span className="flex w-4 shrink-0 justify-center" aria-hidden>
                   <LoaderCircle size={13} className="animate-[spin_2s_linear_infinite]" />
@@ -869,7 +894,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
               {away}
             </Notice>
           )}
-          {connected && tasks.length > 0 && (
+          {!simple && connected && tasks.length > 0 && (
             <div className="grid gap-1.5">
               <Pill
                 tone="ok"
@@ -890,7 +915,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             </div>
           )}
           {runState && <RemoteRunCard client={client} computer={computer} state={runState} now={runNow} />}
-          {!inbox && connected && prompts.length > 0 && (
+          {(!inbox || simple) && connected && prompts.length > 0 && (
             <div className="-m-1 grid max-h-[55vh] gap-2 overflow-y-auto p-1" data-permissions>
               {prompts.map((prompt) => (
                 <ComputerPrompt key={prompt.requestId} prompt={prompt} respond={(decision) => respond(prompt, decision)} agent={agentName(session.provider)} computerName={name} loadText={approvalTextOf(client, id, prompt.requestId)} />
@@ -909,10 +934,12 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             // Its provider can't continue it there (a read-only provider): that computer's command to continue it in its CLI.
             <ReadOnlyNotice provider={session.provider ?? null} sessionId={session.id} command={session.readOnly.resumeCommand} />
           ) : (
-            <RemoteComposer client={client} computer={computer} session={session} working={working} answering={prompts.length > 0} onSent={() => (atBottom.current = true)} onStop={stop} />
+            <RemoteComposer client={client} computer={computer} session={session} simple={simple} hint={simple ? 'Message Claude' : undefined} working={working} answering={prompts.length > 0} onSent={() => (atBottom.current = true)} onStop={stop} />
           )}
         </div>
         </div>
+        </SimpleChatContext.Provider>
+        {!conversationHidden && simple && inbox?.panes}
         {showLauncher && <PanelLauncher rows={launcherRows} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} quiet={launcherQuiet} onPick={pickFromLauncher} onClose={() => closePanelLauncher(rowId)} />}
         {right.tab === 'changes' && (
           <RemoteChangesPanel
@@ -1003,7 +1030,7 @@ function ToolRun({ tools }: { tools: RemoteTool[] }) {
  * counts it, is on the right. Stop while Claude works, and a `remote` frame. Images and files go with the message
  * (`RemoteAttachments.tsx`): files only to a computer whose Seshboard takes them.
  */
-function RemoteComposer({ client, computer, session, working, answering, onSent, onStop, thread, hint }: { client: RpcClient<Contract>; computer: Computer; session: RemoteSession; working: boolean; answering: boolean; onSent(): void; onStop(): void; thread?: RemoteThreadDraft | undefined; hint?: string }) {
+function RemoteComposer({ client, computer, session, working, answering, onSent, onStop, thread, hint, simple = false }: { /** Simple chat: no chips or cost under the box. */ simple?: boolean; client: RpcClient<Contract>; computer: Computer; session: RemoteSession; working: boolean; answering: boolean; onSent(): void; onStop(): void; thread?: RemoteThreadDraft | undefined; hint?: string }) {
   const localProfiles = useProfiles((s) => s.profiles);
   // What you typed stays with the session when you go elsewhere and come back, also after a restart, until it is sent.
   const draftKey = thread?.key ?? remoteSessionDraftKey(computer.id, session.id);
@@ -1293,7 +1320,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
         </div>
       </div>
       {/* What the session would cost at API prices, as that computer counts it, where a local session shows its own. */}
-      {!thread && <ComposerTray controls={controls} info={<RemoteSessionCost client={client} computer={computer} sessionId={session.id} working={working} />} />}
+      {!thread && !simple && <ComposerTray controls={controls} info={<RemoteSessionCost client={client} computer={computer} sessionId={session.id} working={working} />} />}
     </div>
   );
 }

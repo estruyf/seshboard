@@ -3,7 +3,7 @@ import { seenUpTo } from '../../state/companionSeen.ts';
 import { companionPhoneJobs, phoneCardLine } from '@seshboard/protocol/client';
 import { remoteProjectKey } from '../../state/remoteRows.ts';
 import { remoteRowId } from '../../state/remoteSelection.ts';
-import { aboutJobs, jobStarts, jobTags, queuedStarts, QUEUED_JOB } from '../companions/companionJobs.ts';
+import { aboutJobs, jobStarts, jobTags, queuedStarts, QUEUED_JOB, startedSessions } from '../companions/companionJobs.ts';
 import { jobStateOf, relayItem, type ChatJob } from '../companions/companionReplyState.ts';
 import { companionThreads, GENERAL, threadItems } from '../companions/companionThreads.ts';
 import { startedFrom } from '../companions/jobThread.ts';
@@ -65,5 +65,10 @@ export function remoteInbox(computerId: string, companion: RemoteCompanion, list
     const saved = details.get(id)?.startedFrom;
     return startedFrom(items, starts, id) ?? (saved ? { ...saved, yours: true } : null);
   };
-  return { threads, jobs: new Map(jobs.map((job) => [job.id, job])), lines, raw, sessions, history, hidden, started, about, relays, through, from };
+  // Simple chat: the call that started each job, by its item's key, and the jobs no call here started, by time.
+  const calls = new Map([...startedSessions(items, sources)].map(([index, id]) => [items[index]!.key, key(id)]));
+  for (const itemKey of queued.keys()) calls.set(itemKey, QUEUED_JOB + itemKey);
+  const called = new Set(calls.values());
+  const loose = started.filter((s) => !called.has(s.sessionId)).map((s) => ({ id: s.sessionId, at: s.startedAt }));
+  return { calls, loose, queued, questions, threads, jobs: new Map(jobs.map((job) => [job.id, job])), lines, raw, sessions, history, hidden, started, about, relays, through, from };
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { PermissionDecision, RemoteApproval } from '@seshboard/protocol/client';
 import { ApprovalBody } from '../session/ApprovalCard.tsx';
 import { approvalInput, initialChoices } from '../session/approvalChoices.ts';
-import { DenyButton, FeedbackField, useCardShortcuts } from '../session/PermissionCard.tsx';
+import { CardDetails, DenyButton, FeedbackField, useCardShortcuts } from '../session/PermissionCard.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { allTextHere, withLoadedText } from './computerApprovals.ts';
@@ -13,7 +13,7 @@ import { DECLINED } from './computerPrompts.ts';
  * long texts come when it opens, and Allow stays off until all of them are here, so nothing is approved unseen. That
  * computer checks the same. Its editor and draft are there, so Open in editor is only said.
  */
-export function ComputerApproval({ card, computerName, loadText, cardRef, busy, respond, agent }: { card: RemoteApproval; computerName: string; loadText(block: number): Promise<string>; cardRef: RefObject<HTMLElement | null>; busy: boolean; respond(decision: PermissionDecision): Promise<boolean>; agent: string }) {
+export function ComputerApproval({ what, card, computerName, loadText, cardRef, busy, respond, agent }: { /** The card's own heading, which Simple chat has under Details. */ what: string; card: RemoteApproval; computerName: string; loadText(block: number): Promise<string>; cardRef: RefObject<HTMLElement | null>; busy: boolean; respond(decision: PermissionDecision): Promise<boolean>; agent: string }) {
   const [loaded, setLoaded] = useState<ReadonlyMap<number, string>>(new Map());
   const [failed, setFailed] = useState(false);
   const [ticked, setTicked] = useState<Record<string, boolean>>(() => Object.fromEntries(card.options.map((o) => [o.key, o.checked])));
@@ -35,8 +35,10 @@ export function ComputerApproval({ card, computerName, loadText, cardRef, busy, 
   useCardShortcuts(cardRef, 'tool', 0, busy, { allow, deny });
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5" data-approval-card={card.kind} data-approval-ready={ready}>
+      <CardDetails what={what}>
       {card.description && <p className="text-ui text-muted [overflow-wrap:anywhere]">{card.description}</p>}
       <ApprovalBody card={{ ...card, blocks }} ticked={ticked} onTick={(key, on) => setTicked((t) => ({ ...t, [key]: on }))} picked={picked} onPick={(key, value) => setPicked((p) => ({ ...p, [key]: value }))} />
+      </CardDetails>
       {!ready && (
         <Notice
           tone="caution"

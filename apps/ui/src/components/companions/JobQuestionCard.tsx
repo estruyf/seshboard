@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, type RefObject } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, type RefObject } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import type { PermissionDecision, PermissionRequest, RemotePrompt } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -11,7 +11,8 @@ import { useSessions } from '../../state/sessionsStore.ts';
 import { ComputerPrompt } from '../computers/ComputerPrompt.tsx';
 import { promptTitle } from '../computers/computerPrompts.ts';
 import { approvalTextOf, respondRemote } from '../computers/remoteActions.ts';
-import { CardLookContext, PermissionBody, permissionTitle, useAgentName, Waiting, type CardLook } from '../session/PermissionCard.tsx';
+import { CardLookContext, PermissionBody, useCardTitle, useAgentName, Waiting, type CardLook } from '../session/PermissionCard.tsx';
+import { SimpleChatContext } from '../simple/SimpleChatContext.ts';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { AnsweredLine } from './CompanionQuestionCard.tsx';
@@ -127,7 +128,9 @@ function LocalBody({ job, request, cardRef }: { job: string; request: Permission
   const hostCwd = useHosts((s) => s.hosts.get(job)?.cwd);
   const sessionCwd = useSessions((s) => s.sessions.get(job)?.cwd);
   const cwd = hostCwd ?? sessionCwd ?? null;
-  const title = permissionTitle(request, cwd, agent);
+  const title = useCardTitle(request, cwd, agent);
+  // Simple chat has what it says about the request under Details.
+  const simple = useContext(SimpleChatContext) !== null;
   const context = request.description ?? request.decisionReason ?? null;
   const look = useMemo<CardLook>(() => ({ inline: true, onAnswered: (decision) => noteAnswer(job, request, decision, title) }), [job, request, title]);
   return (
@@ -137,7 +140,7 @@ function LocalBody({ job, request, cardRef }: { job: string; request: Permission
           <h3 id={titleId} className="text-body leading-snug font-semibold text-text [overflow-wrap:anywhere]" data-job-question-title>
             {title}
           </h3>
-          {context && <p className="mt-0.5 text-ui text-muted [overflow-wrap:anywhere]">{context}</p>}
+          {context && !simple && <p className="mt-0.5 text-ui text-muted [overflow-wrap:anywhere]">{context}</p>}
         </div>
         <Waiting since={request.createdAt} />
       </div>
