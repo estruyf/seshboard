@@ -391,7 +391,7 @@ describe('session matching', () => {
     expect(list.map((s) => s.id)).toEqual(['ask', 'busy', 'old', 'new']);
   });
 
-  it('past the limit keeps what needs you or works, then the newest, not old unread ones', () => {
+  it('past the limit keeps what needs you, works or failed, then the newest, not old unread ones', () => {
     const base = { title: '', cwd: '/repo', projectRoot: '/repo', branch: null, inApp: true };
     const list = sessionsFor(
       [
