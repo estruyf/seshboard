@@ -270,14 +270,18 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `${peek}?.querySelector('[data-companion-peek-text]')?.innerText.includes('Fix the smoke redirect')`, 5_000))) return `no peek with its question from another session (${String(await js(win, `${peek}?.innerText ?? null`))})`;
     // It never covers the message box, its send button or its tray; it names the companion and the project, and shows
     // its whole body.
-    await new Promise((r) => setTimeout(r, 500)); // the peek follows the box's place every 400ms: let it settle.
-    const overlap = (await js(win, `(() => {
-      const parts = [...${peek}.querySelectorAll('[role=status], [data-companion-peek-body]')].map((e) => e.getBoundingClientRect());
+    // The box still grows after the session opens, and the peek follows it every 400ms: wait until it stays clear of the
+    // box for longer than that.
+    const clear = `(() => {
+      const parts = [...(${peek}?.querySelectorAll('[role=status], [data-companion-peek-body]') ?? [])].map((e) => e.getBoundingClientRect());
       const others = [...document.querySelectorAll('[data-composer-area], [data-composer-root], [data-composer-chips], [data-composer-root] button')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
       const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-      return parts.some((p) => others.some((o) => hit(p, o)));
-    })()`)) as boolean;
-    if (overlap) return 'the peek covers the message box or its tray';
+      if (!parts.length || !others.length || parts.some((p) => others.some((o) => hit(p, o)))) { window.__peekClearSince = null; return false; }
+      window.__peekClearSince ??= performance.now();
+      return performance.now() - window.__peekClearSince >= 600;
+    })()`;
+    await js(win, 'window.__peekClearSince = null');
+    if (!(await waitInPage(win, clear, 5_000))) return `the peek covers the message box or its tray (${String(await js(win, `JSON.stringify([${peek}?.getBoundingClientRect(), document.querySelector('[data-composer-area]')?.getBoundingClientRect()])`))})`;
     const peekText = (await js(win, `${peek}.querySelector('[data-companion-peek-text]').innerText`)) as string;
     if (!peekText.startsWith(`${name} wants to start a session in `)) return `the peek's question reads ${JSON.stringify(peekText)}, not as ${name}`;
     if (!(await js(win, `(() => { const body = ${peek}.querySelector('[data-companion-peek-body]').getBoundingClientRect(); const face = ${peek}.querySelector('[data-companion-avatar]').getBoundingClientRect(); return face.top >= body.top - 1 && face.bottom <= body.bottom + 1 && face.bottom <= innerHeight; })()`))) return `the peek cuts off the companion's body (${String(await js(win, `JSON.stringify([${peek}.querySelector('[data-companion-peek-body]').getBoundingClientRect(), ${peek}.querySelector('[data-companion-avatar]').getBoundingClientRect()])`))})`;
