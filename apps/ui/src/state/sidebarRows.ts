@@ -53,8 +53,8 @@ export function startupSession(rows: SessionRowData[], lastId: unknown, startupV
 export function rowListing(row: SessionRowData): ListingState {
   const lifted = liftedStatus(row);
   return {
-    // A failed session you marked done after it failed goes to Done: its host stays failed until it is closed.
-    attention: lifted === 'needs-you' || row.live?.status === 'needs-you' || (row.error && !(row.archivedAt !== null && row.archivedAt >= row.updatedAt)),
+    attention: lifted === 'needs-you' || row.live?.status === 'needs-you',
+    failed: row.error,
     working: lifted === 'running' || row.live?.status === 'running',
     pinned: row.pinned,
     archivedAt: row.archivedAt,

@@ -56,9 +56,10 @@ export function useCatchUpActions({ card, cwd, changes }: { card: CatchUp; cwd: 
         const onward = (order: ReturnType<typeof passOrderNow>) => {
           if (useSessions.getState().selectedId === sessionId) moveOn(sessionId, 'done', order);
         };
-        // The parent of a pipeline run archives with its sub-sessions (asking first while the run goes on).
+        // The parent of a pipeline run archives with its sub-sessions (asking first while the run goes on), and moves on
+        // at once, as before: putting the tree away closes its pane, so a later move would find you gone.
         const treeOrder = passOrderNow();
-        if (archiveTree(sessionId, true, useSessions.getState().sessions.get(sessionId)?.title ?? '', () => onward(treeOrder))) return;
+        if (archiveTree(sessionId, true, useSessions.getState().sessions.get(sessionId)?.title ?? '')) return moveOn(sessionId, 'done', treeOrder);
         // Background tasks still running ask to stop first, as the sidebar does.
         archiveOpenSession(sessionId, () => {
           // The sessions to go through, worked out before this one leaves them.
