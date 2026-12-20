@@ -65,6 +65,7 @@ import { AutomationSwitch, TRIGGER_OUTCOME_DAYS, Trigger, TriggerEvent, TriggerF
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
+import { CHAT_STYLES, MAX_CANVAS_NAME } from './companionChat.ts';
 import { COMPANION_ASK_STATES, COMPANION_REACHES, MAX_COMPANION_FOLDERS, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RAIL_PIN_LIMIT, RULE_TOOLS, type CompanionAskState } from './companions.ts';
 import { COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_VOICES, type CompanionColor } from './companionFaces.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
@@ -295,6 +296,9 @@ const NamedCompanionSchema = z.object({
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]),
   voice: z.enum(COMPANION_VOICES),
   persona: z.string().max(MAX_COMPANION_PERSONA),
+  chatStyle: z.enum(CHAT_STYLES).default('detailed'),
+  canvas: z.object({ id: z.string(), project: z.string().nullable(), name: z.string().optional() }).nullable().default(null),
+  canvasOpen: z.boolean().default(true),
   reach: z.enum(COMPANION_REACHES),
   folders: z.array(z.string()),
   pinnedToRail: z.boolean(),
@@ -347,6 +351,9 @@ const CompanionDraftSchema = z.object({
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]).nullable().optional(),
   voice: z.enum(COMPANION_VOICES).optional(),
   persona: z.string().max(MAX_COMPANION_PERSONA).optional(),
+  chatStyle: z.enum(CHAT_STYLES).optional(),
+  canvas: z.object({ id: CanvasId, project: AbsolutePath.nullable(), name: z.string().max(MAX_CANVAS_NAME).optional() }).nullable().optional(),
+  canvasOpen: z.boolean().optional(),
   /** How it works for you, from New companion's last step; left out: On demand. Edit leaves it as it is. */
   work: z.lazy(() => CompanionWorkSchema).optional(),
 });
@@ -1331,6 +1338,11 @@ export const contract = {
     'canvases.checkFolder': { params: z.object({ folder: z.string().max(1024) }), result: z.object({ problem: z.string().nullable() }) },
     /** The end of the canvas's log: what it wrote (stdout, stderr, `host.log`) and what Seshboard did with it. */
     'canvases.log': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: z.object({ lines: z.array(CanvasLogLine) }) },
+    /**
+     * You press Show or Undo on a canvas change in a conversation (`canvasChange.ts`): runs that action of that canvas
+     * through the same checks as the agent's `canvas_action` there. `project` is the one the agent's call named, if any.
+     */
+    'canvases.action': { params: z.object({ sessionId: SessionId, canvas: CanvasId, project: z.string().max(1024).nullable(), action: z.string().min(1).max(64), input: z.unknown() }), result: z.object({ text: z.string() }) },
     /** A session's panel shows one of your canvases on another project (its picker), or on the session's own (null). */
     'canvases.useProject': { params: z.object({ sessionId: SessionId, id: CanvasId, project: AbsolutePath.nullable() }), result: z.object({}) },
     /** Your answer to a canvas's `host.startSessions` (`canvases.startAsk`): start them, or not. The first answer counts. */

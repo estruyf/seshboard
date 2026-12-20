@@ -110,6 +110,29 @@ ${themeVars}
 - Green, orange and red (\`ok\`, \`caution\`, \`error\`) mean a state. Use the series colours for a chart's lines and bars.
 - For a tint, mix a colour with the page: \`color-mix(in srgb, var(--sb-link) 14%, var(--sb-bg))\`.
 
+## Saying what changed
+
+An action that changes what the canvas shows may return \`changed\`, next to anything else it returns. Seshboard then shows the change as a card in the conversation, with **Show in <canvas>** and **Undo**:
+
+    set_day: {
+      description: 'Plan a workout on a day',
+      input: { type: 'object', properties: { day: { type: 'string' }, workout: { type: 'object' } }, required: ['day'] },
+      async run({ day, workout }, ctx) {
+        const before = await plan(ctx.folder).set(day, workout);
+        return {
+          changed: {
+            title: 'Thursday changed in This week',
+            lines: [{ label: 'Thu', before: describe(before), after: describe(workout) }],
+            show: { action: 'show_day', input: { day } },
+            undo: { action: 'set_day', input: { day, workout: before } },
+          },
+        };
+      },
+    },
+
+- \`title\` is required. \`lines\` (at most 20) are \`{ label, before, after }\`: short text, with \`before\` or \`after\` left out for something added or removed.
+- \`show\` and \`undo\` are optional. Each names an action of this same canvas with its input, and runs when the user presses the button. Leave \`undo\` out when the change can't be taken back.
+
 ## Working with the agent
 
 - The agent changes files with its own tools. Watch the files you show (\`fs.watch\`) and update the page. If the user has unsaved edits in the page, ask which version wins instead of dropping them.

@@ -1,3 +1,4 @@
+import { CHAT_STYLES, MAX_CANVAS_NAME } from './companionChat.ts';
 import { COMPANION_BODIES, COMPANION_COLOR_NAMES, type CompanionColor } from './companionFaces.ts';
 import { z } from 'zod';
 import { isProviderFeature, OPTIONAL_PROVIDERS } from './providerConstants.ts';
@@ -371,6 +372,12 @@ export const RemoteCompanion = z.object({
   appearance: z.enum(['face', 'initial']).optional(),
   body: z.enum(COMPANION_BODIES).optional(),
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]).optional(),
+  /** Simple chat, or Detailed; with `REMOTE_FEATURE_COMPANION_SIMPLE`. A style this app doesn't know reads as left out: Detailed. */
+  chatStyle: z.enum(CHAT_STYLES).optional().catch(undefined),
+  /** The name of the canvas beside its chat on the computer. Left out when it has none. */
+  canvasName: z.string().max(MAX_CANVAS_NAME).optional().catch(undefined),
+  /** Its projects by folder and name, so a line can say "Looked at your diary". With `REMOTE_FEATURE_COMPANION_SIMPLE`, only in Simple chat. */
+  projectNames: z.array(z.object({ root: z.string().max(1024), name: z.string().max(200) })).max(100).optional().catch(undefined),
 });
 export type RemoteCompanion = z.infer<typeof RemoteCompanion>;
 

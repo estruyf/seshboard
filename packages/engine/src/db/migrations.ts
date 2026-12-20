@@ -1631,4 +1631,10 @@ export const migrations: readonly string[] = [
   ALTER TABLE companion_questions ADD COLUMN context TEXT;
   ALTER TABLE companion_sessions ADD COLUMN summary_json TEXT;
   `,
+  // v116: how a companion's chat looks (Simple chat or Detailed) and the canvas beside it (`readCompanionChat`), and
+  // whether it has no projects at all: without a row in `companion_projects` it has all of them. Your choices: kept.
+  `
+  ALTER TABLE companions ADD COLUMN chat_json TEXT;
+  ALTER TABLE companions ADD COLUMN no_projects INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

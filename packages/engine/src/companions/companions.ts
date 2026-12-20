@@ -41,6 +41,8 @@ import {
   type CatchUp,
   capMode,
   type CompanionDraft,
+  type CompanionCanvas,
+  type CompanionChat,
   type CompanionRule,
   type CompanionSuggestion,
   type CompanionWork,
@@ -187,6 +189,17 @@ import { automationFires, betaFires, ciTwiceFires, followUpFires, newPrFires, qu
 /** How long a job without a state yet counts as live for its lane (a start the index hasn't listed). */
 const LANE_FRESH_MS = 10 * 60_000;
 
+/** A canvas as a companion's list_canvases names it. */
+export interface CompanionCanvasListed {
+  id: string;
+  source: 'project' | 'user';
+  name: string;
+  description: string | null;
+  trusted: boolean;
+  state: string;
+  actions: Array<{ name: string; description: string; input?: unknown }> | null;
+}
+
 export interface CompanionsDeps {
   store: CompanionStore;
   /** The folder that holds one folder per companion (`~/.seshboard/companions`). */
@@ -243,7 +256,9 @@ export interface CompanionsDeps {
    * One of the `seshboard` tools every session has (notify_me, usage, the automation), as its server answers it.
    * `acting`: in that project rather than the session's own, and already allowed (a rule said Allow) or not.
    */
-  sessionTool(sessionId: string, tool: string, args: Record<string, unknown>, acting?: { projectRoot: string; allowed: boolean }): Promise<OrchestratorToolResult>;
+  sessionTool(sessionId: string, tool: string, args: Record<string, unknown>, acting?: { projectRoot: string; allowed: boolean; /** A canvas call: the project its panel shows it on, null for none. */ canvasProject?: string | null }): Promise<OrchestratorToolResult>;
+  /** The canvases that can run in a folder: its project's own, and the user's that work there. Left out (tests): none. */
+  canvases?: { list(cwd: string): CompanionCanvasListed[] };
   /** Asks you on a card in the companion's session (Ask, its rules' default): true when you allowed it. */
   askCard?(sessionId: string, card: { tool: string; title: string; description: string; lines: Array<[string, string]>; text?: { label: string; text: string } }): Promise<boolean>;
   /**
@@ -432,9 +447,9 @@ export function readCompanionDraft(draft: CompanionDraft, taken: readonly string
   if (draft.instructions.length > MAX_COMPANION_INSTRUCTIONS) return { error: `Instructions have at most ${MAX_COMPANION_INSTRUCTIONS} characters.` };
   if ((draft.persona ?? '').length > MAX_COMPANION_PERSONA) return { error: `A persona has at most ${MAX_COMPANION_PERSONA} characters.` };
   if (draft.reach !== undefined && !isCompanionReach(draft.reach)) return { error: 'Its reach is Its projects, Its projects and these folders, or Anywhere on this computer.' };
-  // An empty pick would be stored as no rows, which reads back as All projects: refuse it rather than widen the scope.
-  if (draft.projects !== null && draft.projects.length === 0) return { error: 'Pick at least one project, or All projects.' };
   const projects = draft.projects === null ? null : [...new Set(draft.projects)];
+  // A project's canvas goes with its project: without that one, it would be out of the companion's reach.
+  const canvas = draft.canvas && draft.canvas.project !== null && !draft.canvas.id.startsWith('~') && projects !== null && !projects.includes(draft.canvas.project) ? null : draft.canvas;
   let folders: string[] | undefined;
   if (draft.folders !== undefined) {
     if (draft.folders.length > MAX_COMPANION_FOLDERS) return { error: `A companion reaches at most ${MAX_COMPANION_FOLDERS} folders.` };
@@ -443,7 +458,7 @@ export function readCompanionDraft(draft: CompanionDraft, taken: readonly string
     const broad = folders.find((f) => holdsEverything(f, home, platform));
     if (broad) return { error: `${broad} is too broad for a folder. Pick one inside it, or choose Anywhere on this computer.` };
   }
-  return { ...draft, name: name.slice(0, MAX_COMPANION_NAME), projects, instructions: draft.instructions.trim(), ...(draft.persona !== undefined ? { persona: draft.persona.trim() } : {}), ...(folders ? { folders } : {}) };
+  return { ...draft, name: name.slice(0, MAX_COMPANION_NAME), projects, instructions: draft.instructions.trim(), ...(draft.persona !== undefined ? { persona: draft.persona.trim() } : {}), ...(folders ? { folders } : {}), ...(canvas !== undefined ? { canvas } : {}) };
 }
 
 /** How a turn of a companion's chat on another computer ended, and its last reply then (`Companions.messageThere`). */
@@ -573,6 +588,9 @@ export class Companions {
       color: c.color,
       voice: c.voice,
       persona: c.persona,
+      chatStyle: c.chat.chatStyle,
+      canvas: this.canvasOf(c),
+      canvasOpen: c.chat.canvasOpen,
       pinnedToRail: c.railPin !== null,
       railOrder: c.railPin,
       sources: this.sourceViews(c),
@@ -894,6 +912,18 @@ export class Companions {
     return [...own, ...this.deps.projects().filter((p) => !roots.has(p.root))];
   }
 
+  /** Its canvas, while it still reaches it: a project's goes with its project. */
+  private canvasOf(companion: StoredCompanion): CompanionCanvas | null {
+    const { canvas } = companion.chat;
+    if (!canvas || canvas.project === null || canvas.id.startsWith('~')) return canvas;
+    return this.projectsOf(companion).some((p) => p.root === canvas.project) ? canvas : null;
+  }
+
+  /** What its chat settings add to its role text: how it talks in Simple chat, and which canvas is its own. */
+  private chatText(companion: StoredCompanion): Pick<CompanionChat, 'chatStyle' | 'canvas'> {
+    return { chatStyle: companion.chat.chatStyle, canvas: this.canvasOf(companion) };
+  }
+
   private readNotes(id: string): string {
     try {
       return readFileSync(this.notesPath(id), 'utf8');
@@ -904,7 +934,7 @@ export class Companions {
 
   /** What a companion's session reads after its agent's system prompt: who it is, its projects, your instructions, its notes. */
   systemText(companion: StoredCompanion): string {
-    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, folders: companion.folders, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
+    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, folders: companion.folders, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona, ...this.chatText(companion) });
   }
 
   /** The same for a session as it resumes, when it is a companion's own; null for any other. */
@@ -921,7 +951,7 @@ export class Companions {
   systemOutdated(sessionId: string, startedWith: string | null): boolean {
     const companion = this.ofSession(sessionId);
     if (!companion) return false;
-    const role = companionRoleText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, folders: companion.folders, instructions: companion.instructions, notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
+    const role = companionRoleText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, folders: companion.folders, instructions: companion.instructions, notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona, ...this.chatText(companion) });
     return !(startedWith ?? '').startsWith(role);
   }
 
@@ -968,7 +998,7 @@ export class Companions {
   setReach(id: string, reach: CompanionReach, folders: readonly string[]): void {
     const companion = this.deps.store.get(id);
     if (!companion) throw new Error('No such companion.');
-    const checked = readCompanionDraft({ ...companion, reach, folders: [...folders] }, this.names(id), this.deps.home ?? homedir());
+    const checked = readCompanionDraft({ ...companion, ...companion.chat, reach, folders: [...folders] }, this.names(id), this.deps.home ?? homedir());
     if ('error' in checked) throw new Error(checked.error);
     this.deps.store.setReach(id, checked.reach ?? reach, checked.folders ?? []);
     this.deps.changed();
@@ -1078,6 +1108,12 @@ export class Companions {
           return await this.deps.sessionTool(sessionId, tool, typeof args.text === 'string' ? { ...args, text: `${companion.name}: ${args.text}` } : args);
         case 'usage':
           return await this.deps.sessionTool(sessionId, tool, args);
+        case 'list_canvases':
+          return this.listCanvases(companion);
+        case 'open_canvas':
+        case 'canvas_action':
+        case 'canvas_log':
+          return await this.canvas(companion, sessionId, tool, args, false);
         case 'start_orchestrator':
           return await this.startOrchestrator(companion, sessionId, args);
         default:
@@ -1232,6 +1268,126 @@ export class Companions {
     }
     if (choice === 'block') return fail(blockedText(companion, tool.replace(/_/g, ' '), project.name));
     return this.deps.sessionTool(sessionId, tool, own, { projectRoot: project.root, allowed: choice === 'allow' });
+  }
+
+  // --- Canvases (docs/canvases.md) ---------------------------------------------------------------------------------------
+
+  /** Canvases you allowed this companion's chat to use on a card, until a restart: `<chat>\n<canvas>\n<folder>`. */
+  private readonly allowedCanvases = new Set<string>();
+
+  /** The canvases it may use: its projects', and the user's own (on one of its projects, or without one). */
+  private reachableCanvases(companion: StoredCompanion): Array<CompanionCanvasListed & { project: string | null; cwd: string }> {
+    const canvases = this.deps.canvases;
+    if (!canvases) return [];
+    const own = companion.chat.canvas;
+    const chat = this.folderOf(companion.id);
+    const seen = new Set<string>();
+    const out: Array<CompanionCanvasListed & { project: string | null; cwd: string }> = [];
+    const add = (cwd: string, project: string | null, keep: (c: CompanionCanvasListed) => boolean) => {
+      for (const canvas of canvases.list(cwd)) {
+        const key = `${canvas.id}\n${project ?? ''}`;
+        if (seen.has(key) || !keep(canvas)) continue;
+        seen.add(key);
+        out.push({ ...canvas, project, cwd });
+      }
+    };
+    // In its own folder: the user's canvases that work without a project (or on any folder). Then each project's, with
+    // the user's that work there.
+    add(chat, null, (c) => c.source === 'user');
+    for (const project of this.projectsOf(companion)) add(project.root, project.root, () => true);
+    // The one you picked for it, when it is yours and works on a project the companion doesn't have.
+    if (own?.project && own.id.startsWith('~')) add(own.project, own.project, (c) => c.id === own.id);
+    return out;
+  }
+
+  private projectNameOf(root: string): string {
+    return this.deps.projects().find((p) => p.root === root)?.name ?? root;
+  }
+
+  private listCanvases(companion: StoredCompanion): OrchestratorToolResult {
+    const own = this.canvasOf(companion);
+    const isOwn = (c: { id: string; project: string | null }) => own !== null && own.id === c.id && own.project === c.project;
+    const all = this.reachableCanvases(companion);
+    // One of the user's that works without a project is named once, not again for each project it could show.
+    const canvases = all.filter((c) => c.source === 'project' || c.project === null || isOwn(c) || !all.some((o) => o.id === c.id && o.project === null));
+    if (!canvases.length) return { text: 'There are no canvases: none of your projects has one in .seshboard/canvases, and the user has none of their own.' };
+    return {
+      text: JSON.stringify(
+        canvases.map((c) => ({
+          id: c.id,
+          kind: c.source === 'user' ? "the user's own" : "a project's",
+          name: c.name,
+          ...(c.project ? { project: this.projectNameOf(c.project) } : {}),
+          ...(isOwn(c) ? { yours: true } : {}),
+          ...(c.description ? { description: c.description } : {}),
+          trusted: c.trusted,
+          state: c.state,
+          actions: c.actions ?? 'open_canvas lists them',
+        })),
+        null,
+        2,
+      ),
+    };
+  }
+
+  /** The canvas a call names, within its reach; the one that is its own first. */
+  private canvasTarget(companion: StoredCompanion, args: Record<string, unknown>): { id: string; name: string; project: string | null; cwd: string; own: boolean } | { error: string } {
+    const id = typeof args.canvas === 'string' ? args.canvas.trim() : '';
+    if (!id) return { error: 'Give a canvas id, from list_canvases.' };
+    const own = this.canvasOf(companion);
+    const wanted = typeof args.project === 'string' ? args.project.trim() : '';
+    const matches = this.reachableCanvases(companion).filter((c) => c.id === id);
+    const found = wanted
+      ? matches.filter((c) => c.project !== null && (c.project === wanted || this.projectNameOf(c.project).toLowerCase() === wanted.toLowerCase()))
+      : own?.id === id
+        ? matches.filter((c) => c.project === own.project)
+        : matches.some((c) => c.project === null)
+          ? matches.filter((c) => c.project === null)
+          : matches;
+    if (found.length > 1) return { error: `Several of your projects have the canvas ${id}. Say which project: ${found.map((c) => (c.project ? this.projectNameOf(c.project) : 'none')).join(', ')}.` };
+    const [canvas] = found;
+    if (!canvas) return { error: `You reach no canvas ${id}${wanted ? ` in ${wanted}` : ''}: only those of your projects and the user's own. list_canvases names them.` };
+    return { id, name: canvas.name, project: canvas.project, cwd: canvas.cwd, own: own?.id === id && own.project === canvas.project };
+  }
+
+  /**
+   * open_canvas, canvas_action and canvas_log on a canvas it reaches. Its Use canvases rule decides: Block refuses,
+   * Allow goes on, and Ask shows a card for an action (once per canvas, until a restart), except on the canvas you
+   * picked as its own, which it is there to keep up to date (a rule of yours that says Ask asks for that one too).
+   * `byUser`: you pressed Show or Undo on a change in its chat, so nothing asks; its reach and a Block still hold.
+   */
+  private async canvas(companion: StoredCompanion, sessionId: string, tool: 'open_canvas' | 'canvas_action' | 'canvas_log', args: Record<string, unknown>, byUser: boolean): Promise<OrchestratorToolResult> {
+    const target = this.canvasTarget(companion, args);
+    if ('error' in target) return fail(target.error);
+    const { choice, rule } = resolveRule(this.deps.store.rulesOf(companion.id), 'canvas_action', target.project);
+    if (rule) {
+      this.deps.store.ruleApplied(rule);
+      this.deps.changed();
+    }
+    if (choice === 'block') return fail(`The user’s rules don’t let ${companion.name} use canvases${target.project ? ` in ${this.projectNameOf(target.project)}` : ''}. Do not try again; tell the user if it matters.`);
+    const key = `${sessionId}\n${target.id}\n${target.cwd}`;
+    if (tool === 'canvas_action' && !byUser && choice === 'ask' && !(target.own && !rule) && !this.allowedCanvases.has(key)) {
+      const action = typeof args.action === 'string' ? args.action.trim() : '';
+      const allowed = await this.deps.askCard?.(sessionId, {
+        tool: 'canvas_action',
+        title: `wants to use the canvas “${target.name}”`,
+        description: `Allow lets ${companion.name} use this canvas from now on, until Seshboard restarts.`,
+        lines: [['Canvas', target.name], ...(target.project ? [['Project', this.projectNameOf(target.project)] as [string, string]] : []), ['Action', action]],
+        ...(args.input !== undefined && args.input !== null ? { text: { label: 'Input', text: JSON.stringify(args.input, null, 2) } } : {}),
+      });
+      if (!allowed) return { text: `The user did not allow ${action} on "${target.name}". Do not ask again for it; go on.` };
+      this.allowedCanvases.add(key);
+    }
+    const { project: _project, ...rest } = args;
+    return this.deps.sessionTool(sessionId, tool, rest, { projectRoot: target.cwd, allowed: true, canvasProject: target.project });
+  }
+
+  /** Show or Undo on a canvas change in its chat (`canvases.action`): that canvas's own action, within its reach and a Block rule. */
+  async canvasByUser(sessionId: string, args: { canvas: string; project: string | null; action: string; input: unknown }): Promise<OrchestratorToolResult> {
+    const companion = this.ofSession(sessionId);
+    if (!companion) return fail('This is no companion’s chat any more.');
+    const { project, ...rest } = args;
+    return this.canvas(companion, sessionId, 'canvas_action', { ...rest, ...(project ? { project } : {}) }, true);
   }
 
   // --- The background look (section 5) ------------------------------------------------------------------------------

@@ -158,11 +158,32 @@ export interface CanvasOpened {
   title?: string;
 }
 
+/** One of this canvas's own actions, with its input. */
+export interface CanvasChangedStep {
+  action: string;
+  input?: unknown;
+}
+
+/**
+ * What an action changed, returned as `changed` next to anything else it returns: Seshboard shows it as a card in the
+ * conversation, with Show (`show`) and Undo (`undo`). Both run an action of this same canvas when the user presses them.
+ */
+export interface CanvasChanged {
+  /** Such as "Thursday changed in This week". */
+  title: string;
+  /** What changed, in short text: at most 20. Leave `before` out for something new, `after` for something removed. */
+  lines?: Array<{ label?: string; before?: string; after?: string }>;
+  show?: CanvasChangedStep;
+  /** Leave it out when the change can't be taken back. */
+  undo?: CanvasChangedStep;
+}
+
 /** Something the agent can ask the canvas to do. */
 export interface CanvasAction {
   description: string;
   /** JSON Schema of the input. */
   input?: unknown;
+  /** Returns JSON for the agent. With `changed` ({@link CanvasChanged}) in it, the conversation shows what changed. */
   run(input: unknown, ctx: CanvasHandlerContext): unknown | Promise<unknown>;
 }
 

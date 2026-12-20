@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionCard, type CardState, isCardKind, MAX_CARDS, type CompanionSource, type SourceStatus, type SourceTool, isSourceLevel, isGithub, readRepos, type CompanionDuty, readDutyWhen, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
+import { readCompanionChat, type CompanionChat, COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionCard, type CardState, isCardKind, MAX_CARDS, type CompanionSource, type SourceStatus, type SourceTool, isSourceLevel, isGithub, readRepos, type CompanionDuty, readDutyWhen, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
 
 /** A companion as it is stored: `companions` and its rows in `companion_projects`. */
 export interface StoredCompanion {
@@ -44,11 +44,17 @@ export interface StoredCompanion {
   persona: string;
   /** Its place on the nav rail (0 first), null while it isn't pinned there. */
   railPin: number | null;
+  /** How its chat looks, and the canvas beside it (`companionChat.ts`). */
+  chat: CompanionChat;
 }
 
 /** What a companion's fields are when stored: how it looks may be left to the store (the first body and colour free). */
-export type CompanionFields = Omit<StoredCompanion, 'id' | 'instructionsAt' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'work' | 'oldLook' | 'workStored' | 'look' | 'lookSince' | 'lastLookAt' | 'lookSkipAt' | 'lookSkipReason' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'reach' | 'folders'> & {
+export type CompanionFields = Omit<StoredCompanion, 'id' | 'instructionsAt' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'work' | 'oldLook' | 'workStored' | 'look' | 'lookSince' | 'lastLookAt' | 'lookSkipAt' | 'lookSkipReason' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'reach' | 'folders' | 'chat'> & {
   persona?: string;
+  /** Left out: as they are (Detailed, no canvas for a new one). */
+  chatStyle?: CompanionChat['chatStyle'];
+  canvas?: CompanionChat['canvas'];
+  canvasOpen?: boolean;
   /** Left out: as it is (Its projects for a new one). */
   reach?: CompanionReach;
   /** Left out: as they are (none for a new one). */
@@ -80,6 +86,15 @@ function readFolders(json: string | null): string[] {
     return Array.isArray(value) ? value.filter((f): f is string => typeof f === 'string' && f !== '') : [];
   } catch {
     return [];
+  }
+}
+
+/** Its chat settings as stored; the defaults when the column holds anything else. */
+function readChat(json: string | null): CompanionChat {
+  try {
+    return readCompanionChat(json ? JSON.parse(json) : null);
+  } catch {
+    return readCompanionChat(null);
   }
 }
 
@@ -154,8 +169,10 @@ export class CompanionStore {
   ) {
     this.newsIn = companionNewsOf(db);
     this.statements = {
-      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, instructions_at AS instructionsAt, session_id AS sessionId, paused, look_json AS lookJson, work_json AS workJson, look_since AS lookSince, last_look_at AS lastLookAt, look_skip_at AS lookSkipAt, look_skip_reason AS lookSkipReason, created_at AS createdAt, appearance, body, color, voice, persona, reach, folders_json AS foldersJson, rail_pin AS railPin FROM companions ORDER BY created_at, rowid'),
+      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, instructions_at AS instructionsAt, session_id AS sessionId, paused, look_json AS lookJson, work_json AS workJson, look_since AS lookSince, last_look_at AS lastLookAt, look_skip_at AS lookSkipAt, look_skip_reason AS lookSkipReason, created_at AS createdAt, appearance, body, color, voice, persona, reach, folders_json AS foldersJson, rail_pin AS railPin, chat_json AS chatJson, no_projects AS noProjects FROM companions ORDER BY created_at, rowid'),
       clearRailPins: db.prepare('UPDATE companions SET rail_pin = NULL WHERE rail_pin IS NOT NULL'),
+      setChat: db.prepare('UPDATE companions SET chat_json = ? WHERE id = ?'),
+      setNoProjects: db.prepare('UPDATE companions SET no_projects = ? WHERE id = ?'),
       setRailPin: db.prepare('UPDATE companions SET rail_pin = ? WHERE id = ?'),
       projects: db.prepare('SELECT companion_id AS companionId, project_root AS projectRoot FROM companion_projects ORDER BY rowid'),
       sessions: db.prepare('SELECT companion_id AS companionId, session_id AS sessionId, project_root AS projectRoot, title, kind, started_at AS startedAt, lane, started_from_key AS startedFromKey, started_from_excerpt AS startedFromExcerpt, summary_json AS summaryJson FROM companion_sessions ORDER BY started_at, rowid'),
@@ -235,7 +252,7 @@ export class CompanionStore {
   private read() {
     if (this.cache) return this.cache;
     const projects = this.statements.projects.all() as unknown as Array<{ companionId: string; projectRoot: string }>;
-    type Row = Omit<StoredCompanion, 'projects' | 'paused' | 'work' | 'oldLook' | 'workStored' | 'look' | 'appearance' | 'body' | 'color' | 'voice' | 'reach' | 'folders'> & { paused: number; lookJson: string | null; workJson: string | null; appearance: string; body: string | null; color: string | null; voice: string; persona: string | null; reach: string | null; foldersJson: string | null };
+    type Row = Omit<StoredCompanion, 'projects' | 'paused' | 'work' | 'oldLook' | 'workStored' | 'look' | 'appearance' | 'body' | 'color' | 'voice' | 'reach' | 'folders' | 'chat'> & { chatJson: string | null; noProjects: number; paused: number; lookJson: string | null; workJson: string | null; appearance: string; body: string | null; color: string | null; voice: string; persona: string | null; reach: string | null; foldersJson: string | null };
     const rows = this.statements.companions.all() as unknown as Row[];
     // One stored before faces (or with a body or colour this version doesn't know) gets the first free ones, in the
     // order they were made, and keeps them.
@@ -251,7 +268,7 @@ export class CompanionStore {
       row.body = body;
       row.color = color;
     }
-    const companions = rows.map(({ lookJson, workJson, appearance, body, color, voice, persona, reach, foldersJson, ...c }) => {
+    const companions = rows.map(({ lookJson, workJson, appearance, body, color, voice, persona, reach, foldersJson, chatJson, noProjects, ...c }) => {
       const own = projects.filter((p) => p.companionId === c.id).map((p) => p.projectRoot);
       let oldLook: LookSchedule = { kind: 'off' };
       try {
@@ -267,7 +284,7 @@ export class CompanionStore {
       }
       // Until it is saved, how it works comes from its background look (`workFromLook`).
       const work = stored ?? workFromLook(oldLook).work;
-      return { ...c, paused: c.paused === 1, work, oldLook, workStored: stored !== null, look: briefSchedule(work), projects: own.length ? own : null, appearance: isCompanionAppearance(appearance) ? appearance : 'face', body: body as CompanionBody, color: color as CompanionColor, voice: isCompanionVoice(voice) ? voice : 'calm', persona: persona ?? '', reach: isCompanionReach(reach) ? reach : 'projects', folders: readFolders(foldersJson) };
+      return { ...c, paused: c.paused === 1, work, oldLook, workStored: stored !== null, look: briefSchedule(work), projects: own.length ? own : noProjects ? [] : null, chat: readChat(chatJson), appearance: isCompanionAppearance(appearance) ? appearance : 'face', body: body as CompanionBody, color: color as CompanionColor, voice: isCompanionVoice(voice) ? voice : 'calm', persona: persona ?? '', reach: isCompanionReach(reach) ? reach : 'projects', folders: readFolders(foldersJson) };
     });
     const rules = (this.statements.rules.all() as unknown as Array<Omit<CompanionRule, 'projectRoot' | 'tool' | 'choice'> & { projectRoot: string; tool: string; choice: string }>)
       .filter((r) => isRuleTool(r.tool) && (r.choice === 'ask' || r.choice === 'allow' || r.choice === 'block'))
@@ -303,6 +320,7 @@ export class CompanionStore {
     try {
       this.statements.add.run(id, fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, fields.instructions ? this.now() : null, this.now(), fields.appearance ?? 'face', body, color, fields.voice ?? 'calm', fields.persona ?? '', fields.reach ?? 'projects', JSON.stringify(fields.folders ?? []));
       for (const root of fields.projects ?? []) this.statements.addProject.run(id, root);
+      this.putChat(id, fields, undefined);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -319,12 +337,20 @@ export class CompanionStore {
       this.statements.update.run(fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, current && current.instructions === fields.instructions ? current.instructionsAt : this.now(), fields.appearance ?? current?.appearance ?? 'face', fields.body ?? current?.body ?? 'blob', fields.color ?? current?.color ?? 'violet', fields.voice ?? current?.voice ?? 'calm', fields.persona ?? current?.persona ?? '', fields.reach ?? current?.reach ?? 'projects', JSON.stringify(fields.folders ?? current?.folders ?? []), id);
       this.statements.clearProjects.run(id);
       for (const root of fields.projects ?? []) this.statements.addProject.run(id, root);
+      this.putChat(id, fields, current?.chat);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
     }
     this.cache = null;
+  }
+
+  /** Its chat settings (a field left out: as it is), and whether it has no projects rather than all of them. Runs in the caller's transaction. */
+  private putChat(id: string, fields: CompanionFields, current: CompanionChat = readCompanionChat(null)): void {
+    const chat: CompanionChat = { chatStyle: fields.chatStyle ?? current.chatStyle, canvas: fields.canvas === undefined ? current.canvas : fields.canvas, canvasOpen: fields.canvasOpen ?? current.canvasOpen };
+    this.statements.setChat.run(JSON.stringify(chat), id);
+    this.statements.setNoProjects.run(fields.projects?.length === 0 ? 1 : 0, id);
   }
 
   /** Pins these companions to the rail, in this order; every other one is unpinned. */

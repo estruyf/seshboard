@@ -76,6 +76,7 @@ You can have several companions. Each gets its own pinned row, notes and history
 | `message_session` with `on_behalf_of_user` | Each time, unless Pass on your approvals is Allow | Passes on a decision you told it, as your own words (see below) |
 | `read_notes`, `write_notes` | No | Its own notes file only |
 | `notify_me` | No | With its name, same limits as today |
+| `list_canvases`, `open_canvas`, `canvas_action`, `canvas_log` | The first action on a canvas that isn't its own | The canvases of its projects and the user's own ([canvases.md](canvases.md#the-agent-and-the-canvas)) |
 | `usage`, `start_later` | As today | As today |
 | The automation tools (pipelines, triggers, schedules, actions) | As today | Take `project` |
 
@@ -232,7 +233,7 @@ New tables, user data that must survive a cache rebuild (add them to the list in
 
 | Table | What it holds |
 |---|---|
-| `companions` | id, name, profile, model, effort, instructions, background schedule, home session id, created, reach (`projects`, `folders` or `anywhere`), folders (`folders_json`) |
+| `companions` | id, name, profile, model, effort, instructions, chat style and canvas (`chat_json`), no projects (`no_projects`), background schedule, home session id, created, reach (`projects`, `folders` or `anywhere`), folders (`folders_json`) |
 | `companion_projects` | companion id, project id (none means all) |
 | `companion_sessions` | companion id, session id, kind (worker, orchestrator, its own session), started at |
 | `companion_rules` | companion id, project id, tool, Ask, Allow or Block |

@@ -2052,6 +2052,10 @@ export function createEngine(options: EngineOptions): Engine {
         }),
       useProject: (sessionId, id, project) => void (project ? canvasSessionProjects.set(`${sessionId}\n${id}`, project) : canvasSessionProjects.delete(`${sessionId}\n${id}`)),
       action: (cwd, id, name, input) => canvases.action(cwd, id, name, input),
+      start: async (cwd, id) => {
+        if (canvases.list(cwd).canvases.find((c) => c.id === id)?.held) throw new Error('The user stopped this canvas. They start it again in its panel.');
+        return canvases.open(cwd, id);
+      },
       log: (cwd, id) => canvases.log(cwd, id),
     },
     brief: async (from, id, label) => {
@@ -2208,6 +2212,7 @@ export function createEngine(options: EngineOptions): Engine {
       const settings = remote?.status().settings;
       return { perHour: settings?.agentMessagesPerHour ?? MESSAGES_PER_HOUR, withoutYou: settings?.agentMessagesWithoutYou ?? MESSAGES_WITHOUT_YOU };
     },
+    canvases: { list: (cwd) => canvases.list(cwd).canvases.map((c) => ({ id: c.id, source: c.source, name: c.name, description: c.description, trusted: c.trusted, state: c.state, actions: canvases.actions(cwd, c.id) })) },
     sessionTool: (sessionId, tool, args, acting) => sessionTools.run(sessionId, tool as SeshboardTool, args, false, acting),
     askCard: async (sessionId, card) =>
       (
@@ -6446,6 +6451,13 @@ export function createEngine(options: EngineOptions): Engine {
       if (project) canvasSessionProjects.set(`${sessionId}\n${id}`, project);
       else canvasSessionProjects.delete(`${sessionId}\n${id}`);
       return {};
+    },
+    'canvases.action': async ({ sessionId, canvas, project, action, input }) => {
+      const result = companions.ofSession(sessionId)
+        ? await companions.canvasByUser(sessionId, { canvas, project, action, input })
+        : await sessionTools.run(sessionId, 'canvas_action', { canvas, action, input });
+      if (result.error) throw new RpcError('INVALID_PARAMS', result.text);
+      return { text: result.text };
     },
     'canvases.startAnswer': ({ askId, allow }) => {
       canvasStartAsks.get(askId)?.(allow);

@@ -44,7 +44,7 @@ function setup(overrides: Partial<CompanionsDeps> = {}, clock?: () => number) {
   let hold: { reason: string; detail: string } | null = null;
   let changes = 0;
   const messageAsks: Array<{ from: string; name: string; text: string }> = [];
-  const toolCalls: Array<{ tool: string; args: Record<string, unknown>; acting: { projectRoot: string; allowed: boolean } | undefined }> = [];
+  const toolCalls: Array<{ tool: string; args: Record<string, unknown>; acting: { projectRoot: string; allowed: boolean; canvasProject?: string | null } | undefined }> = [];
   const cards: Array<{ sessionId: string; tool: string }> = [];
   const orchestrators: Array<{ root: string; goal: string }> = [];
   const looks: string[] = [];
@@ -1324,12 +1324,15 @@ describe('Companions: scope (only the projects you picked, as they are now)', ()
     expect(text).toContain('not even read-only ones such as git or gh');
   });
 
-  it('refuses an empty pick, which would be stored as All projects', async () => {
-    const { companions } = setup();
-    expect(readCompanionDraft({ ...DRAFT, projects: [] }, [])).toEqual({ error: 'Pick at least one project, or All projects.' });
+  it('takes an empty pick as no projects, which is not All projects', async () => {
+    const { companions, store } = setup();
+    expect(readCompanionDraft({ ...DRAFT, projects: [] }, [])).toMatchObject({ projects: [] });
     const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
-    expect(() => companions.update(id, { ...DRAFT, projects: [] })).toThrow('Pick at least one project');
-    expect(companions.infos()[0]!.projects).toEqual([APP.root]);
+    companions.update(id, { ...DRAFT, projects: [] });
+    expect(companions.infos()[0]!.projects).toEqual([]);
+    expect(store.get(id)!.projects).toEqual([]);
+    companions.update(id, { ...DRAFT, projects: null });
+    expect(companions.infos()[0]!.projects).toBeNull();
   });
 
   it('keeps "Only the ones I pick" when it is narrowed from All projects, and the next resume reads the new scope', async () => {
@@ -2380,5 +2383,84 @@ describe('Companions: New companion’s How it works for you', () => {
     expect(companions.infos().find((c) => c.id === id)!.work.mode).toBe('on-demand');
     const vibe = await companions.create({ ...DRAFT, name: 'Vibey', profileId: 'vibe-1', work: newCompanionWork('check-in') });
     expect(companions.infos().find((c) => c.id === vibe.id)!.work.mode).toBe('on-demand');
+  });
+});
+
+describe('Companions: chat style and canvases', () => {
+  const canvas = (id: string, name: string) => ({ id, name, source: id.startsWith('~') ? ('user' as const) : ('project' as const), description: null, trusted: true, state: 'off', actions: null });
+  /** Week and Board in app, Secret in other (not its project), and Diary, one of the user's own that works anywhere. */
+  const canvases = { list: (cwd: string) => [...(cwd === APP.root ? [canvas('week', 'This week'), canvas('board', 'Board')] : cwd === OTHER.root ? [canvas('secret', 'Secret')] : []), canvas('~diary', 'Diary')] };
+  const WEEK = { id: 'week', project: APP.root, name: 'This week' };
+
+  it('is Detailed without a canvas until you set them, and keeps them across an edit that leaves them out', async () => {
+    const { companions, store, own } = setup({ canvases });
+    const { id } = await companions.create(DRAFT);
+    expect(companions.infos()[0]).toMatchObject({ chatStyle: 'detailed', canvas: null, canvasOpen: true });
+    expect(own[0]!.appendSystem).not.toContain('simple one-to-one chat');
+    companions.update(id, { ...DRAFT, chatStyle: 'simple', canvas: WEEK, canvasOpen: false });
+    companions.update(id, { ...DRAFT, name: 'Coach' });
+    expect(companions.infos()[0]).toMatchObject({ name: 'Coach', chatStyle: 'simple', canvas: WEEK, canvasOpen: false });
+    const text = companions.systemText(store.get(id)!);
+    expect(text).toContain('simple one-to-one chat');
+    expect(text).toContain('Your canvas is "This week" (week) in app');
+    // A change of style reaches its chat: it starts again with the new text.
+    expect(companions.systemOutdated('own-1', own[0]!.appendSystem)).toBe(true);
+  });
+
+  it('drops a canvas of a project it no longer has, and keeps one of your own', async () => {
+    const { companions } = setup({ canvases });
+    const { id } = await companions.create({ ...DRAFT, canvas: WEEK });
+    companions.update(id, { ...DRAFT, projects: [SITE.root] });
+    expect(companions.infos()[0]!.canvas).toBeNull();
+    companions.update(id, { ...DRAFT, canvas: { id: '~diary', project: null } });
+    expect(companions.infos()[0]!.canvas).toEqual({ id: '~diary', project: null });
+  });
+
+  it('reaches the canvases of its projects and your own, no other', async () => {
+    const { companions, toolCalls } = setup({ canvases });
+    const { id } = await companions.create({ ...DRAFT, canvas: WEEK });
+    const listed = JSON.parse((await companions.run(id, 'own-1', 'list_canvases', {})).text) as Array<{ id: string; yours?: boolean }>;
+    expect(listed.map((c) => c.id).sort()).toEqual(['board', 'week', '~diary']);
+    expect(listed.find((c) => c.yours)?.id).toBe('week');
+    const refused = await companions.run(id, 'own-1', 'canvas_action', { canvas: 'secret', action: 'read' });
+    expect(refused).toMatchObject({ error: true });
+    expect(refused.text).toContain('You reach no canvas secret');
+    expect((await companions.run(id, 'own-1', 'open_canvas', { canvas: 'week', project: 'other' })).error).toBe(true);
+    expect(toolCalls).toEqual([]);
+  });
+
+  it('uses its own canvas without a card, asks once for another, and a rule of yours decides', async () => {
+    const { companions, toolCalls, cards, answer } = setup({ canvases });
+    const { id } = await companions.create({ ...DRAFT, canvas: WEEK });
+    await companions.run(id, 'own-1', 'canvas_action', { canvas: 'week', action: 'set_day', input: { day: 'thu' } });
+    expect(cards).toEqual([]);
+    expect(toolCalls.at(-1)).toEqual({ tool: 'canvas_action', args: { canvas: 'week', action: 'set_day', input: { day: 'thu' } }, acting: { projectRoot: APP.root, allowed: true, canvasProject: APP.root } });
+    answer(false);
+    expect((await companions.run(id, 'own-1', 'canvas_action', { canvas: 'board', action: 'move' })).text).toContain('did not allow');
+    expect(toolCalls).toHaveLength(1);
+    answer(true);
+    await companions.run(id, 'own-1', 'canvas_action', { canvas: 'board', action: 'move' });
+    await companions.run(id, 'own-1', 'canvas_action', { canvas: 'board', action: 'move' });
+    expect(cards).toHaveLength(2);
+    expect(toolCalls).toHaveLength(3);
+    companions.setRule(id, null, 'canvas_action', 'ask');
+    await companions.run(id, 'own-1', 'canvas_action', { canvas: 'week', action: 'set_day' });
+    expect(cards).toHaveLength(3);
+    companions.setRule(id, null, 'canvas_action', 'block');
+    for (const tool of ['open_canvas', 'canvas_action', 'canvas_log'] as const) expect((await companions.run(id, 'own-1', tool, { canvas: 'week', action: 'x' })).error).toBe(true);
+    expect(toolCalls).toHaveLength(4);
+  });
+
+  it('runs your Show and Undo without a card, only within its reach and never past a Block', async () => {
+    const { companions, toolCalls, cards } = setup({ canvases });
+    const { id } = await companions.create(DRAFT);
+    await companions.canvasByUser('own-1', { canvas: 'board', project: APP.root, action: 'undo_move', input: { card: 1 } });
+    expect(cards).toEqual([]);
+    expect(toolCalls.at(-1)).toMatchObject({ tool: 'canvas_action', args: { canvas: 'board', action: 'undo_move', input: { card: 1 } } });
+    expect((await companions.canvasByUser('own-1', { canvas: 'secret', project: OTHER.root, action: 'wipe', input: null })).error).toBe(true);
+    companions.setRule(id, null, 'canvas_action', 'block');
+    expect((await companions.canvasByUser('own-1', { canvas: 'board', project: APP.root, action: 'undo_move', input: null })).error).toBe(true);
+    expect((await companions.canvasByUser('someone', { canvas: 'board', project: null, action: 'x', input: null })).error).toBe(true);
+    expect(toolCalls).toHaveLength(1);
   });
 });

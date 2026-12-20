@@ -13,6 +13,8 @@ import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenu
   type NamedCompanion,
   type RemoteCompanion,
   companionAsks,
+  companionCanvasName,
+  MAX_CANVAS_NAME,
   companionProjectsLine,
   type PipelineRunState,
   type RemoteRunState,
@@ -340,6 +342,9 @@ export function remoteCompanions(
       appearance: c.appearance,
       body: c.body,
       color: c.color,
+      chatStyle: c.chatStyle ?? 'detailed',
+      ...(c.canvas ? { canvasName: companionCanvasName(c.canvas).slice(0, MAX_CANVAS_NAME) } : {}),
+      ...(c.chatStyle === 'simple' ? { projectNames: (c.projects ?? [...projectNames.keys()]).slice(0, 100).map((root) => ({ root, name: (projectNames.get(root) ?? lastSegment(root)).slice(0, 200) })) } : {}),
     };
   });
 }
