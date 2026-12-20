@@ -942,6 +942,44 @@ async function checkCompanionBoard(win: BrowserWindow, deps: CompanionsSmoke, ch
   return null;
 }
 
+/** The left and right edges of the first element `expr` gives, in whole pixels, or null when it isn't laid out. */
+export const edgesOf = (win: BrowserWindow, expr: string) => js(win, `(() => { const r = ${expr}?.getBoundingClientRect(); return r?.width ? [Math.round(r.left), Math.round(r.right)] : null; })()`) as Promise<[number, number] | null>;
+
+/**
+ * A job's thread is the same column as "You and <companion>": its messages, the line over them, its session and its
+ * message box have the edges General's messages have, in a wide window and in a narrow one. Starts and ends in the
+ * job's open thread, with its session open. Null when it worked, else what is off.
+ */
+async function checkThreadColumn(win: BrowserWindow, deps: CompanionsSmoke, at: { chat: string; thread: string; ownId: string; reopen(): Promise<boolean> }): Promise<string | null> {
+  const [width, height] = win.getContentSize() as [number, number];
+  // A pane of about 400px, as beside a wide side panel: the window itself doesn't go that narrow by hand.
+  const [minWidth, minHeight] = win.getMinimumSize() as [number, number];
+  win.setMinimumSize(500, minHeight);
+  const parts = ['[data-job-thread-started]', '[data-thread-item]', '[data-companion-thread-body] > [data-job-thread-label]', '[data-companion-thread-composer] [data-composer-card]'];
+  try {
+    for (const [size, wide] of [['wide', 1900], ['narrow', 504]] as const) {
+      win.setContentSize(wide, height);
+      if (!(await returnToGeneral(win, at.ownId))) return `General did not open in a ${size} window`;
+      const message = `${at.chat}?.querySelector('[data-chat-column] [data-transcript-item]')`;
+      if (!(await waitInPage(win, `!!${message}?.offsetWidth`, 3_000))) return `General shows no messages in a ${size} window`;
+      await settle(win);
+      const general = await edgesOf(win, message);
+      await deps.shotBoth(`companion-column-general-${size}`);
+      if (!(await at.reopen())) return `the thread did not open in a ${size} window`;
+      await settle(win);
+      for (const part of parts) {
+        const edges = await edgesOf(win, `${at.thread}?.querySelector('${part}')`);
+        if (!general || !edges || Math.abs(edges[0] - general[0]) > 1 || Math.abs(edges[1] - general[1]) > 1) return `in a ${size} window the thread's ${part} runs from ${String(edges)}, General's messages from ${String(general)}`;
+      }
+      await deps.shotBoth(`companion-column-thread-${size}`);
+    }
+    return null;
+  } finally {
+    win.setContentSize(width, height);
+    win.setMinimumSize(minWidth, minHeight);
+  }
+}
+
 /** Three jobs in a companion’s inbox and board, with their updates, replies and questions. */
 async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, ids: { name: string; row: string; ownId: string; ownFolder: string; projectPath: string; first: string; second: string; third: string }): Promise<string> {
   const { name, row, ownId, first, second, third } = ids;
@@ -1025,6 +1063,16 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await waitInPage(win, `(${startedLine}?.innerText ?? '').includes('Started by ${name} from your message:') && (${startedLine}?.innerText ?? '').includes('Fix the smoke redirect, start') && !!${startedLine}?.querySelector('[data-job-thread-see]')`, 3_000))) return `the thread has no "Started by ${name} from your message" line with See (${String(await js(win, `${thread(first)}?.querySelector('[data-job-thread-started]')?.outerHTML.slice(0, 300) ?? 'none'`))})`;
     if (!(await waitInPage(win, `!!${thread(first)}?.querySelector('[data-blocked-card="scripts-off"] [data-blocked-switch]')`, 3_000))) return 'the thread has no card for the call Seshboard stopped';
     await deps.shotBoth('companion-thread');
+    const column = await checkThreadColumn(win, deps, {
+      chat, ownId, thread: thread(first),
+      reopen: async () => {
+        if (!(await openInboxRow(win, inbox, first)) || !(await waitInPage(win, `!!${toggle}`, 3_000))) return false;
+        // Its messages were read by now, so they are under Earlier.
+        await js(win, `[...${thread(first)}.querySelectorAll('[data-thread-earlier][aria-expanded="false"], [data-thread-session-toggle][aria-expanded="false"]')].forEach((b) => b.click())`);
+        return waitInPage(win, sessionShown, 5_000);
+      },
+    });
+    if (column) return column;
 
     // The thread's box sends to the session by default: your words go to it as your prompt, and the companion gets no
     // turn for them.

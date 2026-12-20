@@ -139,6 +139,7 @@ import { aboutJobs, askedIn, jobStarts, jobTags, queuedStarts, QUEUED_JOB, turnW
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { answerQuotes, chatJobs, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadDraft } from '../companions/companionReplyState.ts';
 import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
+import { CHAT_COLUMN, CHAT_COLUMN_ROW, COMPANION_CHAT_INSET, COMPANION_SCROLL } from './chatColumn.ts';
 import { COMPANION_COMPOSER_FOOT, COMPOSER_AREA, itemAt, threadBesideWidth, threadRoomOf } from '../companions/companionChatLayout.ts';
 import { CompanionOverviewContext, ThreadPane, ThreadSteps, ThreadHistory, ThreadDivider, threadStepKey, threadBeside, type CompanionOverviewValue, type ThreadTarget } from '../companions/CompanionOverview.tsx';
 import { CompanionInbox } from '../companions/CompanionInbox.tsx';
@@ -324,7 +325,7 @@ const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndi
   const now = useTicker((choosing || preparing || !!apiRetry) && showIndicator);
   if (preparing) {
     return (
-      <div className="mx-auto max-w-3xl px-6 pt-3 pb-2" data-streaming data-preparing-worktree>
+      <div className={`${CHAT_COLUMN} pt-3 pb-2`} data-streaming data-preparing-worktree>
         <p className="flex min-w-0 items-center gap-2 text-ui text-muted" role="status">
           <span className="flex w-4 shrink-0 justify-center">
             <WorkingPanel />
@@ -337,7 +338,7 @@ const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndi
   }
   if (choosing) {
     return (
-      <div className="mx-auto max-w-3xl px-6 pt-3 pb-2" data-streaming data-auto-choosing>
+      <div className={`${CHAT_COLUMN} pt-3 pb-2`} data-streaming data-auto-choosing>
         <p className="flex min-w-0 items-center gap-2 text-ui text-muted">
           <span className="flex w-4 shrink-0 justify-center">
             <WorkingPanel />
@@ -352,7 +353,7 @@ const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndi
   // The summary it streams while compacting is for the model, not for you: show the status instead of the text.
   if (block?.kind === 'text' && !compacting) {
     return (
-      <div className="mx-auto max-w-3xl px-6 pt-3 pb-2" data-streaming>
+      <div className={`${CHAT_COLUMN} pt-3 pb-2`} data-streaming>
         <StreamingMarkdown text={block.text} html />
         <span className="mt-0.5 block h-3.5 w-1.5 animate-pulse bg-accent-ink" aria-hidden />
       </div>
@@ -362,7 +363,7 @@ const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndi
   const label = workingLabel({ waiting: live.waitingSince !== null, compacting, block, retry: apiRetry ? apiRetryLine(apiRetry, now) : null, waitLine });
   const panel: WorkingState = live.waitingSince !== null ? 'waiting' : compacting ? 'compacting' : 'working';
   return (
-    <div className="mx-auto max-w-3xl px-6 pt-3 pb-2" data-streaming data-compacting={compacting && live.waitingSince === null ? '' : undefined} data-api-retry={apiRetry && live.waitingSince === null && !compacting ? '' : undefined} data-wait-line={waitLine && label === waitLine ? '' : undefined}>
+    <div className={`${CHAT_COLUMN} pt-3 pb-2`} data-streaming data-compacting={compacting && live.waitingSince === null ? '' : undefined} data-api-retry={apiRetry && live.waitingSince === null && !compacting ? '' : undefined} data-wait-line={waitLine && label === waitLine ? '' : undefined}>
       <SpinnerSlot sessionId={sessionId} message={label}>
       <p className="flex min-w-0 items-center gap-2 text-ui text-muted">
         <span className="flex w-4 shrink-0 justify-center">
@@ -3102,7 +3103,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       <RemoteStarterBar sessionId={sessionId} />
 
       {/* In a narrow pop-out a panel on the right fills the view (the rule in styles.css), as an expanded Changes does. */}
-      <div ref={bodyRef} className="flex min-h-0 flex-1" data-narrow-panel={narrowPanel || undefined}>
+      <div ref={bodyRef} className={`flex min-h-0 flex-1 ${chatCompanion ? COMPANION_CHAT_INSET : ''}`} data-narrow-panel={narrowPanel || undefined}>
       <NarrowSheet.Provider value={narrowPanel ? hidePanels : null}>
           <CompanionOverviewContext.Provider value={overviewValue}>
           <CompanionChatContext.Provider value={chatValue}>
@@ -3175,7 +3176,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
               onClick={(event) => browserPreview && openLinkInBrowser(event, sessionId)}
               role="region"
               aria-label="Conversation"
-              className={`min-h-0 flex-1 overflow-y-auto ${terminalMaximized ? 'hidden' : ''}`}
+              className={`min-h-0 flex-1 overflow-y-auto ${chatCompanion ? COMPANION_SCROLL : ''} ${terminalMaximized ? 'hidden' : ''}`}
               data-transcript
               // How many items the conversation has: the list is virtualised, so the rows in the DOM are only the ones in view.
               data-transcript-count={renderItems.length}
@@ -3215,7 +3216,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 </div>
               ) : (
                 <>
-                <div ref={setListEl} className="relative mx-auto max-w-3xl px-6" style={{ height: virtualizer.getTotalSize() }}>
+                <div ref={setListEl} className={`relative ${CHAT_COLUMN}`} data-chat-list style={{ height: virtualizer.getTotalSize() }}>
                   {virtualizer.getVirtualItems().map((row) => (
                     <div
                       key={row.key}
@@ -3223,7 +3224,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                       data-transcript-item
                       data-item-kind={renderItems[row.index]!.kind}
                       ref={virtualizer.measureElement}
-                      className={`absolute inset-x-6 pt-3 ${row.key === highlightKey ? 'search-highlight' : ''} ${row.key === flashKey ? 'reply-flash' : ''} ${row.key === landingKey ? 'prompt-landing' : ''}`}
+                      className={`${CHAT_COLUMN_ROW} pt-3 ${row.key === highlightKey ? 'search-highlight' : ''} ${row.key === flashKey ? 'reply-flash' : ''} ${row.key === landingKey ? 'prompt-landing' : ''}`}
                       style={{ top: row.start }}
                     >
                       {autoPick && row.index === firstAnswer && <AutoPickLine sessionId={sessionId} pick={autoPick} />}
@@ -3235,7 +3236,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 </>
               )}
               {autoPick && firstAnswer < 0 && renderItems.length > 0 && (
-                <div className="mx-auto max-w-3xl px-6 pt-3">
+                <div className={`${CHAT_COLUMN} pt-3`}>
                   <AutoPickLine sessionId={sessionId} pick={autoPick} />
                 </div>
               )}
@@ -3243,7 +3244,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
               {status === 'ready' && <ParentRunRows sessionId={sessionId} />}
               {/* No padding of its own: empty, it would push the working line below where a step's line puts it. */}
               {status === 'ready' && (
-                <div className="mx-auto max-w-3xl px-6">
+                <div className={CHAT_COLUMN}>
                   <StepVerdictCard sessionId={sessionId} items={items} working={running} />
                 </div>
               )}

@@ -10,6 +10,7 @@ import { callComputer } from '../computers/callComputer.ts';
 import { tellLocalPage } from '../computers/localPageThere.ts';
 import { openWebLink } from '../../state/browserActions.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
+import { COMPANION_SCROLL } from '../transcript/chatColumn.ts';
 import { VisualHostContext, type VisualHost } from '../transcript/visualHost.ts';
 import { remoteTranscript } from '../computers/computerSessions.ts';
 import { useRemoteTranscript } from '../computers/useRemoteTranscript.ts';
@@ -159,7 +160,8 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
     <VisualHostContext.Provider value={visualHost}>
     <FileLinksProvider cwd={cwd}>
       {chip && <SelectionToolbar key={`${chip.first.left},${chip.first.top},${chip.text.length}`} anchor={chip} toolbarRef={toolbarRef} container={scrollRef} onClose={hide} hook="data-job-thread-selection" actions={selectionActions} />}
-      <div ref={scrollRef} onScroll={() => (onScroll(), hide())} className="min-h-0 flex-1 overflow-y-auto px-3 pb-2" data-companion-thread-body data-job-thread-session={job} data-job-thread-source={source.kind} data-job-thread-at-end={atEnd || undefined}>
+      {/* It scrolls at the edges of the thread's column, so its messages keep the column's own edges. */}
+      <div ref={scrollRef} onScroll={() => (onScroll(), hide())} className={`-mx-[var(--chat-inset)] min-h-0 flex-1 overflow-y-auto pr-[calc(var(--chat-inset)-var(--thread-gutter,0px))] pb-2 pl-[var(--chat-inset)] ${COMPANION_SCROLL}`} data-companion-thread-body data-job-thread-session={job} data-job-thread-source={source.kind} data-job-thread-at-end={atEnd || undefined}>
         <p className="pt-2 text-meta text-muted" data-job-thread-label>
           The session's own conversation · live
         </p>

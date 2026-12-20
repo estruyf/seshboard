@@ -36,7 +36,7 @@ import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 import { runChangesReloadStep } from './changesReloadSmoke.ts';
 import { runWorkflowFromDiskStep, runWorkflowViewStep } from './workflowSmoke.ts';
 import { runAgentCommandStep } from './backgroundTasksSmoke.ts';
-import { finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, type CompanionsSmoke } from './companionsSmoke.ts';
+import { edgesOf, finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, type CompanionsSmoke } from './companionsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
@@ -7456,6 +7456,13 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string)
   if (!(await js(`!!${heading}?.querySelector('[data-avatar-size="64"]') && !!${heading}.querySelector('[data-remote-chip]')`))) return 'the pinned companion has no paired header';
   await js(`${row}.click()`);
   if (!(await waitInPage(win, `!!${heading} && !!${inbox}`, 3_000))) return 'the paired sidebar row did not show the same companion';
+  // Its chat and a job's thread are the same column, as a companion's here are: the edges of one, compared below.
+  await js(`${inbox}.querySelector('[data-inbox-thread="general"]').click()`);
+  const said = `document.querySelector('[data-chat-list] > *')`;
+  if (!(await waitInPage(win, `!!${said}?.offsetWidth`, 3_000))) return 'the chat with the paired companion shows no messages';
+  await settle(win);
+  const chatEdges = await edgesOf(win, said);
+  await js(`document.querySelector('[data-inbox-back]')?.click()`);
   await js(`${heading}.querySelector('[data-inbox-view="board"]').click()`);
   const job = `remote:${computerId}:a0000000-0000-4000-8000-000000000004`;
   const card = `document.querySelector('[data-board-job=${JSON.stringify(job)}] [data-inbox-job-open]')`;
@@ -7463,6 +7470,13 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string)
   await js(`${card}.click()`);
   const thread = `document.querySelector('[data-companion-thread=${JSON.stringify(job)}]')`;
   if (!(await waitInPage(win, `${thread}?.querySelector('[data-thread-summary]')?.innerText.includes('login form is ready') && !!${thread}.querySelector('[data-remote-composer]')`, 5_000))) return 'the paired job did not open with its summary and reply box';
+  await settle(win);
+  for (const part of ['[data-thread-summary]', '[data-job-thread-started]', '[data-thread-session-toggle]', '[data-companion-thread-composer] [data-composer-card]']) {
+    const edges = await edgesOf(win, `${thread}.querySelector('${part}')`);
+    // The session's button is as wide as its words: only its left edge is the column's.
+    const off = !edges || !chatEdges || Math.abs(edges[0] - chatEdges[0]) > 1 || (part !== '[data-thread-session-toggle]' && Math.abs(edges[1] - chatEdges[1]) > 1);
+    if (off) return `the paired thread's ${part} runs from ${String(edges)}, the chat's messages from ${String(chatEdges)}`;
+  }
   await js(`${thread}.querySelector('[data-thread-session-toggle]').click()`);
   if (!(await waitInPage(win, `!!${thread}?.querySelector('[data-job-thread-source="remote"]')`, 5_000))) return 'the paired companion’s thread did not read its session on Smoke Mac';
   await js(`(() => {

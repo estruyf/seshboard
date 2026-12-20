@@ -11,6 +11,7 @@ import { useDrafts } from '../../state/draftsStore.ts';
 import { askThrough, closeAsk, newAskThread, openAskThrough, pickAskThread, retryAskThrough, useAsk, useSessionAsk, type AskBackend } from '../../state/askStore.ts';
 import { useRightPanel, useRightTab, useSidePanelFull } from '../../state/rightPanelStore.ts';
 import { panelWidthFor, rightPanel } from '../ask/askWidth.ts';
+import { CHAT_COLUMN, COMPANION_CHAT_INSET, COMPANION_SCROLL } from '../transcript/chatColumn.ts';
 import { ToolRail, useRailItems, type RailButton, type RailItem } from '../transcript/ToolRail.tsx';
 import { railEntries, railLabel, railStep, railToolState, type RailAvailable, type RailToolId } from '../transcript/toolRail.ts';
 import { RAIL_ICONS } from '../transcript/railIcons.tsx';
@@ -694,7 +695,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         <RemoteTriggerOriginBar origin={triggerOriginOf(session.trigger)} />
 
         {/* The conversation and the message box, with the side panel (Changes, Browser, Ask) on the right. */}
-        <div ref={bodyRef} className="flex min-h-0 flex-1">
+        <div ref={bodyRef} className={`flex min-h-0 flex-1 ${inbox ? COMPANION_CHAT_INSET : ''}`}>
         {!conversationHidden && inbox?.panes}
         <div className={`min-w-0 flex-1 flex-col ${conversationHidden || (inbox && !inbox.showChat) ? 'hidden' : 'flex'}`}>
         {inbox?.header}
@@ -717,11 +718,11 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           onClick={openLink}
           role="region"
           aria-label="Conversation"
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+          className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto ${inbox ? COMPANION_SCROLL : ''}`}
           data-transcript
         >
           <TurnMetaContext.Provider value={turnMeta}>
-          <div className="mx-auto grid max-w-3xl grid-cols-[minmax(0,1fr)] gap-3 px-6 pt-3 pb-6">
+          <div className={`grid ${CHAT_COLUMN} grid-cols-[minmax(0,1fr)] gap-3 pt-3 pb-6`} data-chat-list>
             {error && <Notice tone="error">{error}</Notice>}
             {!loaded && !error && (
               <p className="p-8 text-center text-ui text-muted" role="status">
