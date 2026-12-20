@@ -320,7 +320,7 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
       {!full && !asView && onWidth && <PanelResizeEdge width={width} onWidth={onWidth} label={`${title} panel width`} />}
       <header className="@container/toolbar flex h-10 shrink-0 items-center gap-1 border-b border-border px-3">
         <AppWindow size={14} aria-hidden className="mr-1 shrink-0 text-muted" />
-        <h2 className={`min-w-0 flex-1 truncate font-semibold text-text ${asView ? 'text-title' : 'text-ui'}`}>{title}</h2>
+        <h2 className={`min-w-0 grow truncate font-semibold text-text ${asView ? 'text-title' : 'text-ui'}`}>{title}</h2>
         {headerExtra}
         {canvas.source === 'user' && <CanvasConfigure canvasId={canvas.id} name={canvas.name} />}
         {restarting && (

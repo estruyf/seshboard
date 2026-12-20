@@ -7,7 +7,7 @@ import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, parseAgentMessage, parseSessionUpdate, pathInside, projectPrBase, PROVIDER_NAMES, simpleQuestions, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
+import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, parseAgentMessage, parseSessionUpdate, pathInside, projectPrBase, PROVIDER_NAMES, simpleQuestions, type CanvasChangeCall, type CanvasChangeStep, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
@@ -64,6 +64,10 @@ import { StartsAfterBand } from '../queue/StartsAfterBand.tsx';
 import { ModPanePanel } from '../mods/ModPanePanel.tsx';
 import { CanvasPanel, promoteCanvas } from '../canvas/CanvasPanel.tsx';
 import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
+import { CanvasChangeCard, CanvasChangeContext } from '../canvas/CanvasChangeCard.tsx';
+import { canvasChangeOfItem, canvasNamed, lastCanvasChange } from '../canvas/canvasChanges.ts';
+import { ItsCanvasButton, ItsCanvasMark } from '../canvas/ItsCanvas.tsx';
+import { CANVAS_NEWS_FROM, useCanvasChanges } from '../../state/canvasChangeStore.ts';
 import { removeFromBar, showOnBar } from '../canvas/canvasNav.ts';
 import { useCanvases } from '../canvas/useCanvases.ts';
 import { canvasProjectKey, useCanvasPanels, useOpenCanvases } from '../../state/canvasPanelStore.ts';
@@ -808,6 +812,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const canvasFront = canvasOfTab(right.tab);
   const frontCanvas = canvasFront === null ? null : (canvases.find((c) => c.id === canvasFront) ?? null);
   const panesOpen = modPanes.length > 0 || openCanvases.length > 0;
+  /** The companion's own canvas (Settings › Companions › Its canvas), while it is one this chat can show. */
+  const itsCanvas = useMemo(() => (chatCompanion?.canvas ? canvases.find((c) => c.id === chatCompanion.canvas!.id) ?? null : null), [chatCompanion?.canvas, canvases]);
+  const itsCanvasChanged = useMemo(() => (itsCanvas ? lastCanvasChange(items, itsCanvas) : null), [items, itsCanvas]);
   // The side panel with nothing in it (the rail's Show panel): it lists the tools to open there, and gives way to one.
   const launcherRequested = usePanelLauncher((s) => s.open.has(sessionId));
   const showLauncher = launcherShown(launcherRequested, right.open.length, whyRequest !== null) && !terminalMaximized;
@@ -823,6 +830,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // A session view can be narrower than a panel and a usable conversation together: then the panel opens over the
   // conversation as a sheet, and the rail (or the panel's ×) brings the conversation back.
   const narrowPanel = (right.open.length > 0 || whyRequest !== null || showLauncher) && !terminalMaximized && bodyWidth !== null && bodyWidth < NARROW_PANEL;
+  /** Too narrow for the chat and its canvas side by side: the header has a button for it, and nothing opens by itself. */
+  const noCanvasRoom = bodyWidth !== null && bodyWidth < NARROW_PANEL;
   const toggleChangesHere = () => toggleChangesPanel(sessionId, ask.open || showAgents || showCommands || showNote || showFiles || showWeb || terminalOnRight || panesOpen);
   const toggleAskHere = () => toggleAskPanel(client, sessionId, showChanges || showAgents || showCommands || showNote || showFiles || showWeb || terminalOnRight || panesOpen);
   const toggleAgentsHere = () => toggleAgentsPanel(sessionId, showChanges || ask.open || showCommands || showNote || showFiles || showWeb || terminalOnRight || panesOpen);
@@ -1026,7 +1035,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const companionCards = useCompanionCards(chatCompanion?.id ?? null, chatCompanion !== null);
   const cardItems = useMemo(() => companionCards.map((card) => ({ kind: 'companion-card' as const, key: `companion-card:${card.id}`, at: card.at, card })), [companionCards]);
   const allRenderItems = useMemo<RenderItem[]>(
-    () => withTimed(withCompanionAsks(withBlockedCards(toolActivity === 'summary' ? groupActivity(items, (item) => opensThinking(item) || (item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null), folded) : items, blocked), companionAsks), [...inlineItems, ...relayItems, ...cardItems]),
+    () => withTimed(withCompanionAsks(withBlockedCards(toolActivity === 'summary' ? groupActivity(items, (item) => opensThinking(item) || (item.kind === 'tool' && (memoryWriteOf(item.name, item.input, memoryFolders) !== null || canvasChangeOfItem(item) !== null)), folded) : items, blocked), companionAsks), [...inlineItems, ...relayItems, ...cardItems]),
     [items, blocked, toolActivity, opensThinking, memoryFolders, folded, companionAsks, inlineItems, relayItems, cardItems],
   );
   const started = chatCompanion?.started;
@@ -2195,11 +2204,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         : { label: 'Pin to the activity bar', data: { 'data-canvas-pin': canvasId }, onSelect: () => usePreferences.getState().update({ navCanvases: showOnBar(navCanvases, canvasId) }) },
     ];
   };
-  /** A click on a canvas's button: closed it opens in front, behind it comes to the front, in front it closes. */
-  const toggleCanvasHere = (canvasId: string, state: 'front' | 'behind' | 'closed') => {
-    if (state === 'front') return useCanvasPanels.getState().setOpen(sessionId, canvasId, false);
+  /** Brings a canvas to the front of this session's panel, on `project` when it isn't the session's own. */
+  const showCanvasHere = (canvasId: string, project: string | null) => {
     // A project's canvas in a companion's chat runs on its project, for the panel and for the agent's canvas_action.
-    const project = reachRoot.get(canvasId);
     if (project && canvasProjects.get(canvasProjectKey(sessionId, canvasId)) !== project) {
       useCanvasPanels.getState().setProject(sessionId, canvasId, project);
       void client?.call('canvases.useProject', { sessionId, id: canvasId, project }).catch(() => {});
@@ -2207,6 +2214,52 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     useCanvasPanels.getState().setOpen(sessionId, canvasId, true, cwd ?? undefined);
     useRightPanel.getState().setTab(sessionId, canvasTab(canvasId));
   };
+  /** The project a canvas shows on here: a companion's own canvas its own, a project's canvas the one it is from. */
+  const canvasProjectOf = (canvasId: string): string | null => {
+    const own = chatCompanion?.canvas;
+    return (own?.id === canvasId && own.project) || reachRoot.get(canvasId) || null;
+  };
+  /** A click on a canvas's button: closed it opens in front, behind it comes to the front, in front it closes. */
+  const toggleCanvasHere = (canvasId: string, state: 'front' | 'behind' | 'closed') => {
+    if (state === 'front') return useCanvasPanels.getState().setOpen(sessionId, canvasId, false);
+    showCanvasHere(canvasId, canvasProjectOf(canvasId));
+  };
+  // Its canvas opens beside its chat once a visit, when there is room for both; closed, it stays closed until the next one.
+  const canvasVisit = useRef<string | null>(null);
+  const openItsCanvas = useStableCallback(() => itsCanvas && showCanvasHere(itsCanvas.id, canvasProjectOf(itsCanvas.id)));
+  const itsCanvasWaits = chatCompanion?.canvasOpen === true && itsCanvas !== null && !embedded && bodyWidth !== null && client !== null;
+  useEffect(() => {
+    if (!itsCanvasWaits || canvasVisit.current === sessionId) return;
+    canvasVisit.current = sessionId;
+    if (!noCanvasRoom) openItsCanvas();
+  }, [itsCanvasWaits, sessionId, noCanvasRoom, openItsCanvas]);
+  useEffect(() => () => void (canvasVisit.current = null), [sessionId]);
+  // In view, its latest change is seen; closed, the next one is news (the dot on its button).
+  const itsCanvasFront = itsCanvas !== null && frontCanvas?.id === itsCanvas.id;
+  const itsCanvasSeen = useCanvasChanges((s) => s.seen.get(sessionId) ?? CANVAS_NEWS_FROM);
+  useEffect(() => {
+    if (itsCanvasFront) useCanvasChanges.getState().setSeen(sessionId, Math.max(Date.now(), itsCanvasChanged ?? 0));
+  }, [itsCanvasFront, itsCanvasChanged, sessionId]);
+  /** Show and Undo run an action of the canvas the agent's call named, through the same checks as that call. */
+  const canvasStep = async (call: CanvasChangeCall, step: CanvasChangeStep) => {
+    if (!client) throw new Error('Not connected to the engine');
+    await client.call('canvases.action', { sessionId, canvas: canvasNamed(canvases, call.canvas)?.id ?? call.canvas, project: call.project, action: step.action, input: step.input ?? null });
+  };
+  const showChange = useStableCallback(async (call: CanvasChangeCall, canvasId: string) => {
+    showCanvasHere(canvasId, call.project && isAbsolutePath(call.project) ? call.project : canvasProjectOf(canvasId));
+    if (call.change.show) await canvasStep(call, call.change.show);
+  });
+  const undoChange = useStableCallback(async (call: CanvasChangeCall) => {
+    if (call.change.undo) await canvasStep(call, call.change.undo);
+  });
+  const companionColor = chatCompanion?.color ?? null;
+  const changeCard = useCallback(
+    (call: CanvasChangeCall) => {
+      const canvas = canvasNamed(canvases, call.canvas);
+      return <CanvasChangeCard call={call} color={companionColor} canvasName={canvas?.title ?? canvas?.name ?? call.canvas} onShow={canvas ? () => showChange(call, canvas.id) : undefined} onUndo={() => undoChange(call)} />;
+    },
+    [canvases, companionColor, showChange, undoChange],
+  );
   const railTool = (id: RailToolId): RailButton => {
     const name = railName(id);
     const shortcut = id === 'files' ? 'files.toggle' : id === 'changes' ? 'changes.toggle' : id === 'terminal' ? 'terminal.toggle' : id === 'web' ? 'web.toggle' : id === 'agents' ? 'agents.toggle' : id === 'commands' ? 'commands.toggle' : null;
@@ -2899,7 +2952,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           if (!client || !chatCompanion) throw new Error('Not connected to the engine');
           await client.call('companions.question', { id: chatCompanion.id, questionId: asked.id, ...(choice === null ? { action: 'not-now' as const } : { action: 'answer' as const, choice }) });
         },
-        changeCard: () => null,
+        changeCard,
         now: overviewNow,
       };
   /** A turn opened with Details: each step, the thinking and the reports, then the turn's line. */
@@ -2988,7 +3041,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       >
         {inPopout && currentPlatform() === 'darwin' && <span className="w-11 shrink-0" aria-hidden />}
         {chatCompanion ? (
-          <CompanionHeader companion={chatCompanion} tiled={tiled} board={board} onBoard={onBoard} simple={simple} />
+          <CompanionHeader companion={chatCompanion} tiled={tiled} board={board} onBoard={onBoard} simple={simple}
+            canvas={itsCanvas && noCanvasRoom && !embedded && <ItsCanvasButton canvas={itsCanvas} name={itsCanvas.title ?? itsCanvas.name} shown={itsCanvasFront} news={!itsCanvasFront && itsCanvasChanged !== null && itsCanvasChanged > itsCanvasSeen} onToggle={() => toggleCanvasHere(itsCanvas.id, itsCanvasFront ? 'front' : 'closed')} />} />
         ) : (
         <>
         {/* In a pane under 400px wide the header has no room for the icon: the title and the buttons come first. */}
@@ -3228,6 +3282,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         )}
         {/* An expanded Changes panel takes the whole view; the conversation stays mounted (scroll position, drafts) but hidden. */}
         {/* So does the browser in Full: its page is drawn over the panel's slot, which then takes the conversation's room. */}
+        <CanvasChangeContext.Provider value={changeCard}>
         <SimpleChatContext.Provider value={simpleValue}>
         <div data-chat-column className={`relative min-w-0 flex-1 flex-col ${narrowPanel || (right.tab === 'changes' && !whyRequest && changesExpanded && !terminalMaximized) || (right.tab === 'web' && !whyRequest && browserPreview && web?.full && !terminalMaximized) || (right.tab === 'files' && !whyRequest && showFiles && filesState.full && !terminalMaximized) || (terminalMaximized && terminalDock === 'right') || sharedFullShows || threadReplaces ? 'hidden' : 'flex'}`}>
           {showGeneral && chatCompanion && (
@@ -3436,6 +3491,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           {terminalShown && terminalDock === 'bottom' && terminalPanel}
         </div>
         </SimpleChatContext.Provider>
+        </CanvasChangeContext.Provider>
         {/* A companion's job thread: between the chat and the panels and tools rail on the right. */}
         {threadPane}
           </ReplyImagesContext.Provider>
@@ -3510,7 +3566,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             cwd={canvasProjects.get(canvasProjectKey(sessionId, frontCanvas.id)) ?? cwd}
             projectRoot={projectRoot}
             canvas={frontCanvas}
-            headerExtra={frontCanvas.source === 'user' ? <CanvasProjectPicker sessionId={sessionId} canvasId={frontCanvas.id} sessionProject={projectRoot ?? null} shown={canvasProjects.get(canvasProjectKey(sessionId, frontCanvas.id)) ?? null} /> : undefined}
+            headerExtra={
+              <>
+                {itsCanvasFront && chatCompanion && <ItsCanvasMark companion={chatCompanion.name} changedAt={itsCanvasChanged} now={Math.max(overviewNow, itsCanvasChanged ?? 0)} />}
+                {frontCanvas.source === 'user' && <CanvasProjectPicker sessionId={sessionId} canvasId={frontCanvas.id} sessionProject={projectRoot ?? null} shown={canvasProjects.get(canvasProjectKey(sessionId, frontCanvas.id)) ?? null} />}
+              </>
+            }
             width={panelWidth}
             onWidth={setRightWidth}
             full={sharedFull}

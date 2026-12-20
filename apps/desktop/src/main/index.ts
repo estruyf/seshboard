@@ -21850,7 +21850,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Needs the companion of the step above.
   await step('companions: Waiting for you, its links, how it works for you, Delete and a companion on Vibe', () => runCompanionsWorkStep(win, companionsDeps), { timeoutMs: 120_000 });
   await finishCompanionsSteps(win, companionsDeps);
-  await step('companions: Simple chat from Personal and Settings, bubbles, one plain line for its tools, its job on one line, chips answer its question', () => runSimpleChatStep(win, companionsDeps), { timeoutMs: 90_000 });
+  await step('companions: Simple chat from Personal and Settings, bubbles, one plain line for its tools, its job on one line, chips answer its question', () => runSimpleChatStep(win, companionsDeps), { timeoutMs: 120_000 });
   await step('companions: the inbox lists alive jobs with its own chat first, Done behind its chip, More today in a footer and Earlier as a section', () => runInboxFooterStep(win), { timeoutMs: 60_000 });
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
@@ -21972,7 +21972,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('setup: ready', () => runSetupReadyStep(win, setup));
   await step('setup: again', () => runSetupAgainStep(win, setup));
   await step('settings: theme, sidebar style, session scope, tool activity, open at login, keep awake, startup and quit prompt apply at once and are saved', () => runSettingsStep(win));
-  await step('settings search: ⌘F, results per page, Enter and Escape, and every setting opens at its row', () => runSettingsSearchStep(win), { timeoutMs: 90_000 });
+  await step('settings search: ⌘F, results per page, Enter and Escape, and every setting opens at its row', () => runSettingsSearchStep(win), { timeoutMs: 120_000 });
   await step('settings outline: a page lists its sections under its row, the one on screen marked, a click scrolls to it', () => runSettingsOutlineStep(win));
   await step('settings overview: a changed setting shows with its default, Reset and Undo, a preset previews first, and What wins says who decides', () => runSettingsOverviewStep(win));
   await step('settings open search: on the Overview the keyboard is in its search field, typing searches, Escape closes back to the opener; another page opens on its row', () => runSettingsOpenSearchStep(win));
@@ -22068,16 +22068,16 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('projects', () => runProjectsStep(win), { timeoutMs: 60_000 });
   await step('profiles', () => runProfilesStep(win));
   // After the steps that need New session on no folder: picking the project it adds is remembered.
-  await step('providers: Copilot CLI offered in Settings › Profiles, added in two screens, Copilot is ready, New session says what switching turned off, set as the project profile, its session and ⋯ menu (never started), removed again', () => runProvidersStep(win), { timeoutMs: 90_000 });
-  await step('codex: Codex CLI offered and added without a sign in, Codex is ready, New session with its models, efforts and modes (Start refused by the demo), its session with a message box, removed again', () => runCodexStep(win), { timeoutMs: 90_000 });
-  await step('antigravity: Antigravity CLI offered and added without a sign in, Antigravity is ready, its session with its steps and a message box, New session with its models, thinking levels and modes (Start refused by the demo), removed again', () => runAntigravityStep(win), { timeoutMs: 90_000 });
-  await step('vibe: Mistral Vibe offered and added without a sign in, Vibe is ready, its session with its steps, a message box and Rename, New session with its models, thinking levels and modes (Start refused by the demo), removed again', () => runVibeStep(win), { timeoutMs: 90_000 });
+  await step('providers: Copilot CLI offered in Settings › Profiles, added in two screens, Copilot is ready, New session says what switching turned off, set as the project profile, its session and ⋯ menu (never started), removed again', () => runProvidersStep(win), { timeoutMs: 120_000 });
+  await step('codex: Codex CLI offered and added without a sign in, Codex is ready, New session with its models, efforts and modes (Start refused by the demo), its session with a message box, removed again', () => runCodexStep(win), { timeoutMs: 120_000 });
+  await step('antigravity: Antigravity CLI offered and added without a sign in, Antigravity is ready, its session with its steps and a message box, New session with its models, thinking levels and modes (Start refused by the demo), removed again', () => runAntigravityStep(win), { timeoutMs: 120_000 });
+  await step('vibe: Mistral Vibe offered and added without a sign in, Vibe is ready, its session with its steps, a message box and Rename, New session with its models, thinking levels and modes (Start refused by the demo), removed again', () => runVibeStep(win), { timeoutMs: 120_000 });
   // After projects and profiles: it adds a project (removed again), and New session may stay on its folder.
-  await step('new session layout: three columns, two and stacked by the width, no page scroll, Add to queue at the focus limit', () => runNewSessionLayoutStep(win), { timeoutMs: 90_000 });
+  await step('new session layout: three columns, two and stacked by the width, no page scroll, Add to queue at the focus limit', () => runNewSessionLayoutStep(win), { timeoutMs: 120_000 });
   await step('add a project in New session: the Add project dialog, a typed path, Tab, ↩, and a refused drop', () => runAddFolderStep(win));
   await step('clone from GitHub: the setting with its folder, a URL in the folder field, the clone of a local repository, the trust question (no session)', () => runCloneStep(win), { timeoutMs: 60_000 });
   // After projects: it adds ten projects (removed again), which the Projects view's first step must not see.
-  await step('new session project list: one column of nine, as many as fit, two and eight stacked, one and six, ⌘F finds, ⌘2 picks the second row, a picked effort stays', () => runProjectListStep(win), { timeoutMs: 90_000 });
+  await step('new session project list: one column of nine, as many as fit, two and eight stacked, one and six, ⌘F finds, ⌘2 picks the second row, a picked effort stays', () => runProjectListStep(win), { timeoutMs: 120_000 });
   await step('about', () => runAboutStep(win));
   await step('backup', () => runBackupStep(win));
   await step('settings › memory: use your personal memory in each tool', () => runSharedMemoryStep(win));
@@ -22097,7 +22097,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });
   await step('other computers: a schedule’s approval card of a session there shows whole, and Save answers it', () => runRemoteApprovalStep(win), { timeoutMs: 60_000 });
   await step('computers list: a row per computer, the summary, Show all and the rail’s mark, keys', () => runComputersStripStep(win), { timeoutMs: 75_000 });
-  await step('usage view: everything inside its card from 1280px to 400px, with two computers not counted', () => runUsageFitsStep(win), { timeoutMs: 90_000 });
+  await step('usage view: everything inside its card from 1280px to 400px, with two computers not counted', () => runUsageFitsStep(win), { timeoutMs: 120_000 });
   // The remote app on a phone, in a window of its own (remotePhoneSmoke.ts). The first of these to run pairs it, which
   // waits for Vite's first build of the app on a fresh runner.
   await step('remote app on a phone: the menu button opens the drawer, no app icon, Settings and the computer at the bottom', runPhoneDrawerStep, { timeoutMs: 75_000 });

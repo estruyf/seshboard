@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { simplePrompt, simpleQuestions, VISUAL_TOOL, type CompanionCard, type Computer, type Contract, type PlainPlaces, type RemoteCompanion, type RemoteMessage, type RemoteSession, type RpcClient } from '@seshboard/protocol/client';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
+import { CanvasChangeCard } from '../canvas/CanvasChangeCard.tsx';
 import { isQueuedJob, QUEUED_JOB } from '../companions/companionJobs.ts';
 import { CompanionCardView } from '../companions/CompanionCardView.tsx';
 import type { SimpleChatValue, SimpleJob } from '../simple/SimpleChatContext.ts';
@@ -98,7 +99,8 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
       if (!companion) return;
       await callComputer(client, computer.id, 'companion.question', { id: companion.id, questionId: asked.id, ...(choice === null ? { action: 'not-now' as const } : { action: 'answer' as const, choice }) });
     },
-    changeCard: () => null,
+    // The canvas runs on that computer: the card only says what changed, without Show and Undo.
+    changeCard: (call) => <CanvasChangeCard call={call} color={companion?.color ?? null} canvasName={companion?.canvasName ?? call.canvas} />,
     now,
   };
   const renderTurn = (turn: string, steps: readonly unknown[]) => {

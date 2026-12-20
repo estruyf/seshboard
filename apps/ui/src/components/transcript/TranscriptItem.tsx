@@ -9,6 +9,8 @@ import { ModReplaced, useExpectedHooked } from '../mods/ModReplaced.tsx';
 import { replaceableOf } from '../mods/modReplace.ts';
 import { memo, useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { isAbsolutePath, parseAgentMessage, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
+import { CanvasChangeContext } from '../canvas/CanvasChangeCard.tsx';
+import { canvasChangeOfItem } from '../canvas/canvasChanges.ts';
 import { BlockedCard } from './BlockedCard.tsx';
 import { promptParts } from './promptParts.ts';
 import { SessionUpdateNote } from '../orchestrator/OrchestratorOverview.tsx';
@@ -427,6 +429,7 @@ function BuiltInItem({
 }) {
   // In a conversation from another computer: its visuals draw through that computer.
   const visualHost = useVisualHost();
+  const changeCard = useContext(CanvasChangeContext);
   // `@Nova …` from here: your question, and the companion's answer under it (#424). Never a prompt to this session.
   if (item.kind === 'companion-ask') return <CompanionAskView ask={item.ask} />;
   // A companion's question in its own chat: its card while it waits, then one line (#424).
@@ -476,6 +479,11 @@ function BuiltInItem({
       if (item.name === 'AskUserQuestion') {
         const answered = answeredQuestions(item);
         if (answered) return <AnsweredQuestions questions={answered} />;
+      }
+      // What a canvas's action changed, when it said so: a card with Show and Undo, in place of the call.
+      if (changeCard && item.name.endsWith('canvas_action')) {
+        const changed = canvasChangeOfItem(item);
+        if (changed) return <>{changeCard(changed)}</>;
       }
       return (
         <div className={indent}>

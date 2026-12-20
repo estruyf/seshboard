@@ -108,6 +108,7 @@ import { RemoteFileContext, type RemoteFileSession } from '../filePreview/remote
 import { useRememberLayer } from '../memory/RememberLayer.tsx';
 import { appendQuote, appendText, applyEdit, editKey } from '../composer/editing.ts';
 import { RemoteToolList } from './RemoteToolList.tsx';
+import { CanvasChangeCard } from '../canvas/CanvasChangeCard.tsx';
 import { useRemoteFind } from './useRemoteFind.ts';
 import { FindBar } from '../transcript/FindBar.tsx';
 import { waitingThere, waitingThereLine } from './computerApprovals.ts';
@@ -812,6 +813,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 </div>
               ) : item.kind === 'visual' ? (
                 <RemoteVisual key={item.key} id={item.tool.id} input={item.tool.input} truncated={item.tool.truncated === true} failed={item.tool.failed} sessionId={rowId} />
+              ) : item.kind === 'change' ? (
+                // The canvas runs on that computer: the card only says what changed.
+                <CanvasChangeCard key={item.key} call={item.call} color={companion?.color ?? null} canvasName={companion?.canvasName ?? item.call.canvas} />
               ) : (
                 <ToolRun key={item.key} tools={item.tools} />
               ),

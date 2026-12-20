@@ -44,7 +44,7 @@ export function CompanionHeading({ avatar, name, state, reach, view, notes, sett
 }
 
 /** A companion's chat, whether selected from Sessions, the rail or a link. */
-export function CompanionHeader({ companion, tiled, simple = false, ...view }: ViewSwitch & { companion: NamedCompanion; tiled: boolean; /** Its chat is in Simple chat: one line with its state and projects, and no views to switch. */ simple?: boolean }) {
+export function CompanionHeader({ companion, tiled, simple = false, canvas, ...view }: ViewSwitch & { /** Its canvas's button, while there is no room for it beside the chat. */ canvas?: ReactNode; companion: NamedCompanion; tiled: boolean; /** Its chat is in Simple chat: one line with its state and projects, and no views to switch. */ simple?: boolean }) {
   const face = useAvatarState(companion);
   const moment = useCompanionMoment(companion);
   const indicator = useCompanionIndicator(companion, useStatusOf());
@@ -60,6 +60,7 @@ export function CompanionHeader({ companion, tiled, simple = false, ...view }: V
       <CompanionHeading avatar={<CompanionAvatar companion={companion} state={face} size={64} loop moments moment={moment} labelled={false} />}
         name={companion.name} state={simple ? `${state}${companion.projects?.length === 0 ? '' : ` · ${projects}`}` : state} reach={simple ? null : profile ? `${reach} · ${profile}` : reach}
         view={simple ? null : view} tiled={tiled} notes={actions.notes} settings={actions.settings} />
+      {canvas}
       <Button variant="quiet" iconOnly icon={<MoreHorizontal size={15} />} aria-label={`${companion.name} options`} data-tooltip="More" onClick={(e) => menu.openBelow(e.currentTarget)} className="no-drag shrink-0" data-companion-menu />
       {menu.node}
     </>
