@@ -112,7 +112,7 @@ export function StopArchiveDialog() {
         const nowWorking = rowStatus(now) === 'running' || rowStatus(now) === 'needs-you';
         // A plain session on a computer that stops it before Done (`session.setFlags`): a stop of ours first would let
         // its Up next start in between.
-        if (stoppable && (nowWorking || (data.remote && !stopsOnDone(data.remote)))) {
+        if (stoppable && (data.remote ? !stopsOnDone(data.remote) : nowWorking)) {
           await stopSession(client, data, true);
           if (!data.remote) await untilStopped(data.id);
         }
