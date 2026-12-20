@@ -252,7 +252,10 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     markRead: (sessionId) => void calls.push(`read ${sessionId}`),
     markUnread: (sessionId) => void calls.push(`unread ${sessionId}`),
-    setFlags: (sessionId, flags) => void calls.push(`flags ${sessionId} ${JSON.stringify(flags)}`),
+    setFlags: (sessionId, flags) => {
+      calls.push(`flags ${sessionId} ${JSON.stringify(flags)}`);
+      if (flags.archived === false) options.archived?.delete(sessionId);
+    },
     setModel: async (sessionId, model) => void calls.push(`model ${sessionId} ${model}`),
     setEffort: async (sessionId, effort) => void calls.push(`effort ${sessionId} ${effort}`),
     setPermissionMode: async (sessionId, mode) => void calls.push(`mode ${sessionId} ${mode}`),
@@ -1203,6 +1206,18 @@ describe('Remote hub', () => {
     await expect(remote.call('transcript.get', { sessionId: SESSION, limit: 10 })).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await remote.call('session.setFlags', { sessionId: SESSION, archived: false });
     expect(calls.at(-1)).toBe(`flags ${SESSION} {"archived":false}`);
+  });
+
+  it('reopens a session in Done when a phone writes to it, and still refuses one out of reach', async () => {
+    const archived = new Set([SESSION, HIDDEN]);
+    const { hub, port, on, calls, sent } = await setup({ archived });
+    await on();
+    const { remote } = await pair(hub, port);
+    await remote.call('session.send', { sessionId: SESSION, text: 'One more thing' });
+    expect(calls).toContain(`flags ${SESSION} {"archived":false}`);
+    expect(sent).toContain('One more thing');
+    await expect(remote.call('session.send', { sessionId: HIDDEN, text: 'Hi' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(calls).not.toContain(`flags ${HIDDEN} {"archived":false}`);
   });
 
   it('reopens a session a pipeline ran from with its run\'s tree', async () => {

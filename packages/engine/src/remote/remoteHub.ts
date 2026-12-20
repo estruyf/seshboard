@@ -1505,6 +1505,8 @@ export class RemoteHub {
         throw new RpcError('NOT_FOUND', 'That visual is no longer in the conversation');
       },
       'session.send': async ({ sessionId, text, mode, images, files }) => {
+        // Writing to a session in Done reopens it, as on the computer. A phone may reopen it anyway (`sessions.archived`).
+        if (!this.list().sessions.some((s) => s.id === sessionId) && this.archived().some((s) => s.id === sessionId)) await this.reopen(sessionId);
         this.checkSession(sessionId);
         checkAttachments(images, files);
         const prompt = promptWithFiles(text, saveRemoteFiles(this.options.filesDir, files));
