@@ -1686,9 +1686,10 @@ export class RemoteHub {
           return {};
         }
         if (!undo) this.checkSession(sessionId);
-        if (archived === true) this.archivedFromPhone.set(sessionId, { deviceId: device.id, at: Date.now() });
-        else if (archived === false) this.archivedFromPhone.delete(sessionId);
+        if (archived === false) this.archivedFromPhone.delete(sessionId);
         await this.options.setFlags(sessionId, { ...(pinned !== undefined ? { pinned } : {}), ...(archived !== undefined ? { archived } : {}) });
+        // Only once Done went through: stopping the session first can fail.
+        if (archived === true) this.archivedFromPhone.set(sessionId, { deviceId: device.id, at: Date.now() });
         this.sessionsChanged();
         return {};
       },
