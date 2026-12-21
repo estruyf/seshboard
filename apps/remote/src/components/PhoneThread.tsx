@@ -5,7 +5,7 @@ import { threadReply } from '../lib/detailedChat.ts';
 import { useOverlayHistory } from './overlayHistory.ts';
 import { PhoneQuestion } from './PhoneQuestion.tsx';
 import { PhoneRowView, ThreadRows, useShowFlash } from './PhoneRows.tsx';
-import { PromptCard, SessionNames, StartedList } from './PhoneSessions.tsx';
+import { PromptCard, SessionNames, StartedLine, StartedList } from './PhoneSessions.tsx';
 import { useReading, type RowParts } from './TranscriptRow.tsx';
 import { Button, RoundButton } from './ui.tsx';
 import { useDetailedChat } from './usePhoneDetailed.ts';
@@ -42,6 +42,7 @@ export function PhoneThread({ root, parts, compact, tail, foot, box, onRefresh, 
   const jobs = (thread?.jobs ?? []).flatMap((id) => chat.jobs.get(id) ?? []);
   const [to, setTo] = useState<string | null>(null);
   const [also, setAlso] = useState(false);
+  const [started, setStarted] = useState(true);
   const session = jobs.find((job) => job.id === to) ?? null;
   const count = chat.chat.replies.get(root) ?? 0;
   const reading = useReading(parts);
@@ -97,6 +98,13 @@ export function PhoneThread({ root, parts, compact, tail, foot, box, onRefresh, 
   const follows = chat.follows(root);
   const asks = jobs.flatMap((job) => chat.prompts.filter((p) => p.sessionId === job.id).map((prompt) => ({ job, prompt })));
   const only = jobs.length === 1 ? { sessionId: jobs[0]!.id, title: jobs[0]!.title } : null;
+  // Unfolded here, so each session's state shows without reading.
+  const list = thread && thread.jobs.length > 0 && (
+    <div className="-mt-3 flex min-w-0 flex-col">
+      <StartedLine count={thread.jobs.length} open={started} onToggle={() => setStarted(!started)} />
+      {started && <StartedList jobs={thread.jobs} stands />}
+    </div>
+  );
   const target = (value: string | null, label: string) => (
     <button key={value ?? ''} type="button" role="radio" aria-checked={to === value} onClick={() => setTo(value)} className={`min-h-9 max-w-48 shrink-0 truncate rounded-lg px-3 text-ui pointer-fine:min-h-7 ${to === value ? 'bg-selected font-semibold text-text' : 'text-muted active:bg-selected'}`} data-remote-thread-target={value ?? 'companion'}>
       {label}
@@ -131,9 +139,17 @@ export function PhoneThread({ root, parts, compact, tail, foot, box, onRefresh, 
       >
         <SessionNames>
           <div ref={content} className="mx-auto flex w-full max-w-3xl flex-col gap-4">
-            {row ? <PhoneRowView row={row} parts={parts} compact={compact} onRead={reading.read} /> : <p className="text-ui text-muted">The message it started from is not in this conversation.</p>}
-            {row && chat.chat.asked.get(row.key)?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
-            {thread && thread.jobs.length > 0 && <StartedList jobs={thread.jobs} stands />}
+            {row ? (
+              <PhoneRowView row={row} parts={parts} compact={compact} onRead={reading.read}>
+                {chat.chat.asked.get(row.key)?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
+                {list}
+              </PhoneRowView>
+            ) : (
+              <>
+                <p className="text-ui text-muted">The message it started from is not in this conversation.</p>
+                {list}
+              </>
+            )}
             <p className="flex items-center gap-2 text-meta text-faint" data-remote-thread-count={count}>
               {count === 0 ? 'No replies yet' : count === 1 ? '1 reply' : `${count} replies`}
               <span aria-hidden className="h-px flex-1 bg-border" />

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { COMPANION_TABS, doneKey, followsThread, freshReplies, isQueuedJob, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_THREADS, REMOTE_FEATURE_MARK_UNREAD, type CompanionTab, type PermissionDecision, type QuestionAction, type QuestionReply, type RemoteCompanionCard, type RemotePrompt, type RemoteSessions, type ThreadJob, type WaitingItem, type WaitingList } from '@seshboard/protocol/remote-client';
+import { COMPANION_TABS, doneKey, followsThread, freshReplies, isQueuedJob, replyingIn, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_THREADS, REMOTE_FEATURE_MARK_UNREAD, type CompanionTab, type PermissionDecision, type QuestionAction, type QuestionReply, type RemoteCompanionCard, type RemotePrompt, type RemoteSessions, type ThreadJob, type WaitingItem, type WaitingList } from '@seshboard/protocol/remote-client';
 import { threadJobs, type Results } from '../lib/chatItems.ts';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { companionJobs, companionWaiting, type CompanionJob } from '../lib/companionWork.ts';
@@ -19,6 +19,8 @@ export interface PhoneDetailed {
   client: Client;
   now: number;
   chat: DetailedChat;
+  /** The thread the companion still writes its first answer in, by its root; null: none. */
+  replying: string | null;
   /** The sessions it started, by their id. */
   jobs: ReadonlyMap<string, CompanionJob>;
   /** The same as the shared model names them, for the names in a text. */
@@ -97,7 +99,7 @@ const PUT_OFF = 'The user dismissed this. Go on without an answer, or ask again 
  * before `REMOTE_FEATURE_COMPANION_THREADS` has the same view, without a time in Later, Edit and Following. Null for a
  * session that isn't a companion's chat. `simple`: it shows as one stream, so reading its end reads every thread.
  */
-export function usePhoneDetailed({ client, features, companion, sessions, rows, results, timeOf, loaded, cards, now, simple, onOpenSession }: {
+export function usePhoneDetailed({ client, features, companion, sessions, rows, results, timeOf, loaded, working, cards, now, simple, onOpenSession }: {
   client: Client;
   features: readonly string[];
   companion: ListedCompanion | null;
@@ -107,6 +109,8 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
   timeOf: (key: string) => number | null;
   /** Its conversation is here. */
   loaded: boolean;
+  /** It works on a turn now. */
+  working: boolean;
   cards: readonly RemoteCompanionCard[];
   now: number;
   simple: boolean;
@@ -228,6 +232,7 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
     client,
     now,
     chat: model,
+    replying: replyingIn(model.asks, working),
     jobs,
     threadJobs: named,
     waiting,

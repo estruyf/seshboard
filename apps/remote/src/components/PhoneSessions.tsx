@@ -153,6 +153,17 @@ export function StartedList({ jobs, stands = false }: { jobs: readonly string[];
   );
 }
 
+/** "↳ Started 2 sessions ›", which folds the list under it. */
+export function StartedLine({ count, open, onToggle }: { count: number; open: boolean; onToggle(): void }) {
+  return (
+    <button type="button" onClick={onToggle} aria-expanded={open} className="-ml-1.5 flex min-h-10 items-center gap-1.5 self-start rounded-lg px-1.5 text-ui text-muted active:bg-selected pointer-fine:min-h-7 pointer-fine:hover:bg-border/45" data-remote-thread-started={count}>
+      <CornerDownRight className="size-3.5" aria-hidden />
+      {startedLine(count)}
+      <ChevronRight className={`size-3.5 transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} aria-hidden />
+    </button>
+  );
+}
+
 /** Under the message a thread hangs off: what its turn started, and how much was said since. */
 export function ThreadFoot({ thread }: { thread: ChatThread }) {
   const chat = useDetailedChat();
@@ -160,15 +171,13 @@ export function ThreadFoot({ thread }: { thread: ChatThread }) {
   const count = chat.chat.replies.get(thread.root) ?? 0;
   const fresh = chat.freshOf(thread.root);
   const last = chat.chat.lastAt.get(thread.root);
+  // Its first answer is on its way: say so here, since the thread doesn't open by itself.
+  const replying = chat.replying === thread.root;
   return (
     <div className="-mt-3 flex min-w-0 flex-col items-start" data-remote-thread-foot={thread.root}>
       {thread.jobs.length > 0 && (
         <>
-          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="-ml-1.5 flex min-h-10 items-center gap-1.5 rounded-lg px-1.5 text-ui text-muted active:bg-selected pointer-fine:min-h-7 pointer-fine:hover:bg-border/45" data-remote-thread-started={thread.jobs.length}>
-            <CornerDownRight className="size-3.5" aria-hidden />
-            {startedLine(thread.jobs.length)}
-            <ChevronRight className={`size-3.5 transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} aria-hidden />
-          </button>
+          <StartedLine count={thread.jobs.length} open={open} onToggle={() => setOpen(!open)} />
           {open && (
             <div className="w-full min-w-0 pb-1 pl-5">
               <StartedList jobs={thread.jobs} />
@@ -176,15 +185,15 @@ export function ThreadFoot({ thread }: { thread: ChatThread }) {
           )}
         </>
       )}
-      <button type="button" onClick={() => chat.openThread(thread.root, count === 0)} className="-ml-1.5 flex min-h-10 max-w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-ui active:bg-selected pointer-fine:min-h-7 pointer-fine:hover:bg-border/45" data-remote-thread-replies={count}>
-        {count > 0 ? <BoxFace companion={chat.companion} state="done" size={16} /> : <MessageSquareReply className="size-3.5 text-muted" aria-hidden />}
-        <span className={count > 0 ? 'font-semibold text-accent-ink' : 'text-muted'}>{repliesLabel(count)}</span>
+      <button type="button" onClick={() => chat.openThread(thread.root, count === 0)} className={`flex min-h-10 max-w-full min-w-0 items-center gap-1.5 rounded-lg text-ui active:bg-selected pointer-fine:min-h-7 ${count > 0 || replying ? 'border border-border bg-card px-2.5' : '-ml-1.5 px-1.5 pointer-fine:hover:bg-border/45'}`} data-remote-thread-replies={count} data-remote-thread-replying={replying || undefined}>
+        {count > 0 || replying ? <BoxFace companion={chat.companion} state={replying ? 'working' : 'done'} size={16} /> : <MessageSquareReply className="size-3.5 text-muted" aria-hidden />}
+        {replying ? <span className="truncate text-muted" role="status">{chat.companion.name} is replying…</span> : <span className={count > 0 ? 'font-semibold text-accent-ink' : 'text-muted'}>{repliesLabel(count)}</span>}
         {fresh > 0 && (
-          <span className="rounded-full bg-profile-purple/15 px-1.5 text-meta font-semibold text-profile-purple tabular-nums" data-remote-thread-new={fresh}>
+          <span className="rounded-full bg-profile-purple px-1.5 text-meta font-semibold text-bg tabular-nums" data-remote-thread-new={fresh}>
             {fresh} new
           </span>
         )}
-        {count > 0 && last !== undefined && <span className="truncate text-meta text-faint">last {age(last, chat.now)}</span>}
+        {count > 0 && !replying && last !== undefined && <span className="truncate text-meta text-faint">last {age(last, chat.now)}</span>}
       </button>
     </div>
   );

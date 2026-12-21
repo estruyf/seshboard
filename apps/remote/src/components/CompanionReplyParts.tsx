@@ -107,16 +107,15 @@ export function ReplyButton({ onClick, compact = false }: { onClick: () => void;
   );
 }
 
-/** A reply sent straight to one of its sessions: the quote of the update, then "You → Fix login redirect: …". */
+/** A reply sent straight to one of its sessions, under your name: the quote of the update, then "→ Fix login redirect: …". */
 export function PhoneRelayRow({ relay, companion, onJump, onOpen }: { relay: RemoteCompanionRelay; companion: BoxCompanion | null; onJump: ((key: string) => void) | null; onOpen: ((sessionId: string) => void) | null }) {
   return (
-    <div className="flex justify-end" data-companion-relay={relay.sessionId}>
-      <div className="ml-8 min-w-0 rounded-xl bg-text/6 px-3 py-2 sm:ml-16">
+    <div data-companion-relay={relay.sessionId}>
+      <div className="min-w-0">
         {/* One from a thread's box quotes nothing. */}
         {relay.excerpt && <PhoneQuote to={{ key: relay.quoteKey, who: 'companion', job: null, excerpt: relay.excerpt }} companion={companion} onJump={onJump} className="mb-1.5" />}
         <p className="text-ui break-words text-muted">
-          <span className="font-semibold text-text">You</span>
-          {' → '}
+          {'→ '}
           {onOpen ? (
             <button type="button" onClick={() => onOpen(relay.sessionId)} className="font-semibold text-text underline-offset-2 hover:underline">
               {relay.title}

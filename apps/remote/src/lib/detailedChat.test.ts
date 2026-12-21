@@ -45,7 +45,7 @@ describe('Detailed on the phone', () => {
   it('shows a question under the message it was asked with, not its call or your answer again', () => {
     const open = chatOf(conversation());
     expect(open.asked.get('a4:0')?.map((one) => one.open?.id)).toEqual(['q']);
-    expect(open.inThread('q2').map((row) => row.key)).toEqual(['a2:0', 'a3:0', 'u1', 'a4:0']);
+    expect(open.inThread('q2').map((row) => row.key)).toEqual(['a3:0', 'u1', 'a4:0']);
     const answered = chatOf([...conversation(), message('q3', 'user', 'Answer to “Push it?”: Yes')], { questions: [], handled: [{ ...question, answer: 'Yes', handledAt: 9000 }] });
     expect(answered.asked.get('a4:0')).toMatchObject([{ open: null, answer: 'Yes', editable: 'q' }]);
     expect(answered.inThread('q2').some((row) => row.key === 'q3')).toBe(false);

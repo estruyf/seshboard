@@ -159,7 +159,8 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
   const linked = parseBriefs(attached.text).briefs;
   return (
     <div className="flex flex-col gap-1">
-      <div className="ml-8 rounded-xl border border-border bg-card px-3 py-2 sm:ml-16" data-quote-source data-companion-reply-to={replied?.to.key}>
+      {/* In a companion's Detailed chat your message is a row like the others, with your name over it. */}
+      <div className={reply ? '' : 'ml-8 rounded-xl border border-border bg-card px-3 py-2 sm:ml-16'} data-quote-source data-companion-reply-to={replied?.to.key}>
         {replied && <PhoneQuote to={replied.to} companion={reply?.companion ?? null} onJump={reply?.onJump ?? null} className="mb-2" />}
         {text && (
           <p className="text-body break-words whitespace-pre-wrap">

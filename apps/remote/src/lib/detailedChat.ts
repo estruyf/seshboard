@@ -1,4 +1,4 @@
-import { answeredQuestion, askedWith, mainStream, parseAgentMessage, parseCompanionReply, parsePeerMessage, parseSessionUpdate, readThreads, writeCompanionReply, type AskedHere, type ChatItem, type ChatThread, type ChatThreads, type RemoteCompanion, type RemoteCompanionAsk, type RemoteCompanionCard, type RemoteCompanionRelay, type RemoteMessage, type ThreadLink } from '@seshboard/protocol/remote-client';
+import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parsePeerMessage, parseSessionUpdate, readThreads, stepsUnderWords, writeCompanionReply, type AskedHere, type ChatItem, type ChatThread, type ChatThreads, type RemoteCompanion, type RemoteCompanionAsk, type RemoteCompanionCard, type RemoteCompanionRelay, type RemoteMessage, type ThreadLink } from '@seshboard/protocol/remote-client';
 import { chatItems, stepKey, threadJobs, threadKey, type Results } from './chatItems.ts';
 import type { TranscriptItem } from './steps.ts';
 
@@ -61,6 +61,10 @@ export interface DetailedChat {
   live: string | null;
   /** Its questions, by the key of the row they show at the end of. `''`: none here holds it. */
   asked: ReadonlyMap<string, readonly AskedHere[]>;
+  /** The runs of steps that show under a message of the companion's, as one with it, by its key. */
+  under: ReadonlyMap<string, readonly PhoneRow[]>;
+  /** The first message of each day in the chat, by its key, with its time. */
+  days: ReadonlyMap<string, number>;
   /** The key of a row, for any key inside it (a step of a folded run). */
   rowOf: ReadonlyMap<string, string>;
   /** When the last thing in the chat, and in each thread, happened. */
@@ -99,13 +103,26 @@ export function detailedChat(input: { rows: readonly PhoneRow[]; results: Result
   const onlyAsks = (row: PhoneRow) => row.kind === 'item' && row.item.kind === 'run' && !asked.has(row.key) && row.item.steps.some((step) => step.type === 'tool_use') && row.item.steps.every((step, i) => step.type !== 'tool_use' || cards.has(stepKey(row.key, i)));
   const hidden = new Set(rows.flatMap((row) => ((saysAnswer(row, asked) || onlyAsks(row)) && !asks.threads.has(keyOf(row)) ? [row.key] : [])));
   const keyed = rows.filter((row) => !hidden.has(row.key)).map((row) => ({ key: keyOf(row), row }));
-  const main = mainStream(keyed, asks).map((one) => one.row);
+  // A run a thread hangs off, or a question sits on, keeps its own row.
+  const under = new Map<string, readonly PhoneRow[]>();
+  const movable = (row: PhoneRow) => row.kind === 'item' && row.item.kind === 'run' && !asked.has(row.key) && !threadUnder({ asks }, row);
+  const fold = (list: readonly PhoneRow[]): PhoneRow[] => {
+    const folded = stepsUnderWords(list, (row) => (movable(row) ? 'steps' : row.kind === 'item' && row.item.kind === 'text' ? 'words' : null));
+    for (const [words, steps] of folded.under) {
+      under.set(words.key, steps);
+      const moved = new Set(steps.map((step) => step.key));
+      for (const [key, row] of rowOf) if (moved.has(row)) rowOf.set(key, words.key);
+    }
+    return folded.rows;
+  };
+  const main = fold(mainStream(keyed, asks).map((one) => one.row));
 
   const threads = new Map<string, PhoneRow[]>();
   for (const { key, row } of keyed) {
     const root = asks.threadOf.get(key);
     if (root !== undefined) threads.set(root, [...(threads.get(root) ?? []), row]);
   }
+  for (const [root, list] of threads) threads.set(root, fold(list));
   const byKey = new Map(rows.map((row) => [row.key, row]));
 
   const lastAt = new Map<string, number>();
@@ -124,6 +141,8 @@ export function detailedChat(input: { rows: readonly PhoneRow[]; results: Result
     rootRow: (root) => byKey.get(rowOf.get(root) ?? '') ?? null,
     live: asks.live,
     asked,
+    under,
+    days: chatDays(main, (row) => ({ key: row.key, at: rowAt(row, timeOf) })),
     rowOf,
     lastAt,
     replies,
@@ -178,6 +197,14 @@ export function rowSide(row: PhoneRow): 'you' | 'companion' | null {
   if (row.kind === 'item' && row.item.kind === 'text') return 'companion';
   const text = messageText(row);
   return text === null || parseSessionUpdate(text) || parseAgentMessage(text) || parsePeerMessage(text) ? null : 'you';
+}
+
+/** Who a message is drawn as: you, the companion, or a session (its update, what its agent sent). Null for what is no message. */
+export type RowAuthor = 'you' | 'companion' | 'update';
+export function rowAuthor(row: PhoneRow): RowAuthor | null {
+  if (row.kind === 'relay') return 'you';
+  if (row.kind === 'card') return 'companion';
+  return rowSide(row) ?? (messageText(row) === null ? null : 'update');
 }
 
 /** An answer to one of its questions as its own line would say it twice: the card it folds to says it already. */

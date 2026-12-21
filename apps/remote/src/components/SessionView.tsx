@@ -17,6 +17,7 @@ import type { Client } from './Connected.tsx';
 import { PhoneVisualContext, VisualResizedContext, type PhoneVisualHost } from './PhoneVisual.tsx';
 import { MessageRows, useShowFlash } from './PhoneRows.tsx';
 import { PhoneOverview } from './PhoneOverview.tsx';
+import { PhoneWriting } from './PhoneMessageRow.tsx';
 import { PhoneTabs, PhoneWorkingLine } from './PhoneTabs.tsx';
 import { PhoneThread, type ThreadTarget } from './PhoneThread.tsx';
 import { PhoneWaiting } from './PhoneWaiting.tsx';
@@ -371,7 +372,7 @@ export function SessionView({
   // What it asked companions, its messages to its sessions and its cards, put in by time.
   const rows = useMemo(() => (ownCompanion ? phoneRows(withCompanionAsks(items, companionAsks, new Map(messages.map((m) => [m.uuid, m.timestamp]))), relays, companionCards, timeOf, !hasMore) : []), [ownCompanion === null, items, companionAsks, messages, relays, companionCards, timeOf, hasMore]);
   // A companion's chat as its threads (boards 22 to 24); Simple chat reads its sessions from the same model.
-  const chat = usePhoneDetailed({ client, features, companion: takesAsks ? ownCompanion : null, sessions, rows, results, timeOf, loaded: messages.length > 0, cards: companionCards, now, simple, onOpenSession });
+  const chat = usePhoneDetailed({ client, features, companion: takesAsks ? ownCompanion : null, sessions, rows, results, timeOf, loaded: messages.length > 0, working, cards: companionCards, now, simple, onOpenSession });
   const detail = simple ? null : chat;
   const root = chat?.root ?? null;
   openThread.current = root;
@@ -625,7 +626,7 @@ export function SessionView({
   const parts: RowParts = { results, ends, blocked, live: working ? (items.at(-1)?.key ?? null) : null, companions: companionList, onOpenSession: onOpenSession ?? null, onQuote: quote };
   const tab = detail?.tab ?? 'messages';
   /** What it writes or does now, at the end of the chat, or of the thread its turn is in. */
-  const tail =
+  const writes =
     streaming.kind === 'text' ? (
       <div data-remote-streaming>
         <StreamingMarkdown text={streaming.text} />
@@ -636,6 +637,7 @@ export function SessionView({
     ) : background ? (
       <BackgroundLine text={backgroundLine(session?.background) ?? ''} />
     ) : null;
+  const tail = detail && writes ? <PhoneWriting writing={streaming.kind === 'text'}>{writes}</PhoneWriting> : writes;
   /** Whether a message in Up next is a reply in a thread (in this one, when named). */
   const inThread = (item: QueuedMessage, thread?: string) => {
     const key = parseCompanionReply(item.text)?.to.key ?? null;
