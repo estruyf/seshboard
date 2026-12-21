@@ -1,4 +1,4 @@
-import { canvasChangeCall, companionPhoneJobs, phoneJobState, sameCanvasName, startOfDay, waitingList, type CanvasChangeCall, type PhoneJob, type RemoteCompanion, type RemoteCompanionCard, type RemotePrompt, type RemoteSessions, type WaitingList } from '@seshboard/protocol/remote-client';
+import { canvasChangeCall, companionPhoneJobs, phoneJobState, REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE, sameCanvasName, startOfDay, waitingList, type CanvasChangeCall, type PhoneJob, type RemoteCompanion, type RemoteCompanionCard, type RemotePrompt, type RemoteSessions, type WaitingList } from '@seshboard/protocol/remote-client';
 import type { Results } from './chatItems.ts';
 import { promptKind, promptLine, promptText } from './prompts.ts';
 import type { TranscriptItem } from './steps.ts';
@@ -16,6 +16,8 @@ export interface CompanionJob extends PhoneJob {
   listed: boolean;
   /** The other computer it runs on. */
   where: string | null;
+  /** Why its computer says it can't take a message now (`startedSessions`' `cantSend`). */
+  cantSend: NonNullable<RemoteCompanion['startedSessions']>[number]['cantSend'] | null;
 }
 
 /** Every session it started: those in the list, those in Done, and those on another computer as its own computer last heard. */
@@ -30,7 +32,40 @@ export function companionJobs(companion: Pick<RemoteCompanion, 'started' | 'star
     const state = phoneJobState(status, s.followUp !== undefined, s.doneAt !== undefined || !there);
     return { id: s.id, title: s.title, project: there?.projectName ?? '', status, state, followUp: state === 'follow-up', at: Math.max(s.startedAt, there?.updatedAt ?? 0, s.doneAt ?? 0), startedAt: s.startedAt, lane: s.lane ?? 0, pr: s.pr ?? null, ...(s.summary ? { summary: s.summary } : {}) };
   });
-  return [...jobs, ...elsewhere].map((job) => ({ ...job, pending: known.get(job.id)?.followUp?.label ?? null, listed: listed.has(job.id), where: known.get(job.id)?.computer?.name ?? null }));
+  return [...jobs, ...elsewhere].map((job) => ({ ...job, pending: known.get(job.id)?.followUp?.label ?? null, listed: listed.has(job.id), where: known.get(job.id)?.computer?.name ?? null, cantSend: known.get(job.id)?.cantSend ?? null }));
+}
+
+/**
+ * Why the thread's box can't write to this session now, in a sentence; null when it can. A computer from before
+ * `REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE` takes messages only for the sessions in the phone's list.
+ */
+export function cantMessage(job: Pick<CompanionJob, 'listed' | 'where' | 'cantSend'>, features: readonly string[]): string | null {
+  if (!features.includes(REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE)) return job.listed ? null : job.where ? `Answer it on ${job.where}.` : 'That session is in Done.';
+  switch (job.cantSend) {
+    case null:
+    case undefined:
+      return null;
+    case 'offline':
+      return `${job.where} is offline. You can send when it is back.`;
+    case 'unpaired':
+      return 'The computer it runs on is no longer paired with yours.';
+    case 'older':
+      return `It is in Done on ${job.where}. Update Seshboard there to send to it.`;
+    case 'gone':
+      return 'That session is no longer on your computer.';
+    case 'read-only':
+      return 'Seshboard can only read that session.';
+    // A reason a newer computer has.
+    default:
+      return 'That session can’t take messages now.';
+  }
+}
+
+/** What keeps this message from a session on another computer, which takes words and pictures; null when it can go. */
+export function cantRelay(job: Pick<CompanionJob, 'where'>, message: { text: string; files: number }): string | null {
+  if (!job.where) return null;
+  if (message.files) return `Only pictures can go to a session on ${job.where}. Remove the other files.`;
+  return message.text.trim() ? null : `Add a few words to send pictures to a session on ${job.where}.`;
 }
 
 /** What a session's prompt asks, in a line, and what it wants from you. */

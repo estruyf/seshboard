@@ -218,6 +218,7 @@ import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
 import { companionNewsOf, CompanionStore, companionStarterOf } from './companions/companionStore.ts';
 import { Companions } from './companions/companions.ts';
+import { relayThere } from './companions/relayThere.ts';
 import { turnFollowed } from './companions/turnFollowed.ts';
 import { refusedCall } from './orchestrator/refusedCall.ts';
 import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffBlock, writeCompanionsThere, type CompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
@@ -5691,7 +5692,7 @@ export function createEngine(options: EngineOptions): Engine {
       appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay', delivery: mode, attachments: attachments.length })}\n`);
       if (!there && mode === 'queue') standInEnqueue(sessionId, text, attachments);
     }
-    else if (there) await requireComputers().call(there.computerId, 'session.send', { sessionId: there.sessionId, text, mode, images: attachments, files: [] });
+    else if (there) await relayThere(requireComputers(), sessionId, { text, mode, images: attachments });
     else await sendAsYou({ sessionId, text, attachments, fork: false, mode });
     return companions.recordRelay(id, sessionId, text, quote);
   };

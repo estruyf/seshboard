@@ -5,13 +5,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { generateKeyPair, remoteLinkFragment, RpcError, type ComputerEvent, type ComputersStatus, type RemoteContract, type Handlers } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
-import { ComputerHub, mineOf, offlineMessage, pairingMessage, sameAddress } from './computerHub.ts';
+import { cantSendThere, ComputerHub, mineOf, offlineMessage, pairingMessage, sameAddress } from './computerHub.ts';
 import { LinkError, retryDelay } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
 import { Pairing, type PairingState } from './pairing.ts';
 import { CLOSE, RemoteServer } from './remoteServer.ts';
 import { APP_ORIGIN } from './testPhone.ts';
-import { COMPUTER_STARTED_MAX, REMOTE_DESKTOP_ORIGIN } from '@seshboard/protocol';
+import { COMPUTER_STARTED_MAX, REMOTE_DESKTOP_ORIGIN, REMOTE_FEATURE_SEND_REOPENS } from '@seshboard/protocol';
 import { ComputerStore } from './computerStore.ts';
 
 const cleanups: Array<() => void> = [];
@@ -508,7 +508,7 @@ describe('Other computers', () => {
     b.server.stop();
     await a.until((s) => s.computers[0]?.state === 'offline');
     // Away: the state it last had, not nothing.
-    expect(a.hub.lastSessionOf(id, 'x1')).toMatchObject({ offline: true, asking: true, session: { status: 'working' } });
+    expect(a.hub.lastSessionOf(id, 'x1')).toMatchObject({ offline: true, asking: true, session: { status: 'working' }, cantSend: 'offline' });
   });
 
   it('turns a session there unread here when the turn you sent from here ends, whatever that computer says', async () => {
@@ -548,6 +548,22 @@ describe('Other computers', () => {
     expect(status.computers[0]!.lastSeen).toBeGreaterThanOrEqual(before);
     expect(status.computers[0]!.message).toMatch(/^(Lost the connection to Studio Mac\.|Nothing answers at Studio Mac’s address)/);
     await expect(a.hub.call(status.computers[0]!.id, 'sessions.list', {})).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+});
+
+describe('Whether a session there can take a message from here', () => {
+  const connected = (features: string[] = [REMOTE_FEATURE_SEND_REOPENS]) => ({ kind: 'connected', name: 'mystic', version: '1', features }) as never;
+  it('takes one in its list, and one in Done when that computer reopens it', () => {
+    expect(cantSendThere(connected([]), { session: {} })).toBeNull();
+    expect(cantSendThere(connected(), { session: null })).toBeNull();
+    expect(cantSendThere(connected([]), null)).toBeNull();
+  });
+  it('says why not: away, not paired, too old to reopen it, or only to read', () => {
+    expect(cantSendThere({ kind: 'connecting' } as never, { session: {} })).toBe('offline');
+    expect(cantSendThere({ kind: 'offline' } as never, null)).toBe('offline');
+    expect(cantSendThere({ kind: 'unpaired' } as never, { session: {} })).toBe('unpaired');
+    expect(cantSendThere(connected([]), { session: null })).toBe('older');
+    expect(cantSendThere(connected(), { session: { readOnly: { resumeCommand: 'codex resume' } } })).toBe('read-only');
   });
 });
 

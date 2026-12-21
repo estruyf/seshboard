@@ -172,6 +172,19 @@ export const REMOTE_FEATURE_THREAD_RELAY = 'companion-thread-relay';
 export const REMOTE_FEATURE_COMPANION_RELAY_MODE = 'companion-thread-delivery';
 
 /**
+ * In `hello`'s `features`, to a phone or browser only: `companion.relay` also takes a session the companion started that
+ * is in Done, or on another paired computer (`remote:<computer>:<session>`), and `startedSessions` says which can't take
+ * one now (`cantSend`). Without it the phone sends only to the sessions in its list.
+ */
+export const REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE = 'companion-relay-anywhere';
+
+/**
+ * In `hello`'s `features`: `session.send` takes a session in Done too, and the message reopens it. Without it, a computer
+ * answers "No such session" for one that left its list, so nobody offers to send there.
+ */
+export const REMOTE_FEATURE_SEND_REOPENS = 'session.send.reopens';
+
+/**
  * In `hello`'s `features`: what you have seen of a companion's jobs is the computer's (#424, board 14): `companion.seen`
  * and `companion.markSeen` answer, and `companion.seen` comes when it changes. Without it the phone keeps its own.
  */

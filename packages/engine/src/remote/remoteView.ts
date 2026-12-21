@@ -223,6 +223,11 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
     ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames, options.remoteStarted, prompts, jobFollowUps(options, flags), (id) => {
           const summary = flags.get(id);
           return summary ? jobDoneAt(summary) : null;
+        }, (id) => {
+          const summary = flags.get(id);
+          if (!summary && !listedIds.has(id)) return 'gone';
+          const provider = summary ? otherProviderOf(summary) : null;
+          return provider && options.readOnlyProviders?.has(provider) ? 'read-only' : null;
         }) } : {}),
   };
   if (!options.runs) return { sessions, prompts, ...orchestrators };
@@ -240,7 +245,12 @@ export interface RemoteStarted {
   offline: boolean;
   session: Pick<RemoteSession, 'status' | 'unread' | 'projectName' | 'updatedAt'> | null;
   asking: boolean;
+  /** Why it can't take a message from here now, when something says so. */
+  cantSend?: CantSend;
 }
+
+/** Why a companion's session can't take a message from its thread now (`startedSessions`' `cantSend`). */
+export type CantSend = NonNullable<NonNullable<RemoteCompanion['startedSessions']>[number]['cantSend']>;
 
 /** What a companion's job on this computer still has pending, by companion and session id: its To follow up on the phone. */
 export type JobFollowUps = (companionId: string, sessionId: string) => { kind: 'question' | 'uncommitted' | 'unpushed' | 'next'; label: string } | null;
@@ -285,6 +295,7 @@ export function remoteCompanions(
   prompts: readonly Pick<RemotePrompt, 'sessionId'>[] = [],
   followUps: JobFollowUps = () => null,
   doneAtOf: (sessionId: string) => number | null = () => null,
+  cantSendHere: (sessionId: string) => CantSend | null = () => null,
 ): RemoteCompanion[] {
   const local = new Map(sessions.map((s) => [s.id, s.status]));
   const asking = new Set(prompts.map((p) => p.sessionId));
@@ -331,7 +342,8 @@ export function remoteCompanions(
           : undefined;
         const followUp = s.sessionId.startsWith('remote:') ? null : followUps(c.id, s.sessionId);
         const doneAt = s.sessionId.startsWith('remote:') ? null : doneAtOf(s.sessionId);
-        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.summary ? { summary: s.summary } : {}), ...(s.pr ? { pr: s.pr } : {}), ...(followUp ? { followUp } : {}), ...(doneAt !== null ? { doneAt } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
+        const cantSend = s.sessionId.startsWith('remote:') ? (known ? known.cantSend : 'unpaired') : cantSendHere(s.sessionId);
+        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.summary ? { summary: s.summary } : {}), ...(s.pr ? { pr: s.pr } : {}), ...(followUp ? { followUp } : {}), ...(doneAt !== null ? { doneAt } : {}), ...(cantSend ? { cantSend } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
       }),
       suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
       questions: (c.questions ?? []).slice(-50).map((q) => ({ id: q.id, job: q.job, question: q.question, ...(q.context ? { context: q.context } : {}), choices: q.choices, ...(q.details ? { details: q.details } : {}), ...(q.recommended === undefined ? {} : { recommended: q.recommended }), askedAt: q.askedAt, later: q.state === 'later', ...(q.laterUntil == null ? {} : { laterUntil: q.laterUntil }) })),

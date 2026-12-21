@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
   AGENT_COMPUTER_METHODS,
+  REMOTE_FEATURE_SEND_REOPENS,
   REMOTE_FEATURE_AGENTS_PEER,
   fromBase64Url,
   type AgentLevel,
@@ -29,6 +30,7 @@ import { ComputerStore, shownName, type PairedComputer } from './computerStore.t
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
 import { RemoteReadState } from './remoteReadState.ts';
+import type { CantSend } from './remoteView.ts';
 import { CLOSE } from './remoteServer.ts';
 
 export interface ComputerHubOptions {
@@ -217,13 +219,15 @@ export class ComputerHub {
    * What this computer last heard of a session on a paired one: the computer's name, whether it is away now, and the
    * session as its last list had it (kept while the computer is away, so it is the last state it had), with whether one
    * of its prompts was open. The session is null when no list here had it; the whole is null for a computer not paired.
+   * `cantSend`: why it can't take a message from here now, such as one in Done on a computer that doesn't reopen it.
    */
-  lastSessionOf(id: string, sessionId: string): { computerName: string; offline: boolean; session: RemoteSession | null; asking: boolean } | null {
+  lastSessionOf(id: string, sessionId: string): { computerName: string; offline: boolean; session: RemoteSession | null; asking: boolean; cantSend?: CantSend } | null {
     const entry = this.links.get(id);
     if (!entry) return null;
     const list = entry.seenList;
     const session = list?.sessions.find((s) => s.id === sessionId) ?? null;
-    return { computerName: this.nameOf(id), offline: entry.state.kind !== 'connected', session, asking: !!session && !!list?.prompts.some((p) => p.sessionId === sessionId) };
+    const cantSend = cantSendThere(entry.state, list ? { session } : null);
+    return { computerName: this.nameOf(id), offline: entry.state.kind !== 'connected', session, asking: !!session && !!list?.prompts.some((p) => p.sessionId === sessionId), ...(cantSend ? { cantSend } : {}) };
   }
 
   retry(id: string): void {
@@ -436,6 +440,18 @@ interface LinkEntry {
   peer?: Computer['peer'];
   /** Its updater, while connected (`REMOTE_FEATURE_UPDATE`). */
   update: RemoteAppUpdate | null;
+}
+
+/**
+ * Why a session on a paired computer can't take a message from here now; null when nothing says so. `listed`: what that
+ * computer's last list had of it (null: no list yet). One that left the list is in Done there, which only a computer with
+ * `REMOTE_FEATURE_SEND_REOPENS` reopens for a message.
+ */
+export function cantSendThere(state: LinkState, listed: { session: Pick<RemoteSession, 'readOnly'> | null } | null): CantSend | null {
+  if (state.kind === 'unpaired') return 'unpaired';
+  if (state.kind !== 'connected') return 'offline';
+  if (listed?.session?.readOnly) return 'read-only';
+  return listed && !listed.session && !state.features.includes(REMOTE_FEATURE_SEND_REOPENS) ? 'older' : null;
 }
 
 /** Two addresses of one computer's Remote: the same origin (`https://mac.example.com` and `…/`). */

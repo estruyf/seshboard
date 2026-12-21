@@ -43,6 +43,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Message a companion's sessions on your other computers from your phone.** In a companion's thread, pick one under **To:** and send, with pictures too. Before, the phone said "Answer it on" that computer, and sent nothing. A session in Done takes your message as well, and comes back. One that can't be reached is dimmed, with the reason under it, and what you typed stays in the box when a message doesn't go. The computer your phone is connected to needs this version. The other computer needs it only for sessions in Done there.
 - **Your companions have their own faces everywhere on your phone.** In the menu and the sidebar, each one shows its own body and colour instead of the same robot. So do **Started by**, the cards that need you and the notification switches in Settings.
 - **The / list stays open in a message box for another computer.** When you left the box and came straight back, the list you had just opened with / could close by itself.
 - **Copying a quoted draft as plain text** keeps its paragraphs apart and its list items as `- ` bullets, where a paste used to run the list into the next paragraph and lose the bullets.

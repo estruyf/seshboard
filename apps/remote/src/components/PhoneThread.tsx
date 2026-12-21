@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronLeft } from 'lucide-react';
-import type { CompanionJob } from '../lib/companionWork.ts';
+import { cantMessage, type CompanionJob } from '../lib/companionWork.ts';
 import { threadReply } from '../lib/detailedChat.ts';
 import { useOverlayHistory } from './overlayHistory.ts';
 import { PhoneQuestion } from './PhoneQuestion.tsx';
@@ -105,11 +105,19 @@ export function PhoneThread({ root, parts, compact, tail, foot, box, onRefresh, 
       {started && <StartedList jobs={thread.jobs} stands />}
     </div>
   );
-  const target = (value: string | null, label: string) => (
-    <button key={value ?? ''} type="button" role="radio" aria-checked={to === value} onClick={() => setTo(value)} className={`min-h-9 max-w-48 shrink-0 truncate rounded-lg px-3 text-ui pointer-fine:min-h-7 ${to === value ? 'bg-selected font-semibold text-text' : 'text-muted active:bg-selected'}`} data-remote-thread-target={value ?? 'companion'}>
-      {label}
-    </button>
-  );
+  // One that can't take a message now isn't there to pick, and the line under the names says why.
+  const blocked = jobs.flatMap((job) => {
+    const why = cantMessage(job, chat.features);
+    return why ? [{ job, why }] : [];
+  });
+  const target = (value: string | null, label: string) => {
+    const off = blocked.some(({ job }) => job.id === value);
+    return (
+      <button key={value ?? ''} type="button" role="radio" aria-checked={to === value} disabled={off && to !== value} aria-describedby={off ? 'thread-to-blocked' : undefined} onClick={() => setTo(value)} className={`min-h-9 max-w-48 shrink-0 truncate rounded-lg px-3 text-ui pointer-fine:min-h-7 disabled:text-faint ${to === value ? 'bg-selected font-semibold text-text' : 'text-muted enabled:active:bg-selected'}`} data-remote-thread-target={value ?? 'companion'}>
+        {label}
+      </button>
+    );
+  };
   return (
     <div ref={top} role="dialog" aria-label="Thread" tabIndex={-1} className="absolute inset-0 z-10 flex flex-col bg-bg outline-none" data-remote-thread={root}>
       <header className="safe-top flex items-center gap-2 border-b border-border px-2 pb-2">
@@ -167,6 +175,16 @@ export function PhoneThread({ root, parts, compact, tail, foot, box, onRefresh, 
             <span aria-hidden className="shrink-0 pl-1 text-ui text-muted">To:</span>
             {target(null, chat.companion.name)}
             {jobs.map((job) => target(job.id, job.title))}
+          </div>
+        )}
+        {blocked.length > 0 && (
+          <div id="thread-to-blocked" className="flex flex-col px-1 pb-1 text-meta text-muted" data-remote-thread-blocked>
+            {blocked.map(({ job, why }) => (
+              <p key={job.id} className="flex min-w-0 gap-1">
+                <span className="max-w-2/5 shrink-0 truncate font-semibold">{job.title}</span>
+                <span className="min-w-0">{why}</span>
+              </p>
+            ))}
           </div>
         )}
         {session === null && (

@@ -109,6 +109,7 @@ import {
 } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
+import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { DeviceStore, type RemoteDevice } from './devices.ts';
 import { checkAttachments, promptWithFiles, pruneRemoteFiles, saveRemoteFiles } from './remoteFiles.ts';
 import { notShared, opensThere, scratchpadRoots, sessionFiles, sharesText, type SessionOfFiles, type SharedFile } from './sessionFiles.ts';
@@ -1430,6 +1431,21 @@ export class RemoteHub {
     return summary && project ? { title: summary.title, projectId: projectIdOf(project.root) } : null;
   }
 
+  /**
+   * Where a message from a companion's chat straight to one of its sessions goes: null for a session here, else its
+   * computer's name. One in the list, as `checkSession`; or one this very companion started: here in Done (the send
+   * wakes it), or on a paired computer, by its key. That last only for a phone or browser, so a paired computer doesn't
+   * reach a third one through this one. The other computer still decides whether this one may send there.
+   */
+  private relayPlace(device: RemoteDevice, companionId: string, sessionId: string): string | null {
+    const there = parseRemoteKey(sessionId) !== null;
+    if (!there && this.list().sessions.some((s) => s.id === sessionId)) return null;
+    const companions = this.companions();
+    const started = companions.list().find((c) => c.id === companionId)?.started.some((s) => s.sessionId === sessionId) ?? false;
+    if (!started || (there ? device.kind === 'computer' : !this.options.sources().summaries.some((s) => s.id === sessionId))) throw new RpcError('NOT_FOUND', 'No such session');
+    return there ? (companions.remoteStarted?.(sessionId)?.computerName ?? 'another computer') : null;
+  }
+
   /** A phone may only touch the sessions it can see in its list. */
   private checkSession(sessionId: string): void {
     if (!this.list().sessions.some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
@@ -2082,7 +2098,7 @@ export class RemoteHub {
       'companion.relay': async ({ id, sessionId, text, quote, mode = 'queue', images = [] }) => {
         const relay = this.companions().relay;
         if (!relay) throw new RpcError('NOT_FOUND', 'This computer can’t send a reply straight to a session');
-        this.checkSession(sessionId);
+        const computer = this.relayPlace(device, id, sessionId);
         checkAttachments(images, []);
         try {
           await relay(id, sessionId, text, quote, mode, images);
@@ -2090,7 +2106,8 @@ export class RemoteHub {
           if (error instanceof RpcError) throw error;
           throw new RpcError('INVALID_PARAMS', (error as Error).message);
         }
-        this.log('info', `Remote: ${device.name} replied straight to a companion's session`);
+        this.archivedFromPhone.delete(sessionId);
+        this.log('info', `Remote: ${device.name} replied straight to a companion's session${computer === null ? '' : ` on ${computer}`}`);
         return {};
       },
       'companion.cards': ({ id }) => {

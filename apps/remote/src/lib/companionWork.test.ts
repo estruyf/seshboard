@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CANVAS_RETURNED } from '@seshboard/protocol/client';
-import { waitingCount, type RemoteCompanion, type RemotePrompt, type RemoteSession } from '@seshboard/protocol/remote-client';
-import { canvasChangesOf, companionJobs, companionWaiting, overviewLists, promptWaits } from './companionWork.ts';
+import { REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE, waitingCount, type RemoteCompanion, type RemotePrompt, type RemoteSession } from '@seshboard/protocol/remote-client';
+import { cantMessage, cantRelay, canvasChangesOf, companionJobs, companionWaiting, overviewLists, promptWaits } from './companionWork.ts';
 
 const NOW = new Date(2026, 11, 7, 15, 0).getTime();
 const session = (id: string, status: string) => ({ id, title: `Session ${id}`, projectName: 'app', status, updatedAt: NOW - 1000 }) as RemoteSession;
@@ -26,6 +26,34 @@ describe('a companion’s sessions on the phone', () => {
       ['gone', 'done', null, false, null],
       ['remote:x:y', 'review', null, false, 'mystic'],
     ]);
+  });
+
+  it('offers each of them for a message, and says why where it can’t go', () => {
+    const jobs = companionJobs(companion({ startedSessions: [
+      started('a'), started('gone', { doneAt: NOW - 100 }), started('deleted', { cantSend: 'gone' }),
+      ...(['offline', 'unpaired', 'older', undefined] as const).map((cantSend, i) => started(`remote:x:${i}`, { ...(cantSend ? { cantSend } : {}), computer: { name: 'mystic', offline: cantSend === 'offline', status: 'idle', unread: false, asking: false, projectName: 'site', updatedAt: NOW } })),
+    ] }), sessions);
+    const why = (features: string[]) => Object.fromEntries(jobs.map((job) => [job.id, cantMessage(job, features)]));
+    expect(why([REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE])).toMatchObject({
+      a: null,
+      gone: null,
+      deleted: 'That session is no longer on your computer.',
+      'remote:x:0': 'mystic is offline. You can send when it is back.',
+      'remote:x:1': 'The computer it runs on is no longer paired with yours.',
+      'remote:x:2': 'It is in Done on mystic. Update Seshboard there to send to it.',
+      'remote:x:3': null,
+    });
+    // An older Seshboard takes messages only for the sessions in the list.
+    expect(why([])).toMatchObject({ a: null, gone: 'That session is in Done.', 'remote:x:3': 'Answer it on mystic.' });
+    // A reason a newer computer has still blocks it.
+    expect(cantMessage({ listed: false, where: 'mystic', cantSend: 'asleep' as never }, [REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE])).toBe('That session can’t take messages now.');
+  });
+
+  it('sends words and pictures to a session on another computer, not files or pictures alone', () => {
+    expect(cantRelay({ where: null }, { text: '', files: 1 })).toBeNull();
+    expect(cantRelay({ where: 'mystic' }, { text: 'Go', files: 0 })).toBeNull();
+    expect(cantRelay({ where: 'mystic' }, { text: 'Go', files: 1 })).toMatch(/^Only pictures can go to a session on mystic/);
+    expect(cantRelay({ where: 'mystic' }, { text: ' ', files: 0 })).toMatch(/^Add a few words/);
   });
 
   it('puts what needs you first in Overview, and what finished today under Done today', () => {

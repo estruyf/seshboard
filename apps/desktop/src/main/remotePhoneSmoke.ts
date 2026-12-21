@@ -575,6 +575,63 @@ export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: stri
   });
 }
 
+/**
+ * A companion's session on another computer (scripts/demo-vega.ts), from the phone: the made-up computer pairs with the
+ * Computers list's Studio Mac for this step. In the thread, To has that session, and not the one on a computer that is
+ * no longer paired, with why. A message that computer refuses stays in the box; Send now reaches it there, through the
+ * first computer, and shows in the thread.
+ */
+export function runPhoneRelayElsewhereStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  const elsewhere = process.env.SESHBOARD_SMOKE_PHONE_LINK ? join(dirname(process.env.SESHBOARD_SMOKE_PHONE_LINK), 'elsewhere') : null;
+  const [link] = JSON.parse(process.env.SESHBOARD_SMOKE_STRIP_LINKS ?? '[]') as string[];
+  return onPhone(async (js, win) => {
+    if (!elsewhere || !link) return 'ok: skipped, no made-up computers';
+    const arrived = () => (existsSync(`${link}.sent`) ? readFileSync(`${link}.sent`, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { sessionId: string; text: string; mode: string }) : []);
+    writeFileSync(elsewhere, link);
+    try {
+      const chip = `document.querySelector('[data-remote-companions="chips"] [data-remote-companion="Vega"]')`;
+      if (!(await waitInPage(win, `Boolean(${chip})`, 20_000))) return 'Home has no Vega: the made-up computers did not pair';
+      await js(`${chip}.click()`);
+      const foot = `document.querySelector('[data-remote-session-view] [data-remote-thread-foot="vega-request"] [data-remote-thread-replies]')`;
+      if (!(await waitInPage(win, `!!${foot}`, 5_000))) return 'Vega’s chat has no thread under the request';
+      await js(`${foot}.click()`);
+      const thread = `document.querySelector('[data-remote-thread="vega-request"]')`;
+      const target = (title: string) => `[...${thread}.querySelectorAll('[data-remote-thread-target]')].find((b) => b.innerText.trim() === ${JSON.stringify(title)})`;
+      const there = target('Move the login form there');
+      const gone = target('Try it on the old Mac');
+      if (!(await waitInPage(win, `!!${thread} && !!${there} && !!${gone}`, 3_000))) return 'the thread’s To does not have both sessions';
+      if (!(await js(`!${there}.disabled && ${gone}.disabled && ${thread}.querySelector('[data-remote-thread-blocked]')?.innerText.replace(/\\s+/g, ' ').trim() === 'Try it on the old Mac The computer it runs on is no longer paired with yours.'`))) return `To does not tell the session that can take a message from the one that can’t: ${JSON.stringify(await js(`${thread}.querySelector('[data-remote-thread-blocked]')?.innerText ?? 'no reason'`))}`;
+      await js(`${there}.click()`);
+      const box = `${thread}.querySelector('textarea[data-remote-message]')`;
+      if (!(await waitInPage(win, `${box}?.placeholder === 'Message the session' && !!${thread}.querySelector('[data-remote-send-menu]') && !${thread}.querySelector('[data-remote-stop]')`, 3_000))) return 'the box does not send to the working session there with Queue and Send now';
+      // That computer says no: the reason names it, and the words stay.
+      const field = '[data-remote-thread="vega-request"] textarea[data-remote-message]';
+      await setFieldValue(win, field, 'refuse this, please');
+      await js(`${thread}.querySelector('[data-remote-send="ready"]').click()`);
+      const toasts = "[...document.querySelectorAll('[data-remote-toast]')].map((t) => t.innerText).join(' | ')";
+      if (!(await waitInPage(win, `${toasts}.includes('Studio Mac didn’t take it: That session is open in a terminal.')`, 5_000))) return `a message the other computer refused does not say why: ${JSON.stringify(await js(toasts))}`;
+      if (!(await js(`${box}.value === 'refuse this, please'`))) return 'the refused message did not stay in the box';
+      if (!(await js("[...document.querySelectorAll('[data-remote-toast]')].every((t) => { const r = t.getBoundingClientRect(); const line = t.querySelector('span'); return r.left >= 0 && r.right <= innerWidth && line.scrollWidth <= line.clientWidth; })"))) return 'the reason runs off the screen or is cut off';
+      await shotBoth(win, 'phone-relay-refused');
+      const words = 'Keep the old endpoint until Friday';
+      await setFieldValue(win, field, words);
+      await js(`${thread}.querySelector('[data-remote-send-menu]').click()`);
+      const now = "[...document.querySelectorAll('[role=\"menuitem\"]')].find((i) => i.innerText.includes('Send now'))";
+      if (!(await waitInPage(win, `!!${now}`, 2_000))) return 'More ways to send has no Send now';
+      await js(`${now}.click()`);
+      if (!(await waitInPage(win, `${box}.value === '' && [...${thread}.querySelectorAll('[data-companion-relay^="remote:"]')].some((r) => r.innerText.includes(${JSON.stringify(words)}) && r.innerText.includes('Move the login form there'))`, 8_000))) return `the message does not show in the thread as sent to the session there (${JSON.stringify(await js(toasts))})`;
+      const got = arrived();
+      if (got.length !== 1 || got[0]!.text !== words || got[0]!.mode !== 'now' || !got[0]!.sessionId.endsWith('004')) return `the other computer got ${JSON.stringify(got)}`;
+      await js(`(() => { const s = ${thread}.querySelector('.overflow-y-auto'); s.scrollTop = s.scrollHeight; })()`);
+      await shotBoth(win, 'phone-relay-sent');
+      return 'ok: To had the session on the other computer and not the one on a computer no longer paired, with why; a refused message stayed in the box with that computer’s reason; Send now reached the session there and shows in the thread';
+    } finally {
+      rmSync(elsewhere, { force: true });
+      rmSync(`${link}.sent`, { force: true });
+    }
+  });
+}
+
 /** Closes the phone's window, at the end of the run. */
 export async function closeRemotePhone(): Promise<void> {
   const win = await phone;

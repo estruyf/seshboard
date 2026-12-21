@@ -3,7 +3,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 /**
  * Short news that isn't next to anything on screen (AGENTS.md, Context menus and confirmations): an answer that went
  * through, a commit, "Already answered", an Undo after a swipe. Above the bottom bar, gone after four seconds (six
- * with an Undo, so there is time to reach it).
+ * with an Undo, so there is time to reach it, and for an error, which shows whole).
  */
 export interface Toast {
   id: number;
@@ -44,18 +44,18 @@ export function Toasts() {
 
 function ToastView({ toast: t }: { toast: Toast }) {
   useEffect(() => {
-    const timer = setTimeout(() => dismiss(t.id), t.action ? 6_000 : 4_000);
+    const timer = setTimeout(() => dismiss(t.id), t.action || t.tone === 'error' ? 6_000 : 4_000);
     return () => clearTimeout(timer);
-  }, [t.id, t.action]);
+  }, [t.id, t.action, t.tone]);
   const text = (
     <>
-      <span className={`block truncate text-ui font-semibold ${t.tone === 'error' ? 'text-error' : 'text-text'}`}>{t.text}</span>
+      <span className={`block text-ui font-semibold ${t.tone === 'error' ? 'break-words text-error' : 'truncate text-text'}`}>{t.text}</span>
       {t.detail && <span className="block truncate text-meta text-muted">{t.detail}</span>}
     </>
   );
   if (!t.action) {
     return (
-      <button type="button" onClick={() => dismiss(t.id)} className="toast-in overlay pointer-events-auto max-w-sm rounded-xl px-4 py-2.5 text-left" data-remote-toast>
+      <button type="button" onClick={() => dismiss(t.id)} className="toast-in overlay pointer-events-auto max-w-[min(24rem,calc(100vw-2rem))] rounded-xl px-4 py-2.5 text-left" data-remote-toast>
         {text}
       </button>
     );

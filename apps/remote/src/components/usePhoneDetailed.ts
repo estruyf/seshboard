@@ -17,6 +17,8 @@ const OPEN_THREADS = new Map<string, string>();
 export interface PhoneDetailed {
   companion: ListedCompanion;
   client: Client;
+  /** What its computer can do (`hello`). */
+  features: readonly string[];
   now: number;
   chat: DetailedChat;
   /** The thread the companion still writes its first answer in, by its root; null: none. */
@@ -230,6 +232,7 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
   return {
     companion,
     client,
+    features,
     now,
     chat: model,
     replying: replyingIn(model.asks, working),
