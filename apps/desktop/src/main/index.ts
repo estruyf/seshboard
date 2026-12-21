@@ -21770,7 +21770,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
       await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
     },
   };
-  // Its overview and threads (#424, board 14) add three jobs, a report and a thread's replies to it.
+  // Its thread, Waiting on you and Overview take three sessions, a report and a session's replies.
   await step('companions: New companion from the palette, its row opens its session, start_session asks on a card, Started by on the new session, its jobs', () => runCompanionsStep(win, companionsDeps), { timeoutMs: 120_000 });
   // Needs the companion of the step above.
   await step('companions: Waiting for you, its links, how it works for you, Delete and a companion on Vibe', () => runCompanionsWorkStep(win, companionsDeps), { timeoutMs: 120_000 });
