@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
 import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_STOP_ON_DONE, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type PlainPlaces, type Effort, type RemoteModel, type RemotePermissionMode, type QueuedMessage, type RemotePrompt, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, doneQuestion, inBackground } from '../lib/background.ts';
+import { isAtEnd, scrolledUp } from '../lib/followEnd.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
 import { RunBar, RunPipelineSheet, RunSheet } from './RunParts.tsx';
@@ -39,7 +40,8 @@ import { turnEnds } from '../lib/turns.ts';
 import { answer } from './answer.ts';
 import { CatchUpCard, CatchUpStrip } from './CatchUpCard.tsx';
 import { ChangesSheet, CommitSheet, type ChangesState } from './ChangesSheet.tsx';
-import { FileOpenerContext, useFileResolver } from './fileOpener.ts';
+import { useFileResolver } from './fileOpener.ts';
+import { SessionFiles } from './SessionFiles.tsx';
 import { FileSheet } from './FileSheet.tsx';
 import { useNow } from './SessionList.tsx';
 import { AnchoredMenu, MenuButton, type MenuItem } from './Menu.tsx';
@@ -713,7 +715,7 @@ export function SessionView({
   const asked = card ? turnPrompt(messages, card.turnId) : null;
 
   return (
-    <FileOpenerContext.Provider value={fileOpener}>
+    <SessionFiles client={client} computerId={computerId} sessionId={sessionId} opener={fileOpener}>
     <PhoneVisualContext.Provider value={visualHost}>
     <PhoneDetailedContext.Provider value={chat}>
       <div className="flex h-full bg-bg" style={frame ? { position: 'fixed', left: 0, right: 0, top: frame.top, height: frame.height, zIndex: 20 } : undefined} data-remote-session-view>
@@ -985,7 +987,7 @@ export function SessionView({
       {file && <FileSheet client={client} sessionId={sessionId} path={file} onOpen={setFile} onClose={() => setFile(null)} />}
     </PhoneDetailedContext.Provider>
     </PhoneVisualContext.Provider>
-    </FileOpenerContext.Provider>
+    </SessionFiles>
   );
 }
 
@@ -1103,13 +1105,22 @@ function Transcript({
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  /** Where the conversation was left: its `scrollTop` after its last scroll, or when it was last kept at the end. */
+  const leftAt = useRef(0);
   const [away, setAway] = useState(false);
   const [missed, setMissed] = useState(false);
   const last = messages.at(-1)?.uuid;
-  useLayoutEffect(() => {
+  /**
+   * Keeps the end in view while you follow it, not when you just scrolled up (`scrolledUp`). Also when a visual or an image
+   * grows (`VisualResizedContext`), before the observer below reads where you are.
+   */
+  const keepEnd = useCallback(() => {
     const el = scroller.current;
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  });
+    if (!el || !atEnd.current || scrolledUp(el, leftAt.current)) return;
+    el.scrollTop = el.scrollHeight;
+    leftAt.current = el.scrollTop;
+  }, []);
+  useLayoutEffect(keepEnd);
   useEffect(() => {
     if (!atEnd.current && last) setMissed(true);
   }, [last]);
@@ -1118,9 +1129,10 @@ function Transcript({
     const el = scroller.current;
     // Behind another tab: it has no size, and stays where it was.
     if (!el || !el.clientHeight) return;
-    if (follow || el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
+    if (follow || isAtEnd(el)) {
       // Also past the end: iOS keeps the old offset when the content shrinks, and shows blank space under it.
       el.scrollTop = el.scrollHeight;
+      leftAt.current = el.scrollTop;
       atEnd.current = true;
       setAway(false);
       setMissed(false);
@@ -1152,11 +1164,6 @@ function Transcript({
     el.scrollTop = 0;
     setAway(el.scrollHeight - el.clientHeight >= 80);
   }, [toTop]);
-  // A visual that grows keeps the end in view, before the observer above reads where you are.
-  const onVisualResized = useCallback(() => {
-    const el = scroller.current;
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  }, []);
   // Its end on screen for a moment: read.
   useShowFlash(scroller, folded ? null : (detailed?.flash ?? null), shows);
   const wantsFlash = folded && shows && detailed?.flash != null;
@@ -1178,14 +1185,15 @@ function Transcript({
     else el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   };
   return (
-    <VisualResizedContext.Provider value={onVisualResized}>
+    <VisualResizedContext.Provider value={keepEnd}>
       {strip}
       <div className="relative min-h-0 flex-1">
         <div
           ref={scroller}
           onScroll={(event) => {
             const el = event.currentTarget;
-            atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            atEnd.current = isAtEnd(el);
+            leftAt.current = el.scrollTop;
             setAway(!atEnd.current);
             if (atEnd.current) setMissed(false);
           }}

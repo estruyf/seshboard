@@ -1530,6 +1530,7 @@ export const IMAGE_EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/gif": "gif",
   "image/webp": "webp",
+  "image/svg+xml": "svg",
 };
 
 /** An image from the conversation to save: base64 `data` of `mediaType`, suggested as `fileName`. */

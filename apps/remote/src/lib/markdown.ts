@@ -1,5 +1,5 @@
 import { marked, type Token, type Tokens } from 'marked';
-import { fileRefFromHref, fileRefInCode, findFileRefs, findSessionFiles } from '@seshboard/protocol/remote-client';
+import { drivePathInMarkdown, fileRefFromHref, fileRefInCode, findFileRefs, findSessionFiles, replyImageFile } from '@seshboard/protocol/remote-client';
 
 /**
  * Markdown in Claude's answers, as plain data for React to draw: never HTML. `marked`'s lexer reads the text; this
@@ -9,7 +9,8 @@ import { fileRefFromHref, fileRefInCode, findFileRefs, findSessionFiles } from '
  * An absolute path to a file that previews (`findSessionFiles`) is a `file` node: the session view opens it through
  * the computer (`files.read`), which gives only files of the session's project and files the session made. With `asks`
  * the computer says which paths open (`files.resolve`), so everything with the shape of a path is one: also a relative
- * path in inline code or a link (`src/a.ts:12`), and a file of any kind.
+ * path in inline code or a link (`src/a.ts:12`), and a file of any kind. An image at an absolute path is an
+ * `image` node, read under the same rule (`files.image`); with `asks`, one at a relative path is too.
  */
 
 export type Inline =
@@ -23,6 +24,8 @@ export type Inline =
    * path (a line after it). `link`: the words of a Markdown link to it.
    */
   | { type: 'file'; path: string; code: boolean; text?: string; link?: Inline[] }
+  /** An image in a file on the computer. */
+  | { type: 'image'; path: string; alt: string }
   | { type: 'br' };
 
 export type Block =
@@ -96,7 +99,7 @@ function withFiles(node: Inline, asks: boolean): Inline[] {
   return out;
 }
 
-/** `files`: paths become `file` nodes (not inside a link, whose text is the link's). */
+/** `files`: paths become `file` nodes, and images show (not inside a link, whose text is the link's). */
 function inline(tokens: readonly Token[] | undefined, asks: boolean, files = true): Inline[] {
   const out: Inline[] = [];
   for (const token of tokens ?? []) {
@@ -129,11 +132,12 @@ function inline(tokens: readonly Token[] | undefined, asks: boolean, files = tru
         break;
       }
       case 'image': {
-        // Pictures stay on the computer (and the app's CSP loads none): the alt text, linked when it's on the web.
+        // One on the computer shows; one on the web is its alt text, linked (the app's CSP loads none).
         const t = token as Tokens.Image;
-        const href = safeHref(t.href);
-        const alt = { type: 'text' as const, text: t.text || 'image' };
-        out.push(href ? { type: 'link', href, children: [alt] } : alt);
+        const path = files ? replyImageFile(drivePathInMarkdown(t.raw, t.href) ?? t.href, { relative: asks }) : null;
+        const href = files ? safeHref(t.href) : null;
+        const alt = { type: 'text' as const, text: decodeEntities(t.text) || 'image' };
+        out.push(path ? { type: 'image', path, alt: decodeEntities(t.text) } : href ? { type: 'link', href, children: [alt] } : alt);
         break;
       }
       case 'br':

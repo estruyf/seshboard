@@ -59,6 +59,7 @@ export * from './textLinks.ts';
 export * from './fileRefs.ts';
 export { isAbsolutePath } from './paths.ts';
 export * from './sessionFileLinks.ts';
+export * from './fileImageCache.ts';
 export { SESSION_NOTE_MAX } from './sessionNote.ts';
 export * from './visuals.ts';
 export { liveLine, liveStepOf, shortPath, LIVE_COMMAND_MAX, type LiveStep } from './liveLine.ts';

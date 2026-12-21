@@ -16,6 +16,8 @@ describe('frameSize', () => {
 
   it('leaves a small image at its size and grows a tiny one only to 48px on its short side', () => {
     expect(frameSize('single', { width: 120, height: 80 })).toEqual({ width: 120, height: 80 });
+    expect(frameSize('reply', { width: 2400, height: 1260 })).toEqual({ width: 640, height: 336 });
+    expect(frameSize('reply', { width: 120, height: 80 })).toEqual({ width: 120, height: 80 });
     expect(frameSize('single', tiny)).toEqual({ width: 64, height: 48 });
     expect(frameSize('single', { width: 1, height: 1 })).toEqual({ width: 48, height: 48 });
   });

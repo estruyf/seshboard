@@ -20,9 +20,10 @@ const CACHE_SIZE = 60;
 
 /**
  * An image the lightbox can show: one from the transcript (fetched by its id) or one already in memory, such as
- * an image attached to the message box (`url`, a data URL, with `fileName` to suggest when saving it).
+ * an image attached to the message box (`url`, a data URL, with `fileName` to suggest when saving it). `alt`: what the
+ * reply says it shows.
  */
-export type LightboxImage = ImageRef & { url?: string; fileName?: string };
+export type LightboxImage = ImageRef & { url?: string; fileName?: string; alt?: string };
 
 function useImage(sessionId: string, ref: LightboxImage): { url: string | null; failed: boolean } {
   const connection = useEngineConnection();
@@ -91,8 +92,8 @@ async function copyImage(url: string) {
   }
 }
 
-/** No caption to go on, so describe what kind of image it is ("PNG image, 120 KB"). */
-const describe = (image: ImageRef) => `${image.mediaType.replace(/^image\//, '').toUpperCase()} image, ${formatBytes(image.bytes)}`;
+/** What the reply says it shows, or without that what kind of image it is ("PNG image, 120 KB"). */
+const describe = (image: LightboxImage) => image.alt || `${image.mediaType.replace(/^image\//, '').toUpperCase()} image, ${formatBytes(image.bytes)}`;
 
 /** The pixel size the engine read from the image's header, if it could. */
 const knownSize = (image: ImageRef): Size | null => (image.width && image.height ? { width: image.width, height: image.height } : null);
@@ -262,7 +263,7 @@ export function Lightbox({ sessionId, images, start, returnFocus, onClose }: { s
  * the rest of `gallery` (the message's images) a step away, and can be saved. The frame never grows wider
  * than its column; `more` turns it into the "+N" tile that stands for the images after it.
  */
-export function TranscriptImage({ sessionId, image, variant = 'single', gallery, index = 0, more = 0 }: { sessionId: string; image: ImageRef; variant?: ImageVariant; gallery?: ImageRef[]; index?: number; more?: number }) {
+export function TranscriptImage({ sessionId, image, variant = 'single', gallery, index = 0, more = 0 }: { sessionId: string; image: LightboxImage; variant?: ImageVariant; gallery?: ImageRef[]; index?: number; more?: number }) {
   const { url, failed } = useImage(sessionId, image);
   const [loaded, setLoaded] = useState<Size | null>(null);
   const [open, setOpen] = useState(false);
@@ -311,7 +312,7 @@ export function TranscriptImage({ sessionId, image, variant = 'single', gallery,
           data-tooltip={more ? `${more} more ${more === 1 ? 'image' : 'images'}` : imageFacts(image.mediaType, image.bytes, natural)}
           aria-label={more ? `${description}, and ${more} more: show full size` : `${description}: show full size`}
           className={`relative block overflow-hidden rounded-md border border-border ring-link transition-shadow outline-none hover:ring-2 focus-visible:ring-2 ${url ? '' : 'bg-sidebar'}`}
-          data-transcript-image
+          data-transcript-image={variant === 'reply' ? undefined : true}
           data-image-variant={variant}
           data-lightbox-index={index}
         >

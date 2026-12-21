@@ -8,7 +8,7 @@ import { escapeLoneTags } from './escapeLoneTags.ts';
 import { FileLink } from './FileLink.tsx';
 import { MermaidBlock } from './MermaidBlock.tsx';
 import { isMermaidFence } from './mermaidRender.ts';
-import { ReplyImage } from './ReplyImage.tsx';
+import { InLinkContext, ReplyImage } from './ReplyImage.tsx';
 import { fileRefFromHref, fileUrlTransform, parseFileRef } from './fileRefs.ts';
 import { MathCode, streamingBlocks } from './Maths.tsx';
 import { mathKind } from './maths.ts';
@@ -39,7 +39,7 @@ export const markdownComponents: Components = {
     // The main process opens http(s) links in the browser and blocks everything else.
     const link = (
       <a href={href} target="_blank" rel="noreferrer" className="text-link underline decoration-link/40 underline-offset-2">
-        {children}
+        <InLinkContext.Provider value>{children}</InLinkContext.Provider>
       </a>
     );
     // A link to a file in the project (`[a.ts](src/a.ts#L12)`) opens in the editor instead.
@@ -49,7 +49,7 @@ export const markdownComponents: Components = {
     if (barePath && !fileRef) return <>{children}</>;
     return fileRef ? (
       <FileLink fileRef={fileRef} fallback={barePath ? <>{children}</> : link}>
-        {children}
+        <InLinkContext.Provider value>{children}</InLinkContext.Provider>
       </FileLink>
     ) : (
       link

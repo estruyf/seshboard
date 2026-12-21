@@ -18,7 +18,7 @@
  * `SESHBOARD_DEMO_SIMPLE=1` adds Coach, a companion in Simple chat (`demo-coach.ts`).
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
@@ -26,6 +26,7 @@ import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
 import { NO_GLOBAL_MODEL } from '../packages/engine/src/remote/remoteView.ts';
+import { demoChartPng } from './demo-chart.ts';
 import { openCacheDatabase } from '../packages/engine/src/db/database.ts';
 import { RemoteHub, type RemotePipelines } from '../packages/engine/src/remote/remoteHub.ts';
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
@@ -395,6 +396,17 @@ ${[62, 88, 71, 104, 96, 120, 83].map((n, i) => `<rect x="${20 + i * 88}" y="${15
 <script>document.body.dataset.scripted = 'yes';</script>`;
 const DRAWN = process.env.SESHBOARD_DEMO_VISUAL === '1';
 
+/** A chart Claude saved in the session's scratchpad, where the hub lets a device read it (`sessionFiles.ts`), and shows in its reply. */
+function savedChart(sessionId: string): string {
+  const folder = join(dir, 'claude-501', 'demo', sessionId, 'scratchpad');
+  const path = join(folder, 'requests.png');
+  if (!existsSync(path)) {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path, demoChartPng());
+  }
+  return path;
+}
+
 function transcript(sessionId: string): TranscriptMessage[] {
   if (sessionId === COACH_CHAT) return [...coachMessages];
   if (sessionId === COMPANION_CHAT) return novaTranscript(now);
@@ -454,6 +466,7 @@ function transcript(sessionId: string): TranscriptMessage[] {
         '',
         'See [the RFC](https://www.rfc-editor.org/rfc/rfc6585#section-4) for `429`. <script>alert(1)</script> stays text.',
         '',
+        ...(DRAWN ? [`![Requests per day](${savedChart(sessionId)})`, '', '![The load test](load/peak.png)', ''] : []),
         `My review notes are in ${review}.`,
       ].join('\n'),
       34,
@@ -476,6 +489,7 @@ for (const [path, content] of Object.entries({
   mkdirSync(dirname(join(projectDir, path)), { recursive: true });
   writeFileSync(join(projectDir, path), content);
 }
+writeFileSync(join(projectDir, 'load/peak.png'), demoChartPng());
 const keyFile = join(dir, 'identity.key');
 if (!existsSync(keyFile)) writeFileSync(keyFile, crypto.getRandomValues(new Uint8Array(32)));
 const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
@@ -794,6 +808,8 @@ const hub: RemoteHub = new RemoteHub({
   projects: () => PROJECTS.map((p, order) => ({ ...p, exists: true, added: true, order, defaults: { ...NO_DEFAULTS, branch: null } })),
   profiles: () => ({ profiles: PROFILES, defaultId: 'default' }),
   readTranscript: async (sessionId) => transcript(sessionId),
+  // `native`, as the engine resolves paths: on Windows the other one keeps a short name (`RUNNER~1`) in the temp folder.
+  scratchpadRoots: async () => [realpathSync.native(dir)],
   sessionFolder: () => projectDir,
   watchTranscript: (sessionId, listener) => {
     const set = watchers.get(sessionId) ?? new Set();
