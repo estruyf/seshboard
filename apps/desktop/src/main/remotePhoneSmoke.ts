@@ -660,6 +660,12 @@ export function runPhoneFileStep(shot?: (win: BrowserWindow, name: string) => Pr
     const ofProject = `document.querySelector('${view} [data-remote-reply-image="loaded"] img[alt="The load test"]')`;
     await js(`document.querySelectorAll('${view} [data-remote-reply-image]')[1]?.scrollIntoView({ block: 'center' })`);
     if (!(await waitInPage(win, `${ofProject}?.naturalWidth === 960`, 10_000))) return 'the image of the project did not load';
+    // Scrolling up from the end just as an image loads keeps your place: the scroll's own event comes a frame later.
+    const scroller = `${ofProject}.closest('.overflow-y-auto')`;
+    await js(`${scroller}.scrollTop = ${scroller}.scrollHeight; true`);
+    await settle(win);
+    const place = await js(`(() => { const s = ${scroller}, img = ${ofProject}; s.scrollTop = 0; img.dispatchEvent(new Event('load')); return s.scrollTop; })()`);
+    if (place !== 0) return `an image that loads pulls the conversation back to the end (${String(place)}px)`;
     // A file of the project by its relative path, of a type the app doesn't know; the .env beside it stays text.
     const inProject = `document.querySelector('${view} [data-remote-file-link="load/peak.scn"]')`;
     if (!(await waitInPage(win, `Boolean(${inProject})`, 5_000))) return 'a relative path to a file in the project is not a link';

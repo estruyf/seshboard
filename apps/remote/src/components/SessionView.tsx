@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, Loader
 import { BlockedCard } from './BlockedCard.tsx';
 import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_STOP_ON_DONE, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, doneQuestion, inBackground } from '../lib/background.ts';
+import { isAtEnd, scrolledUp } from '../lib/followEnd.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
 import { RunBar, RunPipelineSheet, RunSheet } from './RunParts.tsx';
@@ -1181,16 +1182,25 @@ function Transcript({
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  /** Where the conversation was left: its `scrollTop` after its last scroll, or when it was last kept at the end. */
+  const leftAt = useRef(0);
   const [away, setAway] = useState(false);
   const [missed, setMissed] = useState(false);
   /** The key of the reply whose turn is open in Read. */
   const [reading, setReading] = useState<string | null>(null);
   const readingEnd = reading ? ends.get(reading) : undefined;
   const last = messages.at(-1)?.uuid;
-  useLayoutEffect(() => {
+  /**
+   * Keeps the end in view while you follow it, not when you just scrolled up (`scrolledUp`). Also when a visual or an image
+   * grows (`VisualResizedContext`), before the observer below reads where you are.
+   */
+  const keepEnd = useCallback(() => {
     const el = scroller.current;
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  });
+    if (!el || !atEnd.current || scrolledUp(el, leftAt.current)) return;
+    el.scrollTop = el.scrollHeight;
+    leftAt.current = el.scrollTop;
+  }, []);
+  useLayoutEffect(keepEnd);
   useEffect(() => {
     if (!atEnd.current && last) setMissed(true);
   }, [last]);
@@ -1198,9 +1208,10 @@ function Transcript({
   const settle = (follow: boolean) => {
     const el = scroller.current;
     if (!el) return;
-    if (follow || el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
+    if (follow || isAtEnd(el)) {
       // Also past the end: iOS keeps the old offset when the content shrinks, and shows blank space under it.
       el.scrollTop = el.scrollHeight;
+      leftAt.current = el.scrollTop;
       atEnd.current = true;
       setAway(false);
       setMissed(false);
@@ -1232,11 +1243,6 @@ function Transcript({
     el.scrollTop = 0;
     setAway(el.scrollHeight - el.clientHeight >= 80);
   }, [toTop]);
-  // A visual that grows keeps the end in view, before the observer above reads where you are.
-  const onVisualResized = useCallback(() => {
-    const el = scroller.current;
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  }, []);
   const toEnd = () => {
     const el = scroller.current;
     if (!el) return;
@@ -1245,14 +1251,15 @@ function Transcript({
     else el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   };
   return (
-    <VisualResizedContext.Provider value={onVisualResized}>
+    <VisualResizedContext.Provider value={keepEnd}>
       {strip}
       <div className="relative min-h-0 flex-1">
         <div
           ref={scroller}
           onScroll={(event) => {
             const el = event.currentTarget;
-            atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            atEnd.current = isAtEnd(el);
+            leftAt.current = el.scrollTop;
             setAway(!atEnd.current);
             if (atEnd.current) setMissed(false);
           }}
