@@ -35,6 +35,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Pair a device after the tunnel's address changed.** Settings › Remote showed only Reconnect a paired device then. Pair a device is next to it now.
 - **Mark as done inside a session works like the sidebar's Done.** A session that still works, waits for you or runs background tasks asks to stop first. Before, it went to Done, kept working and came back to the list when its turn ended. This goes for the palette, the catch-up card and the ⋯ menu of a Copilot or Codex session. A session that failed now goes to Done too.
 - **Done on your phone or for another computer's session asks first too.** A session that still works there asks to stop first. The computer then stops it before it moves it to Done, so it no longer comes back when its turn ends. The computer needs this version too.
 - **Closing a terminal on Windows no longer ends another program.** When its shell had already stopped, Seshboard could end a program that had just started, such as one of its own windows or a Git command, 5 seconds later.
