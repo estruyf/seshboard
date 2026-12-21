@@ -21,11 +21,11 @@ describe('Detailed’s rows', () => {
     return [user('ask', 'Fix the login and the docs'), tool('t1'), starts('a', LOGIN), starts('b', DOCS), says('on it', 'On it.'), report('r1', LOGIN), tool('t2'), says('done', 'Fix login redirect is ready.'), user('hi'), says('hello')];
   };
 
-  it('keeps the request in the chat and what comes of it in its thread', () => {
+  it('keeps the request in the chat, and all that is said and done for it in its thread', () => {
     const made = model(items());
-    expect(made.main.map((row) => row.key)).toEqual(['ask', 'activity:t1', 'on it', 'hi', 'hello']);
-    expect(made.inThread('ask').map((row) => row.key)).toEqual(['r1', 'activity:t2', 'done']);
-    expect(made.replies.get('ask')).toBe(1);
+    expect(made.main.map((row) => row.key)).toEqual(['ask', 'hi', 'hello']);
+    expect(made.inThread('ask').map((row) => row.key)).toEqual(['activity:t1', 'on it', 'r1', 'activity:t2', 'done']);
+    expect(made.replies.get('ask')).toBe(2);
     expect(made.live).toBeNull();
     expect(made.rootRow('ask')?.key).toBe('ask');
   });
@@ -77,8 +77,8 @@ describe('a thread’s pane', () => {
     at = 0;
     const items = [user('one', 'Login'), starts('a', LOGIN), says('s1'), user('two', 'Docs'), starts('b', DOCS), says('s2'), report('r1', LOGIN), says('both', 'Fix login redirect and Update the docs are ready.')];
     const made = model(items);
-    expect(made.inThread('one').map((row) => row.key)).toEqual(['r1', 'both']);
-    expect(threadEntries(made, made.asks.threads.get('two')!).map((entry) => entry.key)).toEqual(['link:both']);
+    expect(made.inThread('one').map((row) => row.key)).toEqual(['activity:a', 's1', 'r1', 'both']);
+    expect(threadEntries(made, made.asks.threads.get('two')!).map((entry) => entry.key)).toEqual(['activity:b', 's2', 'link:both']);
   });
 
   it('sends the companion a reply to its root, also one nobody wrote in yet', () => {

@@ -407,10 +407,10 @@ export function simpleStream<T>(sources: readonly SimpleSource<T>[], options: Si
     }
     out.push(...rows);
   }
-  // A job no call here started goes under the message it hangs off; one from before this conversation has none, and no line.
+  // A job no call here started goes under the message it came after; one from before this conversation has none, and no line.
   for (const job of options.asks?.loose ?? []) {
     if (job.root === null) continue;
-    const root = out.findIndex((row) => row.key === job.root);
+    const root = out.findIndex((row) => row.key === (job.after ?? job.root));
     const row = { kind: 'job' as const, key: `job:${job.id}`, at: job.at, job: job.id, root: job.root };
     let place = root < 0 ? out.length : root + 1;
     while (out[place]?.kind === 'job') place++;

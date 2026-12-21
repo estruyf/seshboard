@@ -36,7 +36,7 @@ const rowsOf = (messages: RemoteMessage[]) => transcriptItems(messages).map((ite
 describe('Detailed on the phone', () => {
   it('keeps the chat to what you asked, and hangs the session’s work off your message', () => {
     const chat = chatOf(conversation());
-    expect(chat.main.map((row) => row.key)).toEqual(['q1', 'a1:0', 'q2', 'a2:0', 'a3:0']);
+    expect(chat.main.map((row) => row.key)).toEqual(['q1', 'a1:0', 'q2']);
     expect(chat.asks.threads.get('q2')?.jobs).toEqual(['login-id']);
     expect(threadUnder(chat, chat.main[2]!)?.root).toBe('q2');
     expect(chat.live).toBe('q2');
@@ -45,7 +45,7 @@ describe('Detailed on the phone', () => {
   it('shows a question under the message it was asked with, not its call or your answer again', () => {
     const open = chatOf(conversation());
     expect(open.asked.get('a4:0')?.map((one) => one.open?.id)).toEqual(['q']);
-    expect(open.inThread('q2').map((row) => row.key)).toEqual(['u1', 'a4:0']);
+    expect(open.inThread('q2').map((row) => row.key)).toEqual(['a2:0', 'a3:0', 'u1', 'a4:0']);
     const answered = chatOf([...conversation(), message('q3', 'user', 'Answer to “Push it?”: Yes')], { questions: [], handled: [{ ...question, answer: 'Yes', handledAt: 9000 }] });
     expect(answered.asked.get('a4:0')).toMatchObject([{ open: null, answer: 'Yes', editable: 'q' }]);
     expect(answered.inThread('q2').some((row) => row.key === 'q3')).toBe(false);
@@ -54,7 +54,7 @@ describe('Detailed on the phone', () => {
   it('puts your message to a session in its thread, and a card in the chat, by time', () => {
     const relay = { id: '1', sessionId: 'login-id', title: 'Login form', text: 'Go on', quoteKey: '', excerpt: '', at: 7500 } as Parameters<typeof phoneRows>[1][number];
     const chat = chatOf(conversation(), {}, [relay], [{ id: 'c', at: 2500, kind: 'notice', title: 'Heads up', state: 'open' } as never]);
-    expect(chat.main.map((row) => row.key)).toEqual(['q1', 'a1:0', cardRowKey('c'), 'q2', 'a2:0', 'a3:0']);
+    expect(chat.main.map((row) => row.key)).toEqual(['q1', 'a1:0', cardRowKey('c'), 'q2']);
     expect(chat.inThread('q2').some((row) => row.key === relayRowKey('1'))).toBe(true);
   });
 
@@ -70,7 +70,7 @@ describe('Detailed on the phone', () => {
     const thread = chat.asks.threads.get('q2')!;
     expect(newInThread(chat, thread, threadSeen('q2', { 'thread:*': 6000 }))).toEqual({ key: 'a4:0', count: 1 });
     expect(newInThread(chat, thread, threadSeen('q2', { 'thread:*': 3000, 'thread:q2': 9000 }))).toBeNull();
-    expect(newInChat(chat, 0)).toEqual({ key: 'a1:0', count: 2 });
+    expect(newInChat(chat, 0)).toEqual({ key: 'a1:0', count: 1 });
     expect(newInChat(chat, 6000)).toBeNull();
   });
 
@@ -91,8 +91,8 @@ describe('Detailed on the phone', () => {
 
   it('knows whose a row is and which session it reports on', () => {
     const chat = chatOf(conversation());
-    expect(chat.main.map(rowSide)).toEqual(['you', 'companion', 'you', null, 'companion']);
-    const update = chat.inThread('q2')[0]!;
+    expect(chat.main.map(rowSide)).toEqual(['you', 'companion', 'you']);
+    const update = chat.inThread('q2').find((row) => row.key === 'u1')!;
     expect([rowSide(update), reportsOn(update), firstLineOf(update)]).toEqual([null, 'login-id', 'Login form']);
   });
 });

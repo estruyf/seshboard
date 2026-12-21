@@ -108,7 +108,6 @@ export function detailedChat(input: { rows: readonly PhoneRow[]; results: Result
   }
   const byKey = new Map(rows.map((row) => [row.key, row]));
 
-  const last = rows.findLast((row) => row.kind === 'item' && row.item.kind === 'message');
   const lastAt = new Map<string, number>();
   const note = (key: string, at: number | null) => at !== null && at > (lastAt.get(key) ?? 0) && lastAt.set(key, at);
   for (const row of main) note(CHAT_SEEN, rowAt(row, timeOf));
@@ -123,7 +122,7 @@ export function detailedChat(input: { rows: readonly PhoneRow[]; results: Result
     main,
     inThread: (root) => threads.get(root) ?? [],
     rootRow: (root) => byKey.get(rowOf.get(root) ?? '') ?? null,
-    live: last ? (asks.threadOf.get(keyOf(last)) ?? null) : null,
+    live: asks.live,
     asked,
     rowOf,
     lastAt,

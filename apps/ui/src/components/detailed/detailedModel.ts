@@ -110,7 +110,6 @@ export function detailedModel(input: {
   }
   close();
 
-  const last = rows.findLast(begins);
   const lastAt = new Map<string, number>();
   const note = (key: string, time: number | null) => time !== null && time > (lastAt.get(key) ?? 0) && lastAt.set(key, time);
   for (const row of main) note(CHAT_SEEN, at(row));
@@ -120,7 +119,7 @@ export function detailedModel(input: {
     replies.set(thread.root, thread.replies.filter((reply) => !hidden.has(reply.key)).length);
   }
 
-  return { asks, main, inThread: (root) => threads.get(root) ?? [], rootRow: (root) => roots.get(root) ?? rows.find((row) => row.key === rowOf.get(root)) ?? null, live: last ? place(last) : null, asked, work, rowOf, lastAt, replies };
+  return { asks, main, inThread: (root) => threads.get(root) ?? [], rootRow: (root) => roots.get(root) ?? rows.find((row) => row.key === rowOf.get(root)) ?? null, live: asks.live, asked, work, rowOf, lastAt, replies };
 }
 
 /** Up to when you have seen a thread: read here, or on the first look at threads at all. */

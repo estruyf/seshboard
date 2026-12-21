@@ -25,9 +25,10 @@ describe('readThreads', () => {
     at = 0;
     const model = read([you('ask'), starts('a', LOGIN), starts('b', DOCS), says('on it', 'Started Fix login redirect and Update the docs.'), report('r1', LOGIN), says('done', 'The redirect is fixed.'), you('hi'), says('hello')], [LOGIN, DOCS]);
     expect([...model.threads.keys()]).toEqual(['ask']);
-    expect(model.threads.get('ask')).toMatchObject({ yours: true, jobs: ['s-login', 's-docs'], items: ['r1', 'done'], replies: [{ key: 'done', yours: false }], elsewhere: [] });
-    // Your request is answered where you asked it; what comes of it is in the thread.
-    expect(model.main).toEqual(['ask', 'a', 'b', 'on it', 'hi', 'hello']);
+    expect(model.threads.get('ask')).toMatchObject({ yours: true, jobs: ['s-login', 's-docs'], items: ['a', 'b', 'on it', 'r1', 'done'], replies: [{ key: 'on it', yours: false }, { key: 'done', yours: false }], elsewhere: [] });
+    // Your request is all the chat keeps: what the companion says and does for it is in the thread.
+    expect(model.main).toEqual(['ask', 'hi', 'hello']);
+    expect(model.live).toBeNull();
   });
 
   it('hangs work the companion started by itself off its own message', () => {
@@ -42,14 +43,18 @@ describe('readThreads', () => {
   it('adds a session started in a thread to that thread', () => {
     at = 0;
     const model = read([you('ask'), starts('a', LOGIN), says('on it'), inThread('more', 'ask', 'Also the docs'), starts('b', DOCS), says('sure', 'Started Update the docs.'), report('r2', DOCS), says('done', 'The docs are done.')], [LOGIN, DOCS]);
-    expect(model.threads.get('ask')).toMatchObject({ jobs: ['s-login', 's-docs'], items: ['more', 'b', 'sure', 'r2', 'done'] });
-    expect(model.main).toEqual(['ask', 'a', 'on it']);
+    expect(model.threads.get('ask')).toMatchObject({ jobs: ['s-login', 's-docs'], items: ['a', 'on it', 'more', 'b', 'sure', 'r2', 'done'] });
+    expect(model.main).toEqual(['ask']);
+    expect(model.live).toBe('ask');
   });
 
   it('puts a message about two threads in the first it names, with a link in the other', () => {
     at = 0;
     const model = read([you('one'), starts('a', LOGIN), says('on one'), you('two'), starts('b', DOCS), says('on two'), report('r1', LOGIN), says('both', 'Update the docs waits for Fix login redirect.')], [LOGIN, DOCS]);
     expect(model.threadOf.get('both')).toBe('two');
+    expect(model.main).toEqual(['one', 'two']);
+    expect(model.threads.get('one')!.items).toEqual(['a', 'on one', 'r1']);
+    expect(model.threads.get('two')!.items).toEqual(['b', 'on two', 'both']);
     expect(model.threads.get('one')!.elsewhere).toMatchObject([{ key: 'both', root: 'two' }]);
     expect(model.threads.get('two')!.elsewhere).toEqual([]);
     expect(model.names.get('both')).toEqual(['s-docs', 's-login']);
@@ -58,8 +63,30 @@ describe('readThreads', () => {
   it('answers in the chat what you ask in the chat, and links to it from the thread', () => {
     at = 0;
     const model = read([you('ask'), starts('a', LOGIN), says('on it'), you('how is it going?'), says('status', 'Fix login redirect runs its tests.')], [LOGIN]);
-    expect(model.main).toContain('status');
+    expect(model.main).toEqual(['ask', 'how is it going?', 'status']);
     expect(model.threads.get('ask')!.elsewhere).toMatchObject([{ key: 'status', root: null }]);
+  });
+
+  it('keeps in the chat a turn of yours that starts nothing', () => {
+    at = 0;
+    const looked: ChatItem = { key: 'look', at: ++at, as: 'work', tool: { id: 'look', name: 'mcp__seshboard__find_sessions', input: {}, result: { text: '[]', isError: false } } };
+    const refused: ChatItem = { key: 'no', at: ++at, as: 'work', tool: { id: 'no', name: 'mcp__seshboard__start_session', input: {}, result: { text: 'The user did not allow it.', isError: true } } };
+    const model = read([you('what went out?'), looked, says('two things'), you('fix it'), refused, says('fine, I will not')], []);
+    expect(model.threads.size).toBe(0);
+    expect(model.main).toHaveLength(6);
+    expect(model.live).toBeNull();
+  });
+
+  it('moves a question asked in the starting turn into the thread', () => {
+    at = 0;
+    const ask: ChatItem = { key: 'q', at: ++at, as: 'work', tool: { id: 'q', name: 'mcp__seshboard__ask_user', input: { question: 'Which evening?', choices: ['Monday', 'Friday'] }, result: { text: 'Asked.', isError: false } } };
+    const items = [you('ask'), starts('a', LOGIN), ask, says('on it')];
+    const model = read(items, [LOGIN]);
+    expect(model.main).toEqual(['ask']);
+    expect(model.threads.get('ask')!.items).toEqual(['a', 'q', 'on it']);
+    // It still waits on you, and shows on the message it was asked with, in the thread.
+    const open = { id: 'open-1', question: 'Which evening?', choices: ['Monday', 'Friday'], job: null, askedAt: 9, later: false };
+    expect(askedWith(items, [open], []).get('on it')).toMatchObject([{ id: 'q', open: { id: 'open-1' } }]);
   });
 
   it('hangs a loose session off the companion’s message before it, or its first words on it', () => {
@@ -72,6 +99,11 @@ describe('readThreads', () => {
     expect(model.loose).toEqual([{ id: 's-green', at: -5, root: 'green' }]);
     expect(model.main).toEqual(['hi', 'hello', 'card', 'green']);
     expect(read([you('hi'), says('hello')], [before]).rootOf.size).toBe(0);
+    // After a request that started sessions: in that request's thread, and in Simple chat under the words it came after.
+    at = 0;
+    const asked = read([you('ask'), starts('a', LOGIN), says('on it'), { ...you('hi'), at: 20 }], [LOGIN, { ...GREEN, startedAt: 9 }]);
+    expect(asked.threads.get('ask')!.jobs).toEqual(['s-login', 's-green']);
+    expect(asked.loose).toEqual([{ id: 's-green', at: 9, root: 'ask', after: 'on it' }]);
   });
 
   it('keeps a reply on any message in a thread of its own, and one you also sent to the chat in both', () => {
@@ -88,8 +120,11 @@ describe('readThreads', () => {
     const asked = (key: string, question: string): ChatItem => ({ key, at: ++at, as: 'work', tool: { id: key, name: 'mcp__seshboard__ask_user', input: { question, choices: ['Yes'] }, result: { text: 'Asked.', isError: false } } });
     const answer = (key: string, question: string, job: ThreadJob | null) => you(key, questionAnswerMessage({ question }, 'Yes', job && { sessionId: job.id, title: job.title }));
     const model = read([you('ask'), starts('a', LOGIN), asked('q1', 'Merge it too?'), says('on it'), answer('a1', 'Merge it too?', LOGIN), says('will do'), report('r', LOGIN), asked('q2', 'Merge now?'), says('ready'), answer('a2', 'Merge now?', null), says('merged')], [LOGIN]);
-    expect(model.main).toEqual(['ask', 'a', 'q1', 'on it', 'a1', 'will do']);
-    expect(model.threads.get('ask')!.items).toEqual(['r', 'q2', 'ready', 'a2', 'merged']);
+    expect(model.main).toEqual(['ask']);
+    expect(model.threads.get('ask')!.items).toEqual(['a', 'q1', 'on it', 'a1', 'will do', 'r', 'q2', 'ready', 'a2', 'merged']);
+    // Asked in the chat, answered in the chat.
+    at = 0;
+    expect(read([you('hi'), asked('q', 'Tea?'), says('hello'), answer('a', 'Tea?', null), says('coming')], []).main).toHaveLength(5);
   });
 
   it('keeps what is about no session in the chat, and a queued start by its call', () => {
@@ -98,7 +133,8 @@ describe('readThreads', () => {
     const model = read([you('ask'), queued, says('queued it'), you('thanks'), says('welcome')], []);
     expect(model.threads.get('ask')!.jobs).toEqual(['queued:q']);
     expect(model.queued.get('queued:q')?.title).toBe('Later work');
-    expect(model.main).toHaveLength(5);
+    expect(model.main).toEqual(['ask', 'thanks', 'welcome']);
+    expect(model.threads.get('ask')!.items).toEqual(['q', 'queued it']);
   });
 
   it('gives Simple chat the same root for each session', () => {

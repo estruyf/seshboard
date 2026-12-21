@@ -13,8 +13,10 @@ import type { PlainTool } from './simpleChat.ts';
  *
  * - The root of a thread is your message when the companion's answer to it started sessions, or the companion's own
  *   message when it started them by itself. A reply in a thread on any other message makes that message a root too.
- * - What you ask in the chat is answered in the chat, also when the answer names a session: the thread then links to
- *   it. Every other word about a session (its reports, your replies in the thread and their answers) is in its thread.
+ * - When you ask for something in the chat and the companion starts sessions for it, all it says, does and asks in that
+ *   turn is in your message's thread, its first answer included. The chat keeps only your message.
+ * - When it starts nothing for it, you get your answer in the chat, also when that names a session: the thread then links
+ *   to it. Every other word about a session (its reports, your replies in the thread and their answers) is in its thread.
  */
 
 /** One item of the conversation, as the model reads it. */
@@ -85,12 +87,17 @@ export interface ChatThreads {
   rootOf: ReadonlyMap<string, string>;
   /** The session each start_session call started, by the call's key (a queued one by its `queued:` id). */
   starts: ReadonlyMap<string, string>;
-  /** The sessions no call in this conversation started, oldest first, with the root they hang off (null: none here). */
-  loose: ReadonlyArray<{ id: string; at: number; root: string | null }>;
+  /**
+   * The sessions no call in this conversation started, oldest first, with the root they hang off (null: none here).
+   * `after`: the companion's message it came after, where Simple chat's one stream has its line; missing: its root.
+   */
+  loose: ReadonlyArray<{ id: string; at: number; root: string | null; after?: string }>;
   /** The starts that still wait in the queue, by their `queued:` id. */
   queued: ReadonlyMap<string, { title: string; at: number }>;
   /** The sessions each of the companion's messages names, in the order it names them. */
   names: ReadonlyMap<string, readonly string[]>;
+  /** The thread the last turn is in, so what the companion writes now goes there; null: the chat. */
+  live: string | null;
 }
 
 /** The tool's own name, without its MCP server's (`mcp__seshboard__start_session`). */
@@ -248,14 +255,21 @@ export function readThreads(items: readonly ChatItem[], jobs: readonly ThreadJob
     if (yours || item.as === 'companion') thread.replies.push({ key: item.key, at: item.at, yours });
   };
 
-  // The last thing the companion said in the chat itself: what a session no call here started hangs off.
+  // The last thing the companion said in the chat itself, or in answer to a request there: what a session no call here
+  // started hangs off (an answer that is in the request's thread: that thread).
   let lastSaid: string | null = null;
+  const after = new Map<string, string>();
   // Sessions older than what is here have no root, until a report on one comes.
   const begins = items.find((item) => item.at !== null)?.at ?? Infinity;
+  let live: string | null = null;
   let nextLoose = loose.findIndex((job) => job.startedAt >= begins);
   const hangLoose = (at: number | null) => {
     // One from before its first words here waits for them.
-    while (lastSaid && at !== null && nextLoose >= 0 && nextLoose < loose.length && loose[nextLoose]!.startedAt <= at) hang(loose[nextLoose++]!.id, lastSaid);
+    while (lastSaid && at !== null && nextLoose >= 0 && nextLoose < loose.length && loose[nextLoose]!.startedAt <= at) {
+      const { id } = loose[nextLoose++]!;
+      if (!rootOf.has(id) && threadOf.has(lastSaid)) after.set(id, lastSaid);
+      hang(id, threadOf.get(lastSaid) ?? lastSaid);
+    }
   };
 
   for (let from = 0; from < items.length; ) {
@@ -275,6 +289,10 @@ export function readThreads(items: readonly ChatItem[], jobs: readonly ThreadJob
       if (home && opening.chat) inChat.add(first.key);
     } else if (opening.by === 'answer') home = threadOf.get(opening.asked) ?? null;
     else if (opening.by === 'job') home = rootOf.get(opening.job) ?? null;
+
+    // A request of yours that starts sessions is answered in the thread it makes; one that starts nothing, in the chat.
+    const request = opening.by === 'you' && turn.some((item) => item.tool !== undefined && starts.has(item.key));
+    if (request) home = first.key;
 
     const yours = opening.by === 'you' || opening.by === 'reply' || opening.by === 'answer';
 
@@ -309,7 +327,7 @@ export function readThreads(items: readonly ChatItem[], jobs: readonly ThreadJob
         waiting = null;
         return null;
       }
-      // In the chat you get your answer there, and in a thread you get it there, whatever it names.
+      // You get your answer where your turn is, the chat or a thread, whatever it names.
       if (yours) return home;
       return named.map((job) => rootOf.get(job)).find((root) => root !== undefined) ?? home;
     });
@@ -322,7 +340,7 @@ export function readThreads(items: readonly ChatItem[], jobs: readonly ThreadJob
       hangLoose(item.at);
       const place = item.as === 'message' ? home : [places[i], near(i, 1), near(i, -1), home].find((one) => one !== undefined)!;
       put(item, place);
-      if ((item.as === 'companion' || item.as === 'card') && !threadOf.has(item.key)) lastSaid = item.key;
+      if ((item.as === 'companion' || item.as === 'card') && (request || !threadOf.has(item.key))) lastSaid = item.key;
       if (item.as !== 'companion') return;
       // Its other sessions' threads say where this is. A thread this turn itself hangs off needs no link to its own answer.
       const here = place;
@@ -332,9 +350,10 @@ export function readThreads(items: readonly ChatItem[], jobs: readonly ThreadJob
         threadAt(root).elsewhere.push({ key: item.key, at: item.at, root: here });
       }
     });
+    if (first.as === 'message') live = home;
   }
   hangLoose(Infinity);
-  return { threads, threadOf, inChat, rootOf, starts, queued, names, loose: loose.map((job) => ({ id: job.id, at: job.startedAt, root: rootOf.get(job.id) ?? null })) };
+  return { threads, threadOf, inChat, rootOf, starts, queued, names, live, loose: loose.map((job) => ({ id: job.id, at: job.startedAt, root: rootOf.get(job.id) ?? null, ...(after.has(job.id) ? { after: after.get(job.id)! } : {}) })) };
 }
 
 /** One of its questions, where it was asked. */

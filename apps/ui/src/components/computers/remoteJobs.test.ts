@@ -39,9 +39,9 @@ describe('a companion on another computer', () => {
     const relays = remoteRelays('mac', companion, [{ id: 'r', sessionId: 'job-b', text: 'Go on', title: 'Cache tiles', at: 6, quoteKey: '', excerpt: '' }]);
     const flow = remoteFlow(items, [], [], relays, true);
     const model = detailedModel({ ...flow, jobs: known.threadJobs, questions: known.questions, handled: [], now: 7 });
-    expect(model.main.map((row) => row.key)).toEqual(['ask', 'activity:a', 'on it']);
+    expect(model.main.map((row) => row.key)).toEqual(['ask']);
     expect(model.asks.threads.get('ask')?.jobs).toEqual(['remote:mac:job-a', 'remote:mac:job-b']);
-    expect(model.inThread('ask').map((row) => row.key)).toEqual(['report', 'done', 'companion-relay:r']);
+    expect(model.inThread('ask').map((row) => row.key)).toEqual(['activity:a', 'on it', 'report', 'done', 'companion-relay:r']);
     expect(model.asked.get('done')?.[0]).toMatchObject({ id: 'q', question: 'Ship?' });
   });
 
