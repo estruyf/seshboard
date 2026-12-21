@@ -83,6 +83,8 @@ describe('companions in the UI', () => {
 
     it('finds them by their computer’s name too', () => {
       expect(companionOptions(local, 'invol', 's-1', [innie, sleepy]).map((o) => o.name)).toEqual(['Innie']);
+      // Your own order holds across computers; one it doesn't have goes last.
+      expect(companionOptions(local, '', 's-1', [innie, sleepy], [innie.key]).map((o) => o.name)[0]).toBe('Innie');
     });
 
     it('reads a message to one, and keeps @Nova for the one here', () => {

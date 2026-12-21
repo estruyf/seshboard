@@ -37,6 +37,7 @@ import { runChangesReloadStep } from './changesReloadSmoke.ts';
 import { runWorkflowFromDiskStep, runWorkflowViewStep } from './workflowSmoke.ts';
 import { runAgentCommandStep } from './backgroundTasksSmoke.ts';
 import { edgesOf, finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, runPersonasStep, type CompanionsSmoke } from './companionsSmoke.ts';
+import { runCompanionOrderStep, type CompanionOrderSmoke } from './companionOrderSmoke.ts';
 import { transcriptWriter } from './companionSmokeParts.ts';
 import { remoteSimpleChatCheck, runSimpleChatStep } from './simpleChatSmoke.ts';
 import { runThreadsStep } from './threadsSmoke.ts';
@@ -7350,6 +7351,26 @@ async function runOtherComputerStep(win: BrowserWindow): Promise<string> {
   // and the next steps pair the same computer again (on CI: a row that says Updated, or no Update button to read).
   if (!result.startsWith('ok')) await forgetSmokeComputers(win, '[data-saved-prompt-row="smoke-remote-prompt"]');
   return result;
+}
+
+/** Pairs the demo's second computer in Settings › Remote: its id, null when there is none, or what went wrong. */
+async function pairSmokeComputer(win: BrowserWindow): Promise<{ id: string } | string | null> {
+  const linkFile = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
+  if (!linkFile) return null;
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const link = await freshComputerLink(linkFile);
+  if (!link) return 'the second computer wrote no pairing link';
+  if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await js("document.querySelector('[data-open-settings]')?.click()");
+  if (!(await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000))) return 'Settings has no Remote section';
+  await js("document.querySelector('[data-settings-section=\"remote\"]').click()");
+  if (!(await waitInPage(win, "document.querySelector('[data-computers-link]')", 5_000))) return 'Settings › Remote has no field for another computer’s link';
+  await setFieldValue(win, '[data-computers-link]', link);
+  await js("document.querySelector('[data-computers-add]').click()");
+  if (!(await waitInPage(win, "document.querySelector('[data-computer][data-computer-state=\"connected\"]')", 20_000))) return 'the second computer did not connect';
+  const id = (await js("document.querySelector('[data-computer]').dataset.computer")) as string;
+  pressKey(win, 'Escape');
+  if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000))) await js("document.querySelector('[data-close-settings]')?.click()");
+  return { id };
 }
 
 /** Puts Settings back after a computers step that failed midway: its saved prompt deleted, every paired computer removed. */
@@ -22054,6 +22075,24 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await finishCompanionsSteps(win, companionsDeps);
   await step('companions: Simple chat from Personal and Settings, bubbles, one plain line for its tools, its job on one line, chips answer its question', () => runSimpleChatStep(win, companionsDeps), { timeoutMs: 120_000 });
   await step('companions: Detailed, one request with two sessions is one thread under its message, Waiting on you, Later and Overview', () => runThreadsStep(win, companionsDeps), { timeoutMs: 120_000 });
+  const companionOrderDeps: CompanionOrderSmoke = {
+    ...companionsDeps,
+    pair: () => pairSmokeComputer(win),
+    forget: async () => {
+      if (await win.webContents.executeJavaScript("!!document.querySelector('[data-companion-remote-row]')")) await forgetSmokeComputers(win, '[data-saved-prompt-row="smoke-remote-prompt"]');
+    },
+    // The app opens one window with a sidebar (a pop-out has no list of companions), so the second one is made here.
+    secondWindow: () => {
+      const second = new BrowserWindow({ width: 1100, height: 760, show: false, ...titleBar(), backgroundColor: windowBackground(), webPreferences: webPreferences() });
+      second.once('ready-to-show', () => presentWindow(second));
+      loadRenderer(second);
+      return second;
+    },
+    reload: () => reloadForSmoke(win),
+    order: () => preferences.get().companionOrder,
+    clearOrder: () => updatePreferences({ companionOrder: [] }),
+  };
+  await step('companions: your own order in the sidebar, by drag, Move up and ⌥↑, in a second window and after a reload', () => runCompanionOrderStep(win, companionOrderDeps), { timeoutMs: 120_000 });
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
   await step('compacting: the status stays after switching to another session and back', () => runCompactingStep(win));

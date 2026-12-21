@@ -47,7 +47,7 @@ import { useReadOnlyFork } from '../../state/githubOriginStore.ts';
 import { inWorktree } from '../worktree/branchMenu.ts';
 import type { PaletteContext, PaletteGit, PaletteSession, PaletteView } from './paletteContext.ts';
 import { useComputers } from '../../state/computersStore.ts';
-import { useCompanions } from '../../state/companionsStore.ts';
+import { useOrderedCompanions } from '../../state/companionOrder.ts';
 import { companionTerminalFolder } from '../../state/companionTools.ts';
 import { useCompanionTools } from '../../state/companionToolsStore.ts';
 import { localSessionId } from '../../state/remoteSelection.ts';
@@ -148,7 +148,7 @@ export function usePaletteContext(): PaletteContext {
   const boxes = useComposerTargets((s) => s.boxes);
   const editors = useHosts((s) => s.editors);
   const computers = useComputers((s) => s.status?.computers);
-  const companions = useCompanions((s) => s.companions);
+  const companions = useOrderedCompanions();
   const listedProjects = useProjects((s) => s.listed);
   const toolPicks = useCompanionTools((s) => s.picks);
   const lastWritten = useLastWritten((s) => s.paths);

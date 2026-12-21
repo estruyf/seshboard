@@ -1,13 +1,15 @@
 import { panelStateLine } from '@seshboard/protocol/client';
 import { MoreHorizontal, Plus } from 'lucide-react';
-import { useMemo, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useMemo, useState, type ComponentProps, type KeyboardEvent, type MouseEvent } from 'react';
 import type { Computer } from '@seshboard/protocol/client';
-import { companionProjectsLine, railPinCount, railPinKeys, railPinned, type NamedCompanion } from '@seshboard/protocol/client';
+import { companionProjectsLine, inCompanionOrder, railPinCount, railPinKeys, railPinned, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useCanvasPanels } from '../../state/canvasPanelStore.ts';
 import { companionAvatarState, companionRowState, companionsFoldSummary, type CompanionsFoldSummary } from '../../state/companions.ts';
 import { useSidebarSections } from '../../state/sidebarSectionsStore.ts';
-import { matches } from '../../lib/shortcuts.ts';
+import { formatKeys, matches, shortcutById } from '../../lib/shortcuts.ts';
+import { moveCompanionTo, resetCompanionOrder, useCompanionOrder } from '../../state/companionOrder.ts';
+import { moveTarget } from '../../state/queue.ts';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { useComputers } from '../../state/computersStore.ts';
 import { pinOf, remoteCompanionEntries, remoteCompanionState, type RemoteCompanionEntry } from '../../state/remoteCompanions.ts';
@@ -24,7 +26,8 @@ import { CompanionIndicatorView } from './CompanionIndicatorView.tsx';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
-import { Menu, useMenu } from '../Menu.tsx';
+import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
+import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { useOpenIn } from '../OpenInButton.tsx';
 import { Button } from '../ui/Button.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
@@ -34,7 +37,8 @@ import { CompanionAvatar } from './CompanionAvatar.tsx';
  * started are doing. A click opens its session; its menu edits it, opens its notes or deletes it. Shown once there is
  * a companion; New companion is in the palette and the + on the section's heading. Its heading folds it like the list's
  * sections (saved with theirs); folded, the heading counts the companions and marks those that need you, work or have a
- * new reply.
+ * new reply. Drag a row, or ⌥↑ ⌥↓ on it, to put them in your own order, other computers' among them
+ * (`state/companionOrder.ts`): then they stay put whatever they are doing.
  */
 export function CompanionsSection() {
   const companions = useCompanions((s) => s.companions);
@@ -57,6 +61,18 @@ export function CompanionsSection() {
       ]),
     [companions, remote, statusOf, asksOf],
   );
+  const order = useCompanionOrder();
+  const rows = useMemo(
+    () => inCompanionOrder<SectionRow>([...companions.map((c) => ({ key: c.id, name: c.name, companion: c })), ...remote.map((entry) => ({ key: entry.key, name: entry.name, entry }))], order, (row) => row.key),
+    [companions, remote, order],
+  );
+  const keys = rows.map((row) => row.key);
+  const [announcement, setAnnouncement] = useState('');
+  const move = (key: string, to: number) => {
+    moveCompanionTo(keys, key, to);
+    setAnnouncement(`${rows.find((row) => row.key === key)?.name} moved to position ${to + 1} of ${keys.length}`);
+  };
+  const drag = useQueueDrag({ ids: () => keys, move, mime: 'application/x-seshboard-companion' });
   if (!companions.length && !remote.length) return null;
   const toggle = (all: boolean) => {
     const sections = useSidebarSections.getState();
@@ -69,6 +85,27 @@ export function CompanionsSection() {
     event.preventDefault();
     useSidebarSections.getState().setOpen('companions', event.key === 'ArrowRight');
   };
+  /** ⌥↑ ⌥↓ on a row: it moves, and keeps the focus where it lands. */
+  const onRowKeyDown = (event: KeyboardEvent, key: string) => {
+    if (!matches(event.nativeEvent, 'companions.move')) return;
+    event.preventDefault();
+    const to = moveTarget(keys, key, event.key === 'ArrowUp' ? -1 : 1);
+    if (to === null) return;
+    move(key, to);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-sidebar-companions] [data-companion-key="${CSS.escape(key)}"]`)?.focus());
+  };
+  /** Move up, Move down and the way back to the default, in every row's menu. */
+  const orderEntries = (key: string): MenuEntry[] => {
+    const step = (label: string, by: -1 | 1, hint: string, data: string): MenuEntry => {
+      const to = moveTarget(keys, key, by);
+      return { label, hint: formatKeys(hint), disabled: to === null, onSelect: () => to !== null && move(key, to), data: { 'data-companion-move': data } };
+    };
+    return [
+      ...(keys.length > 1 ? [step('Move up', -1, MOVE_UP, 'up'), step('Move down', 1, MOVE_DOWN, 'down')] : []),
+      ...(order ? [{ label: 'Use the default order', onSelect: resetCompanionOrder, data: { 'data-companion-order-reset': true } }] : []),
+    ];
+  };
+  const place = (key: string): RowPlace => ({ key, drag: keys.length > 1 ? drag.props(key) : null, dragging: drag.dragging === key, mark: drag.markFor(key), onKeyDown: (event) => onRowKeyDown(event, key), menu: () => orderEntries(key) });
   return (
     <section aria-label="Companions" className="shrink-0 px-2 pb-1.5" data-sidebar-companions data-open={open}>
       <div className="group/companions-head flex h-7 items-center pr-1 pl-3">
@@ -94,17 +131,36 @@ export function CompanionsSection() {
       </div>
       {open && (
         <ul className="flex flex-col">
-          {companions.map((c) => (
-            <CompanionRow key={c.id} companion={c} statusOf={statusOf} />
-          ))}
-          {remote.map((entry) => (
-            <RemoteCompanionRow key={entry.key} entry={entry} />
-          ))}
+          {rows.map((row) =>
+            row.companion ? <CompanionRow key={row.key} companion={row.companion} statusOf={statusOf} place={place(row.key)} /> : <RemoteCompanionRow key={row.key} entry={row.entry} place={place(row.key)} />,
+          )}
         </ul>
       )}
+      <p role="status" aria-live="polite" className="sr-only" data-companions-announcement>
+        {announcement}
+      </p>
     </section>
   );
 }
+
+/** A companion here, or one on another computer, by its key in the order. */
+type SectionRow = { key: string; name: string } & ({ companion: NamedCompanion; entry?: undefined } | { companion?: undefined; entry: RemoteCompanionEntry });
+
+const [MOVE_UP, MOVE_DOWN] = shortcutById('companions.move').keys as [string, string];
+
+/** What a row needs to take part in the order: its drag, the line where another would land, its keys and its menu's items. */
+interface RowPlace {
+  key: string;
+  /** Null for the only companion: there is nowhere to drag it. */
+  drag: Pick<ComponentProps<'li'>, 'draggable' | 'onDragStart' | 'onDragEnd' | 'onDragOver' | 'onDragLeave' | 'onDrop'> | null;
+  dragging: boolean;
+  mark: 'before' | 'after' | null;
+  onKeyDown(event: KeyboardEvent): void;
+  menu(): MenuEntry[];
+}
+
+/** The line where the dragged companion would land, as in the queue and the projects. */
+const DropLine = ({ mark }: { mark: 'before' | 'after' | null }) => mark && <span aria-hidden className={`pointer-events-none absolute inset-x-2 z-10 h-0.5 rounded-full bg-accent-ink ${mark === 'before' ? '-top-px' : '-bottom-px'}`} data-companion-drop={mark} />;
 
 const hasMarks = (summary: CompanionsFoldSummary) => summary.needsYou + summary.working + summary.unread > 0;
 
@@ -148,7 +204,7 @@ function useRailPinKeys(): string[] {
  * computer ("on involv-elio"). A click opens its chat there. While the computer is offline it stays, dimmed, with the
  * last state it had. Its menu pins it to the rail; edit, pause and the rest are on that computer.
  */
-function RemoteCompanionRow({ entry }: { entry: RemoteCompanionEntry }) {
+function RemoteCompanionRow({ entry, place }: { entry: RemoteCompanionEntry; place: RowPlace }) {
   const selected = useShownRowId() === entry.rowId && entry.rowId !== null;
   const mode = useCompanionMotionMode();
   const { indicator, face, state } = useMemo(() => remoteCompanionState(entry, mode), [entry, mode]);
@@ -165,16 +221,19 @@ function RemoteCompanionRow({ entry }: { entry: RemoteCompanionEntry }) {
     menu.openAt(event.clientX, event.clientY);
   };
   return (
-    <li className={`group/companion relative ${entry.offline ? 'opacity-60' : ''}`}>
+    <li className={`group/companion relative ${place.dragging ? 'rounded-lg opacity-60 shadow-lg' : entry.offline ? 'opacity-60' : ''}`} {...place.drag}>
+      <DropLine mark={place.mark} />
       <button
         type="button"
         onClick={open}
         onContextMenu={openMenu}
+        onKeyDown={place.onKeyDown}
         aria-disabled={!entry.rowId || undefined}
         aria-current={selected || undefined}
         aria-label={`${entry.name}, on ${entry.computerName}, ${line}${state.unread ? ', unread' : ''}`}
         className={`flex w-full min-w-0 items-center gap-2 rounded-lg py-1 pr-8 pl-2.5 text-left aria-disabled:cursor-default ${selected ? 'bg-selected' : 'hover:bg-border/45'}`}
         data-companion-remote-row={entry.name}
+        data-companion-key={place.key}
         data-companion-computer={entry.computerId}
         data-companion-state={entry.offline ? 'offline' : (state.status ?? 'none')}
         data-companion-face={face}
@@ -218,6 +277,7 @@ function RemoteCompanionRow({ entry }: { entry: RemoteCompanionEntry }) {
             pinned
               ? { label: 'Unpin from rail', onSelect: () => unpinRemoteCompanion(entry.key), data: { 'data-companion-rail-pin': 'unpin' } }
               : { label: 'Pin to rail', end: <span className="text-meta text-faint tabular-nums">{railPinCount(pins)}</span>, onSelect: () => pinRemoteCompanion(pinOf(entry)), data: { 'data-companion-rail-pin': 'pin' } },
+            ...place.menu(),
           ]}
         />
       )}
@@ -228,7 +288,7 @@ function RemoteCompanionRow({ entry }: { entry: RemoteCompanionEntry }) {
 /** The sessions waiting on you named under a companion's row; more say how many and open the companion. */
 const NEEDS_SHOWN = 2;
 
-function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; statusOf: (sessionId: string) => RowStatus | undefined }) {
+function CompanionRow({ companion, statusOf, place }: { companion: NamedCompanion; statusOf: (sessionId: string) => RowStatus | undefined; place: RowPlace }) {
   const selected = useSessions((s) => companion.sessionId !== null && s.selectedId === companion.sessionId);
   const starting = useCompanions((s) => s.starting.has(companion.id));
   const projects = useProjects((s) => s.projects);
@@ -257,16 +317,19 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
     menu.openAt(event.clientX, event.clientY);
   };
   return (
-    <li className="group/companion relative">
+    <li className={`group/companion relative ${place.dragging ? 'rounded-lg opacity-60 shadow-lg' : ''}`} {...place.drag}>
+      <DropLine mark={place.mark} />
       <button
         type="button"
         onClick={() => void openCompanion(companion.id, true)}
         onContextMenu={openMenu}
+        onKeyDown={place.onKeyDown}
         aria-busy={starting || undefined}
         aria-current={selected || undefined}
         aria-label={`${companion.name}, ${where}, ${line}${state.unread ? ', unread' : ''}`}
         className={`flex w-full min-w-0 items-center gap-2 rounded-lg py-1 pr-8 pl-2.5 text-left ${selected ? 'bg-selected' : 'hover:bg-border/45'}`}
         data-companion-row={companion.name}
+        data-companion-key={place.key}
         data-companion-state={state.status ?? 'none'}
         data-companion-face={face}
         data-companion-unread={state.unread || undefined}
@@ -347,6 +410,7 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
                   onSelect: () => pinCompanion(companion.id),
                   data: { 'data-companion-rail-pin': 'pin' },
                 },
+            ...place.menu(),
             // Its folder: the index (notes.md) and the topic files (notes/).
             { label: 'Open notes', onSelect: () => void openIn(companion.folder).catch((e: Error) => toast(`Could not open the notes: ${e.message}`)), data: { 'data-companion-notes': true } },
             'separator',

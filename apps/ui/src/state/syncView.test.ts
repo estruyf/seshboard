@@ -114,6 +114,7 @@ describe('sync wording', () => {
     const pins = [{ computerId: 'pc-1', id: 'c-1', name: 'Innie', computerName: 'involv-elio', appearance: 'face', body: 'blob', color: 'violet' }];
     const synced = syncedPreferences({ navRailRemoteCompanions: pins, navRailOrder: ['home', 'sessions', '@pc-1:c-1', '@a', 'browser'] });
     expect(synced.navRailRemoteCompanions).toBeUndefined();
+    expect(syncedPreferences({ companionOrder: ['pc-1:c-1', 'c-2'] })).toEqual({});
     expect(synced.navRailOrder).toEqual(['home', 'sessions', 'browser']);
     expect(withLocalCompanionSlots(['home', 'browser', 'sessions'], ['home', 'sessions', '@pc-1:c-1', '@a', 'browser'])).toEqual(['home', 'browser', 'sessions', '@pc-1:c-1', '@a']);
     expect(preferencesFromSync({ navRailRemoteCompanions: [], navRailOrder: ['home', 'sessions'] }, { navRailOrder: ['home', '@pc-1:c-1', 'sessions'] })).toEqual({ navRailOrder: ['home', '@pc-1:c-1', 'sessions'] });

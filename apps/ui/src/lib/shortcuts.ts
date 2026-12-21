@@ -807,6 +807,15 @@ export const SHORTCUTS = [
     where: "sidebar",
   },
   {
+    id: "companions.move",
+    keys: ["alt+arrowup", "alt+arrowdown"],
+    action: "Move a companion up or down",
+    section: "sessions",
+    context: "On a companion, in the sidebar",
+    note: "Or drag it",
+    where: "sidebar",
+  },
+  {
     id: "queue.remove",
     keys: ["backspace"],
     action: "Remove a queued item",

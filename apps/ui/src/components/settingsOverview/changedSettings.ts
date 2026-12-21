@@ -220,6 +220,7 @@ export const NOT_SETTINGS: readonly (keyof Preferences)[] = [
   'navRailOrder',
   'navRailHidden',
   'navRailRemoteCompanions',
+  'companionOrder',
   'railApps',
   'canvasPrefs',
   'navCanvases',

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import { arrange, parseOrder, withNew, withoutComputer, type CompanionOrder } from './companionOrder.ts';
+import { arrangeCompanionOrder, withNewCompanions, withoutComputer, type CompanionOrder } from '@seshboard/protocol/remote-client';
+import { parseOrder } from './companionOrder.ts';
 
 /** Your own order of the companions, in localStorage on this device only (not synced, not secret). */
 const KEY = 'seshboard-remote:companion-order';
@@ -31,7 +32,7 @@ function save(next: CompanionOrder | null): void {
 }
 
 /** You arranged the listed companions like this. */
-export const arrangeCompanions = (keys: readonly string[]): void => save(arrange(companionOrder(), keys));
+export const arrangeCompanions = (keys: readonly string[]): void => save(arrangeCompanionOrder(companionOrder(), keys));
 
 /** Back to the default: what needs you first. */
 export const resetCompanionOrder = (): void => save(null);
@@ -39,7 +40,7 @@ export const resetCompanionOrder = (): void => save(null);
 /** With an order of your own, a companion seen for the first time gets its place at the end, and keeps it. */
 export function placeNewCompanions(keys: readonly string[]): void {
   const current = companionOrder();
-  if (current) save(withNew(current, keys));
+  if (current) save(withNewCompanions(current, keys));
 }
 
 /** A computer you forgot takes its companions' places with it. */

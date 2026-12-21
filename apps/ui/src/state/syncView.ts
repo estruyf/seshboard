@@ -173,9 +173,10 @@ export function sizeText(bytes: number): string {
 
 /**
  * Seshboard's preferences that mean the same on every device: not a pause of notifications, not internal counters, not
- * the other computers' companions pinned to this device's rail (a computer is paired with this device, not the others).
+ * the other computers' companions pinned to this device's rail or your order of the companions (a computer is paired
+ * with this device, not the others).
  */
-const LOCAL_PREFERENCES = new Set(['notificationsPausedUntil', 'fileLinkClickRevision', 'updateChannel', 'navRailRemoteCompanions']);
+const LOCAL_PREFERENCES = new Set(['notificationsPausedUntil', 'fileLinkClickRevision', 'updateChannel', 'navRailRemoteCompanions', 'companionOrder']);
 /** A companion's place on the left rail (`@id`, `@computerId:companionId` for another computer's): companions live on one device, so their places don't sync. */
 const isCompanionSlot = (slot: unknown) => typeof slot === 'string' && slot.startsWith('@');
 export function syncedPreferences(prefs: Record<string, unknown>): Record<string, unknown> {

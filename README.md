@@ -297,6 +297,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⌘E | Edit a queued item in New session (on a queued item, in the sidebar or Home) |
 | ⌥↑ or ⌥↓ | Move a queued item up or down (on a queued item, in the sidebar or Home) |
 | ⌥⇧↑ | Move a queued item to the top (on a queued item, in the sidebar or Home) |
+| ⌥↑ or ⌥↓ | Move a companion up or down (on a companion, in the sidebar; Or drag it) |
 | ⌫ | Remove a queued item (on a queued item, in the sidebar or Home; Undo puts it back) |
 | ⇧F10 | Open the context menu (on a session, project or file; or right-click) |
 | ⌘⌥W | Close this pane (with more than one pane open; The panes next to it take its space) |

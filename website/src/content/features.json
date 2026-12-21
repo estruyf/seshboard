@@ -1517,6 +1517,11 @@
       "page": "companions/jobs"
     },
     {
+      "id": "shortcut:companions.move",
+      "name": "companions.move",
+      "page": "companions/overview"
+    },
+    {
       "id": "shortcut:companion.reply",
       "name": "companion.reply",
       "page": "companions/jobs"
@@ -6254,6 +6259,11 @@
     {
       "id": "feature:companions",
       "name": "Companions: agents you name, with one session that stays, at the top of the sidebar. A companion reaches all your projects or the ones you pick, starts sessions in them after you allow each on a card, follows and reads them, and keeps notes across jobs, one file per topic with an index that comes with each start; a session it started says \"Started by\" with its name",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-order",
+      "name": "Your own order of companions in the sidebar: drag one, also between computers, or Move up and Move down in its menu (⌥↑ ⌥↓); Settings › Companions, the palette, the @ list and a canvas's settings follow it, and Use the default order goes back",
       "page": "companions/overview"
     },
     {

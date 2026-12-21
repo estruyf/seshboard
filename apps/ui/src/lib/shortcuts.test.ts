@@ -345,6 +345,8 @@ const INTENDED_OVERLAPS: Record<string, string> = {
   'shift+tab': 'In the text of the message box ⇧⇥ switches the permission mode; on the blanks of a saved prompt (above that text) it goes to the previous blank.',
   tab: 'In an empty message box after a turn ⇥ takes the suggested reply; on the blanks of a saved prompt (where no reply is offered) it goes to the next blank.',
   'alt+enter': 'In the # list ⌥↩ starts a new session from the highlighted issue or pull request; with the list closed, while Claude works, it queues or steers the other way.',
+  'alt+arrowup': 'Each moves only the sidebar row that has focus: a companion among the companions, a queued item in the queue.',
+  'alt+arrowdown': 'Each moves only the sidebar row that has focus: a companion among the companions, a queued item in the queue.',
 };
 
 describe('shortcut collisions', () => {
