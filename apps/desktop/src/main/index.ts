@@ -46,7 +46,7 @@ import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
 import { runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
-import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
+import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
@@ -60,6 +60,7 @@ import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrow
 import { runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
+import { checkCompactedLine, runCompactedStep } from './compactedSmoke.ts';
 import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByComputerStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
 import { runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
 import { RendererQueue } from './rendererQueue.ts';
@@ -7813,6 +7814,8 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const chart = await checkRemoteVisual(win, { root: "document.querySelector('[data-remote-session] [data-transcript]')", box: remoteBox, hook: 'desktop', shot: () => shot(win, 'remote-visual.png') });
   if (chart) return chart;
   await setFieldValue(win, '[data-remote-session] [data-computer-composer]', '');
+  const compacted = await checkCompactedLine(win, "document.querySelector('[data-remote-session] [data-transcript]')", () => shot(win, 'remote-compacted.png'));
+  if (compacted) return `in a session on another computer, ${compacted}`;
 
   // 3. The rail of tools: Changes and Ask, and the browser while it is on. The terminal and Files need the folder,
   // which is on that computer, so the rail leaves them out.
@@ -22253,6 +22256,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     }
     updatePreferences({ colorScheme: scheme });
   };
+  await step('compacted: a compaction is one line with its summary behind a click, here and in a session that compacts while open, never a message of yours', () => runCompactedStep(win, { shot: bothSchemes, openLink: openDeepLink }));
   const browserDeps: BrowserSmokeDeps = { shot: bothSchemes, setBrowser: (on) => updatePreferences({ browserEnabled: on }), setPrefs: (patch) => updatePreferences(patch), outside: webPreviewOutside, reload: () => reloadForSmoke(win), agent: (request) => browserAgent.run(request), downloadsDir: smokeDownloads(), openLink: openDeepLink };
   await step('browser intro: the sidebar card opens the browser, no page with previews off', () => runBrowserIntroStep(win, browserDeps));
   await step('browser view: Browser in the sidebar, a tab on a local page, its title in the list', () => runBrowserViewStep(win, browserDeps));
@@ -22352,6 +22356,16 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('usage view: everything inside its card from 1280px to 400px, with two computers not counted', () => runUsageFitsStep(win), { timeoutMs: 120_000 });
   // The remote app on a phone, in a window of its own (remotePhoneSmoke.ts). The first of these to run pairs it, which
   // waits for Vite's first build of the app on a fresh runner.
+  /** A picture of the phone in dark and in light. */
+  const phoneBoth = async (phone: BrowserWindow, name: string) => {
+    const before = preferences.get().colorScheme;
+    for (const colorScheme of ['dark', 'light'] as const) {
+      updatePreferences({ colorScheme });
+      await waitInPage(phone, `matchMedia('(prefers-color-scheme: dark)').matches === ${colorScheme === 'dark'}`, 2_000);
+      await shot(phone, `${name}-${colorScheme}.png`);
+    }
+    updatePreferences({ colorScheme: before });
+  };
   await step('remote app on a phone: the menu button opens the drawer, no app icon, Settings and the computer at the bottom', runPhoneDrawerStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session from the drawer in a session', runPhoneDrawerNewStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: Settings switches the theme, Back returns to Home in it', runPhoneSettingsThemeStep, { timeoutMs: 75_000 });
@@ -22362,31 +22376,16 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: an orchestrator’s bar opens its overview, a session in it opens, and the way back', () => runPhoneOrchestratorStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: companions in a strip on Home, a chat with Rename, Pause and Notes, Started by Nova', () => runPhoneCompanionsStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a companion in Simple chat, bubbles, its jobs on one line, chips answer its question', () =>
-    runPhoneSimpleChatStep(async (phone, name) => {
-      const before = preferences.get().colorScheme;
-      for (const colorScheme of ['dark', 'light'] as const) {
-        updatePreferences({ colorScheme });
-        await waitInPage(phone, `matchMedia('(prefers-color-scheme: dark)').matches === ${colorScheme === 'dark'}`, 2_000);
-        await shot(phone, `${name}-${colorScheme}.png`);
-      }
-      updatePreferences({ colorScheme: before });
-    }), { timeoutMs: 75_000 });
+    runPhoneSimpleChatStep(phoneBoth), { timeoutMs: 75_000 });
   await step('remote app on a phone: a companion’s thread sends to its session on another computer, which gets it', () =>
-    runPhoneRelayElsewhereStep(async (phone, name) => {
-      const before = preferences.get().colorScheme;
-      for (const colorScheme of ['dark', 'light'] as const) {
-        updatePreferences({ colorScheme });
-        await waitInPage(phone, `matchMedia('(prefers-color-scheme: dark)').matches === ${colorScheme === 'dark'}`, 2_000);
-        await shot(phone, `${name}-${colorScheme}.png`);
-      }
-      updatePreferences({ colorScheme: before });
-    }), { timeoutMs: 75_000 });
+    runPhoneRelayElsewhereStep(phoneBoth), { timeoutMs: 75_000 });
   await step("remote app on a phone: a finished session's catch-up shows the prompt's title without #, and it opens on the conversation unless Show catch-up first is on", runPhoneCatchUpStep, { timeoutMs: 75_000 });
   await step("remote app on a phone: a session's ⋯ has Ask about this session", runPhoneSessionMoreStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: Quote under a reply, over a selection and in Read', runPhoneQuoteStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session over a selection opens New session with the quote', runPhoneNewFromSelectionStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: a call Seshboard stopped has a card that says what to do on the computer', () => runPhoneBlockedStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: what Claude answered while it worked is under your message, as text, and in Up next', () => runPhoneMidTurnReplyStep(shot), { timeoutMs: 75_000 });
+  await step('remote app on a phone: a compaction is one line with its summary behind a tap, not a message of yours', () => runPhoneCompactedStep(phoneBoth), { timeoutMs: 75_000 });
   await step('remote app on a phone: a chart Claude drew shows in the conversation, cut off from the app', () => runPhoneVisualStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a path to a file Claude wrote and one of the project open in a sheet, and the images in the reply show', () => runPhoneFileStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });

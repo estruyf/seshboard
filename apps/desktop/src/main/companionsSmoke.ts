@@ -27,7 +27,7 @@ export interface CompanionsSmoke {
   /** A throwaway git repository, added as a project in the engine only; `remove` takes both away. */
   project(): { path: string; remove(): void };
   /** Messages in a stand-in's conversation, as its agent would have written them (the engine's `smokeLive`). */
-  live(sessionId: string, messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string }>): void;
+  live(sessionId: string, messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string; isCompactSummary?: boolean }>): void;
   /** Ends a stand-in's turn with a reply, as its agent would (the engine's `smokePipelineTurn`). */
   endTurn(sessionId: string, reply: string): Promise<void>;
   /** A stand-in session's state (the engine's `smokeQueueHost`). */

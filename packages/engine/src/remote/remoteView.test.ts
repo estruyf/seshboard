@@ -37,6 +37,11 @@ describe('leaveOutVisuals', () => {
 });
 
 describe('remoteMessage', () => {
+  it('sends a compaction’s summary beside its line, so a client that doesn’t know the field shows the line alone', () => {
+    const line = remoteMessage({ ...msg('system', [{ type: 'unknown', kind: 'compact_boundary' }]), compactSummary: 'The summary.' });
+    expect(line).toMatchObject({ role: 'system', blocks: [{ type: 'text', text: 'Conversation compacted' }], compactSummary: 'The summary.' });
+  });
+
   it('turns a background task finishing into a line from Claude Code', () => {
     const notification =
       '<task-notification>\n<task-id>blup0q1xu</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>/tmp/tasks/blup0q1xu.output</output-file>\n<status>failed</status>\n<summary>Background command "Wait for PR checks to finish" failed with exit code 1</summary>\n</task-notification>';

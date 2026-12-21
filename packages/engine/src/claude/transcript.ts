@@ -12,8 +12,10 @@ export interface RawSessionMessage {
   message: unknown;
   parent_tool_use_id: string | null;
   timestamp?: string;
-  /** The summary Claude Code starts a conversation with after a compaction. */
+  /** The summary Claude Code starts a conversation with after a compaction: a `user` entry, but never something you wrote. */
   isCompactSummary?: boolean;
+  /** On a compaction's notice: that summary's text (`foldSummaries`), so the two are one line. */
+  compactSummary?: string;
   /**
    * A provider's note that takes the place of the file's message with the same uuid on a read (Copilot's whole plan,
    * which its file doesn't keep).
@@ -154,11 +156,19 @@ function contentBlocks(message: unknown, uuid: string, sink: ImageSink | undefin
   return [];
 }
 
+/** What a compaction's summary says. */
+export const summaryText = (raw: RawSessionMessage): string => contentBlocks(raw.message, raw.uuid, undefined).flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n\n').trim();
+
 /**
  * Converts an SDK session message into the renderer-friendly, size-bounded
  * shape. Images become references; their data goes to `sink`.
  */
 export function normaliseMessage(raw: RawSessionMessage, sink?: ImageSink): TranscriptMessage {
+  // A compaction's summary without its boundary (a subagent's, a file whose boundary isn't found): the line itself.
+  if (raw.isCompactSummary) {
+    const { isCompactSummary: _flag, ...entry } = raw;
+    return normaliseMessage({ ...entry, type: 'system', message: { subtype: 'compact_boundary' }, compactSummary: summaryText(raw) });
+  }
   const timestamp = raw.timestamp ? Date.parse(raw.timestamp) : NaN;
   const model = (raw.message as { model?: unknown } | null)?.model;
   let blocks = contentBlocks(raw.message, raw.uuid, sink);
@@ -186,5 +196,6 @@ export function normaliseMessage(raw: RawSessionMessage, sink?: ImageSink): Tran
           ...(counts.cacheTtl ? { cacheTtl: counts.cacheTtl } : {}),
         }
       : null,
+    ...(raw.compactSummary ? { compactSummary: raw.compactSummary } : {}),
   };
 }

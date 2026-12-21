@@ -105,7 +105,7 @@ export function remoteRowOf(item: RenderItem): RemoteRow | null {
     case 'command':
       return { kind: 'user', key: item.key, text: `${item.name} ${item.args}`.trim(), device: null, at: item.at };
     case 'notice':
-      return { kind: 'notice', key: item.key, text: item.text };
+      return { kind: 'notice', key: item.key, text: item.text, ...(item.summary ? { summary: item.summary } : {}) };
     case 'text':
       return item.subagent ? null : { kind: 'text', key: item.key, text: item.text };
     case 'companion-card':

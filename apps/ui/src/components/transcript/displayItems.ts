@@ -52,7 +52,8 @@ export type DisplayItem =
       /** The MCP App that draws this call (Codex's), when it has one. */
       app?: McpAppCall;
     }
-  | { kind: 'notice'; key: string; at: number | null; text: string }
+  /** `summary`: on a compaction's line, the summary Claude Code goes on from. It wrote that, not you. */
+  | { kind: 'notice'; key: string; at: number | null; text: string; summary?: string }
   /**
    * A background agent or task finishing: its report, handed back to the session. `toolUseId`
    * ties it to the call that started it (task notifications carry it; agent hand-backs don't).
@@ -169,8 +170,9 @@ export function buildDisplayItems(messages: readonly TranscriptMessage[]): Displ
     if (message.role === 'system') {
       for (const [i, block] of message.blocks.entries()) {
         const key = `${message.uuid}:${i}`;
-        if (block.type === 'text') items.push({ kind: 'notice', key, at, text: block.text });
-        else if (block.type === 'unknown') items.push({ kind: 'notice', key, at, text: NOTICE_LABELS[block.kind] ?? block.kind.replace(/_/g, ' ') });
+        const summary = i === 0 && message.compactSummary ? { summary: message.compactSummary } : {};
+        if (block.type === 'text') items.push({ kind: 'notice', key, at, text: block.text, ...summary });
+        else if (block.type === 'unknown') items.push({ kind: 'notice', key, at, text: NOTICE_LABELS[block.kind] ?? block.kind.replace(/_/g, ' '), ...summary });
       }
       continue;
     }

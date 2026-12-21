@@ -92,6 +92,7 @@ import { ComposerChipRow } from '../composer/ComposerChips.tsx';
 import { ComposerTray } from '../composer/ComposerTray.tsx';
 import { ReadOnlyNotice } from '../providers/ReadOnlyNotice.tsx';
 import { RemoteText } from './RemoteText.tsx';
+import { CompactedLine } from '../transcript/CompactedLine.tsx';
 import { useCleanCopy } from '../transcript/useCleanCopy.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { RemoteSessionCost } from '../usage/SessionCost.tsx';
@@ -691,6 +692,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         </div>
         <MidTurnReplyNote messageUuid={messageUuid(item.key)} />
       </div>
+    ) : item.kind === 'notice' && item.summary ? (
+      <CompactedLine key={item.key} itemKey={item.key} label={item.text}>
+        <RemoteText text={item.summary} />
+      </CompactedLine>
     ) : item.kind === 'notice' ? (
       <p key={item.key} className="text-center text-meta whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">
         {item.text}

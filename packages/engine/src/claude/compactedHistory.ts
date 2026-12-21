@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compareVersions } from '../system/claudeInstall.ts';
-import type { RawSessionMessage } from './transcript.ts';
+import { summaryText, type RawSessionMessage } from './transcript.ts';
 
 /** One line of a transcript file, as the SDK's session store takes it. */
 export type TranscriptEntry = { type: string; uuid?: string; timestamp?: string; [key: string]: unknown };
@@ -79,6 +79,27 @@ export function joinParts(earlier: readonly RawSessionMessage[], latest: readonl
   if (earlier.length === 0) return [...latest];
   const seen = new Set<string>();
   return [...earlier, ...latest].filter((m) => !seen.has(m.uuid) && seen.add(m.uuid));
+}
+
+/**
+ * The conversation with each compaction's summary on its "Conversation compacted" notice, and not as an entry of its
+ * own: Claude Code writes it as a `user` entry, and it would show, and count, as something you said. A summary without
+ * a notice stays, and `normaliseMessage` makes it the notice.
+ */
+export function foldSummaries(messages: readonly RawSessionMessage[]): RawSessionMessage[] {
+  const out: RawSessionMessage[] = [];
+  /** The last notice, while it has no summary yet. */
+  let notice = -1;
+  for (const m of messages) {
+    if (m.isCompactSummary && notice >= 0) {
+      out[notice] = { ...out[notice]!, compactSummary: summaryText(m) };
+      notice = -1;
+      continue;
+    }
+    if (m.type === 'system' && (m.message as { subtype?: unknown } | null)?.subtype === 'compact_boundary') notice = out.length;
+    out.push(m);
+  }
+  return out;
 }
 
 /**

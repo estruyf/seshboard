@@ -56,6 +56,20 @@ describe('buildDisplayItems', () => {
     const items = buildDisplayItems([m('s1', 'system', [{ type: 'unknown', kind: 'compact_boundary_idle' }])]);
     expect(items).toMatchObject([{ kind: 'notice', text: 'Compacted while idle' }]);
   });
+
+  it('shows a compaction and its summary as one line, and your own message with the same words as yours', () => {
+    const words = 'This session is being continued from a previous conversation that ran out of context.';
+    const items = buildDisplayItems([
+      { ...m('s1', 'system', [{ type: 'unknown', kind: 'compact_boundary' }]), compactSummary: words },
+      m('u1', 'user', [{ type: 'text', text: words }]),
+      { ...m('s2', 'system', [{ type: 'unknown', kind: 'compact_boundary_idle' }]), compactSummary: words },
+    ]);
+    expect(items).toMatchObject([
+      { kind: 'notice', text: 'Conversation compacted', summary: words },
+      { kind: 'user', text: words },
+      { kind: 'notice', text: 'Compacted while idle', summary: words },
+    ]);
+  });
 });
 
 describe('toolSummary', () => {

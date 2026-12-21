@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CANVAS_RETURNED, type Computer, type RemoteMessage, type RemoteSession, type RemoteSessions } from '@seshboard/protocol/client';
-import { appendMessages, applyStream, applyUpdate, awayBanner, computerLine, inBackground, newProblems, NOT_STREAMING, prependMessages, remoteEditLines, remoteItems, remoteTurns, sessionGroups, toolLine, toolsSummary, visibleMessages, waitingCount } from './computerSessions.ts';
+import { appendMessages, applyStream, applyUpdate, awayBanner, computerLine, inBackground, newProblems, NOT_STREAMING, prependMessages, remoteDisplay, remoteEditLines, remoteItems, remoteTurns, sessionGroups, toolLine, toolsSummary, visibleMessages, waitingCount } from './computerSessions.ts';
 
 const message = (uuid: string, text = uuid, extra: Partial<RemoteMessage> = {}): RemoteMessage => ({ uuid, role: 'assistant', timestamp: 1, parentToolUseId: null, blocks: [{ type: 'text', text }], ...extra });
 const session = (id: string, status: RemoteSession['status']): RemoteSession => ({
@@ -162,6 +162,14 @@ describe('the remote transcript', () => {
   it('shows lines from Claude Code as notices', () => {
     const items = remoteItems([message('n', 'Background command "Wait" failed with exit code 1', { role: 'system' }), message('e', '', { role: 'system', blocks: [] })]);
     expect(items).toEqual([{ kind: 'notice', key: 'n', text: 'Background command "Wait" failed with exit code 1' }]);
+  });
+
+  it('keeps a compaction’s summary behind its line, in the plain list and in a companion’s chat', () => {
+    const compacted = message('c', 'Conversation compacted', { role: 'system', compactSummary: 'The summary.' });
+    expect(remoteItems([compacted])).toEqual([{ kind: 'notice', key: 'c', text: 'Conversation compacted', summary: 'The summary.' }]);
+    expect(remoteDisplay([compacted]).items).toMatchObject([{ kind: 'notice', text: 'Conversation compacted', summary: 'The summary.' }]);
+    // An older computer sends no summary: the line alone.
+    expect(remoteItems([message('c', 'Conversation compacted', { role: 'system' })])).toEqual([{ kind: 'notice', key: 'c', text: 'Conversation compacted' }]);
   });
 
   it('sums up a run of tool calls in one line', () => {

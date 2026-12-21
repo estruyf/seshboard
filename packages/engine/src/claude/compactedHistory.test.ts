@@ -1,12 +1,15 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { IDLE_COMPACTION_MAX_GAP_MS, IDLE_COMPACTION_MIN_GAP_MS, isIdleCompaction, joinParts } from './compactedHistory.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { TranscriptUpdate } from '@seshboard/protocol';
+import { TranscriptHub } from '../sessions/transcriptHub.ts';
+import { foldSummaries, IDLE_COMPACTION_MAX_GAP_MS, IDLE_COMPACTION_MIN_GAP_MS, isIdleCompaction, joinParts } from './compactedHistory.ts';
 import { sdkSessionSource } from './sessionSource.ts';
-import type { RawSessionMessage } from './transcript.ts';
+import { normaliseMessage, type RawSessionMessage } from './transcript.ts';
 
 const SESSION = '0b0e6f0a-5c1e-4c9a-9d3e-6b7a1f2c3d4e';
+const SUMMARY = 'This session is being continued from a previous conversation.';
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 
@@ -14,7 +17,7 @@ let n = 0;
 const uuid = () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
 
 /** A transcript in Claude Code's format: a conversation, compacted `compactions` times, a turn after each. */
-function transcript(compactions: number, boundaryAt: { trigger?: string; quietMs?: number; version?: string; preTokens?: number } = {}): { lines: object[]; prompts: string[] } {
+function transcript(compactions: number, boundaryAt: { trigger?: string; quietMs?: number; version?: string; preTokens?: number } = {}, after?: string): { lines: object[]; prompts: string[] } {
   const lines: object[] = [];
   const prompts: string[] = [];
   const base = { isSidechain: false, sessionId: SESSION, cwd: '/tmp/project', version: '2.1.287', userType: 'external' };
@@ -37,9 +40,9 @@ function transcript(compactions: number, boundaryAt: { trigger?: string; quietMs
     lines.push({ type: 'last-prompt', sessionId: SESSION });
     time += boundaryAt.quietMs ?? 0;
     lines.push({ ...base, ...(boundaryAt.version ? { version: boundaryAt.version } : {}), parentUuid: null, logicalParentUuid: parent, type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', uuid: boundary, timestamp: at(), compactMetadata: { trigger: boundaryAt.trigger ?? 'manual', preTokens: boundaryAt.preTokens ?? 1000 } });
-    lines.push({ ...base, parentUuid: boundary, type: 'user', uuid: summary, isCompactSummary: true, timestamp: at(), message: { role: 'user', content: 'This session is being continued from a previous conversation.' } });
+    lines.push({ ...base, parentUuid: boundary, type: 'user', uuid: summary, isCompactSummary: true, timestamp: at(), message: { role: 'user', content: SUMMARY } });
     parent = summary;
-    turn(`Task after compaction ${i + 1}`);
+    turn(after ?? `Task after compaction ${i + 1}`);
   }
   return { lines, prompts };
 }
@@ -83,15 +86,46 @@ describe('compacted conversations', () => {
       'Second task',
       'Done: Second task',
       '[compact_boundary]',
-      'This session is being continued from a previous conversation.',
       'Task after compaction 1',
       'Done: Task after compaction 1',
       '[compact_boundary]',
-      'This session is being continued from a previous conversation.',
       'Task after compaction 2',
       'Done: Task after compaction 2',
     ]);
     expect(new Set(messages.map((m) => m.uuid)).size).toBe(messages.length);
+    // Each summary is on its notice, never a message of its own.
+    expect(messages.filter((m) => m.type === 'system').map((m) => m.compactSummary)).toEqual([SUMMARY, SUMMARY]);
+    expect(messages.filter((m) => m.isCompactSummary)).toEqual([]);
+    expect(messages.map((m) => normaliseMessage(m)).filter((m) => m.role === 'user').map((m) => m.blocks)).toEqual(['First task', 'Second task', 'Task after compaction 1', 'Task after compaction 2'].map((t) => [{ type: 'text', text: t }]));
+  });
+
+  it('leaves a message you wrote that starts with the same words as yours', async () => {
+    const { lines } = transcript(1, {}, SUMMARY);
+    const messages = (await sourceFor(configWith(lines)).messages(SESSION)).map((m) => normaliseMessage(m));
+    expect(messages.filter((m) => m.role === 'user').at(-1)).toMatchObject({ blocks: [{ type: 'text', text: SUMMARY }] });
+    expect(messages.filter((m) => m.compactSummary)).toHaveLength(1);
+  });
+
+  it('makes a summary without its boundary the line itself', () => {
+    const summary: RawSessionMessage = { type: 'user', uuid: 's', isCompactSummary: true, message: { role: 'user', content: [{ type: 'text', text: SUMMARY }] }, parent_tool_use_id: null };
+    expect(foldSummaries([summary])).toEqual([summary]);
+    expect(normaliseMessage(summary)).toMatchObject({ uuid: 's', role: 'system', blocks: [{ type: 'unknown', kind: 'compact_boundary' }], compactSummary: SUMMARY });
+  });
+
+  it('sends a compaction in an open session as one line, once', async () => {
+    const { lines } = transcript(1);
+    const boundary = lines.findIndex((l) => (l as { subtype?: string }).subtype === 'compact_boundary');
+    const dir = configWith(lines.slice(0, boundary));
+    const hub = new TranscriptHub(sourceFor(dir), () => {});
+    const updates: TranscriptUpdate[] = [];
+    const stop = hub.watch(SESSION, (u) => updates.push(u));
+    await vi.waitFor(() => expect(updates).toHaveLength(1));
+    writeFileSync(join(dir, 'projects', '-tmp-project', `${SESSION}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    hub.changed(SESSION);
+    await vi.waitFor(() => expect(updates).toHaveLength(2));
+    expect(updates[1]).toMatchObject({ mode: 'append', messages: [{ role: 'system', compactSummary: SUMMARY }, { role: 'user' }, { role: 'assistant' }] });
+    stop();
+    hub.stop();
   });
 
   it('leaves a conversation that was never compacted as the reader returns it', async () => {

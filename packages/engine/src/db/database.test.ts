@@ -329,6 +329,20 @@ describe('cache database', () => {
     cache.close();
   });
 
+  it('upgrades a cache at v120 and reads the sessions again whose index has a compaction’s summary as your words', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 120);
+    const said = old.prepare("INSERT INTO transcript_fts (session_id, uuid, role, at, text) VALUES (?, 'u', ?, 1, ?)");
+    said.run('compacted', 'user', 'This session is being continued from a previous conversation that ran out of context.');
+    said.run('quoted', 'assistant', 'It says: This session is being continued from a previous conversation.');
+    said.run('plain', 'user', 'Continue the previous session');
+    for (const id of ['compacted', 'quoted', 'plain']) old.prepare("INSERT INTO transcript_indexed (session_id, version, messages, prefix) VALUES (?, 'v', 4, 'p')").run(id);
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.db.prepare("SELECT session_id AS id FROM transcript_indexed WHERE version = ''").all()).toEqual([{ id: 'compacted' }]);
+    cache.close();
+  });
+
   it('supports full-text search', () => {
     const cache = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
     cache.db.prepare('INSERT INTO transcript_fts (session_id, uuid, role, at, text) VALUES (?, ?, ?, ?, ?)').run('s1', 'u1', 'user', null, 'Please rewind the worktree changes');

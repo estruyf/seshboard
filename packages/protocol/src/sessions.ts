@@ -304,6 +304,11 @@ export const TranscriptMessage = z.object({
     .object({ input: z.number(), output: z.number(), cacheRead: z.number(), cacheCreation: z.number(), id: z.string().optional(), cacheTtl: z.enum(['5m', '1h']).optional() })
     .nullable()
     .optional(),
+  /**
+   * On the `system` line of a compaction: the summary Claude Code goes on from. Not something you wrote, so it is never
+   * a message; an app that doesn't know the field shows the line alone.
+   */
+  compactSummary: z.string().optional(),
 });
 export type TranscriptMessage = z.infer<typeof TranscriptMessage>;
 

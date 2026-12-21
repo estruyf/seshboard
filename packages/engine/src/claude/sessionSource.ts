@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { earlierParts, joinParts, readTranscriptEntries, type TranscriptEntry } from './compactedHistory.ts';
+import { earlierParts, foldSummaries, joinParts, readTranscriptEntries, type TranscriptEntry } from './compactedHistory.ts';
 import { isSameOrInside, type SessionOrigin, type SessionProvider } from '@seshboard/protocol';
 import type { RawSessionMessage } from './transcript.ts';
 import type { TranscriptCache } from './transcriptCache.ts';
@@ -106,7 +106,7 @@ export function sdkSessionSource(scope: ConfigDirScope = (fn) => fn(), options: 
       earlier.set(id, cached);
       if (earlier.size > EARLIER_CACHE) earlier.delete(earlier.keys().next().value!);
     }
-    return joinParts(cached.messages, latest);
+    return foldSummaries(joinParts(cached.messages, latest));
   };
   return {
     list: () => scope(async () => (await load()).listSessions()),

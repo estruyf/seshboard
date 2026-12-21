@@ -30,6 +30,7 @@ import { AnsweredQuestions } from './AnsweredQuestions.tsx';
 import { answeredQuestions } from './questionAnswers.ts';
 import { useFlatMessage, YOUR_BUBBLE } from './flatMessage.ts';
 import { ClampedPrompt } from './ClampedPrompt.tsx';
+import { CompactedLine } from './CompactedLine.tsx';
 import { isOwnThinking, type DisplayItem, type RenderItem } from './displayItems.ts';
 import { Markdown } from './Markdown.tsx';
 import { MessageToolbar, messageUuid } from './messageActions.tsx';
@@ -498,6 +499,13 @@ function BuiltInItem({
     case 'agent-report':
       return <AgentReport title={item.title} text={item.text} failed={item.status !== 'completed'} />;
     case 'notice':
+      if (item.summary) {
+        return (
+          <CompactedLine itemKey={item.key} label={item.text}>
+            <Markdown text={item.summary} />
+          </CompactedLine>
+        );
+      }
       return <p className="text-center text-meta whitespace-pre-wrap text-muted">{item.text}</p>;
   }
 }

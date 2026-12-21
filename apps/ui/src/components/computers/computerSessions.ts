@@ -71,7 +71,7 @@ export interface RemoteTool {
 export type RemoteItem =
   | { kind: 'user'; key: string; text: string; device: string | null; at: number | null }
   /** A line from Claude Code itself: a background task finishing, command output, an interrupt, a compaction. */
-  | { kind: 'notice'; key: string; text: string }
+  | { kind: 'notice'; key: string; text: string; /** A compaction's summary, behind its line. */ summary?: string }
   | { kind: 'text'; key: string; text: string }
   /** A visual Claude drew (`VISUAL_TOOL`), where it made it: never folded into the calls around it. */
   | { kind: 'visual'; key: string; tool: RemoteTool }
@@ -96,7 +96,7 @@ export function remoteItems(messages: readonly RemoteMessage[]): RemoteItem[] {
     }
     if (message.role === 'system') {
       const text = message.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
-      if (text.trim()) items.push({ kind: 'notice', key: message.uuid, text });
+      if (text.trim()) items.push({ kind: 'notice', key: message.uuid, text, ...(message.compactSummary ? { summary: message.compactSummary } : {}) });
       continue;
     }
     message.blocks.forEach((block, index) => {
@@ -319,6 +319,7 @@ export function remoteTranscript(messages: readonly RemoteMessage[]): Transcript
     model: null,
     usage: m.usage ? { id: m.usage.id, input: m.usage.input, output: m.usage.output, cacheRead: m.usage.cacheRead, cacheCreation: m.usage.cacheWrite } : null,
     blocks: m.blocks.map((b) => (b.type === 'tool_result' ? { ...b, images: [] } : b.type === 'image' ? { type: 'image' as const, mediaType: null, ref: null } : b)),
+    ...(m.compactSummary ? { compactSummary: m.compactSummary } : {}),
   }));
 }
 

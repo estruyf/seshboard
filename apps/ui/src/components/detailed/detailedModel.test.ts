@@ -46,6 +46,22 @@ describe('Detailed’s rows', () => {
     expect(working.under.size).toBe(0);
   });
 
+  it('goes on in the thread when Claude Code compacts in the middle of a turn', () => {
+    const compacted: DisplayItem = { kind: 'notice', key: 'compacted', at: 100, text: 'Conversation compacted', summary: 'The summary.' };
+    const made = model([...items().slice(0, 6), compacted, says('after', 'It is ready.')]);
+    expect(made.inThread('ask').map((row) => row.key)).toContain('after');
+    expect(made.main.map((row) => row.key)).not.toContain('after');
+    // No message: nothing to reply to, copy or go back to.
+    expect(saidOf(compacted)).toBeUndefined();
+  });
+
+  it('keeps a reply to a summary, from when it showed as a message, in the chat', () => {
+    at = 0;
+    const reply = user('reply', writeCompanionReply({ to: { key: 'summary', who: 'you', job: null, excerpt: 'This session is being continued' }, text: 'And now?' }));
+    const made = model([user('ask'), says('first'), { kind: 'notice', key: 'compacted', at: ++at, text: 'Conversation compacted', summary: 'The summary.' }, reply, says('answer')], []);
+    expect(made.main.map((row) => row.key)).toEqual(['ask', 'first', 'compacted', 'reply', 'answer']);
+  });
+
   it('streams in the thread the last turn is in', () => {
     expect(model(items().slice(0, 6)).live).toBe('ask');
   });

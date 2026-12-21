@@ -79,7 +79,9 @@ const TAIL_STEPS = [64 * 1024, 1024 * 1024];
  * When the conversation last moved: the timestamp of the last message in the
  * transcript. The file's mtime is not that: Claude Code appends bookkeeping
  * (`last-prompt`, `cost-state`, titles) when a process exits or a session is
- * reopened, which would make old sessions look new. Reads only the tail, a
+ * reopened, which would make old sessions look new. A compaction is not either:
+ * nobody said anything, and one that ran while the session was idle would make
+ * a session you read look unread. Reads only the tail, a
  * little more if the last records are huge. Null when nothing usable is found.
  */
 export function readLastActivity(path: string): number | null {
@@ -98,8 +100,9 @@ export function readLastActivity(path: string): number | null {
         const line = lines[i]!;
         if (!line.includes('"timestamp"')) continue;
         try {
-          const record = JSON.parse(line) as { type?: unknown; timestamp?: unknown };
+          const record = JSON.parse(line) as { type?: unknown; subtype?: unknown; isCompactSummary?: unknown; timestamp?: unknown };
           if (typeof record.type !== 'string' || !ACTIVITY_TYPES.has(record.type) || typeof record.timestamp !== 'string') continue;
+          if (record.isCompactSummary === true || record.subtype === 'compact_boundary') continue;
           const at = Date.parse(record.timestamp);
           if (Number.isFinite(at)) return at;
         } catch {

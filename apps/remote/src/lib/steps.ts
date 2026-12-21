@@ -19,7 +19,7 @@ export function transcriptItems(messages: readonly RemoteMessage[]): TranscriptI
     if (message.role === 'system') {
       flush();
       const text = message.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
-      if (text.trim()) items.push({ kind: 'notice', key: message.uuid, text });
+      if (text.trim()) items.push({ kind: 'notice', key: message.uuid, text, ...(message.compactSummary ? { summary: message.compactSummary } : {}) });
       continue;
     }
     if (message.role !== 'assistant') {

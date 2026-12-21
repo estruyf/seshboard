@@ -551,6 +551,8 @@ export const RemoteMessage = z.object({
   device: z.string().optional(),
   /** Claude's tokens for this message, when the computer reported them (an older computer doesn't: no tokens shown). */
   usage: RemoteUsage.nullable().optional(),
+  /** On the `system` line of a compaction: the summary Claude Code goes on from (an older computer doesn't send it). */
+  compactSummary: z.string().optional(),
 });
 export type RemoteMessage = z.infer<typeof RemoteMessage>;
 

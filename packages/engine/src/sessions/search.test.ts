@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { RawSessionMessage } from '../claude/transcript.ts';
+import { normaliseMessage, type RawSessionMessage } from '../claude/transcript.ts';
 import { openCacheDatabase } from '../db/database.ts';
 import { removeDir } from '../util/removeDir.ts';
 import { writeStub } from '@seshboard/protocol';
@@ -61,6 +61,14 @@ describe('searchableText and toFtsQuery', () => {
     expect(toFtsQuery('deploy the app')).toBe('"deploy" "the" "app"*');
     expect(toFtsQuery('NOT "x" OR (y)')).toBe('"NOT" "x" "OR" "y"*');
     expect(toFtsQuery('  ?! ')).toBeNull();
+  });
+});
+
+describe('a compacted conversation', () => {
+  it('leaves the summary out: you did not say it', () => {
+    const words = 'This session is being continued from a previous conversation.';
+    expect(searchableText(normaliseMessage({ ...user('s', words), isCompactSummary: true }))).toBeNull();
+    expect(searchableText(normaliseMessage(user('u', words)))).toBe(words);
   });
 });
 

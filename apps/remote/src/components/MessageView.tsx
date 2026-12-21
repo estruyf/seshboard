@@ -33,6 +33,7 @@ export function ItemView({ item, results, live, onRead, onQuote, companionOf, on
     case 'message':
       return <UserMessage message={item.message} companionOf={companionOf} onOpenSession={onOpenSession ?? null} reply={reply} />;
     case 'notice':
+      if (item.summary) return <CompactedLine label={item.text} summary={item.summary} />;
       return <p className="text-center text-meta break-words whitespace-pre-wrap text-muted">{item.text}</p>;
     case 'text':
       return (
@@ -292,6 +293,24 @@ function Collapsible({ label, body, tone }: { label: string; body: string; tone:
         {label}
       </button>
       {open && <p className={`whitespace-pre-wrap ${tone}`}>{body}</p>}
+    </div>
+  );
+}
+
+/** Where the conversation was compacted: one quiet line, with the summary Claude Code goes on from behind a tap. It wrote that, not you. */
+function CompactedLine({ label, summary }: { label: string; summary: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-remote-compacted>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="mx-auto flex min-h-9 items-center gap-1.5 rounded-md px-2 text-meta text-muted" data-remote-compacted-toggle>
+        <Chevron open={open} />
+        {label}
+      </button>
+      {open && (
+        <div className="mt-1 rounded-xl bg-text/6 px-3.5 py-3 break-words" data-remote-compacted-summary>
+          <Markdown text={summary} />
+        </div>
+      )}
     </div>
   );
 }

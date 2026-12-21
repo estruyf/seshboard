@@ -15,6 +15,11 @@ describe('transcriptItems', () => {
     expect(items.map((i) => i.kind)).toEqual(['run', 'thinking', 'visual', 'run']);
   });
 
+  it('keeps a compaction’s summary behind its line', () => {
+    const line = { ...msg('system', text('Conversation compacted')), compactSummary: 'The summary.' };
+    expect(transcriptItems([line])).toEqual([{ kind: 'notice', key: line.uuid, text: 'Conversation compacted', summary: 'The summary.' }]);
+  });
+
   it('folds tool calls in a row into one run, across messages and the results between them', () => {
     const items = transcriptItems([
       msg('user', text('Add limits')),

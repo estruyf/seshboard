@@ -17,7 +17,7 @@ type Thinking = Extract<RemoteBlock, { type: 'thinking' }>;
 export type RemoteTranscriptItem =
   | { kind: 'message'; key: string; message: RemoteMessage }
   /** A line from Claude Code itself: a background task finishing, command output, an interrupt, a compaction. */
-  | { kind: 'notice'; key: string; text: string }
+  | { kind: 'notice'; key: string; text: string; /** A compaction's summary, behind its line. */ summary?: string }
   | { kind: 'text'; key: string; text: string }
   | { kind: 'thinking'; key: string; text: string }
   | { kind: 'image'; key: string }

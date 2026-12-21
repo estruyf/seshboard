@@ -591,7 +591,7 @@ export interface Engine {
    * With `stubQueueStarts` only: messages in a stand-in session's conversation, as its agent would have written them
    * (the stand-in writes no transcript). Kept like a message held back, so the view shows them whenever it opens.
    */
-  smokeLive(live: { sessionId: string; messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string }> }): void;
+  smokeLive(live: { sessionId: string; messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string; /** Claude Code's flag on a compaction's summary. */ isCompactSummary?: boolean }> }): void;
   /**
    * With `stubQueueStarts` only: a companion named `name`, made now (or removed with `remove`), that started `jobs`, such
    * as sessions on a paired computer (`remote:<computer>:<session>`), without starting anything, so a step can open
@@ -8121,7 +8121,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     smokeLive: ({ sessionId, messages }) => {
       if (!options.stubQueueStarts) return;
-      transcripts.pushLive(sessionId, messages.map((m) => ({ type: m.type, uuid: m.uuid, parent_tool_use_id: null, timestamp: m.timestamp, message: m.type === 'user' ? { role: 'user', content: m.content } : { role: 'assistant', model: 'claude-sonnet-4-5', content: m.content } })), true);
+      transcripts.pushLive(sessionId, messages.map((m) => ({ type: m.type, uuid: m.uuid, parent_tool_use_id: null, timestamp: m.timestamp, ...(m.isCompactSummary ? { isCompactSummary: true } : {}), message: m.type === 'user' ? { role: 'user', content: m.content } : { role: 'assistant', model: 'claude-sonnet-4-5', content: m.content } })), true);
     },
     smokeCompanionJobs: async ({ name, remove, jobs = [] }) => {
       if (!options.stubQueueStarts) return;

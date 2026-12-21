@@ -1,4 +1,5 @@
 import type { BrowserWindow } from 'electron';
+import { checkCompactedLine, SUMMARY } from './compactedSmoke.ts';
 import { companionRow, hoverStaysClear, js, lines, makePersonal, removeCompanion, scrollExpr, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
 import type { CompanionsSmoke } from './companionsSmoke.ts';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
@@ -111,6 +112,11 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     const plain = (await js(win, `(() => { const room = (e) => getComputedStyle(e).paddingTop; return { states: ${chat}.querySelectorAll('[data-chat-list] [data-thread-state]').length, request: room(${frame(request.uuid)}), other: room(${frame(asks.uuid)}), lines: ${chat}.querySelectorAll('[data-request-line]').length }; })()`)) as { states: number; request: string; other: string; lines: number };
     if (plain.states !== 1 || plain.request !== '14px' || plain.other !== '0px' || plain.lines !== 0) return `the request does not stand out from the plain messages: ${JSON.stringify(plain)}`;
     await deps.shotBoth('detailed-messages');
+    // Claude Code compacts the chat: one line, not a message with your name.
+    deps.live(ownId, [{ ...record('user', SUMMARY), isCompactSummary: true }]);
+    const compacted = await checkCompactedLine(win, `${chat}?.querySelector('[data-chat-list]')`, () => deps.shotBoth('detailed-compacted'));
+    if (compacted) return `in Messages, ${compacted}`;
+    if ((await js(win, `${rows}.map((r) => r.dataset.messageRow).join()`)) !== look.by) return 'a compaction added a message to the chat';
 
     // Its thread: both sessions, and what is said there stays there.
     const rootKey = (await js(win, `${foot}.dataset.threadFoot`)) as string;

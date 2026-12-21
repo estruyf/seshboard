@@ -1172,11 +1172,12 @@ export class SessionHost {
         this.pushStream('clear', '');
         return;
       // Synthetic messages are what Claude Code adds for the model only (a loaded skill's
-      // instructions, compact summaries). The transcript readers leave them out, so live does too.
+      // instructions, compact summaries). The transcript readers leave them out, so live does too; a compaction's
+      // summary comes from the file, on its "Conversation compacted" line (`foldSummaries`).
       case 'user':
         // A tool result means the call that was retried went through, in a subagent too.
         if (hasToolResult(message)) this.clearApiRetry();
-        if (message.parent_tool_use_id !== null || ('isReplay' in message && message.isReplay) || message.isSynthetic) return;
+        if (message.parent_tool_use_id !== null || ('isReplay' in message && message.isReplay) || message.isSynthetic || (message as { isCompactSummary?: unknown }).isCompactSummary === true) return;
         this.events.messages(this.sessionId, [toRaw(message)]);
         return;
       case 'result': {

@@ -569,6 +569,7 @@ export const remoteMessage = (message: TranscriptMessage, device?: string): Remo
   parentToolUseId: message.parentToolUseId,
   ...remoteTurn(message.role, message.blocks.map(remoteBlock)),
   ...(device ? { device } : {}),
+  ...(message.compactSummary ? { compactSummary: message.compactSummary } : {}),
   ...(message.usage ? { usage: { id: message.usage.id ?? message.uuid, input: message.usage.input, output: message.usage.output, cacheRead: message.usage.cacheRead, cacheWrite: message.usage.cacheCreation } } : {}),
 });
 

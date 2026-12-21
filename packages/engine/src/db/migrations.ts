@@ -1703,4 +1703,12 @@ export const migrations: readonly string[] = [
   );
   ALTER TABLE companions ADD COLUMN persona_id TEXT;
   `,
+  // v121: a compaction's summary was indexed as something you said. The words only find the sessions to read again (the
+  // index is from the transcripts); what counts as a summary there is Claude Code's own flag.
+  `
+  UPDATE transcript_indexed SET version = '', messages = NULL, prefix = NULL
+  WHERE session_id IN (
+    SELECT session_id FROM transcript_fts WHERE transcript_fts MATCH 'text : "this session is being continued from a previous conversation"' AND role = 'user'
+  );
+  `,
 ];

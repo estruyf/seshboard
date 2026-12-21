@@ -424,6 +424,15 @@ function transcript(sessionId: string): TranscriptMessage[] {
   // Seshboard stopped its agent: the phone and a paired Mac show the card for it (docs/browser.md).
   const stopped = sessionId === SCRIPTS_OFF ? [tool(`${p}-18`, `${p}-t9`, 'mcp__browser__evaluate', { script: 'document.title' }, 33), result(`${p}-19`, `${p}-t9`, markedText(blockedResult('scripts-off')), 33)] : [];
   return [
+    // For the smoke steps: this conversation goes on from a compacted one.
+    ...(DRAWN
+      ? [{
+          ...text(`${p}-0`, 'user', '', 41),
+          role: 'system' as const,
+          blocks: [{ type: 'unknown' as const, kind: 'compact_boundary' }],
+          compactSummary: 'This session is being continued from a previous conversation that ran out of context.\n\n1. **Primary request and intent:** rate limits for the webhook endpoints.\n2. **Next step:** the limiter itself.',
+        }]
+      : []),
     text(`${p}-1`, 'user', sessionId === CATCH_UP.sessionId ? BRIEF : 'Add rate limits to the webhook endpoints. 100 requests a minute per customer, and tell me what you changed. The issue: https://github.com/acme/webhooks/issues/42.', 40),
     text(`${p}-2`, 'assistant', "I'll look at how the webhooks are routed first.", 39),
     tool(`${p}-3`, `${p}-t1`, 'Grep', { pattern: 'router.post\\(.*webhook', path: 'src' }, 39),

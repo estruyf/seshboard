@@ -234,6 +234,23 @@ describe('origin', () => {
     expect(readLastActivity(file)).toBeNull();
     expect(readLastActivity(join(tempDir(), 'missing.jsonl'))).toBeNull();
   });
+
+  it('does not take a compaction for activity, only what is said after it', () => {
+    const file = join(tempDir(), 's.jsonl');
+    const words = 'This session is being continued from a previous conversation that ran out of context.';
+    const records: Record<string, unknown>[] = [
+      { type: 'assistant', timestamp: '2026-10-05T10:00:05.000Z', message: { content: [{ type: 'text', text: 'hello' }] } },
+      { type: 'system', subtype: 'compact_boundary', timestamp: '2026-10-05T11:00:00.000Z' },
+      { type: 'user', isCompactSummary: true, timestamp: '2026-10-05T11:00:00.000Z', message: { role: 'user', content: words } },
+    ];
+    const write = () => writeFileSync(file, `${records.map((r) => JSON.stringify(r)).join('\n')}\n`);
+    write();
+    expect(readLastActivity(file)).toBe(Date.parse('2026-10-05T10:00:05.000Z'));
+    // The same words from a person are a message like any other.
+    records.push({ type: 'user', timestamp: '2026-10-05T12:00:00.000Z', message: { role: 'user', content: words } });
+    write();
+    expect(readLastActivity(file)).toBe(Date.parse('2026-10-05T12:00:00.000Z'));
+  });
 });
 
 describe('project resolver', () => {

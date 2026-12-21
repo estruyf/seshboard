@@ -174,7 +174,7 @@ describe('TranscriptCache', () => {
     appendFileSync(file, jsonl([...compaction, ...filler]));
     expect(statSync(file).size).toBeGreaterThan(5 * 1024 * 1024);
     const whole = await same();
-    expect(whole.some((m) => m.isCompactSummary)).toBe(true);
+    expect(whole.some((m) => m.compactSummary)).toBe(true);
     expect(cache.entries(SESSION, file)).toBeNull();
     // A compaction that kept the last turn: the SDK's reader does not start from it, nor does the cache.
     const kept = turn(last, 'Kept through the compaction');
@@ -248,7 +248,7 @@ describe('TranscriptCache', () => {
       ]),
     );
     const all = await same();
-    expect(all.some((m) => m.isCompactSummary)).toBe(true);
+    expect(all.some((m) => m.compactSummary)).toBe(true);
     expect(all.map((m) => (m.message as { content: unknown }).content)).toContain('Instead, this');
     expect(cache.stats.appended).toBe(2);
   });

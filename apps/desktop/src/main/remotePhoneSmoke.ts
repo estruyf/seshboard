@@ -1222,6 +1222,27 @@ export function runPhoneVisualStep(shot?: (win: BrowserWindow, name: string) => 
   });
 }
 
+/** The compaction at the top of the made-up session (`SESHBOARD_DEMO_VISUAL`): one quiet line, its summary behind a tap. */
+export function runPhoneCompactedStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  return onPhone(async (js, win) => {
+    const failed = await openFinished(js, win);
+    if (failed) return failed;
+    const view = "document.querySelector('[data-remote-session-view]')";
+    await js(`${view}.querySelector('[data-remote-unfold]')?.click()`);
+    const line = `${view}?.querySelector('[data-remote-compacted]')`;
+    const toggle = `${line}?.querySelector('[data-remote-compacted-toggle]')`;
+    if (!(await waitInPage(win, `${toggle}?.innerText.trim() === 'Conversation compacted' && ${toggle}.getAttribute('aria-expanded') === 'false'`, 5_000))) return 'no "Conversation compacted" line with its summary closed';
+    if (await js(`${view}.innerText.includes('Primary request and intent')`)) return 'the summary shows before you open it';
+    await js(`${toggle}.scrollIntoView({ block: 'center' }); ${toggle}.click()`);
+    if (!(await waitInPage(win, `${line}?.querySelector('[data-remote-compacted-summary]')?.innerText.includes('Primary request and intent')`, 3_000))) return 'a tap on the line did not open the summary';
+    if (await js(`!!${line}.closest('[data-remote-message-row], [data-quote-source]') || !!${line}.querySelector('[data-remote-copy], [data-remote-quote]')`)) return 'the summary has the look or the actions of a message';
+    await shotBoth(win, 'phone-compacted');
+    await js(`${toggle}.click()`);
+    if (!(await waitInPage(win, `!${line}.querySelector('[data-remote-compacted-summary]')`, 3_000))) return 'a second tap did not close the summary';
+    return 'ok: the compaction is one line, its summary opens and closes with a tap, and it has no actions of a message';
+  });
+}
+
 /** In a session, the drawer's New session opens New session in the session's place: Back goes to the list, not the session. */
 export function runPhoneDrawerNewStep(): Promise<string> {
   return onPhone(async (js, win) => {
