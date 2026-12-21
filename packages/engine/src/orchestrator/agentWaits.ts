@@ -1,4 +1,4 @@
-import type { CatchUp, WorkerEnd } from '@seshboard/protocol';
+import type { CatchUp, OrchestratorToolResult, WorkerEnd } from '@seshboard/protocol';
 
 /**
  * A session as the wait graph sees it: a session on another computer (`remote:<computer>:<id>`) by its id alone, since
@@ -11,6 +11,15 @@ const pairKey = (a: string, b: string): string => [a, b].sort().join('\n');
 
 /** How a wait for another session's turn ended. */
 export type WaitEnd = { end: WorkerEnd; card: CatchUp | null } | { end: 'timeout' | 'cancelled'; card: null };
+
+/** How long message_session and wait_for_session wait: `timeout_minutes`, 10 by default, 60 at most. */
+export const waitMs = (args: Record<string, unknown>): number => Math.min(60, Math.max(1, typeof args.timeout_minutes === 'number' ? Math.round(args.timeout_minutes) : 10)) * 60_000;
+
+/** What a wait that ended before the other session's turn did says; `stillWorking` names that session when the time ran out. */
+export function waitedResult(title: string, end: WaitEnd, args: Record<string, unknown>): OrchestratorToolResult {
+  if (end.end !== 'timeout') return { text: 'The wait stopped: your turn ended.' };
+  return { text: `"${title}" is still working after ${waitMs(args) / 60_000} minutes. wait_for_session waits again.`, stillWorking: title };
+}
 
 interface Wait {
   from: string;

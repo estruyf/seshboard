@@ -22,6 +22,7 @@ export function sdkSessionOptions(o: CopilotSessionOptions): CreateSessionOption
     systemMessage: o.systemMessage,
     tools: o.availableTools || o.excludedTools ? { availableTools: o.availableTools, excludedTools: o.excludedTools } : undefined,
     instructions: o.skipCustomInstructions ? { skipCustomInstructions: true } : undefined,
+    hooks: o.hooks ? { handlers: o.hooks } : undefined,
     // The driver reads requests by their fields, whatever their kind.
     permissions: { onRequest: (request, invocation) => o.onPermissionRequest(request as unknown as Record<string, unknown>, invocation), mode: o.permissionMode },
     interaction: { onUserInputRequest: o.onUserInputRequest, onExitPlanModeRequest: o.onExitPlanModeRequest, onElicitationRequest: o.onElicitationRequest, onShellAuthenticationRequest: o.onShellAuthenticationRequest },

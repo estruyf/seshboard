@@ -139,6 +139,11 @@ export interface HostConfig {
    * `deny` refuses it, `ask` shows its card whatever the settings allow, null lets the usual permissions decide.
    */
   scopeGuard?: (toolName: string, input: Record<string, unknown>, toolUseId: string | null) => { decision: 'deny' | 'ask'; reason: string } | null;
+  /**
+   * A note for the turn that runs now, asked after each step's tools ran (with `scopeGuard`: a companion's chat only).
+   * A PostToolBatch hook's `additionalContext`: Claude reads it with the results, and it is no message of the user's.
+   */
+  turnNote?: (sessionId: string) => string | null;
   /** Let the agent mark its key sentences (Settings › Conversation): `SKIM_MARKS_PROMPT` goes after Claude Code's prompt. */
   skimMarks?: boolean;
   /** Show thinking (Settings › Conversation): Claude Code sends its thinking as text, whatever `showThinkingSummaries` says. */
@@ -288,6 +293,15 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
       return said ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: said.decision, permissionDecisionReason: said.reason } } : {};
     };
     options.hooks = { PreToolUse: [{ hooks: [guard] }] };
+    const noteFor = config.turnNote;
+    if (noteFor) {
+      const note: HookCallback = async (hook) => {
+        // A subagent's steps are not the chat's: the note is for the one the user talks to.
+        const text = hook.agent_id ? null : noteFor(hook.session_id);
+        return text ? { hookSpecificOutput: { hookEventName: 'PostToolBatch', additionalContext: text } } : {};
+      };
+      options.hooks.PostToolBatch = [{ hooks: [note] }];
+    }
   }
   if (config.mode === 'new') options.sessionId = config.sessionId;
   else if (config.mode === 'resume') options.resume = config.sessionId;

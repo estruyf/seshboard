@@ -143,6 +143,22 @@ const binary = async () => ({ path: '/usr/local/bin/copilot', version: '1.0.90' 
 const env = async () => ({ PATH: '/usr/bin' });
 
 describe('copilotDriver', () => {
+  it("hands a companion's chat its turn's note with a tool's result, never in a subagent; any other session has no hook", async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    expect(driver.turnNotes).toBe(true);
+    await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    expect(sdk.options().hooks).toBeUndefined();
+    let note: string | null = null;
+    await driver.start({ cwd: '/w', model: null, permissionMode: 'default', turnNote: () => note }, recorder().events);
+    const { onPostToolUse, onPostToolUseFailure } = sdk.options().hooks!;
+    expect(onPostToolUse({})).toBeUndefined();
+    note = 'Answer now.';
+    expect(onPostToolUse({ agentId: 'sub' })).toBeUndefined();
+    expect(onPostToolUse({})).toEqual({ additionalContext: 'Answer now.' });
+    expect(onPostToolUseFailure({})).toEqual({ additionalContext: 'Answer now.' });
+  });
+
   it('gives a session the personal memory: in its system message, and reads and writes in its folder answered by Seshboard', async () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });

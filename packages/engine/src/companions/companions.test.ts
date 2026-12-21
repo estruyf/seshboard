@@ -1061,6 +1061,107 @@ describe('Companions: through #419’s links', () => {
   });
 });
 
+describe('Companions: a chat stays free for your next message (#581)', () => {
+  /** A companion whose session `worker-1` works, with the `timeout_minutes` each wait goes on with. */
+  const working = async (overrides: Parameters<typeof setup>[0] = {}, waitedOn = false) => {
+    const minutes: unknown[] = [];
+    const still = async (_s: string, args: Record<string, unknown>) => (minutes.push(args.timeout_minutes), { text: '"Fix" is still working after 2 minutes. wait_for_session waits again.', stillWorking: 'Fix' });
+    const fx = setup({ links: { startedBy: () => {}, message: still, wait: still, reports: (_chat, id) => id === 'worker-1', waitedOn: () => waitedOn }, ...overrides });
+    const { id } = await fx.companions.create({ ...DRAFT, projects: [APP.root] });
+    await fx.companions.run(id, 'own-1', 'start_session', { title: 'Fix', prompt: 'Go.' });
+    return { ...fx, id, minutes };
+  };
+
+  it('waits 2 minutes at most in its chat, then says to end the turn', async () => {
+    const { companions, id, minutes } = await working();
+    const waited = await companions.run(id, 'own-1', 'wait_for_session', { session: 'worker-1', timeout_minutes: 45 }, 'companion');
+    expect(waited.text).toContain('end your turn. Seshboard sends you a Session update');
+    expect(waited).not.toHaveProperty('stillWorking');
+    expect((await companions.run(id, 'own-1', 'message_session', { session: 'worker-1', text: 'Also the tests.', wait: true }, 'companion')).text).toContain('Do not wait again');
+    expect((await companions.run(id, 'own-1', 'wait_for_session', { session: 'remote:m:linked' }, 'companion')).text).toContain('does not report back to you');
+    expect(minutes).toEqual([2, 2, 2]);
+  });
+
+  it('waits in full when you asked for it, on another computer’s companion, and while an agent waits for its reply', async () => {
+    const { companions, id, minutes } = await working();
+    await companions.run(id, 'own-1', 'wait_for_session', { session: 'worker-1', timeout_minutes: 45, user_asked: true }, 'companion');
+    await companions.run(id, 'own-1', 'wait_for_session', { session: 'companion:Innie@mystic', timeout_minutes: 45 }, 'companion');
+    await companions.run(id, 'own-1', 'message_companion', { companion: 'Innie', computer: 'mystic', text: 'Check it.', wait: true, timeout_minutes: 45 }, 'companion');
+    expect(minutes).toEqual([45, 45, 45]);
+    const asked = await working({}, true);
+    await asked.companions.run(asked.id, 'own-1', 'wait_for_session', { session: 'worker-1', timeout_minutes: 45 }, 'companion');
+    expect(asked.minutes).toEqual([45]);
+  });
+
+  it('waits in full in a run of its own', async () => {
+    const minutes: unknown[] = [];
+    const fx = setup({
+      links: { startedBy: () => {}, message: async () => ({ text: '' }), wait: async (_s, args) => (minutes.push(args.timeout_minutes), { text: '"Fix" is still working.', stillWorking: 'Fix' }) },
+    });
+    const { id } = await fx.companions.create({ ...DRAFT, projects: [APP.root] });
+    (fx.companions as unknown as { working: Map<string, { allowed: Set<string> }> }).working.set(id, { allowed: new Set(['wait_for_session']) });
+    expect((await fx.companions.run(id, 'own-1', 'wait_for_session', { session: 'worker-1', timeout_minutes: 30 }, 'work')).text).toBe('"Fix" is still working.');
+    expect(minutes).toEqual([30]);
+  });
+
+  it('reminds a turn that worked for a minute, once, and never another session or while you decide', async () => {
+    let now = 0;
+    const { companions, id, store } = await working({ clock: () => now });
+    companions.chatState('own-1', 'running');
+    companions.chatState('other', 'running');
+    now = 30_000;
+    companions.chatState('own-1', 'needs-you');
+    now = 500_000;
+    expect(companions.turnNote('own-1')).toBeNull();
+    companions.chatState('own-1', 'running');
+    now += 30_000;
+    expect(companions.turnNote('other')).toBeNull();
+    expect(companions.turnNote('own-1')).toContain('start_session');
+    expect(companions.turnNote('own-1')).toBeNull();
+    companions.chatTurnEnded('own-1');
+    companions.chatState('own-1', 'running');
+    now += 60_000;
+    // Its starts are blocked: it goes on in the chat, and hears nothing of sessions.
+    store.setRule(id, null, 'start_session', 'block');
+    expect(companions.turnNote('own-1')).not.toMatch(/session/);
+  });
+
+  it('does not remind a turn another agent waits for', async () => {
+    let now = 0;
+    const { companions } = await working({ clock: () => now }, true);
+    companions.chatState('own-1', 'running');
+    now = 120_000;
+    expect(companions.turnNote('own-1')).toBeNull();
+  });
+
+  it('puts the reminder in a tool’s result only for an agent whose host can’t hand it over, and never in a run of its own', async () => {
+    let now = 0;
+    const claude = await working({ clock: () => now });
+    claude.companions.chatState('own-1', 'running');
+    now = 60_000;
+    expect((await claude.companions.run(claude.id, 'own-1', 'list_projects', {}, 'companion')).text).not.toContain('Note from Seshboard');
+
+    now = 0;
+    const codex = await working({ clock: () => now, agentOf: () => ({ name: 'Codex', look: true }) });
+    codex.companions.chatState('own-1', 'running');
+    now = 60_000;
+    expect((await codex.companions.run(codex.id, 'own-1', 'suggest', { text: 'Fix it' }, 'look')).text).not.toContain('Note from Seshboard');
+    expect((await codex.companions.run(codex.id, 'own-1', 'start_session', { title: 'Two', prompt: 'Go.' }, 'companion')).text).not.toContain('Note from Seshboard');
+    expect((await codex.companions.run(codex.id, 'own-1', 'list_projects', {}, 'companion')).text).toContain('Note from Seshboard');
+    expect((await codex.companions.run(codex.id, 'own-1', 'list_projects', {}, 'companion')).text).not.toContain('Note from Seshboard');
+  });
+
+  it('writes its instructions anew when a rule blocks its starts', async () => {
+    const { companions, id, store } = await working();
+    const before = companions.systemTextFor('own-1');
+    expect(before).toContain('Keep your chat free');
+    expect(companions.systemOutdated('own-1', before)).toBe(false);
+    store.setRule(id, null, 'start_session', 'block');
+    expect(companions.systemOutdated('own-1', before)).toBe(true);
+    expect(companions.systemTextFor('own-1')).toContain('Do what the user asks in the chat');
+  });
+});
+
 describe('Companions: passing on your approval to a session on another computer (#424)', () => {
   const relay = { session: 'remote:m:x1', text: 'Commit and push to dev.', on_behalf_of_user: true };
   const start = async (links: NonNullable<Parameters<typeof setup>[0]>['links'], askCard?: (s: string, card: { title: string; lines: Array<[string, string]> }) => Promise<boolean>) => {

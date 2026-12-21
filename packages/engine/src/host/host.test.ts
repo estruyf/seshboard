@@ -356,6 +356,7 @@ function setup(
     appendSystemFor?: HostManagerDeps['appendSystemFor'];
     systemOutdated?: HostManagerDeps['systemOutdated'];
     scopeGuardFor?: HostManagerDeps['scopeGuardFor'];
+    turnNote?: HostManagerDeps['turnNote'];
     allowFolder?: HostManagerDeps['allowFolder'];
     fallbackModel?: HostManagerDeps['fallbackModel'];
     planModeInstructionsFor?: HostManagerDeps['planModeInstructionsFor'];
@@ -446,6 +447,7 @@ function setup(
     appendSystemFor: opts.appendSystemFor,
     systemOutdated: opts.systemOutdated,
     scopeGuardFor: opts.scopeGuardFor,
+    turnNote: opts.turnNote,
     allowFolder: opts.allowFolder,
     fallbackModel: opts.fallbackModel,
     planModeInstructionsFor: opts.planModeInstructionsFor,
@@ -967,6 +969,23 @@ describe('HostManager', () => {
     await expect(call('Bash', { command: 'gh repo list' })).resolves.toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
     reach = '/work/other';
     await expect(call('Read', { file_path: '/work/other/a.ts' })).resolves.toEqual({});
+    t.manager.closeAll();
+  });
+
+  it("hands a companion's chat its turn's note after a step, as context and never in a subagent, and no other session one", async () => {
+    const asked: string[] = [];
+    let note: string | null = null;
+    const t = setup({ cwds: { nova: '/companions/nova', plain: '/work/app' }, scopeGuardFor: (cwd) => (cwd === '/companions/nova' ? () => null : undefined), turnNote: (id) => (asked.push(id), note) });
+    await t.manager.send({ sessionId: 'plain', text: 'Hi', attachments: [], fork: false });
+    expect(t.queries[0]!.options.hooks).toBeUndefined();
+    await t.manager.send({ sessionId: 'nova', text: 'Hi', attachments: [], fork: false });
+    const hook = t.queries[1]!.options.hooks!.PostToolBatch![0]!.hooks[0]!;
+    const after = (more: object = {}) => hook({ hook_event_name: 'PostToolBatch', session_id: 'nova', tool_calls: [], ...more } as never, undefined, { signal: new AbortController().signal });
+    await expect(after()).resolves.toEqual({});
+    note = 'Answer now.';
+    await expect(after({ agent_id: 'a1' })).resolves.toEqual({});
+    await expect(after()).resolves.toEqual({ hookSpecificOutput: { hookEventName: 'PostToolBatch', additionalContext: 'Answer now.' } });
+    expect(asked).toEqual(['nova', 'nova']);
     t.manager.closeAll();
   });
 

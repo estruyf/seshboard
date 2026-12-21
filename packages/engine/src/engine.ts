@@ -1584,12 +1584,12 @@ export function createEngine(options: EngineOptions): Engine {
     onInfo: (info) => {
       // An ask of a companion that waited in its Up next goes to it as the queue moves on.
       // Hosts closing at shutdown still report, after the database closed: nothing to move on then.
-      if (info.queue) {
-        try {
-          companions.queueChanged(info.sessionId, info.queue.map((q) => q.id));
-        } catch {
-          // The cache is closed.
-        }
+      try {
+        if (info.queue) companions.queueChanged(info.sessionId, info.queue.map((q) => q.id));
+        // How long a companion's turn has worked, for its reminder (`chatTurns.ts`).
+        companions.chatState(info.sessionId, info.state);
+      } catch {
+        // The cache is closed.
       }
       // While this app runs a turn, the live messages show it: the file is read once the turn ends or waits for you.
       transcripts.running(info.sessionId, info.state === 'running' || info.state === 'starting');
@@ -1647,6 +1647,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     onTurnEnd: (sessionId, outcome) => {
       companionTurns.delete(sessionId);
+      companions.chatTurnEnded(sessionId);
       // The agent may have removed its own folder (git worktree remove): the session goes on in one that is there.
       void moveIfGone(sessionId).catch((error: Error) => log('warn', `Moving ${sessionId} out of its removed folder failed: ${error.message}`));
       retitle(sessionId);
@@ -2294,7 +2295,7 @@ export function createEngine(options: EngineOptions): Engine {
     agentOf: (profileId) => {
       const id = profileId && profiles.has(profileId) ? profileId : profiles.defaultId();
       const provider = profiles.providerOf(id);
-      return provider === 'claude' ? { name: 'Claude Code', look: true } : { name: PROVIDER_NAMES[provider], look: providerHosts.canLook(id) };
+      return provider === 'claude' ? { name: 'Claude Code', look: true, turnNotes: true } : { name: PROVIDER_NAMES[provider], look: providerHosts.canLook(id), turnNotes: providerProfiles.adapter(id)?.driver?.turnNotes === true };
     },
     lookBlocked: (profileId) => ({ dnd: holding(), limited: !!limits.of(profileId && profiles.has(profileId) ? profileId : profiles.defaultId()) }),
     runLook: async (companion, sessionId, prompt, scope) => {
@@ -2435,6 +2436,8 @@ export function createEngine(options: EngineOptions): Engine {
       message: (sessionId, args, approval) => routeMessage(sessionId, args, approval),
       relayTarget: (sessionId, session) => orchestrator.relayTarget(sessionId, session),
       wait: (sessionId, args) => routeWait(sessionId, args),
+      reports: (sessionId, session) => orchestrator.reportsBackTo(sessionId, session),
+      waitedOn: (sessionId) => orchestrator.waitedOn(sessionId),
     },
     elsewhere: {
       start: (parentId, root, args, ask) => orchestrator.startOnFor(parentId, root, args, ask),
@@ -2659,6 +2662,7 @@ export function createEngine(options: EngineOptions): Engine {
     systemOutdated: (id, startedWith) => companions.systemOutdated(id, startedWith),
     // A companion's own session keeps to its projects as they are at each call (#424): the hook reads them then.
     scopeGuardFor: (cwd) => (companions.ofFolder(cwd) ? (name, input) => companions.scopeCheck(cwd, name, input) : undefined),
+    turnNote: (id) => companions.turnNote(id),
     allowFolder: (id, folder) => companions.allowFolder(id, folder),
     askerFor: (id) => companions.ofSession(id)?.name ?? null,
     planModeInstructionsFor: (cwd) => projects.defaultsOf(addedProjectOfCwd(cwd) ?? resolver.resolve(cwd).root).planModeInstructions?.trim() || null,
@@ -2706,6 +2710,7 @@ export function createEngine(options: EngineOptions): Engine {
     sessionsServer,
     isOrchestrator: (id) => orchestrator.isOrchestrator(id),
     appendSystemFor: (id) => companions.systemTextFor(id) ?? orchestrator.systemTextFor(id),
+    turnNoteFor: (cwd) => (companions.ofFolder(cwd) ? (id) => companions.turnNote(id) : undefined),
     systemOutdated: (id, startedWith) => companions.systemOutdated(id, startedWith),
     askerFor: (id) => companions.ofSession(id)?.name ?? null,
     appendSystem: () => (skimMarksOn ? SKIM_MARKS_PROMPT : null),

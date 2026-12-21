@@ -221,6 +221,8 @@ export interface OrchestratorToolResult {
   error?: boolean;
   /** What stopped it, when the user can fix that: the conversation shows a card for it (`blocked.ts`). */
   blocked?: BlockedReason;
+  /** A wait's time ran out while this session (its title) still worked. For Seshboard only: the agent reads `text`. */
+  stillWorking?: string;
 }
 export interface OrchestratorBridgeReply {
   id: number;

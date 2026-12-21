@@ -70,6 +70,8 @@ export interface ProviderHostsDeps {
   /** A profile's name in Settings › Profiles, for a refusal that names it. */
   profileName?(profileId: string): string | null;
   appendSystemFor?(sessionId: string): string | null;
+  /** The note for a running turn of a session in `cwd` (a companion's chat, `chatTurns.ts`), for the drivers that can hand it over; undefined for any other. */
+  turnNoteFor?(cwd: string): ((sessionId: string) => string | null) | undefined;
   /** Whether the text a running session started with is out of date (a companion's projects changed): it then resumes anew before the next message. */
   systemOutdated?(sessionId: string, startedWith: string | null): boolean;
   /** Who asks on a session's own cards in place of its agent's name: a companion's own chat asks as the companion. */
@@ -224,7 +226,7 @@ export class ProviderHosts {
     host.appendSystem = params.appendSystem?.trim() || null;
     let session: DriverSession;
     try {
-      session = await adapter.driver.start({ cwd: params.cwd, model: params.model, effort, permissionMode, readOnly: host.readOnly, ...(params.unattended ? { unattended: true } : {}), ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
+      session = await adapter.driver.start({ cwd: params.cwd, model: params.model, effort, permissionMode, readOnly: host.readOnly, ...(params.unattended ? { unattended: true } : {}), ...(await this.ownServers(host)), ...this.appended(host), ...this.noteFor(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
     } catch (error) {
       throw await this.failed(adapter, error);
     }
@@ -489,6 +491,12 @@ export class ProviderHosts {
   private memoryFor(adapter: ProviderAdapter): { personalMemory?: { text: string; dir: string } } {
     const memory = this.deps.personalMemory?.(adapter.id) ?? null;
     return memory ? { personalMemory: memory } : {};
+  }
+
+  /** The note a running turn of this session may get, as a start's config. */
+  private noteFor(host: Host): Pick<DriverSessionConfig, 'turnNote'> {
+    const note = host.info.cwd ? this.deps.turnNoteFor?.(host.info.cwd) : undefined;
+    return note ? { turnNote: () => note(host.info.sessionId) } : {};
   }
 
   /** What goes after the provider's system prompt now, as a start's config. */
@@ -834,7 +842,7 @@ export class ProviderHosts {
     host.orchestrator = this.deps.isOrchestrator?.(sessionId) ?? false;
     host.appendSystem = this.deps.appendSystemFor?.(sessionId) ?? null;
     try {
-      host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(this.unattended.has(sessionId) ? { unattended: true } : {}), ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
+      host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(this.unattended.has(sessionId) ? { unattended: true } : {}), ...(await this.ownServers(host)), ...this.appended(host), ...this.noteFor(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
     } catch (error) {
       this.hosts.delete(sessionId);
       this.reloadFailed.delete(sessionId);

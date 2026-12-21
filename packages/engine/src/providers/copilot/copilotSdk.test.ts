@@ -45,6 +45,11 @@ describe('sdkSessionOptions', () => {
     expect(asked).toEqual([{ kind: 'read', path: '/a' }]);
   });
 
+  it('puts the hooks under hooks.handlers', () => {
+    const hooks = { onPostToolUse: () => undefined, onPostToolUseFailure: () => undefined };
+    expect(sdkSessionOptions({ workingDirectory: '/w', clientName: 'seshboard', streaming: true, hooks, onPermissionRequest: async () => ({ kind: 'reject' }) }).hooks).toEqual({ handlers: hooks });
+  });
+
   it("puts Fusion's tier under github.capi as Copilot CLI's --fusion-tier", () => {
     const options = sdkSessionOptions({ workingDirectory: '/w', clientName: 'seshboard', model: 'fusion', fusionTier: 'high', streaming: false, onPermissionRequest: async () => ({ kind: 'reject' }) });
     expect(options.model).toBe('fusion');

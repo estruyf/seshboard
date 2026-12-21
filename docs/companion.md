@@ -58,6 +58,20 @@ You can have several companions. Each gets its own pinned row, notes and history
 - **Its tools** come from the same MCP script as the orchestrator's (`apps/desktop/src/orchestratorMcp/`), in a new `companion` role. See 4.
 - **Sessions it starts** sit under their project, with "Started by Nova" in their header and a link back. The companion's row lists them too.
 
+#### Its chat stays free (#581)
+
+The chat is where you ask the next thing, so a companion answers there what takes a few quick look-ups, and hands anything longer to a session: research, another repository, comparing and reviewing too. It says in one line what is running and ends its turn. The session reports back (`report_back`, on by default) and the companion then gives the answer in its own words, in the thread of the message that started the session (`readThreads`). A report on a session you only sent a follow-up to goes to the thread that session is in, not to the follow-up's. Asked to do it in the chat or to wait, it does.
+
+- **In its role text:** `COMPANION_HAND_OVER`. One that can't start sessions (`Companions.canStart`: it reaches no project, or its rules block Start sessions in all of them) or talks in Simple chat (a coach, a diary) gets `COMPANION_IN_CHAT` instead (`worksInChat`): it works in the chat, says first in one line that it takes a while, and hears nothing about handing over. A rule that changes this restarts its session before the next message, as other role changes do.
+- **A wait in its chat is short:** `wait_for_session`, and `message_session` with `wait`, end after `CHAT_WAIT_MINUTES` (2), and say to end the turn (`Companions.chatWait`). The full `timeout_minutes` (up to 60) counts with `user_asked` (you asked it to wait), in a run of its own (the brief, an event, a duty), on another companion (it doesn't report back), and while another agent waits for this turn's reply, such as a companion on another computer that handed it the work. Waits of other sessions and the Orchestrator are as they were.
+- **One reminder per turn** (`chatTurns.ts`), once the turn has worked for a minute: answer now with what you have, say what is left, hand the rest to a session. Time it waits for you (a card, a question) doesn't count. Not in runs of its own, and not while another agent waits for the reply. It never shows as a message and never stops a step:
+
+| Agent | How the reminder reaches the running turn |
+|---|---|
+| Claude Code | A PostToolBatch hook's `additionalContext`, after the step's tools ran (`turnNote` in `sessionHost.ts`) |
+| GitHub Copilot | The SDK's `onPostToolUse` and `onPostToolUseFailure` hooks' `additionalContext` (`ProviderDriver.turnNotes`) |
+| OpenAI Codex, Mistral Vibe, Google Antigravity | No clean way: what steers a turn there is a message from you. The next result of one of Seshboard's own tools carries it as a last line, so a turn that only uses the agent's own tools (its shell, reading files) gets none |
+
 ### 3. Its name is an address
 
 - **In the app:** `@Nova` at the start of a message in any session's composer sends the message to Nova, with that session as context. The session's own agent gets nothing.
@@ -73,7 +87,7 @@ You can have several companions. Each gets its own pinned row, notes and history
 | `start_session` | Yes, until you allow it per project | Takes `project` (one of its projects), and `computer` as today |
 | `start_orchestrator` | Yes | New: an orchestrator in one of its projects, with a goal |
 | `list_sessions`, `read_session`, `find_sessions` | No | Across its projects, not one |
-| `message_session`, `wait_for_session` | First time per target | From #419 |
+| `message_session`, `wait_for_session` | First time per target | From #419. A wait in its chat is at most 2 minutes ([why](#its-chat-stays-free-581)) |
 | `message_session` with `on_behalf_of_user` | Each time, unless Pass on your approvals is Allow | Passes on a decision you told it, as your own words (see below) |
 | `read_notes`, `write_notes` | No | Its own notes file only |
 | `notify_me` | No | With its name, same limits as today |

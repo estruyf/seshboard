@@ -6437,6 +6437,11 @@
       "page": "companions/on-its-own"
     },
     {
+      "id": "feature:companion-chat-stays-free",
+      "name": "A companion's chat stays free: it answers quick questions at once and hands longer work (research, another repository, a review) to a session, says what runs and ends its turn; a wait in its chat lasts at most 2 minutes unless you ask it to wait, and a turn that works for over a minute is reminded once to answer; in Simple chat, or when it may not start sessions, it works in the chat and says first that it takes a while",
+      "page": "companions/overview"
+    },
+    {
       "id": "feature:companion-did-on-its-own",
       "name": "What a companion did on its own: a card in its chat for every action it took without you (a Do it event, a Proactive brief, a duty with Do it) with Undo where it can be undone, Why? and Stop doing this (back to Tell me), the same list in Settings under How it works for you, and draft cards with Open and Discard",
       "page": "companions/on-its-own"

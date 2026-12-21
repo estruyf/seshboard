@@ -214,6 +214,11 @@ export interface HostManagerDeps {
    */
   scopeGuardFor?: (cwd: string) => ((toolName: string, input: Record<string, unknown>) => { decision: 'deny' | 'ask'; reason: string; folder?: string } | null) | undefined;
   /**
+   * A note for the turn a session runs now, asked after each step of a companion's chat (its reminder, `chatTurns.ts`):
+   * Claude reads it with that step's results, and no message shows. Null for none.
+   */
+  turnNote?: (sessionId: string) => string | null;
+  /**
    * "Always allow" a folder on a companion's card (`PermissionRequest.alwaysFolder`, offered by its scope guard): adds
    * it to the companion's folders. False when it couldn't, and the call is then allowed this once only.
    */
@@ -1789,13 +1794,14 @@ export class HostManager {
   }
 
   /**
-   * The session's scope guard (a companion's chat), which notes the folder its asks offer by the call's id: the card
-   * that call raises next (`prompt`) offers to always allow it.
+   * The session's hooks when it is a companion's chat: its turn's note, and its scope guard, which notes the folder its
+   * asks offer by the call's id: the card that call raises next (`prompt`) offers to always allow it.
    */
-  private scopeGuardOf(cwd: string): { scopeGuard?: NonNullable<HostConfig['scopeGuard']> } {
+  private scopeGuardOf(cwd: string): Pick<HostConfig, 'scopeGuard' | 'turnNote'> {
     const guard = this.deps.scopeGuardFor?.(cwd);
     if (!guard) return {};
     return {
+      ...(this.deps.turnNote ? { turnNote: this.deps.turnNote } : {}),
       scopeGuard: (toolName, input, toolUseId) => {
         const said = guard(toolName, input);
         if (said?.decision === 'ask' && said.folder && toolUseId) {

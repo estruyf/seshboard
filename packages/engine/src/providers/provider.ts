@@ -183,6 +183,11 @@ export interface DriverSessionConfig {
    * index, with full paths, and how to add to it), and its folder, which the session may read and write.
    */
   personalMemory?: { text: string; dir: string };
+  /**
+   * A note for the turn that runs now, asked after each step (a companion's chat, `chatTurns.ts`; null for none). Only a
+   * driver with `turnNotes` asks: the agent reads it with that step's result, and no message shows.
+   */
+  turnNote?(): string | null;
 }
 
 /** One running session of a provider. */
@@ -233,6 +238,8 @@ export interface ProviderDriver {
    * Claude Code's). The message box offers these; the first is the default.
    */
   modes: ProviderMode[];
+  /** Hands `DriverSessionConfig.turnNote` to a running turn, unseen in the conversation and without stopping a step. */
+  turnNotes?: boolean;
   /**
    * `open`: Settings is showing this profile. A provider whose account read is costly (Vibe's starts a session, and so
    * the config's MCP servers) reads it only then, else it answers with its last read.

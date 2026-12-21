@@ -105,6 +105,8 @@ export interface CopilotSessionOptions {
   skipCustomInstructions?: boolean;
   /** MCP Apps: servers draw pages (`ui://`) for their tool calls, which the transcript shows. */
   enableApps?: boolean;
+  /** Asked after each tool call: `additionalContext` reaches the agent with the result, and is no message. */
+  hooks?: Record<'onPostToolUse' | 'onPostToolUseFailure', (input: { agentId?: string }) => { additionalContext: string } | undefined>;
   /** Copilot's own approval mode from the start. Without it a resume keeps the mode it had, allow-all included. */
   permissionMode?: 'manual';
   onPermissionRequest(request: Record<string, unknown>, invocation: { sessionId: string }): Promise<PermissionAnswer>;
@@ -447,6 +449,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
 
   return {
     modes: COPILOT_MODES,
+    turnNotes: true,
     runtimePid: () => started?.cliProcess?.pid ?? null,
     async status(): Promise<DriverStatus> {
       const binary = await options.binary();
@@ -692,6 +695,11 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       // Seshboard's own `visualize` server only draws in the conversation: its tools never ask.
       const ownTool = (request: Record<string, unknown>) => request.kind === 'mcp' && typeof request.serverName === 'string' && config.mcpServers?.[request.serverName] !== undefined;
       const approves = (request: Record<string, unknown>) => ownTool(request) || inPersonalMemory(request, config.personalMemory?.dir ?? null, config.readOnly === true) || (approvesItself(mode, request) && (!config.readOnly || request.kind === 'read'));
+      // A subagent's calls are not the chat's: the note is for the one the user talks to.
+      const noteAfter = (input: { agentId?: string }) => {
+        const note = input.agentId ? null : (config.turnNote?.() ?? null);
+        return note ? { additionalContext: note } : undefined;
+      };
       const sessionOptions: CopilotSessionOptions = {
         workingDirectory: config.cwd,
         ...modelOptions(config.model),
@@ -726,6 +734,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
           return ask(request.requestId, (id) => shellRequest(id, request), (decision) => shellAnswer(request, decision), signal);
         },
         enableApps: true,
+        ...(config.turnNote ? { hooks: { onPostToolUse: noteAfter, onPostToolUseFailure: noteAfter } } : {}),
       };
       const session = config.resume ? await sdk.resumeSession(config.resume, sessionOptions) : await sdk.createSession(sessionOptions);
       // A mode the runtime refuses leaves the one it had: never run a session whose tools would go without a card.
