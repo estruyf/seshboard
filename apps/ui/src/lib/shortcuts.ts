@@ -1549,7 +1549,7 @@ export const SHORTCUTS = [
     section: "composer",
     context: "At the start of your text",
     note: "Esc goes back to what you were typing",
-    when: inSession,
+    when: inMessageBox,
     where: "composer",
   },
   {

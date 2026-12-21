@@ -53,7 +53,8 @@ export function startupSession(rows: SessionRowData[], lastId: unknown, startupV
 export function rowListing(row: SessionRowData): ListingState {
   const lifted = liftedStatus(row);
   return {
-    attention: lifted === 'needs-you' || row.live?.status === 'needs-you' || row.error,
+    attention: lifted === 'needs-you' || row.live?.status === 'needs-you',
+    failed: row.error,
     working: lifted === 'running' || row.live?.status === 'running',
     pinned: row.pinned,
     archivedAt: row.archivedAt,
