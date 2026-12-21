@@ -55,6 +55,8 @@ const PLANS: Record<string, Plan> = {
   'add-project': 'hide',
   'rename-project': 'hide',
   'clean-up-worktrees': 'hide',
+  'clean-up-worktrees-now': 'hide',
+  'clean-up-worktrees-settings': 'hide',
   'import-theme': 'hide',
   'claude-update': 'hide',
   'install-shell-command': 'hide',

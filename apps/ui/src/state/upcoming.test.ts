@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { UpcomingRun } from '@seshboard/protocol/client';
-import { dayGroups, inProject, projectCounts, readFilter, runLabel, listedSchedules, scheduleDone, skippedToast, upcomingCount, upcomingHint, upcomingNavLabel, visibleCards, type UpcomingFold } from './upcoming.ts';
+import { CLEANUP_RUN, dayGroups, inProject, projectCounts, readFilter, runLabel, listedSchedules, scheduleDone, skippedToast, upcomingCount, upcomingHint, upcomingNavLabel, visibleCards, withCleanup, type UpcomingFold } from './upcoming.ts';
 
 const savedTz = process.env.TZ;
 beforeAll(() => {
@@ -114,5 +114,17 @@ describe('words', () => {
   it('reads a run and says a skipped one', () => {
     expect(runLabel(local(10, 20, 8), 'Review open pull requests', 'worklog-web')).toBe('Tuesday 20 October, 08:00, Review open pull requests, worklog-web');
     expect(skippedToast(local(10, 20, 8), 'Review open pull requests')).toBe('Skipped Tue 20 Oct 08:00 of Review open pull requests.');
+  });
+});
+
+describe('withCleanup', () => {
+  const day = 86_400_000;
+  const runs = [{ scheduleId: 'a', at: NOW + day, cwd: '/work/app', skipped: false }, { scheduleId: 'a', at: NOW + 3 * day, cwd: '/work/app', skipped: false }];
+  it('puts the next clean-up between the runs, by time', () => {
+    expect(withCleanup(runs, { at: NOW + 2 * day, skipped: true }, NOW).map((r) => [r.scheduleId, r.skipped])).toEqual([['a', false], [CLEANUP_RUN, true], ['a', false]]);
+  });
+  it('leaves it out while it is off, and past the days shown', () => {
+    expect(withCleanup(runs, null, NOW)).toEqual(runs);
+    expect(withCleanup(runs, { at: NOW + 9 * day, skipped: false }, NOW)).toEqual(runs);
   });
 });

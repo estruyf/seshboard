@@ -83,6 +83,7 @@ import { useActionsMenu } from '../actions/useActionsMenu.tsx';
 import { CapabilitiesDialog } from '../capabilities/CapabilitiesDialog.tsx';
 import { ChangesPanel, useChangesLayout } from '../changes/ChangesPanel.tsx';
 import { ContextMeter } from '../session/ContextMeter.tsx';
+import { GoneWorktreeNotice } from '../session/GoneWorktreeNotice.tsx';
 import { LargeContextNotice } from '../session/LargeContextNotice.tsx';
 import { QuestionProjectHint } from '../session/QuestionProjectHint.tsx';
 import { effectiveDock, rightBlocked } from '../terminal/terminalLayout.ts';
@@ -2698,6 +2699,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 <NextWaitingLine sessionId={sessionId} asking={permissions.length > 0} />
                 {/* Mods' bands: under Seshboard's own cards, above Up next. */}
                 <ModBands sessionId={sessionId} profileId={profileId} working={running} />
+                {!openElsewhere && <GoneWorktreeNotice sessionId={sessionId} busy={running} />}
                 {openElsewhere && otherProvider && (
                   // Another provider's session can't be forked: it continues here once its own app lets go of it.
                   <Notice role="note" data-open-elsewhere>

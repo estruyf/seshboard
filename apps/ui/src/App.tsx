@@ -65,6 +65,8 @@ import { browserKey, mainBrowserScope } from './state/browserKeys.ts';
 import { useReadyReport } from './engine/useReadyReport.ts';
 import { useLaterSync } from './state/laterStore.ts';
 import { useSchedulesSync } from './state/schedulesStore.ts';
+import { openSetting } from './components/settingsSearch/openSetting.ts';
+import { useWorktreeCleanupSync } from './state/worktreeCleanupStore.ts';
 import { useTriggersSync } from './state/triggersStore.ts';
 import { usePipelinesSync } from './state/pipelinesStore.ts';
 import { useOrchestratorSync } from './state/orchestratorStore.ts';
@@ -238,7 +240,7 @@ function useWindowFocus() {
   // A pop-out has no Settings, Usage, project pages or New session: they open here, with the window in front.
   useEffect(() => window.seshboard?.onMainRequest(runMainRequest), []);
   // Seshboard → Settings… (⌘,) or Check for Updates… (About) in the menu bar.
-  useEffect(() => window.seshboard?.onOpenSettings((section) => useSessions.getState().openSettings(section ?? undefined)), []);
+  useEffect(() => window.seshboard?.onOpenSettings((section) => (section === 'worktree-cleanup' ? openSetting('worktree-cleanup') : useSessions.getState().openSettings(section ?? undefined))), []);
   // An app-wide shortcut pressed in a pop-out: main brought this window to the front, and the keys run here.
   useEffect(
     () =>
@@ -273,6 +275,7 @@ export function App() {
   useThemesSync();
   useLaterSync();
   useSchedulesSync();
+  useWorktreeCleanupSync();
   useTriggersSync();
   usePipelinesSync();
   useOrchestratorSync();

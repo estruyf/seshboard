@@ -112,6 +112,16 @@
       "page": "projects/worktrees"
     },
     {
+      "id": "palette:clean-up-worktrees-now",
+      "name": "Clean up worktrees now",
+      "page": "projects/worktrees"
+    },
+    {
+      "id": "palette:clean-up-worktrees-settings",
+      "name": "Clean up worktrees: settings",
+      "page": "projects/worktrees"
+    },
+    {
       "id": "palette:close-pane",
       "name": "Close this pane",
       "page": "sessions/split-view"
@@ -6745,6 +6755,16 @@
       "id": "feature:question-folders",
       "name": "Each new quick question works in a folder of its own in Seshboard's home folder (~/.seshboard/questions/<day>-<words from the question>, ~/.seshboard-dev for a development build); questions from before stay where they were; when a question's folder starts to look like a project, a hint offers Move… (to ~/Developer/<name> or a folder you pick, added as a project, with Start a git repository there, and the conversation goes on there), Not now and Don't ask for this question",
       "page": "new-session/quick-questions"
+    },
+    {
+      "id": "feature:worktree-cleanup-schedule",
+      "name": "Finished worktrees cleaned up on a schedule (Settings › Projects and sessions › Clean up worktrees, off by default): every day or week, only after 3 to 30 quiet days, with merged branches too if you like (a recovery ref keeps them); See what would go now, Run now, past runs with why the rest stayed, a switch per project, the next run in Upcoming with Skip this run, and one notification",
+      "page": "projects/worktrees"
+    },
+    {
+      "id": "feature:worktree-again",
+      "name": "A session whose worktree was removed says so and offers Make the worktree again, from its branch or its recovery ref, then runs the project's new worktree actions",
+      "page": "projects/worktrees"
     }
   ]
 }
