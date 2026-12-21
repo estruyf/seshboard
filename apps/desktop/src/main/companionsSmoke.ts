@@ -1018,7 +1018,8 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     win.setContentSize(1500, height);
     await js(win, `${row}.click()`);
     if (!(await companionTab(win, ownId, 'messages'))) return 'its chat has no Messages tab';
-    if (!(await waitInPage(win, atTop(column, `${foot}?.querySelector('[data-thread-started]')?.dataset.threadStarted === '3'`), 8_000))) return `the request that started three sessions does not say so (${String(await js(win, `${column}?.innerText.slice(0, 400)`))})`;
+    // More than three when the step before it left one that no call in this conversation started: it joins the thread of the last answer.
+    if (!(await waitInPage(win, atTop(column, `Number(${foot}?.querySelector('[data-thread-started]')?.dataset.threadStarted) >= 3`), 8_000))) return `the request that started three sessions does not say so (${String(await js(win, `${column}?.innerText.slice(0, 400)`))})`;
     if (await js(win, `!!${column}.querySelector('[data-session-update]') || ${column}.innerText.includes(${JSON.stringify(doneReply)})`)) return 'a report, or what the companion said about it, shows in Messages and not in its thread';
     await deps.shotBoth('companion-messages');
     if (!(await openThread())) return 'the replies button did not open the thread';

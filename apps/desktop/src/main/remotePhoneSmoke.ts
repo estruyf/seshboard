@@ -516,7 +516,15 @@ export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: stri
       await js(more);
       if (!(await waitInPage(win, `!!${menuItem}`, 2_000))) return 'its ⋯ has no Show details';
       await js(`${menuItem}.click()`);
-      if (!(await waitInPage(win, `!${chat} && !!${view}.querySelector('[data-remote-run]') && !!${view}.querySelector('[data-canvas-change-card]')`, 3_000))) return 'Show details did not show its steps';
+      const feet = `${view}.querySelectorAll('[data-remote-thread-foot]')`;
+      if (!(await waitInPage(win, `!${chat} && !!${view}.querySelector('[data-remote-run]') && ${feet}.length === 2`, 3_000))) return 'Show details did not show its steps, and a thread under each request that started a session';
+      // What it did for a request is in the request's thread.
+      if (await js(`!!${view}.querySelector('[data-canvas-change-card]')`)) return 'the canvas’s change for a request shows in Messages, not in its thread';
+      const thread = "document.querySelector('[data-remote-thread]')";
+      await js(`${feet}[0].querySelector('[data-remote-thread-replies]').click()`);
+      if (!(await waitInPage(win, `!!${thread}?.querySelector('[data-canvas-change-card]') && ${thread}.innerText.includes('On it.')`, 3_000))) return 'the request’s thread does not have its first answer and the canvas’s change';
+      await js(`${thread}.querySelector('[data-remote-thread-back]').click()`);
+      if (!(await waitInPage(win, `!${thread} && !history.state?.sheet`, 3_000))) return 'the thread did not close';
       await js(more);
       await waitInPage(win, `!!${menuItem}`, 2_000);
       await js(`${menuItem}.click()`);
