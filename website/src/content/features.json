@@ -1512,16 +1512,6 @@
       "page": "companions/jobs"
     },
     {
-      "id": "shortcut:companion.thread-send-other",
-      "name": "companion.thread-send-other",
-      "page": "companions/jobs"
-    },
-    {
-      "id": "shortcut:companion.find-job",
-      "name": "companion.find-job",
-      "page": "companions/jobs"
-    },
-    {
       "id": "shortcut:companion.thread-previous",
       "name": "companion.thread-previous",
       "page": "companions/jobs"
@@ -6247,33 +6237,33 @@
       "page": "companions/overview"
     },
     {
-      "id": "feature:companion-inbox",
-      "name": "Inbox and Board, here and on paired computers: answer questions with context, filter threads by state, see live work and delays, and open each job at its summary and new messages. Send to the session with Queue, Steer or Send now, or ask the companion instead.",
+      "id": "feature:companion-detailed",
+      "name": "A companion in Detailed opens on its conversation, here, on paired computers and on your phone, in three tabs. Messages: work hangs in a thread under the message that started it, with its sessions (Started 2 sessions) and replies; sessions show as chips in the text with their state; a question is a card with its choices (number keys, Enter, Later, Edit after); a line above the box says who works and what waits on you. A thread opens beside it (Following, full width, a session's own conversation inside it, To: the companion or a session, Also send to chat). Waiting on you: every question, permission and review in one list, Feed or Focus, Later with a time, resolve without an answer with Undo. Overview: what waits, its sessions, pull requests, its canvas and what is done today",
       "page": "companions/jobs"
     },
     {
       "id": "feature:companion-header",
-      "name": "The rail and Sessions open the same companion chat, here or on another computer. Its header shows its face, state and reach, Inbox and Board, Notes and options. The sessions sidebar stays in place and notifications continue. A session it started links back to its job thread. A paired companion shows its computer and keeps its last inbox visible offline.",
+      "name": "The rail and Sessions open the same companion chat, here or on another computer. Its header shows its face, state and reach, Notes and options. The sessions sidebar stays in place and notifications continue. A session it started links back to its thread. A paired companion shows its computer and keeps its conversation visible offline.",
       "page": "companions/jobs"
     },
     {
       "id": "feature:companion-job-reply",
-      "name": "Reply about a job from a companion's overview: Reply on a job's card (on hover, or R on the focused card; a tap on the phone) puts \"Reply about <job>\" with its lane square over the message box (× or Esc cancels); what you send goes to the companion tagged with the job, once, and shows in its thread and in the overview with the job's tag",
+      "name": "Reply in thread on any message of a companion (on hover, or R on the highlighted one): it opens the thread on that message, or starts one, and your reply stays in it unless you tick Also send to chat",
       "page": "companions/jobs"
     },
     {
       "id": "feature:companion-job-done-sync",
-      "name": "A job and its session are done together: marking the session Done anywhere (its sidebar row, its menu, E, Home, the phone, the computer it runs on) moves its job to Done in the companion's tray and panel, unread or with work pending; Done in the job's thread marks the session Done as the sidebar does (one that still works asks first, the toast says what was left behind, Undo reopens both); reopening the session (Undo, Reopen, a new message) brings the job back to Working, In review or To follow up; in the thread's header, previous and next (K and J, ⌥↑ and ⌥↓) go through the jobs of the tray state it opened from, with \"2 of 3\", and Done or Review later opens the next one in that state, or closes the thread when none is left; on the phone, previous and next on a job's page, and Done goes on to the next job",
+      "name": "A session a companion started is done everywhere at once: marking it Done anywhere (its sidebar row, its menu, E, Home, the phone, the computer it runs on) moves it to Done today in the companion's Overview, unread or with work pending; Done under its last message in the thread, or under Waiting on you, marks the session Done as the sidebar does (one that still works asks first, the toast says what was left behind, Undo reopens both); reopening the session brings it back to Working, In review or To follow up; K and J, or ⌥↑ and ⌥↓, go through the threads",
       "page": "companions/jobs"
     },
     {
       "id": "feature:companion-thread-up-next",
-      "name": "Up next in a companion's job thread: the job's session's whole queue (from the thread, the session view or the phone) shows above the thread's message box, with Edit, Remove, Send now and drag or ⌥↑ ⌥↓ to reorder, \"from this thread\" on what you queued there; a sent message leaves it and shows in the thread; the job's card says \"2 queued\"",
+      "name": "Up next in a companion's thread: the whole queue of the session you write to (from the thread, the session view or the phone) shows above the thread's message box, with Edit, Remove, Send now and drag or ⌥↑ ⌥↓ to reorder, \"from this thread\" on what you queued there; a sent message leaves it and shows in the thread",
       "page": "companions/jobs"
     },
     {
       "id": "feature:companion-job-questions",
-      "name": "Answer a job's question from its companion: a question, permission or plan from a session a companion started shows as a card at the foot of the job's thread (the session's own answers, field and keys), folding to one line once answered; the job's card in the overview says what it asks with Answer, or Allow and Not now for a simple permission; Needs you in the panel, Waiting for you in the Activity, its card in the job tray and the companion's \"needs you\" line in the sidebar open the thread at the question; a job on another computer is answered there, or says why not with Open the session",
+      "name": "Answer a session's question from its companion: a question, permission or plan from a session a companion started shows as a card in its thread and under Waiting on you (the session's own answers, field and keys), folding to one line once answered; Needs you in the sidebar opens the thread at the question; a session on another computer is answered there, or says why not with Open the session",
       "page": "companions/jobs"
     },
     {
