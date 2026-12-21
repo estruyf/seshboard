@@ -11,7 +11,7 @@ export interface PersonasSmoke {
   shotBoth(name: string): Promise<void>;
 }
 
-/** In New companion's first step: writes its own text, then picks the built-in Tester from the gallery over it. What went wrong, or null. */
+/** In New companion's name step: writes its own text, then picks the built-in Tester from the gallery over it. What went wrong, or null. */
 export async function pickPersonaInWizard(win: BrowserWindow, deps: PersonasSmoke): Promise<string | null> {
   const dialog = '[data-companion-dialog]';
   if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-persona-field="none"] [data-persona-write]')`, 3_000))) return 'New companion has no persona field with Write its own';

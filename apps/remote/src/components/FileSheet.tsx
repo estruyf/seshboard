@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { REMOTE_FILE_TEXT_BYTES, sessionFileKind } from '@seshboard/protocol/remote-client';
 import type { Client } from './Connected.tsx';
 import { FileOpenerContext } from './fileOpener.ts';
@@ -8,18 +8,22 @@ import { Sheet } from './Sheet.tsx';
 type Read =
   | { state: 'loading' }
   | { state: 'error'; message: string }
-  | { state: 'text'; kind: 'markdown' | 'html' | 'code'; size: number; content: string | null }
+  | { state: 'text'; kind: 'markdown' | 'html' | 'code' | 'text'; size: number; content: string | null }
   | { state: 'image'; url: string };
 
 const nameOf = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+/** The folder of a file, without its last `/`; none for a name on its own. */
+const folderOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'), 0));
 
 /**
- * A file the session made, read by the computer: Markdown drawn as in the conversation, an image, or the text of the
+ * A file of the session's project, or one the session made, read by the computer: Markdown drawn as in the conversation, an image, or the text of the
  * rest (an HTML page too: it never runs here). The computer refuses any other file, and says so. A path in the file
  * opens that file here instead (`onOpen`).
  */
 export function FileSheet({ client, sessionId, path, onOpen, onClose }: { client: Client; sessionId: string; path: string; onOpen: (path: string) => void; onClose: () => void }) {
   const [read, setRead] = useState<Read>({ state: 'loading' });
+  const resolver = useContext(FileOpenerContext)?.resolver ?? null;
+  const opener = useMemo(() => ({ open: onOpen, resolver, baseDir: folderOf(path) }), [onOpen, resolver, path]);
   useEffect(() => {
     if (!client) return;
     let live = true;
@@ -49,7 +53,7 @@ export function FileSheet({ client, sessionId, path, onOpen, onClose }: { client
             This file is {Math.ceil(read.size / 1_000)} KB. Files up to {REMOTE_FILE_TEXT_BYTES / 1_000_000} MB open here.
           </p>
         ) : read.kind === 'markdown' ? (
-          <FileOpenerContext.Provider value={onOpen}>
+          <FileOpenerContext.Provider value={opener}>
             <Markdown text={read.content} />
           </FileOpenerContext.Provider>
         ) : (

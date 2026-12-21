@@ -1,4 +1,4 @@
-import { avatarState, isCompanionBody, isCompanionColor, remotePinKey, remotePinSlot, type CompanionAppearance, type CompanionBody, type CompanionAnimations, type AvatarState, type CompanionColor, type RemotePinComputer, type RemoteRailPin, type RemoteSessions } from '@seshboard/protocol/client';
+import { avatarState, waitingCount, waitingList, type RemoteCompanion, isCompanionBody, isCompanionColor, remotePinKey, remotePinSlot, type CompanionAppearance, type CompanionBody, type CompanionAnimations, type AvatarState, type CompanionColor, type RemotePinComputer, type RemoteRailPin, type RemoteSessions } from '@seshboard/protocol/client';
 import { remoteRowId } from './remoteSelection.ts';
 import { remoteRowStatus, type RowComputer } from './remoteRows.ts';
 import type { RowStatus } from './sidebarRows.ts';
@@ -31,6 +31,16 @@ export interface RemoteCompanionEntry {
   started: RowStatus[];
   /** It waits for your answer itself, on a card there (`RemoteCompanion.asks`). */
   asks?: boolean;
+  /** How many things wait on you there: its questions and cards to decide on, its own requests, and its sessions that need you. */
+  waits: number;
+}
+
+/** The count as that computer's own rail has it (`waitingCount`); one from before `decides` says only that it asks. */
+function waitsThere(c: RemoteCompanion, own: RowStatus | undefined): number {
+  const itself = c.questions || c.decides ? waitingCount(waitingList({ questions: (c.questions ?? []).map((q) => ({ ...q, state: q.later ? 'later' : 'open' })), jobs: [], cards: c.decides ?? [], later: c.later ?? [] }, Date.now())) : 0;
+  const parked = new Set((c.later ?? []).filter((item) => (item.until ?? Infinity) > Date.now()).map((item) => item.item.slice(0, item.item.lastIndexOf(':'))));
+  const putOff = [...c.started].filter((id) => parked.has(id)).length;
+  return (itself || (c.asks ? 1 : 0)) + Math.max(0, c.needsYou - putOff) + (own === 'needs-you' ? 1 : 0);
 }
 
 /**
@@ -59,6 +69,7 @@ export function remoteCompanionEntries(computers: readonly RowComputer[], lists:
         own,
         started: [...Array<RowStatus>(c.working).fill('running'), ...Array<RowStatus>(c.needsYou).fill('needs-you')],
         asks: c.asks === true,
+        waits: waitsThere(c, own),
       };
     });
   });
@@ -110,7 +121,7 @@ export function pinComputers(computers: readonly RowComputer[], lists: ReadonlyM
  * and its row's line. An offline computer's companion keeps its last state, still.
  */
 export function remoteCompanionState(entry: RemoteCompanionEntry, mode: CompanionAnimations): { indicator: CompanionIndicator; face: AvatarState; state: CompanionRowState } {
-  const indicator = companionIndicator({ own: entry.own, started: entry.started, asks: entry.asks }, entry.offline ? 'off' : mode);
+  const indicator = companionIndicator({ own: entry.own, started: entry.started, waits: entry.waits }, entry.offline ? 'off' : mode);
   const state = companionRowState(entry.own, entry.rowId !== null, entry.started.map((status, i) => ({ sessionId: String(i), title: '', status })), entry.asks);
   const face = avatarState({ question: state.status === 'needs-you', error: entry.own === 'error', working: state.status === 'running' || indicator.running > 0, looking: false, done: entry.own === 'unread' });
   return { indicator, face, state };

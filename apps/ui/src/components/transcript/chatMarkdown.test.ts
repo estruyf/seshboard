@@ -6,7 +6,6 @@ import { previewSchema } from '../filePreview/sanitizeSchema.ts';
 import { PLAIN_REHYPE_PLUGINS, REHYPE_PLUGINS, REMARK_REHYPE_OPTIONS, remarkPluginsFor } from './chatPlugins.ts';
 import { escapeLoneTags } from './escapeLoneTags.ts';
 import { fileUrlTransform } from './fileRefs.ts';
-import { ReplyImage } from './ReplyImage.tsx';
 import { replySentences } from './skimFade.ts';
 import { healMarkdown, splitBlocks, streamingBlockTexts } from './streamingMarkdown.ts';
 
@@ -139,24 +138,29 @@ describe('what a reply may load', () => {
     expect(previewSchema.attributes?.source ?? []).toEqual([]);
   });
 
-  it('loads an image only from http(s) or a path of this computer', () => {
+  it('keeps an image only from http(s) or a path of this computer', () => {
     const loads = (html: string) => /<img[^>]* src="[^"]/.test(html);
-    for (const src of ['//evil.example/x.png', '\\\\evil\\x.png', '/\\evil/x.png', 'file://evil.example/x.png', 'file:////evil/x.png', 'C://evil/x.png', '/%5C%5Cevil/x.png', '/&#9;/evil/x.png', 'a/b.png', 'data:image/png;base64,AAAA', 'ftp://evil.example/x.png']) {
+    for (const src of ['//evil.example/x.png', '\\\\evil\\x.png', '/\\evil/x.png', 'file://evil.example/x.png', 'file:////evil/x.png', 'C://evil/x.png', '/%5C%5Cevil/x.png', '/&#9;/evil/x.png', 'data:image/png;base64,AAAA', 'ftp://evil.example/x.png']) {
       expect(loads(render(`<img src="${src}">`)), src).toBe(false);
       if (!/[\\\s)&]/.test(src)) expect(loads(render(`![x](${src})`)), src).toBe(false);
     }
     expect(loads(render('![x](\\\\evil\\x.png)'))).toBe(false);
-    for (const src of ['https://example.com/a.png', '/Users/me/a.png', 'C:/a.png', 'file:///Users/me/a.png', 'file:///C:/a.png']) {
+    for (const src of ['https://example.com/a.png', '/Users/me/a.png', 'C:/a.png', 'file:///Users/me/a.png', 'file:///C:/a.png', 'docs/a.png']) {
       expect(render(`![diagram](${src})`), src).toContain(`src="${src}"`);
       expect(render(`<img src="${src}" alt="d">`), src).toContain(`src="${src}"`);
     }
     expect(render('<img src="HTTPS://example.com/a.png">')).toContain('src="https://example.com/a.png"');
   });
 
-  it('shows the alt text of an image that is blocked', () => {
-    expect(renderToStaticMarkup(createElement(ReplyImage, { src: '', alt: 'diagram' }))).toBe('<span class="text-muted">[diagram]</span>');
-    expect(renderToStaticMarkup(createElement(ReplyImage, { src: '', alt: '' }))).toBe('');
-    expect(renderToStaticMarkup(createElement(ReplyImage, { src: '/a/b.png', alt: 'd' }))).toMatch(/<img src="\/a\/b\.png" alt="d" class="[^"]*max-w-full[^"]*"\/>/);
+  it('keeps the Windows path of an image whole', () => {
+    const src = (text: string) => /<img[^>]* src="([^"]*)"/.exec(render(text))?.[1];
+    expect(src('![x](C:\\Users\\RUNNER~1\\Temp\\a.png)')).toBe('C:/Users/RUNNER~1/Temp/a.png');
+    expect(src('![x](<C:\\Users\\me\\my pictures\\a.png>)')).toBe('C:/Users/me/my%20pictures/a.png');
+    // Markdown takes a backslash before punctuation for an escape.
+    expect(src('- **See** ![x](D:\\repo\\.out\\_new\\-a.png "Title")')).toBe('D:/repo/.out/_new/-a.png');
+    expect(src('![x][shot]\n\n[shot]: C:\\repo\\_a.png')).toBe('C:/repo/_a.png');
+    expect(src('![x](C:\\\\repo\\\\a.png)')).toBe('C:/repo/a.png');
+    for (const share of ['\\\\host\\a.png', '\\\\\\\\host\\\\a.png', 'C:\\\\\\\\host\\\\a.png']) expect(src(`![x](${share})`) ?? '', share).toBe('');
   });
 
   it('takes no keyboard, form or id attributes', () => {

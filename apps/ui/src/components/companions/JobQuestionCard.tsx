@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, type RefObject } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, type RefObject } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import type { PermissionDecision, PermissionRequest, RemotePrompt } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -11,7 +11,8 @@ import { useSessions } from '../../state/sessionsStore.ts';
 import { ComputerPrompt } from '../computers/ComputerPrompt.tsx';
 import { promptTitle } from '../computers/computerPrompts.ts';
 import { approvalTextOf, respondRemote } from '../computers/remoteActions.ts';
-import { CardLookContext, PermissionBody, permissionTitle, useAgentName, Waiting, type CardLook } from '../session/PermissionCard.tsx';
+import { CardLookContext, PermissionBody, useCardTitle, useAgentName, Waiting, type CardLook } from '../session/PermissionCard.tsx';
+import { SimpleChatContext } from '../simple/SimpleChatContext.ts';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { AnsweredLine } from './CompanionQuestionCard.tsx';
@@ -38,6 +39,17 @@ export function useJobAsk(job: string | null, needsYou = false): JobAsk | null {
   }, [job, permissions, lists, status, needsYou]);
 }
 
+/** The same, for any session: read when it is asked for, and again when a request comes or goes. */
+export function useJobAsks(): (job: string) => JobAsk | null {
+  const permissions = useHosts((s) => s.permissions);
+  const lists = useComputers((s) => s.lists);
+  const computers = useComputers((s) => s.status?.computers);
+  return useMemo(() => {
+    const known = (computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected' }));
+    return (job) => jobAsk(job, permissions.values(), lists, known, true);
+  }, [permissions, lists, computers]);
+}
+
 /** Notes an answer for the line the card folds to ("Allowed · 12:04"). */
 function noteAnswer(job: string, request: Pick<PermissionRequest, 'requestId' | 'createdAt' | 'toolName'>, decision: PermissionDecision, title: string): void {
   useCompanionAnswers.getState().add({ requestId: request.requestId, sessionId: job, askedAt: request.createdAt, at: Date.now(), outcome: outcomeOf(decision, request.toolName), title, context: null });
@@ -47,11 +59,11 @@ function noteAnswer(job: string, request: Pick<PermissionRequest, 'requestId' | 
  * Answers a job's request from its card in the overview (Allow, Not now): as the session's own card would, here or on
  * its computer. Resolves to whether it was taken.
  */
-export function useAnswerJobAsk(job: string): (ask: JobAsk, allow: boolean) => Promise<boolean> {
+export function useAnswerJobAsk(): (job: string, ask: JobAsk, allow: boolean, said?: string) => Promise<boolean> {
   const connection = useEngineConnection();
-  return async (ask, allow) => {
+  return async (job, ask, allow, said = DECLINED) => {
     if (connection.status !== 'connected' || ask.kind === 'unreachable') return false;
-    const decision: PermissionDecision = allow ? { behavior: 'allow', always: false } : { behavior: 'deny', message: DECLINED };
+    const decision: PermissionDecision = allow ? { behavior: 'allow', always: false } : { behavior: 'deny', message: said };
     const request = ask.kind === 'local' ? ask.request : ask.prompt;
     if (ask.kind === 'remote') {
       if (!(await respondRemote(connection.client, ask.computerId, ask.prompt, decision))) return false;
@@ -127,7 +139,9 @@ function LocalBody({ job, request, cardRef }: { job: string; request: Permission
   const hostCwd = useHosts((s) => s.hosts.get(job)?.cwd);
   const sessionCwd = useSessions((s) => s.sessions.get(job)?.cwd);
   const cwd = hostCwd ?? sessionCwd ?? null;
-  const title = permissionTitle(request, cwd, agent);
+  const title = useCardTitle(request, cwd, agent);
+  // Simple chat has what it says about the request under Details.
+  const simple = useContext(SimpleChatContext) !== null;
   const context = request.description ?? request.decisionReason ?? null;
   const look = useMemo<CardLook>(() => ({ inline: true, onAnswered: (decision) => noteAnswer(job, request, decision, title) }), [job, request, title]);
   return (
@@ -137,7 +151,7 @@ function LocalBody({ job, request, cardRef }: { job: string; request: Permission
           <h3 id={titleId} className="text-body leading-snug font-semibold text-text [overflow-wrap:anywhere]" data-job-question-title>
             {title}
           </h3>
-          {context && <p className="mt-0.5 text-ui text-muted [overflow-wrap:anywhere]">{context}</p>}
+          {context && !simple && <p className="mt-0.5 text-ui text-muted [overflow-wrap:anywhere]">{context}</p>}
         </div>
         <Waiting since={request.createdAt} />
       </div>

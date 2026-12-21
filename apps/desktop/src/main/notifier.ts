@@ -9,6 +9,7 @@ import { CacheReminder, REMIND_BEFORE_MS, type CacheReminderPrefs } from './cach
 import type { EngineProcess } from './engineProcess.ts';
 import { queueHint } from './queueHint.ts';
 import { scheduleAlerts } from './scheduleAlerts.ts';
+import { worktreeAlerts } from './worktreeAlerts.ts';
 import { triggerAlerts } from './triggerAlerts.ts';
 import { pipelineAlerts, stepSessions } from './pipelineAlerts.ts';
 import { SyncAlerts } from './syncAlerts.ts';
@@ -38,6 +39,8 @@ export interface NotifierOptions {
   openTriggers?: (projectRoot: string) => void;
   /** Settings › Sync and backup (a sync issue to fix). */
   openSyncSettings?: () => void;
+  /** Settings › Projects and sessions, on Clean up worktrees (a clean-up that removed some). */
+  openWorktreeCleanup?: () => void;
   /** Device sync's issues notified once each: read at start and kept (main keeps them in its data folder). */
   syncNotified?: { load(): string[]; save(keys: string[]): void };
   /** Settings → Show sessions from other apps. */
@@ -209,7 +212,10 @@ export class Notifier {
       ),
     );
     on('session.host', (info) => {
-      this.handle(this.attention.onHost(info));
+      const events = this.attention.onHost(info);
+      // A companion's turn in a thread you don't follow is no news.
+      if (events.some((e) => e.kind === 'finished') && this.attention.companionChat(info.cwd)) void this.handleFollowed(info.sessionId, events);
+      else this.handle(events);
       this.cache.onHost(info);
     });
     on('session.idChanged', ({ from, to }) => this.options.sessionMoved?.(from, to));
@@ -243,6 +249,8 @@ export class Notifier {
       this.options.recordRuns?.(runs);
       this.handle(scheduleAlerts(runs));
     });
+    // Finished worktrees cleaned up (#545): one notification, only when some went.
+    on('worktreeCleanup.finished', ({ run }) => this.handle(worktreeAlerts(run, this.options.focused())));
     // Event triggers (#180): a session started, an issue picked up, a trigger paused.
     on('triggers.notice', ({ notices }) => this.handle(triggerAlerts(notices)));
     // The switch over all triggers, for the menu bar's menu: now, and after every change (a timed off ending too).
@@ -362,6 +370,11 @@ export class Notifier {
     this.handle([{ kind: 'needs-you', sessionId: '', title: 'Claude needs you', body: 'A test notification from Seshboard.' }], { test: true });
   }
 
+  private async handleFollowed(sessionId: string, events: AttentionEvent[]): Promise<void> {
+    const followed = await this.client?.call('companions.turnFollowed', { sessionId }).then((r) => r.followed, () => true);
+    if (followed !== false) this.handle(events);
+  }
+
   private handle(events: AttentionEvent[], { test = false } = {}): void {
     const win = this.options.window();
     const focused = this.options.focused();
@@ -405,6 +418,7 @@ export class Notifier {
           if (!test && event.scheduleId && this.options.openUpcoming) this.options.openUpcoming(event.scheduleId);
           else if (!test && event.triggerRoot && this.options.openTriggers) this.options.openTriggers(event.triggerRoot);
           else if (!test && event.sync && this.options.openSyncSettings) this.options.openSyncSettings();
+          else if (!test && event.worktrees && this.options.openWorktreeCleanup) this.options.openWorktreeCleanup();
           else if (test || !event.sessionId) this.options.window()?.show();
           else this.options.openSession(event.sessionId);
         });

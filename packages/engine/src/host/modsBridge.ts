@@ -40,26 +40,31 @@ interface QueryWithUi {
   request?: (request: Record<string, unknown>, options?: { signal?: AbortSignal }) => Promise<{ response?: unknown } | undefined>;
 }
 
+/** The query's untyped `request()` with a time limit, for mods and for the messages held in Up next; null when this SDK has none. */
+export function controlRequest(query: Query): ModsBridge['request'] | null {
+  const q = query as unknown as QueryWithUi;
+  if (typeof q.request !== 'function') return null;
+  return async (request, timeoutMs) => {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(new ModsTimeout(request.subtype, timeoutMs)), timeoutMs);
+    timer.unref?.();
+    try {
+      const reply = await q.request!.call(query, request, { signal: abort.signal });
+      const response = reply?.response;
+      return response && typeof response === 'object' ? (response as Record<string, unknown>) : {};
+    } catch (error) {
+      if (abort.signal.aborted) throw new ModsTimeout(request.subtype, timeoutMs);
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
 /** The bridge for a query, or null when this SDK has neither call. */
 export function modsBridge(query: Query): ModsBridge | null {
   const q = query as unknown as QueryWithUi;
-  if (typeof q.setUiHost !== 'function' || typeof q.request !== 'function') return null;
-  return {
-    setUiHost: (host) => q.setUiHost!.call(query, host ?? undefined),
-    request: async (request, timeoutMs) => {
-      const abort = new AbortController();
-      const timer = setTimeout(() => abort.abort(new ModsTimeout(request.subtype, timeoutMs)), timeoutMs);
-      timer.unref?.();
-      try {
-        const reply = await q.request!.call(query, request, { signal: abort.signal });
-        const response = reply?.response;
-        return response && typeof response === 'object' ? (response as Record<string, unknown>) : {};
-      } catch (error) {
-        if (abort.signal.aborted) throw new ModsTimeout(request.subtype, timeoutMs);
-        throw error;
-      } finally {
-        clearTimeout(timer);
-      }
-    },
-  };
+  const request = controlRequest(query);
+  if (typeof q.setUiHost !== 'function' || !request) return null;
+  return { setUiHost: (host) => q.setUiHost!.call(query, host ?? undefined), request };
 }

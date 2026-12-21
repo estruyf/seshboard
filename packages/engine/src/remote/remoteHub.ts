@@ -53,9 +53,12 @@ import {
   type RemoteStatus,
   type RemoteContract,
   type SendMode,
+  type QuestionAction,
+  type QuestionReply,
   type TranscriptMessage,
   type TranscriptUpdate,
   type StreamDelta,
+  type MidTurnReply,
   type QueuedMessage,
   type CatchUp,
   type GitChanges,
@@ -108,7 +111,7 @@ import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
 import { DeviceStore, type RemoteDevice } from './devices.ts';
 import { checkAttachments, promptWithFiles, pruneRemoteFiles, saveRemoteFiles } from './remoteFiles.ts';
-import { scratchpadRoots, sessionFile } from './sessionFiles.ts';
+import { notShared, opensThere, scratchpadRoots, sessionFiles, sharesText, type SessionOfFiles, type SharedFile } from './sessionFiles.ts';
 import { readPreview, readPreviewImage } from '../system/filePreview.ts';
 import { Pairing } from './pairing.ts';
 import { RemoteServer } from './remoteServer.ts';
@@ -271,8 +274,11 @@ export interface RemoteHubOptions {
     activity(id: string): { today: number; week: number };
     lookNow?(id: string): Promise<string | null>;
     answer(id: string, suggestionId: string, action: 'start' | 'not-now' | 'never'): Promise<void>;
-    /** Answers one of its questions (ask_user): a choice, your own words (`text`), or Not now. */
-    answerQuestion(id: string, questionId: string, action: 'answer' | 'not-now', choice?: string, text?: string): Promise<void>;
+    /** Answers one of its questions (ask_user): a choice, your own words (`text`), or puts it off, dismisses it or changes the answer. */
+    answerQuestion(id: string, questionId: string, action: QuestionAction, reply: QuestionReply): Promise<void>;
+    /** Puts something else under Waiting on you off, and follows a thread or stops following it. */
+    setLater?(id: string, item: string, until: number | null | undefined): void;
+    setFollow?(id: string, root: string, follow: boolean): void;
     /** What you asked companions from a session (`@Nova …`) and their answers. */
     asks?(sessionId: string): readonly CompanionAsk[];
     /** A companion chat's replies sent straight to its sessions (To the session). */
@@ -299,6 +305,10 @@ export interface RemoteHubOptions {
   profiles(): { profiles: RemoteHubProfile[]; defaultId: string };
   /** The transcript with the messages a session still holds back, as the first `watchTranscript` update has it. */
   readTranscript(sessionId: string): Promise<TranscriptMessage[]>;
+  /** False when a companion's last turn went to a thread of its chat you don't follow: no push for it. */
+  turnFollowed?(sessionId: string): Promise<boolean>;
+  /** Where a session works (its project's folder, or its worktree), whose files a device may preview; null without one. */
+  sessionFolder(sessionId: string): string | null;
   watchTranscript(sessionId: string, listener: (update: TranscriptUpdate) => void): () => void;
   send(sessionId: string, text: string, mode: SendMode, images: RemoteImage[]): Promise<{ messageUuid: string; queued: boolean }>;
   dequeue(sessionId: string, id: string): void;
@@ -308,6 +318,8 @@ export interface RemoteHubOptions {
   moveQueued(sessionId: string, id: string, toIndex: number): void;
   /** A session's Up next as it is now, for a phone that starts watching it (it may have missed changes while away). */
   upNext(sessionId: string): QueuedMessage[];
+  /** Claude's answers to messages sent while it worked, as they are now (Answer while working). */
+  midTurnReplies?(sessionId: string): MidTurnReply[];
   /** How a session stands with its profile's usage limit; null when its profile isn't at one. */
   limit(sessionId: string): RemoteLimitStanding | null;
   /** Resume now, and Resume when it resets on or off, as on the computer. */
@@ -344,7 +356,8 @@ export interface RemoteHubOptions {
   markRead(sessionId: string): void;
   /** Unread again, as before it was read: Undo after Mark as read. */
   markUnread(sessionId: string): void;
-  setFlags(sessionId: string, flags: { pinned?: boolean; archived?: boolean }): void;
+  /** Done stops a turn that still goes on first, so it may take a moment. */
+  setFlags(sessionId: string, flags: { pinned?: boolean; archived?: boolean }): void | Promise<void>;
   setModel(sessionId: string, model: string | null): Promise<void>;
   setEffort(sessionId: string, effort: Effort | null): Promise<void>;
   setPermissionMode(sessionId: string, mode: PermissionMode): Promise<void>;
@@ -767,6 +780,10 @@ export class RemoteHub {
     for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId || watch.job === sessionId) phone.emit('upNext.changed', { sessionId, queue });
   }
 
+  midTurnRepliesChanged(sessionId: string, replies: MidTurnReply[]): void {
+    for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId || watch.job === sessionId) phone.emit('midTurnReplies.changed', { sessionId, replies });
+  }
+
   /**
    * A session went on under another id (/clear): phones watching it are told, so they show the new one (and watch it) and
    * never send to the old transcript. What the hub keeps for it moves.
@@ -1133,6 +1150,13 @@ export class RemoteHub {
   private sendFinished(sessionId: string): void {
     clearTimeout(this.finishing.get(sessionId));
     this.finishing.delete(sessionId);
+    // A companion's turn in a thread you don't follow is no news.
+    if (this.options.turnFollowed && this.options.companions?.list().some((c) => c.sessionId === sessionId)) {
+      void this.options.turnFollowed(sessionId).then((followed) => followed && this.pushFinished(sessionId), () => this.pushFinished(sessionId));
+    } else this.pushFinished(sessionId);
+  }
+
+  private pushFinished(sessionId: string): void {
     const session = this.list().sessions.find((s) => s.id === sessionId);
     if (!session) return;
     // A turn that ends in a step of a run that goes on is the run's news: it says when it needs you, stops or is done.
@@ -1209,7 +1233,7 @@ export class RemoteHub {
   private async reopen(sessionId: string): Promise<void> {
     const run = this.options.pipelines?.runs().find((r) => r.run.parentSessionId === sessionId);
     if (run) await this.requirePipelines().archive(run.run.id, false);
-    else this.options.setFlags(sessionId, { archived: false });
+    else await this.options.setFlags(sessionId, { archived: false });
   }
 
   private projectName(root: string): string {
@@ -1411,10 +1435,31 @@ export class RemoteHub {
     if (!this.list().sessions.some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
   }
 
-  /** `path` if the session made it (`sessionFiles.ts`), else NOT_FOUND. */
-  private async sharedFile(sessionId: string, path: string): Promise<string> {
-    const roots = await (this.options.scratchpadRoots ?? scratchpadRoots)();
-    return sessionFile(path, sessionId, await this.options.readTranscript(sessionId), roots);
+  /** The session whose files a device asks for (`sessionFiles.ts`). */
+  private filesOf(sessionId: string): SessionOfFiles {
+    return {
+      id: sessionId,
+      folder: this.options.sessionFolder(sessionId),
+      transcript: () => this.options.readTranscript(sessionId),
+      scratchpadRoots: this.options.scratchpadRoots ?? scratchpadRoots,
+    };
+  }
+
+  /**
+   * Reads `path` if the device may have it (`sessionFiles.ts`), else NOT_FOUND. A file it may have can still fail (too
+   * large, not text): the error names it as the device did, never by its place on this disk.
+   */
+  private async readShared<T>(sessionId: string, path: string, read: (shared: SharedFile) => Promise<T>): Promise<T> {
+    const [shared] = await sessionFiles([path], this.filesOf(sessionId));
+    if (!shared) throw notShared();
+    try {
+      return await read(shared);
+    } catch (error) {
+      const { code, message } = error instanceof RpcError ? error : new RpcError('INTERNAL', 'That file couldn’t be read');
+      // Gone since it was found: what every missing file gets.
+      if (code === 'NOT_FOUND') throw notShared();
+      throw new RpcError(code, message.replaceAll(shared.file, path));
+    }
   }
 
   /** The `app.update.*` methods are for Seshboard on another computer only: a phone or a browser is refused. */
@@ -1468,6 +1513,7 @@ export class RemoteHub {
         });
         this.watches.set(phone, { sessionId, stop });
         phone.emit('upNext.changed', { sessionId, queue: this.options.upNext(sessionId) });
+        phone.emit('midTurnReplies.changed', { sessionId, replies: this.options.midTurnReplies?.(sessionId) ?? [] });
         phone.emit('limits.changed', { sessionId, limit: this.options.limit(sessionId) });
         return {};
       },
@@ -1482,8 +1528,13 @@ export class RemoteHub {
         throw new RpcError('NOT_FOUND', 'That visual is no longer in the conversation');
       },
       'session.send': async ({ sessionId, text, mode, images, files }) => {
-        this.checkSession(sessionId);
         checkAttachments(images, files);
+        // A session in Done takes a message too, as on the computer: the send wakes it, so one that fails leaves it in
+        // Done. A phone may reopen it anyway (`sessions.archived`).
+        if (!this.list().sessions.some((s) => s.id === sessionId)) {
+          if (!this.archived().some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
+          this.archivedFromPhone.delete(sessionId);
+        }
         const prompt = promptWithFiles(text, saveRemoteFiles(this.options.filesDir, files));
         // A run's parent: what you write links the run, so Claude gets its brief first, as on the computer. After the
         // stubs the phone typed were defused: this one is the computer's own.
@@ -1685,9 +1736,10 @@ export class RemoteHub {
           return {};
         }
         if (!undo) this.checkSession(sessionId);
+        if (archived === false) this.archivedFromPhone.delete(sessionId);
+        await this.options.setFlags(sessionId, { ...(pinned !== undefined ? { pinned } : {}), ...(archived !== undefined ? { archived } : {}) });
+        // Only once Done went through: stopping the session first can fail.
         if (archived === true) this.archivedFromPhone.set(sessionId, { deviceId: device.id, at: Date.now() });
-        else if (archived === false) this.archivedFromPhone.delete(sessionId);
-        this.options.setFlags(sessionId, { ...(pinned !== undefined ? { pinned } : {}), ...(archived !== undefined ? { archived } : {}) });
         this.sessionsChanged();
         return {};
       },
@@ -1904,16 +1956,22 @@ export class RemoteHub {
       },
       'files.read': async ({ sessionId, path }) => {
         this.checkSession(sessionId);
-        // Only a file the session made: the path comes from the device, so it may not name anything else.
-        const file = await this.sharedFile(sessionId, path);
-        const preview = await readPreview(file, { maxBytes: REMOTE_FILE_TEXT_BYTES, inlineImages: false });
-        // The phone shows Markdown, HTML and code; other text files are for the desktop's Files panel for now.
-        if (preview.kind === 'text') throw new RpcError('UNSUPPORTED', `Seshboard can't show this file: ${path}`);
-        return { ...preview, kind: preview.kind };
+        // Only a file of the session: the path comes from the device, so it may not name anything else.
+        return this.readShared(sessionId, path, async (shared) => {
+          const preview = await readPreview(shared.file, { maxBytes: REMOTE_FILE_TEXT_BYTES, inlineImages: false });
+          if (preview.kind === 'text' && !sharesText(shared)) throw new RpcError('UNSUPPORTED', `Seshboard can't show this file: ${path}`);
+          return preview;
+        });
       },
       'files.image': async ({ sessionId, path }) => {
         this.checkSession(sessionId);
-        return readPreviewImage(await this.sharedFile(sessionId, path), REMOTE_FILE_IMAGE_BYTES);
+        return this.readShared(sessionId, path, ({ file }) => readPreviewImage(file, REMOTE_FILE_IMAGE_BYTES));
+      },
+      'files.resolve': async ({ sessionId, paths }) => {
+        this.checkSession(sessionId);
+        // A yes or no for each, decided as `files.read` decides: a device never learns more from this than from asking it.
+        const shared = await sessionFiles(paths, this.filesOf(sessionId));
+        return { opens: await Promise.all(shared.map((file) => (file ? opensThere(file) : false))) };
       },
       'push.key': () => ({ publicKey: this.vapid().publicKey }),
       'push.subscribe': ({ subscription, needsYou, finished, reminders, onlyWhenAway, vapid, label, mutedCompanions }) => {
@@ -1957,9 +2015,17 @@ export class RemoteHub {
         if (!lookNow) throw new RpcError('UNSUPPORTED', 'This computer can’t run a brief');
         return { held: await lookNow(id) };
       },
-      'companion.question': async ({ id, questionId, action, choice, text }) => {
+      'companion.later': ({ id, item, until }) => {
+        this.companions().setLater?.(id, item, until);
+        return {};
+      },
+      'companion.follow': ({ id, root, follow }) => {
+        this.companions().setFollow?.(id, root, follow);
+        return {};
+      },
+      'companion.question': async ({ id, questionId, action, ...reply }) => {
         try {
-          await this.companions().answerQuestion(id, questionId, action, choice, text);
+          await this.companions().answerQuestion(id, questionId, action, reply);
         } catch (error) {
           throw new RpcError('INVALID_PARAMS', (error as Error).message);
         }
@@ -2008,6 +2074,7 @@ export class RemoteHub {
         if (sessionId) {
           this.checkSession(sessionId);
           phone.emit('upNext.changed', { sessionId, queue: this.options.upNext(sessionId) });
+          phone.emit('midTurnReplies.changed', { sessionId, replies: this.options.midTurnReplies?.(sessionId) ?? [] });
         }
         watch.job = sessionId;
         return {};

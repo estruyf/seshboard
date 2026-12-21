@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Layers } from 'lucide-react';
 import { cacheRewriteCost, isLargeContext, type SessionHostInfo, type TranscriptMessage } from '@seshboard/protocol/client';
 import { useHosts } from '../../state/hostsStore.ts';
@@ -12,6 +12,11 @@ import { agoText, cacheState, cacheUseOf, compactTokens, nextMessageModel, until
 
 /** Notices dismissed this run, per session and cache state: a lapsed cache still shows after dismissing the countdown. */
 const dismissed = new Set<string>();
+
+/** Sessions Simple chat compacted by itself, until their context is small again: it never does so twice in a row. */
+const tidied = new Set<string>();
+/** A moment after the turn, so a message you send right away goes first. */
+const TIDY_DELAY_MS = 4_000;
 
 /** The model of the last reply, for a session not running here. */
 const lastModel = (messages: readonly TranscriptMessage[]) => messages.findLast((m) => m.role === 'assistant' && m.parentToolUseId === null && m.model && m.model !== '<synthetic>')?.model ?? null;
@@ -30,6 +35,7 @@ export function LargeContextNotice({
   working,
   chosenModel,
   onCompact,
+  quiet = false,
 }: {
   sessionId: string;
   live: { tokens: number; max: number; percent: number } | null;
@@ -40,6 +46,8 @@ export function LargeContextNotice({
   /** What the model chip shows, which the next message goes to: null is Claude Code's default, undefined when not known. */
   chosenModel?: string | null;
   onCompact?: () => void;
+  /** Simple chat: nothing shows, it compacts by itself when the notice would offer it. */
+  quiet?: boolean;
 }) {
   const warning = usePreferences((s) => s.prefs.contextWarning);
   const format = useCostFormat();
@@ -49,10 +57,22 @@ export function LargeContextNotice({
   const tokens = live?.tokens ?? estimate;
   const large = !working && tokens !== null && isLargeContext(tokens, warning);
   const now = useSecondClock(large) || Date.now();
-  if (!large) return null;
-
-  const use = cacheUseOf(host, messages);
+  const use = large ? cacheUseOf(host, messages) : null;
   const state = cacheState(use, now);
+  const grown = tokens === null ? null : isLargeContext(tokens, warning);
+  // As the notice offers it: while the cache is kept. Once, until the conversation is small again.
+  const tidies = quiet && large && state.kind !== 'cold' && onCompact !== undefined;
+  useEffect(() => {
+    if (grown === false) tidied.delete(sessionId);
+    if (!tidies || tidied.has(sessionId)) return;
+    const timer = setTimeout(() => {
+      tidied.add(sessionId);
+      onCompact?.();
+    }, TIDY_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [sessionId, grown, tidies, onCompact]);
+  if (!large || quiet) return null;
+
   const key = `${sessionId}:${state.kind}`;
   if (dismissed.has(key)) return null;
   const model = nextMessageModel(chosenModel, models, [host?.model, lastModel(messages)]);

@@ -7,6 +7,8 @@ import { toast } from '../../state/toastStore.ts';
 import type { MenuEntry } from '../Menu.tsx';
 import { remoteSelectionPrompt } from '../newSession/fromSelection.ts';
 import { callComputer } from './callComputer.ts';
+import { remoteRowId } from '../../state/remoteSelection.ts';
+import { archiveOpenSession } from '../sidebar/StopAndArchive.tsx';
 
 /**
  * What can be done to a session on another computer from here, shared by its sidebar row and its view. Only what the
@@ -198,7 +200,8 @@ export function remoteSessionEntries(
       : []),
     ...read,
     { label: session.pinned ? 'Unpin' : 'Pin', disabled: away, onSelect: () => setRemoteFlags(client, computer.id, session.id, { pinned: !session.pinned }) },
-    { label: 'Done', hint: target.treeRunId ? `with its steps, on ${computer.name}` : `on ${computer.name}`, disabled: away, onSelect: () => archiveRemote(client, target, true), data: { 'data-remote-archive': true } },
+    // A session that still works there asks to stop first, as one of this computer's does.
+    { label: 'Done', hint: target.treeRunId ? `with its steps, on ${computer.name}` : `on ${computer.name}`, disabled: away, onSelect: () => archiveOpenSession(remoteRowId(target), () => archiveRemote(client, target, true)), data: { 'data-remote-archive': true } },
     ...mineEntry(client, computer.id, session),
     { label: 'Copy title', onSelect: () => void navigator.clipboard.writeText(session.title) },
     'separator',

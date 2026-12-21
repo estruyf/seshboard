@@ -13,6 +13,7 @@ import { SIDE_PANEL_DETAIL, SIDE_PANEL_HALF_DETAIL } from './transcript/sidePane
 import { useRightPanel } from '../state/rightPanelStore.ts';
 import { ESCAPE_TWICE_DETAIL } from './composer/escapeStop.ts';
 import { QUICK_REPLY_DETAIL } from './composer/quickReply.ts';
+import { MID_TURN_REPLY_DETAIL } from './transcript/midTurnReply.ts';
 import { formatTurnTime } from './transcript/turnFormat.ts';
 import { usePreferences } from '../state/preferencesStore.ts';
 import { MemorySettings } from './memory/MemorySettings.tsx';
@@ -548,6 +549,13 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
                 className="shrink-0"
               />
             </div>
+            <Toggle
+              label="Answer while working"
+              detail={MID_TURN_REPLY_DETAIL}
+              checked={prefs.midTurnReplies}
+              attr="data-mid-turn-replies-setting"
+              onChange={(midTurnReplies) => update({ midTurnReplies })}
+            />
             <Toggle
               label="Press Esc twice to stop"
               detail={ESCAPE_TWICE_DETAIL}

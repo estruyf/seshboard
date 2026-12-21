@@ -1,15 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { writeCompanionReply, writeSessionUpdate, type CompanionRelay } from '@seshboard/protocol/client';
+import type { CompanionRelay } from '@seshboard/protocol/client';
 import { groupActivity, type DisplayItem } from '../transcript/displayItems.ts';
-import { compactThread, finalMessageKey, sessionReply, threadCall, fromThread, jobCardLine, jobCardWord, liveRow, startedFrom, startedLine, threadReadSummary, threadTargetOf, withThreadTarget } from './jobThread.ts';
+import { compactThread, finalMessageKey, sessionReply, fromThread, jobCardLine, jobCardWord, liveRow, threadReadSummary } from './jobThread.ts';
 import type { CatchUp } from '@seshboard/protocol/client';
 import { jobStateOf } from './companionReplyState.ts';
 import { jobReviewOf } from '../../state/jobReview.ts';
 import { markReadDelay } from '../../state/markRead.ts';
-import { seenNow, SEEN_DWELL_MS } from '../../state/companionSeen.ts';
-import { jobStarts, jobTags } from './companionJobs.ts';
-import { parseCompanionReply } from '@seshboard/protocol/client';
-import { replySend, threadDraft } from './companionReplyState.ts';
 import { appendQuote } from '../composer/editing.ts';
 
 const user = (key: string, text: string, at: number | null = null): DisplayItem => ({ kind: 'user', key, at, text, images: [], subagent: false });
@@ -99,57 +95,6 @@ describe('fromThread', () => {
   });
 });
 
-describe('startedFrom', () => {
-  it('finds your message that started the job, and See’s target is its key', () => {
-    const items = [user('m1', 'Fix the SSO redirect and the state bug, please'), text('a1')];
-    const from = startedFrom(items, new Map([['job-a', 'm1']]), 'job-a');
-    expect(from).toEqual({ key: 'm1', yours: true, excerpt: 'Fix the SSO redirect and the state bug, please' });
-    expect(startedLine('Nova', from)).toBe('Started by Nova from your message:');
-  });
-
-  it('reads your words out of a reply', () => {
-    const reply = writeCompanionReply({ to: { key: 'x', who: 'companion', job: null, excerpt: 'Hi' }, text: 'Start the docs job' });
-    expect(startedFrom([user('m1', reply)], new Map([['job-a', 'm1']]), 'job-a')?.excerpt).toBe('Start the docs job');
-  });
-
-  it('says only who started it when a session update began the turn', () => {
-    const update = writeSessionUpdate({ sessionId: 'job-b', title: 'Docs', end: 'finished', did: [], need: null, pr: null });
-    const from = startedFrom([user('u1', update)], new Map([['job-a', 'u1']]), 'job-a');
-    expect(from?.yours).toBe(false);
-    expect(startedLine('Nova', from)).toBe('Started by Nova');
-  });
-
-  it('is null when the chat does not hold it', () => {
-    expect(startedFrom([], new Map([['job-a', 'm1']]), 'job-a')).toBeNull();
-    expect(startedFrom([], new Map(), 'job-a')).toBeNull();
-  });
-});
-
-describe('the thread’s message box', () => {
-  const job = { sessionId: 'job-a', title: 'Fix login redirect' };
-
-  it('sends to the session by default, as your prompt there, quoting nothing', () => {
-    expect(replySend(threadDraft(job, 'session'), '  Use the cookie, not the query  ')).toEqual({ kind: 'session', sessionId: 'job-a', text: 'Use the cookie, not the query', quote: null });
-  });
-
-  it('asks the companion about this job instead, tagged with it and not posted in the overview', () => {
-    const out = replySend(threadDraft(job, 'companion'), 'Is this the right fix?');
-    expect(out.kind).toBe('companion');
-    const reply = parseCompanionReply(out.kind === 'companion' ? out.prompt : '');
-    expect(reply?.to.job).toEqual(job);
-    expect(reply?.text).toBe('Is this the right fix?');
-    expect(reply?.overview).toBeUndefined();
-  });
-
-  it('remembers the choice per companion, the session by default', () => {
-    expect(threadTargetOf([], 'nova')).toBe('session');
-    const asked = withThreadTarget([], 'nova', 'companion');
-    expect(threadTargetOf(asked, 'nova')).toBe('companion');
-    expect(threadTargetOf(asked, 'innie')).toBe('session');
-    expect(withThreadTarget(withThreadTarget(asked, 'nova', 'companion'), 'nova', 'session')).toEqual([]);
-  });
-});
-
 describe('a job card’s line, from its own session (board 16)', () => {
   const card = (state: CatchUp['state'], did: string[], need: Partial<CatchUp['need']> = {}, tests: CatchUp['signals']['tests'] = { state: 'notRun' }): Pick<CatchUp, 'state' | 'did' | 'need' | 'signals'> => ({
     state,
@@ -188,17 +133,9 @@ describe('a job card’s line, from its own session (board 16)', () => {
   it('before any summary: what it was asked', () => {
     expect(jobCardLine({ state: 'done', status: 'idle', live: null, card: null, fallback: 'Fix the redirect' })).toBe('Fix the redirect');
   });
-
 });
 
-describe('seen and read are two things (board 16)', () => {
-  it('a card in view clears NEW but leaves the job In review', () => {
-    // In view for long enough: seen, so NEW goes.
-    expect(seenNow({ openThread: null, cards: [{ job: 'job-a', ratio: 1, halfSince: 0 }], focused: true, now: SEEN_DWELL_MS })).toEqual(['job-a']);
-    // Its session is still unread: the job stays In review.
-    expect(jobStateOf('unread', jobReviewOf('unread', false, null))).toBe('review');
-  });
-
+describe('reading a job’s session (board 16)', () => {
   it('reaching the end of the thread reads the session, and the job moves to Done once you leave it', () => {
     const summary = { unread: true, updatedAt: 1 };
     // Not at the end yet: nothing to read.
@@ -214,25 +151,8 @@ describe('seen and read are two things (board 16)', () => {
   });
 
   it('a reply from the thread starts its next turn: back to Running', () => {
-    expect(replySend(threadDraft({ sessionId: 'job-a', title: 'Fix' }, 'session'), 'One more thing').kind).toBe('session');
     // The session takes it as your prompt and works: its row says running, and so does the job.
     expect(jobStateOf('running', jobReviewOf('running', true, null))).toBe('running');
-  });
-});
-
-describe('pictures from the thread (board 16)', () => {
-  const job = { sessionId: 'job-a', title: 'Fix' };
-  const picture = { type: 'image' as const, name: 'shot.png', mediaType: 'image/png' as const, data: 'iVBORw0KGgo=' };
-
-  it('go with your words to the session, as your prompt there', () => {
-    const call = threadCall('nova', replySend(threadDraft(job, 'session'), 'Like this'), [picture], 'steer');
-    expect(call).toEqual({ kind: 'relay', params: { id: 'nova', sessionId: 'job-a', text: 'Like this', mode: 'steer', attachments: [picture] } });
-  });
-
-  it('go to the companion with Ask Nova instead', () => {
-    const call = threadCall('nova', replySend(threadDraft(job, 'companion'), 'Is this right?'), [picture]);
-    expect(call.kind).toBe('companion');
-    expect(call).toMatchObject({ attachments: [picture] });
   });
 });
 

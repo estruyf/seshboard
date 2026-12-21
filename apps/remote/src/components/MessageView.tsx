@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { BookOpen, Check, ChevronRight, CircleDot, Copy, GitPullRequest, Link2, TextQuote } from 'lucide-react';
-import { agentMessageSender, approvalNote, parseAgentMessage, parseBriefs, parseCompanionReply, parseGithubBlocks, parseSessionUpdate, withoutContext, withoutMarker, type CompanionReply, type RemoteCompanionRelay, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import { agentMessageSender, approvalNote, parseAgentMessage, parseBriefs, parseCompanionReply, parseGithubBlocks, parseSessionUpdate, withoutContext, withoutMarker, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { PhoneQuote, ReplyButton } from './CompanionReplyParts.tsx';
 import { runLabel, stepText, type ToolUse, type TranscriptItem } from '../lib/steps.ts';
@@ -11,40 +11,14 @@ import { CompanionBox, type BoxCompanion } from './CompanionParts.tsx';
 import { ReadAloudButton } from './ReadAloud.tsx';
 import { PhoneVisual } from './PhoneVisual.tsx';
 import { actionClass } from './messageActions.ts';
+import { MidTurnReplyNote } from './MidTurnReplyNote.tsx';
 import { toast } from './Toasts.tsx';
-
-/** What a companion's own chat adds to its items (#424, board 10): jobs, quotes, the filter and replies. */
-export interface ReplyChat {
-  companion: ListedCompanion;
-  /** Each item's job (a session the companion started), by its key. */
-  tags: ReadonlyMap<string, string>;
-  /** Each job's starting message. */
-  starts: ReadonlyMap<string, string>;
-  /** The companion's answers to your replies, by the answer's key. */
-  answers: ReadonlyMap<string, { replyKey: string; reply: CompanionReply }>;
-  titles: ReadonlyMap<string, string>;
-  relays: readonly RemoteCompanionRelay[];
-  /** The job whose thread is open full screen (board 14), or null for the overview. */
-  filter: string | null;
-  onFilter: (job: string | null) => void;
-  /** Every job, with its state and lane. */
-  jobs: readonly import('../lib/companionReplies.ts').PhoneJob[];
-  /** What you have seen of each job here. */
-  seen: Readonly<Record<string, number>>;
-  /** Each job's message count. */
-  counts: ReadonlyMap<string, number>;
-  /** When an item came (its message's time). */
-  timeOf: (key: string) => number | null;
-  onReply: (key: string) => void;
-  /** Reply on a job's card: a reply about the whole job in the overview's message box. Null where you can't send. */
-  onJobReply: ((job: string) => void) | null;
-}
 
 /** What an item needs to show a reply's quote and offer Reply. */
 export interface ItemReply {
   companion: ListedCompanion;
   onReply: (() => void) | null;
-  onJump: (key: string) => void;
+  onJump: ((key: string) => void) | null;
   /** On a phone: the actions as icons on one line with the turn's time, and no Quote (Reply quotes the message). */
   compact?: boolean;
   /** The finished turn's time and length, at the start of that line. */
@@ -186,7 +160,8 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
   const linked = parseBriefs(attached.text).briefs;
   return (
     <div className="flex flex-col gap-1">
-      <div className="ml-8 rounded-xl border border-border bg-card px-3 py-2 sm:ml-16" data-quote-source data-companion-reply-to={replied?.to.key}>
+      {/* In a companion's Detailed chat your message is a row like the others, with your name over it. */}
+      <div className={reply ? '' : 'ml-8 rounded-xl border border-border bg-card px-3 py-2 sm:ml-16'} data-quote-source data-companion-reply-to={replied?.to.key}>
         {replied && <PhoneQuote to={replied.to} companion={reply?.companion ?? null} onJump={reply?.onJump ?? null} className="mb-2" />}
         {text && (
           <p className="text-body break-words whitespace-pre-wrap">
@@ -210,6 +185,7 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
         {message.blocks.some((b) => b.type === 'image') && <p className="text-meta text-faint">Image (on your computer)</p>}
         {message.device && <p className="pt-1 text-meta text-faint">From {message.device}</p>}
       </div>
+      <MidTurnReplyNote messageUuid={message.uuid} className={reply ? '' : 'ml-8 px-1 sm:ml-16'} />
       {(text || reply?.onReply) && (
         <div className="flex justify-end">
           {reply?.onReply && <ReplyButton onClick={reply.onReply} compact={reply.compact} />}
@@ -222,12 +198,12 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
 
 /** "6 steps · edited 3 files, ran 2 commands" (or the step Claude is on); opened, each step as before. */
 function Run({ steps, results, live }: { steps: Extract<TranscriptItem, { kind: 'run' }>['steps']; results: ReturnType<typeof resultsByCall>; live: boolean }) {
-  const [chosen, setChosen] = useState<boolean | null>(null);
-  const open = chosen ?? live;
+  // Closed while it runs too: its line already says the step the agent is on.
+  const [open, setOpen] = useState(false);
   const failed = steps.some((s) => s.type === 'tool_use' && results.get(s.id)?.isError);
   return (
     <div className="text-ui" data-remote-run>
-      <button type="button" onClick={() => setChosen(!open)} aria-expanded={open} className="group -mx-1.5 flex w-[calc(100%+0.75rem)] items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-border/45">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="group -mx-1.5 flex w-[calc(100%+0.75rem)] items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-border/45">
         <Chevron open={open} />
         <span className={`min-w-0 flex-1 truncate ${failed ? 'text-error' : 'text-muted group-hover:text-text'}`}>{runLabel(steps, live)}</span>
         {live && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent-ink pulse-dot" />}

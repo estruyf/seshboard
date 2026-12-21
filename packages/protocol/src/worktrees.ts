@@ -12,6 +12,8 @@ export const WorktreePullRequest = z.object({
   base: z.string().optional(),
   /** When it was merged (ms), for a merged one; left out by an engine from before. */
   mergedAt: z.number().nullable().optional(),
+  /** The last commit on its branch, as GitHub has it; left out by an engine from before. */
+  headOid: z.string().optional(),
 });
 export type WorktreePullRequest = z.infer<typeof WorktreePullRequest>;
 

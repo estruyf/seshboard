@@ -15,20 +15,24 @@
  * a fresh one is written there every minute. New session there adds a session with the prompt as its title.
  * `SESHBOARD_DEMO_APPROVAL=1` has "Publish the beta" also ask to save a schedule, on Seshboard's approval card.
  * `SESHBOARD_DEMO_NO_ACCOUNT=1` answers that no profile here signs in to the account the app's Usage view asks about.
+ * `SESHBOARD_DEMO_SIMPLE=1` adds Coach, a companion in Simple chat (`demo-coach.ts`).
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
+import { dirname, join } from 'node:path';
+import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
 import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
 import { NO_GLOBAL_MODEL } from '../packages/engine/src/remote/remoteView.ts';
+import { demoChartPng } from './demo-chart.ts';
 import { openCacheDatabase } from '../packages/engine/src/db/database.ts';
 import { RemoteHub, type RemotePipelines } from '../packages/engine/src/remote/remoteHub.ts';
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
 import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.ts';
+import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
+import { NOVA_QUESTION, novaTranscript } from './demo-nova.ts';
 import { VIBE_MODES } from '../packages/engine/src/providers/vibe/vibeModes.ts';
 
 const APP_URL = process.env.SESHBOARD_REMOTE_APP_URL ?? 'http://localhost:5199/remote/';
@@ -82,7 +86,7 @@ let demoCompanions: NamedCompanion[] = [
     { sessionId: 'a0000000-0000-4000-8000-000000000004', title: 'Move the login form to the new API', projectRoot: '/demo/tideline', startedAt: Date.now() - 600_000, kind: 'worker', summary: { lines: ['The login form is ready on its branch.'], at: Date.now() - 420_000 } },
     { sessionId: 'a0000000-0000-4000-8000-000000000003', title: 'Pick a cache for the tiles', projectRoot: '/demo/lighthouse', startedAt: Date.now() - 900_000, kind: 'worker' },
   ], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'every', hours: 4 }, lastLookAt: Date.now() - 3_600_000, nextLookAt: Date.now() + 3 * 3_600_000, looking: false, looks: [{ at: Date.now() - 3_600_000, tokens: 41_000, suggestions: 1, error: null }], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', suggestions: [{ id: 'demo-suggestion-1', companionId: 'demo-nova', projectRoot: '/demo/harbor-api', text: 'The upload retry test failed three times this week. Make it wait for the upload instead of a fixed delay.', state: 'new', createdAt: Date.now() - 3_500_000 }],
-    questions: [{ id: 'demo-question-1', companionId: 'demo-nova', job: 'a0000000-0000-4000-8000-000000000004', question: 'Move the login form is ready on its branch, with the old endpoint still behind a flag for the mobile app. Push it to dev now, or wait until the mobile release on Friday so both go out together?', context: 'The mobile release is on Friday.', choices: ['Push to dev', 'Wait for Friday'], askedAt: Date.now() - 420_000, state: 'open' }] },
+    questions: [{ id: 'demo-question-1', companionId: 'demo-nova', job: 'a0000000-0000-4000-8000-000000000004', ...NOVA_QUESTION, askedAt: Date.now() - 420_000, state: 'open' }] },
   { ...companionBase, id: 'demo-atlas', name: 'Atlas', projects: ['/demo/harbor-api'], sessionId: null, folder: '/demo/.seshboard/companions/atlas', started: [], rules: [], agent: 'Mistral Vibe', lookAvailable: true, look: { kind: 'off' }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], appearance: 'face', body: 'screen', color: 'teal', voice: 'calm', persona: '' },
 ];
 const SESSIONS: DemoSession[] = [
@@ -392,7 +396,20 @@ ${[62, 88, 71, 104, 96, 120, 83].map((n, i) => `<rect x="${20 + i * 88}" y="${15
 <script>document.body.dataset.scripted = 'yes';</script>`;
 const DRAWN = process.env.SESHBOARD_DEMO_VISUAL === '1';
 
+/** A chart Claude saved in the session's scratchpad, where the hub lets a device read it (`sessionFiles.ts`), and shows in its reply. */
+function savedChart(sessionId: string): string {
+  const folder = join(dir, 'claude-501', 'demo', sessionId, 'scratchpad');
+  const path = join(folder, 'requests.png');
+  if (!existsSync(path)) {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path, demoChartPng());
+  }
+  return path;
+}
+
 function transcript(sessionId: string): TranscriptMessage[] {
+  if (sessionId === COACH_CHAT) return [...coachMessages];
+  if (sessionId === COMPANION_CHAT) return novaTranscript(now);
   const p = sessionId.slice(-2);
   // A file Claude wrote, by its absolute path: the reply names it, and the app previews it through `files.read`.
   const review = join(dir, 'review.md');
@@ -433,6 +450,8 @@ function transcript(sessionId: string): TranscriptMessage[] {
         '- `src/webhooks/limit.ts`: a small *token bucket* per customer, kept in memory',
         '- `src/webhooks/router.ts`: the limit runs before `handle`',
         '- 3 new tests in `limit.test.ts`',
+        // For the smoke steps: a relative path of an unknown type with a line, which opens, and an .env, which doesn't.
+        ...(DRAWN ? ['- `load/peak.scn:2`: the load test, with its key in `.env`'] : []),
         '',
         '| Endpoint | Limit |',
         '| --- | --- |',
@@ -447,6 +466,7 @@ function transcript(sessionId: string): TranscriptMessage[] {
         '',
         'See [the RFC](https://www.rfc-editor.org/rfc/rfc6585#section-4) for `429`. <script>alert(1)</script> stays text.',
         '',
+        ...(DRAWN ? [`![Requests per day](${savedChart(sessionId)})`, '', '![The load test](load/peak.png)', ''] : []),
         `My review notes are in ${review}.`,
       ].join('\n'),
       34,
@@ -458,6 +478,18 @@ function transcript(sessionId: string): TranscriptMessage[] {
 const dir = process.env.SESHBOARD_DEMO_DIR ?? join(tmpdir(), 'seshboard-remote-demo');
 mkdirSync(dir, { recursive: true });
 writeFileSync(join(dir, 'review.md'), '# Review\n\nThe limit holds under load. **No changes needed.**\n');
+// The project the sessions work in: the paths the reply names open from here (`sessionFolder`).
+const projectDir = join(dir, 'project');
+for (const [path, content] of Object.entries({
+  'src/webhooks/limit.ts': "/** A token bucket per customer, kept in memory. */\nexport function limit({ perMinute }: { perMinute: number }) {\n  return { perMinute };\n}\n",
+  'src/webhooks/router.ts': "router.post('/hooks/:id', limit({ perMinute: 100 }), handle);\n",
+  'load/peak.scn': 'scenario peak\nrate 120 per minute\nexpect 429 after 100\n',
+  '.env': 'MADE_UP_KEY=not-a-secret\n',
+})) {
+  mkdirSync(dirname(join(projectDir, path)), { recursive: true });
+  writeFileSync(join(projectDir, path), content);
+}
+writeFileSync(join(projectDir, 'load/peak.png'), demoChartPng());
 const keyFile = join(dir, 'identity.key');
 if (!existsSync(keyFile)) writeFileSync(keyFile, crypto.getRandomValues(new Uint8Array(32)));
 const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
@@ -695,9 +727,18 @@ const demoPipelines: RemotePipelines = {
 
 /** Each session's Up next: a message queued while Claude works waits here until Send now or Remove. */
 const upNextOf = new Map<string, QueuedMessage[]>();
+/** What Claude answered while it worked (smoke runs only, as the chart): to the first prompt, and to what waits in Up next. */
+const midTurnReplies = (sessionId: string): MidTurnReply[] =>
+  DRAWN
+    ? [
+        { messageUuid: `${sessionId.slice(-2)}-1`, text: 'Two files so far: limit.ts and <b>router.ts</b>. The tests run next.', at: now },
+        ...(upNextOf.get(sessionId) ?? []).map((m) => ({ messageUuid: m.id, text: 'Halfway. The tests still run.', at: m.createdAt })),
+      ]
+    : [];
 const setUpNext = (sessionId: string, queue: QueuedMessage[]) => {
   upNextOf.set(sessionId, queue);
   hub.upNextChanged(sessionId, queue);
+  hub.midTurnRepliesChanged(sessionId, midTurnReplies(sessionId));
 };
 /** A message reaches the conversation, and Claude answers it. */
 const deliver = (sessionId: string, message: string): string => {
@@ -729,6 +770,37 @@ const runDemoUpdate = (command: 'check' | 'install', by: string) => {
   steps.forEach((step, i) => setTimeout(() => setDemoUpdate(step), 400 * (i + 1)));
 };
 
+// Coach (`demo-coach.ts`): there while its file is, so one smoke step can have it without another one counting it.
+let coachMessages: TranscriptMessage[] = [];
+const coachFile = join(dir, 'simple-chat');
+if (process.env.SESHBOARD_DEMO_SIMPLE === '1') writeFileSync(coachFile, '');
+else rmSync(coachFile, { force: true });
+const coachThere = () => demoCompanions.some((c) => c.id === COACH);
+const setCoach = (on: boolean) => {
+  const at = Date.now();
+  const ids = new Set(coachSessions.map((s) => s.id));
+  demoCompanions = demoCompanions.filter((c) => c.id !== COACH);
+  permissions = permissions.filter((p) => p.requestId !== COACH_PROMPT);
+  for (const s of SESSIONS.filter((s) => ids.has(s.id))) SESSIONS.splice(SESSIONS.indexOf(s), 1);
+  if (PROJECTS.includes(coachProject)) PROJECTS.splice(PROJECTS.indexOf(coachProject), 1);
+  if (on) {
+    coachMessages = coachTranscript(at);
+    demoCompanions = [...demoCompanions, coach(companionBase, at)];
+    permissions = [...permissions, coachPrompt(at)];
+    // Minutes ago count from this script's start.
+    SESSIONS.push(...coachSessions.map((s) => ({ ...s, minutesAgo: s.minutesAgo - Math.round((at - now) / MINUTE) })));
+    PROJECTS.push(coachProject);
+  }
+};
+/** Your answer to its question is a message in its chat, and it says something back. */
+const coachAnswered = (choice: string) => {
+  const at = Date.now();
+  const line = (uuid: string, role: 'user' | 'assistant', body: string): TranscriptMessage => ({ ...text(uuid, role, body, 0), timestamp: at });
+  const added = [line(`c0-answer-${at}`, 'user', `Answer to “How long do you want to ride on Sunday?”: ${choice}`), line(`c0-reply-${at}`, 'assistant', `${choice} it is. I’ll keep it flat.`)];
+  coachMessages.push(...added);
+  suggestions.set(COACH_CHAT, 'Thanks, put it in the week');
+  for (const listener of watchers.get(COACH_CHAT) ?? []) listener({ sessionId: COACH_CHAT, mode: 'append', messages: added, error: null } as TranscriptUpdate);
+};
 const demoSeen: Record<string, number> = {};
 const demoRelays: import('@seshboard/protocol').CompanionRelay[] = [];
 const hub: RemoteHub = new RemoteHub({
@@ -745,6 +817,9 @@ const hub: RemoteHub = new RemoteHub({
   projects: () => PROJECTS.map((p, order) => ({ ...p, exists: true, added: true, order, defaults: { ...NO_DEFAULTS, branch: null } })),
   profiles: () => ({ profiles: PROFILES, defaultId: 'default' }),
   readTranscript: async (sessionId) => transcript(sessionId),
+  // `native`, as the engine resolves paths: on Windows the other one keeps a short name (`RUNNER~1`) in the temp folder.
+  scratchpadRoots: async () => [realpathSync.native(dir)],
+  sessionFolder: () => projectDir,
   watchTranscript: (sessionId, listener) => {
     const set = watchers.get(sessionId) ?? new Set();
     watchers.set(sessionId, set.add(listener));
@@ -760,6 +835,7 @@ const hub: RemoteHub = new RemoteHub({
   },
   dequeue: (sessionId, id) => setUpNext(sessionId, (upNextOf.get(sessionId) ?? []).filter((m) => m.id !== id)),
   upNext: (sessionId) => upNextOf.get(sessionId) ?? [],
+  midTurnReplies,
   sendQueuedNow: async (sessionId, id) => {
     const message = upNextOf.get(sessionId)?.find((m) => m.id === id);
     if (!message) return;
@@ -926,9 +1002,26 @@ const hub: RemoteHub = new RemoteHub({
       demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, suggestions: c.suggestions.filter((s) => s.id !== suggestionId) } : c));
       hub.sessionsChanged();
     },
-    answerQuestion: async (id, questionId, action, choice, text) => {
+    answerQuestion: async (id, questionId, action, { choice, text, until }) => {
       console.log(`Nova's question: ${action} ${choice ?? text ?? ''}`);
-      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, questions: (c.questions ?? []).flatMap((q) => (q.id !== questionId ? [q] : action === 'not-now' ? [{ ...q, state: 'later' as const }] : [])) } : c));
+      demoCompanions = demoCompanions.map((c) => {
+        const asked = c.id === id ? [...c.questions, ...(c.handled ?? [])].find((q) => q.id === questionId) : undefined;
+        if (!asked) return c;
+        const questions = c.questions.filter((q) => q.id !== questionId);
+        if (action === 'not-now' || action === 'later') return { ...c, questions: [...questions, { ...asked, state: 'later' as const, laterUntil: until ?? null }] };
+        if (action === 'open') return { ...c, questions: [...questions, { ...asked, state: 'open' as const, laterUntil: null }] };
+        const answer = action === 'dismiss' ? null : [choice, text].filter(Boolean).join('. ');
+        return { ...c, questions, handled: [{ ...asked, state: 'answered' as const, answer, handledAt: Date.now() }, ...(c.handled ?? []).filter((q) => q.id !== questionId)] };
+      });
+      if (id === COACH && choice) coachAnswered(choice);
+      hub.sessionsChanged();
+    },
+    setLater: (id, item, until) => {
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, later: [...(c.later ?? []).filter((l) => l.item !== item), ...(until === undefined ? [] : [{ item, until }])] } : c));
+      hub.sessionsChanged();
+    },
+    setFollow: (id, root, follow) => {
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, follows: { ...c.follows, [root]: follow } } : c));
       hub.sessionsChanged();
     },
     activity: (id) => (id === 'demo-nova' ? { today: 182_000, week: 2_400_000 } : { today: 0, week: 0 }),
@@ -987,6 +1080,10 @@ if (linkFile) writeLink(url);
 
 // Allow every phone that asks, as you would click Allow on the computer.
 const allow = setInterval(() => {
+  if (existsSync(coachFile) !== coachThere()) {
+    setCoach(existsSync(coachFile));
+    hub.sessionsChanged();
+  }
   const asked = hub.status().pairing.request;
   if (asked) {
     hub.decidePairing(asked.id, true);

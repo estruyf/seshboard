@@ -92,8 +92,8 @@ describe('fileUrlTransform', () => {
     expect(render('[a](file:////server/share/a.ts)', fileUrlTransform)).toContain('href=""');
   });
 
-  it('keeps an image only as an absolute http(s) address or a path of this computer', () => {
-    for (const src of ['https://example.com/a.png', 'HTTP://example.com/a.png', '/Users/me/a.png', 'C:/a.png', 'C:\\a.png', 'D:/my dir/a.png', 'file:///Users/me/a.png', 'file:///C:/a.png']) {
+  it('keeps an image only as an absolute http(s) address, a path of this computer or a relative one', () => {
+    for (const src of ['https://example.com/a.png', 'HTTP://example.com/a.png', '/Users/me/a.png', 'C:/a.png', 'C:\\a.png', 'D:/my dir/a.png', 'file:///Users/me/a.png', 'file:///C:/a.png', 'a/b.png', './b.png', '../b.png']) {
       expect(fileUrlTransform(src, 'src'), src).toBe(src);
     }
     expect(isLocalImage('/Users/me/a.png')).toBe(true);
@@ -122,8 +122,7 @@ describe('fileUrlTransform', () => {
       '/\t/evil/x.png',
       '/\n/evil/x.png',
       '/\r/evil/x.png',
-      'a/b.png',
-      './b.png',
+      '?x=/a.png',
       'data:image/png;base64,AAAA',
       'ftp://evil.example/x.png',
       '/net/host/x.png',

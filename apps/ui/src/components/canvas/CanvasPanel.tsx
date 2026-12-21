@@ -49,6 +49,8 @@ interface CanvasPanelProps {
   pageKey?: string;
   /** More in the header, before its buttons (the view's project picker). */
   headerExtra?: ReactNode;
+  /** The draft of the box `host.compose` fills: an open thread's, by default the session's. */
+  composeKey?: string | undefined;
   /** Where `host.compose` goes, in place of the session's message box. */
   onCompose?(composed: CanvasComposed): void;
   /**
@@ -106,7 +108,7 @@ function CanvasLog({ lines, tall }: { lines: CanvasLogLine[]; tall: boolean }) {
  * changed) it asks, because a canvas is the project's code running with your rights. Its page lives outside the panel
  * (`canvasPages.ts`), so it is as you left it when the panel comes back to the front.
  */
-export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot, canvas, variant = 'panel', pageKey: givenKey, headerExtra, onCompose, onChangeCanvas, width = 0, onWidth, full = false, onFull, onClose }: CanvasPanelProps) {
+export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot, canvas, variant = 'panel', pageKey: givenKey, headerExtra, composeKey, onCompose, onChangeCanvas, width = 0, onWidth, full = false, onFull, onClose }: CanvasPanelProps) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [opening, setOpening] = useState(false);
@@ -207,11 +209,12 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
         const hereCompanion = useCompanions.getState().companions.find((c) => c.sessionId === sessionId)?.id ?? null;
         const route = composeRoute(event.target, projectRoot ?? null, hereCompanion);
         if (route.kind !== 'here') return composeElsewhere(route, { text: event.text, items: event.items });
-        if (event.items.length) useDrafts.getState().addContext(sessionId, event.items);
-        if (event.text.trim()) useDrafts.getState().requestQuote(sessionId, event.text, { plain: true });
-        else useDrafts.getState().requestFocus(sessionId);
+        const box = composeKey ?? sessionId;
+        if (event.items.length) useDrafts.getState().addContext(box, event.items);
+        if (event.text.trim()) useDrafts.getState().requestQuote(box, event.text, { plain: true });
+        else useDrafts.getState().requestFocus(box);
       }),
-    [client, canvas.id, runsIn, sessionId, active, pageKey, onCompose, projectRoot],
+    [client, canvas.id, runsIn, sessionId, active, pageKey, composeKey, onCompose, projectRoot],
   );
 
   // `host.openUrl`: a web page in this session's browser, or across the main area the Browser view. Only the panel that
@@ -320,7 +323,7 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
       {!full && !asView && onWidth && <PanelResizeEdge width={width} onWidth={onWidth} label={`${title} panel width`} />}
       <header className="@container/toolbar flex h-10 shrink-0 items-center gap-1 border-b border-border px-3">
         <AppWindow size={14} aria-hidden className="mr-1 shrink-0 text-muted" />
-        <h2 className={`min-w-0 flex-1 truncate font-semibold text-text ${asView ? 'text-title' : 'text-ui'}`}>{title}</h2>
+        <h2 className={`min-w-0 grow truncate font-semibold text-text ${asView ? 'text-title' : 'text-ui'}`}>{title}</h2>
         {headerExtra}
         {canvas.source === 'user' && <CanvasConfigure canvasId={canvas.id} name={canvas.name} />}
         {restarting && (

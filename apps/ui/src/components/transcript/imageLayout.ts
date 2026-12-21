@@ -1,9 +1,10 @@
 /**
  * How images in the conversation are framed. `single`: one image at its own aspect ratio, inside
  * 300×200. `thumb`: two to four side by side, 84px high and cropped. `tile`: five or more, as small
- * 96×72 squares, the fifth one counting the rest.
+ * 96×72 squares, the fifth one counting the rest. `reply`: an image Claude shows in its answer, like `single` but
+ * inside 640×420, as it is there to be looked at.
  */
-export type ImageVariant = 'single' | 'thumb' | 'tile';
+export type ImageVariant = 'single' | 'reply' | 'thumb' | 'tile';
 
 export interface Size {
   width: number;
@@ -11,6 +12,7 @@ export interface Size {
 }
 
 export const SINGLE_BOX: Size = { width: 300, height: 200 };
+export const REPLY_BOX: Size = { width: 640, height: 420 };
 export const THUMB_HEIGHT = 84;
 export const THUMB_WIDTH = { min: 64, max: 180 };
 export const TILE: Size = { width: 96, height: 72 };
@@ -20,7 +22,7 @@ export const SINGLE_MIN = 48;
 /**
  * The frame an image gets, in CSS pixels. `natural` is its pixel size when known (from the engine, or
  * once loaded); without it the frame is the variant's usual size, so the placeholder doesn't jump.
- * `single` never stretches an image beyond what keeps it at least `SINGLE_MIN` on its short side.
+ * `single` and `reply` never stretch an image beyond what keeps it at least `SINGLE_MIN` on its short side.
  */
 export function frameSize(variant: ImageVariant, natural: Size | null | undefined): Size {
   const known = natural && natural.width > 0 && natural.height > 0 ? natural : null;
@@ -29,8 +31,9 @@ export function frameSize(variant: ImageVariant, natural: Size | null | undefine
     const width = known ? Math.round((THUMB_HEIGHT * known.width) / known.height) : Math.round((THUMB_HEIGHT * 4) / 3);
     return { width: Math.min(THUMB_WIDTH.max, Math.max(THUMB_WIDTH.min, width)), height: THUMB_HEIGHT };
   }
+  const box = variant === 'reply' ? REPLY_BOX : SINGLE_BOX;
   if (!known) return SINGLE_BOX;
-  const fit = Math.min(SINGLE_BOX.width / known.width, SINGLE_BOX.height / known.height);
+  const fit = Math.min(box.width / known.width, box.height / known.height);
   // Shrink to fit; only grow a tiny image, and only as far as the minimum.
   const scale = fit < 1 ? fit : Math.min(fit, Math.max(1, SINGLE_MIN / Math.min(known.width, known.height)));
   return { width: Math.max(1, Math.round(known.width * scale)), height: Math.max(1, Math.round(known.height * scale)) };

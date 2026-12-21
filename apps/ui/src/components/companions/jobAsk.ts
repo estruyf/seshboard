@@ -69,12 +69,6 @@ export function jobAskKind(ask: JobAsk): JobAskKind | null {
   return 'tool';
 }
 
-/**
- * Whether the job card can answer it itself, with Allow and Not now: a plain tool permission, not a question, a plan or
- * one of Seshboard's own approval cards (those have their own fields).
- */
-export const answersOnCard = (ask: JobAsk): boolean => jobAskKind(ask) === 'tool' && !askedOf(ask)?.approval && !askedOf(ask)?.elicitation;
-
 /** The first question's text of an AskUserQuestion input, if it has one. */
 function firstQuestion(input: unknown): string | null {
   const questions = (input as { questions?: unknown } | null)?.questions;

@@ -141,6 +141,18 @@ export const QueuedMessage = z.object({
 });
 export type QueuedMessage = z.infer<typeof QueuedMessage>;
 
+/**
+ * Claude's short answer to a message you sent while it worked (Answer while working), shown under that message. It is
+ * not part of the conversation. `messageUuid` is the message's uuid in the transcript, and the id it has in Up next.
+ */
+export const MidTurnReply = z.object({
+  messageUuid: z.string(),
+  /** Null while Claude is answering. */
+  text: z.string().nullable(),
+  at: z.number(),
+});
+export type MidTurnReply = z.infer<typeof MidTurnReply>;
+
 /** What a message does while Claude is working: wait for the turn to end, join the turn at its next step, or stop it. */
 export const SendMode = z.enum(['queue', 'steer', 'now']);
 export type SendMode = z.infer<typeof SendMode>;

@@ -50,6 +50,7 @@ import {
   ATTENTION_MODE_LABEL,
   type AttentionPrefs,
   carryDone,
+  WorktreeCleanupSettings,
 } from '@seshboard/protocol';
 import { parseThemeFile } from '@seshboard/protocol/theme';
 import type { ActionStore } from '../actions/actionStore.ts';
@@ -83,6 +84,9 @@ export const CHOICE_KEYS: Record<string, string> = {
   'pipelines.showBuiltIns': 'Show built-in pipelines',
   [PERSONAL_DIR_KEY]: 'Personal memory folder',
 };
+
+/** Clean up worktrees' settings among the app choices. They have their own table, with the clean-up's other state. */
+export const WORKTREE_CLEANUP_CHOICE = 'worktrees.cleanup';
 
 /** Internal bookkeeping that has no label and no line in an import: sanitizing never returns it, the default carries it. */
 // The first launch setup's mark belongs to this computer: an import never sets it (it would reopen or hide the setup).
@@ -146,6 +150,7 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   doneOnMerge: 'Move to Done when its pull request merges',
   markReadAfter: 'Mark as read after',
   whileWorking: 'Enter while Claude is working',
+  midTurnReplies: 'Answer while working',
   escapeTwiceToStop: 'Press Esc twice to stop',
   quickReplies: 'Suggested replies',
   autoModel: 'Auto model',
@@ -164,7 +169,8 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   githubHintSeen: 'Projects that showed the GitHub CLI hint',
   providerOffersDismissed: 'Tools found on this computer, not offered again',
   companionRulesHintDismissed: 'Companions whose hint about rules was dismissed',
-  companionThreadAskCompanion: 'Companions whose job threads send to the companion instead of the session',
+  companionTabs: 'The tab each companion’s chat last showed',
+  companionThreadWidth: 'Width of a companion’s thread',
   sidebarSort: 'Sidebar order',
   browserControl: 'Allow Seshboard to control the browser',
   browserScripts: 'Allow scripts in pages',
@@ -224,6 +230,8 @@ export interface SettingsStores {
   later?: LaterStore;
   /** Browser profiles, bookmarks and favourites; a file's browser section is skipped without them. */
   browser?: { profiles: BrowserProfiles; bookmarks: BrowserBookmarks; favorites: BrowserFavorites };
+  /** Clean up worktrees: its settings when you changed any, and the way to change them; a file's are skipped without it. */
+  worktreeCleanup?: { saved(): WorktreeCleanupSettings | null; save(settings: WorktreeCleanupSettings): void };
 }
 
 export interface ExportOptions {
@@ -389,6 +397,8 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
       const value = stores.appState.get(key);
       if (value !== null) choices[key] = value;
     }
+    const cleanup = stores.worktreeCleanup?.saved();
+    if (cleanup) choices[WORKTREE_CLEANUP_CHOICE] = cleanup;
     file.choices = choices;
   }
   if (want.has('sessions')) {
@@ -1310,6 +1320,22 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         note('choices', label, existing === null ? 'add' : 'change');
         writes.push(() => stores.appState.set(choice, value));
       } else note('choices', label, 'keep', 'yours differs');
+    }
+    const cleanup = stores.worktreeCleanup;
+    const raw = file.choices![WORKTREE_CLEANUP_CHOICE];
+    if (cleanup && raw !== undefined) {
+      const label = 'Clean up worktrees';
+      const mine = cleanup.saved();
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) note('choices', label, 'skip', 'not readable');
+      else {
+        const incoming = WorktreeCleanupSettings.parse(raw);
+        if (mine && same(mine, incoming)) unchanged++;
+        else if (!mine || replace) {
+          // It removes things by itself, so the preview says when it comes in on.
+          note('choices', label, mine ? 'change' : 'add', incoming.enabled ? 'on' : 'off');
+          writes.push(() => cleanup.save(incoming));
+        } else note('choices', label, 'keep', 'yours differs');
+      }
     }
   }
 

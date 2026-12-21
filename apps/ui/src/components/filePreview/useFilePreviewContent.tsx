@@ -31,6 +31,8 @@ const extensionOf = (path: string): string | undefined => {
   const dot = name.lastIndexOf('.');
   return dot > 0 ? name.slice(dot + 1) : undefined;
 };
+/** The folder links in a file are read from. A file on another computer can be named from its project (`docs/a.md`, `a.md`): its folder is too. */
+const baseDirOf = (path: string): string => dirnameOf(path) || (/[\\/]/.test(path) ? '' : '.');
 /** A file longer than this shows its source as plain text: highlighting a big file would stall the window. */
 const HIGHLIGHT_LIMIT = 200_000;
 
@@ -82,8 +84,8 @@ export interface FilePreviewContent {
  * It reads the file again on Reload and when the window comes back to the front, so an edit by Claude shows without
  * reopening. HTML runs in a sandboxed frame: no scripts, no network. A link that named a line opens on the source, at that line.
  *
- * A file of a session on another computer (`target.computerId`) is read by that computer, which only gives files the
- * session made. Open in editor and Show in the file manager are left out: they act on this computer.
+ * A file of a session on another computer (`target.computerId`) is read by that computer, which only gives files of the
+ * session's project and files the session made. Open in editor and Show in the file manager are left out: they act on this computer.
  */
 export function useFilePreviewContent(target: PreviewTarget, options: FilePreviewOptions = {}): FilePreviewContent {
   const { marks, reloadKey, renderedLabel = 'Preview' } = options;
@@ -220,7 +222,12 @@ export function useFilePreviewContent(target: PreviewTarget, options: FilePrevie
   else if (read.state === 'error')
     content = (
       <div className="p-5">
-        {read.code === 'NOT_FOUND' ? (
+        {read.code === 'NOT_FOUND' && remote ? (
+          // That computer doesn't say which: the file is gone, or it isn't one it gives.
+          <Notice tone="neutral" data-file-preview-error="refused">
+            {read.message}
+          </Notice>
+        ) : read.code === 'NOT_FOUND' ? (
           <Notice tone="neutral" data-file-preview-error="gone">
             This file is gone.
           </Notice>
@@ -289,7 +296,7 @@ export function useFilePreviewContent(target: PreviewTarget, options: FilePrevie
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl px-6 py-5" data-file-preview-markdown="">
           <RemoteFileContext.Provider value={remote}>
-            <FileMarkdown text={file.content} baseDir={dirnameOf(path)} />
+            <FileMarkdown text={file.content} baseDir={baseDirOf(path)} />
           </RemoteFileContext.Provider>
         </div>
       </div>

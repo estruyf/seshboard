@@ -1,4 +1,4 @@
-import { toolStepLabel, VISUAL_GUIDE_TOOL, VISUAL_TOOL } from '@seshboard/protocol/client';
+import { canvasChangeCall, toolStepLabel, type CanvasChangeCall, VISUAL_GUIDE_TOOL, VISUAL_TOOL } from '@seshboard/protocol/client';
 import type { Computer, RemoteMessage, RemoteSession, RemoteSessions, RemoteTranscriptUpdate, StreamDelta, TranscriptMessage } from '@seshboard/protocol/client';
 import { basename } from '../../lib/format.ts';
 import { buildDisplayItems, type DisplayItem } from '../transcript/displayItems.ts';
@@ -75,6 +75,8 @@ export type RemoteItem =
   | { kind: 'text'; key: string; text: string }
   /** A visual Claude drew (`VISUAL_TOOL`), where it made it: never folded into the calls around it. */
   | { kind: 'visual'; key: string; tool: RemoteTool }
+  /** What a canvas's action changed (docs/canvases.md), as its own card. */
+  | { kind: 'change'; key: string; call: CanvasChangeCall }
   | { kind: 'tools'; key: string; tools: RemoteTool[] };
 
 /**
@@ -105,6 +107,11 @@ export function remoteItems(messages: readonly RemoteMessage[]): RemoteItem[] {
         const tool = { id: block.id, name: block.name, input: block.input, truncated: block.truncated, failed: result?.isError === true, result };
         if (block.name === VISUAL_TOOL) {
           items.push({ kind: 'visual', key: `${message.uuid}:${index}`, tool });
+          return;
+        }
+        const change = canvasChangeCall(tool);
+        if (change) {
+          items.push({ kind: 'change', key: `${message.uuid}:${index}`, call: change });
           return;
         }
         const last = items.at(-1);

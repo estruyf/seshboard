@@ -1,5 +1,6 @@
-import { companionPanel, faceSvg, facePaint, isCompanionBody, isCompanionColor, panelStateLine, sessionPanelStatus } from '@seshboard/protocol/remote-client';
+import { companionPanel, faceSvg, facePaint, isCompanionBody, isCompanionColor, panelStateLine, sessionPanelStatus, waitingCount } from '@seshboard/protocol/remote-client';
 import type { AvatarState, PanelSession, PanelStatus, RemoteCompanion, RemoteCompanionAsk, RemoteSessions, StartedLike } from '@seshboard/protocol/remote-client';
+import { companionWaiting } from './companionWork.ts';
 
 /*
  * Companions (#424) on the phone: the strip on Home, the group at the top of the drawer, "Started by Nova" and the
@@ -16,14 +17,16 @@ export type ListedCompanion = RemoteCompanion & {
   startedKeys: string[];
   /** Its chat has something you haven't read: a reply, or a card it put there on its own (its brief, an event). */
   unread: boolean;
+  /** How many things need your call in its work: the badge on its chip, the same count as its Waiting tab's. */
+  waiting: number;
 };
 
 const keyOf = (computer: string, id: string) => `${computer}:${id}`;
 
 /** Every computer's companions, in the order the computers were paired, each in its computer's order. */
-export function listCompanions(computers: ReadonlyArray<{ id: string; sessions: Pick<RemoteSessions, 'companions'> & Partial<Pick<RemoteSessions, 'sessions'>> }>): ListedCompanion[] {
+export function listCompanions(computers: ReadonlyArray<{ id: string; sessions: Pick<RemoteSessions, 'companions'> & Partial<Pick<RemoteSessions, 'sessions' | 'prompts'>> }>, now = Date.now()): ListedCompanion[] {
   return computers.flatMap(({ id: computer, sessions }) =>
-    (sessions.companions ?? []).map((c) => ({ ...c, computer, key: keyOf(computer, c.id), sessionKey: c.sessionId ? keyOf(computer, c.sessionId) : null, startedKeys: c.started.map((s) => keyOf(computer, s)), unread: !!c.sessionId && !!sessions.sessions?.some((s) => s.id === c.sessionId && s.unread) })),
+    (sessions.companions ?? []).map((c) => ({ ...c, computer, key: keyOf(computer, c.id), sessionKey: c.sessionId ? keyOf(computer, c.sessionId) : null, startedKeys: c.started.map((s) => keyOf(computer, s)), unread: !!c.sessionId && !!sessions.sessions?.some((s) => s.id === c.sessionId && s.unread), waiting: waitingCount(companionWaiting(c, { sessions: sessions.sessions ?? [], prompts: sessions.prompts ?? [] }, now)) })),
   );
 }
 
@@ -38,15 +41,6 @@ export function stripOrder<C extends Pick<RemoteCompanion, 'state' | 'paused'>>(
     .map((c, i) => ({ c, i }))
     .sort((a, b) => Number(a.c.paused) - Number(b.c.paused) || RANK[a.c.state] - RANK[b.c.state] || a.i - b.i)
     .map(({ c }) => c);
-}
-
-/**
- * The badge on a companion's chip: the questions waiting on you in its own session and in the sessions it started, and
- * its new suggestions.
- */
-export function companionBadge(companion: Pick<ListedCompanion, 'sessionKey' | 'startedKeys' | 'suggestions'>, prompts: ReadonlyArray<{ sessionId: string }>): number {
-  const mine = new Set([...(companion.sessionKey ? [companion.sessionKey] : []), ...companion.startedKeys]);
-  return prompts.filter((p) => mine.has(p.sessionId)).length + (companion.suggestions?.length ?? 0);
 }
 
 /** The companion's state, with the jobs working or waiting on you. */

@@ -209,6 +209,10 @@ export interface PaletteApi {
   openProject(root: string, tab?: 'triggers' | 'worktrees' | 'branches' | 'memory'): void;
   /** A project's Worktrees tab with the clean-up confirmation for what it suggests. */
   cleanUpWorktrees(root: string): void;
+  /** Runs the scheduled clean-up now, in every project, after asking. */
+  cleanUpAllWorktrees(): void;
+  /** Settings › Projects and sessions, on Clean up worktrees. */
+  openWorktreeCleanup(): void;
   /** Memory in and out of the Claude app: Import from Claude export…, Paste from Claude app…, Copy for Claude app…. */
   memoryTransfer(kind: 'import-export' | 'paste' | 'copy'): void;
   addProject(): void;
@@ -677,6 +681,24 @@ export const COMMANDS: PaletteCommand[] = [
     keywords: 'worktree remove prune merged disk space',
     when: (ctx) => ctx.connected && ctx.currentProject !== null && ctx.projects.some((p) => p.root === ctx.currentProject!.root),
     run: (api, ctx) => api.cleanUpWorktrees(ctx.currentProject!.root),
+  },
+  {
+    id: 'clean-up-worktrees-now',
+    title: 'Clean up worktrees now',
+    group: 'general',
+    icon: Trash2,
+    keywords: 'worktree remove merged finished disk space all projects run',
+    when: (ctx) => ctx.connected,
+    run: (api) => api.cleanUpAllWorktrees(),
+  },
+  {
+    id: 'clean-up-worktrees-settings',
+    title: 'Clean up worktrees: settings',
+    group: 'general',
+    icon: Settings2,
+    keywords: 'worktree schedule weekly daily automatic remove merged finished disk space preview history',
+    when: (ctx) => ctx.connected,
+    run: (api) => api.openWorktreeCleanup(),
   },
   {
     id: 'rename-project',

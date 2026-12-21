@@ -28,7 +28,7 @@ export interface ReplyTarget {
 export interface CompanionReply {
   to: ReplyTarget;
   text: string;
-  /** Sent from a job's thread with "Also post in the overview": the overview shows it too, with a small job tag. */
+  /** Sent from a thread with Also send to chat: the chat shows it too, with a small link back to the thread. */
   overview?: boolean;
 }
 
@@ -92,10 +92,10 @@ export function writeCompanionReply({ to, text, overview }: CompanionReply): str
   }
   const job = to.job ? ` job=${safeId(to.job.sessionId)}` : '';
   const excerpt = replyExcerpt(to.excerpt);
-  return `${head(to)} <!-- reply-to key=${safeId(to.key)}${job} -->\n>${excerpt ? ` ${excerpt}` : ''}\n\n${text.trim()}`;
+  return `${head(to)} <!-- reply-to key=${safeId(to.key)}${job}${overview ? ' overview' : ''} -->\n>${excerpt ? ` ${excerpt}` : ''}\n\n${text.trim()}`;
 }
 
-const HEAD = /^Replying to (your update on|your message|my message about|my earlier message)(?: "(.*)" \(session ([^()\s]+)\))?: <!-- reply-to key=(\S+)(?: job=(\S+))? -->$/;
+const HEAD = /^Replying to (your update on|your message|my message about|my earlier message)(?: "(.*)" \(session ([^()\s]+)\))?: <!-- reply-to key=(\S+)(?: job=(\S+))?( overview)? -->$/;
 
 const JOB_HEAD = /^About the job "(.*)" \(session ([^()\s]+)\): <!-- reply-to job=(\S+)( overview)? -->$/;
 
@@ -112,7 +112,7 @@ export function parseCompanionReply(prompt: string): CompanionReply | null {
   const lines = prompt.split('\n');
   const match = HEAD.exec(lines[0]!.trimEnd());
   if (!match) return null;
-  const [, phrase, title, headJob, key, commentJob] = match;
+  const [, phrase, title, headJob, key, commentJob, overview] = match;
   const withJob = phrase === 'your update on' || phrase === 'my message about';
   // The comment's job is the one the windows trust; the head's says the same for the model.
   const sessionId = commentJob ?? headJob ?? null;
@@ -127,5 +127,6 @@ export function parseCompanionReply(prompt: string): CompanionReply | null {
       excerpt: quote.replace(/^>\s?/, '').trim(),
     },
     text: lines.slice(2).join('\n').trim(),
+    ...(overview ? { overview: true } : {}),
   };
 }

@@ -35,7 +35,7 @@ export class RoutedHostManager extends HostManager {
     this.providers?.limitChanged(profileId);
   }
 
-  override async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; fork: boolean; mode?: SendMode }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
+  override async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; fork: boolean; mode?: SendMode; person?: boolean }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
     const other = this.providerFor(params.sessionId);
     if (!other) return super.send(params);
     if (params.fork) throw new RpcError('READ_ONLY_SESSION', 'Forking is only available for Claude Code sessions');

@@ -112,6 +112,16 @@
       "page": "projects/worktrees"
     },
     {
+      "id": "palette:clean-up-worktrees-now",
+      "name": "Clean up worktrees now",
+      "page": "projects/worktrees"
+    },
+    {
+      "id": "palette:clean-up-worktrees-settings",
+      "name": "Clean up worktrees: settings",
+      "page": "projects/worktrees"
+    },
+    {
       "id": "palette:close-pane",
       "name": "Close this pane",
       "page": "sessions/split-view"
@@ -1512,16 +1522,6 @@
       "page": "companions/jobs"
     },
     {
-      "id": "shortcut:companion.thread-send-other",
-      "name": "companion.thread-send-other",
-      "page": "companions/jobs"
-    },
-    {
-      "id": "shortcut:companion.find-job",
-      "name": "companion.find-job",
-      "page": "companions/jobs"
-    },
-    {
       "id": "shortcut:companion.thread-previous",
       "name": "companion.thread-previous",
       "page": "companions/jobs"
@@ -2348,7 +2348,7 @@
     },
     {
       "id": "feature:computer-session-files",
-      "name": "Preview a file a session on another computer wrote, from its path in the conversation",
+      "name": "Preview a file of a session on another computer, here or on your phone, from its path in the conversation: a file in its project (also by a relative path, with a line, and other text files) or one the session wrote, never one git ignores or that usually holds secrets",
       "page": "other-computers"
     },
     {
@@ -3007,6 +3007,11 @@
       "page": "sessions/conversation"
     },
     {
+      "id": "feature:answer-while-working",
+      "name": "Answer while working: Claude answers a message you send or queue while it works with a short reply under it, and keeps working",
+      "page": "sessions/conversation"
+    },
+    {
       "id": "feature:escape-twice-to-stop",
       "name": "Press Esc twice to stop the agent, or once with Settings › Conversation › Press Esc twice to stop turned off",
       "page": "sessions/conversation"
@@ -3659,6 +3664,11 @@
     {
       "id": "feature:images",
       "name": "Images in messages",
+      "page": "sessions/conversation"
+    },
+    {
+      "id": "feature:reply-images",
+      "name": "Images in an agent's reply (![alt](path)): shown in the conversation here, on another computer and on the phone, full size with a click",
       "page": "sessions/conversation"
     },
     {
@@ -6247,33 +6257,33 @@
       "page": "companions/overview"
     },
     {
-      "id": "feature:companion-inbox",
-      "name": "Inbox and Board, here and on paired computers: answer questions with context, filter threads by state, see live work and delays, and open each job at its summary and new messages. Send to the session with Queue, Steer or Send now, or ask the companion instead.",
+      "id": "feature:companion-detailed",
+      "name": "A companion in Detailed opens on its conversation, here, on paired computers and on your phone, in three tabs. Messages: rows with a face, a name and a time; a request that starts sessions shows what it started (Started 2 sessions) and its replies, or that the companion is replying, and all it says and does for it is in the thread under it, while a plain question is answered in Messages; sessions show as chips in the text with their state; a question is a card with its choices (number keys, Enter, Later, Edit after); a line above the box says who works and what waits on you. A thread opens beside it (Following, full width, a session's own conversation inside it, To: the companion or a session, Also send to chat). Waiting on you: every question, permission and review in one list, Feed or Focus, Later with a time, resolve without an answer with Undo. Overview: what waits, its sessions, pull requests, its canvas and what is done today",
       "page": "companions/jobs"
     },
     {
       "id": "feature:companion-header",
-      "name": "The rail and Sessions open the same companion chat, here or on another computer. Its header shows its face, state and reach, Inbox and Board, Notes and options. The sessions sidebar stays in place and notifications continue. A session it started links back to its job thread. A paired companion shows its computer and keeps its last inbox visible offline.",
+      "name": "The rail and Sessions open the same companion chat, here or on another computer. Its header shows its face, state and reach, Notes and options. The sessions sidebar stays in place and notifications continue. A session it started links back to its thread. A paired companion shows its computer and keeps its conversation visible offline.",
       "page": "companions/jobs"
     },
     {
       "id": "feature:companion-job-reply",
-      "name": "Reply about a job from a companion's overview: Reply on a job's card (on hover, or R on the focused card; a tap on the phone) puts \"Reply about <job>\" with its lane square over the message box (× or Esc cancels); what you send goes to the companion tagged with the job, once, and shows in its thread and in the overview with the job's tag",
+      "name": "Reply in thread on any message of a companion (on hover, or R on the highlighted one): it opens the thread on that message, or starts one, and your reply stays in it unless you tick Also send to chat",
       "page": "companions/jobs"
     },
     {
       "id": "feature:companion-job-done-sync",
-      "name": "A job and its session are done together: marking the session Done anywhere (its sidebar row, its menu, E, Home, the phone, the computer it runs on) moves its job to Done in the companion's tray and panel, unread or with work pending; Done in the job's thread marks the session Done as the sidebar does (one that still works asks first, the toast says what was left behind, Undo reopens both); reopening the session (Undo, Reopen, a new message) brings the job back to Working, In review or To follow up; in the thread's header, previous and next (K and J, ⌥↑ and ⌥↓) go through the jobs of the tray state it opened from, with \"2 of 3\", and Done or Review later opens the next one in that state, or closes the thread when none is left; on the phone, previous and next on a job's page, and Done goes on to the next job",
+      "name": "A session a companion started is done everywhere at once: marking it Done anywhere (its sidebar row, its menu, E, Home, the phone, the computer it runs on) moves it to Done today in the companion's Overview, unread or with work pending; Done under its last message in the thread, or under Waiting on you, marks the session Done as the sidebar does (one that still works asks first, the toast says what was left behind, Undo reopens both); reopening the session brings it back to Working, In review or To follow up; K and J, or ⌥↑ and ⌥↓, go through the threads",
       "page": "companions/jobs"
     },
     {
       "id": "feature:companion-thread-up-next",
-      "name": "Up next in a companion's job thread: the job's session's whole queue (from the thread, the session view or the phone) shows above the thread's message box, with Edit, Remove, Send now and drag or ⌥↑ ⌥↓ to reorder, \"from this thread\" on what you queued there; a sent message leaves it and shows in the thread; the job's card says \"2 queued\"",
+      "name": "Up next in a companion's thread: the whole queue of the session you write to (from the thread, the session view or the phone) shows above the thread's message box, with Edit, Remove, Send now and drag or ⌥↑ ⌥↓ to reorder, \"from this thread\" on what you queued there; a sent message leaves it and shows in the thread",
       "page": "companions/jobs"
     },
     {
       "id": "feature:companion-job-questions",
-      "name": "Answer a job's question from its companion: a question, permission or plan from a session a companion started shows as a card at the foot of the job's thread (the session's own answers, field and keys), folding to one line once answered; the job's card in the overview says what it asks with Answer, or Allow and Not now for a simple permission; Needs you in the panel, Waiting for you in the Activity, its card in the job tray and the companion's \"needs you\" line in the sidebar open the thread at the question; a job on another computer is answered there, or says why not with Open the session",
+      "name": "Answer a session's question from its companion: a question, permission or plan from a session a companion started shows as a card in its thread and under Waiting on you (the session's own answers, field and keys), folding to one line once answered; Needs you in the sidebar opens the thread at the question; a session on another computer is answered there, or says why not with Open the session",
       "page": "companions/jobs"
     },
     {
@@ -6318,12 +6328,22 @@
     },
     {
       "id": "feature:companion-replies",
-      "name": "Reply to one message in a companion's chat: Reply on a message or a session update (or ⌥↑ ⌥↓ to highlight one, then R; swipe right on the phone) puts a strip with its quote and job on the message box; your reply carries the quote, which jumps back to the message and flashes it, and the companion's answer quotes you with the same job; on a session update To the session sends your words straight to that session instead, with a row in the chat and no companion turn; the job tray just above the message box lists the jobs by state and opens a job's thread, with ⌥⌘J to find any job; the companion's questions there open in place with the whole question, its job, See where it was asked and an answer in your own words, and go by themselves when the companion takes one back or its job is pushed or goes to Done; Not now puts one off under a line of its own, out of Needs you's count; on your phone too",
+      "name": "Your reply in a companion's thread carries the message it is about, and the companion's answer comes back in the same thread; on the phone, swipe a message to the right to reply; a question goes by itself when the companion takes it back, or when its session is pushed or goes to Done",
       "page": "companions/jobs"
     },
     {
       "id": "feature:companion-asks",
       "name": "@Nova in a session: your question shows there under \"To Nova\", then the companion's answer comes back under it in its own box, in its colour, with its face, the time and Open Nova's chat; \"Nova is on it\" while it works, \"after its current turn\" while it's busy, and why when it couldn't answer; long answers fold with Show all; a message a companion sends a session uses the same box; on your phone too; kept across restarts",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-simple-chat",
+      "name": "Simple chat for a companion (Settings › Companions › Chat style, or Personal in New companion): your chat as bubbles, one plain line for what it did (\"Looked at your notes and Strava\"), questions with choices to tap, permissions in plain words with the exact request under Details, and each session it starts as one line under the message that started it (working, waiting with its card, done, couldn't finish); Details on a reply shows that turn, ⋯ › Show details the whole chat for this visit; also on your phone and for a companion on a paired computer, and for any session with ⋯ › Simple chat",
+      "page": "companions/overview"
+    },
+    {
+      "id": "feature:companion-canvas",
+      "name": "A companion's canvas: pick one of its projects' canvases or your own in Settings › Companions › Its canvas, and it opens beside the chat with a pin and \"Updated by\" while a change is recent; the companion lists, opens and acts on canvases within its rules (Use canvases) and its projects; an action that says what it changed shows a card in the chat with the old and new value, Show and Undo (without those two on your phone or a paired computer); in a narrow pane a button in the header opens the canvas over the chat, with a dot for a change you haven't seen",
       "page": "companions/overview"
     },
     {
@@ -6745,6 +6765,16 @@
       "id": "feature:question-folders",
       "name": "Each new quick question works in a folder of its own in Seshboard's home folder (~/.seshboard/questions/<day>-<words from the question>, ~/.seshboard-dev for a development build); questions from before stay where they were; when a question's folder starts to look like a project, a hint offers Move… (to ~/Developer/<name> or a folder you pick, added as a project, with Start a git repository there, and the conversation goes on there), Not now and Don't ask for this question",
       "page": "new-session/quick-questions"
+    },
+    {
+      "id": "feature:worktree-cleanup-schedule",
+      "name": "Finished worktrees cleaned up on a schedule (Settings › Projects and sessions › Clean up worktrees, off by default): every day or week, only after 3 to 30 quiet days, with merged branches too if you like (a recovery ref keeps them); See what would go now, Run now, past runs with why the rest stayed, a switch per project, the next run in Upcoming with Skip this run, and one notification",
+      "page": "projects/worktrees"
+    },
+    {
+      "id": "feature:worktree-again",
+      "name": "A session whose worktree was removed says so and offers Make the worktree again, from its branch or its recovery ref, then runs the project's new worktree actions",
+      "page": "projects/worktrees"
     }
   ]
 }

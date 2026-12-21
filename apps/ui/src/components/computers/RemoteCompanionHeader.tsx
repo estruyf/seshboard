@@ -63,11 +63,11 @@ export function useRemoteCompanionHeader(client: RpcClient<Contract>, computer: 
   );
   return {
     entries,
-    heading: (view: { board: boolean; onBoard(value: boolean): void } | null, tiled: boolean) => (
-      <CompanionHeading name={name} tiled={tiled} view={view} notes={read} disabled={disabled}
+    heading: (tiled: boolean, /** Simple chat: its projects behind its state, as in a chat here. */ simple = false) => (
+      <CompanionHeading name={name} tiled={tiled} notes={read} disabled={disabled}
         avatar={offline ? <CompanionAvatarView companion={look} state={face} size={64} dark={dark} labelled={false} className="opacity-50" /> : <CompanionAvatar companion={look} state={face} size={64} loop moments labelled={false} />}
-        state={offline ? `${computer.name} is offline` : panelStateLine(face, indicator.running, paused)}
-        reach={<><ComputerChip name={computer.name} size="header" offline={offline} data-remote-chip>on {computer.name}</ComputerChip><span className="truncate">{companion?.projects}</span></>} />
+        state={offline ? `${computer.name} is offline` : `${panelStateLine(face, indicator.running, paused)}${simple && companion?.projects ? ` · ${companion.projects}` : ''}`}
+        reach={<><ComputerChip name={computer.name} size="header" offline={offline} data-remote-chip>on {computer.name}</ComputerChip>{!simple && <span className="truncate">{companion?.projects}</span>}</>} />
     ),
     dialog: rename !== null ? (
       <Dialog title={`Rename ${name}`} width="sm" onClose={() => setRename(null)} onSubmit={save}

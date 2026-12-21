@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUp, Bot, ChevronDown, ChevronRight, ChevronUp, Clock, ImageIcon, Lightbulb, Play } from 'lucide-react';
 import { SwipeRow } from './SwipeRow.tsx';
 import { COMPANION_COLORS, companionNameError, isCompanionColor, MAX_COMPANION_NAME, readIndex, type AvatarState, type RemoteCompanion, type RemoteCompanionAsk } from '@seshboard/protocol/remote-client';
-import { ACTIVITY_WORD, ASK_FACE, askLine, boxFaceImage, companionBadge, companionLine, computerLabel, faceImage, phoneFace, stripOrder, type ActivityState, type CompanionPanelView, type ListedCompanion, type PanelRow } from '../lib/companions.ts';
+import { ACTIVITY_WORD, ASK_FACE, askLine, boxFaceImage, companionLine, computerLabel, faceImage, phoneFace, stripOrder, type ActivityState, type CompanionPanelView, type ListedCompanion, type PanelRow } from '../lib/companions.ts';
 import { Markdown } from './Markdown.tsx';
 import { LinkedText } from './LinkedText.tsx';
 import { Sheet } from './Sheet.tsx';
@@ -63,14 +63,14 @@ const UnreadDot = () => <span aria-hidden className="size-2 shrink-0 rounded-ful
  * The companions, what needs you first. `chips`: a row of chips that scrolls sideways (Home on a phone, the wide Home);
  * `rows`: a group of rows (the drawer, the sidebar). A badge counts the questions waiting in its chat and its sessions.
  */
-export function CompanionsStrip({ companions, prompts, variant, labelOf, selectedKey, onOpen }: { companions: readonly ListedCompanion[]; prompts: ReadonlyArray<{ sessionId: string }>; variant: 'chips' | 'rows'; labelOf?: (computer: string) => string | undefined; selectedKey?: string | null; onOpen: (companion: ListedCompanion) => void }) {
+export function CompanionsStrip({ companions, variant, labelOf, selectedKey, onOpen }: { companions: readonly ListedCompanion[]; variant: 'chips' | 'rows'; labelOf?: (computer: string) => string | undefined; selectedKey?: string | null; onOpen: (companion: ListedCompanion) => void }) {
   if (!companions.length) return null;
   const ordered = stripOrder(companions);
   if (variant === 'chips')
     return (
       <div className="scroll-row flex gap-2 px-4 pt-3" role="list" aria-label="Companions" data-remote-companions="chips">
         {ordered.map((c) => {
-          const badge = companionBadge(c, prompts);
+          const badge = c.waiting;
           return (
             <button
               key={c.key}
@@ -105,7 +105,7 @@ export function CompanionsStrip({ companions, prompts, variant, labelOf, selecte
       <SectionHeader id="companions-group" label="Companions" count={companions.length} />
       <ul className="flex flex-col gap-0.5 pb-1">
         {ordered.map((c) => {
-          const badge = companionBadge(c, prompts);
+          const badge = c.waiting;
           const label = labelOf?.(c.computer);
           return (
             <li key={c.key} className="flex flex-col">

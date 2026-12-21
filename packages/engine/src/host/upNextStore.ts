@@ -7,10 +7,12 @@ export interface StoredUpNext {
   text: string;
   attachments: ImageAttachment[];
   createdAt: number;
+  /** You wrote it (the message box, a phone), not an agent, a trigger or a pipeline: only then may Claude answer it while it waits. */
+  person?: boolean;
 }
 
 /** What the window sees of a stored message: its images by name only. */
-export const summarise = ({ attachments, ...message }: StoredUpNext): QueuedMessage => ({
+export const summarise = ({ attachments, person: _person, ...message }: StoredUpNext): QueuedMessage => ({
   ...message,
   attachments: attachments.map((a, i) => a.name ?? `Image ${i + 1}`),
 });
@@ -21,6 +23,7 @@ interface Row {
   text: string;
   attachments_json: string;
   created_at: number;
+  person: number;
 }
 
 /**
@@ -35,7 +38,7 @@ export class UpNextStore {
       list: db.prepare('SELECT * FROM up_next WHERE session_id = ? ORDER BY position'),
       all: db.prepare('SELECT * FROM up_next ORDER BY session_id, position'),
       clear: db.prepare('DELETE FROM up_next WHERE session_id = ?'),
-      insert: db.prepare('INSERT INTO up_next (id, session_id, position, text, attachments_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
+      insert: db.prepare('INSERT INTO up_next (id, session_id, position, text, attachments_json, created_at, person) VALUES (?, ?, ?, ?, ?, ?, ?)'),
     };
   }
 
@@ -59,7 +62,7 @@ export class UpNextStore {
     this.db.exec('BEGIN');
     try {
       this.statements.clear.run(sessionId);
-      messages.forEach((m, i) => this.statements.insert.run(m.id, sessionId, i, m.text, JSON.stringify(m.attachments), m.createdAt));
+      messages.forEach((m, i) => this.statements.insert.run(m.id, sessionId, i, m.text, JSON.stringify(m.attachments), m.createdAt, m.person ? 1 : 0));
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -76,5 +79,5 @@ function fromRow(row: Row): StoredUpNext {
   } catch {
     // A broken row keeps its text; its images are gone.
   }
-  return { id: row.id, text: row.text, attachments, createdAt: row.created_at };
+  return { id: row.id, text: row.text, attachments, createdAt: row.created_at, ...(row.person ? { person: true } : {}) };
 }

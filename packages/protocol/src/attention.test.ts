@@ -205,13 +205,14 @@ describe('sessionAttentions', () => {
     expect(waitingAttention([{ toolName: 'Bash', createdAt: 20 }, { toolName: 'AskUserQuestion', createdAt: 10 }], 0)).toEqual({ state: 'question', since: 10 });
     expect(waitingAttention([], 5)).toEqual({ state: 'permission', since: 5 });
   });
-  it('leaves out snoozed and archived reviews', () => {
+  it('leaves out snoozed and archived reviews, and a failed session marked done', () => {
     const states = sessionAttentions({
-      hosts: [host('snoozed', 'idle'), host('archived', 'idle')],
+      hosts: [host('snoozed', 'idle'), host('archived', 'idle'), host('failed', 'error')],
       permissions: [],
       sessions: new Map([
         ['snoozed', summary({ unread: true, remindAt: 999 })],
         ['archived', summary({ unread: true, archivedAt: 500 })],
+        ['failed', summary({ archivedAt: 500 })],
       ]),
     });
     expect(states.size).toBe(0);

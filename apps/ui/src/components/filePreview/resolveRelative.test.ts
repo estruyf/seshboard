@@ -8,6 +8,15 @@ describe('resolveRelative', () => {
     expect(resolveRelative('../a.png', '/work/docs')).toBe('/work/a.png');
     expect(resolveRelative('img/b/../c.png', '/work/docs')).toBe('/work/docs/img/c.png');
   });
+  it('keeps a path from another computer’s project relative', () => {
+    expect(resolveRelative('./b.md', 'docs')).toBe('docs/b.md');
+    expect(resolveRelative('../README.md', 'docs/guide')).toBe('docs/README.md');
+    expect(resolveRelative('../../README.md', 'docs')).toBe('../README.md');
+    expect(resolveRelative('docs/a.md', '.')).toBe('docs/a.md');
+    expect(resolveRelative('b.md', '~/work/docs')).toBe('~/work/docs/b.md');
+    expect(resolveRelative('/abs/a.md', 'docs')).toBe('/abs/a.md');
+    expect(resolveRelative('a.md', '')).toBe('/a.md');
+  });
   it('never climbs above the root', () => {
     expect(resolveRelative('../../../a.png', '/work')).toBe('/a.png');
     expect(resolveRelative('..', '/work')).toBeNull();

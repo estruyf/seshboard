@@ -1,6 +1,6 @@
 import { randomUUID, type UUID } from 'node:crypto';
 import type { CanUseTool, HookCallback, ModelInfo, OnElicitation, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, liveStepOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, type CacheTtl } from '@seshboard/protocol';
+import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, liveStepOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, withoutContext, type CacheTtl } from '@seshboard/protocol';
 import type {
   Effort,
   HostState,
@@ -26,7 +26,8 @@ import { FAST_CREDITS_NOTIFICATION, FAST_CREDITS_OUT, fastModeReport } from './f
 import { isReadOnlyTool, READ_ONLY_STEP_REASON, refusalFor } from './sideQuestions.ts';
 import { InputQueue } from './inputQueue.ts';
 import { sessionFolder } from './sessionFolder.ts';
-import { modsBridge } from './modsBridge.ts';
+import { canGetReply, heldRequest, midTurnReplyOf, REPLIES_TO_HELD, REPLIES_TO_SENT, type HeldMessage, type MidTurnChange } from './midTurnReplies.ts';
+import { controlRequest, modsBridge } from './modsBridge.ts';
 import { ModsSurface, type ModsEvents } from './modsSurface.ts';
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitStop, type LimitStop, type RateLimitUpdate } from '../usageLimit/usageLimit.ts';
@@ -68,6 +69,8 @@ export interface HostEvents {
   commandsChanged?(): void;
   /** Up next changed: the whole list with its images, to keep it when the app quits or the session stops. */
   queue?(sessionId: string, messages: StoredUpNext[]): void;
+  /** Answer while working: Claude was asked to answer a message while its turn runs, answered it, or won't any more. */
+  midTurn?(sessionId: string, change: MidTurnChange): void;
   /**
    * Claude's turn ended (its `result`): finished, or stopped with an error, with Claude Code's message. `stopped`: you
    * stopped it (Stop); `superseded`: Send now stopped it to send a message, so another turn follows at once.
@@ -140,6 +143,8 @@ export interface HostConfig {
   skimMarks?: boolean;
   /** Show thinking (Settings › Conversation): Claude Code sends its thinking as text, whatever `showThinkingSummaries` says. */
   showThinking?: boolean;
+  /** Answer while working (Settings › Conversation), as it was when the process started; `setMidTurnReplies` changes it. */
+  midTurnReplies?: boolean;
   /** The orchestrator's tools (docs/orchestrator.md): Seshboard's `orchestrator` MCP server, tied to this session. */
   orchestrator?: McpStdioServer | null;
   /** Any other session's start_session (docs/orchestrator.md): Seshboard's `seshboard` MCP server, tied to this session. */
@@ -436,6 +441,13 @@ export class SessionHost {
   info: SessionHostInfo;
   /** The session's Claude Code mods (attached when it reports `ui_surface_v1` and Show mods is on). */
   readonly mods: ModsSurface;
+  /** Answer while working: whether you want it, and what this Claude Code can do of it (its capabilities). */
+  private wantsReplies: boolean;
+  private readonly replyCapabilities = new Set<string>();
+  /** The messages Claude was asked to answer mid-turn, by uuid, and how that stands. */
+  private readonly replies = new Map<string, 'asked' | 'settled' | 'answered'>();
+  /** The held messages Claude Code was last told to answer in this turn, as sent (`[]`: none). */
+  private heldSent = '[]';
 
   constructor(
     private readonly config: HostConfig,
@@ -462,6 +474,7 @@ export class SessionHost {
       profileId: config.profileId,
       backgroundTasks: [],
     };
+    this.wantsReplies = config.midTurnReplies === true;
     this.mods = new ModsSurface(() => this.info.sessionId, events.mods ?? NO_MODS, events.mods !== undefined && config.showMods !== false);
     this.initialized = new Promise((resolve, reject) => {
       this.initResolve = resolve;
@@ -552,14 +565,19 @@ export class SessionHost {
    * `after`: Claude Code only gets it once that has settled (Auto choosing the model of a new session).
    * While Claude works, Claude reads it at its next step (a steer); `sendNow` stops the turn first instead.
    * Sending yourself means you are back in charge of the queue, so a hold on it ends.
+   * `person`: you wrote it, so Claude may answer it while its turn goes on (Answer while working).
    */
-  send(text: string, attachments: readonly ImageAttachment[] = [], after?: Promise<unknown>, uuid?: UUID): string {
+  send(text: string, attachments: readonly ImageAttachment[] = [], after?: Promise<unknown>, uuid?: UUID, person = false): string {
     if (!this.active) throw new Error('This session is not running');
     if (this.queueHold) {
       this.queueHold = null;
       this.publishQueue();
     }
-    return this.push(text, attachments, after, uuid);
+    // Only a message that waits behind a turn gets an answer; one that starts a turn is answered by it.
+    const asks = person && this.inOpenTurn && this.repliesTo(text);
+    const sent = this.push(text, attachments, after, uuid, asks);
+    if (asks) this.replyAsked(sent);
+    return sent;
   }
 
   /** After Claude Code failed before it started: the messages it never got, oldest first (`session.retry`). */
@@ -572,9 +590,9 @@ export class SessionHost {
    * message into a turn that hasn't started answering yet instead of stopping it (spike 12). Up next waits meanwhile,
    * so it can't slip in ahead of this message.
    */
-  async sendNow(text: string, attachments: readonly ImageAttachment[] = []): Promise<string> {
+  async sendNow(text: string, attachments: readonly ImageAttachment[] = [], uuid?: UUID): Promise<string> {
     if (!this.active) throw new Error('This session is not running');
-    if (!this.busy) return this.send(text, attachments);
+    if (!this.busy) return this.send(text, attachments, undefined, uuid);
     this.nowPhase = 'stopping';
     clearTimeout(this.nowTimer);
     try {
@@ -584,7 +602,7 @@ export class SessionHost {
       // Claude Code says `running` or answers once it takes the message; if neither comes, the queue mustn't stay stuck.
       this.nowTimer = setTimeout(() => this.nowStarted(), 5_000);
     }
-    return this.send(text, attachments);
+    return this.send(text, attachments, undefined, uuid);
   }
 
   /** The message sent now has its turn: Up next may move on again when that turn ends. */
@@ -595,8 +613,11 @@ export class SessionHost {
     this.drain();
   }
 
-  /** `uuid`: a message sent again keeps the one it had, so the transcript shows it once. */
-  private push(typed: string, attachments: readonly ImageAttachment[], after?: Promise<unknown>, uuid: UUID = randomUUID()): string {
+  /**
+   * `uuid`: a message sent again keeps the one it had, so the transcript shows it once. `quickReply`: Claude Code may
+   * answer it while it waits (`quick_reply`, not in the SDK's types).
+   */
+  private push(typed: string, attachments: readonly ImageAttachment[], after?: Promise<unknown>, uuid: UUID = randomUUID(), quickReply = false): string {
     this.early?.push({ uuid, text: typed, attachments });
     this.turnOpen = true;
     // Idle only because a stopped turn's tasks still run (Claude Code says no `idle` then): the message starts a turn.
@@ -608,7 +629,7 @@ export class SessionHost {
       ...attachments.map((a) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: a.mediaType, data: a.data } })),
       ...(text ? [{ type: 'text' as const, text }] : []),
     ];
-    const message: SDKUserMessage = { type: 'user', uuid, parent_tool_use_id: null, message: { role: 'user', content } };
+    const message: SDKUserMessage & { quick_reply?: true } = { type: 'user', uuid, parent_tool_use_id: null, message: { role: 'user', content }, ...(quickReply ? { quick_reply: true } : {}) };
     if (after) void after.then(() => this.active && this.input.push(message));
     else this.input.push(message);
     this.lastActivity = Date.now();
@@ -653,12 +674,13 @@ export class SessionHost {
 
   /**
    * Holds a message until Claude's turn ends, then sends it, one message per turn. The transcript doesn't show
-   * it until then, so it can still be edited, moved or taken back. Returns the queue entry's id.
+   * it until then, so it can still be edited, moved or taken back. Returns the queue entry's id, which is the uuid its
+   * message gets. `person`: you wrote it, so Claude may answer it while it waits (Answer while working).
    */
-  enqueue(text: string, attachments: readonly ImageAttachment[] = []): string {
+  enqueue(text: string, attachments: readonly ImageAttachment[] = [], person = false): string {
     if (!this.active) throw new Error('This session is not running');
     const id = randomUUID();
-    this.pending.push({ id, text, attachments: [...attachments], createdAt: Date.now() });
+    this.pending.push({ id, text, attachments: [...attachments], createdAt: Date.now(), ...(person ? { person: true } : {}) });
     this.lastActivity = Date.now();
     this.publishQueue({ promptedAt: this.lastActivity });
     // Claude may have finished between the window's check and now.
@@ -666,13 +688,21 @@ export class SessionHost {
     return id;
   }
 
-  /** Takes a queued message out; what it held goes back to the caller for the message box. */
+  /** Takes a queued message out; what it held goes back to the caller for the message box. An answer it got goes. */
   dequeue(id: string): { text: string; attachments: ImageAttachment[] } | null {
+    const removed = this.take(id);
+    if (!removed) return null;
+    this.replies.delete(id);
+    this.events.midTurn?.(this.sessionId, { kind: 'dropped', messageUuid: id });
+    return { text: removed.text, attachments: removed.attachments };
+  }
+
+  private take(id: string): StoredUpNext | null {
     const at = this.pending.findIndex((m) => m.id === id);
     if (at < 0) return null;
     const [removed] = this.pending.splice(at, 1);
     this.publishQueue();
-    return { text: removed!.text, attachments: removed!.attachments };
+    return removed!;
   }
 
   /** Moves a queued message to a place in the queue (0 is next). */
@@ -686,8 +716,8 @@ export class SessionHost {
 
   /** Sends one queued message right now, stopping Claude's turn when it is in one; the others keep waiting. */
   async sendQueuedNow(id: string): Promise<string | null> {
-    const message = this.dequeue(id);
-    return message ? this.sendNow(message.text, message.attachments) : null;
+    const message = this.take(id);
+    return message ? this.sendNow(message.text, message.attachments, message.id as UUID) : null;
   }
 
   /** Sends the next queued message and lets the queue move on by itself again (after a stopped or failed turn). */
@@ -727,7 +757,8 @@ export class SessionHost {
   private drain(): void {
     if (!this.active || this.busy || this.queueHold || this.nowPhase || this.pending.length === 0 || this.events.limited?.()) return;
     const next = this.pending.shift()!;
-    this.push(next.text, next.attachments);
+    // The flag goes along, as Claude Code's held list says: an answer it gave while the message waited stays, and its turn hears of it.
+    this.push(next.text, next.attachments, undefined, next.id as UUID, next.person === true && this.repliesTo(next.text));
     this.publishQueue();
   }
 
@@ -736,6 +767,67 @@ export class SessionHost {
     if (this.pending.length === 0) this.queueHold = null;
     this.update({ queue: this.pending.map(summarise), queueHold: this.queueHold, ...extra });
     this.events.queue?.(this.sessionId, [...this.pending]);
+    this.syncHeld();
+  }
+
+  /** Answer while working, on or off, from now on: off also stops the answers still coming to held messages. */
+  setMidTurnReplies(on: boolean): void {
+    this.wantsReplies = on;
+    this.syncHeld();
+  }
+
+  /** A turn runs, and a message sent now waits behind it. */
+  private get inOpenTurn(): boolean {
+    return this.busy && this.turnOpen;
+  }
+
+  /** Whether this Claude Code answers `text` while it waits, sent (`quick_reply`) or held in Up next. */
+  private repliesTo(text: string, capability: string = REPLIES_TO_SENT): boolean {
+    return this.wantsReplies && this.replyCapabilities.has(capability) && canGetReply(withoutContext(text));
+  }
+
+  /**
+   * Tells Claude Code which messages in Up next to answer while they wait. It gets the whole list each time it changed:
+   * one left out has its answer stopped, and one listed again is not answered twice. The end of a turn empties it there,
+   * so the next turn gets what still waits. A Claude Code that refuses is not asked again; the queue never waits for it.
+   */
+  private syncHeld(): void {
+    if (this.pending.length === 0 && this.heldSent === '[]') return;
+    const held: HeldMessage[] = this.active && this.inOpenTurn && !this.nowPhase ? this.pending.filter((m) => m.person && this.repliesTo(m.text, REPLIES_TO_HELD)).map((m) => ({ uuid: m.id, text: withoutContext(m.text), image_count: m.attachments.length })) : [];
+    const key = JSON.stringify(held);
+    if (key === this.heldSent) return;
+    this.heldSent = key;
+    void this.query
+      .then((query) => (query ? controlRequest(query)?.(heldRequest(held), 10_000) : undefined))
+      .catch((error: unknown) => {
+        this.events.log('debug', `Session ${this.sessionId}: Claude Code did not take the messages waiting in Up next (${(error as Error).message})`);
+        this.replyCapabilities.delete(REPLIES_TO_HELD);
+        this.heldSent = '[]';
+        this.settleReplies();
+      });
+    for (const { uuid } of held) if (this.replies.get(uuid) === undefined || this.replies.get(uuid) === 'settled') this.replyAsked(uuid);
+  }
+
+  private replyAsked(uuid: string): void {
+    this.replies.set(uuid, 'asked');
+    this.events.midTurn?.(this.sessionId, { kind: 'asked', messageUuid: uuid });
+  }
+
+  /** The turn or the process ended: no answer is coming any more to what had none. One that still does counts. */
+  private settleReplies(): void {
+    let open = false;
+    for (const [uuid, state] of this.replies) {
+      if (state !== 'asked') continue;
+      this.replies.set(uuid, 'settled');
+      open = true;
+    }
+    if (open) this.events.midTurn?.(this.sessionId, { kind: 'settled' });
+  }
+
+  /** Claude Code lists these in its answer to `initialize` (2.1.352) and not in each turn's init: one that lacks them takes nothing back. */
+  private noteCapabilities(capabilities: readonly string[]): void {
+    for (const capability of [REPLIES_TO_SENT, REPLIES_TO_HELD]) if (capabilities.includes(capability)) this.replyCapabilities.add(capability);
+    this.syncHeld();
   }
 
   async capabilities(fallbackPlugins: () => PluginInfo[]): Promise<Capabilities> {
@@ -886,7 +978,10 @@ export class SessionHost {
   private async readInitCapabilities(query: Query): Promise<void> {
     try {
       const init = (await query.initializationResult()) as { capabilities?: unknown };
-      if (Array.isArray(init?.capabilities) && this.active) this.mods.setCapabilities(init.capabilities.filter((c): c is string => typeof c === 'string'));
+      if (!Array.isArray(init?.capabilities) || !this.active) return;
+      const capabilities = init.capabilities.filter((c): c is string => typeof c === 'string');
+      this.noteCapabilities(capabilities);
+      this.mods.setCapabilities(capabilities);
     } catch {
       // The init message carries them too.
     }
@@ -955,6 +1050,7 @@ export class SessionHost {
     if (ended && this.closedAt === undefined) this.closedAt = Date.now();
     // Nothing runs in the foreground of a process that ended: Run in background has nothing to send.
     if (ended) this.foregroundCalls.clear();
+    if (ended) this.settleReplies();
     // Background tasks die with the process.
     // A retry belongs to the turn it happened in: the next turn starts without it.
     const turnStarts = patch.state === 'running' && this.info.state !== 'running' && this.info.state !== 'needs-you';
@@ -1072,6 +1168,9 @@ export class SessionHost {
       case 'result': {
         // While Send now's message waits for its turn, this result is the stopped turn's: that turn is not open.
         if (this.nowPhase !== 'sent') this.turnOpen = false;
+        // The end of the turn empties Claude Code's list of held messages and stops the answers still coming.
+        this.heldSent = '[]';
+        this.settleReplies();
         const outcome = resultOutcome(message);
         // Claude Code may then end the process with an error (0.3.337): the turn's own words say why, not its exit code.
         this.uncheckedError = !outcome.ok && uncheckedTools(message).length > 0 ? outcome.error : null;
@@ -1231,7 +1330,11 @@ export class SessionHost {
       this.plugins = pluginsFromInit((init as { plugins?: unknown }).plugins);
       const capabilities = (init as { capabilities?: unknown }).capabilities;
       // Every turn's init lists them: one without `ui_surface_v1` means the mods are gone.
-      if (Array.isArray(capabilities)) this.mods.setCapabilities(capabilities.filter((c): c is string => typeof c === 'string'));
+      if (Array.isArray(capabilities)) {
+        const listed = capabilities.filter((c): c is string => typeof c === 'string');
+        this.noteCapabilities(listed);
+        this.mods.setCapabilities(listed);
+      }
       this.initResolve(init.session_id);
       this.early = null;
       this.claudeStarted = true;
@@ -1239,6 +1342,17 @@ export class SessionHost {
         void this.loadCatalogs();
         void this.refreshContext();
       }
+      return;
+    }
+    if ((message as { subtype?: unknown }).subtype === 'quick_reply') {
+      // Claude's answer to a message that waits behind this turn. One to a message taken back meanwhile is dropped.
+      const reply = midTurnReplyOf(message);
+      if (!reply || !this.replies.has(reply.messageUuid)) {
+        this.events.log('debug', `Session ${this.sessionId}: ignored an answer while working ${reply ? 'to a message that is gone' : 'that was not readable'}`);
+        return;
+      }
+      this.replies.set(reply.messageUuid, 'answered');
+      this.events.midTurn?.(this.sessionId, { kind: 'answered', ...reply });
       return;
     }
     if (message.subtype === 'status') {
@@ -1329,7 +1443,10 @@ export class SessionHost {
       this.sdkAsks = state === 'needs-you';
       // Claude Code doesn't know about Seshboard's own cards: its "running" must not hide that one is open.
       this.update({ state: state === 'running' && this.ownCards > 0 ? 'needs-you' : state, ...(state === 'idle' && this.info.compacting ? { compacting: false } : {}) });
-      if (state !== 'idle') this.turnOpen = true;
+      if (state !== 'idle') {
+        this.turnOpen = true;
+        this.syncHeld();
+      }
       if (state === 'running' && this.nowPhase === 'sent') this.nowStarted();
       if (state === 'idle') this.becameIdle();
       return;

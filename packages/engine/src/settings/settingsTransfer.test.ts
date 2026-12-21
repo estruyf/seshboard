@@ -17,6 +17,7 @@ import { BrowserFavorites } from '../browser/favorites.ts';
 import { ScheduleStore } from '../schedules/scheduleStore.ts';
 import { TriggerStore } from '../triggers/triggerStore.ts';
 import { AutomationSettingsStore } from '../triggers/automationSettings.ts';
+import { CleanupStore } from '../worktreeCleanup/cleanupStore.ts';
 import { exportSettings, planImport, readSettingsFile, writeBackup, writeSettingsFile, type SettingsStores } from './settingsTransfer.ts';
 
 const dirs: string[] = [];
@@ -50,6 +51,7 @@ function mac() {
     personas: new PersonaStore(cache.db),
     later: new LaterStore(cache.db),
     browser: { profiles: new BrowserProfiles(cache.db), bookmarks: new BrowserBookmarks(cache.db), favorites: new BrowserFavorites(cache.db) },
+    worktreeCleanup: new CleanupStore(cache.db),
   };
   return { data, stores };
 }
@@ -215,6 +217,34 @@ describe('settings export and import', () => {
     const after = mac();
     planImport(after.stores, file, { ...ALL, sections: ['choices'] }).apply();
     expect(after.stores.appState.get('pipelines.showBuiltIns')).toBe(false);
+  });
+
+  it('carries Clean up worktrees and the projects that are left out of it, and never its history', () => {
+    const before = mac();
+    const web = tempDir();
+    before.stores.projects.add(web);
+    before.stores.projects.setDefaults(web, { ...before.stores.projects.defaultsOf(web), keepWorktrees: true });
+    expect(roundTrip(before.stores).choices).not.toHaveProperty(['worktrees.cleanup']);
+    const cleanup = { enabled: true, repeat: 'daily' as const, day: 3, time: '22:30', afterDays: 30 as const, deleteBranches: true };
+    before.stores.worktreeCleanup!.save(cleanup);
+    const file = roundTrip(before.stores);
+    expect(file.choices!['worktrees.cleanup']).toEqual(cleanup);
+
+    const after = mac();
+    const plan = planImport(after.stores, file, { ...ALL, sections: ['choices', 'projects'] });
+    // It removes things by itself, so the preview says it comes in on.
+    expect(plan.preview.changes).toContainEqual({ section: 'choices', label: 'Clean up worktrees', change: 'add', detail: 'on' });
+    expect(after.stores.worktreeCleanup!.saved()).toBeNull();
+    plan.apply();
+    expect(after.stores.worktreeCleanup!.saved()).toEqual(cleanup);
+    expect(after.stores.projects.defaultsOf(web).keepWorktrees).toBe(true);
+
+    // Merge keeps yours; a value that doesn't fit is off, or its default.
+    after.stores.worktreeCleanup!.save({ ...cleanup, enabled: false });
+    planImport(after.stores, file, { ...ALL, sections: ['choices'] }).apply();
+    expect(after.stores.worktreeCleanup!.saved()!.enabled).toBe(false);
+    planImport(after.stores, { ...file, choices: { 'worktrees.cleanup': { enabled: 'yes', afterDays: 0, time: '25:00' } } }, { ...ALL, sections: ['choices'], mode: 'replace' }).apply();
+    expect(after.stores.worktreeCleanup!.saved()).toEqual({ enabled: false, repeat: 'weekly', day: 1, time: '09:00', afterDays: 14, deleteBranches: false });
   });
 
   it('Replace takes out saved prompts the file does not have', () => {

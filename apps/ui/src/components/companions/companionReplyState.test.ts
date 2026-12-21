@@ -1,59 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { parseCompanionReply, writeCompanionReply, writeSessionUpdate, type CompanionRelay } from '@seshboard/protocol/client';
+import { writeCompanionReply, writeSessionUpdate, type CompanionRelay } from '@seshboard/protocol/client';
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 import { promptParts } from '../transcript/promptParts.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
-import { jobStateOf, answerQuotes, chatJobs, PR_TONE, threadDraft, filterByJob, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, type ReplyDraft } from './companionReplyState.ts';
+import { jobStateOf, chatJobs, PR_TONE, jumpTarget, relayItem, stepHighlight } from './companionReplyState.ts';
 
 const job = { sessionId: 'job-a', title: 'Fix login redirect' };
 const user = (key: string, text: string): DisplayItem => ({ kind: 'user', key, at: null, text, images: [], subagent: false });
 const text = (key: string, value = 'Noted.', subagent = false): DisplayItem => ({ kind: 'text', key, at: null, text: value, subagent });
 const update = (key: string) => user(key, writeSessionUpdate({ sessionId: job.sessionId, title: job.title, end: 'finished', did: ['Opened PR #212', 'Added 2 tests'], need: null, pr: null }));
-const reply = (key: string, to = job.sessionId) => user(key, writeCompanionReply({ to: { key: 'u1', who: 'companion', job: { sessionId: to, title: 'T' }, excerpt: 'Done' }, text: 'And the expired token?' }));
-
-describe('replyTargetOf', () => {
-  it('offers no reply on a session update: you answer the session in its job’s thread (board 16)', () => {
-    expect(replyTargetOf(update('u1'), null)).toBeNull();
-  });
-
-  it('quotes the companion’s text and your message, and your reply by its words only', () => {
-    expect(replyTargetOf(text('a1:0', 'Started it.'), job)).toEqual({ to: { key: 'a1:0', who: 'companion', job, excerpt: 'Started it.' } });
-    expect(replyTargetOf(user('p1', 'Fix the login'), null)?.to).toEqual({ key: 'p1', who: 'you', job: null, excerpt: 'Fix the login' });
-    expect(replyTargetOf(reply('r1'), null)?.to.excerpt).toBe('And the expired token?');
-  });
-
-  it('leaves out what you can’t reply to', () => {
-    expect(replyTargetOf(text('s1', 'sub', true), null)).toBeNull();
-    expect(replyTargetOf({ kind: 'notice', key: 'n1', at: null, text: 'Compacted' }, null)).toBeNull();
-    expect(replyTargetOf({ kind: 'activity', key: 'activity:x', items: [] }, null)).toBeNull();
-  });
-});
-
-describe('the strip and what it sends', () => {
-  const draft: ReplyDraft = { to: { key: 'u1', who: 'companion', job, excerpt: 'Finished.' }, route: 'companion' };
-
-  it('names whose message and the job, and says what the box is for', () => {
-    expect(replyStrip(draft, 'Nova')).toEqual({ who: 'Replying to Nova', placeholder: 'Reply about Fix login redirect' });
-    expect(replyStrip({ ...draft, to: { ...draft.to, who: 'you', job: null } }, 'Nova')).toEqual({ who: 'Replying to you', placeholder: null });
-  });
-
-  it('sends the companion a prompt that reads back as a reply with that job', () => {
-    const sent = replySend(draft, 'Can it also cover the expired-token case?');
-    expect(sent.kind).toBe('companion');
-    const parsed = parseCompanionReply((sent as { prompt: string }).prompt);
-    expect(parsed).toEqual({ to: draft.to, text: 'Can it also cover the expired-token case?' });
-  });
-
-  it('sends a reply in the overview to the companion: only a job’s thread sends to the session (board 16)', () => {
-    expect(replySend({ ...draft, route: 'session' }, 'x').kind).toBe('companion');
-    expect(replySend(threadDraft(job, 'session'), '  Cover it too.  ')).toEqual({ kind: 'session', sessionId: 'job-a', text: 'Cover it too.', quote: null });
-  });
-
-  it('still draws the rows of replies sent to a session before (history)', () => {
-    const old: CompanionRelay = { id: 'r1', companionId: 'c', chatSessionId: 'chat', sessionId: 'job-a', title: 'Fix', text: 'Cover it too.', quoteKey: 'u1', excerpt: 'Finished.', at: 5 };
-    expect(relayItem(old)).toEqual({ kind: 'companion-relay', key: 'companion-relay:r1', at: 5, relay: old });
-  });
-});
 
 describe('your prompt card', () => {
   it('shows a reply’s words, never its head, comment or quote line', () => {
@@ -67,25 +22,6 @@ describe('your prompt card', () => {
 
   it('leaves a plain prompt as it is', () => {
     expect(promptParts('Fix the login', false)).toMatchObject({ reply: null, text: 'Fix the login' });
-  });
-});
-
-describe('answerQuotes', () => {
-  it('gives the companion’s first text after your reply a quote of it', () => {
-    const items = [reply('r1'), { kind: 'thinking', key: 't1', at: null, text: 'hm', subagent: false } as DisplayItem, text('a1:0', 'Yes.'), text('a2:0', 'More.'), user('p1', 'Thanks'), text('a3:0')];
-    const quotes = answerQuotes(items);
-    expect([...quotes.keys()]).toEqual(['a1:0']);
-    expect(quotes.get('a1:0')?.replyKey).toBe('r1');
-    expect(quotes.get('a1:0')?.reply.text).toBe('And the expired token?');
-  });
-});
-
-describe('filterByJob', () => {
-  it('keeps the job’s items and the message that started it, in order', () => {
-    const items: RenderItem[] = [user('p1', 'Fix login and docs'), text('a1'), update('u1'), text('a2'), user('p2', 'Other'), text('a3')];
-    const tags: Record<string, string> = { u1: 'job-a', a2: 'job-a', a3: 'job-b' };
-    expect(filterByJob(items, (i) => tags[i.key] ?? null, 'job-a', 'p1').map((i) => i.key)).toEqual(['p1', 'u1', 'a2']);
-    expect(filterByJob(items, (i) => tags[i.key] ?? null, 'job-b', null).map((i) => i.key)).toEqual(['a3']);
   });
 });
 

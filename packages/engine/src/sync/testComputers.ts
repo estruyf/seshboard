@@ -18,6 +18,7 @@ import { SavedPromptStore } from '../prompts/savedPromptStore.ts';
 import { SchedulePlaces } from '../schedules/schedulePlaces.ts';
 import { ScheduleStore } from '../schedules/scheduleStore.ts';
 import { AutomationSettingsStore } from '../triggers/automationSettings.ts';
+import { CleanupStore } from '../worktreeCleanup/cleanupStore.ts';
 import { TriggerStore } from '../triggers/triggerStore.ts';
 import { lineMode } from './syncLines.ts';
 import { SyncStore, plainCodec } from './syncStore.ts';
@@ -78,6 +79,7 @@ export function computer(name: string, options: Options = {}) {
     schedules: new ScheduleStore(cache.db, options.now ?? Date.now, schedulePlaces),
     triggers: new TriggerStore(cache.db),
     automation: new AutomationSettingsStore(cache.db),
+    worktreeCleanup: new CleanupStore(cache.db),
     pipelines: new PipelineStore(cache.db),
     prompts: new SavedPromptStore(cache.db),
     personas: new PersonaStore(cache.db),

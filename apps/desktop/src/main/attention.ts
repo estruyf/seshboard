@@ -1,7 +1,7 @@
 import { agentName, badgeCount, elicitationWords, ELICITATION_TOOL, isSameOrInside, PROVIDER_NAMES, requestAttention, sessionAttentions, type AttentionPrefs, type AttentionState, type SessionAttention, type SessionSummary, type ChecksFinished, type HostState, type LiveSession, type OptionalProvider, type PermissionRequest, type SessionHostInfo, type TerminalInfo } from '@seshboard/protocol/client';
 
 export interface AttentionEvent {
-  kind: 'sync-issue' | 'needs-you' | 'finished' | 'failed' | 'action-done' | 'resumed' | 'checks-failed' | 'checks-passed' | 'cache-expiring' | 'queue-started' | 'queue-skipped' | 'schedule-started' | 'schedule-queued' | 'schedule-skipped' | 'trigger-started' | 'trigger-paused' | 'pipeline-stopped' | 'pipeline-done' | 'reminder' | 'canvas' | 'nudge';
+  kind: 'sync-issue' | 'needs-you' | 'finished' | 'failed' | 'action-done' | 'resumed' | 'checks-failed' | 'checks-passed' | 'cache-expiring' | 'queue-started' | 'queue-skipped' | 'schedule-started' | 'schedule-queued' | 'schedule-skipped' | 'trigger-started' | 'trigger-paused' | 'pipeline-stopped' | 'pipeline-done' | 'reminder' | 'canvas' | 'worktrees-cleaned' | 'nudge';
   sessionId: string;
   /** A waiting prompt's state (a question, or an OK): Settings › Attention decides what it does by it (`attentionStateOf`). */
   attention?: AttentionState;
@@ -15,6 +15,8 @@ export interface AttentionEvent {
   triggerRoot?: string;
   /** Device sync needs you on this device: a click opens Settings › Sync and backup. */
   sync?: true;
+  /** The scheduled clean-up removed worktrees: a click opens its settings, with what went. */
+  worktrees?: true;
 }
 
 /**
@@ -92,9 +94,14 @@ export class Attention {
 
   label(sessionId: string, cwd: string | null): string {
     const title = this.titles.get(sessionId) ?? 'New session';
-    const companions = this.options.companionsFolder?.() ?? null;
-    if (cwd && companions && isSameOrInside(cwd, companions)) return title;
+    if (this.companionChat(cwd)) return title;
     return cwd ? `${title} · ${basename(cwd)}` : title;
+  }
+
+  /** Whether a session is a companion's own chat, by its folder. */
+  companionChat(cwd: string | null): boolean {
+    const companions = this.options.companionsFolder?.() ?? null;
+    return !!cwd && !!companions && isSameOrInside(cwd, companions);
   }
 
   onHost(info: SessionHostInfo): AttentionEvent[] {

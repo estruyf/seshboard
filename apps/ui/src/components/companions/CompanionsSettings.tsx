@@ -33,6 +33,8 @@ import { autonomyPresetOf, exceptionFor, ruleExceptions, workStatus } from '@ses
 import { Notice } from '../ui/Notice.tsx';
 import { Pill } from '../ui/Pill.tsx';
 import { CompanionReachField, reachIntro } from './CompanionReachField.tsx';
+import { CANVAS_HINT, CHAT_STYLE_HINT, ChatStyleCards, CompanionCanvasField, PROJECTS_HINT } from './CompanionChatFields.tsx';
+import { useChatFields } from './useChatFields.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { AutonomyLimits, AutonomyPicker, usePresetApply } from './AutonomyPresets.tsx';
 
@@ -195,6 +197,8 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   const [persona, setPersona] = useState(savedPersona);
   // Changed outside this form (its persona deleted, or your copy took the built-in's place): as it is now.
   useEffect(() => setPersona({ personaId: companion.personaId ?? null, persona: companion.persona }), [companion.personaId, companion.persona]);
+  // Its chat style and its canvas, saved with the fields around them.
+  const chat = useChatFields(companion);
   const otherBodies = useOtherBodies(companion.id);
   // Its face as it is now, with its sign, in the look picked below.
   const face = useAvatarState(companion);
@@ -227,15 +231,16 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     look.color !== companion.color ||
     voice !== companion.voice ||
     persona.personaId !== savedPersona.personaId ||
-    persona.persona.trim() !== savedPersona.persona;
-  const canSave = changed && !busy && !nameError && (all || picked.length > 0);
+    persona.persona.trim() !== savedPersona.persona ||
+    chat.changed;
+  const canSave = changed && !busy && !nameError;
 
   const save = async () => {
     if (!client || !canSave) return;
     setBusy(true);
     setError(null);
     try {
-      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions, ...persona, ...lookDraft(look, voice) } });
+      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions, ...persona, ...lookDraft(look, voice), ...chat.draft } });
       toast(`Saved ${name.trim()}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -255,6 +260,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     setLook({ appearance: companion.appearance, body: companion.body, color: companion.color });
     setVoice(companion.voice);
     setPersona(savedPersona);
+    chat.discard();
     setError(null);
   };
   const nameOf = (root: string) => projects.find((p) => p.root === root)?.name ?? basename(root);
@@ -333,10 +339,13 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
               <span className="text-ui text-text">Show on the rail</span>
             </span>
           </Row>
+          <Row label="Chat style" help={CHAT_STYLE_HINT} hook="chat-style">
+            <ChatStyleCards value={chat.chatStyle} onChange={chat.setChatStyle} />
+          </Row>
         </SettingsSection>
 
         <SettingsSection id="where" index={index}>
-          <Row label="Projects">
+          <Row label="Projects" help={PROJECTS_HINT}>
             <div className="flex flex-col gap-1.5">
               <RadioGroup label="Projects" className="flex flex-col items-start gap-1.5">
                 <Radio checked={all} onSelect={() => setAll(true)} dataAttrs={{ 'data-companion-settings-projects': 'all' }}>
@@ -352,6 +361,9 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
                 </div>
               )}
             </div>
+          </Row>
+          <Row label="Its canvas" help={CANVAS_HINT} hook="canvas">
+            <CompanionCanvasField projects={all ? null : picked} value={chat.canvas} open={chat.canvasOpen} onChange={chat.setCanvas} onOpen={chat.setCanvasOpen} />
           </Row>
           <ReachSettings companion={companion} />
           <SourcesRow companion={companion} />
@@ -385,7 +397,6 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
             <p className="mr-auto min-w-0 text-ui text-text">
               Unsaved changes to {companion.name}
               {nameError && <span className="text-muted">: {nameError}</span>}
-              {!nameError && !all && picked.length === 0 && <span className="text-muted">: pick at least one project</span>}
             </p>
           )}
           <Button disabled={busy} onClick={discard} data-companion-settings-discard>

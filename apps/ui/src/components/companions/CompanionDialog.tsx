@@ -13,6 +13,8 @@ import { Select } from '../ui/Select.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { CompanionReachField, reachIntro } from './CompanionReachField.tsx';
+import { CANVAS_HINT, CompanionCanvasField, type CompanionPurpose, PROJECTS_HINT, PurposeCards } from './CompanionChatFields.tsx';
+import { useChatFields } from './useChatFields.ts';
 import { LookRadios, useOtherBodies, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { applyPreset, AutonomyLimits, AutonomyPicker } from './AutonomyPresets.tsx';
 import { toast } from '../../state/toastStore.ts';
@@ -25,8 +27,9 @@ export function CompanionDialogHost() {
   return <CompanionDialog onClose={() => useCompanions.getState().edit(null)} />;
 }
 
-/** The wizard's steps, in order: its name, its projects, its look, how much it does on its own, and how it works for you. */
+/** The wizard's steps, in order: what it is for, its name, its projects, its look, how much it does on its own, and how it works for you. */
 const STEPS = [
+  { title: 'What for', line: 'What is it for?' },
   { title: 'Name', line: 'Its name and who it is.' },
   { title: 'Projects', line: 'The projects it works in, how far it reaches, and the agent it runs on.' },
   { title: 'Look', line: 'How it looks and how it writes.' },
@@ -36,7 +39,8 @@ const STEPS = [
 const LAST = STEPS.length - 1;
 
 /**
- * New companion, in three short steps with Back and Next: who it is, where it works, and how much it does on its own.
+ * New companion, in short steps with Back and Next: what it is for, who it is, where it works, and how much it does on
+ * its own. Personal sets Simple chat, and leaves its projects up to you.
  * Create stores it, sets the rules of the preset picked, and starts its session with a hello, then opens it.
  */
 export function CompanionDialog({ onClose }: { onClose(): void }) {
@@ -46,6 +50,9 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
   const others = useMemo(() => companions.map((c) => c.name), [companions]);
   const projects = useProjects((s) => s.listed);
   const [step, setStep] = useState(0);
+  const [purpose, setPurpose] = useState<CompanionPurpose>('projects');
+  const personal = purpose === 'personal';
+  const chat = useChatFields(null);
   const [name, setName] = useState(() => suggestCompanionName(others));
   const [all, setAll] = useState(true);
   const [picked, setPicked] = useState<string[]>([]);
@@ -65,12 +72,19 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
   const [look, setLook] = useState<LookChoice>(() => ({ appearance: 'face', body: firstUnusedBody(companions.map((c) => c.body)), color: firstUnusedColor(companions.map((c) => c.color)) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const nameRef = useRef<HTMLInputElement>(null);
+  const purposeRef = useRef<HTMLElement | null>(null);
+  const pickPurpose = (next: CompanionPurpose) => {
+    setPurpose(next);
+    chat.setChatStyle(next === 'personal' ? 'simple' : 'detailed');
+    if (next === 'projects') chat.setCanvas(null);
+    // Personal starts without projects, and work on your projects with all of them; what you picked stays picked.
+    if (!picked.length) setAll(next === 'projects');
+  };
   const id = useId();
   const nameError = name.trim() ? companionNameError(name, others) : null;
   const noProjects = !all && picked.length === 0;
   // Each step's own fields hold up Next; Create needs them all.
-  const stepDone = [!!name.trim() && !nameError, !noProjects, true, true, true];
+  const stepDone = [true, !!name.trim() && !nameError, personal || !noProjects, true, true, true];
   const canNext = !busy && stepDone[step]!;
   const canSave = !busy && stepDone.every(Boolean);
 
@@ -80,7 +94,7 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
     setBusy(true);
     setError(null);
     // An agent that can't run the brief works On demand: the engine sees to that.
-    const draft = { name: name.trim(), projects: all ? null : picked, reach, folders, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: null, effort: null, instructions, ...persona, ...lookDraft(look, voice), work: newCompanionWork(mode, brief) };
+    const draft = { name: name.trim(), projects: all ? null : picked, reach, folders, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: null, effort: null, instructions, ...persona, ...lookDraft(look, voice), ...chat.draft, work: newCompanionWork(mode, brief) };
     let created: { id: string; sessionId: string | null };
     try {
       created = await client.call('companions.create', { draft });
@@ -112,7 +126,7 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
       }
       onClose={onClose}
       onSubmit={next}
-      initialFocus={nameRef}
+      initialFocus={purposeRef}
       data-companion-dialog
       data-companion-step={step + 1}
       footerStart={
@@ -160,6 +174,14 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
         </ol>
 
         {step === 0 && (
+          <div ref={(el) => void (purposeRef.current ??= el?.querySelector<HTMLElement>('[role=radio][aria-checked=true]') ?? null)} className="flex flex-col gap-1.5">
+            <p className="text-ui font-medium text-text">What is it for?</p>
+            <PurposeCards value={purpose} onChange={pickPurpose} />
+            <p className="text-meta text-muted">You can change its chat style and its projects any time.</p>
+          </div>
+        )}
+
+        {step === 1 && (
           <>
             <div className="flex flex-col gap-1.5">
               <label htmlFor={`${id}-name`} className="text-ui font-medium text-text">
@@ -169,7 +191,7 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
                 {/* It follows the look picked below, live. */}
                 <CompanionAvatar companion={{ name: name.trim() || 'Nova', ...look }} state="default" size={32} labelled={false} />
                 <input
-                  ref={nameRef}
+                  autoFocus
                   id={`${id}-name`}
                   value={name}
                   maxLength={MAX_COMPANION_NAME}
@@ -198,10 +220,12 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
           </>
         )}
 
-        {step === 1 && (
+        {step === 2 && (
           <>
             <div className="flex flex-col gap-1.5">
-              <p className="text-ui font-medium text-text">Projects</p>
+              <p className="text-ui font-medium text-text">
+                Projects {personal && <span className="font-normal text-muted">(optional)</span>}
+              </p>
               <RadioGroup label="Projects" className="flex flex-col items-start gap-1.5">
                 <Radio checked={all} onSelect={() => setAll(true)} dataAttrs={{ 'data-companion-projects': 'all' }}>
                   All projects, also ones you add later
@@ -217,10 +241,20 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
                   ) : (
                     <ProjectMultiSelect projects={projects} picked={picked} onChange={setPicked} label="Projects it reaches" search="Find a project" placeholder="Pick projects" className="w-64 max-w-full" dataAttrs={{ 'data-companion-project-picker': true }} />
                   )}
-                  {noProjects && projects.length > 0 && <p className="text-meta text-error">Pick at least one.</p>}
+                  {noProjects && projects.length > 0 && (personal ? <p className="text-meta text-muted">{PROJECTS_HINT}</p> : <p className="text-meta text-error">Pick at least one.</p>)}
                 </div>
               )}
             </div>
+
+            {personal && (
+              <div className="flex flex-col gap-1.5" data-companion-wizard-canvas>
+                <p className="text-ui font-medium text-text">
+                  Its canvas <span className="font-normal text-muted">(optional)</span>
+                </p>
+                <CompanionCanvasField projects={all ? null : picked} value={chat.canvas} open={chat.canvasOpen} onChange={chat.setCanvas} onOpen={chat.setCanvasOpen} />
+                <p className="text-meta text-muted">{CANVAS_HINT}</p>
+              </div>
+            )}
 
             <div className="flex flex-col gap-1.5">
               <p className="text-ui font-medium text-text">Reach</p>
@@ -256,21 +290,21 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
           </>
         )}
 
-        {step === 2 && (
+        {step === 3 && (
           <div className="flex flex-col gap-1.5">
             <span className="text-ui font-medium text-text">Look</span>
             <LookRadios name={name} look={look} onChange={setLook} others={otherBodies} voice={voice} onVoice={setVoice} />
           </div>
         )}
 
-        {step === 3 && (
+        {step === 4 && (
           <div className="flex flex-col gap-2">
             <AutonomyPicker value={preset} onChange={setPreset} hook="companion-preset" />
             <AutonomyLimits later />
           </div>
         )}
 
-        {step === 4 && (
+        {step === 5 && (
           <div className="flex flex-col gap-3" data-companion-wizard-work={mode}>
             <div>
               <p className="text-ui font-medium text-text">How should {name.trim() || 'it'} work for you?</p>

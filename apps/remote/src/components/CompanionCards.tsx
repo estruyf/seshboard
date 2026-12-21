@@ -59,19 +59,28 @@ export function PhoneWaitingFold({ name, line, children }: { name: string; line:
 
 /** The cards in a companion's chat, newest first: its brief from today, and what waits for you. */
 export function PhoneCompanionCards({ client, companionId, name, cards, onOpenSession }: { client: Client; companionId: string; name: string; cards: readonly RemoteCompanionCard[]; onOpenSession?: (id: string) => void }) {
-  const [sheet, setSheet] = useState<{ proposal: PhoneProposal; card: RemoteCompanionCard; action: RemoteCardAction } | null>(null);
   const shown = phoneCards(cards, Date.now());
   if (!shown.length) return null;
   return (
     <section aria-label={`${name}'s cards`} className="flex flex-col gap-2" data-remote-companion-cards={shown.length}>
       {shown.map((card) => (
-        <PhoneCard key={card.id} client={client} companionId={companionId} card={card} onOpenSession={onOpenSession} onReview={(action) => {
-          const proposal = proposalOf(action);
-          if (proposal) setSheet({ proposal, card, action });
-        }} />
+        <PhoneCompanionCard key={card.id} client={client} companionId={companionId} card={card} onOpenSession={onOpenSession} />
       ))}
-      {sheet && <PhoneDutySheet client={client} companionId={companionId} proposal={sheet.proposal} onClose={() => setSheet(null)} onSaved={() => void client.call('companion.cardAction', { id: companionId, cardId: sheet.card.id, action: sheet.action.kind === 'update' ? 'review' : (sheet.action.kind as 'review' | 'both') }).catch(() => {})} />}
     </section>
+  );
+}
+
+/** One of its cards with its buttons, and the duty sheet its Review opens. */
+export function PhoneCompanionCard({ client, companionId, card, onOpenSession }: { client: Client; companionId: string; card: RemoteCompanionCard; onOpenSession?: ((id: string) => void) | undefined }) {
+  const [review, setReview] = useState<{ proposal: PhoneProposal; action: RemoteCardAction } | null>(null);
+  return (
+    <>
+      <PhoneCard client={client} companionId={companionId} card={card} onOpenSession={onOpenSession} onReview={(action) => {
+        const proposal = proposalOf(action);
+        if (proposal) setReview({ proposal, action });
+      }} />
+      {review && <PhoneDutySheet client={client} companionId={companionId} proposal={review.proposal} onClose={() => setReview(null)} onSaved={() => void client.call('companion.cardAction', { id: companionId, cardId: card.id, action: review.action.kind === 'update' ? 'review' : (review.action.kind as 'review' | 'both') }).catch(() => {})} />}
+    </>
   );
 }
 

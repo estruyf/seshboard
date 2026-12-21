@@ -7,6 +7,8 @@ import { createAppStateStore } from './appState.ts';
 import { isCorruptionError, openCacheDatabase, schemaVersion } from './database.ts';
 import { migrations } from './migrations.ts';
 import { CompanionStore } from '../companions/companionStore.ts';
+import { UpNextStore } from '../host/upNextStore.ts';
+import { CleanupStore } from '../worktreeCleanup/cleanupStore.ts';
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -283,6 +285,47 @@ describe('cache database', () => {
     expect(web).not.toHaveProperty('repos');
     store.setSource({ ...github!, repos: { reach: 'named', names: ['estruyf/teleport'] } });
     expect(store.sourcesOf('c1')[0]!.repos).toEqual({ reach: 'named', names: ['estruyf/teleport'] });
+    cache.close();
+  });
+
+  it('upgrades a cache from before the worktree clean-up (v115): off, without a history, and everything else kept', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 115);
+    old.exec("INSERT INTO automation_settings (key, value) VALUES ('triggers', '{}')");
+    old.exec("INSERT INTO session_folders (session_id, cwd, moved_from, moved_at) VALUES ('s', '/work', '/gone', 1)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.fallback).toBeNull();
+    expect(cache.db.prepare('SELECT count(*) AS n FROM automation_settings').get()).toEqual({ n: 1 });
+    expect(cache.db.prepare('SELECT count(*) AS n FROM session_folders').get()).toEqual({ n: 1 });
+    const store = new CleanupStore(cache.db);
+    expect([store.saved(), store.settings().enabled, store.runs()]).toEqual([null, false, []]);
+    store.save({ enabled: true, afterDays: 30 });
+    store.keep({ ...store.start('hand'), finishedAt: 5 });
+    cache.close();
+    const again = openCacheDatabase(path);
+    const kept = new CleanupStore(again.db);
+    expect(kept.saved()).toEqual({ enabled: true, repeat: 'weekly', day: 1, time: '09:00', afterDays: 30, deleteBranches: false });
+    expect(kept.runs()).toMatchObject([{ how: 'hand', finishedAt: 5 }]);
+    again.close();
+  });
+
+  it('upgrades a cache at v116 through every version since: companions in Detailed, a waiting message not counted as yours, no answers yet, its persona its own text', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 116);
+    old.exec("INSERT INTO companions (id, name, instructions, created_at, persona) VALUES ('c1', 'Nova', '', 1, 'A patient senior engineer.')");
+    old.exec("INSERT INTO companion_questions (id, companion_id, question, choices_json, state, asked_at) VALUES ('q1', 'c1', 'Which one?', '[\"A\",\"B\"]', 'open', 1)");
+    old.exec("INSERT INTO up_next (id, session_id, position, text, attachments_json, created_at) VALUES ('u1', 's', 0, 'Then the tests', '[]', 1)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.fallback).toBeNull();
+    expect(schemaVersion(cache.db)).toBe(migrations.length);
+    const store = new CompanionStore(cache.db);
+    expect(store.list()).toMatchObject([{ id: 'c1', persona: 'A patient senior engineer.', personaId: null, projects: null, chat: { chatStyle: 'detailed', canvas: null } }]);
+    expect(store.questionsOf('c1')).toMatchObject([{ id: 'q1', choices: ['A', 'B'], state: 'open' }]);
+    expect(new UpNextStore(cache.db).list('s')).toEqual([{ id: 'u1', text: 'Then the tests', attachments: [], createdAt: 1 }]);
+    expect(cache.db.prepare('SELECT count(*) AS n FROM mid_turn_replies').get()).toEqual({ n: 0 });
+    expect(cache.db.prepare('SELECT count(*) AS n FROM personas').get()).toEqual({ n: 0 });
     cache.close();
   });
 

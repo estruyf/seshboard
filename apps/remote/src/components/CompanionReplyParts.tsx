@@ -1,7 +1,7 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { CornerUpLeft, X } from 'lucide-react';
-import { COMPANION_COLORS, isCompanionColor, laneColor, type RemoteCompanionRelay, type ReplyTarget } from '@seshboard/protocol/remote-client';
-import { isPhoneJobReply, REPLY_SWIPE, swipeReplies, type PhoneReplyDraft } from '../lib/companionReplies.ts';
+import { CornerUpLeft } from 'lucide-react';
+import { COMPANION_COLORS, isCompanionColor, type RemoteCompanionRelay, type ReplyTarget } from '@seshboard/protocol/remote-client';
+import { REPLY_SWIPE, swipeReplies } from '../lib/companionReplies.ts';
 import { startsEdgeSwipe } from '../lib/drawer.ts';
 import { useReducedMotion } from '../lib/media.ts';
 import { actionClass } from './messageActions.ts';
@@ -9,9 +9,8 @@ import { BoxFace, useDark, type BoxCompanion } from './CompanionParts.tsx';
 import { LinkedText } from './LinkedText.tsx';
 
 /*
- * Replies in a companion's chat on the phone (#424, board 10): the quote on a reply, the strip over the message box, the
- * job chips as a row that scrolls sideways, the swipe that starts a reply and the row of a reply sent to a session.
- * The companion's colour only goes on the quote's bar and the strip's bar.
+ * Replies in a companion's chat on the phone (#424, board 10): the quote on a reply, the swipe that starts one and the
+ * row of a reply sent to a session. The companion's colour only goes on the quote's bar.
  */
 
 /** The companion's colour for its bars, in this mode (violet for one deleted since). */
@@ -57,44 +56,6 @@ export function PhoneQuote({ to, companion, onJump, className = '' }: { to: Repl
     <button type="button" onClick={() => to.key !== null && onJump(to.key)} className={`${look} active:bg-selected pointer-fine:hover:bg-text/10`} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-reply-quote={to.key ?? undefined}>
       {body}
     </button>
-  );
-}
-
-/** The strip over the message box while you reply: who and which job, the excerpt, where it goes, and ×. */
-export function PhoneReplyStrip({ draft, companion, onCancel }: { draft: PhoneReplyDraft; companion: BoxCompanion; onCancel: () => void }) {
-  const color = useBarColor(companion);
-  const dark = useDark();
-  const who = draft.to.who === 'you' ? 'Replying to you' : `Replying to ${companion.name}`;
-  // About a whole job, from its card: "↩ Reply about" with the job's lane square and title.
-  if (isPhoneJobReply(draft)) {
-    return (
-      <div className="mb-1 flex min-w-0 items-center gap-1.5 rounded-lg bg-text/6 py-1 pr-1 pl-2 text-meta" data-reply-strip="job" data-reply-strip-job={draft.to.job!.sessionId}>
-        <CornerUpLeft className="size-3 shrink-0 text-muted" aria-hidden />
-        <span className="shrink-0 text-muted">Reply about</span>
-        <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: laneColor(draft.lane ?? 0, dark) }} data-reply-strip-lane />
-        <span className="min-w-0 flex-1 truncate font-semibold text-text" data-reply-strip-title>
-          {draft.to.job!.title}
-        </span>
-        <button type="button" onClick={onCancel} aria-label="Cancel reply" className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-border/50 hover:text-text" data-reply-cancel>
-          <X className="size-4" aria-hidden />
-        </button>
-      </div>
-    );
-  }
-  return (
-    <div className="mb-1 flex min-w-0 gap-2 rounded-lg bg-text/6 py-1.5 pr-1 pl-1.5" data-reply-strip={draft.to.key}>
-      <span aria-hidden className="w-[3px] shrink-0 self-stretch rounded-full" style={{ background: color }} />
-      <div className="min-w-0 flex-1">
-        <p className="flex min-w-0 items-center gap-1.5 text-meta">
-          <span className="shrink-0 font-semibold text-text">{who}</span>
-          {draft.to.job && <JobLabel title={draft.to.job.title} />}
-        </p>
-        {draft.to.excerpt && <p className="truncate text-meta text-muted">{draft.to.excerpt}</p>}
-      </div>
-      <button type="button" onClick={onCancel} aria-label="Cancel reply" className="flex size-8 shrink-0 items-center justify-center self-start rounded-md text-muted hover:bg-border/50 hover:text-text" data-reply-cancel>
-        <X className="size-4" aria-hidden />
-      </button>
-    </div>
   );
 }
 
@@ -146,15 +107,15 @@ export function ReplyButton({ onClick, compact = false }: { onClick: () => void;
   );
 }
 
-/** A reply sent straight to one of its sessions: the quote of the update, then "You → Fix login redirect: …". */
+/** A reply sent straight to one of its sessions, under your name: the quote of the update, then "→ Fix login redirect: …". */
 export function PhoneRelayRow({ relay, companion, onJump, onOpen }: { relay: RemoteCompanionRelay; companion: BoxCompanion | null; onJump: ((key: string) => void) | null; onOpen: ((sessionId: string) => void) | null }) {
   return (
-    <div className="flex justify-end" data-companion-relay={relay.sessionId}>
-      <div className="ml-8 min-w-0 rounded-xl bg-text/6 px-3 py-2 sm:ml-16">
-        <PhoneQuote to={{ key: relay.quoteKey, who: 'companion', job: null, excerpt: relay.excerpt }} companion={companion} onJump={onJump} className="mb-1.5" />
+    <div data-companion-relay={relay.sessionId}>
+      <div className="min-w-0">
+        {/* One from a thread's box quotes nothing. */}
+        {relay.excerpt && <PhoneQuote to={{ key: relay.quoteKey, who: 'companion', job: null, excerpt: relay.excerpt }} companion={companion} onJump={onJump} className="mb-1.5" />}
         <p className="text-ui break-words text-muted">
-          <span className="font-semibold text-text">You</span>
-          {' → '}
+          {'→ '}
           {onOpen ? (
             <button type="button" onClick={() => onOpen(relay.sessionId)} className="font-semibold text-text underline-offset-2 hover:underline">
               {relay.title}

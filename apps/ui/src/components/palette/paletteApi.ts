@@ -47,6 +47,8 @@ import { useSetup } from '../../state/setupStore.ts';
 import { openUsage } from '../../state/usageViewStore.ts';
 import { openUpcoming } from '../../state/upcomingStore.ts';
 import { openTriggers } from '../../state/triggersViewStore.ts';
+import { askToCleanUp } from '../../state/worktreeCleanupStore.ts';
+import { openSetting } from '../settingsSearch/openSetting.ts';
 import { turnAllAutomationOff, turnSchedulesOff, turnSchedulesOn, turnTriggersOff, turnTriggersOn } from '../../state/triggersActions.ts';
 import { openActivity } from '../../state/activityStore.ts';
 import { openToSchedule } from '../../state/schedulesStore.ts';
@@ -71,6 +73,7 @@ import { manage } from '../sidebar/ProjectMenu.tsx';
 import { goInHistory } from '../../state/navHistoryStore.ts';
 import { useNavRailMenu } from '../../state/navRailStore.ts';
 import { archiveSessions } from '../drafts/ArchiveDraftDialog.tsx';
+import { archiveOpenSession } from '../sidebar/StopAndArchive.tsx';
 import { openNoteEditor } from '../../state/noteEditorStore.ts';
 import { openRemindEditor } from '../../state/remindEditorStore.ts';
 import { openUnsentList } from '../drafts/UnsentList.tsx';
@@ -148,6 +151,8 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     manageProjects: () => manage(),
     openProject: (root, tab) => openProject(root, tab),
     cleanUpWorktrees: (root) => cleanUpWorktrees(root),
+    cleanUpAllWorktrees: () => askToCleanUp(),
+    openWorktreeCleanup: () => openSetting('worktree-cleanup'),
     memoryTransfer: (kind) => (kind === 'import-export' ? void importFromClaudeExport() : kind === 'paste' ? pasteFromClaudeApp() : copyForClaudeApp()),
     addProject: () => useProjects.getState().showAdd(true),
     checkClaudeUpdate: () => {
@@ -230,7 +235,8 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       if (change.archived !== undefined && session && archiveTree(sessionId, change.archived, session.title)) return;
       const apply = () => call('change the session', (c) => c.call('sessions.setFlags', { sessionId, ...change }));
       // Archiving a session with an unsent message asks first.
-      if (change.archived && session) archiveSessions([{ id: sessionId, title: session.title }], apply);
+      // One that still works asks to stop first, as the sidebar does.
+      if (change.archived && session) archiveOpenSession(sessionId, () => archiveSessions([{ id: sessionId, title: session.title }], apply));
       else apply();
     },
     editNote: () => openNoteEditor(sessionId),
