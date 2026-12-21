@@ -70,4 +70,5 @@ export type { CanvasChange, CanvasChangeLine, CanvasChangeStep } from './canvasC
 export * from './simpleChat.ts';
 export * from './simpleReply.ts';
 export * from './companionAsks.ts';
+export * from './threadLine.ts';
 export * from './companionWaiting.ts';

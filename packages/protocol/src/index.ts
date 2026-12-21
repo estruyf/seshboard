@@ -17,6 +17,7 @@ export * from './companionChat.ts';
 export * from './simpleChat.ts';
 export * from './simpleReply.ts';
 export * from './companionAsks.ts';
+export * from './threadLine.ts';
 export * from './companionWaiting.ts';
 export * from './canvasIcon.ts';
 export * from './git.ts';

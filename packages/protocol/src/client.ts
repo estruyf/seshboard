@@ -24,6 +24,7 @@ export * from './companionChat.ts';
 export * from './simpleChat.ts';
 export * from './simpleReply.ts';
 export * from './companionAsks.ts';
+export * from './threadLine.ts';
 export * from './companionWaiting.ts';
 export * from './canvasTheme.ts';
 export { ACTION_ICONS, type ActionIcon } from './actionIcons.ts';

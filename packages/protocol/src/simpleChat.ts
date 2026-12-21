@@ -196,8 +196,8 @@ export interface PlainJob {
   summary?: { lines: readonly string[] } | null | undefined;
 }
 
-/** A summary's first line without the marks of a heading, a list, code or bold text. */
-const plainText = (line: string) =>
+/** A line without the marks of a heading, a list, code or bold text. */
+export const plainText = (line: string): string =>
   line
     .replace(/^\s*(#+|[-*]|\d+\.)\s+/, '')
     .replace(/\*\*|`/g, '')
