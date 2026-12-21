@@ -36,7 +36,7 @@ import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 import { runChangesReloadStep } from './changesReloadSmoke.ts';
 import { runWorkflowFromDiskStep, runWorkflowViewStep } from './workflowSmoke.ts';
 import { runAgentCommandStep } from './backgroundTasksSmoke.ts';
-import { edgesOf, finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, type CompanionsSmoke } from './companionsSmoke.ts';
+import { edgesOf, finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, runPersonasStep, type CompanionsSmoke } from './companionsSmoke.ts';
 import { transcriptWriter } from './companionSmokeParts.ts';
 import { remoteSimpleChatCheck, runSimpleChatStep } from './simpleChatSmoke.ts';
 import { runThreadsStep } from './threadsSmoke.ts';
@@ -22046,7 +22046,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   };
   // Its thread, Waiting on you and Overview take three sessions, a report and a session's replies.
   await step('companions: New companion from the palette, its row opens its session, start_session asks on a card, Started by on the new session, its jobs', () => runCompanionsStep(win, companionsDeps), { timeoutMs: 120_000 });
-  // Needs the companion of the step above.
+  // Both need the companion of the step above.
+  await step('companions: personas, adapt a built-in, reset it, link and unlink', () => runPersonasStep(win, companionsDeps), { timeoutMs: 60_000 });
   await step('companions: Waiting for you, its links, how it works for you, Delete and a companion on Vibe', () => runCompanionsWorkStep(win, companionsDeps), { timeoutMs: 120_000 });
   await finishCompanionsSteps(win, companionsDeps);
   await step('companions: Simple chat from Personal and Settings, bubbles, one plain line for its tools, its job on one line, chips answer its question', () => runSimpleChatStep(win, companionsDeps), { timeoutMs: 120_000 });

@@ -128,6 +128,7 @@ export function CompanionsStrip({ companions, variant, labelOf, selectedKey, onO
                     {label && <ComputerTag name={label} />}
                   </span>
                   <span className="truncate text-meta text-muted">
+                    {c.personaName ? `${c.personaName} · ` : ''}
                     {c.projects} · {companionLine(c)}
                   </span>
                 </span>

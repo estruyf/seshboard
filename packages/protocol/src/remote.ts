@@ -380,6 +380,8 @@ export const RemoteCompanion = z.object({
   appearance: z.enum(['face', 'initial']).optional(),
   body: z.enum(COMPANION_BODIES).optional(),
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]).optional(),
+  /** The name of the persona it links to. Left out when it has its own text or none, and by an older computer. */
+  personaName: z.string().max(100).optional(),
   /** Simple chat, or Detailed; with `REMOTE_FEATURE_COMPANION_SIMPLE`. A style this app doesn't know reads as left out: Detailed. */
   chatStyle: z.enum(CHAT_STYLES).optional().catch(undefined),
   /** The name of the canvas beside its chat on the computer. Left out when it has none. */

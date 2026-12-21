@@ -71,7 +71,7 @@ import { SiteActionsSettings } from './webPreview/SiteActionsSettings.tsx';
 import { SectionHeader } from './ui/SectionHeader.tsx';
 import { ChangedSettings, OwnDefaultsNote, PresetsSettings } from './settingsOverview/OverviewSettings.tsx';
 import { WhatWinsSettings } from './general/WhatWinsSettings.tsx';
-import { CompanionsSettings, NewCompanionButton } from './companions/CompanionsSettings.tsx';
+import { CompanionsSettings, CompanionsPageAction } from './companions/CompanionsSettings.tsx';
 
 /** A session row in miniature, drawn with the live theme tokens. */
 function RowPreview({ style }: { style: SidebarStyle }) {
@@ -623,7 +623,7 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
       );
     case 'companions':
       return (
-        <Section title="Companions" description="Agents you name, each with one chat that stays. A companion starts sessions in its projects for you, follows them and keeps notes across jobs. Each start asks you on a card unless its rules say otherwise." action={<NewCompanionButton />}>
+        <Section title="Companions" description="Agents you name, each with one chat that stays. A companion starts sessions in its projects for you, follows them and keeps notes across jobs. Each start asks you on a card unless its rules say otherwise." action={<CompanionsPageAction />}>
           <CompanionsSettings />
         </Section>
       );

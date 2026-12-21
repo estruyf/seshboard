@@ -9,6 +9,7 @@ import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { ProfileStore } from '../profiles/profileStore.ts';
 import { ProjectRegistry } from '../projects/projectRegistry.ts';
 import { SavedPromptStore } from '../prompts/savedPromptStore.ts';
+import { PersonaStore } from '../personas/personaStore.ts';
 import { LaterStore } from '../later/laterStore.ts';
 import { BrowserProfiles } from '../browser/profiles.ts';
 import { BrowserBookmarks } from '../browser/bookmarks.ts';
@@ -47,6 +48,7 @@ function mac() {
     triggers: new TriggerStore(cache.db),
     automation: new AutomationSettingsStore(cache.db),
     prompts: new SavedPromptStore(cache.db),
+    personas: new PersonaStore(cache.db),
     later: new LaterStore(cache.db),
     browser: { profiles: new BrowserProfiles(cache.db), bookmarks: new BrowserBookmarks(cache.db), favorites: new BrowserFavorites(cache.db) },
     worktreeCleanup: new CleanupStore(cache.db),
@@ -67,6 +69,23 @@ function roundTrip(stores: SettingsStores, preferences: unknown = DEFAULT_PREFER
 }
 
 describe('settings export and import', () => {
+  it('carries your personas: Merge keeps yours where both differ, Replace takes the file’s and removes the rest', () => {
+    const from = mac();
+    const draft = { name: 'Mine', tagline: 'Short', traits: ['calm'], kind: 'general' as const, text: 'You are calm.' };
+    const mine = from.stores.personas!.save(draft);
+    const file = roundTrip(from.stores);
+    expect(file.personas).toHaveLength(1);
+    const to = mac();
+    planImport(to.stores, file, { ...ALL, sections: ['personas'] }).apply();
+    expect(to.stores.personas!.own()).toEqual([mine]);
+    to.stores.personas!.save({ ...draft, id: mine.id, text: 'Changed here.' });
+    to.stores.personas!.save({ ...draft, name: 'Other' });
+    expect(planImport(to.stores, file, { ...ALL, sections: ['personas'] }).preview.changes).toMatchObject([{ section: 'personas', change: 'keep' }]);
+    planImport(to.stores, file, { ...ALL, sections: ['personas'], mode: 'replace' }).apply();
+    expect(to.stores.personas!.own()).toEqual([mine]);
+    expect(planImport(to.stores, { ...file, personas: [{ id: 'builtin:tester', name: 'X', text: 'Y' }, 3] }, { ...ALL, sections: ['personas'] }).preview.changes.map((c) => c.change)).toEqual(['skip', 'skip']);
+  });
+
   it('Replace with keepUnlisted changes one entry and takes nothing else out (device sync)', () => {
     const { stores } = mac();
     const folder = tempDir();
@@ -769,7 +788,7 @@ describe('settings export and import', () => {
     const full = roundTrip(before.stores);
     const after = mac();
     const plan = planImport(after.stores, full, { ...ALL, sections: ['projects'] });
-    expect(plan.preview.sections).toEqual(['preferences', 'themes', 'profiles', 'projects', 'actions', 'schedules', 'triggers', 'prompts', 'later', 'browser', 'choices', 'sessions']);
+    expect(plan.preview.sections).toEqual(['preferences', 'themes', 'profiles', 'projects', 'actions', 'schedules', 'triggers', 'prompts', 'personas', 'later', 'browser', 'choices', 'sessions']);
     expect(new Set(plan.preview.changes.map((c) => c.section))).toEqual(new Set(['projects']));
     plan.apply();
     expect(after.stores.actions.all()).toEqual([]);

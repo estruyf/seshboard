@@ -13,6 +13,7 @@ import { LaterStore } from '../later/laterStore.ts';
 import { PipelineStore } from '../pipelines/pipelineStore.ts';
 import { ProfileStore } from '../profiles/profileStore.ts';
 import { ProjectRegistry } from '../projects/projectRegistry.ts';
+import { PersonaStore } from '../personas/personaStore.ts';
 import { SavedPromptStore } from '../prompts/savedPromptStore.ts';
 import { SchedulePlaces } from '../schedules/schedulePlaces.ts';
 import { ScheduleStore } from '../schedules/scheduleStore.ts';
@@ -81,6 +82,7 @@ export function computer(name: string, options: Options = {}) {
     worktreeCleanup: new CleanupStore(cache.db),
     pipelines: new PipelineStore(cache.db),
     prompts: new SavedPromptStore(cache.db),
+    personas: new PersonaStore(cache.db),
     later: new LaterStore(cache.db),
     browser: { profiles: new BrowserProfiles(cache.db), bookmarks: new BrowserBookmarks(cache.db), favorites: new BrowserFavorites(cache.db) },
   };

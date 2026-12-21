@@ -1687,4 +1687,20 @@ export const migrations: readonly string[] = [
   );
   ALTER TABLE up_next ADD COLUMN person INTEGER NOT NULL DEFAULT 0;
   `,
+  // v120: personas (#560): yours (the built-in ones come with the app), and the one a companion links to. What you wrote
+  // as a companion's persona stays its own text in `persona`, linked to nothing. Nothing else has either: kept.
+  `
+  CREATE TABLE personas (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    tagline     TEXT NOT NULL DEFAULT '',
+    traits_json TEXT NOT NULL DEFAULT '[]',
+    kind        TEXT NOT NULL DEFAULT 'general',
+    text        TEXT NOT NULL,
+    based_on    TEXT,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+  );
+  ALTER TABLE companions ADD COLUMN persona_id TEXT;
+  `,
 ];

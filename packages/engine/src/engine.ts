@@ -165,6 +165,7 @@ import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvase
 import { githubRemotes, originRemote } from './canvas/originRemote.ts';
 import { blockedDetails, canvasIdleMs, isPaused, type BlockedReason, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
 import { SharedFileWatcher } from './actions/sharedFileWatcher.ts';
+import { PersonaStore } from './personas/personaStore.ts';
 import { SavedPromptStore } from './prompts/savedPromptStore.ts';
 import { GithubService } from './git/github.ts';
 import { FORK_READ_ONLY, GithubOriginStore } from './git/githubOrigins.ts';
@@ -2115,8 +2116,10 @@ export function createEngine(options: EngineOptions): Engine {
   // Companions (#424): named agents with one long-lived session each, in their own folder in Seshboard's home folder,
   // that start and follow sessions in their projects. Their starts plan, hold and start as the orchestrator's do.
   const companionStore = new CompanionStore(cache.db);
+  const personas = new PersonaStore(cache.db);
   const companions = new Companions({
     store: companionStore,
+    persona: (id) => personas.get(id),
     folder: join(options.seshboardHome ?? join(options.dataDir, 'seshboard-home'), COMPANIONS_FOLDER),
     projects: () => listProjects().map((p) => ({ root: p.root, name: p.name })),
     // Read from each project's git config without starting git: the scope hook waits for it on every shell command.
@@ -3204,6 +3207,13 @@ export function createEngine(options: EngineOptions): Engine {
     broadcast('actions.changed', { root });
     broadcast('savedPrompts.changed', { root });
   });
+  // Deleted here, by the sync or by an import: the companions that link to it keep a persona text.
+  personas.onRemove = (persona) => companions.personaRemoved(persona);
+  /** The gallery in every window, and the companions: one that links to a changed persona shows its name. */
+  const personasChanged = () => {
+    broadcast('personas.changed', { personas: personas.list() });
+    broadcast('companions.changed', { companions: companions.infos() });
+  };
   const promptsChanged = (...scopes: PromptScope[]) => {
     for (const root of new Set(scopes.map((scope) => (scope.kind === 'global' ? null : scope.root)))) broadcast('savedPrompts.changed', { root });
   };
@@ -4531,6 +4541,7 @@ export function createEngine(options: EngineOptions): Engine {
     triggerSwitch: (scope, on, offUntil) => void triggerWatcher?.setSwitch(scope, on, offUntil),
     pipelines: pipelineStore,
     prompts: savedPrompts,
+    personas,
     later,
     browser: { profiles: browserProfiles, bookmarks: browserBookmarks, favorites: browserFavorites },
     worktreeCleanup: {
@@ -4553,6 +4564,7 @@ export function createEngine(options: EngineOptions): Engine {
     broadcast('projects.cloneSettings', clones.settings());
     broadcast('actions.changed', { root: null });
     broadcast('savedPrompts.changed', { root: null });
+    personasChanged();
     broadcast('settings.imported', {});
   };
   // --- Device sync (docs/device-sync.md): this device's side of the loop, through Seshboard's own format ------------
@@ -6507,6 +6519,18 @@ export function createEngine(options: EngineOptions): Engine {
     'savedPrompts.used': ({ id, scope }) => {
       savedPrompts.used(id, scope);
       promptsChanged(scope);
+      return {};
+    },
+    'personas.list': () => ({ personas: personas.list() }),
+    'personas.save': ({ persona: draft, relink }) => {
+      const persona = personas.save(draft);
+      if (relink && persona.basedOn) companions.relinkPersona(persona.basedOn, persona.id);
+      personasChanged();
+      return { persona };
+    },
+    'personas.delete': ({ id }) => {
+      personas.remove(id);
+      personasChanged();
       return {};
     },
     'github.status': ({ root }) => github.status(root),

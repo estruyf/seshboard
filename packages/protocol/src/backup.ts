@@ -118,6 +118,8 @@ export const SettingsFile = z.object({
       projects: z.array(z.object({ path: AnyAbsolutePath, prompts: z.array(z.unknown()).max(5000) })).max(5000).default([]),
     })
     .optional(),
+  /** Your personas (#560), never the built-in ones; a list of unknowns so one bad entry is skipped. */
+  personas: z.array(z.unknown()).max(1000).optional(),
   /** The queue (the Later list): prompts to start later; a list of unknowns so one bad entry is skipped. */
   later: z.array(z.unknown()).max(1000).optional(),
   /** Browser profiles (without their pages' data), bookmarks and favourites; lists of unknowns so one bad entry is skipped. */

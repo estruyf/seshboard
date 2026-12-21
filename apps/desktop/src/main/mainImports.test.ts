@@ -146,6 +146,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'paths.ts',
   'peerMessage.ts',
   'permissionModes.ts',
+  'personas.ts',
   'pipelineView.ts',
   'pipelines.ts',
   'profileConstants.ts',

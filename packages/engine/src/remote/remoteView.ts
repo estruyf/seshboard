@@ -344,6 +344,7 @@ export function remoteCompanions(
       appearance: c.appearance,
       body: c.body,
       color: c.color,
+      ...(c.personaName ? { personaName: c.personaName } : {}),
       chatStyle: c.chatStyle ?? 'detailed',
       ...(c.canvas ? { canvasName: companionCanvasName(c.canvas).slice(0, MAX_CANVAS_NAME) } : {}),
       ...(c.chatStyle === 'simple' ? { projectNames: (c.projects ?? [...projectNames.keys()]).slice(0, 100).map((root) => ({ root, name: (projectNames.get(root) ?? lastSegment(root)).slice(0, 200) })) } : {}),

@@ -220,6 +220,11 @@ function sections(ids: string[]): Section[] {
     out.push({ title: 'Seshboard', place: 'Seshboard’s own settings on each computer', rows });
   }
 
+  const personas = sorted.filter((id) => id.startsWith('persona/'));
+  if (personas.length) {
+    out.push({ title: 'Personas', place: 'your personas (Settings › Companions › Personas). Which companion uses one stays on each computer', rows: [{ what: `Personas (${personas.length})`, ids: personas, prefix: 'persona/', names: [], where: 'Settings › Companions › Personas' }] });
+  }
+
   const canvases = sorted.filter((id) => id.startsWith('canvas/'));
   if (canvases.length) {
     out.push({

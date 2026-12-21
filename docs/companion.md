@@ -46,6 +46,7 @@ A companion starts an orchestrator for a large job: Nova sees five related fixes
 | Model and effort | Its own defaults. Sessions it starts use each project's defaults. |
 | Notes | A Markdown file in `~/.seshboard/companions/<id>/notes.md`. It reads them at each start and updates them after each task. You read and edit them too. |
 | Instructions | Your own text for how it works (up to 16,000 characters), as Orchestrator instructions are per project. |
+| Persona | How it writes and the angle it takes: a persona it links to, its own text, or none. See [Personas](#personas). |
 | Background look | Off, or a schedule (see 5). |
 
 You can have several companions. Each gets its own pinned row, notes and history.
@@ -258,6 +259,16 @@ A companion is a playful face or its plain initial. A face is a **body** in the 
 - `companionFaces.ts`: the colours, the states with their eyes and signs, and the size rules: at 24px and less every companion is the same visor head in its colour.
 
 **To add a body**, add an entry at the end of `BODIES`, look at it with `npm run companions:sheet -- <name>` (every state and colour, light and dark), then add its name to `feature:companion-faces` in `website/src/content/features.json`. Nothing else lists them: the pickers (`BodyPicker`), the contracts and the tests read `COMPANION_BODIES`, and a new companion gets the first body no other one has, in that order. A colour works the same way: one entry at the end of `COMPANION_COLORS`, with a value for light and one for dark (the tests check their contrast and that no two look alike). Don't rename or remove a key: it is what `companions.body` and `companions.color` store. A computer or a phone on an older Seshboard doesn't know a new body or colour and shows the plain initial (`keepCompanions`, `faceImage`).
+
+### Personas
+
+A persona (#560) is an item of its own: a name, a tagline, up to five traits, a kind (General or Specific) and a Markdown text of up to 6,000 characters. It shapes voice and angle only. Rules, reach, sources and duties stay on the companion, and the prompt says so right after the persona's text.
+
+- **Built-in ones** are in `packages/protocol/src/builtInPersonas.ts`, with ids `builtin:<name>`. They are never stored or changed. Adapting one saves a copy of yours with `basedOn`, which Reset to built-in fills in again (your name for it stays).
+- **Yours** are in the `personas` table (`personas/personaStore.ts`), go along in a settings file, and sync ([device-sync.md](device-sync.md#personas)).
+- **A companion links to one** (`companions.persona_id`) or goes by its own text (`companions.persona`), which stays stored while it is linked. `personaTextOf` picks the text. An edit reaches every companion linked to it with its next message, as any change to its role does.
+- **Unlink**, or the persona being deleted (here, or by the sync): back to its own text when it had one, else the persona's text becomes its own, so it keeps sounding the same.
+- **Where:** Settings › Companions › Personas, and the picker in New companion and a companion's settings (`components/personas/`). The introduction in the preview is made from the name and the tagline; no agent writes it.
 
 ## Phases
 

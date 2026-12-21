@@ -6402,6 +6402,11 @@
       "page": "companions/overview"
     },
     {
+      "id": "feature:companion-personas",
+      "name": "Personas: how a companion writes and the angle it takes, picked from a gallery of cards (Yours, General, Specific) in New companion and in a companion's settings, each with its full text and an example introduction before you pick; Settings › Companions › Personas lists them with who uses each; Adapt… on a built-in one makes your own copy with Reset to built-in, New persona and Save as persona… make your own in a Markdown editor with Write and Preview; a companion links to one and follows its changes, or keeps its own text (Unlink); yours sync and go along in a settings file, one with a secret or an email address stays on the computer; a persona never changes rules, tools or reach",
+      "page": "companions/overview"
+    },
+    {
       "id": "feature:companion-sources",
       "name": "A companion's sources: installed skills (/ in Add a source, with what each comes with), MCP servers and claude.ai connectors (@, their tools grouped Read, Draft and Act by their annotations, each one you can keep off) and built-ins (its projects, GitHub, Worklog, Seshboard sessions, Web search), each with a level, notes and a tested status; GitHub covers its projects' repositories, with a Repositories setting to add others or to read all you can access; Set up writes a skill's missing key where the skill reads it, never into Seshboard; a run only gets the tools of the sources it may use",
       "page": "companions/on-its-own"

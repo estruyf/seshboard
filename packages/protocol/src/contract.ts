@@ -85,6 +85,7 @@ import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
 import { MAX_PROMPT_LENGTH, MAX_SEARCH_QUERY_LENGTH } from './promptConstants.ts';
 import { ContextItem, ContextItems } from './context.ts';
 import { MAX_CONTEXT_ITEMS } from './companionConstants.ts';
+import { PersonaDraftSchema, PersonaIdSchema, PersonaSchema } from './personaSchema.ts';
 import { PromptScope, SavedPrompt, SavedPromptId, SavedPromptInput } from './savedPromptSchema.ts';
 import { GithubIssueDetail, GithubOrigin, GithubPrDetail, GithubReason, GithubSearchResult } from './github.ts';
 import { CompanionTarget, TabMode } from './companion.ts';
@@ -302,6 +303,8 @@ const NamedCompanionSchema = z.object({
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]),
   voice: z.enum(COMPANION_VOICES),
   persona: z.string().max(MAX_COMPANION_PERSONA),
+  personaId: PersonaIdSchema.nullable().default(null),
+  personaName: z.string().nullable().default(null),
   chatStyle: z.enum(CHAT_STYLES).default('detailed'),
   canvas: z.object({ id: z.string(), project: z.string().nullable(), name: z.string().optional() }).nullable().default(null),
   canvasOpen: z.boolean().default(true),
@@ -357,6 +360,7 @@ const CompanionDraftSchema = z.object({
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]).nullable().optional(),
   voice: z.enum(COMPANION_VOICES).optional(),
   persona: z.string().max(MAX_COMPANION_PERSONA).optional(),
+  personaId: PersonaIdSchema.nullable().optional(),
   chatStyle: z.enum(CHAT_STYLES).optional(),
   canvas: z.object({ id: CanvasId, project: AbsolutePath.nullable(), name: z.string().max(MAX_CANVAS_NAME).optional() }).nullable().optional(),
   canvasOpen: z.boolean().optional(),
@@ -1375,6 +1379,16 @@ export const contract = {
     'savedPrompts.move': { params: z.object({ id: SavedPromptId, from: PromptScope, to: PromptScope }), result: z.object({ prompt: SavedPrompt }) },
     /** A prompt was sent: counts it, for ordering. Shared prompts' counts stay in the database. */
     'savedPrompts.used': { params: z.object({ id: SavedPromptId, scope: PromptScope }), result: z.object({}) },
+    // --- Personas (#560) ---------------------------------------------------------------------------------
+    /** The built-in personas and yours, for the gallery. */
+    'personas.list': { params: z.object({}), result: z.object({ personas: z.array(PersonaSchema) }) },
+    /**
+     * Creates a persona of yours (without an `id`) or updates one. A built-in is never changed: a copy has it as
+     * `basedOn`, and `relink` moves the companions linked to that built-in to the copy.
+     */
+    'personas.save': { params: z.object({ persona: PersonaDraftSchema, relink: z.boolean().default(false) }), result: z.object({ persona: PersonaSchema }) },
+    /** Deletes one of yours. A companion linked to it goes back to its own text, or keeps this persona's as its own. */
+    'personas.delete': { params: z.object({ id: PersonaIdSchema }), result: z.object({}) },
     // --- GitHub issues and pull requests (through gh, read-only) --------------------------------------
     /** Whether the `#` list works in a project: `no-gh`, `not-signed-in`, `not-github` or `ok`. Checked once a minute. */
     'github.status': {
@@ -2732,6 +2746,8 @@ export const contract = {
     'actions.changed': z.object({ root: z.string().nullable() }),
     /** Saved prompts changed (saved, moved, deleted, or the shared file changed, as after a pull): `root` null for global ones. */
     'savedPrompts.changed': z.object({ root: z.string().nullable() }),
+    /** The personas changed (here, in another window, or by the sync). */
+    'personas.changed': z.object({ personas: z.array(PersonaSchema) }),
     /** A canvas of this folder started, stopped, failed or was trusted. */
     'canvases.changed': z.object({ folder: z.string() }),
     /** The agent opened a canvas (`open_canvas`): the session's panel shows it. */

@@ -13,6 +13,7 @@ import { MemoryFolderSource } from './memoryItems.ts';
 import { folderForProject, ProjectLinker } from './projectLinker.ts';
 import { SecretVault, memoryBridge, type SyncSecretBridge } from './secretVault.ts';
 import { CanvasSource } from './canvasItems.ts';
+import { PERSONA_ITEMS, PersonaSource } from './personaItems.ts';
 import { ProfileMatches } from './profileMatches.ts';
 import { SeshboardSource } from './seshboardItems.ts';
 import { SHARED_SCHEDULE, SharedSchedules } from './sharedSchedules.ts';
@@ -113,6 +114,7 @@ export function partOf(id: string): { key: string; label: string } {
   if (tool === 'memory') return { key: 'memory', label: 'Personal memory' };
   if (tool === 'project-memory') return { key: 'projectMemory', label: 'Project memory' };
   if (tool === 'canvas') return { key: 'canvases', label: 'Your canvases' };
+  if (id.startsWith(PERSONA_ITEMS)) return { key: 'seshboard:persona', label: SESHBOARD_PARTS.persona! };
   if (tool === 'shared-schedule') return { key: 'seshboard:schedule', label: 'Schedules' };
   if (tool === 'seshboard') {
     const kind = id.split('/')[1] ?? '';
@@ -224,6 +226,8 @@ export function createSync(deps: SyncDeps) {
     changed: () => deps.broadcast.settingsChanged(),
   });
 
+  const personas = new PersonaSource({ store: () => deps.settingsStores.personas, changed: () => deps.broadcast.settingsChanged() });
+
   const personalMemory = () => new MemoryFolderSource({ prefix: PERSONAL_MEMORY, dir: () => deps.personalMemoryDir(), personal: true, home: deps.home, trash });
   const projectMemories = () => [...linker.linked()].map(([projectId, root]) => new MemoryFolderSource({ prefix: projectMemoryPrefix(projectId), dir: () => deps.projectMemoryDir(root), personal: false, home: deps.home, trash }));
 
@@ -261,7 +265,7 @@ export function createSync(deps: SyncDeps) {
     }
     if (on('memory')) out.push(personalMemory());
     if (on('projectMemory')) out.push(...projectMemories());
-    if (on('seshboard')) out.push(seshboard, schedules);
+    if (on('seshboard')) out.push(seshboard, schedules, personas);
     if (on('canvases') && deps.canvasesFolder) out.push(canvases);
     return out;
   };
@@ -279,7 +283,7 @@ export function createSync(deps: SyncDeps) {
     lines: {
       of: lineOf,
       modes: () => lineModes(state.what()),
-      sources: () => [ownSeshboard, ...(deps.canvasesFolder ? [canvases] : []), personalMemory(), ...projectMemories()],
+      sources: () => [ownSeshboard, personas, ...(deps.canvasesFolder ? [canvases] : []), personalMemory(), ...projectMemories()],
     },
     schedules,
     appVersion: deps.appVersion,

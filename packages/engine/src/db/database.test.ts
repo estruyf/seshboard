@@ -310,7 +310,7 @@ describe('cache database', () => {
     again.close();
   });
 
-  it('upgrades a cache at v116 through every version since: companions in Detailed, a waiting message not counted as yours, no answers yet', () => {
+  it('upgrades a cache at v116 through every version since: companions in Detailed, a waiting message not counted as yours, no answers yet, its persona its own text', () => {
     const path = join(tempDir(), 'cache.sqlite');
     const old = cacheAt(path, 116);
     old.exec("INSERT INTO companions (id, name, instructions, created_at, persona) VALUES ('c1', 'Nova', '', 1, 'A patient senior engineer.')");
@@ -321,10 +321,11 @@ describe('cache database', () => {
     expect(cache.fallback).toBeNull();
     expect(schemaVersion(cache.db)).toBe(migrations.length);
     const store = new CompanionStore(cache.db);
-    expect(store.list()).toMatchObject([{ id: 'c1', persona: 'A patient senior engineer.', projects: null, chat: { chatStyle: 'detailed', canvas: null } }]);
+    expect(store.list()).toMatchObject([{ id: 'c1', persona: 'A patient senior engineer.', personaId: null, projects: null, chat: { chatStyle: 'detailed', canvas: null } }]);
     expect(store.questionsOf('c1')).toMatchObject([{ id: 'q1', choices: ['A', 'B'], state: 'open' }]);
     expect(new UpNextStore(cache.db).list('s')).toEqual([{ id: 'u1', text: 'Then the tests', attachments: [], createdAt: 1 }]);
     expect(cache.db.prepare('SELECT count(*) AS n FROM mid_turn_replies').get()).toEqual({ n: 0 });
+    expect(cache.db.prepare('SELECT count(*) AS n FROM personas').get()).toEqual({ n: 0 });
     cache.close();
   });
 
