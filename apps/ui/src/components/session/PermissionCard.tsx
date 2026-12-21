@@ -1,9 +1,9 @@
-import { Check, CircleHelp, ClipboardList, ExternalLink, MessageCircleQuestion, PencilLine, Plug, ShieldQuestion, SquareTerminal } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, CircleHelp, ClipboardList, ExternalLink, MessageCircleQuestion, PencilLine, Plug, ShieldQuestion, SquareTerminal } from 'lucide-react';
 import { requestAttention } from '@seshboard/protocol/client';
 import { CARD_LABEL, STATE_BORDER, STATE_TEXT } from '../attention/AttentionLook.tsx';
 import { useStateColour } from '../attention/useAttention.ts';
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { agentName, midSentence, type ApprovalCard, type ElicitationCard, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol/client';
+import { agentName, midSentence, plainPermission, type ApprovalCard, type ElicitationCard, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol/client';
 import { openApprovalEditor, useApprovalEditor } from '../../state/approvalEditorStore.ts';
 import { ApprovalBody } from './ApprovalCard.tsx';
 import { approvalInput, initialChoices } from './approvalChoices.ts';
@@ -17,6 +17,7 @@ import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { CheckMark } from '../ui/Checkbox.tsx';
 import { RadioGroup } from '../ui/Radio.tsx';
+import { SimpleChatContext } from '../simple/SimpleChatContext.ts';
 import { toolSummary } from '../transcript/toolSummary.ts';
 import { tildify } from '../../lib/format.ts';
 import { useHomeFolder } from '../../state/homeStore.ts';
@@ -126,6 +127,8 @@ export function useCardShortcuts(cardRef: RefObject<HTMLElement | null>, kind: C
       const s = latest.current.shortcuts;
       if (action.type === 'pick' && !s.pick) return;
       if (action.type === 'enter' && !s.enter) return;
+      // In a companion's thread and under Waiting on you, Esc also closes or goes back: it denies only from the card itself.
+      if (action.type === 'deny' && !card.contains(document.activeElement) && card.closest('[data-companion-thread], [data-waiting-view]')) return;
       event.preventDefault();
       event.stopPropagation();
       // Esc closes "Why Claude asks" before it says no.
@@ -241,6 +244,44 @@ export function permissionTitle(request: PermissionRequest, cwd: string | null, 
   return request.title ?? (request.toolName === 'Bash' ? `${agent} wants to run a command` : `${agent} wants to use ${toolSummary(request.toolName, request.input, cwd).label}`);
 }
 
+/** Simple chat's heading over a question: who asks is the conversation it is in, not the agent a job runs on. */
+export const SIMPLE_QUESTION = 'A question for you';
+
+/**
+ * The card's heading where it shows: `permissionTitle`, or in Simple chat the question in plain words ("May I look at
+ * your diary?"), with what exactly it is about under Details on the card.
+ */
+export function useCardTitle(request: PermissionRequest, cwd: string | null, agent: string): string {
+  const simple = useContext(SimpleChatContext);
+  if (simple && request.toolName === 'AskUserQuestion') return SIMPLE_QUESTION;
+  const own = request.toolName === 'ExitPlanMode' || request.elicitation;
+  return (simple && !own && plainPermission(request.toolName, request.input, simple.places)) || permissionTitle(request, cwd, agent);
+}
+
+/**
+ * Simple chat's Details on a card: the exact command, path or tool it asks about, one click away and never left out.
+ * Anywhere else its content shows as it is.
+ */
+export function CardDetails({ children, what }: { children: ReactNode; /** The heading Detailed shows, such as "Claude wants to run a command". */ what: string }) {
+  const simple = useContext(SimpleChatContext);
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  if (!simple) return children;
+  return (
+    <>
+      <Button variant="quiet" size="sm" icon={open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen((v) => !v)} className="-ml-1.5 w-fit" data-permission-details>
+        Details
+      </Button>
+      {open && (
+        <div id={id} className={CARD_GRID} data-permission-exact>
+          <p className="text-ui text-muted [overflow-wrap:anywhere]">{what}</p>
+          {children}
+        </div>
+      )}
+    </>
+  );
+}
+
 /** Who asks in a session, by its short name: its provider's (Codex, Copilot), from its host here; Claude otherwise. */
 export function useAgentName(sessionId: string): string {
   return agentName(useHosts((s) => s.hosts.get(sessionId)?.provider));
@@ -271,10 +312,18 @@ interface CardProps {
   cardRef: RefObject<HTMLElement | null>;
 }
 
+const TRUNCATED = (
+  <Notice tone="caution" data-permission-truncated>
+    This is too long to show in full. Allow approves all of it.
+  </Notice>
+);
+
 function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: string | null }) {
   const { respond, busy, error } = useRespond(request);
   const agent = useAgentName(request.sessionId);
-  const [showInput, setShowInput] = useState(false);
+  const simple = useContext(SimpleChatContext) !== null;
+  const title = useCardTitle(request, cwd, agent);
+  const [showInput, setShowInput] = useState(simple);
   const [feedback, setFeedback] = useFeedbackDraft(request.requestId);
   const allowRef = useFocusIfIdle();
   const inputId = useId();
@@ -285,40 +334,41 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
   const allow = () => void respond({ behavior: 'allow' });
   const deny = () => void respond({ behavior: 'deny', message: feedback.trim() || DECLINED });
   useCardShortcuts(cardRef, 'tool', 0, busy, { allow, deny });
-  // Inline, the card's own context line says what the description and the reason say.
-  const inline = useContext(CardLookContext).inline;
+  // Inline, the card's own context line says what the description and the reason say; Simple chat has them in Details.
+  const inline = useContext(CardLookContext).inline && !simple;
   return (
     <div className={CARD_GRID}>
       <Header
         request={request}
         icon={command !== undefined ? <SquareTerminal size={15} /> : <ShieldQuestion size={15} />}
-        title={permissionTitle(request, cwd, agent)}
+        title={title}
         titleId={titleId}
         createdAt={request.createdAt}
         sub={request.agentId ? 'From a subagent' : null}
       />
+      {request.truncated && simple && TRUNCATED}
+      <CardDetails what={permissionTitle(request, cwd, agent)}>
       {command ? (
         <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-bg px-3 py-2 font-mono text-ui whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{command}</pre>
       ) : (
-        detail && <p className="truncate rounded-lg border border-border bg-bg px-3 py-2 font-mono text-ui text-muted">{detail}</p>
+        detail && <p className={`rounded-lg border border-border bg-bg px-3 py-2 font-mono text-ui text-muted ${simple ? '[overflow-wrap:anywhere]' : 'truncate'}`}>{detail}</p>
       )}
-      {request.truncated && (
-        <Notice tone="caution" data-permission-truncated>
-          This is too long to show in full. Allow approves all of it.
-        </Notice>
-      )}
+      {request.truncated && !simple && TRUNCATED}
       {/* Claude Code often describes a command with the command itself: it shows once, above. */}
       {!inline && request.description && request.description.trim() !== command?.trim() && <p className="text-ui text-muted [overflow-wrap:anywhere]">{request.description}</p>}
       {!(inline && !request.description) && request.decisionReason && <p className="text-meta text-muted [overflow-wrap:anywhere]">{request.decisionReason}</p>}
-      <button
-        type="button"
-        onClick={() => setShowInput((v) => !v)}
-        aria-expanded={showInput}
-        aria-controls={showInput ? inputId : undefined}
-        className="w-fit text-meta text-muted hover:text-text"
-      >
-        {showInput ? 'Hide details' : 'Show details'}
-      </button>
+      {/* Simple chat's Details has it all at once. */}
+      {!simple && (
+        <button
+          type="button"
+          onClick={() => setShowInput((v) => !v)}
+          aria-expanded={showInput}
+          aria-controls={showInput ? inputId : undefined}
+          className="w-fit text-meta text-muted hover:text-text"
+        >
+          {showInput ? 'Hide details' : 'Show details'}
+        </button>
+      )}
       {showInput && (
         <pre id={inputId} className="max-h-56 overflow-auto rounded-lg bg-bg px-3 py-2 font-mono text-meta whitespace-pre-wrap text-muted select-text [overflow-wrap:anywhere]">
           {JSON.stringify(request.input, null, 2)}
@@ -336,6 +386,7 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
           </ul>
         </div>
       )}
+      </CardDetails>
       <div className="flex flex-wrap items-center gap-1.5">
         <Button ref={allowRef} variant="primary" size="lg" shortcut="permission.allow" data-permission-allow disabled={busy} onClick={allow} data-tooltip={`Allow this once; ${midSentence(agent)} asks again next time`}>
           Allow
@@ -429,6 +480,7 @@ export function OptionRow({
 }
 
 function AskUserQuestion({ request, titleId, cardRef }: CardProps) {
+  const simple = useContext(SimpleChatContext) !== null;
   const { respond, busy, error } = useRespond(request);
   const agent = useAgentName(request.sessionId);
   const input = request.input as { questions?: Question[] };
@@ -501,7 +553,7 @@ function AskUserQuestion({ request, titleId, cardRef }: CardProps) {
         advance();
       }}
     >
-      <Header request={request} icon={<MessageCircleQuestion size={15} />} title={permissionTitle(request, null, agent)} titleId={titleId} createdAt={request.createdAt} sub={request.agentId ? 'From a subagent' : null} />
+      <Header request={request} icon={<MessageCircleQuestion size={15} />} title={simple ? SIMPLE_QUESTION : permissionTitle(request, null, agent)} titleId={titleId} createdAt={request.createdAt} sub={request.agentId ? 'From a subagent' : null} />
       {questions.map((q, qi) => {
         const picked = answers[q.question] ?? [];
         const rows = q.options.map((option, i) => (
@@ -531,7 +583,7 @@ function AskUserQuestion({ request, titleId, cardRef }: CardProps) {
           >
             <legend className="mb-1.5 max-w-full text-body font-medium [overflow-wrap:anywhere]">
               {several && <span className={`mr-2 text-meta tabular-nums ${isCurrent ? 'font-semibold text-accent-ink' : 'text-muted'}`}>{`${qi + 1} of ${questions.length}`}</span>}
-              {q.header && <span className="mr-2 rounded bg-border/70 px-1.5 py-0.5 text-meta text-muted uppercase">{q.header}</span>}
+              {q.header && !simple && <span className="mr-2 rounded bg-border/70 px-1.5 py-0.5 text-meta text-muted uppercase">{q.header}</span>}
               {q.question}
               {several && answered && (
                 <span className="ml-2 inline-flex items-center gap-0.5 align-middle text-meta font-normal text-ok">
@@ -591,6 +643,11 @@ function AskUserQuestion({ request, titleId, cardRef }: CardProps) {
 function ApprovalPermission({ request, card, titleId, cardRef }: CardProps & { card: ApprovalCard }) {
   const { respond, busy, error } = useRespond(request);
   const agent = useAgentName(request.sessionId);
+  const simple = useContext(SimpleChatContext) !== null;
+  const inline = useContext(CardLookContext).inline;
+  const asks = request.title ?? `${agent} wants to use Seshboard`;
+  const plain = useCardTitle(request, null, agent);
+  const title = simple ? plain : asks;
   const [feedback, setFeedback] = useFeedbackDraft(request.requestId);
   const [ticked, setTicked] = useState<Record<string, boolean>>(() => Object.fromEntries(card.options.map((o) => [o.key, o.checked])));
   const [picked, setPicked] = useState<Record<string, string>>(() => initialChoices(card));
@@ -601,9 +658,11 @@ function ApprovalPermission({ request, card, titleId, cardRef }: CardProps & { c
   useCardShortcuts(cardRef, 'tool', 0, busy || editing, { allow, deny });
   return (
     <div className={CARD_GRID} data-approval-card={card.kind}>
-      <Header request={request} icon={<ShieldQuestion size={15} />} title={request.title ?? `${agent} wants to use Seshboard`} titleId={titleId} createdAt={request.createdAt} />
-      {!useContext(CardLookContext).inline && request.description && <p className="text-ui text-muted [overflow-wrap:anywhere]">{request.description}</p>}
-      <ApprovalBody card={card} ticked={ticked} onTick={(key, on) => setTicked((t) => ({ ...t, [key]: on }))} picked={picked} onPick={(key, value) => setPicked((p) => ({ ...p, [key]: value }))} />
+      <Header request={request} icon={<ShieldQuestion size={15} />} title={title} titleId={titleId} createdAt={request.createdAt} />
+      <CardDetails what={asks}>
+        {(simple || !inline) && request.description && <p className="text-ui text-muted [overflow-wrap:anywhere]">{request.description}</p>}
+        <ApprovalBody card={card} ticked={ticked} onTick={(key, on) => setTicked((t) => ({ ...t, [key]: on }))} picked={picked} onPick={(key, value) => setPicked((p) => ({ ...p, [key]: value }))} />
+      </CardDetails>
       {editing && <Notice tone="info">Open in the editor. Save there, or close it to deny.</Notice>}
       <div className="flex flex-wrap items-center gap-1.5">
         <Button ref={allowRef} variant="primary" size="lg" shortcut="permission.allow" data-permission-allow disabled={busy || editing} onClick={allow}>

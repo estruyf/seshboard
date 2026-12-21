@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 /** A picture card in a `RadioGroup` (theme, sidebar style). `attr` is the data- hook the smoke test clicks. */
@@ -27,6 +28,26 @@ export function ChoiceTile<T extends string>({ value, current, label, attr, onSe
       className={`flex size-11 items-center justify-center rounded-lg border ${selected ? 'border-accent-ink bg-selected ring-2 ring-accent/60' : 'border-transparent hover:bg-border/45'}`}
     >
       {children}
+    </button>
+  );
+}
+
+/** An option with a line of its own in a `RadioGroup` (a companion's chat style): a card, with a check on the picked one. */
+export function ChoiceCard<T extends string>({ value, current, label, line, attr, onSelect }: { value: T; current: T; label: string; line: string; attr: string; onSelect(value: T): void }) {
+  const selected = value === current;
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      tabIndex={selected ? 0 : -1}
+      {...{ [attr]: value }}
+      onClick={() => onSelect(value)}
+      className={`relative flex min-w-0 flex-col gap-0.5 rounded-lg border py-2.5 pr-8 pl-3 text-left ${selected ? 'border-accent-ink bg-accent/10' : 'border-edge hover:bg-border/45'}`}
+    >
+      <span className="text-ui font-medium text-text">{label}</span>
+      <span className="text-meta text-muted">{line}</span>
+      {selected && <Check size={14} strokeWidth={2.5} aria-hidden className="absolute top-2.5 right-2.5 text-accent-ink" />}
     </button>
   );
 }

@@ -2,19 +2,19 @@ import { useCompanionThread } from './companionThreadStore.ts';
 import { ensureCompanionSession } from './companionsStore.ts';
 import { useSessions } from './sessionsStore.ts';
 
-/** Select the chat and open the job that started this session. */
+/** Select the chat and open the thread that holds this session, at its latest message about it. */
 export function openJobThread(chatSessionId: string, job: string): void {
   useSessions.getState().select(chatSessionId);
-  useCompanionThread.getState().setThread(chatSessionId, job);
+  useCompanionThread.getState().want(chatSessionId, job);
 }
 
 /**
- * A job's thread at what it asks you (Needs you, Waiting for you, a tray card, the job card's Answer): the
- * chat comes back with the thread open, its question card scrolled into view and focused, never the job's session.
+ * A session's thread at what it asks you (Needs you, Waiting for you): the chat comes back with the thread open, its
+ * question card scrolled into view and focused, never the session itself.
  */
 export function openJobAtQuestion(chatSessionId: string, job: string): void {
   useSessions.getState().select(chatSessionId);
-  useCompanionThread.getState().openAtQuestion(chatSessionId, job);
+  useCompanionThread.getState().want(chatSessionId, job, true);
 }
 
 /** Open a waiting job from its companion's sidebar row. */

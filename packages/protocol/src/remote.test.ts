@@ -32,6 +32,8 @@ describe('the remote contracts', () => {
       'companion.cards',
       'companion.duties',
       'companion.dutyOn',
+      'companion.follow',
+      'companion.later',
       'companion.lookNow',
       'companion.markSeen',
       'companion.notes',

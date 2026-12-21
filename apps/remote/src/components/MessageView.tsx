@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { BookOpen, Check, ChevronRight, CircleDot, Copy, GitPullRequest, Link2, TextQuote } from 'lucide-react';
-import { agentMessageSender, approvalNote, parseAgentMessage, parseBriefs, parseCompanionReply, parseGithubBlocks, parseSessionUpdate, withoutContext, withoutMarker, type CompanionReply, type RemoteCompanionRelay, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import { agentMessageSender, approvalNote, parseAgentMessage, parseBriefs, parseCompanionReply, parseGithubBlocks, parseSessionUpdate, withoutContext, withoutMarker, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { PhoneQuote, ReplyButton } from './CompanionReplyParts.tsx';
 import { runLabel, stepText, type ToolUse, type TranscriptItem } from '../lib/steps.ts';
@@ -13,38 +13,11 @@ import { PhoneVisual } from './PhoneVisual.tsx';
 import { actionClass } from './messageActions.ts';
 import { toast } from './Toasts.tsx';
 
-/** What a companion's own chat adds to its items (#424, board 10): jobs, quotes, the filter and replies. */
-export interface ReplyChat {
-  companion: ListedCompanion;
-  /** Each item's job (a session the companion started), by its key. */
-  tags: ReadonlyMap<string, string>;
-  /** Each job's starting message. */
-  starts: ReadonlyMap<string, string>;
-  /** The companion's answers to your replies, by the answer's key. */
-  answers: ReadonlyMap<string, { replyKey: string; reply: CompanionReply }>;
-  titles: ReadonlyMap<string, string>;
-  relays: readonly RemoteCompanionRelay[];
-  /** The job whose thread is open full screen (board 14), or null for the overview. */
-  filter: string | null;
-  onFilter: (job: string | null) => void;
-  /** Every job, with its state and lane. */
-  jobs: readonly import('../lib/companionReplies.ts').PhoneJob[];
-  /** What you have seen of each job here. */
-  seen: Readonly<Record<string, number>>;
-  /** Each job's message count. */
-  counts: ReadonlyMap<string, number>;
-  /** When an item came (its message's time). */
-  timeOf: (key: string) => number | null;
-  onReply: (key: string) => void;
-  /** Reply on a job's card: a reply about the whole job in the overview's message box. Null where you can't send. */
-  onJobReply: ((job: string) => void) | null;
-}
-
 /** What an item needs to show a reply's quote and offer Reply. */
 export interface ItemReply {
   companion: ListedCompanion;
   onReply: (() => void) | null;
-  onJump: (key: string) => void;
+  onJump: ((key: string) => void) | null;
   /** On a phone: the actions as icons on one line with the turn's time, and no Quote (Reply quotes the message). */
   compact?: boolean;
   /** The finished turn's time and length, at the start of that line. */
@@ -186,7 +159,8 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
   const linked = parseBriefs(attached.text).briefs;
   return (
     <div className="flex flex-col gap-1">
-      <div className="ml-8 rounded-xl border border-border bg-card px-3 py-2 sm:ml-16" data-quote-source data-companion-reply-to={replied?.to.key}>
+      {/* In a companion's Detailed chat your message is a row like the others, with your name over it. */}
+      <div className={reply ? '' : 'ml-8 rounded-xl border border-border bg-card px-3 py-2 sm:ml-16'} data-quote-source data-companion-reply-to={replied?.to.key}>
         {replied && <PhoneQuote to={replied.to} companion={reply?.companion ?? null} onJump={reply?.onJump ?? null} className="mb-2" />}
         {text && (
           <p className="text-body break-words whitespace-pre-wrap">

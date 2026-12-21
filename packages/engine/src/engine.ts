@@ -215,6 +215,7 @@ import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
 import { companionNewsOf, CompanionStore, companionStarterOf } from './companions/companionStore.ts';
 import { Companions } from './companions/companions.ts';
+import { turnFollowed } from './companions/turnFollowed.ts';
 import { refusedCall } from './orchestrator/refusedCall.ts';
 import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffBlock, writeCompanionsThere, type CompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
 import { computerName } from './remote/computerName.ts';
@@ -1550,6 +1551,11 @@ export function createEngine(options: EngineOptions): Engine {
    * focus limit leaves them out while they work; the mark goes when the turn ends.
    */
   const companionTurns = new Set<string>();
+  /** Whether a companion's last turn is news: not one in a thread of its chat you don't follow. */
+  const turnIsFollowed = async (sessionId: string): Promise<boolean> => {
+    const companion = companions.infos().find((c) => c.sessionId === sessionId);
+    return !companion || turnFollowed({ messages: await transcripts.readWithHeld(sessionId), started: companion.started, relays: companions.relays(sessionId), follows: companion.follows ?? {} });
+  };
   /** A host as the windows see it: with its Keep awake flag, and whether a companion sent its turn. */
   const withAwake = (info: HostInfo): HostInfo => {
     const marked = companionTurns.has(info.sessionId);
@@ -2056,6 +2062,10 @@ export function createEngine(options: EngineOptions): Engine {
         }),
       useProject: (sessionId, id, project) => void (project ? canvasSessionProjects.set(`${sessionId}\n${id}`, project) : canvasSessionProjects.delete(`${sessionId}\n${id}`)),
       action: (cwd, id, name, input) => canvases.action(cwd, id, name, input),
+      start: async (cwd, id) => {
+        if (canvases.list(cwd).canvases.find((c) => c.id === id)?.held) throw new Error('The user stopped this canvas. They start it again in its panel.');
+        return canvases.open(cwd, id);
+      },
       log: (cwd, id) => canvases.log(cwd, id),
     },
     brief: async (from, id, label) => {
@@ -2212,6 +2222,7 @@ export function createEngine(options: EngineOptions): Engine {
       const settings = remote?.status().settings;
       return { perHour: settings?.agentMessagesPerHour ?? MESSAGES_PER_HOUR, withoutYou: settings?.agentMessagesWithoutYou ?? MESSAGES_WITHOUT_YOU };
     },
+    canvases: { list: (cwd) => canvases.list(cwd).canvases.map((c) => ({ id: c.id, source: c.source, name: c.name, description: c.description, trusted: c.trusted, state: c.state, actions: canvases.actions(cwd, c.id) })) },
     sessionTool: (sessionId, tool, args, acting) => sessionTools.run(sessionId, tool as SeshboardTool, args, false, acting),
     askCard: async (sessionId, card) =>
       (
@@ -4891,7 +4902,9 @@ export function createEngine(options: EngineOptions): Engine {
         },
         notes: (id, path) => companions.notes(id, path),
         answer: (id, suggestionId, action) => companions.answer(id, suggestionId, action),
-        answerQuestion: (id, questionId, action, choice, text) => companions.answerQuestion(id, questionId, action, choice, text),
+        answerQuestion: (id, questionId, action, reply) => companions.answerQuestion(id, questionId, action, reply),
+        setLater: (id, item, until) => companions.setLater(id, item, until),
+        setFollow: (id, root, follow) => companions.setFollow(id, root, follow),
         asks: (sessionId) => companions.asks(sessionId),
         relays: (sessionId) => companions.relays(sessionId),
         seen: (id) => companions.seen(id),
@@ -4923,6 +4936,7 @@ export function createEngine(options: EngineOptions): Engine {
       },
       readOnlyProviders: () => new Map(providerCatalog(providerOptions).filter((p) => !p.canStart).map((p) => [p.id, p.resumeCommand])),
       readTranscript: (sessionId) => transcripts.readWithHeld(sessionId),
+      turnFollowed: turnIsFollowed,
       sessionFolder: sessionCwd,
       watchTranscript: (sessionId, listener) => transcripts.watch(sessionId, listener),
       send: async (sessionId, text, mode, images) => {
@@ -6541,6 +6555,13 @@ export function createEngine(options: EngineOptions): Engine {
       else canvasSessionProjects.delete(`${sessionId}\n${id}`);
       return {};
     },
+    'canvases.action': async ({ sessionId, canvas, project, action, input }) => {
+      const result = companions.ofSession(sessionId)
+        ? await companions.canvasByUser(sessionId, { canvas, project, action, input })
+        : await sessionTools.run(sessionId, 'canvas_action', { canvas, action, input });
+      if (result.error) throw new RpcError('INVALID_PARAMS', result.text);
+      return { text: result.text };
+    },
     'canvases.startAnswer': ({ askId, allow }) => {
       canvasStartAsks.get(askId)?.(allow);
       return {};
@@ -6815,9 +6836,18 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('NOT_FOUND', (error as Error).message);
       }
     },
-    'companions.question': async ({ id, questionId, action, choice, text }) => {
+    'companions.later': ({ id, item, until }) => {
+      companions.setLater(id, item, until);
+      return {};
+    },
+    'companions.turnFollowed': async ({ sessionId }) => ({ followed: await turnIsFollowed(sessionId) }),
+    'companions.follow': ({ id, root, follow }) => {
+      companions.setFollow(id, root, follow);
+      return {};
+    },
+    'companions.question': async ({ id, questionId, action, ...reply }) => {
       try {
-        await companions.answerQuestion(id, questionId, action, choice, text);
+        await companions.answerQuestion(id, questionId, action, reply);
       } catch (error) {
         throw new RpcError('INVALID', (error as Error).message);
       }

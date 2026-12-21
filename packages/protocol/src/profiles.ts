@@ -29,7 +29,7 @@ export const ClaudeProfile = z.object({
   isDefault: z.boolean(),
   exists: z.boolean(),
   /** The claude.ai account Claude Code last signed in with here (null: not signed in yet, or an API key). */
-  account: z.object({ email: z.string().nullable(), organization: z.string().nullable() }).nullable(),
+  account: z.object({ email: z.string().nullable(), organization: z.string().nullable(), /** What the account calls you, for your own messages in a companion's chat. */ name: z.string().optional() }).nullable(),
   /** What new sessions with this profile start with, where their project sets nothing. */
   defaults: ProfileDefaults,
 });

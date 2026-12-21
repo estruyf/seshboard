@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Computer, RemoteMessage, RemoteSession, RemoteSessions } from '@seshboard/protocol/client';
+import { CANVAS_RETURNED, type Computer, type RemoteMessage, type RemoteSession, type RemoteSessions } from '@seshboard/protocol/client';
 import { appendMessages, applyStream, applyUpdate, awayBanner, computerLine, inBackground, newProblems, NOT_STREAMING, prependMessages, remoteEditLines, remoteItems, remoteTurns, sessionGroups, toolLine, toolsSummary, visibleMessages, waitingCount } from './computerSessions.ts';
 
 const message = (uuid: string, text = uuid, extra: Partial<RemoteMessage> = {}): RemoteMessage => ({ uuid, role: 'assistant', timestamp: 1, parentToolUseId: null, blocks: [{ type: 'text', text }], ...extra });
@@ -109,6 +109,13 @@ describe('the remote transcript', () => {
     ]);
     // What each call gave back, for the opened step; none yet for one still running.
     expect(first.kind === 'tools' && first.tools.map((t) => t.result)).toEqual([null, { text: 'no', isError: true, truncated: false }, null]);
+  });
+
+  it('shows what a canvas changed as its own item, and any other canvas call as a step', () => {
+    const call = (id: string) => ({ type: 'tool_use' as const, id, name: 'mcp__seshboard__canvas_action', input: { canvas: 'this-week', action: 'set_day' }, truncated: false });
+    const result = (id: string, back: unknown) => ({ type: 'tool_result' as const, toolUseId: id, isError: false, text: `${CANVAS_RETURNED}${JSON.stringify(back)}`, truncated: false });
+    const page = [message('a1', '', { blocks: [call('c1'), call('c2')] }), message('r', '', { role: 'user', blocks: [result('c1', { changed: { title: 'Thursday changed' } }), result('c2', { ok: true })] })];
+    expect(remoteItems(page).map((i) => (i.kind === 'change' ? i.call.change.title : i.kind))).toEqual(['Thursday changed', 'tools']);
   });
 
   it('shows a visual where Claude made it, apart from the calls around it, in older messages and live', () => {

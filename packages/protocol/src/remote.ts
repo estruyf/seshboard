@@ -1,3 +1,4 @@
+import { CHAT_STYLES, MAX_CANVAS_NAME } from './companionChat.ts';
 import { COMPANION_BODIES, COMPANION_COLOR_NAMES, type CompanionColor } from './companionFaces.ts';
 import { z } from 'zod';
 import { isProviderFeature, OPTIONAL_PROVIDERS } from './providerConstants.ts';
@@ -16,7 +17,7 @@ import { MAX_WORKER_TITLE } from './orchestrator.ts';
 import { MAX_COMPANION_NAME } from './companions.ts';
 import { NOTE_FILE_MAX } from './companionNotes.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
-import { MAX_CHOICE, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION, MAX_QUESTION_CONTEXT } from './companionQuestion.ts';
+import { MAX_CHOICE, MAX_CHOICE_DETAIL, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION, MAX_QUESTION_CONTEXT, QUESTION_ACTIONS } from './companionQuestion.ts';
 import { CompanionSummary } from './companionSummary.ts';
 import { SESSION_NOTE_MAX } from './sessionNote.ts';
 import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
@@ -287,7 +288,7 @@ export type RemoteOrchestrator = z.infer<typeof RemoteOrchestrator>;
  * `REMOTE_FEATURE_COMPANIONS`.
  */
 /** What you have seen of a companion's jobs (#424, board 14): by job (its session id), the time of the newest item seen. */
-export const RemoteCompanionSeen = z.record(z.string().min(1).max(400), z.number().nonnegative()).refine((r) => Object.keys(r).length <= 500, 'Too many jobs');
+export const RemoteCompanionSeen = z.record(z.string().min(1).max(400), z.number().nonnegative()).refine((r) => Object.keys(r).length <= 2000, 'Too many threads');
 export type RemoteCompanionSeen = z.infer<typeof RemoteCompanionSeen>;
 
 export const RemoteCompanion = z.object({
@@ -353,12 +354,20 @@ export const RemoteCompanion = z.object({
   /** What its background look suggests and waits for your answer, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */
   suggestions: z.array(z.object({ id: z.string().max(100), text: z.string().max(MAX_SUGGESTION), project: z.string().max(200).nullable() })).max(50).optional(),
   /**
-   * Its open questions (ask_user, board 17), oldest first: cards under Needs you in the job tray. `later`: put off with
+   * Its open questions (ask_user, board 17), oldest first: cards in its chat and in Waiting on you. `later`: put off with
    * Not now. A computer from before sends none; one that sends them answers `companion.question`.
    */
-  questions: z.array(z.object({ id: z.string().max(100), job: z.string().max(200).nullable(), question: z.string().max(MAX_QUESTION), context: z.string().max(MAX_QUESTION_CONTEXT).optional(), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), askedAt: z.number(), later: z.boolean() })).max(50).optional(),
+  questions: z.array(z.object({ id: z.string().max(100), job: z.string().max(200).nullable(), question: z.string().max(MAX_QUESTION), context: z.string().max(MAX_QUESTION_CONTEXT).optional(), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), details: z.array(z.string().max(MAX_CHOICE_DETAIL)).max(MAX_CHOICES).optional().catch(undefined), recommended: z.number().int().min(0).optional().catch(undefined), askedAt: z.number(), later: z.boolean(), laterUntil: z.number().nullable().optional().catch(undefined) })).max(50).optional(),
+  /** The questions you answered or dismissed in the last day, newest first. With `REMOTE_FEATURE_COMPANION_THREADS`. */
+  handled: z.array(z.object({ id: z.string().max(100), job: z.string().max(200).nullable(), question: z.string().max(MAX_QUESTION), choices: z.array(z.string().max(MAX_CHOICE)).max(MAX_CHOICES), answer: z.string().max(MAX_OWN_ANSWER + MAX_CHOICE + 10).nullable(), askedAt: z.number(), handledAt: z.number() })).max(50).optional().catch(undefined),
+  /** What else you put off under Waiting on you, by `laterKey`. With `REMOTE_FEATURE_COMPANION_THREADS`. */
+  later: z.array(z.object({ item: z.string().max(600), until: z.number().nullable() })).max(200).optional().catch(undefined),
+  /** Its open cards that ask you to decide, oldest first. With `REMOTE_FEATURE_COMPANION_THREADS`. */
+  decides: z.array(z.object({ id: z.string().max(100), title: z.string().max(500), at: z.number() })).max(50).optional().catch(undefined),
+  /** The threads you follow or stopped following yourself, by their root's key. With `REMOTE_FEATURE_COMPANION_THREADS`. */
+  follows: z.record(z.string().max(200), z.boolean()).optional().catch(undefined),
   /**
-   * It waits for your answer itself: an open question, or an unread card that asks you to decide. `state` is then
+   * It waits for your answer itself: an open question, or a card that asks you to decide. `state` is then
    * `needs-you`. Left out when it doesn't, and by a computer from before.
    */
   asks: z.boolean().optional(),
@@ -371,6 +380,12 @@ export const RemoteCompanion = z.object({
   appearance: z.enum(['face', 'initial']).optional(),
   body: z.enum(COMPANION_BODIES).optional(),
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]).optional(),
+  /** Simple chat, or Detailed; with `REMOTE_FEATURE_COMPANION_SIMPLE`. A style this app doesn't know reads as left out: Detailed. */
+  chatStyle: z.enum(CHAT_STYLES).optional().catch(undefined),
+  /** The name of the canvas beside its chat on the computer. Left out when it has none. */
+  canvasName: z.string().max(MAX_CANVAS_NAME).optional().catch(undefined),
+  /** Its projects by folder and name, so a line can say "Looked at your diary". With `REMOTE_FEATURE_COMPANION_SIMPLE`, only in Simple chat. */
+  projectNames: z.array(z.object({ root: z.string().max(1024), name: z.string().max(200) })).max(100).optional().catch(undefined),
 });
 export type RemoteCompanion = z.infer<typeof RemoteCompanion>;
 
@@ -1233,8 +1248,11 @@ export const remoteContract = {
     'companion.activity': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ today: z.number(), week: z.number(), brief: z.object({ schedule: z.string().max(200), last: z.number().nullable(), working: z.boolean() }).optional() }) },
     'companion.lookNow': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ held: z.string().nullable() }) },
     /** Answers one of a companion's suggestions: Start sends it to the companion, Not now and Never put it away. */
-    /** Answers one of a companion's questions (ask_user): a choice sends it the answer, Not now moves it under Later. `text` is your own words, with `REMOTE_FEATURE_COMPANION_OWN_ANSWER`. */
-    'companion.question': { params: z.object({ id: z.string().min(1).max(100), questionId: z.string().min(1).max(100), action: z.enum(['answer', 'not-now']), choice: z.string().max(MAX_CHOICE).optional(), text: z.string().trim().min(1).max(MAX_OWN_ANSWER).optional() }), result: z.object({}) },
+    /** Answers one of a companion's questions (ask_user): a choice sends it the answer, Not now moves it under Later. `text` is your own words, with `REMOTE_FEATURE_COMPANION_OWN_ANSWER`. The other actions, and `until`, with `REMOTE_FEATURE_COMPANION_THREADS`. */
+    'companion.question': { params: z.object({ id: z.string().min(1).max(100), questionId: z.string().min(1).max(100), action: z.enum(QUESTION_ACTIONS), choice: z.string().max(MAX_CHOICE).optional(), text: z.string().trim().min(1).max(MAX_OWN_ANSWER).optional(), until: z.number().nullable().optional() }), result: z.object({}) },
+    /** `companions.later` and `companions.follow` from here. With `REMOTE_FEATURE_COMPANION_THREADS`. */
+    'companion.later': { params: z.object({ id: z.string().min(1).max(100), item: z.string().min(1).max(600), until: z.number().nullable().optional() }), result: z.object({}) },
+    'companion.follow': { params: z.object({ id: z.string().min(1).max(100), root: z.string().min(1).max(200), follow: z.boolean() }), result: z.object({}) },
     'companion.suggestion': { params: z.object({ id: z.string().min(1).max(100), suggestionId: z.string().min(1).max(100), action: z.enum(['start', 'not-now', 'never']) }), result: z.object({}) },
     /** A companion's notes, to read: its index, or one topic file by its path (`companionNotes.ts`). With `REMOTE_FEATURE_COMPANIONS`. */
     /** What you asked companions from a session (`@Nova …`) and their answers, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */

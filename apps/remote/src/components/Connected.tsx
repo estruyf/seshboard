@@ -774,7 +774,7 @@ export function Connected({
       usage={<UsageCard usage={usage} offline={listOffline} />}
       onPalette={() => setPalette(true)}
       companionOf={companionNameOf}
-      companions={<CompanionsStrip companions={companions} prompts={merged.prompts} variant={wide ? 'rows' : 'chips'} labelOf={(c) => (multi ? computerOf(c).name || 'Your computer' : undefined)} selectedKey={currentKey} onOpen={(c) => openCompanion(c)} />}
+      companions={<CompanionsStrip companions={companions} variant={wide ? 'rows' : 'chips'} labelOf={(c) => (multi ? computerOf(c).name || 'Your computer' : undefined)} selectedKey={currentKey} onOpen={(c) => openCompanion(c)} />}
     />
   );
   const drawer = drawerMode && (
@@ -791,7 +791,7 @@ export function Connected({
         selectedId={currentKey}
         newOpen={route.kind === 'new'}
         onOpen={pick}
-        companions={<CompanionsStrip companions={companions} prompts={merged.prompts} variant="rows" labelOf={(c) => (multi ? computerOf(c).name || 'Your computer' : undefined)} selectedKey={currentKey} onOpen={(c) => fromDrawer(() => openCompanion(c))} />}
+        companions={<CompanionsStrip companions={companions} variant="rows" labelOf={(c) => (multi ? computerOf(c).name || 'Your computer' : undefined)} selectedKey={currentKey} onOpen={(c) => fromDrawer(() => openCompanion(c))} />}
         onNew={pickNew}
         onHome={pickHome}
         homeOpen={atRoot}
@@ -859,7 +859,7 @@ export function Connected({
       <div className="flex min-w-0 flex-1 flex-col">
         {offering && stripOffer && <PushStrip push={push} onDone={() => setOffer(false)} />}
         {main ? banner : listTopBanner}
-        <div className="min-h-0 flex-1">{main ?? <Home sessions={merged} usage={usage} offline={listOffline} computerOf={computerOf} labels={multi} onOpen={showSession} onNew={() => startNew()} onRefresh={refresh} lead={viewLead} companions={<CompanionsStrip companions={companions} prompts={merged.prompts} variant="chips" onOpen={(c) => openCompanion(c)} />} />}</div>
+        <div className="min-h-0 flex-1">{main ?? <Home sessions={merged} usage={usage} offline={listOffline} computerOf={computerOf} labels={multi} onOpen={showSession} onNew={() => startNew()} onRefresh={refresh} lead={viewLead} companions={<CompanionsStrip companions={companions} variant="chips" onOpen={(c) => openCompanion(c)} />} />}</div>
       </div>
       {drawer}
       {overlays}

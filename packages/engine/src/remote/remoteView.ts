@@ -13,6 +13,8 @@ import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenu
   type NamedCompanion,
   type RemoteCompanion,
   companionAsks,
+  companionCanvasName,
+  MAX_CANVAS_NAME,
   companionProjectsLine,
   type PipelineRunState,
   type RemoteRunState,
@@ -218,7 +220,7 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
   const listedIds = new Set(sessions.map((s) => s.id));
   const orchestrators = {
     ...(options.orchestrators ? { orchestrators: remoteOrchestrators(options.orchestrators, listedIds) } : {}),
-    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames, options.remoteStarted, prompts, jobFollowUps(options, flags), (id) => flags.get(id)?.companionNews === 'decision', (id) => {
+    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames, options.remoteStarted, prompts, jobFollowUps(options, flags), (id) => {
           const summary = flags.get(id);
           return summary ? jobDoneAt(summary) : null;
         }) } : {}),
@@ -274,7 +276,6 @@ export function jobFollowUps(options: Pick<ListOptions, 'looseEnds' | 'catchUp' 
 /**
  * The companions as a phone gets them: their projects by name, their own session's state lifted by what the sessions
  * they started need of you, and those sessions' ids. No folders. `followUps`: what each job here still has pending.
- * `decides`: whether a companion's chat has an unread card that asks you to decide.
  */
 export function remoteCompanions(
   companions: readonly NamedCompanion[],
@@ -283,7 +284,6 @@ export function remoteCompanions(
   remoteStarted?: (key: string) => RemoteStarted | null,
   prompts: readonly Pick<RemotePrompt, 'sessionId'>[] = [],
   followUps: JobFollowUps = () => null,
-  decides: (chatId: string) => boolean = () => false,
   doneAtOf: (sessionId: string) => number | null = () => null,
 ): RemoteCompanion[] {
   const local = new Map(sessions.map((s) => [s.id, s.status]));
@@ -303,7 +303,7 @@ export function remoteCompanions(
     const working = started.filter((id) => statusOf(id) === 'working').length;
     const needsYou = started.filter((id) => statusOf(id) === 'needs-you').length;
     const own = c.sessionId ? local.get(c.sessionId) : undefined;
-    const asks = companionAsks(c, c.sessionId !== null && decides(c.sessionId));
+    const asks = companionAsks(c);
     const state = own === 'needs-you' || needsYou || asks ? 'needs-you' : own === 'working' ? 'working' : 'idle';
     return {
       id: c.id,
@@ -334,12 +334,19 @@ export function remoteCompanions(
         return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.summary ? { summary: s.summary } : {}), ...(s.pr ? { pr: s.pr } : {}), ...(followUp ? { followUp } : {}), ...(doneAt !== null ? { doneAt } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
       }),
       suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
-      questions: (c.questions ?? []).slice(-50).map((q) => ({ id: q.id, job: q.job, question: q.question, ...(q.context ? { context: q.context } : {}), choices: q.choices, askedAt: q.askedAt, later: q.state === 'later' })),
+      questions: (c.questions ?? []).slice(-50).map((q) => ({ id: q.id, job: q.job, question: q.question, ...(q.context ? { context: q.context } : {}), choices: q.choices, ...(q.details ? { details: q.details } : {}), ...(q.recommended === undefined ? {} : { recommended: q.recommended }), askedAt: q.askedAt, later: q.state === 'later', ...(q.laterUntil == null ? {} : { laterUntil: q.laterUntil }) })),
+      ...(c.handled?.length ? { handled: c.handled.slice(0, 50).map((q) => ({ id: q.id, job: q.job, question: q.question, choices: q.choices, answer: q.answer, askedAt: q.askedAt, handledAt: q.handledAt })) } : {}),
+      ...(c.later?.length ? { later: c.later.slice(-200) } : {}),
+      ...(c.decides?.length ? { decides: c.decides.slice(-50).map((d) => ({ ...d, title: d.title.slice(0, 500) })) } : {}),
+      ...(Object.keys(c.follows ?? {}).length ? { follows: c.follows } : {}),
       ...(asks ? { asks } : {}),
       newsAt: c.newsAt ?? null,
       appearance: c.appearance,
       body: c.body,
       color: c.color,
+      chatStyle: c.chatStyle ?? 'detailed',
+      ...(c.canvas ? { canvasName: companionCanvasName(c.canvas).slice(0, MAX_CANVAS_NAME) } : {}),
+      ...(c.chatStyle === 'simple' ? { projectNames: (c.projects ?? [...projectNames.keys()]).slice(0, 100).map((root) => ({ root, name: (projectNames.get(root) ?? lastSegment(root)).slice(0, 200) })) } : {}),
     };
   });
 }

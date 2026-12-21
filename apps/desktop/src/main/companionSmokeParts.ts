@@ -1,0 +1,149 @@
+import type { BrowserWindow } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import type { CompanionsSmoke } from './companionsSmoke.ts';
+import { setFieldValue, until, waitInPage } from './pageDriver.ts';
+
+// What the steps of a companion's two chat styles share: making the companion, switching its style, writing what its
+// agent would have written, and taking it away again.
+
+export const js = (win: BrowserWindow, code: string) => win.webContents.executeJavaScript(code);
+
+export const lines = <T>(file: string): T[] => {
+  try {
+    return readFileSync(file, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as T);
+  } catch {
+    return [];
+  }
+};
+
+export type Started = { kind: string; sessionId: string; cwd: string; appendSystem?: string; text?: string };
+export type Answered = { sessionId: string; tool: string; result: { text: string; error?: boolean } };
+
+/** The companion a step made. Filled as it goes, so the cleanup knows how far it came. */
+export interface MadeCompanion {
+  name: string;
+  ownId: string;
+  ownFolder: string;
+  /** Its one project, the last the picker lists. */
+  root: string;
+  /** The folder of the canvas put in that project. */
+  canvasDir: string;
+}
+
+export const companionRow = (name: string) => `document.querySelector('[data-sidebar-companions] [data-companion-row="${name}"]')`;
+
+/**
+ * New companion › Personal, with one project, that project's reading list as its canvas, and Starting sessions without
+ * a card, so its jobs run by themselves. Answers what its session started with, or what went wrong.
+ */
+export async function makePersonal(win: BrowserWindow, deps: CompanionsSmoke, made: MadeCompanion): Promise<Started | string> {
+  const row = companionRow(made.name);
+  const name = made.name;
+  const dialog = `document.querySelector('[data-companion-dialog]')`;
+  const beforeStarts = lines(deps.logs.starts).length;
+  const starts = () => lines<Started>(deps.logs.starts).slice(beforeStarts);
+  // Personal, its name, its project and the rest as it comes. Starting sessions needs no card, so the jobs run by themselves.
+  if (!(await deps.paletteCommand('New companion', 'new-companion'))) return 'the palette did not run New companion…';
+  if (!(await waitInPage(win, `!!${dialog}?.querySelector('[data-companion-purpose="personal"]')`, 3_000))) return 'New companion did not ask what it is for';
+  await js(win, `${dialog}.querySelector('[data-companion-purpose="personal"]').click()`);
+  const next = async (step: number) => {
+    await js(win, `${dialog}.querySelector('[data-companion-next]').click()`);
+    return waitInPage(win, `${dialog}?.dataset.companionStep === '${step}'`, 3_000);
+  };
+  if (!(await next(2))) return 'Next did not go to its name';
+  await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
+  if (!(await next(3))) return 'Next did not go to its projects';
+  await js(win, `${dialog}.querySelector('[data-companion-project-picker]').click()`);
+  const option = `[...document.querySelectorAll('[data-prompt-project]')].at(-1)`;
+  if (!(await waitInPage(win, `!!${option}`, 3_000))) return 'the project picker lists no projects';
+  const root = (await js(win, `${option}.dataset.promptProject`)) as string;
+  // The project's canvas is there before the project is picked: that is when the wizard reads the list.
+  const fixture = process.env.SESHBOARD_SMOKE_LIST_CANVAS;
+  if (!fixture || !existsSync(fixture)) return 'the list canvas of the smoke run is missing';
+  made.canvasDir = join(root, '.seshboard', 'canvases', 'reading-list');
+  mkdirSync(made.canvasDir, { recursive: true });
+  copyFileSync(fixture, join(made.canvasDir, 'canvas.mjs'));
+  made.root = root;
+  await js(win, `${option}.click()`);
+  await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await waitInPage(win, `!document.querySelector('[data-project-multi-search]')`, 2_000);
+  // Its canvas: the project's, offered once the project is picked; Open it with the chat is on.
+  if (!(await waitInPage(win, `!!${dialog}.querySelector('[data-companion-canvas-select]:not(:disabled)')`, 3_000))) return 'New companion has no field for its canvas';
+  const select = `${dialog}.querySelector('[data-companion-canvas-select]')`;
+  const listed = `[...document.querySelectorAll('[data-select-list] [data-option-value]')].find((o) => /reading-list/.test(o.dataset.optionValue))`;
+  await js(win, `${select}.click()`);
+  if (!(await waitInPage(win, `!!${listed}`, 5_000))) return 'New companion does not offer the project’s canvas';
+  await js(win, `${listed}.click()`);
+  if (!(await waitInPage(win, `${dialog}.querySelector('[data-companion-canvas]').dataset.companionCanvas === 'reading-list' && !!${dialog}.querySelector('[data-companion-canvas-open]')`, 2_000))) return 'picking its canvas did not take, with Open it with the chat';
+  await deps.shotBoth('companion-new-canvas');
+  if (!(await next(4)) || !(await next(5))) return 'Next did not go to how much it does on its own';
+  await js(win, `${dialog}.querySelector('[data-companion-preset="sessions"]').click()`);
+  if (!(await next(6))) return 'Next did not go to how it works for you';
+  await js(win, `${dialog}.querySelector('[data-companion-wizard-mode="on-demand"]').click()`);
+  await js(win, `${dialog}.querySelector('[data-companion-save]').click()`);
+  if (!(await waitInPage(win, `!${dialog} && !!${row}`, 8_000))) return 'Create did not show the companion in the sidebar';
+  if (!(await until(() => starts().some((l) => l.kind === 'companion'), 5_000))) return 'the companion’s session did not start';
+  const own = starts().find((l) => l.kind === 'companion')!;
+  made.ownId = own.sessionId;
+  made.ownFolder = own.cwd;
+  return own;
+}
+
+/** Its chat style, saved in Settings › Companions; null once its chat shows it. */
+export async function setChatStyle(win: BrowserWindow, deps: CompanionsSmoke, made: MadeCompanion, value: 'simple' | 'detailed', shoot = false): Promise<string | null> {
+  const row = companionRow(made.name);
+  await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+  if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-edit]')`, 2_000))) return 'its row has no Edit…';
+  await js(win, `document.querySelector('[role=menu] [data-companion-edit]').click()`);
+  const card = `document.querySelector('[data-settings-page="companions"] [data-companion-settings]')`;
+  const choice = `${card}?.querySelector('[data-companion-chat-style="${value}"]')`;
+  if (!(await waitInPage(win, `!!${choice}`, 5_000))) return 'Settings › Companions has no Chat style';
+  await js(win, `${choice}.click()`);
+  const save = `document.querySelector('[data-companion-settings-save]')`;
+  if (!(await waitInPage(win, `!!${save} && !${save}.disabled`, 3_000))) return 'Chat style offers no Save';
+  await js(win, `${choice}.scrollIntoView({ block: 'center' })`);
+  if (shoot) await deps.shotBoth('companion-settings-chat-style');
+  await js(win, `${save}.click()`);
+  await waitInPage(win, `!${save} || ${save}.disabled`, 5_000);
+  await js(win, "document.querySelector('[data-close-settings]').click()");
+  await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000);
+  return (await waitInPage(win, `!!document.querySelector('[data-current-session="${made.ownId}"] [data-transcript][data-chat-style="${value}"]')`, 5_000)) ? null : `saving ${value} in Settings did not change its chat`;
+}
+
+/** What an agent would have written, one after the other in time. `from`: where the next records start. */
+export function transcriptWriter() {
+  let at = Date.now();
+  const record = (type: 'user' | 'assistant', content: unknown) => ({ type, uuid: randomUUID(), content, timestamp: new Date((at += 20_000)).toISOString() });
+  const call = (tool: string, input: unknown, result: string, error = false) => {
+    const id = `toolu_${randomUUID().replaceAll('-', '').slice(0, 20)}`;
+    return [record('assistant', [{ type: 'tool_use', id, name: tool, input }]), record('user', [{ type: 'tool_result', tool_use_id: id, content: result, ...(error ? { is_error: true } : {}) }])];
+  };
+  const say = (text: string) => record('assistant', [{ type: 'text', text }]);
+  return { record, call, say, from: (ago: number) => void (at = Date.now() - ago) };
+}
+
+/** Takes the companion away again, with its canvas and whatever dialog a failed step left open. */
+export async function removeCompanion(win: BrowserWindow, deps: CompanionsSmoke, made: MadeCompanion): Promise<void> {
+  const row = companionRow(made.name);
+  const { ownId, ownFolder } = made;
+  if (made.canvasDir) rmSync(made.canvasDir, { recursive: true, force: true });
+  await js(win, `[...document.querySelectorAll('[data-companion-dialog] button')].find((b) => b.innerText.trim() === 'Cancel')?.click()`).catch(() => {});
+  if (ownId) {
+    await js(win, `${row}?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+    if (await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-delete]')`, 2_000)) {
+      await js(win, `document.querySelector('[role=menu] [data-companion-delete]').click()`);
+      if (await waitInPage(win, `!!document.querySelector('[data-companion-delete-confirm]')`, 2_000)) await js(win, `document.querySelector('[data-companion-delete-confirm] [data-confirm]').click()`);
+      await waitInPage(win, `!${row}`, 5_000);
+    }
+    deps.host(ownId, ownFolder, 'closed');
+  }
+}
+
+/** A page expression that scrolls a companion's chat to its top or its end: the list renders only what is near its view. */
+// A wheel turn first, as you would scroll: the conversation follows its end until you scroll away from it.
+export const scrollExpr = (chat: string, where: 'top' | 'end') => `(() => { const el = ${chat}?.querySelector('[data-transcript]'); if (!el) return; el.dispatchEvent(new WheelEvent('wheel', { deltaY: ${where === 'top' ? -120 : 120}, bubbles: true })); el.scrollTop = ${where === 'top' ? '0' : 'el.scrollHeight'}; })()`;

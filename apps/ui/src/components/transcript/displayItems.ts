@@ -1,4 +1,4 @@
-import { parsePeerMessage, skimMarks, VISUAL_TOOL, type CompanionAsk, type CompanionRelay, type ImageRef, type McpAppCall, type PeerMessage, type PermissionRequest, type TranscriptMessage } from '@seshboard/protocol/client';
+import { parsePeerMessage, skimMarks, VISUAL_TOOL, type CompanionAsk, type CompanionRelay, type ImageRef, type McpAppCall, type PeerMessage, type PermissionRequest, type SimpleRow, type TranscriptMessage } from '@seshboard/protocol/client';
 import { withBlocked, type BlockedNotice } from '@seshboard/protocol/bridge';
 import type { AnsweredQuestion } from '../../state/companionQuestions.ts';
 import { answeredQuestions } from './questionAnswers.ts';
@@ -238,7 +238,12 @@ export type CompanionRelayItem = { kind: 'companion-relay'; key: string; at: num
 export type CompanionCardItem = { kind: 'companion-card'; key: string; at: number; card: import('@seshboard/protocol/client').CompanionCard };
 /** Seshboard stopped a call of the agent's (`blocked.ts`): the card that fixes it, under the call (`withBlockedCards`). */
 export type BlockedItem = { kind: 'blocked'; key: string; at: number | null; notice: BlockedNotice };
-export type RenderItem = DisplayItem | ActivityGroup | BlockedItem | CompanionAskItem | CompanionQuestionItem | CompanionRelayItem | CompanionCardItem;
+/**
+ * A row of Simple chat that has no item of its own (`simpleItems.ts`): a plain line for a run of steps, a background
+ * job, a question, a canvas's change, or a turn opened with Details. Its messages and cards stay the items they are.
+ */
+export type SimpleItem = { kind: 'simple'; key: string; at: number | null; row: SimpleRow<RenderItem> };
+export type RenderItem = DisplayItem | ActivityGroup | BlockedItem | CompanionAskItem | CompanionQuestionItem | CompanionRelayItem | CompanionCardItem | SimpleItem;
 
 /** The items with each reason's card right under the call (or the run of steps) it stopped, whichever way the steps show. */
 export const withBlockedCards = (items: readonly RenderItem[], notices: readonly BlockedNotice[]): RenderItem[] =>

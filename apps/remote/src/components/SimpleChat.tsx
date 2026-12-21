@@ -1,0 +1,454 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Check, CircleAlert, Copy, ImageIcon, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Paperclip, X } from 'lucide-react';
+import { COMPANION_COLORS, isCompanionColor, plainJobLine, suggestionRow, TRY_AGAIN, type BlockedNotice, type CanvasChangeCall, type PlainPlaces, type RemotePrompt, type SimpleQuestion } from '@seshboard/protocol/remote-client';
+import type { ListedCompanion } from '../lib/companions.ts';
+import { age } from '../lib/groups.ts';
+import { replyLabel } from '../lib/quickReply.ts';
+import type { PhoneJob } from '../lib/companionReplies.ts';
+import { simplePhoneGap, simplePhoneJob, simplePhoneRows, simpleTurnItems, simpleWords, type SimplePhoneRow } from '../lib/simpleChat.ts';
+import type { TranscriptItem } from '../lib/steps.ts';
+import type { resultsByCall, Streaming } from '../lib/transcript.ts';
+import { answer } from './answer.ts';
+import { BlockedCard } from './BlockedCard.tsx';
+import { BoxFace, useDark } from './CompanionParts.tsx';
+import type { Client } from './Connected.tsx';
+import { LinkedText } from './LinkedText.tsx';
+import { Markdown, StreamingMarkdown } from './Markdown.tsx';
+import { ItemView } from './MessageView.tsx';
+import { approvalTextFrom, PromptBody } from './PermissionCard.tsx';
+import { PhoneVisual } from './PhoneVisual.tsx';
+import { toast } from './Toasts.tsx';
+import { Button } from './ui.tsx';
+
+/*
+ * Simple chat on the phone (a companion's Chat style): bubbles, one plain line for what it did, its jobs on one line
+ * and its questions with chips. The rows come from `lib/simpleChat.ts`; a long press on a bubble has its time, Details
+ * and Copy.
+ */
+
+/** What the session's view knows and does for Simple chat. */
+export interface PhoneSimpleChat {
+  companion: ListedCompanion;
+  places: PlainPlaces;
+  jobs: readonly PhoneJob[];
+  /** Every prompt of this computer: a job's shows under its line. */
+  prompts: readonly RemotePrompt[];
+  client: Client;
+  /** Claude Code's guess at your next message, for the chip under the last reply. */
+  suggestion: string | null;
+  timeOf: (key: string) => number | null;
+  send: (text: string) => Promise<void>;
+  answerQuestion: ((id: string, answer: { choice: string } | null) => Promise<boolean>) | null;
+  /** Opens a job's thread, full screen. */
+  openJob: (id: string) => void;
+  onRefresh: () => void;
+  computer: string | undefined;
+}
+
+type Bubble = Extract<SimplePhoneRow, { kind: 'bubble' }>;
+
+const LONG_PRESS = 450;
+
+/** A long press with a finger (it moves less than a scroll does), or a right click. */
+function useLongPress(onPress: () => void) {
+  const timer = useRef<number | null>(null);
+  const from = useRef({ x: 0, y: 0 });
+  const fired = useRef(false);
+  const stop = () => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
+  };
+  useEffect(() => stop, []);
+  return {
+    onPointerDown: (event: ReactPointerEvent) => {
+      fired.current = false;
+      if (event.pointerType === 'mouse' || !event.isPrimary) return;
+      from.current = { x: event.clientX, y: event.clientY };
+      stop();
+      timer.current = window.setTimeout(() => {
+        fired.current = true;
+        onPress();
+      }, LONG_PRESS);
+    },
+    onPointerMove: (event: ReactPointerEvent) => Math.hypot(event.clientX - from.current.x, event.clientY - from.current.y) > 8 && stop(),
+    onPointerUp: stop,
+    onPointerCancel: stop,
+    // Android sends one at the end of its own long press; the timer has been there already.
+    onContextMenu: (event: React.MouseEvent) => {
+      event.preventDefault();
+      stop();
+      if (!fired.current) onPress();
+      fired.current = true;
+    },
+    // Letting go of a long press on a link doesn't open it.
+    onClickCapture: (event: React.MouseEvent) => {
+      if (!fired.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      fired.current = false;
+    },
+  };
+}
+
+const sentAt = (at: number) => new Date(at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** Where its lines start: past its face, so they line up with its bubbles. */
+const INDENT = 'ml-8.5';
+
+function Face({ chat, shown, state = 'default' }: { chat: PhoneSimpleChat; shown: boolean; state?: 'default' | 'question' | 'working' }) {
+  return (
+    <span className="flex size-6.5 shrink-0 items-center justify-center self-end" data-simple-face={shown || undefined}>
+      {shown && <BoxFace companion={chat.companion} state={state === 'default' ? 'done' : state} size={24} />}
+    </span>
+  );
+}
+
+function TheirBubble({ children, tail, ...rest }: { children: ReactNode; tail: boolean } & Omit<React.ComponentProps<'div'>, 'className'>) {
+  return (
+    <div {...rest} className={`max-w-full min-w-0 rounded-2xl px-3.5 py-2 text-body [overflow-wrap:anywhere] ${tail ? 'rounded-bl-md' : ''}`} data-simple-bubble="companion">
+      {children}
+    </div>
+  );
+}
+
+/** A long press's row under a bubble: when it was sent, Details and Copy. */
+function BubbleActions({ at, text, details, onClose }: { at: number | null; text: string; details: { open: boolean; toggle: () => void } | null; onClose: () => void }) {
+  const button = 'flex min-h-9 items-center gap-1 rounded-lg px-2 text-ui text-text active:bg-selected pointer-fine:min-h-7 pointer-fine:hover:bg-border/45';
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-1 text-meta text-muted" data-simple-actions>
+      {at !== null && <span className="px-1 tabular-nums" data-simple-time>{sentAt(at)}</span>}
+      {details && (
+        <button type="button" aria-expanded={details.open} onClick={() => (details.toggle(), onClose())} className={button} data-simple-details-toggle>
+          {details.open ? 'Hide details' : 'Details'}
+        </button>
+      )}
+      {text && (
+        <button
+          type="button"
+          onClick={() => {
+            void navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast("Couldn't copy", { tone: 'error' }));
+            onClose();
+          }}
+          className={button}
+        >
+          <Copy className="size-3.5" aria-hidden />
+          Copy
+        </button>
+      )}
+    </p>
+  );
+}
+
+/** The same row without a long press: for a keyboard, a screen reader and a mouse. */
+function MoreButton({ open, onClick }: { open: boolean; onClick: () => void }) {
+  return (
+    <button type="button" aria-label="Time, details and copy" aria-expanded={open} onClick={onClick} className="pointer-events-none flex size-7 shrink-0 items-center justify-center self-center rounded-md text-muted opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 pointer-fine:group-hover/bubble:pointer-events-auto pointer-fine:group-hover/bubble:opacity-100 pointer-fine:hover:bg-border/45" data-simple-more>
+      <MoreHorizontal className="size-4" aria-hidden />
+    </button>
+  );
+}
+
+function BubbleRow({ chat, row, results, held, onHold, opened, onToggle }: { chat: PhoneSimpleChat; row: Bubble; results: ReturnType<typeof resultsByCall>; held: boolean; onHold: (key: string | null) => void; opened: boolean; onToggle: (turn: string) => void }) {
+  const press = useLongPress(() => onHold(row.key));
+  const item = row.item;
+  const mine = item.kind === 'message' ? simpleWords(item) : null;
+  const text = mine ? mine.text : item.kind === 'text' ? item.text : '';
+  const actions = held && <BubbleActions at={row.at} text={text} details={row.details ? { open: opened, toggle: () => onToggle(row.turn) } : null} onClose={() => onHold(null)} />;
+  const more = <MoreButton open={held} onClick={() => onHold(held ? null : row.key)} />;
+  if (mine) {
+    return (
+      <div className="flex flex-col items-end">
+        <h2 className="sr-only">You</h2>
+        <div className="group/bubble flex max-w-full min-w-0 justify-end gap-1">
+          {more}
+          <div {...press} className="max-w-[82vw] min-w-0 rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-body text-on-accent [overflow-wrap:anywhere] sm:max-w-xl" data-simple-bubble="you" data-quote-source>
+            {mine.text && <p className="whitespace-pre-wrap"><LinkedText text={mine.text} /></p>}
+            {mine.pictures > 0 && <p className="flex items-center gap-1.5 text-ui"><ImageIcon className="size-3.5 shrink-0" aria-hidden />{mine.pictures === 1 ? 'A picture' : `${mine.pictures} pictures`}</p>}
+            {mine.attached.map((title) => <p key={title} className="flex min-w-0 items-center gap-1.5 text-ui"><Paperclip className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{title}</span></p>)}
+          </div>
+        </div>
+        {actions}
+      </div>
+    );
+  }
+  return (
+    <div>
+      <h2 className="sr-only">{chat.companion.name}</h2>
+      <div className="group/bubble flex min-w-0 items-end gap-2">
+        <Face chat={chat} shown={row.face} />
+        <div className="max-w-[85%] min-w-0">
+          <TheirBubble {...press} tail={row.face} data-quote-source>
+            {item.kind === 'text' ? <Markdown text={item.text} /> : null}
+          </TheirBubble>
+        </div>
+        {more}
+      </div>
+      {actions && <div className={INDENT}>{actions}</div>}
+    </div>
+  );
+}
+
+/** A question in a bubble of its own; while it waits, its choices as chips under it. A tap answers it. */
+function QuestionRow({ chat, row }: { chat: PhoneSimpleChat; row: Extract<SimplePhoneRow, { kind: 'question' }> }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const open = row.open;
+  const pick = async (question: SimpleQuestion, choice: string | null) => {
+    if (busy !== null || !chat.answerQuestion) return;
+    setBusy(choice ?? '');
+    await chat.answerQuestion(question.id, choice === null ? null : { choice });
+    setBusy(null);
+  };
+  const chip = 'inline-flex min-h-10 max-w-full min-w-0 items-center gap-1.5 rounded-full border px-4 text-ui disabled:opacity-50 enabled:active:bg-selected pointer-fine:min-h-8 pointer-fine:px-3 pointer-fine:enabled:hover:bg-border/45';
+  return (
+    <div data-simple-question={open?.id ?? 'answered'}>
+      <div className="flex items-end gap-2">
+        <Face chat={chat} shown={row.face} state={open ? 'question' : 'default'} />
+        <div className="max-w-[85%] min-w-0">
+          <TheirBubble tail={row.face}>
+            <p>{row.text}</p>
+            {open?.context && <p className="mt-0.5 text-ui text-muted">{open.context}</p>}
+          </TheirBubble>
+        </div>
+      </div>
+      {open && (
+        <div className={`mt-2 flex flex-wrap gap-1.5 ${INDENT}`} role="group" aria-label={row.text}>
+          {open.choices.map((choice) => (
+            <button key={choice} type="button" disabled={busy !== null || !chat.answerQuestion} aria-busy={busy === choice || undefined} onClick={() => void pick(open, choice)} className={`${chip} border-edge bg-card text-text`} data-simple-choice={choice}>
+              {busy === choice && <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />}
+              <span className="truncate">{choice}</span>
+            </button>
+          ))}
+          {!open.later && (
+            <button type="button" disabled={busy !== null || !chat.answerQuestion} aria-busy={busy === '' || undefined} onClick={() => void pick(open, null)} className={`${chip} border-transparent text-muted`} data-simple-choice-later>
+              Not now
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** What a job waits on, right under its line: the session's own card in plain words, with the exact request under Details. */
+function JobAsk({ chat, prompt, title }: { chat: PhoneSimpleChat; prompt: RemotePrompt; title: string }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <section aria-label={`${chat.companion.name} needs you`} className="mt-1.5 rounded-xl border-2 border-warn bg-card p-3" data-remote-prompt={prompt.requestId} data-simple-job-ask>
+      <PromptBody
+        prompt={prompt}
+        disabled={busy || !chat.client}
+        loadText={approvalTextFrom(chat.client, prompt.requestId)}
+        computer={chat.computer}
+        agent={chat.companion.name}
+        plain={chat.places}
+        respond={async (decision) => {
+          if (!chat.client || busy) return;
+          setBusy(true);
+          const result = await answer(chat.client, prompt, decision, title);
+          setBusy(false);
+          if (result === 'gone') chat.onRefresh();
+        }}
+      />
+    </section>
+  );
+}
+
+/** A job in the background: one muted line with Details, and what it waits on right under it. */
+function JobLine({ chat, id, queued, now }: { chat: PhoneSimpleChat; id: string; queued: ReadonlyMap<string, string>; now: number }) {
+  const job = simplePhoneJob(id, chat.jobs, queued, chat.companion);
+  if (!job) return null;
+  const { state, text } = plainJobLine(job);
+  const icon =
+    state === 'running' ? <LoaderCircle className="size-3.5 animate-[spin_2s_linear_infinite] motion-reduce:animate-none" aria-hidden />
+    : state === 'done' ? <Check className="size-3.5" aria-hidden />
+    : state === 'waiting' ? <MessageCircleQuestion className="size-3.5 text-warn" aria-hidden />
+    : <CircleAlert className="size-3.5" aria-hidden />;
+  const prompt = state === 'waiting' ? chat.prompts.find((p) => p.sessionId === id) : undefined;
+  const ago = age(job.at, now);
+  return (
+    <div className={INDENT} data-simple-job={id} data-simple-job-state={state}>
+      <div className={`flex min-w-0 items-start gap-1.5 text-ui ${state === 'failed' ? 'text-warn' : 'text-muted'}`}>
+        <span className="flex h-7 shrink-0 items-center">{icon}</span>
+        <span className="min-w-0 py-1 [overflow-wrap:anywhere]">
+          {text}
+          {state === 'done' && <span className="text-faint"> · {/^\d/.test(ago) ? `${ago} ago` : ago}</span>}
+        </span>
+        {state !== 'running' && (
+          <button type="button" onClick={() => chat.openJob(id)} className="-my-1 flex min-h-9 shrink-0 items-center rounded-lg px-2 text-ui text-text active:bg-selected pointer-fine:my-0 pointer-fine:min-h-7 pointer-fine:hover:bg-border/45" data-simple-job-details={id}>
+            Details
+          </button>
+        )}
+      </div>
+      {prompt && <JobAsk key={prompt.requestId} chat={chat} prompt={prompt} title={job.title} />}
+    </div>
+  );
+}
+
+/**
+ * What a canvas's action changed (docs/canvases.md): what it says, drawn as text. The canvas is on the computer, so
+ * there is no Show or Undo here.
+ */
+export function PhoneCanvasChange({ call, color }: { call: CanvasChangeCall; /** The companion's, for its dot. */ color: string | null }) {
+  const { change } = call;
+  return (
+    <section aria-label={change.title} className="max-w-md rounded-xl border border-border bg-card px-3.5 py-2.5" data-canvas-change-card={call.callId}>
+      <div className="flex min-w-0 items-start gap-2">
+        <span className="mt-2 size-2 shrink-0 rounded-full bg-accent-ink" style={color ? { background: color } : undefined} aria-hidden />
+        <h3 className="min-w-0 flex-1 text-body font-semibold [overflow-wrap:anywhere]">{change.title}</h3>
+        <span className="mt-0.5 flex shrink-0 items-center gap-1 text-meta text-muted">
+          <Check className="size-3 text-ok" aria-hidden /> in the canvas
+        </span>
+      </div>
+      {change.lines.length > 0 && (
+        <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 pl-4 text-ui">
+          {change.lines.map((line, i) => (
+            <div key={i} className="contents">
+              <dt className="max-w-32 font-medium text-muted [overflow-wrap:anywhere]">{line.label}</dt>
+              <dd className="min-w-0 [overflow-wrap:anywhere]">
+                {line.before && <del className="block text-muted line-through" data-canvas-change-before><span className="sr-only">Was: </span>{line.before}</del>}
+                {line.after && <ins className="block no-underline" data-canvas-change-after>{line.after}</ins>}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}
+
+/** The whole conversation in Simple chat, and what the companion is writing now. */
+export function SimpleConversation({ chat, items, results, blocked, streaming, working, slow, flash, now }: {
+  chat: PhoneSimpleChat;
+  items: readonly TranscriptItem[];
+  results: ReturnType<typeof resultsByCall>;
+  blocked: readonly BlockedNotice[];
+  streaming: Streaming;
+  working: boolean;
+  /** The agent's service is slow to answer: said in plain words next to the dots. */
+  slow: boolean;
+  /** The item a jump went to. */
+  flash: string | null;
+  now: number;
+}) {
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const [held, setHeld] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const dark = useDark();
+  const color = COMPANION_COLORS[isCompanionColor(chat.companion.color) ? chat.companion.color : 'violet'][dark ? 'dark' : 'light'];
+  const { rows, queued } = useMemo(
+    () => simplePhoneRows(items, { companion: chat.companion, results, places: chat.places, opened, blocked, timeOf: chat.timeOf }),
+    [items, chat.companion, results, chat.places, opened, blocked, chat.timeOf],
+  );
+  // A tap anywhere else puts a bubble's row away.
+  useEffect(() => {
+    if (held === null) return;
+    const away = (event: PointerEvent) => !(event.target as HTMLElement).closest('[data-simple-actions],[data-simple-more]') && setHeld(null);
+    window.addEventListener('pointerdown', away);
+    return () => window.removeEventListener('pointerdown', away);
+  }, [held]);
+  const toggle = (turn: string) => setOpened((now) => (now.has(turn) ? new Set([...now].filter((t) => t !== turn)) : new Set([...now, turn])));
+  const send = async (text: string) => {
+    if (sending) return;
+    setSending(true);
+    try {
+      await chat.send(text);
+    } catch (error) {
+      toast((error as Error).message, { tone: 'error' });
+    } finally {
+      setSending(false);
+    }
+  };
+  const asksYou = chat.prompts.some((p) => p.sessionId === chat.companion.sessionId);
+  const suggested = !working && !asksYou && chat.suggestion ? { text: chat.suggestion, key: suggestionRow(rows) } : null;
+  const view = (row: SimplePhoneRow): ReactNode => {
+    switch (row.kind) {
+      case 'bubble':
+        return (
+          <>
+            <BubbleRow chat={chat} row={row} results={results} held={held === row.key} onHold={setHeld} opened={opened.has(row.turn)} onToggle={toggle} />
+            {suggested?.key === row.key && (
+              <div className={`mt-2 ${INDENT}`}>
+                <button type="button" disabled={sending || !chat.client} onClick={() => void send(suggested.text)} aria-label={`Send suggested reply: ${suggested.text}`} className="inline-flex min-h-10 max-w-full items-center rounded-full border border-edge bg-card px-4 text-ui enabled:active:bg-selected disabled:opacity-50 pointer-fine:min-h-8 pointer-fine:px-3" data-simple-suggestion>
+                  <span className="truncate">{replyLabel(suggested.text)}</span>
+                </button>
+              </div>
+            )}
+          </>
+        );
+      case 'plain':
+        return (
+          <div className={`flex min-w-0 items-center gap-1.5 text-ui text-muted ${INDENT}`} data-simple-line={row.line.retry ? 'retry' : 'done'}>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{row.line.text}</span>
+            {row.line.retry && (
+              <Button size="md" disabled={working || sending || !chat.client} onClick={() => void send(TRY_AGAIN)} data-simple-retry>
+                Retry
+              </Button>
+            )}
+            {row.details && (
+              <button type="button" aria-expanded={opened.has(row.turn)} onClick={() => toggle(row.turn)} className="flex min-h-9 shrink-0 items-center rounded-lg px-2 text-text active:bg-selected pointer-fine:min-h-7" data-simple-details-toggle>
+                Details
+              </button>
+            )}
+          </div>
+        );
+      case 'note':
+        return <p className="text-center text-meta text-muted" data-simple-note>{row.text}</p>;
+      case 'question':
+        return <QuestionRow chat={chat} row={row} />;
+      case 'job':
+        return <JobLine chat={chat} id={row.job} queued={queued} now={now} />;
+      case 'change':
+        return <div className={INDENT}><PhoneCanvasChange call={row.call} color={color} /></div>;
+      case 'details': {
+        const did = simpleTurnItems(row.items);
+        return (
+          <section aria-label="What it did" className={`rounded-xl border border-border bg-card px-3.5 py-2 ${INDENT}`} data-simple-details={row.turn}>
+            <div className="flex items-center gap-2">
+              <h3 className="flex-1 text-meta font-semibold text-muted">What it did</h3>
+              <Button variant="quiet" size="md" aria-label="Close details" onClick={() => toggle(row.turn)} className="-mr-2 px-2!" data-simple-details-close>
+                <X className="size-4" aria-hidden />
+              </Button>
+            </div>
+            <div className="flex flex-col gap-2">
+              {did.length ? did.map((item) => <ItemView key={item.key} item={item} results={results} live={false} />) : <p className="text-ui text-muted">It only wrote this answer.</p>}
+            </div>
+          </section>
+        );
+      }
+      case 'keep':
+        return row.item.kind === 'blocked' ? <BlockedCard notice={row.item.notice} /> : row.item.kind === 'visual' ? <PhoneVisual call={row.item.call} failed={results.get(row.item.call.id)?.isError === true} /> : <p className={`text-meta text-faint ${INDENT}`}>Image (on your computer)</p>;
+    }
+  };
+  const writing = streaming.kind === 'text' && streaming.text ? streaming.text : null;
+  return (
+    <div style={{ ['--companion' as string]: color } as CSSProperties} data-chat-style="simple">
+      {rows.map((row, i) => (
+        <div key={row.key} className={`rounded-xl ${simplePhoneGap(row, rows[i - 1])} ${flash === row.key ? 'reply-flash' : ''}`} data-remote-item={row.kind === 'bubble' ? row.key : undefined}>
+          {view(row)}
+        </div>
+      ))}
+      {(writing || (working && !asksYou)) && (
+        <div className="mt-4 flex items-end gap-2" role={writing ? undefined : 'status'} data-simple-typing={writing ? 'text' : 'dots'}>
+          <Face chat={chat} shown state="working" />
+          <div className="flex max-w-[85%] min-w-0 items-center gap-2">
+            <TheirBubble tail>
+              {writing ? (
+                <StreamingMarkdown text={writing} />
+              ) : (
+                <>
+                  <span className="simple-dots flex h-5 items-center gap-1" aria-hidden>
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                  <span className="sr-only">{chat.companion.name} is working</span>
+                </>
+              )}
+            </TheirBubble>
+            {slow && !writing && <span className="text-ui text-muted">This takes a little longer than usual…</span>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

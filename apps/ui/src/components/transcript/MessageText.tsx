@@ -3,6 +3,7 @@ import type { CatchUpTests } from '@seshboard/protocol/client';
 import { Button } from '../ui/Button.tsx';
 import type { DisplayItem } from './displayItems.ts';
 import { Markdown } from './Markdown.tsx';
+import { REPLY_ROW } from './flatMessage.ts';
 import { MessageToolbar, ReadButton, REVEAL_IN_REPLY_ROW } from './messageActions.tsx';
 import { statParts, turnStats, type StatPart } from './skim.ts';
 import { fadeCountOf, keepFromMarks, replySentences } from './skimFade.ts';
@@ -86,8 +87,8 @@ export function MessageText({ item, className = '' }: { item: Extract<DisplayIte
       <Speaker name={item.subagent ? 'Subagent' : 'Claude'} />
       {skim && turn ? <SkimReply item={item} turn={turn} skim={skim} /> : <Markdown text={item.text} html />}
       {/* The actions, then (under a turn's last reply) when the turn ended, how long it took and its tokens: both
-          hidden until the reply is hovered or the row has focus, with their space kept. */}
-      <div className="group/reply-row -ml-1 mt-1 flex h-6 min-w-0 items-center gap-2">
+          hidden until the reply is hovered or the row has focus (`REPLY_ROW`). */}
+      <div className={REPLY_ROW} data-reply-row>
         <MessageToolbar itemKey={item.key} kind="text" text={item.text} copyOnly={item.subagent} />
         {!item.subagent && <ReadButton itemKey={item.key} />}
         {!item.subagent && <TurnMetaLine itemKey={item.key} className={REVEAL_IN_REPLY_ROW} />}

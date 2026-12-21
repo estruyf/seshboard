@@ -1,6 +1,5 @@
-import { jobStatusWord, liveLine, liveStepOf, type ImageAttachment, parseAgentMessage, parseCompanionReply, parseSessionUpdate, type CatchUp, type CompanionRelay, type JobFilterState, type LiveStep } from '@seshboard/protocol/client';
+import { jobStatusWord, liveLine, liveStepOf, type CatchUp, type CompanionRelay, type JobFilterState, type LiveStep } from '@seshboard/protocol/client';
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
-import type { ReplySend } from './companionReplyState.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
 
 /*
@@ -67,49 +66,6 @@ export function fromThread(item: RenderItem, relays: readonly CompanionRelay[], 
   return relays.some((r) => r.sessionId === sessionId && r.quoteKey === '' && r.text.trim() === text && (item.at === null || item.at >= r.at - 5_000));
 }
 
-/** The message a job started from, as the thread's pinned line says it. */
-export interface StartedFrom {
-  /** Its key in the companion's chat: See scrolls the overview to it. */
-  key: string;
-  /** Yours ("from your message"), or another one's (a session's report, the companion's own look). */
-  yours: boolean;
-  /** Its first line, cut short. */
-  excerpt: string;
-}
-
-const excerptOf = (text: string, max = 80): string => {
-  const line = text.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
-  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
-};
-
-/**
- * Where a job started (`jobStarts`): the message that began the turn in which the companion started it, with its first
- * line. Null when the chat doesn't hold it (yet).
- */
-export function startedFrom(items: readonly RenderItem[], starts: ReadonlyMap<string, string>, job: string): StartedFrom | null {
-  const key = starts.get(job);
-  if (!key) return null;
-  const item = items.find((i) => i.key === key);
-  if (!item) return null;
-  if (item.kind === 'command') return { key, yours: true, excerpt: excerptOf(`${item.name} ${item.args}`) };
-  if (item.kind !== 'user') return null;
-  if (item.peer) return { key, yours: false, excerpt: excerptOf(item.text) };
-  const reply = parseCompanionReply(item.text);
-  const yours = !parseSessionUpdate(item.text) && !parseAgentMessage(item.text);
-  return { key, yours, excerpt: excerptOf(reply ? reply.text : item.text) };
-}
-
-/** "Started by Nova from your message", or "Started by Nova" when it began from something else. */
-export const startedLine = (companion: string, from: StartedFrom | null): string => (from?.yours ? `Started by ${companion} from your message:` : `Started by ${companion}`);
-
-/** Where a job's thread sends: the session by default, or the companion for the companions listed (`companionThreadAskCompanion`). */
-export const threadTargetOf = (askCompanion: readonly string[], companionId: string | null): 'session' | 'companion' => (companionId && askCompanion.includes(companionId) ? 'companion' : 'session');
-
-/** The list with this companion's choice remembered. */
-export function withThreadTarget(askCompanion: readonly string[], companionId: string, target: 'session' | 'companion'): string[] {
-  return target === 'companion' ? [...new Set([...askCompanion, companionId])] : askCompanion.filter((c) => c !== companionId);
-}
-
 /**
  * A job's state in words on its card, its thread's header, its tray card and its chip: a finished job you haven't read is In
  * review, one you read with work still pending Follow up.
@@ -154,15 +110,6 @@ export function jobCardLine(input: { state: JobFilterState; status: RowStatus | 
  */
 export function threadReadSummary<S extends { unread: boolean; updatedAt: number }>(view: { loaded: boolean; atEnd: boolean; summary: S | null }): { unread: boolean; updatedAt: number } | null {
   return view.loaded && view.atEnd && view.summary ? { unread: view.summary.unread, updatedAt: view.summary.updatedAt } : null;
-}
-
-/**
- * What sending from a job's thread calls (board 16): `companions.relay` with your words and pictures to the session (your
- * prompt there, kept for the companion), or the companion's own chat with the prompt about the job and the pictures.
- */
-export function threadCall(companionId: string, out: ReplySend, attachments: readonly ImageAttachment[], mode: import('@seshboard/protocol/client').SendMode = 'queue') {
-  if (out.kind === 'session') return { kind: 'relay' as const, params: { id: companionId, sessionId: out.sessionId, text: out.text, mode, attachments: [...attachments] } };
-  return { kind: 'companion' as const, prompt: out.prompt, attachments: [...attachments] };
 }
 
 /** The longest quote Reply puts in the thread's box, before "…". */

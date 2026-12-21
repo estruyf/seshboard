@@ -212,7 +212,10 @@ export class Notifier {
       ),
     );
     on('session.host', (info) => {
-      this.handle(this.attention.onHost(info));
+      const events = this.attention.onHost(info);
+      // A companion's turn in a thread you don't follow is no news.
+      if (events.some((e) => e.kind === 'finished') && this.attention.companionChat(info.cwd)) void this.handleFollowed(info.sessionId, events);
+      else this.handle(events);
       this.cache.onHost(info);
     });
     on('session.idChanged', ({ from, to }) => this.options.sessionMoved?.(from, to));
@@ -365,6 +368,11 @@ export class Notifier {
    */
   test(): void {
     this.handle([{ kind: 'needs-you', sessionId: '', title: 'Claude needs you', body: 'A test notification from Seshboard.' }], { test: true });
+  }
+
+  private async handleFollowed(sessionId: string, events: AttentionEvent[]): Promise<void> {
+    const followed = await this.client?.call('companions.turnFollowed', { sessionId }).then((r) => r.followed, () => true);
+    if (followed !== false) this.handle(events);
   }
 
   private handle(events: AttentionEvent[], { test = false } = {}): void {

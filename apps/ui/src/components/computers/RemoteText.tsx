@@ -3,7 +3,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components, type Options } fro
 import remarkGfm from 'remark-gfm';
 import { remarkAlerts } from '../filePreview/remarkAlerts.ts';
 import { CodeBlock } from '../transcript/CodeBlock.tsx';
-import { fencedBlock, PROSE, READING_PROSE, TaskBox, type MarkdownVariant } from '../transcript/Markdown.tsx';
+import { fencedBlock, PROSE, READING_PROSE, SessionName, TaskBox, useSessionNames, type MarkdownVariant } from '../transcript/Markdown.tsx';
 import { ImageAlt, InLinkContext, RemoteReplyImage } from '../transcript/ReplyImage.tsx';
 import { remarkDriveImages } from '../transcript/driveImages.ts';
 import { FileLink, RemoteFileLink, useAsksComputer } from '../transcript/FileLink.tsx';
@@ -51,9 +51,9 @@ function componentsFor(variant: MarkdownVariant, previews: boolean): Components 
       ),
     input: TaskBox,
     img: RemoteImage,
-    span: ({ children, ...props }) => {
+    span: ({ node: _, children, ...props }) => {
       const file = markedFile(props);
-      return file ? <SessionFileLink file={file}><InLinkContext.Provider value>{children}</InLinkContext.Provider></SessionFileLink> : <span>{children}</span>;
+      return file ? <SessionFileLink file={file}><InLinkContext.Provider value>{children}</InLinkContext.Provider></SessionFileLink> : <SessionName {...props}>{children}</SessionName>;
     },
     // Fenced blocks render through CodeBlock; `pre` is just a pass-through.
     pre: ({ children }) => <>{children}</>,
@@ -112,9 +112,10 @@ const RemotePreview = memo(function RemotePreview({ text, variant }: { text: str
 /** `reading`: reading mode's roomier prose, as for `Markdown`. */
 export const RemoteText = memo(function RemoteText({ text, variant = 'chat' }: { text: string; variant?: MarkdownVariant }) {
   const plugins = useAsksComputer() ? ASKING_PLUGINS : PLUGINS;
+  const rehype = useSessionNames(undefined);
   return (
     <div className={variant === 'reading' ? READING_PROSE : PROSE}>
-      <ReactMarkdown remarkPlugins={plugins} urlTransform={urlTransform} components={COMPONENTS[variant]}>
+      <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehype} urlTransform={urlTransform} components={COMPONENTS[variant]}>
         {text}
       </ReactMarkdown>
     </div>

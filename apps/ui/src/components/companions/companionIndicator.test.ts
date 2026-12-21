@@ -44,15 +44,22 @@ describe('companionIndicator', () => {
     expect(indicatorTip('Juno', own)).toBe('Juno · Has a question · 1 session running');
     const started = companionIndicator({ own: 'idle', started: ['needs-you', 'needs-you'] }, 'lively');
     expect(started.ring).toBe('needs-you');
-    expect(indicatorLabel('Juno', started)).toBe('Juno, Has a question, 2 sessions need you');
+    expect(indicatorLabel('Juno', started)).toBe('Juno, Has a question, 2 waiting on you');
     const html = draw({ own: 'needs-you', started: [] });
     expect(html).toContain('border-warn');
     expect(html).toContain('data-companion-ring-pulse');
   });
 
-  it('Has a question while it asks on a card of its own', () => {
-    const i = companionIndicator({ own: 'unread', started: [], asks: true }, 'lively');
-    expect(i).toMatchObject({ ring: 'needs-you', unread: true, words: ['Has a question', 'new reply'] });
+  it('counts what waits on you as its tab does, over the sessions it runs, in the attention colour', () => {
+    const i = companionIndicator({ own: 'unread', started: ['running', 'running'], waits: 3 }, 'lively');
+    expect(i).toMatchObject({ ring: 'needs-you', count: 3, unread: true, words: ['Has a question', '3 waiting on you', '2 sessions running', 'new reply'] });
+    const html = draw({ own: 'unread', started: [], waits: 1 });
+    expect(html).toContain('data-companion-count="1"');
+    expect(html).toContain('bg-warn');
+  });
+
+  it('a session that waits is quiet once you put it off', () => {
+    expect(companionIndicator({ own: 'idle', started: ['needs-you'], waits: 0 }, 'lively')).toMatchObject({ ring: 'none', count: null });
   });
 
   it('new reply: the unread dot, except where the row has its own or the "?" badge is up', () => {
@@ -86,7 +93,7 @@ describe('companionIndicator', () => {
 
   it('reads the signals from a companion and its sessions', () => {
     const statuses: Record<string, 'running' | 'needs-you' | 'unread'> = { own: 'unread', a: 'running', b: 'needs-you' };
-    const signals = indicatorSignals({ sessionId: 'own', started: [{ sessionId: 'a' }, { sessionId: 'b' }] as never, looking: false, looks: [] }, (id) => statuses[id], true);
-    expect(signals).toEqual({ asks: false, own: 'unread', started: ['running', 'needs-you'], starting: true, looking: false, failed: false });
+    const signals = indicatorSignals({ sessionId: 'own', started: [{ sessionId: 'a' }, { sessionId: 'b' }] as never, looking: false, looks: [] }, (id) => statuses[id], true, 1);
+    expect(signals).toEqual({ waits: 1, own: 'unread', started: ['running', 'needs-you'], starting: true, looking: false, failed: false });
   });
 });

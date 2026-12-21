@@ -1,6 +1,6 @@
 /*
- * The order of a companion's jobs (#424): the panel's groups, the job tray's Working, and the Activity's
- * Started list all use it, on the computer and the phone. A job never moves while it works; it moves only when it
+ * The order of a companion's jobs (#424): the panel's groups and the Activity's Started
+ * list use it, on the computer and the phone. A job never moves while it works; it moves only when it
  * changes group, and lands by a fixed key there:
  * - Needs you, To review and To follow up are queues: oldest first, by when the job entered the group (it asked, it
  *   finished, you read it with work still pending);
@@ -10,7 +10,7 @@
  * move it. Plain TypeScript, no zod.
  */
 
-/** A job's group, as the panel and the job tray name it. */
+/** A job's group, as the panel names it. */
 export type JobGroup = 'needs-you' | 'review' | 'follow-up' | 'running' | 'done';
 
 /** The groups in the panel's order: the chips follow it. */
@@ -38,11 +38,6 @@ export function compareInGroup(group: JobGroup, a: JobStart, b: JobStart): numbe
   const sb = b.since ?? b.startedAt;
   if (group === 'done') return sb - sa || byId(a, b);
   return sa - sb || byId(a, b);
-}
-
-/** `jobs` in the jobs' start order (`compareJobStart`), as a new array. `of` reads a job's id and start. */
-export function inJobOrder<T>(jobs: readonly T[], of: (job: T) => JobStart): T[] {
-  return [...jobs].sort((a, b) => compareJobStart(of(a), of(b)));
 }
 
 /** `jobs` of one group in its order (`compareInGroup`), as a new array. */

@@ -1,13 +1,15 @@
+import { useContext } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useComputers } from '../../state/computersStore.ts';
 import { parseRemoteRowId } from '../../state/remoteSelection.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
 import { startedSession } from './startedSession.ts';
 
 /**
  * Under a start_session or start_orchestrator call: the session it started as a link that opens it
  * (`Started "Browser history" ›`), on another computer too. A start that waits in the queue or that you did not allow
- * says so, without a link.
+ * says so, without a link. In a companion's Detailed chat the message that started it has it in its Started list already.
  */
 export function StartedSessionLine({ item }: { item: { name: string; input: unknown; result: { text: string; isError: boolean } | null } }) {
   const started = startedSession(item.name, item.input, item.result);
@@ -17,7 +19,8 @@ export function StartedSessionLine({ item }: { item: { name: string; input: unkn
   const local = useSessions((s) => (id && !remote ? s.sessions.get(id)?.title : undefined));
   const there = useComputers((s) => (remote ? s.lists.get(remote.computerId)?.sessions.find((x) => x.id === remote.sessionId)?.title : undefined));
   const computer = useComputers((s) => (remote ? s.status?.computers.find((c) => c.id === remote.computerId)?.name : undefined));
-  if (!started || started.kind === 'failed') return null;
+  const inThreads = useContext(DetailedChatContext) !== null;
+  if (!started || started.kind === 'failed' || (inThreads && (started.kind === 'started' || started.kind === 'queued'))) return null;
   if (started.kind !== 'started') {
     return (
       <p className="ml-6 flex min-w-0 items-center text-meta text-muted" data-started-session={started.kind}>

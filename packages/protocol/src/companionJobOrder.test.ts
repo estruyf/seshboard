@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { JobFilterItem, JobFilterState } from './companionJobFilter.ts';
-import { compareInGroup, compareJobStart, enteredGroup, inJobOrder, JOB_GROUP_RANK, type GroupEntries } from './companionJobOrder.ts';
-import { trayGroups } from './companionTray.ts';
+import { compareInGroup, compareJobStart, enteredGroup, JOB_GROUP_RANK, type GroupEntries } from './companionJobOrder.ts';
 import { companionPanel, type PanelStatus } from './companionPanel.ts';
 
 /*
  * A companion's jobs keep their order while they work: Running by start, Needs you and To review by when the job
  * entered the group (oldest first), Done today newest finished first. The live jobs in the panel's group order (`live`)
- * and the job tray's Working agree with the panel.
+ * agree with the panel.
  */
 
 const now = new Date(2026, 11, 10, 15, 0).getTime();
@@ -43,7 +42,7 @@ const running: Record<string, PanelStatus> = { a: 'running', b: 'running', c: 'r
 describe('the jobs’ order', () => {
   it('runs by start, newest first, and the same start by id', () => {
     expect([{ id: 'x', startedAt: 1 }, { id: 'z', startedAt: 2 }, { id: 'y', startedAt: 2 }].sort(compareJobStart).map((j) => j.id)).toEqual(['y', 'z', 'x']);
-    expect(inJobOrder(started, (s) => ({ id: s.sessionId, startedAt: s.startedAt })).map((s) => s.sessionId)).toEqual(['c', 'b', 'a']);
+    expect(started.map((s) => ({ id: s.sessionId, startedAt: s.startedAt })).sort(compareJobStart).map((s) => s.id)).toEqual(['c', 'b', 'a']);
   });
 
   it('queues Needs you and To review oldest first, and puts the newest finished first in Done', () => {
@@ -119,15 +118,6 @@ describe('the jobs’ order', () => {
     // A commit in b later doesn't move it while it stays there.
     const later = world({ a: 'idle', b: 'idle', c: 'idle' }, { a: t(20), b: t(40), c: t(30) }, entries, started, pending);
     expect(ids(later.panel.toFollowUp)).toEqual(['b', 'a', 'c']);
-  });
-
-  it('keeps the job tray’s Working in the panel’s order while they work', () => {
-    const before = world(running, { a: t(10), b: t(11), c: t(12) });
-    const after = world(running, { a: t(40), b: t(11), c: t(12) });
-    const tray = (w: ReturnType<typeof world>) => trayGroups(w.jobs, [], 0).cards.running.map((c) => (c.kind === 'job' ? c.job.id : ''));
-    expect(tray(before)).toEqual(ids(before.panel.running));
-    expect(tray(after)).toEqual(tray(before));
-    expect(tray(after)).toEqual(['c', 'b', 'a']);
   });
 
 });

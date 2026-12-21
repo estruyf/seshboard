@@ -1504,6 +1504,67 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
   --companion: var(--companion-dark);
 }
 
+/*
+ * Simple chat's bubbles: the companion's in a tint of its colour, a plain session's on the card colour, yours on the
+ * accent. On the accent everything takes the text colour that reads there, links and code too.
+ */
+[data-simple-bubble='companion'] {
+  background: var(--sb-card);
+  border: 1px solid var(--sb-border);
+}
+[data-simple-bubble='companion'][data-companion-tint] {
+  background: color-mix(in srgb, var(--companion) 12%, var(--sb-card));
+  border-color: color-mix(in srgb, var(--companion) 18%, transparent);
+}
+/* A bubble has its own room around its words, and a row in Detailed the line with who wrote it above them. */
+:is([data-simple-bubble], [data-message-row]) .markdown > :first-child {
+  margin-top: 0;
+}
+:is([data-simple-bubble], [data-message-row]) .markdown > :last-child {
+  margin-bottom: 0;
+}
+/* A reply's actions, hidden until you hover it, sit in the gap to the next row in Detailed. */
+[data-message-frame]:not([data-message-followed]) [data-reply-row] {
+  margin-bottom: -1rem;
+}
+[data-simple-bubble='you'] :is(a, code, strong, em, blockquote, li, h1, h3, h4) {
+  color: inherit;
+}
+[data-simple-bubble='you'] a {
+  text-decoration: underline;
+}
+[data-simple-bubble='you'] :not(pre) > code {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.simple-dots > span {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0.35;
+  animation: simple-dot 1.2s ease-in-out infinite;
+}
+.simple-dots > span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+.simple-dots > span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+@keyframes simple-dot {
+  30% {
+    opacity: 0.9;
+  }
+  60% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .simple-dots > span {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
 /* The message a quote jumped to: a background that fades in 1.2s. With reduced motion it shows still, then goes. */
 .reply-flash > * {
   animation: reply-flash 1.2s ease-out;

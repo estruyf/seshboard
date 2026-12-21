@@ -18,6 +18,7 @@ const entry = (id: string, name: string, computerId: string, computerName: strin
   rowId: `remote:${computerId}:chat-${id}`,
   own: null,
   started: [],
+  waits: 0,
 });
 const remote = [entry('innie-id', 'Innie', 'm1', 'involv-elio'), entry('mark-id', 'Mark', 'm1', 'involv-elio'), entry('mark-old', 'Mark', 'm2', 'old-mac', true), entry('zed-id', 'Zed', 'm2', 'old-mac', true)];
 const computers: LinkComputer[] = [
