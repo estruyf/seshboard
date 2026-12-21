@@ -28,7 +28,7 @@ import { PhoneDetailedContext, usePhoneDetailed, type PhoneDetailed } from './us
 import { PhoneCompanionCards, PhoneDuties, PhoneWaitingFold, usePhoneCards } from './CompanionCards.tsx';
 import { phoneCards, phoneWaitingLine } from '../lib/companionCards.ts';
 import { phoneJobSteps, phoneKeyOf, phoneMoveOn, phoneThreadSend, companionPhoneJobs, type PhoneThreadTarget } from '../lib/companionReplies.ts';
-import { canvasChangesOf } from '../lib/companionWork.ts';
+import { cantMessage, cantRelay, canvasChangesOf } from '../lib/companionWork.ts';
 import { itemTimes, phoneRows } from '../lib/detailedChat.ts';
 import { PhoneSendTo } from './PhoneSendTo.tsx';
 import { parseCompanionReply, replyPrompt, replyWords, type RemoteCompanionCard, type ReplyTarget } from '@seshboard/protocol/remote-client';
@@ -75,6 +75,8 @@ import { Button, ComputerTag, RoundButton, STATUS_LABEL, StatusDot } from './ui.
 import { TriggerOrigin } from './TriggerOrigin.tsx';
 
 const PAGE = 50;
+/** Longer than the computer waits for another one (30 s), so its own words say what went wrong there. */
+const RELAY_CALL = { timeoutMs: 45_000 };
 /** By a companion's chat: the message to go to once it opens (a job's "Started by" line, board 16), by its uuid. */
 const START_JUMPS = new Map<string, string>();
 
@@ -710,14 +712,16 @@ export function SessionView({
         focus={chat.focus}
         working={working && to === null}
         elsewhere={to !== null}
+        queues={to?.state === 'running'}
         answering={Boolean(asks)}
         idle={to ? 'Message the session' : 'Reply in thread'}
         onError={(message) => toast(message, { tone: 'error' })}
         onSend={async (text, images, files, mode) => {
           if (asks) return answerWith(asks, text, images, files);
+          const why = to && (cantMessage(to, features) ?? cantRelay(to, { text, files: files.length }));
+          if (why) throw new Error(why);
           if (to === null) await send(prompt(text), images, files, mode);
-          else if (!to.listed) throw new Error(to.where ? `Answer it on ${to.where}.` : 'That session is in Done.');
-          else if (features.includes(REMOTE_FEATURE_THREAD_RELAY) && !files.length && text.trim() && (!images.length || features.includes(REMOTE_FEATURE_COMPANION_RELAY_MODE))) await client!.call('companion.relay', { id: chat.companion.id, sessionId: to.id, text: text.trim(), ...(features.includes(REMOTE_FEATURE_COMPANION_RELAY_MODE) ? { mode, images } : {}) });
+          else if (features.includes(REMOTE_FEATURE_THREAD_RELAY) && !files.length && text.trim() && (!images.length || features.includes(REMOTE_FEATURE_COMPANION_RELAY_MODE))) await client!.call('companion.relay', { id: chat.companion.id, sessionId: to.id, text: text.trim(), ...(features.includes(REMOTE_FEATURE_COMPANION_RELAY_MODE) ? { mode, images } : {}) }, RELAY_CALL);
           else await client!.call('session.send', { sessionId: to.id, text, mode, images, ...(files.length ? { files } : {}) });
           sent();
         }}
@@ -1397,6 +1401,7 @@ function Composer({
   disabled,
   working,
   elsewhere = false,
+  queues = false,
   answering,
   reply,
   idle,
@@ -1423,6 +1428,8 @@ function Composer({
   working: boolean;
   /** What you type goes to another session (a job's companion, board 16): never to this one's Up next. */
   elsewhere?: boolean;
+  /** That other session works now, so Queue, Steer and Send now differ there too. */
+  queues?: boolean;
   answering: boolean;
   /** Claude Code's guess at your next message after its turn ("go"): a chip over the empty box sends it, and with a keyboard Tab puts it in the box. */
   reply?: string | null;
@@ -1476,7 +1483,7 @@ function Composer({
   const cantSend = disabled || busy || reading || (!text.trim() && !attached);
   const sendState = startState({ connected: !disabled, project: true, text, attached, busy, reading });
   /** While Claude works, Send queues; its menu can steer or send now instead. An answer to a prompt has one way. */
-  const modes = working && !answering;
+  const modes = (working || queues) && !answering;
   const send = async (mode: SendMode = 'queue') => {
     const message = text.trim();
     if ((!message && !attached) || busy || reading || disabled) return;

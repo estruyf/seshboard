@@ -16,12 +16,15 @@
  * `SESHBOARD_DEMO_APPROVAL=1` has "Publish the beta" also ask to save a schedule, on Seshboard's approval card.
  * `SESHBOARD_DEMO_NO_ACCOUNT=1` answers that no profile here signs in to the account the app's Usage view asks about.
  * `SESHBOARD_DEMO_SIMPLE=1` adds Coach, a companion in Simple chat (`demo-coach.ts`).
+ * A file `elsewhere` in its folder, with the path of another demo computer's link file in it, pairs this one with that
+ * one and adds Vega, a companion with a session there (`demo-vega.ts`). With a link file, what a computer's sessions
+ * are sent goes to `<link file>.sent`, one JSON line each; a message with "refuse this" in it is refused.
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
+import { accountTag, BUILT_IN_PIPELINES, costOf, RpcError, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
 import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
@@ -33,6 +36,10 @@ import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts'
 import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.ts';
 import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
 import { NOVA_QUESTION, novaTranscript } from './demo-nova.ts';
+import { VEGA, VEGA_CHAT, vega, vegaSession, vegaTranscript } from './demo-vega.ts';
+import { relayThere } from '../packages/engine/src/companions/relayThere.ts';
+import { parseRemoteKey } from '../packages/engine/src/orchestrator/remoteStart.ts';
+import { ComputerHub } from '../packages/engine/src/remote/computerHub.ts';
 import { VIBE_MODES } from '../packages/engine/src/providers/vibe/vibeModes.ts';
 
 const APP_URL = process.env.SESHBOARD_REMOTE_APP_URL ?? 'http://localhost:5199/remote/';
@@ -410,6 +417,7 @@ function savedChart(sessionId: string): string {
 function transcript(sessionId: string): TranscriptMessage[] {
   if (sessionId === COACH_CHAT) return [...coachMessages];
   if (sessionId === COMPANION_CHAT) return novaTranscript(now);
+  if (sessionId === VEGA_CHAT) return vegaTranscript(now, elsewhereId ?? '');
   const p = sessionId.slice(-2);
   // A file Claude wrote, by its absolute path: the reply names it, and the app previews it through `files.read`.
   const review = join(dir, 'review.md');
@@ -810,6 +818,8 @@ const coachAnswered = (choice: string) => {
   suggestions.set(COACH_CHAT, 'Thanks, put it in the week');
   coachSays(...added);
 };
+/** The paired computer Vega's session is on, by its id here; null while Vega isn't there. */
+let elsewhereId: string | null = null;
 const demoSeen: Record<string, number> = {};
 const demoRelays: import('@seshboard/protocol').CompanionRelay[] = [];
 const hub: RemoteHub = new RemoteHub({
@@ -834,7 +844,9 @@ const hub: RemoteHub = new RemoteHub({
     watchers.set(sessionId, set.add(listener));
     return () => set.delete(listener);
   },
-  send: async (sessionId, message, mode) => {
+  send: async (sessionId, message, mode, images) => {
+    if (/refuse this/i.test(message)) throw new RpcError('FORBIDDEN', 'That session is open in a terminal.');
+    if (linkFile) appendFileSync(`${linkFile}.sent`, `${JSON.stringify({ sessionId, text: message, mode, images: images?.length ?? 0 })}\n`);
     if (mode === 'queue' && SESSIONS.find((s) => s.id === sessionId)?.state === 'running') {
       const id = `queued-${Date.now()}`;
       setUpNext(sessionId, [...(upNextOf.get(sessionId) ?? []), { id, text: message, attachments: [], createdAt: Date.now() }]);
@@ -976,6 +988,10 @@ const hub: RemoteHub = new RemoteHub({
   // Companions (#424): Nova started Move the login form (working) and Pick a cache (which asks you); Atlas has no chat yet.
   companions: {
     list: () => demoCompanions,
+    remoteStarted: (key) => {
+      const there = parseRemoteKey(key);
+      return there && computers.lastSessionOf(there.computerId, there.sessionId);
+    },
     seen: () => demoSeen,
     markSeen: (id, seen) => {
       for (const [job, at] of Object.entries(seen)) demoSeen[job] = Math.max(demoSeen[job] ?? 0, at);
@@ -986,13 +1002,21 @@ const hub: RemoteHub = new RemoteHub({
       const c = demoCompanions.find((c) => c.id === companionId);
       const job = c?.started.find((s) => s.sessionId === sessionId);
       if (!job || !c?.sessionId) throw new Error('No such job.');
+      const kept = () => {
+        const at = Date.now();
+        demoRelays.push({ id: `relay-${at}`, companionId, chatSessionId: c.sessionId!, sessionId, text, title: job.title, quoteKey: quote?.key ?? '', excerpt: quote?.excerpt ?? '', at });
+        hub.companionRelaysChanged(c.sessionId!, demoRelays.filter((r) => r.chatSessionId === c.sessionId));
+      };
+      if (parseRemoteKey(sessionId)) {
+        await relayThere(computers, sessionId, { text, mode: mode ?? 'queue', images: images ?? [] });
+        return kept();
+      }
       if (linkFile) writeFileSync(`${linkFile}.relay`, mode ?? 'queue');
       const at = Date.now();
       if (mode === 'queue' && SESSIONS.find((s) => s.id === sessionId)?.state === 'running') {
         setUpNext(sessionId, [...(upNextOf.get(sessionId) ?? []), { id: `queued-${at}`, text, attachments: images ?? [], createdAt: at }]);
       } else deliver(sessionId, text);
-      demoRelays.push({ id: `relay-${at}`, companionId, chatSessionId: c.sessionId, sessionId, text, title: job.title, quoteKey: quote?.key ?? '', excerpt: quote?.excerpt ?? '', at });
-      hub.companionRelaysChanged(c.sessionId, demoRelays);
+      kept();
     },
     start: async (id) => {
       const companion = demoCompanions.find((c) => c.id === id);
@@ -1060,6 +1084,46 @@ const hub: RemoteHub = new RemoteHub({
 });
 hub.setAppUpdate(demoUpdate);
 
+// Vega (`demo-vega.ts`): there while the file `elsewhere` is, once the computer it names is paired and connected.
+const elsewhereFile = join(dir, 'elsewhere');
+rmSync(elsewhereFile, { force: true });
+const deviceSecret = crypto.getRandomValues(new Uint8Array(32));
+const computers = new ComputerHub({
+  db: cache.db,
+  deviceKey: async () => deviceSecret,
+  computerName: () => process.env.SESHBOARD_DEMO_NAME ?? 'Demo Mac',
+  onStatus: () => hub.sessionsChanged(),
+  onEvent: (event) => event.name === 'sessions.changed' && hub.sessionsChanged(),
+  log: (level, message) => console.log(`[${level}] ${message}`),
+});
+let asking = false;
+const followElsewhere = async () => {
+  const there = computers.status().computers[0];
+  if (!existsSync(elsewhereFile)) {
+    if (!elsewhereId) return;
+    demoCompanions = demoCompanions.filter((c) => c.id !== VEGA);
+    SESSIONS.splice(SESSIONS.indexOf(vegaSession), 1);
+    computers.forget(elsewhereId);
+    elsewhereId = null;
+    return hub.sessionsChanged();
+  }
+  if (elsewhereId || asking) return;
+  if (there?.state === 'connected') {
+    asking = true;
+    // Its list, so what its session does there is known.
+    await computers.call(there.id, 'sessions.list', {}).catch(() => {});
+    asking = false;
+    elsewhereId = there.id;
+    demoCompanions = [...demoCompanions, vega(companionBase, Date.now(), there.id)];
+    SESSIONS.push(vegaSession);
+    return hub.sessionsChanged();
+  }
+  const { pairing } = computers.status();
+  if (there || (pairing && pairing.state !== 'failed')) return;
+  const link = readFileSync(elsewhereFile, 'utf8').trim();
+  if (existsSync(link)) await computers.add(readFileSync(link, 'utf8').trim()).catch(() => {});
+};
+
 // The theme the demo computer shows (Theme on the phone): `SESHBOARD_DEMO_THEME=catppuccin` takes a built-in theme's
 // own colours (without the app's generator, which needs the renderer), else Demo Time's.
 const themeName = process.env.SESHBOARD_DEMO_THEME ?? 'demo-time';
@@ -1093,6 +1157,7 @@ const allow = setInterval(() => {
     setCoach(existsSync(coachFile));
     hub.sessionsChanged();
   }
+  void followElsewhere();
   const asked = hub.status().pairing.request;
   if (asked) {
     hub.decidePairing(asked.id, true);
@@ -1105,6 +1170,7 @@ const allow = setInterval(() => {
 const stop = () => {
   clearInterval(allow);
   clearTimeout(renew);
+  computers.stop();
   hub.stop();
   cache.close();
   process.exit(0);

@@ -19,6 +19,9 @@ import {
   checkRemoteSessions,
   pskFromSecret,
   REMOTE_APP_URL,
+  REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE,
+  REMOTE_FEATURE_SEND_REOPENS,
+  RpcError,
   REMOTE_IMAGE_BYTES,
   REMOTE_MAX_FILES,
   REMOTE_MAX_IMAGES,
@@ -112,7 +115,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; followed?: Record<string, string>; folder?: string; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -297,7 +300,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     findSessions: async (root, query, limit) => (calls.push(`find ${root} ${query ?? '-'} ${limit}`), [{ id: SESSION, title: 'Add a line', updatedAt: 5 }]),
     companions: {
       list: () => [
-        { id: 'c1', name: 'Nova', projects: [ROOT, FIRST], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: options.companionChat ?? 'own', paused: false, folder: '/home/.seshboard/companions/c1', createdAt: 1, started: [], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' }, work: defaultWork(), usage: { wakes: 0, tokens: 0 }, sources: [], duties: [], lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], questions: [], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', reach: 'projects', folders: [], pinnedToRail: false, railOrder: null },
+        { id: 'c1', name: 'Nova', projects: [ROOT, FIRST], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: options.companionChat ?? 'own', paused: false, folder: '/home/.seshboard/companions/c1', createdAt: 1, started: (options.companionStarted ?? []).map((sessionId) => ({ sessionId, title: 'Job', projectRoot: ROOT, startedAt: 1, kind: 'worker' as const, lane: 0 })), rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' }, work: defaultWork(), usage: { wakes: 0, tokens: 0 }, sources: [], duties: [], lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], questions: [], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', reach: 'projects', folders: [], pinnedToRail: false, railOrder: null },
       ],
       start: async () => 'own',
       rename: () => {},
@@ -307,6 +310,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       answer: async () => {},
       answerQuestion: async () => {},
       relay: async (id, sessionId, text, _quote, mode, images) => {
+        if (options.relayFails) throw options.relayFails;
         calls.push(`relay ${id} ${sessionId} ${mode} ${text}`);
         sentImages.push(images ?? []);
       },
@@ -1829,6 +1833,46 @@ describe('Remote hub', () => {
     await expect(remote.call('companion.relay', { ...reply, sessionId: HIDDEN })).rejects.toThrow();
     expect(calls.filter((c) => c.startsWith('relay '))).toEqual(['queue', 'steer', 'now'].map((mode) => `relay c1 ${SESSION} ${mode} Go`));
     expect(sentImages).toEqual([[], [image], []]);
+  });
+
+  it('sends a phone’s message from a companion’s thread to its session on another computer or in Done, and to no other', async () => {
+    const there = 'remote:mystic-id:job-1';
+    const done = 'done-session';
+    const { hub, late, port, on, calls, sentImages, dir } = await setup({ companionStarted: [there, done, 'deleted'] });
+    late.push({ ...summary(done, true), updatedAt: 1, archivedAt: 5 });
+    await on();
+    const { remote } = await pair(hub, port);
+    expect(((await remote.call('hello', { client: { version: '1' } })) as { features: string[] }).features).toEqual(expect.arrayContaining([REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE, REMOTE_FEATURE_SEND_REOPENS]));
+    const image = { type: 'image' as const, mediaType: 'image/jpeg' as const, data: 'aGVsbG8=', name: 'screen.jpg' };
+    await remote.call('companion.relay', { id: 'c1', sessionId: there, text: 'Go', mode: 'now', images: [image] });
+    await remote.call('companion.relay', { id: 'c1', sessionId: done, text: 'One more thing' });
+    expect(calls.filter((c) => c.startsWith('relay '))).toEqual([`relay c1 ${there} now Go`, `relay c1 ${done} queue One more thing`]);
+    expect(sentImages).toEqual([[image], []]);
+    expect(readFileSync(join(dir, 'remote.log'), 'utf8')).toMatch(/Phone replied straight to a companion's session on another computer$/m);
+    // Not started by it: another session on that computer, one of a computer it knows nothing of, or another companion's.
+    for (const [id, sessionId] of [['c1', 'remote:mystic-id:job-2'], ['c1', 'remote:unknown:job-1'], ['c2', there], ['c1', 'deleted'], ['c1', HIDDEN]] as const) await expect(remote.call('companion.relay', { id, sessionId, text: 'Go' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    // The key doesn't open it to anything else a phone does to a session.
+    await expect(remote.call('session.send', { sessionId: there, text: 'Go', mode: 'queue', images: [] })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(remote.call('transcript.get', { sessionId: there })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(calls.filter((c) => c.startsWith('relay '))).toHaveLength(2);
+  });
+
+  it('gives the phone the other computer’s own reason when it doesn’t take the message', async () => {
+    const there = 'remote:mystic-id:job-1';
+    const { hub, port, on } = await setup({ companionStarted: [there], relayFails: new RpcError('UNAVAILABLE', 'mystic is offline. Nothing was sent.') });
+    await on();
+    const { remote } = await pair(hub, port);
+    await expect(remote.call('companion.relay', { id: 'c1', sessionId: there, text: 'Go' })).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'mystic is offline. Nothing was sent.' });
+  });
+
+  it('doesn’t let a paired computer reach a third one through a companion here', async () => {
+    const there = 'remote:mystic-id:job-1';
+    const { hub, port, on, calls } = await setup({ companionStarted: [there] });
+    await on();
+    const { remote } = await pair(hub, port, REMOTE_DESKTOP_ORIGIN);
+    expect(((await remote.call('hello', { client: { version: '1' } })) as { features: string[] }).features).not.toContain(REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE);
+    await expect(remote.call('companion.relay', { id: 'c1', sessionId: there, text: 'Go' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(calls.filter((c) => c.startsWith('relay '))).toEqual([]);
   });
 
   it('gives a phone the @Nova questions of a session it may see, and tells it when they change', async () => {

@@ -119,6 +119,7 @@ const isStartedSession = (value: unknown): boolean =>
     title: isString,
     startedAt: isNumber,
     lane: optional(isNumber),
+    cantSend: optional(isString),
     summary: optional(nullable((summary) => fields(summary, { lines: arrayOf(isString), at: isNumber }))),
     computer: optional((c) => fields(c, { name: isString, offline: isBoolean, status: nullable(isString), unread: isBoolean, asking: isBoolean, projectName: nullable(isString), updatedAt: nullable(isNumber) })),
   });

@@ -336,6 +336,12 @@ export const RemoteCompanion = z.object({
         /** The message of yours it started from (board 16): its uuid in the chat and its first line. Left out when none is known. */
         startedFrom: z.object({ key: z.string().max(200), excerpt: z.string().max(300) }).optional().catch(undefined),
         summary: CompanionSummary.nullable().optional().catch(undefined),
+        /**
+         * Why it can't take a message from its companion's thread now: its computer is offline, isn't paired any more, or
+         * is too old to reopen a session in Done (`older`); it is gone from this computer; or Seshboard can only read it.
+         * Left out when it can. With `REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE`.
+         */
+        cantSend: z.enum(['offline', 'unpaired', 'older', 'gone', 'read-only']).optional().catch(undefined),
         computer: z
           .object({
             name: z.string().max(200),
@@ -814,7 +820,8 @@ export const remoteContract = {
         /** What people call the computer ("Elio's iMac"), for the connection chip and the offline help. */
         computer: z.object({ name: z.string() }),
         /** What it takes beyond what every version does (`REMOTE_FEATURE_ATTACHMENTS`); missing from an older one. */
-        features: z.array(z.string().max(50)).max(50).default([]),
+        // Only this computer checks it, so the count can grow: the other side reads the names it knows.
+        features: z.array(z.string().max(50)).max(200).default([]),
         /**
          * The app icon colourway the remote app shows (`AppIconKey`; Settings › Appearance › App icon there), Graphite
          * while "Use it on your phone too" is off. Missing from an older one, and a key the phone doesn't know, is Graphite.
@@ -1273,7 +1280,8 @@ export const remoteContract = {
     /** Saves a proposed duty, which makes it live. */
     'companion.saveDuty': { params: z.object({ id: z.string().min(1).max(100), proposal: z.string().min(2).max(8000) }), result: z.object({ dutyId: z.string() }) },
     /** A reply from a companion's chat straight to one of its sessions, as your message there; the chat keeps a row of it. */
-    // `quote`: the update it replies to; none from a job's thread (`REMOTE_FEATURE_THREAD_RELAY`).
+    // `quote`: the update it replies to; none from a job's thread (`REMOTE_FEATURE_THREAD_RELAY`). `sessionId`: one in the
+    // list, or, with `REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE`, any other the companion started, by its key.
     'companion.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), text: z.string().trim().min(1).max(MAX_PROMPT_LENGTH), mode: SendMode.optional(), images: z.array(RemoteImage).max(REMOTE_MAX_IMAGES).optional(), quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }).optional() }), result: z.object({}) },
     /** Follow a job's Up next without giving up the chat's transcript watch. */
     'companion.queue': { params: z.object({ chat: SessionId, sessionId: SessionId.nullable() }), result: z.object({}) },

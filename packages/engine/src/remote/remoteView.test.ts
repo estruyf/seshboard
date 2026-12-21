@@ -338,16 +338,16 @@ describe('remoteCompanions', () => {
     const nova = { id: 'c1', name: 'Nova', projects: ['/work/app'], profileId: null, model: null, effort: null, instructions: '', sessionId: 'own', paused: false, folder: '/f', createdAt: 1, started: [{ sessionId: 'remote:m1:x1', title: 'Windows smoke', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const, lane: 0 }, { sessionId: 'remote:m1:x2', title: 'Asks there', projectRoot: '/work/app', startedAt: 3, kind: 'worker' as const, lane: 0 }, { sessionId: 'remote:gone:x3', title: 'Unpaired', projectRoot: '/work/app', startedAt: 4, kind: 'worker' as const, lane: 0 }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, work: defaultWork(), usage: { wakes: 0, tokens: 0 }, sources: [], duties: [], lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], questions: [], appearance: 'face' as const, body: 'screen' as const, color: 'teal' as const, voice: 'calm' as const, persona: '', reach: 'projects' as const, folders: [], pinnedToRail: false, railOrder: null };
     const known = (key: string) =>
       key === 'remote:m1:x1'
-        ? { computerName: 'mystic', offline: true, session: { status: 'working' as const, unread: false, projectName: 'app', updatedAt: 9 }, asking: false }
+        ? { computerName: 'mystic', offline: true, session: { status: 'working' as const, unread: false, projectName: 'app', updatedAt: 9 }, asking: false, cantSend: 'offline' as const }
         : key === 'remote:m1:x2'
           ? { computerName: 'mystic', offline: true, session: { status: 'idle' as const, unread: false, projectName: 'app', updatedAt: 8 }, asking: true }
           : null;
     const [companion] = remoteCompanions([nova], [{ id: 'own', status: 'idle' }], new Map([['/work/app', 'App']]), known);
     expect(companion).toMatchObject({ state: 'needs-you', working: 1, needsYou: 1 });
     expect(companion!.startedSessions).toEqual([
-      { id: 'remote:m1:x1', title: 'Windows smoke', startedAt: 2, lane: 0, computer: { name: 'mystic', offline: true, status: 'working', unread: false, asking: false, projectName: 'app', updatedAt: 9 } },
+      { id: 'remote:m1:x1', title: 'Windows smoke', startedAt: 2, lane: 0, cantSend: 'offline', computer: { name: 'mystic', offline: true, status: 'working', unread: false, asking: false, projectName: 'app', updatedAt: 9 } },
       { id: 'remote:m1:x2', title: 'Asks there', startedAt: 3, lane: 0, computer: { name: 'mystic', offline: true, status: 'idle', unread: false, asking: true, projectName: 'app', updatedAt: 8 } },
-      { id: 'remote:gone:x3', title: 'Unpaired', startedAt: 4, lane: 0, computer: { name: 'another computer', offline: true, status: null, unread: false, asking: false, projectName: 'App', updatedAt: null } },
+      { id: 'remote:gone:x3', title: 'Unpaired', startedAt: 4, lane: 0, cantSend: 'unpaired', computer: { name: 'another computer', offline: true, status: null, unread: false, asking: false, projectName: 'App', updatedAt: null } },
     ]);
     expect(checkRemoteSessions({ sessions: [], prompts: [], companions: [companion] })?.dropped).toBe(0);
     expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [companion] }).success).toBe(true);

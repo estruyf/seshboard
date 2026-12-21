@@ -2452,6 +2452,11 @@
       "page": "remote-access"
     },
     {
+      "id": "feature:remote-companion-relay",
+      "name": "Remote app: To in a companion's thread also sends to its sessions on another paired computer and in Done, with pictures and Queue, Steer or Send now; one that can't take a message is dimmed with the reason",
+      "page": "remote-access"
+    },
+    {
       "id": "feature:remote-companion-order",
       "name": "Remote app: Change order on the Companions heading (drawer and sidebar) puts the companions of all your computers in your own order, by dragging or with Move up and Move down, kept on this device; Use the default order goes back to what needs you first",
       "page": "remote-access"
