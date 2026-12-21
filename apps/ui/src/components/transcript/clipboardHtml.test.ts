@@ -154,6 +154,12 @@ describe('cleanSelectionHtml', () => {
       expect(draftText(fragment([el('ol', { nodeType: 1, nodeName: 'LI', textContent: null, childNodes: [text('a')] }, el('li', 'b'))]))).toBe('1. a\n2. b');
       expect(draftText(fragment([node('ol', { start: '3' }, el('li', 'c'))]))).toBe('3. c');
       expect(draftText(fragment([el('p', 'line\none', el('br'), 'two'), el('pre', el('code', '  a\n  b'))]))).toBe('line one\ntwo\n\n  a\n  b');
+      expect(draftText(fragment([el('p', el('em', 'hello '), 'world and ', el('a', 'a ', el('strong', 'link')))]))).toBe('hello world and a link');
+      // Items 3 and 4 of a quoted list, selected from one to the other: the list is the common ancestor.
+      expect(draftText(fragment([el('li', 'three'), '\n', el('li', 'four')]), [node('ol', { start: '3' }), shell('blockquote')])).toBe('3. three\n4. four');
+      const row = (line: string) => flagged(el('div', line), { preformatted: true, monospace: true });
+      expect(draftText(fragment([el('p', 'Diff:'), row('+ a'), row('- b')]))).toBe('Diff:\n\n+ a\n- b');
+      expect(draftText(fragment([el('ul', el('li', el('pre', el('code', 'l1\n\nl3'))))]))).toBe('- l1\n\n  l3');
     });
 
     it('knows a selection in a quote or holding one, and not an alert', () => {

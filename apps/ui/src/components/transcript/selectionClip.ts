@@ -165,7 +165,7 @@ export function clipFromRange(root: LiveNode, range: LiveRange, style: (el: Live
   const html = cleanSelectionHtml(fragment, ancestors);
   if (!html) return null;
   // A quoted draft's text keeps its paragraphs and bullets, which the browser's text loses.
-  if (holdsQuote(fragment, ancestors)) return { html, text: draftText(fragment) };
+  if (holdsQuote(fragment, ancestors)) return { html, text: draftText(fragment, ancestors) };
   const selected = selectedText();
   return { html, text: walk.formulas.every((tex) => selected.includes(tex)) ? selected : plainText(fragment) };
 }
