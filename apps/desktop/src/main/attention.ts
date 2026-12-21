@@ -92,9 +92,14 @@ export class Attention {
 
   label(sessionId: string, cwd: string | null): string {
     const title = this.titles.get(sessionId) ?? 'New session';
-    const companions = this.options.companionsFolder?.() ?? null;
-    if (cwd && companions && isSameOrInside(cwd, companions)) return title;
+    if (this.companionChat(cwd)) return title;
     return cwd ? `${title} · ${basename(cwd)}` : title;
+  }
+
+  /** Whether a session is a companion's own chat, by its folder. */
+  companionChat(cwd: string | null): boolean {
+    const companions = this.options.companionsFolder?.() ?? null;
+    return !!cwd && !!companions && isSameOrInside(cwd, companions);
   }
 
   onHost(info: SessionHostInfo): AttentionEvent[] {

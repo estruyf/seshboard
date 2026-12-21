@@ -304,6 +304,8 @@ export interface RemoteHubOptions {
   profiles(): { profiles: RemoteHubProfile[]; defaultId: string };
   /** The transcript with the messages a session still holds back, as the first `watchTranscript` update has it. */
   readTranscript(sessionId: string): Promise<TranscriptMessage[]>;
+  /** False when a companion's last turn went to a thread of its chat you don't follow: no push for it. */
+  turnFollowed?(sessionId: string): Promise<boolean>;
   /** Where a session works (its project's folder, or its worktree), whose files a device may preview; null without one. */
   sessionFolder(sessionId: string): string | null;
   watchTranscript(sessionId: string, listener: (update: TranscriptUpdate) => void): () => void;
@@ -1141,6 +1143,13 @@ export class RemoteHub {
   private sendFinished(sessionId: string): void {
     clearTimeout(this.finishing.get(sessionId));
     this.finishing.delete(sessionId);
+    // A companion's turn in a thread you don't follow is no news.
+    if (this.options.turnFollowed && this.options.companions?.list().some((c) => c.sessionId === sessionId)) {
+      void this.options.turnFollowed(sessionId).then((followed) => followed && this.pushFinished(sessionId), () => this.pushFinished(sessionId));
+    } else this.pushFinished(sessionId);
+  }
+
+  private pushFinished(sessionId: string): void {
     const session = this.list().sessions.find((s) => s.id === sessionId);
     if (!session) return;
     // A turn that ends in a step of a run that goes on is the run's news: it says when it needs you, stops or is done.

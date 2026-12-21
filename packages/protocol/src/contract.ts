@@ -2051,6 +2051,8 @@ export const contract = {
     'companions.later': { params: z.object({ id: z.string().min(1).max(100), item: z.string().min(1).max(600), until: z.number().nullable().optional() }), result: z.object({}) },
     /** Follows a thread of its chat, or stops following it: only a followed one's replies are new and notify you. */
     'companions.follow': { params: z.object({ id: z.string().min(1).max(100), root: z.string().min(1).max(200), follow: z.boolean() }), result: z.object({}) },
+    /** Whether a companion's last turn is news: false when it went to a thread of its chat you don't follow. True for any other session. */
+    'companions.turnFollowed': { params: z.object({ sessionId: z.string().min(1).max(200) }), result: z.object({ followed: z.boolean() }) },
     'companions.suggestion': { params: z.object({ id: z.string().min(1).max(100), suggestionId: z.string().min(1).max(100), action: z.enum(['start', 'not-now', 'never']) }), result: z.object({}) },
     /** Deletes a companion. Its folder, notes and the sessions it started stay. */
     'companions.remove': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },

@@ -212,6 +212,7 @@ import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
 import { companionNewsOf, CompanionStore, companionStarterOf } from './companions/companionStore.ts';
 import { Companions } from './companions/companions.ts';
+import { turnFollowed } from './companions/turnFollowed.ts';
 import { refusedCall } from './orchestrator/refusedCall.ts';
 import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffBlock, writeCompanionsThere, type CompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
 import { computerName } from './remote/computerName.ts';
@@ -1547,6 +1548,11 @@ export function createEngine(options: EngineOptions): Engine {
    * focus limit leaves them out while they work; the mark goes when the turn ends.
    */
   const companionTurns = new Set<string>();
+  /** Whether a companion's last turn is news: not one in a thread of its chat you don't follow. */
+  const turnIsFollowed = async (sessionId: string): Promise<boolean> => {
+    const companion = companions.infos().find((c) => c.sessionId === sessionId);
+    return !companion || turnFollowed({ messages: await transcripts.readWithHeld(sessionId), started: companion.started, relays: companions.relays(sessionId), follows: companion.follows ?? {} });
+  };
   /** A host as the windows see it: with its Keep awake flag, and whether a companion sent its turn. */
   const withAwake = (info: HostInfo): HostInfo => {
     const marked = companionTurns.has(info.sessionId);
@@ -4846,6 +4852,7 @@ export function createEngine(options: EngineOptions): Engine {
       },
       readOnlyProviders: () => new Map(providerCatalog(providerOptions).filter((p) => !p.canStart).map((p) => [p.id, p.resumeCommand])),
       readTranscript: (sessionId) => transcripts.readWithHeld(sessionId),
+      turnFollowed: turnIsFollowed,
       sessionFolder: sessionCwd,
       watchTranscript: (sessionId, listener) => transcripts.watch(sessionId, listener),
       send: async (sessionId, text, mode, images) => {
@@ -6747,6 +6754,7 @@ export function createEngine(options: EngineOptions): Engine {
       companions.setLater(id, item, until);
       return {};
     },
+    'companions.turnFollowed': async ({ sessionId }) => ({ followed: await turnIsFollowed(sessionId) }),
     'companions.follow': ({ id, root, follow }) => {
       companions.setFollow(id, root, follow);
       return {};
