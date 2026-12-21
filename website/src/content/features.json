@@ -2452,6 +2452,11 @@
       "page": "remote-access"
     },
     {
+      "id": "feature:remote-companion-order",
+      "name": "Remote app: Change order on the Companions heading (drawer and sidebar) puts the companions of all your computers in your own order, by dragging or with Move up and Move down, kept on this device; Use the default order goes back to what needs you first",
+      "page": "remote-access"
+    },
+    {
       "id": "feature:remote-quote",
       "name": "Remote app: Quote under a reply, and the Quote pill over selected text (also in Read)",
       "page": "remote-access"

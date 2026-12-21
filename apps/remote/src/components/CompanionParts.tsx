@@ -3,7 +3,9 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUp, Bot, ChevronDown, ChevronRight, ChevronUp, Clock, ImageIcon, Lightbulb, Play } from 'lucide-react';
 import { SwipeRow } from './SwipeRow.tsx';
 import { COMPANION_COLORS, companionNameError, isCompanionColor, MAX_COMPANION_NAME, readIndex, type AvatarState, type RemoteCompanion, type RemoteCompanionAsk } from '@seshboard/protocol/remote-client';
-import { ACTIVITY_WORD, ASK_FACE, askLine, boxFaceImage, companionLine, computerLabel, faceImage, phoneFace, stripOrder, type ActivityState, type CompanionPanelView, type ListedCompanion, type PanelRow } from '../lib/companions.ts';
+import { ACTIVITY_WORD, ASK_FACE, askLine, boxFaceImage, companionLine, computerLabel, faceImage, phoneFace, type ActivityState, type CompanionPanelView, type ListedCompanion, type PanelRow } from '../lib/companions.ts';
+import { orderCompanions } from '../lib/companionOrder.ts';
+import { useCompanionOrder } from '../lib/companionOrderChoice.ts';
 import { Markdown } from './Markdown.tsx';
 import { LinkedText } from './LinkedText.tsx';
 import { Sheet } from './Sheet.tsx';
@@ -70,12 +72,14 @@ export function CompanionMark({ companion }: { companion: ListedCompanion }) {
 const UnreadDot = () => <span aria-hidden className="size-2 shrink-0 rounded-full bg-unread" data-remote-companion-unread />;
 
 /**
- * The companions, what needs you first. `chips`: a row of chips that scrolls sideways (Home on a phone, the wide Home);
+ * The companions in your own order, or what needs you first (`lib/companionOrder.ts`). `chips`: a row of chips that scrolls sideways (Home on a phone, the wide Home);
  * `rows`: a group of rows (the drawer, the sidebar). A badge counts the questions waiting in its chat and its sessions.
+ * `onOrder` (Change order) is on the rows' heading, with more than one companion.
  */
-export function CompanionsStrip({ companions, variant, labelOf, selectedKey, onOpen }: { companions: readonly ListedCompanion[]; variant: 'chips' | 'rows'; labelOf?: (computer: string) => string | undefined; selectedKey?: string | null; onOpen: (companion: ListedCompanion) => void }) {
+export function CompanionsStrip({ companions, variant, labelOf, selectedKey, onOpen, onOrder }: { companions: readonly ListedCompanion[]; variant: 'chips' | 'rows'; labelOf?: (computer: string) => string | undefined; selectedKey?: string | null; onOpen: (companion: ListedCompanion) => void; onOrder?: () => void }) {
+  const order = useCompanionOrder();
   if (!companions.length) return null;
-  const ordered = stripOrder(companions);
+  const ordered = orderCompanions(companions, order);
   if (variant === 'chips')
     return (
       <div className="scroll-row flex gap-2 px-4 pt-3" role="list" aria-label="Companions" data-remote-companions="chips">
@@ -112,7 +116,15 @@ export function CompanionsStrip({ companions, variant, labelOf, selectedKey, onO
     );
   return (
     <section aria-labelledby="companions-group" data-remote-companions="rows">
-      <SectionHeader id="companions-group" label="Companions" count={companions.length} />
+      <div className="flex items-end justify-between pr-2">
+        <SectionHeader id="companions-group" label="Companions" count={companions.length} />
+        {onOrder && companions.length > 1 && (
+          // 44px to tap, without making the heading taller.
+          <Button variant="quiet" size="md" onClick={onOrder} aria-haspopup="dialog" className="-mt-2 -mb-2 px-2! text-meta pointer-fine:mb-0" data-remote-companions-order>
+            Change order
+          </Button>
+        )}
+      </div>
       <ul className="flex flex-col gap-0.5 pb-1">
         {ordered.map((c) => {
           const badge = c.waiting;

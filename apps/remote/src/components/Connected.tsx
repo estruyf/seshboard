@@ -4,6 +4,8 @@ import { checkRemoteSessions, companionChatAccess, REMOTE_FEATURE_ARCHIVED, REMO
 import { keepDisconnected, nameOf, needsYouOf, pushComputers, type Computer } from '../lib/computers.ts';
 import { fromKey, listKey, mergeSessions, mergeUsage, runOnDefault } from '../lib/everywhere.ts';
 import { companionOfPrompt, companionSessionKeys, listCompanions, type ListedCompanion } from '../lib/companions.ts';
+import { placeNewCompanions } from '../lib/companionOrderChoice.ts';
+import { CompanionOrderSheet } from './CompanionOrderSheet.tsx';
 import { CompanionsStrip } from './CompanionParts.tsx';
 import { setFaviconDot } from '../lib/favicon.ts';
 import { homeRoute, needsYouElsewhere } from '../lib/drawer.ts';
@@ -159,6 +161,9 @@ export function Connected({
   const everything = useMemo(() => mergeSessions(computers.map((c) => ({ id: c.id, sessions: c.sessions }))), [computers]);
   // Companions (#424): their chats sit in the strip and the drawer's group, not among the sessions.
   const companions = useMemo(() => listCompanions(computers.map((c) => ({ id: c.id, sessions: c.sessions }))), [computers]);
+  useEffect(() => placeNewCompanions(companions.map((c) => c.key)), [companions]);
+  const [ordering, setOrdering] = useState(false);
+  const companionLabel = (c: string) => (multi ? computerOf(c).name || 'Your computer' : undefined);
   const merged = useMemo(() => {
     const own = companionSessionKeys(companions);
     return own.size ? { ...everything, sessions: everything.sessions.filter((s) => !own.has(s.id)) } : everything;
@@ -773,7 +778,7 @@ export function Connected({
       usage={<UsageCard usage={usage} offline={listOffline} />}
       onPalette={() => setPalette(true)}
       companionOf={(sessionKey) => companionOfPrompt(companions, sessionKey)}
-      companions={<CompanionsStrip companions={companions} variant={wide ? 'rows' : 'chips'} labelOf={(c) => (multi ? computerOf(c).name || 'Your computer' : undefined)} selectedKey={currentKey} onOpen={(c) => openCompanion(c)} />}
+      companions={<CompanionsStrip companions={companions} variant={wide ? 'rows' : 'chips'} labelOf={companionLabel} selectedKey={currentKey} onOpen={(c) => openCompanion(c)} onOrder={() => setOrdering(true)} />}
     />
   );
   const drawer = drawerMode && (
@@ -790,7 +795,7 @@ export function Connected({
         selectedId={currentKey}
         newOpen={route.kind === 'new'}
         onOpen={pick}
-        companions={<CompanionsStrip companions={companions} variant="rows" labelOf={(c) => (multi ? computerOf(c).name || 'Your computer' : undefined)} selectedKey={currentKey} onOpen={(c) => fromDrawer(() => openCompanion(c))} />}
+        companions={<CompanionsStrip companions={companions} variant="rows" labelOf={companionLabel} selectedKey={currentKey} onOpen={(c) => fromDrawer(() => openCompanion(c))} onOrder={() => setOrdering(true)} />}
         onNew={pickNew}
         onHome={pickHome}
         homeOpen={atRoot}
@@ -833,6 +838,7 @@ export function Connected({
           }}
         />
       )}
+      {ordering && <CompanionOrderSheet companions={companions} labelOf={companionLabel} onClose={() => setOrdering(false)} />}
       {themeOpen && <ThemeSheet computers={computers} onSync={onSyncThemes} onClose={() => setThemeOpen(false)} />}
       {helpFor && <OfflineHelp state={helpFor.state} computer={nameOf(helpFor)} address={helpFor.paired.address} onClose={() => setHelp(null)} onRetry={() => helpFor.connection.retryNow()} />}
       {keysOpen && <KeysSheet onClose={() => setKeysOpen(false)} />}

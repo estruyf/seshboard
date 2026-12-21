@@ -9,6 +9,7 @@ import { computerId, currentComputer, startFrom, type Paired } from './lib/link.
 import { STANDALONE } from './lib/platform.ts';
 import { showAppIcon } from './lib/favicon.ts';
 import { forgetPush, resync } from './lib/push.ts';
+import { forgetCompanionOrder } from './lib/companionOrderChoice.ts';
 import { forgetComputer, lastComputer, loadComputers, rememberComputer, saveComputer } from './lib/storage.ts';
 import { themeComputer } from './lib/theme.ts';
 import { cacheTheme, showTheme, subscribeThemeChoice, themeChoice } from './lib/themeApply.ts';
@@ -157,6 +158,8 @@ export function App() {
     await forgetComputer(computer.paired).catch(() => {});
     const remaining = pairings.filter((p) => !same(p, computer.paired));
     setPairings(remaining);
+    // After the pairing: until its computer is gone, its companions still count as listed.
+    forgetCompanionOrder(computer.id);
     const next = currentComputer(remaining, null);
     if (next) choose(computerId(next));
     else setScreen({ kind: 'welcome' });

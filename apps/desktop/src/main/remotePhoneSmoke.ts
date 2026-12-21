@@ -278,9 +278,9 @@ export function runPhoneOrchestratorStep(shot?: (win: BrowserWindow, name: strin
 
 /**
  * Companions (#424) on the computer (scripts/remote-demo.ts): Home has a strip with Nova, which what waits on you puts
- * first with a badge, and Atlas; Nova's chat is not in the list. A tap opens its chat in Detailed (scripts/demo-nova.ts):
- * Messages with what a request started and its replies, the thread over it, Waiting and Overview. Its ⋯ has Rename,
- * Pause and Notes; Notes shows its notes. A session Nova started says "Started by Nova", which leads back to its chat.
+ * first with a badge, and Atlas; Nova's chat is not in the list. The drawer has each one's face and Change order, which
+ * holds after a reload. A tap opens Nova's chat in Detailed (scripts/demo-nova.ts): Messages with what a request started
+ * and its replies, the thread over it, Waiting and Overview. Its ⋯ has Rename, Pause and Notes; Notes shows its notes. A session Nova started says "Started by Nova", which leads back to its chat.
  */
 export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
   return onPhone(async (js, win) => {
@@ -311,6 +311,32 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     if (!(await waitInPage(win, `Boolean(${drawerRow('Nova')}) && Boolean(${drawerRow('Atlas')})`, 3_000))) return 'the drawer has no Nova and Atlas';
     const faces = (await js(`[${drawerRow('Nova')}, ${drawerRow('Atlas')}].map((row) => row.querySelector('img[data-remote-companion-face]')?.src ?? null)`)) as Array<string | null>;
     if (!faces[0] || !faces[1] || faces[0] === faces[1]) return 'the drawer’s rows do not show Nova’s and Atlas’s own faces';
+    await shotBoth('phone-companions-drawer');
+    // Your own order: Change order on the heading, Nova moved down. It holds in the drawer and on Home after a reload,
+    // also for Nova, which needs you; the default order puts it first again.
+    const names = (variant: 'chips' | 'rows') => `[...document.querySelectorAll('[data-remote-companions="${variant}"] [data-remote-companion]')].map((c) => c.dataset.remoteCompanion).join()`;
+    const sheet = `document.querySelector('[data-remote-sheet="companion-order"]')`;
+    const openOrder = async () => {
+      await js("document.querySelector('[data-remote-drawer=\"open\"] [data-remote-companions-order]')?.click()");
+      return waitInPage(win, `${sheet}?.querySelectorAll('[data-remote-companion-order-row]').length === 2`, 3_000);
+    };
+    const closeOrder = async () => {
+      await js(`${sheet}?.querySelector('[data-remote-sheet-done]')?.click()`);
+      return waitInPage(win, `!${sheet}`, 3_000);
+    };
+    if (!(await openOrder())) return 'Change order did not list Nova and Atlas';
+    await js(`${sheet}.querySelector('[data-remote-companion-order-row="Nova"] [data-remote-companion-order-down]').click()`);
+    if (!(await waitInPage(win, `!!${sheet}.querySelector('[data-remote-companion-order="own"]') && ${names('rows')} === 'Atlas,Nova'`, 3_000))) return `Move down did not put Nova under Atlas in the drawer (${String(await js(names('rows')))})`;
+    await shotBoth('phone-companions-order');
+    if (!(await closeOrder())) return 'Done did not close the order of companions';
+    await js("history.replaceState({ kind: 'list' }, ''); location.reload()");
+    if (!(await waitInPage(win, `document.querySelector('[data-remote-computer-title][data-remote-connection="connected"]') && ${names('chips')} === 'Atlas,Nova'`, 15_000))) return `your own order did not hold on Home after a reload (${String(await js(names('chips')))})`;
+    await js("document.querySelector('[data-remote-menu-button]').click()");
+    if (!(await waitInPage(win, `${names('rows')} === 'Atlas,Nova'`, 3_000))) return `your own order did not hold in the drawer after a reload (${String(await js(names('rows')))})`;
+    if (!(await openOrder())) return 'Change order did not open after a reload';
+    await js(`${sheet}.querySelector('[data-remote-companion-order-reset]').click()`);
+    if (!(await waitInPage(win, `!!${sheet}.querySelector('[data-remote-companion-order="default"]') && ${names('rows')} === 'Nova,Atlas'`, 3_000))) return 'Use the default order did not put Nova, which needs you, first again';
+    if (!(await closeOrder())) return 'Done did not close the order of companions after the reset';
     await js("document.querySelector('[data-remote-drawer-close]').click()");
     if (!(await waitInPage(win, "!document.querySelector('[data-remote-drawer]') && !history.state?.sheet", 3_000))) return 'the drawer did not close';
     // The first look at a chat marks what is there as seen. With the phone's clock an hour back for it, the replies since
@@ -467,7 +493,7 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js("history.replaceState({ kind: 'settings' }, ''); location.reload()");
     if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-settings-switch="companion:Nova"]')) && Boolean(document.querySelector('[data-remote-settings-switch="companion:Atlas"]'))`, 15_000))) return 'Settings has no notifications switch per companion';
     await js("document.querySelector('[data-remote-settings-back]')?.click()");
-    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for what waits and Atlas, its chat stayed out of the list, the card named Nova with its face, the drawer’s rows had each one’s own face, its chat had Messages, Waiting and Overview, a request listed what it started, its thread opened over the chat with its question, To and Also send to chat and the back gesture closed it, Waiting had its sections, Later with times put the question off and Remove brought it back, Not now put the suggestion away, Overview stacked its cards, an answer folded to one line with Edit, the replies since you last looked were new, a reply stayed in its thread, its ⋯ had Activity, whose sheet listed what it started with its tokens, a session’s row opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
+    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for what waits and Atlas, its chat stayed out of the list, the card named Nova with its face, the drawer’s rows had each one’s own face, an own order held in the drawer and on Home after a reload until the default one was back, its chat had Messages, Waiting and Overview, a request listed what it started, its thread opened over the chat with its question, To and Also send to chat and the back gesture closed it, Waiting had its sections, Later with times put the question off and Remove brought it back, Not now put the suggestion away, Overview stacked its cards, an answer folded to one line with Edit, the replies since you last looked were new, a reply stayed in its thread, its ⋯ had Activity, whose sheet listed what it started with its tokens, a session’s row opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
   });
 }
 
