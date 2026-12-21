@@ -38,7 +38,7 @@ import { runWorkflowFromDiskStep, runWorkflowViewStep } from './workflowSmoke.ts
 import { runAgentCommandStep } from './backgroundTasksSmoke.ts';
 import { edgesOf, finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, runPersonasStep, type CompanionsSmoke } from './companionsSmoke.ts';
 import { runCompanionOrderStep, type CompanionOrderSmoke } from './companionOrderSmoke.ts';
-import { transcriptWriter } from './companionSmokeParts.ts';
+import { hoverStaysClear, transcriptWriter } from './companionSmokeParts.ts';
 import { remoteSimpleChatCheck, runSimpleChatStep } from './simpleChatSmoke.ts';
 import { runThreadsStep } from './threadsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
@@ -7521,6 +7521,9 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string,
   await shotBoth('remote-companion-overview');
   if (!(await tab('messages'))) return 'Messages did not open again for Nova on Smoke Mac';
   await settle(win);
+  // What you do with a message there is over its top corner, clear of what comes under it: here, and in the thread below.
+  const inMessages = await hoverStaysClear(win, `${chat}.querySelector('[data-chat-list]')`);
+  if (inMessages) return `Nova on Smoke Mac, in Messages: ${inMessages}`;
   // Its thread, in one column with its box; the answer is folded in it, to edit.
   await js(`${foot}.querySelector('[data-thread-replies]').click()`);
   const thread = `${chat}?.querySelector('[data-companion-thread="${root}"]')`;
@@ -7530,6 +7533,10 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string,
   const card = await edgesOf(win, `${thread}.querySelector('[data-companion-thread-composer] [data-composer-card]')`);
   if (!column || !card || Math.abs(column[0] - card[0]) > 1 || Math.abs(column[1] - card[1]) > 1) return `the paired thread's messages run from ${String(column)}, its box from ${String(card)}`;
   await shotBoth('remote-companion-thread');
+  const inThread = await hoverStaysClear(win, thread);
+  if (inThread) return `Nova on Smoke Mac, in its thread: ${inThread}`;
+  await shotBoth('remote-companion-hover');
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 });
   // The Computers popover, open since the steps before, would take the key.
   await js("document.querySelector('[data-nav-computers-popover]') && document.querySelector('[data-nav-rail] [data-nav-computers]').click()");
   await waitInPage(win, "!document.querySelector('[data-nav-computers-popover]')", 3_000);

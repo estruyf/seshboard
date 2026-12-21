@@ -55,7 +55,7 @@ function Action({ title, onClick, children }: { title: string; onClick(): void; 
 }
 
 /** Copies the message as it was written (Markdown for Claude's replies, with a quote as the text it quotes), then shows a check for a moment. */
-function CopyAction({ text, label, reply }: { text: string; label: string; reply: boolean }) {
+export function CopyAction({ text, label, reply }: { text: string; label: string; reply: boolean }) {
   const [copied, flash] = useFlash(1_500);
   return (
     <Action title={copied ? 'Copied' : label} onClick={() => void navigator.clipboard.writeText(reply ? unquoteMarkdown(text) : text).then(() => flash('Copied'), () => {})}>
@@ -69,16 +69,17 @@ function CopyAction({ text, label, reply }: { text: string; label: string; reply
  * reply as HTML, and the Markdown as plain text for a field that takes only text. The renderer loads on the first
  * copy; the clipboard gets it as a promise, so the write still counts as part of the click.
  */
+export function copyRichText(text: string): Promise<void> {
+  const markdown = unquoteMarkdown(text);
+  const html = import('./richText.tsx').then(({ replyHtml }) => new Blob([replyHtml(markdown)], { type: 'text/html' }));
+  const item = new ClipboardItem({ 'text/html': html, 'text/plain': new Blob([markdown], { type: 'text/plain' }) });
+  return navigator.clipboard.write([item]);
+}
+
 function RichCopyAction({ text }: { text: string }) {
   const [copied, flash] = useFlash(1_500);
-  const copy = () => {
-    const markdown = unquoteMarkdown(text);
-    const html = import('./richText.tsx').then(({ replyHtml }) => new Blob([replyHtml(markdown)], { type: 'text/html' }));
-    const item = new ClipboardItem({ 'text/html': html, 'text/plain': new Blob([markdown], { type: 'text/plain' }) });
-    void navigator.clipboard.write([item]).then(() => flash('Copied'), () => {});
-  };
   return (
-    <Action title={copied ? 'Copied' : 'Copy as rich text'} onClick={copy}>
+    <Action title={copied ? 'Copied' : 'Copy as rich text'} onClick={() => void copyRichText(text).then(() => flash('Copied'), () => {})}>
       {copied ? <Check size={13} className="text-ok" /> : <ClipboardType size={13} />}
     </Action>
   );

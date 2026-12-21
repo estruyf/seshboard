@@ -6,6 +6,7 @@ import { chatSide, itemAt, type ChatSide } from '../companions/companionChatLayo
 import { ClaudeIcon } from '../providers/ClaudeIcon.tsx';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import { FlatMessage } from '../transcript/flatMessage.ts';
+import { TurnTook, useTurnTooltip } from '../transcript/TurnMeta.tsx';
 import { useDetailed } from './DetailedChatContext.ts';
 
 /** Where the text of a message starts, for what belongs under it: past the avatar's column. */
@@ -34,16 +35,17 @@ function RowAvatar({ side, you }: { side: ChatSide; you: string }) {
 }
 
 /** A row of a team chat (board 22): the avatar, the name and the time on one line, and what was said under it. */
-function Row({ side, at, state, children }: { side: ChatSide; at: number | null; state?: ReactNode; children: ReactNode }) {
+function Row({ side, at, atTooltip, took, state, children }: { side: ChatSide; at: number | null; atTooltip?: string | undefined; took?: ReactNode; state?: ReactNode; children: ReactNode }) {
   const { companion, now } = useDetailed();
   const you = useYourName();
   return (
     <div className="grid grid-cols-[1.875rem_minmax(0,1fr)] gap-x-2.5" data-message-row={side}>
       <RowAvatar side={side} you={you} />
       <div className="min-w-0">
-        <p className="mb-0.5 flex min-w-0 items-baseline gap-2" data-message-byline={side}>
+        <p className="@container/byline mb-0.5 flex min-w-0 items-baseline gap-2" data-message-byline={side}>
           <span className="truncate text-ui font-semibold text-text">{side === 'you' ? you : side === 'update' ? 'A session' : companion.name}</span>
-          {at !== null && <span className="shrink-0 text-meta text-faint tabular-nums">{chatTime(at, now)}</span>}
+          {at !== null && <span className="shrink-0 text-meta text-faint tabular-nums" data-tooltip={atTooltip}>{chatTime(at, now)}</span>}
+          {took}
           {state}
         </p>
         {children}
@@ -54,9 +56,10 @@ function Row({ side, at, state, children }: { side: ChatSide; at: number | null;
 
 /** A message with who wrote it and when, in Messages, in a thread and under Waiting on you. `state`: at the end of that line, where a request stands. */
 export function MessageRow({ item, state, children }: { item: RenderItem; state?: ReactNode; children: ReactNode }) {
+  const atTooltip = useTurnTooltip(item.key);
   return (
     <FlatMessage.Provider value={true}>
-      <Row side={chatSide(item)} at={itemAt(item)} state={state}>
+      <Row side={chatSide(item)} at={itemAt(item)} atTooltip={atTooltip} took={<TurnTook itemKey={item.key} />} state={state}>
         {children}
       </Row>
     </FlatMessage.Provider>

@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import { companionRow, js, lines, makePersonal, removeCompanion, scrollExpr, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
+import { companionRow, hoverStaysClear, js, lines, makePersonal, removeCompanion, scrollExpr, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
 import type { CompanionsSmoke } from './companionsSmoke.ts';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 
@@ -32,6 +32,8 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     const { ownId, root } = made;
     win.setContentSize(1500, height);
     await js(win, `${row}.click()`);
+    // Its chat opens once its session is there, and would close Settings if that came later.
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"]')`, 5_000))) return 'its row did not open its chat';
     const switched = await setChatStyle(win, deps, made, 'detailed');
     if (switched) return switched;
     const chat = `document.querySelector('[data-current-session="${ownId}"]')`;
@@ -142,6 +144,39 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     const card = `${pane}?.querySelector('[data-canvas-change-card]')`;
     if (!(await waitInPage(win, `${card}?.innerText.includes('Added a book to Reading list')`, 5_000))) return `a canvas change in a thread shows no card (${await text(pane)})`;
     await deps.shotBoth('detailed-thread');
+    // What you do with a message is over its top corner, clear of its "Ran …" line: also in a thread of 400px, narrower
+    // than it goes by hand, and with the work unfolded.
+    const work = `${answer}?.querySelector('[data-message-steps] [data-activity] > button')`;
+    const wide = (await js(win, `${pane}.style.width`)) as string;
+    await js(win, `(${pane}).style.setProperty('width', '400px')`);
+    if (!(await waitInPage(win, `${pane}.offsetWidth === 400`, 3_000))) return 'the thread did not go to 400px';
+    const folded = await hoverStaysClear(win, pane);
+    if (folded) return `in a thread of 400px, ${folded}`;
+    // The one with work under it, for the picture and for what its toolbar has: the one place for all of it.
+    const at = (await js(win, `(() => { const e = ${work}; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: Math.round(r.left + 20), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...at });
+    if (!(await waitInPage(win, `getComputedStyle(${answer}.querySelector('[data-message-toolbar]')).opacity === '1' && ${work}.contains(document.elementFromPoint(${at.x}, ${at.y}))`, 3_000))) return 'with the pointer on its work, a reply shows no toolbar';
+    await deps.shotBoth('detailed-thread-hover');
+    const does = (await js(win, `[...${answer}.querySelectorAll('[data-message-toolbar] button')].map((b) => b.getAttribute('aria-label')).join()`)) as string;
+    if (does !== 'Show work,Read this reply,Copy as Markdown,More') return `a reply's toolbar in the thread has ${does}`;
+    await js(win, `${answer}.querySelector('[data-message-more]').click()`);
+    if (!(await waitInPage(win, `['[data-message-copy-rich]', '[data-message-fork]', '[data-remember-message]'].every((one) => !!document.querySelector('[role=menu] ' + one))`, 3_000))) return 'a reply’s ⋯ has no Copy as rich text, Fork from here and Remember this';
+    await deps.shot('detailed-thread-more.png');
+    await js(win, `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!document.querySelector('[role=menu]') && !!${pane}`, 3_000))) return 'Esc did not close only the menu of a reply';
+    await js(win, `${work}.click()`);
+    if (!(await waitInPage(win, `${work}?.getAttribute('aria-expanded') === 'true'`, 3_000))) return 'Show work did not open the work under a reply';
+    const unfolded = await hoverStaysClear(win, pane);
+    if (unfolded) return `with its work open, in a thread of 400px, ${unfolded}`;
+    await js(win, `${work}.click()`);
+    const inChat = await hoverStaysClear(win, `${chat}.querySelector('[data-chat-list]')`);
+    if (inChat) return `in Messages, ${inChat}`;
+    // With room for it, how long the turn took is after the time on the name line, once.
+    const took = `${frame(going.uuid)}?.querySelector('[data-message-byline] [data-turn-took]')`;
+    if (!(await waitInPage(win, `${took}?.offsetWidth > 0 && getComputedStyle(${took}).opacity === '1' && /\\d+s/.test(${took}.querySelector('[data-turn-duration]').innerText)`, 3_000))) return `on hover, the name line of an answer does not say how long it took: ${await text(frame(going.uuid))}`;
+    await deps.shotBoth('detailed-messages-hover');
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 });
+    await js(win, `(${pane}).style.setProperty('width', ${JSON.stringify(wide)})`);
     // No room for all three: the canvas is a button, and pressed it takes its place back, with the thread over Messages.
     // What it composes goes to the thread's box, not to the one of Messages.
     await js(win, `${chat}.querySelector('[data-its-canvas-button="reading-list"]').click()`);

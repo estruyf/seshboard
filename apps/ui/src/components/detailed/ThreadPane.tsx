@@ -192,7 +192,7 @@ export function ThreadPane({ root, beside, width, onWidth, full, onFull, onClose
           <div ref={content} className={CHAT_COLUMN} data-thread-column>
             <div className={`pt-3 ${flash === root || flash === rootRow?.key ? 'reply-flash' : ''}`} data-thread-item={root} data-thread-root>
               {rootRow ? (
-                <MessageFrame item={rootRow} place="root" said={said(rootRow)} followed={thread.jobs.length > 0}>
+                <MessageFrame item={rootRow} place="root" said={said(rootRow)}>
                   {chat.message(rootRow)}
                 </MessageFrame>
               ) : (
@@ -221,7 +221,7 @@ export function ThreadPane({ root, beside, width, onWidth, full, onFull, onClose
               ) : (
                 <div key={entry.key} className={`pt-3 ${flash === entry.key ? 'reply-flash' : ''}`} data-thread-item={entry.key}>
                   {fresh?.key === entry.key && <ThreadDivider count={fresh.count} />}
-                  <MessageFrame item={entry.row} place="thread" said={said(entry.row)} followed={steps.has(entry.key)}>
+                  <MessageFrame item={entry.row} place="thread" said={said(entry.row)}>
                     {chat.message(entry.row)}
                   </MessageFrame>
                   {stepsOn(entry.key)}

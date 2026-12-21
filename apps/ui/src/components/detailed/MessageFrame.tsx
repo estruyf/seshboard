@@ -1,10 +1,14 @@
 import { useContext, type ReactNode } from 'react';
-import { ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, MessageSquareReply, MoreHorizontal, MessagesSquare } from 'lucide-react';
+import { BookOpen, Brain, ChevronsDownUp, ChevronsUpDown, ClipboardType, ExternalLink, GitFork, MessageSquareReply, MoreHorizontal, MessagesSquare } from 'lucide-react';
+import { ariaKeysFor, keysFor, shortcutGlyphs } from '../../lib/shortcuts.ts';
+import { useReadMode } from '../../state/readModeStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { chatSide, isMessage } from '../companions/companionChatLayout.ts';
 import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import type { RenderItem } from '../transcript/displayItems.ts';
-import { FlatMessage } from '../transcript/flatMessage.ts';
+import { FlatMessage, FramedMessage } from '../transcript/flatMessage.ts';
+import { CopyAction, copyRichText, MessageActionsContext, messageUuid } from '../transcript/messageActions.tsx';
+import { TurnMetaContext } from '../transcript/TurnMeta.tsx';
 import { setOpenKeys, useAnyOpen } from '../transcript/useOpenKey.ts';
 import { Button } from '../ui/Button.tsx';
 import { DetailedChatContext, useDetailed } from './DetailedChatContext.ts';
@@ -43,19 +47,52 @@ export function OwnMessageActions({ itemKey }: { itemKey: string }) {
 }
 
 /** How the toolbar shows: invisible rather than removed, until its message is hovered or one of its buttons has focus. */
-const REVEAL = 'pointer-events-none opacity-0 group-hover/detailed:pointer-events-auto group-hover/detailed:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100';
+const REVEAL = 'pointer-events-none opacity-0 group-hover/detailed:pointer-events-auto group-hover/detailed:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100';
 
-function Toolbar({ item, text, place }: { item: RenderItem; text: string; place: MessagePlace }) {
+/** Read, on a turn's last reply: opens it in reading mode, here or for a chat on a paired computer. */
+function ReadAction({ itemKey }: { itemKey: string }) {
   const chat = useDetailed();
+  const actions = useContext(MessageActionsContext);
+  const finished = useContext(TurnMetaContext)?.byReply.get(itemKey)?.key;
+  const turnKey = actions ? actions.readable?.get(itemKey)?.turnKey : finished;
+  if (!turnKey) return null;
+  return (
+    <Button
+      variant="quiet"
+      size="sm"
+      iconOnly
+      icon={<BookOpen size={13} />}
+      aria-label="Read this reply"
+      aria-keyshortcuts={ariaKeysFor('read.toggle')}
+      data-tooltip={`Read this reply (${shortcutGlyphs(keysFor('read.toggle'))})`}
+      onClick={() => useReadMode.getState().openReply(chat.chat, turnKey)}
+      {...(actions ? { 'data-read-button': true } : { 'data-remote-read': true })}
+      data-turn-key={turnKey}
+    />
+  );
+}
+
+/**
+ * Everything you do with a message that isn't yours, over its top right corner. A reply has no row of actions under its
+ * text here, as it has in a session: what it led to starts there.
+ */
+export function MessageFrameToolbar({ item, text, place }: { item: RenderItem; text: string; place: MessagePlace }) {
+  const chat = useDetailed();
+  const actions = useContext(MessageActionsContext);
   const menu = useMenu();
+  const reply = item.kind === 'text' && text !== '';
   const job = aboutJob(chat.model, item, (id) => (chat.jobs.has(id) ? id : null));
   const entries: MenuEntry[] = [
-    ...(text ? [{ label: 'Copy', icon: <Copy size={13} aria-hidden />, onSelect: () => void navigator.clipboard.writeText(text).then(() => toast('Copied'), () => {}), data: { 'data-message-copy': true } }] : []),
+    ...(reply ? [{ label: 'Copy as rich text', icon: <ClipboardType size={13} aria-hidden />, onSelect: () => void copyRichText(text).then(() => toast('Copied'), () => {}), data: { 'data-message-copy-rich': true } }] : []),
+    ...(reply && actions && actions.canFork !== false ? [{ label: 'Fork from here', icon: <GitFork size={13} aria-hidden />, onSelect: () => actions.fork(messageUuid(item.key)), data: { 'data-message-fork': true } }] : []),
+    ...(reply && actions ? [{ label: 'Remember this…', icon: <Brain size={13} aria-hidden />, onSelect: () => actions.remember(text, 'claude'), data: { 'data-remember-message': true } }] : []),
     ...(job && chat.jobs.has(job) ? [{ label: 'Open session', detail: chat.jobs.get(job)!.title, icon: <ExternalLink size={13} aria-hidden />, onSelect: () => chat.openSession(job), data: { 'data-message-open-session': job } }] : []),
   ];
   return (
     <div role="toolbar" aria-label="Actions for this message" className={`absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-md border border-border bg-card px-0.5 shadow-sm ${menu.at ? '' : REVEAL}`} data-message-toolbar={item.key}>
       <FrameActions item={item} place={place} />
+      {reply && <ReadAction itemKey={item.key} />}
+      {text && <CopyAction text={text} reply={reply} label={reply ? 'Copy as Markdown' : 'Copy message'} />}
       {entries.length > 0 && <Button variant="quiet" size="sm" iconOnly icon={<MoreHorizontal size={13} />} aria-label="More" aria-haspopup="menu" aria-expanded={menu.at !== null} onClick={(event) => menu.openBelow(event.currentTarget)} data-message-more />}
       {menu.at && <Menu x={menu.at.x} y={menu.at.y} label="Message" entries={entries} onClose={menu.close} />}
     </div>
@@ -77,7 +114,7 @@ export interface FrameText {
  * questions asked with it, and, for one a thread hangs off, what it started and its replies. Anything that isn't a
  * message (a run of steps, a canvas's change) sits where the messages' text does.
  */
-export function MessageFrame({ item, place, said, highlighted = false, followed = false, children }: { item: RenderItem; place: MessagePlace; said: FrameText | undefined; highlighted?: boolean; /** Something comes right under it. */ followed?: boolean; children: ReactNode }) {
+export function MessageFrame({ item, place, said, highlighted = false, children }: { item: RenderItem; place: MessagePlace; said: FrameText | undefined; highlighted?: boolean; children: ReactNode }) {
   const chat = useDetailed();
   const { asks, asked } = chat.model;
   const root = place === 'thread' ? undefined : threadUnder(asks.threads, item);
@@ -93,7 +130,7 @@ export function MessageFrame({ item, place, said, highlighted = false, followed 
   const state = <RequestState thread={root} />;
   const body = (
     <>
-      {children}
+      <FramedMessage.Provider value={said ? item.key : null}>{children}</FramedMessage.Provider>
       {steps?.map((run) => (
         <div key={run.key} className="mt-0.5" data-message-steps={run.key}>
           {chat.message(run)}
@@ -115,11 +152,10 @@ export function MessageFrame({ item, place, said, highlighted = false, followed 
       data-message-frame={place}
       data-message-of={item.key}
       data-thread-open={open || undefined}
-      data-message-followed={followed || !!thread || inThread !== undefined || !!questions?.length || !!steps || undefined}
       data-reply-target={said ? item.key : undefined}
       data-reply-highlighted={highlighted || undefined}
     >
-      {said && !said.own && <Toolbar item={item} text={said.text} place={place} />}
+      {said && !said.own && <MessageFrameToolbar item={item} text={said.text} place={place} />}
       {named ? <MessageRow item={item} state={state}>{body}</MessageRow> : <FlatMessage.Provider value={true}>{chatSide(item) === 'center' ? body : <div className={TEXT_COLUMN}>{body}</div>}</FlatMessage.Provider>}
     </div>
   );

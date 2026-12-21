@@ -3,7 +3,7 @@ import type { CatchUpTests } from '@seshboard/protocol/client';
 import { Button } from '../ui/Button.tsx';
 import type { DisplayItem } from './displayItems.ts';
 import { Markdown } from './Markdown.tsx';
-import { REPLY_ROW } from './flatMessage.ts';
+import { FramedMessage, REPLY_ROW } from './flatMessage.ts';
 import { MessageToolbar, ReadButton, REVEAL_IN_REPLY_ROW } from './messageActions.tsx';
 import { statParts, turnStats, type StatPart } from './skim.ts';
 import { fadeCountOf, keepFromMarks, replySentences } from './skimFade.ts';
@@ -82,17 +82,21 @@ function SkimReply({ item, turn, skim }: { item: Extract<DisplayItem, { kind: 't
 export function MessageText({ item, className = '' }: { item: Extract<DisplayItem, { kind: 'text' }>; className?: string }) {
   const skim = useContext(SkimContext);
   const turn = useContext(TurnMetaContext)?.byReply.get(item.key);
+  const framed = useContext(FramedMessage) === item.key;
   return (
     <div className={`group/message relative text-body ${className}`} data-remember-from={item.subagent ? undefined : 'claude'} data-message-key={item.key}>
       <Speaker name={item.subagent ? 'Subagent' : 'Claude'} />
       {skim && turn ? <SkimReply item={item} turn={turn} skim={skim} /> : <Markdown text={item.text} html />}
       {/* The actions, then (under a turn's last reply) when the turn ended, how long it took and its tokens: both
-          hidden until the reply is hovered or the row has focus (`REPLY_ROW`). */}
-      <div className={REPLY_ROW} data-reply-row>
-        <MessageToolbar itemKey={item.key} kind="text" text={item.text} copyOnly={item.subagent} />
-        {!item.subagent && <ReadButton itemKey={item.key} />}
-        {!item.subagent && <TurnMetaLine itemKey={item.key} className={REVEAL_IN_REPLY_ROW} />}
-      </div>
+          hidden until the reply is hovered or the row has focus (`REPLY_ROW`). In a companion's Detailed chat its
+          frame has both. */}
+      {!framed && (
+        <div className={REPLY_ROW} data-reply-row>
+          <MessageToolbar itemKey={item.key} kind="text" text={item.text} copyOnly={item.subagent} />
+          {!item.subagent && <ReadButton itemKey={item.key} />}
+          {!item.subagent && <TurnMetaLine itemKey={item.key} className={REVEAL_IN_REPLY_ROW} />}
+        </div>
+      )}
     </div>
   );
 }

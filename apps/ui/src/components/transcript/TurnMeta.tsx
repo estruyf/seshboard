@@ -73,6 +73,47 @@ export function TurnMetaLine({ itemKey, className = '' }: { itemKey: string; cla
   );
 }
 
+/** Everything about the turn a reply ended ("Took 23s", its tokens), for the tooltip of a time that shows elsewhere. */
+export function useTurnTooltip(itemKey: string): string | undefined {
+  const value = useContext(TurnMetaContext);
+  const turn = value?.byReply.get(itemKey);
+  return value && turn ? describeTurn(turn, value.mode, value.width)?.tooltip : undefined;
+}
+
+/**
+ * What a reply's turn took, after the time on the line with who wrote it in a companion's Detailed chat: "· 23s · 18.4k
+ * tokens", as the setting says. It shows with the message's toolbar, which it leaves room for; a line too narrow for
+ * both drops the tokens, then the duration, and the time's tooltip still has them.
+ */
+export function TurnTook({ itemKey }: { itemKey: string }) {
+  const value = useContext(TurnMetaContext);
+  const turn = value?.byReply.get(itemKey);
+  const line = value && turn ? describeTurn(turn, value.mode, null) : null;
+  if (!turn || !line || (!line.duration && !line.tokens)) return null;
+  return (
+    <span
+      className="pointer-events-none -ml-0.5 hidden shrink-0 items-center gap-1.5 pr-36 text-meta whitespace-nowrap text-faint tabular-nums opacity-0 group-hover/detailed:pointer-events-auto group-hover/detailed:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:opacity-100 @min-[20rem]/byline:flex"
+      data-turn-took={turn.outcome}
+    >
+      <span className="sr-only">{line.label}</span>
+      {line.duration && (
+        <>
+          <Sep />
+          <span aria-hidden className={line.duration.failed ? 'text-error' : undefined} data-turn-duration>
+            {line.duration.text}
+          </span>
+        </>
+      )}
+      {line.tokens && turn.tokens && (
+        <span className="hidden items-center gap-1.5 @min-[28rem]/byline:flex">
+          <Sep />
+          <TokensPart text={line.tokens} tokens={turn.tokens} />
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** The tokens, underlined with dots: hover or focus shows what they were made of, Esc closes it. */
 function TokensPart({ text, tokens }: { text: string; tokens: TurnTokens }) {
   const [open, setOpen] = useState(false);

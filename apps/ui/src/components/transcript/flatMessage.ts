@@ -9,12 +9,13 @@ export const FlatMessage = createContext(false);
 export const useFlatMessage = (): boolean => useContext(FlatMessage);
 
 /**
- * The row of actions under a reply, hidden until it is hovered, with its space kept. In a companion's chat a message
- * with something under it (a question, its thread) shows them on the right of that instead, over no space. Without, they
- * show in the gap to the next message (`data-reply-row`, styles.css).
+ * The message whose actions are on its frame's toolbar, by its key: it draws no row of them under its text. A companion's
+ * chat puts what a message led to right there ("Ran 2 commands · Show work", a question, its thread).
  */
-export const REPLY_ROW =
-  'group/reply-row -ml-1 mt-1 flex h-6 min-w-0 items-center gap-2 group-data-[message-followed]/detailed:z-10 group-data-[message-followed]/detailed:mt-0 group-data-[message-followed]/detailed:h-0 group-data-[message-followed]/detailed:items-start group-data-[message-followed]/detailed:justify-end';
+export const FramedMessage = createContext<string | null>(null);
+
+/** The row of actions under a reply, hidden until it is hovered, with its space kept (`data-reply-row`). */
+export const REPLY_ROW = 'group/reply-row -ml-1 mt-1 flex h-6 min-w-0 items-center gap-2';
 
 /** The card your own messages have elsewhere, on the right. */
 export const YOUR_BUBBLE = 'max-w-[80%] rounded-xl border border-border bg-card px-3.5 py-2.5';

@@ -14,8 +14,10 @@ import { Popover } from '../ui/Popover.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { inField } from './askKeys.ts';
+import { FramedMessage } from '../transcript/flatMessage.ts';
 import { useDetailed } from './DetailedChatContext.ts';
 import { LaterMenu } from './LaterButton.tsx';
+import { MessageFrameToolbar } from './MessageFrame.tsx';
 import { MessageRow } from './MessageRow.tsx';
 import { QuestionAsk, type AskHandle } from './QuestionAsk.tsx';
 import { JobReviewBar, JobState, laneVars, SmallFace, useJobLine } from './threadParts.tsx';
@@ -289,9 +291,12 @@ function WaitingBody({ item, handle }: { item: WaitingItem; handle: React.RefObj
     return (
       <>
         {row?.kind === 'text' && (
-          // Its card comes right under it, as in the chat.
-          <div className="group/detailed" data-message-followed data-waiting-message>
-            <MessageRow item={row}>{chat.message(row)}</MessageRow>
+          // Its card comes right under it, as in the chat: what you do with it is over its corner there too.
+          <div className="group/detailed relative" data-waiting-message>
+            <MessageFrameToolbar item={row} text={row.text} place="thread" />
+            <MessageRow item={row}>
+              <FramedMessage.Provider value={row.key}>{chat.message(row)}</FramedMessage.Provider>
+            </MessageRow>
           </div>
         )}
         {found && <QuestionAsk asked={found.asked} handle={handle} />}

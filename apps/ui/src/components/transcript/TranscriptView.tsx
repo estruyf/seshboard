@@ -1454,9 +1454,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const moved = left.openedFrom !== '' && left.turnKey !== left.openedFrom && index !== -1;
     if (moved) {
       follow(false);
-      // Its end is where the Read button is, and a long reply is taller than the view.
-      virtualizer.scrollToIndex(index, { align: 'end' });
-      requestAnimationFrame(() => virtualizer.scrollToIndex(index, { align: 'end' }));
+      // Where the Read button is, as a long reply is taller than the view: at its end, and over its corner in Detailed.
+      const align = inDetailed ? 'start' : 'end';
+      virtualizer.scrollToIndex(index, { align });
+      requestAnimationFrame(() => virtualizer.scrollToIndex(index, { align }));
     }
     const focusBack = () => {
       const button = scrollRef.current?.querySelector<HTMLElement>(`[data-read-button][data-turn-key="${CSS.escape(left.turnKey)}"]`);

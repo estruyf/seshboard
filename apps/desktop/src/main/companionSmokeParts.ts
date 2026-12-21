@@ -147,3 +147,42 @@ export async function removeCompanion(win: BrowserWindow, deps: CompanionsSmoke,
 /** A page expression that scrolls a companion's chat to its top or its end: the list renders only what is near its view. */
 // A wheel turn first, as you would scroll: the conversation follows its end until you scroll away from it.
 export const scrollExpr = (chat: string, where: 'top' | 'end') => `(() => { const el = ${chat}?.querySelector('[data-transcript]'); if (!el) return; el.dispatchEvent(new WheelEvent('wheel', { deltaY: ${where === 'top' ? -120 : 120}, bubbles: true })); el.scrollTop = ${where === 'top' ? '0' : 'el.scrollHeight'}; })()`;
+
+/**
+ * With the real pointer on each message of `within` that has a toolbar: the toolbar shows, everything else that shows
+ * with it stays clear of what the message says and of its "Ran …" line, and nothing moves. Returns what went wrong, or
+ * null; the pointer is left on the last message.
+ */
+export async function hoverStaysClear(win: BrowserWindow, within: string): Promise<string | null> {
+  const frames = `[...(${within}?.querySelectorAll('[data-message-frame]:has(> [data-message-toolbar])') ?? [])]`;
+  const count = (await js(win, `${frames}.length`)) as number;
+  if (!count) return 'no message has a toolbar';
+  for (let i = 0; i < count; i++) {
+    const frame = `${frames}[${i}]`;
+    await js(win, `${frame}.scrollIntoView({ block: 'center' })`);
+    const look = `(() => {
+      const frame = ${frame};
+      const edges = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); };
+      const line = frame.querySelector('[data-message-byline]');
+      const bar = frame.querySelector('[data-message-toolbar]');
+      const took = frame.querySelector('[data-turn-took]');
+      const shows = (e) => e.offsetWidth > 0 && getComputedStyle(e).opacity !== '0';
+      const words = [...frame.querySelectorAll('.markdown > *, [data-message-steps] [data-activity] > button > span'), ...(line ? [...line.children].filter((e) => e !== took) : [])];
+      const over = [bar, ...[...frame.querySelectorAll('[data-reply-row] > *')].filter((e) => !e.closest('[data-message-steps]') && shows(e)), ...(took && shows(took) ? [...took.querySelectorAll('[data-turn-duration], [data-turn-tokens]')] : [])].filter((e) => e.offsetWidth > 0);
+      const meets = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+      const hits = over.flatMap((a) => [...words, ...over.filter((b) => b !== a)].filter((b) => meets(edges(a), edges(b))).map((b) => [a.innerText || a.getAttribute('aria-label'), edges(a), b.innerText.slice(0, 60), edges(b)]));
+      return { shown: shows(bar), rows: [...frame.querySelectorAll('[data-reply-row]')].filter((e) => !e.closest('[data-message-steps]')).length, hits, places: JSON.stringify(words.map(edges)) };
+    })()`;
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 });
+    if (!(await waitInPage(win, `!(${look}).shown`, 2_000))) return `without the pointer on it, message ${i + 1} shows its toolbar`;
+    const before = (await js(win, look)) as { places: string };
+    const at = (await js(win, `(() => { const r = (${frame}.querySelector('.markdown > *') ?? ${frame}.querySelector('[data-message-byline]') ?? ${frame}).getBoundingClientRect(); return { x: Math.round(r.left + 8), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...at });
+    if (!(await waitInPage(win, `(${look}).shown`, 2_000))) return `with the pointer on it at ${at.x},${at.y}, message ${i + 1} shows no toolbar; there is ${String(await js(win, `(() => { const e = document.elementFromPoint(${at.x}, ${at.y}); return e ? e.outerHTML.slice(0, 200) : 'nothing'; })()`))}`;
+    const after = (await js(win, look)) as { rows: number; hits: unknown[]; places: string };
+    if (after.hits.length) return `on hover, the actions of message ${i + 1} are over its words: ${JSON.stringify(after.hits)}`;
+    if (after.rows) return `message ${i + 1} has a second row of actions under its text`;
+    if (after.places !== before.places) return `hovering message ${i + 1} moves its words from ${before.places} to ${after.places}`;
+  }
+  return null;
+}

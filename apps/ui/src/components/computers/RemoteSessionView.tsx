@@ -429,7 +429,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     if (!left || useReadMode.getState().leaveTo === 'elsewhere' || useSessions.getState().selectedId !== rowId) return;
     requestAnimationFrame(() => {
       const button = scroller.current?.querySelector<HTMLElement>(`[data-remote-read][data-turn-key="${CSS.escape(left.turnKey)}"]`);
-      if (button && left.openedFrom && left.turnKey !== left.openedFrom) button.scrollIntoView({ block: 'end' });
+      if (button && left.openedFrom && left.turnKey !== left.openedFrom) button.scrollIntoView({ block: inDetailed ? 'start' : 'end' });
       button?.focus({ preventScroll: true });
     });
   }, [reading]);
@@ -701,26 +701,29 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         <div data-remember-from="claude" data-message-key={item.key}>
           <RemoteText text={item.text} />
         </div>
-        {/* As on this computer: the actions, then the turn's line under a turn's last reply, shown on hover or focus. */}
-        <div className={REPLY_ROW} data-reply-row>
-          <MessageToolbar itemKey={item.key} kind="text" text={item.text} copyOnly />
-          {turnMeta.byReply.has(item.key) && (
-            <Button
-              variant="quiet"
-              size="sm"
-              icon={<BookOpen size={13} />}
-              aria-keyshortcuts={ariaKeysFor('read.toggle')}
-              data-tooltip={`Read this reply (${shortcutGlyphs(keysFor('read.toggle'))})`}
-              className={`h-6 shrink-0 ${REVEAL_IN_REPLY_ROW}`}
-              onClick={() => useReadMode.getState().openReply(rowId, turnMeta.byReply.get(item.key)!.key)}
-              data-remote-read
-              data-turn-key={turnMeta.byReply.get(item.key)!.key}
-            >
-              Read
-            </Button>
-          )}
-          <TurnMetaLine itemKey={item.key} className={REVEAL_IN_REPLY_ROW} />
-        </div>
+        {/* As on this computer: the actions, then the turn's line under a turn's last reply, shown on hover or focus.
+            In Detailed its frame has both. */}
+        {!flat && (
+          <div className={REPLY_ROW} data-reply-row>
+            <MessageToolbar itemKey={item.key} kind="text" text={item.text} copyOnly />
+            {turnMeta.byReply.has(item.key) && (
+              <Button
+                variant="quiet"
+                size="sm"
+                icon={<BookOpen size={13} />}
+                aria-keyshortcuts={ariaKeysFor('read.toggle')}
+                data-tooltip={`Read this reply (${shortcutGlyphs(keysFor('read.toggle'))})`}
+                className={`h-6 shrink-0 ${REVEAL_IN_REPLY_ROW}`}
+                onClick={() => useReadMode.getState().openReply(rowId, turnMeta.byReply.get(item.key)!.key)}
+                data-remote-read
+                data-turn-key={turnMeta.byReply.get(item.key)!.key}
+              >
+                Read
+              </Button>
+            )}
+            <TurnMetaLine itemKey={item.key} className={REVEAL_IN_REPLY_ROW} />
+          </div>
+        )}
       </div>
     ) : item.kind === 'visual' ? (
       <RemoteVisual key={item.key} id={item.tool.id} input={item.tool.input} truncated={item.tool.truncated === true} failed={item.tool.failed} sessionId={rowId} />
