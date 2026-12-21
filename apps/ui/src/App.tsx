@@ -30,6 +30,7 @@ import { PaletteDialogs } from './components/palette/PaletteDialogs.tsx';
 import { PersonaDialogs } from './components/personas/PersonaDialogs.tsx';
 import { usePersonasSync } from './state/personasStore.ts';
 import { CompanionDialogHost } from './components/companions/CompanionDialog.tsx';
+import { useCompanionOrderSync } from './state/companionOrder.ts';
 import { useCompanionsSync, useRemoteRailPinsSync } from './state/companionsStore.ts';
 import { useCompanionSeenSync, useJobReadWatch } from './state/companionSeenStore.ts';
 import { useCompanionAsksSync } from './state/companionAsksStore.ts';
@@ -282,6 +283,7 @@ export function App() {
   usePipelinesSync();
   useOrchestratorSync();
   useCompanionsSync();
+  useCompanionOrderSync();
   usePersonasSync();
   useCompanionSeenSync();
   useJobReadWatch();

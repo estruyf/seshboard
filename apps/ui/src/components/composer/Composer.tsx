@@ -35,6 +35,7 @@ import { focusHeld } from '../../lib/focusHeld.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { companionOptions, type CompanionPick } from '../../state/companions.ts';
+import { companionOrderNow } from '../../state/companionOrder.ts';
 import { remoteCompanionEntries } from '../../state/remoteCompanions.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
@@ -815,12 +816,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     // Projects (New session with project tags on), then sessions to link, come first, at once; files follow when the search answers.
     const projectItems: PaletteItem[] = (props.projectTags?.list(token.query) ?? []).map((project) => ({ value: `project:${project.root}`, label: project.name, detail: project.detail, project }));
     // A companion at the start of a session's box (#424): the message goes to it, with this session linked. Other
-    // computers' companions follow this one's, marked with their computer; an offline one shows, and can't be picked.
+    // computers' companions follow this one's (or in your own order), marked with their computer; an offline one shows,
+    // and can't be picked.
     const companionItems: PaletteItem[] = (() => {
       if (token.start !== 0 || !props.links?.sessionId) return [];
       const { status, lists } = useComputers.getState();
       const remote = remoteCompanionEntries(status?.computers ?? [], lists);
-      return companionOptions(useCompanions.getState().companions, token.query, props.links.sessionId, remote).map((companion) => ({
+      return companionOptions(useCompanions.getState().companions, token.query, props.links.sessionId, remote, companionOrderNow()).map((companion) => ({
         value: `companion:${companion.key}`,
         label: companion.mention,
         detail: companion.unavailable ?? `Send to ${companion.name}${companion.computer ? ` on ${companion.computer.name}` : ''}, with this session linked`,

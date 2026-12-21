@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
 import { ALL_PROJECTS_ONLY, menuChoices, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, lookSkipLine, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionReach, type CompanionVoice, type Effort, type NamedCompanion, type PersonaChoice, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
+import { useOrderedCompanions } from '../../state/companionOrder.ts';
 import { pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -119,7 +120,7 @@ export function CompanionsSettings() {
  * companion. On a narrow pane the list sits above the companion.
  */
 function CompanionList() {
-  const companions = useCompanions((s) => s.companions);
+  const companions = useOrderedCompanions();
   const focus = useCompanions((s) => s.focus);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Edit… from a row: that companion picked and in view, once.

@@ -16,7 +16,7 @@ import { Switch } from '../ui/Toggle.tsx';
 import { useMissingProfile } from '../sync/MissingProfile.tsx';
 import { fieldValue, settingsFields } from './canvasSettingsForm.ts';
 import { companionChoices, toggleCompanion } from './canvasCompanions.ts';
-import { useCompanions } from '../../state/companionsStore.ts';
+import { useOrderedCompanions } from '../../state/companionOrder.ts';
 
 type Scope = 'any' | 'none' | 'list';
 const DEFAULT = '';
@@ -52,7 +52,7 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
   const [values, setValues] = useState<Record<string, unknown>>(saved.values);
   const [icon, setIcon] = useState<CanvasIconName | undefined>(saved.icon);
   const [companionNames, setCompanionNames] = useState<string[]>(saved.companions);
-  const companions = useCompanions((s) => s.companions);
+  const companions = useOrderedCompanions();
   const companionRows = useMemo(() => companionChoices(companionNames, companions), [companionNames, companions]);
   const [busy, setBusy] = useState(false);
   const fields = useMemo(() => settingsFields(canvas.schema), [canvas.schema]);

@@ -1,6 +1,7 @@
 import { useRef, useState, type PointerEvent } from 'react';
 import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react';
-import { dropPlace, moveTo, orderCompanions } from '../lib/companionOrder.ts';
+import { moveCompanion } from '@seshboard/protocol/remote-client';
+import { dropPlace, orderCompanions } from '../lib/companionOrder.ts';
 import { arrangeCompanions, resetCompanionOrder, useCompanionOrder } from '../lib/companionOrderChoice.ts';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { useReducedMotion } from '../lib/media.ts';
@@ -27,7 +28,7 @@ export function CompanionOrderSheet({ companions, labelOf, onClose }: { companio
   const to = drag ? dropPlace(drag.from, drag.dy, drag.height, rows.length) : null;
 
   const move = (companion: ListedCompanion, place: number) => {
-    const next = moveTo(keys, companion.key, place);
+    const next = moveCompanion(keys, companion.key, place);
     const at = next.indexOf(companion.key);
     if (at === keys.indexOf(companion.key)) return;
     arrangeCompanions(next);

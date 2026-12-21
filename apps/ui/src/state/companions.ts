@@ -1,4 +1,4 @@
-import { avatarState, BODY_LABELS, companionMention, computerSlug, isSameOrInside, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
+import { avatarState, BODY_LABELS, companionMention, computerSlug, inCompanionOrder, type CompanionOrder, isSameOrInside, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
 import { panelStateLine } from '@seshboard/protocol/client';
 
@@ -116,16 +116,16 @@ function markTwins(picks: CompanionPick[]): CompanionPick[] {
 /**
  * The companions the `@` list offers at the start of a session's message box: this computer's whose name starts with
  * what was typed (any case), never the one whose own session this is, then other computers' (by name, or by their
- * computer's name). Twins (a Nova here and one on involv-elio) are marked, and each inserts its own mention.
+ * computer's name); all of them in your own `order` when you have one. Twins (a Nova here and one on involv-elio) are marked, and each inserts its own mention.
  */
-export function companionOptions(companions: readonly LocalPickSource[], query: string, selfSessionId: string, remote: readonly RemotePickSource[] = []): CompanionPick[] {
+export function companionOptions(companions: readonly LocalPickSource[], query: string, selfSessionId: string, remote: readonly RemotePickSource[] = [], order: CompanionOrder | null = null): CompanionPick[] {
   const q = query.toLowerCase();
   const local = companions.filter((c) => c.sessionId !== selfSessionId && c.name.toLowerCase().startsWith(q)).map(localPick);
   const there = remote.filter((e) => e.name.toLowerCase().startsWith(q) || computerSlug(e.computerName).toLowerCase().startsWith(q)).map(remotePick);
   // Twins are told apart against every companion, not only the ones that match what was typed so far.
   const all = markTwins([...companions.filter((c) => c.sessionId !== selfSessionId).map(localPick), ...remote.map(remotePick)]);
   const twins = new Set(all.filter((p) => p.twin).map((p) => p.key));
-  return [...local, ...there].map((p) => (twins.has(p.key) ? { ...p, twin: true } : p));
+  return inCompanionOrder([...local, ...there], order, (p) => (p.computer ? p.key : p.id)).map((p) => (twins.has(p.key) ? { ...p, twin: true } : p));
 }
 
 /**
