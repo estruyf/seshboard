@@ -69,7 +69,7 @@ function show(place: NavPlace) {
       const layout = removeLeaves(place.layout, leafIds(place.layout).filter((id) => !sessionExists(id)));
       const active = place.active && layout && leafIds(layout).includes(place.active) ? place.active : (leafIds(layout)[0] ?? null);
       useSessions.setState({ view: 'session', layout, paneIds: leafIds(layout), selectedId: active });
-      // The job's thread beside a companion's chat comes back with its place, or closes.
+      // The thread beside a companion's chat comes back with its place, or closes.
       if (active) useCompanionThread.getState().setThread(active, place.thread ?? null);
       break;
     }
@@ -144,7 +144,7 @@ export function startRecording(): () => void {
   const stopComputers = useComputers.subscribe(note);
   // And the canvas on screen.
   const stopCanvas = useCanvasView.subscribe(note);
-  // And the job thread open beside a companion's chat.
+  // And the thread open beside a companion's chat.
   const stopThread = useCompanionThread.subscribe(note);
   return () => {
     stopThread();

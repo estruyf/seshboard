@@ -102,7 +102,11 @@ export function remoteStatusView(status: RemoteStatus, now = Date.now()): Status
       detail: "The quick tunnel restarted with a new address. Paired devices can't find it yet.",
       address: status.address,
       details: null,
-      actions: [{ action: { kind: 'reconnect' }, label: 'Reconnect a paired device', primary: true }],
+      // Pairing a new device still works: the QR code carries the new address.
+      actions: [
+        { action: { kind: 'reconnect' }, label: 'Reconnect a paired device', primary: true },
+        { action: { kind: 'pair' }, label: 'Pair a device' },
+      ],
     };
   }
 

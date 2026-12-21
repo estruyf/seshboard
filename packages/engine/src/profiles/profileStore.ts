@@ -48,13 +48,14 @@ export interface ProfileRuntime {
  */
 export function readAccount(globalConfigFile: string): ClaudeProfile['account'] {
   try {
-    const json = JSON.parse(readFileSync(globalConfigFile, 'utf8')) as { oauthAccount?: { emailAddress?: unknown; organizationName?: unknown } };
+    const json = JSON.parse(readFileSync(globalConfigFile, 'utf8')) as { oauthAccount?: { emailAddress?: unknown; organizationName?: unknown; displayName?: unknown } };
     const account = json.oauthAccount;
     if (!account || typeof account !== 'object') return null;
     const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
     const email = str(account.emailAddress);
     const organization = str(account.organizationName);
-    return email || organization ? { email, organization } : null;
+    const name = str(account.displayName);
+    return email || organization ? { email, organization, ...(name ? { name } : {}) } : null;
   } catch {
     return null;
   }

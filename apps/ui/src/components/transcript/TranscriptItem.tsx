@@ -9,6 +9,8 @@ import { ModReplaced, useExpectedHooked } from '../mods/ModReplaced.tsx';
 import { replaceableOf } from '../mods/modReplace.ts';
 import { memo, useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { isAbsolutePath, parseAgentMessage, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
+import { CanvasChangeContext } from '../canvas/CanvasChangeCard.tsx';
+import { canvasChangeOfItem } from '../canvas/canvasChanges.ts';
 import { BlockedCard } from './BlockedCard.tsx';
 import { promptParts } from './promptParts.ts';
 import { SessionUpdateNote } from '../orchestrator/OrchestratorOverview.tsx';
@@ -26,6 +28,7 @@ import { DiffView } from './DiffView.tsx';
 import { ActivityGroupView } from './ActivityGroup.tsx';
 import { AnsweredQuestions } from './AnsweredQuestions.tsx';
 import { answeredQuestions } from './questionAnswers.ts';
+import { useFlatMessage, YOUR_BUBBLE } from './flatMessage.ts';
 import { ClampedPrompt } from './ClampedPrompt.tsx';
 import { isOwnThinking, type DisplayItem, type RenderItem } from './displayItems.ts';
 import { Markdown } from './Markdown.tsx';
@@ -331,6 +334,7 @@ function PeerMessageItem({ item, peer }: { item: Extract<DisplayItem, { kind: 'u
 
 /** Your prompt, on the right as a card; hovering it says when you sent it, and from which paired device. */
 function PromptItem({ item, sessionId }: { item: Extract<DisplayItem, { kind: 'user' }>; sessionId: string }) {
+  const flat = useFlatMessage();
   const device = useRemote((s) => s.sentFrom.get(messageUuid(item.key)) ?? null);
   const sent = item.at !== null ? sentLine(item.at, device) : undefined;
   // Linked sessions' briefs, attached issues, a pipeline run's brief and the project actions a step ran first show as
@@ -344,10 +348,10 @@ function PromptItem({ item, sessionId }: { item: Extract<DisplayItem, { kind: 'u
   if (update) return <SessionUpdateNote update={update} />;
   if (message) return <AgentMessageNote message={message} at={item.at} />;
   return (
-    // Your prompt sits on the right as a card, so the conversation reads like a chat.
-    <div className="flex flex-col items-end">
+    // Your prompt sits on the right as a card, so the conversation reads like a chat; in Detailed it is a row like the others.
+    <div className={flat ? '' : 'flex flex-col items-end'}>
       <div
-        className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5"
+        className={`group/message relative min-w-0 ${flat ? '' : YOUR_BUBBLE}`}
         data-remember-from={item.subagent ? undefined : 'user'}
         data-message-key={item.key}
         data-prompt-bubble={item.subagent ? undefined : true}
@@ -429,6 +433,8 @@ function BuiltInItem({
 }) {
   // In a conversation from another computer: its visuals draw through that computer.
   const visualHost = useVisualHost();
+  const flat = useFlatMessage();
+  const changeCard = useContext(CanvasChangeContext);
   // `@Nova …` from here: your question, and the companion's answer under it (#424). Never a prompt to this session.
   if (item.kind === 'companion-ask') return <CompanionAskView ask={item.ask} />;
   // A companion's question in its own chat: its card while it waits, then one line (#424).
@@ -439,6 +445,8 @@ function BuiltInItem({
   if (item.kind === 'companion-card') return <CompanionCardRow card={item.card} />;
   // Seshboard stopped the agent's call above: what fixes it.
   if (item.kind === 'blocked') return <BlockedCard notice={item.notice} sessionId={sessionId} />;
+  // Simple chat's own rows are drawn by the view (`SimpleRowView`).
+  if (item.kind === 'simple') return null;
   if (item.kind === 'activity') return <ActivityGroupView group={item} cwd={cwd} sessionId={sessionId} active={active} activeLabel={activeLabel} live={live} reveal={reveal} />;
   if (item.kind === 'user') return item.peer ? <PeerMessageItem item={item} peer={item.peer} /> : <PromptItem item={item} sessionId={sessionId} />;
   const indent = 'subagent' in item && item.subagent ? 'ml-6 border-l border-border pl-3' : '';
@@ -446,8 +454,8 @@ function BuiltInItem({
     case 'command':
       return (
         // A prompt card like your other messages: the command as a chip, then everything you wrote after it.
-        <div className="flex justify-end" data-command-item>
-          <div className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5">
+        <div className={flat ? '' : 'flex justify-end'} data-command-item>
+          <div className={`group/message relative min-w-0 ${flat ? '' : YOUR_BUBBLE}`}>
             <Speaker name="You ran a command" />
             <MessageToolbar itemKey={item.key} kind="command" text={item.args ? `${item.name} ${item.args}` : item.name} />
             <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
@@ -476,6 +484,11 @@ function BuiltInItem({
       if (item.name === 'AskUserQuestion') {
         const answered = answeredQuestions(item);
         if (answered) return <AnsweredQuestions questions={answered} />;
+      }
+      // What a canvas's action changed, when it said so: a card with Show and Undo, in place of the call.
+      if (changeCard && item.name.endsWith('canvas_action')) {
+        const changed = canvasChangeOfItem(item);
+        if (changed) return <>{changeCard(changed)}</>;
       }
       return (
         <div className={indent}>

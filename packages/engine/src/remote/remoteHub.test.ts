@@ -35,7 +35,7 @@ import {
   type TranscriptMessage,
   writeStub,
 } from '@seshboard/protocol';
-import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, type TranscriptUpdate } from '@seshboard/protocol';
+import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges } from '../git/gitChanges.ts';
 import { openCacheDatabase } from '../db/database.ts';
@@ -112,7 +112,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; followed?: Record<string, string> } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; followed?: Record<string, string>; folder?: string; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -209,6 +209,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       defaultId: options.codexProfile ? 'codex' : 'default',
     }),
     readTranscript: async () => options.transcript ?? ['a', 'b', 'c'].map(message),
+    sessionFolder: () => options.folder ?? null,
     // No scratchpads: the tests of `sessionFiles.ts` cover them.
     scratchpadRoots: async () => [],
     watchTranscript: (sessionId, listener) => (watching.add(sessionId), transcriptListeners.set(sessionId, listener), () => void watching.delete(sessionId)),
@@ -252,7 +253,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     markRead: (sessionId) => void calls.push(`read ${sessionId}`),
     markUnread: (sessionId) => void calls.push(`unread ${sessionId}`),
-    setFlags: (sessionId, flags) => void calls.push(`flags ${sessionId} ${JSON.stringify(flags)}`),
+    setFlags: options.setFlags ?? ((sessionId, flags) => void calls.push(`flags ${sessionId} ${JSON.stringify(flags)}`)),
     setModel: async (sessionId, model) => void calls.push(`model ${sessionId} ${model}`),
     setEffort: async (sessionId, effort) => void calls.push(`effort ${sessionId} ${effort}`),
     setPermissionMode: async (sessionId, mode) => void calls.push(`mode ${sessionId} ${mode}`),
@@ -1172,6 +1173,20 @@ describe('Remote hub', () => {
     await expect(remote.call('session.setPermissionMode', { sessionId: SESSION, mode: 'dontAsk' as never })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
   });
 
+  it('answers Done once the computer has stopped the session and marked it done', async () => {
+    let finish!: () => void;
+    const order: string[] = [];
+    const { hub, port, on } = await setup({ setFlags: (_sessionId, flags) => (flags.archived ? new Promise<void>((resolve) => (finish = () => (order.push('flags done'), resolve()))) : undefined) });
+    await on();
+    const { remote } = await pair(hub, port);
+    const done = remote.call('session.setFlags', { sessionId: SESSION, archived: true }).then(() => void order.push('answered'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(order).toEqual([]);
+    finish();
+    await done;
+    expect(order).toEqual(['flags done', 'answered']);
+  });
+
   it('lets a phone take back an archive it made (Undo), but not unarchive anything else', async () => {
     const archived = new Set<string>();
     const { hub, port, on, calls } = await setup({ archived });
@@ -1203,6 +1218,17 @@ describe('Remote hub', () => {
     await expect(remote.call('transcript.get', { sessionId: SESSION, limit: 10 })).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await remote.call('session.setFlags', { sessionId: SESSION, archived: false });
     expect(calls.at(-1)).toBe(`flags ${SESSION} {"archived":false}`);
+  });
+
+  it('sends to a session in Done, which the send wakes, and still refuses one out of reach', async () => {
+    const archived = new Set([SESSION, HIDDEN]);
+    const { hub, port, on, calls, sent } = await setup({ archived });
+    await on();
+    const { remote } = await pair(hub, port);
+    await remote.call('session.send', { sessionId: SESSION, text: 'One more thing' });
+    expect(sent).toContain('One more thing');
+    await expect(remote.call('session.send', { sessionId: HIDDEN, text: 'Hi' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(sent).not.toContain('Hi');
   });
 
   it('reopens a session a pipeline ran from with its run\'s tree', async () => {
@@ -1592,6 +1618,42 @@ describe('Remote hub', () => {
     // Written by the session, but not a kind a phone shows; the others it did not write.
     await expect(remote.call('files.read', { sessionId: SESSION, path: env })).rejects.toMatchObject({ code: 'UNSUPPORTED' });
     for (const path of [local, other]) await expect(remote.call('files.read', { sessionId: SESSION, path })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('reads the project’s files by a relative path, and says which paths open without saying why not', async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-remote-project-')));
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
+    execFileSync('git', ['init', '-q'], { cwd: folder });
+    mkdirSync(join(folder, 'coach'));
+    writeFileSync(join(folder, '.gitignore'), 'debug.txt\n');
+    writeFileSync(join(folder, 'coach', 'ride.zwo'), '<workout_file/>');
+    writeFileSync(join(folder, 'shot.png'), Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+    writeFileSync(join(folder, 'data.bin'), Buffer.from([1, 0, 2]));
+    writeFileSync(join(folder, 'big.txt'), 'x'.repeat(REMOTE_FILE_TEXT_BYTES + 1));
+    writeFileSync(join(folder, 'big.png'), Buffer.alloc(REMOTE_FILE_IMAGE_BYTES + 1));
+    for (const name of ['debug.txt', '.env']) writeFileSync(join(folder, name), 'MADE_UP_KEY=not-a-secret');
+    const { hub, port, on } = await setup({ transcript: [], folder });
+    await on();
+    const { remote } = await pair(hub, port);
+    const read = (path: string) => remote.call('files.read', { sessionId: SESSION, path });
+    expect(await read('coach/ride.zwo')).toMatchObject({ kind: 'text', content: '<workout_file/>' });
+    expect((await remote.call('files.image', { sessionId: SESSION, path: 'shot.png' })).mediaType).toBe('image/png');
+    expect(await read('big.txt')).toMatchObject({ content: null, size: REMOTE_FILE_TEXT_BYTES + 1 });
+    await expect(remote.call('files.image', { sessionId: SESSION, path: 'big.png' })).rejects.toMatchObject({ code: 'TOO_LARGE' });
+    // The same words for an ignored file, one with secrets, a missing one and one outside the project.
+    const refused = { code: 'NOT_FOUND', message: 'That file is gone, or it can’t be opened from another device' };
+    for (const path of ['debug.txt', '.env', '.git/config', 'gone.md', '../gone.md', '/etc/hosts']) {
+      await expect(read(path)).rejects.toMatchObject(refused);
+      await expect(remote.call('files.image', { sessionId: SESSION, path })).rejects.toMatchObject(refused);
+    }
+    // A binary file of the project: the error doesn't say where the project is on that computer.
+    const binary = await read('data.bin').catch((error: Error) => error);
+    expect(binary).toMatchObject({ code: 'UNSUPPORTED' });
+    expect((binary as Error).message).not.toContain(folder);
+    const paths = ['coach/ride.zwo', 'shot.png', 'big.txt', 'debug.txt', '.env', '.git/config', 'gone.md', '/etc/hosts', 'data.bin', 'coach', 'and/or'];
+    expect(await remote.call('files.resolve', { sessionId: SESSION, paths })).toEqual({ opens: [true, true, true, false, false, false, false, false, false, false, false] });
+    await expect(remote.call('files.resolve', { sessionId: HIDDEN, paths })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'No such session' });
+    await expect(remote.call('files.resolve', { sessionId: SESSION, paths: Array.from({ length: REMOTE_FILE_PATHS + 1 }, () => 'a.md') })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
   });
 
   it('lists changes, diffs only listed files with a cap, and commits without a terminal', async () => {

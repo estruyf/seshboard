@@ -26,6 +26,8 @@ export interface RemoteRowInfo {
   profile: RemoteSession['profile'];
   /** The computer is not connected: the row shows its last known state, dimmed. */
   offline: boolean;
+  /** It runs in another app there (a terminal), not in that computer's Seshboard: nothing there can stop it. */
+  elsewhere?: boolean;
   /** When the computer was last connected, while it is offline. */
   lastSeen: number | null;
   /**
@@ -134,6 +136,9 @@ export function remoteRow(computer: RowComputer, session: RemoteSession, prompts
       profile: session.profile,
       offline: computer.state !== 'connected',
       lastSeen: computer.lastSeen,
+      // Only a session Seshboard runs there has a permission mode. Its own status, not its tree's: a run's steps that
+      // work under a closed parent are stopped through the run.
+      elsewhere: session.permissionMode === null && (session.status === 'working' || session.status === 'needs-you') && !runOfParent(runs, session.id),
       parentRowId: session.parentId ? remoteRowId({ computerId: computer.id, sessionId: session.parentId }) : null,
       mine,
       startedBy: mine ? null : startedByOf(session, computer),

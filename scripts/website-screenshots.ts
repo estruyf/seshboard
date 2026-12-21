@@ -2094,24 +2094,16 @@ const screens: Screen[] = [
     }),
   ),
   {
-    // Nova's view: what needs you, what to review and what runs, her chat with a card per job, and the tray above the box.
+    // Nova's chat: what you asked with its threads under it, and the tabs over it.
     name: 'companion',
     async take(t) {
       await t.home();
-      // From her face on the rail: her own view, with her jobs on the left.
       await t.click('[data-nav-companion="Nova"]');
-      await t.need('[data-companion-panel="Nova"]', 'her view has no panel');
-      // Her activity folds to one line, so the jobs in her chat show.
-      const toggle = await t.need('[data-current-session] [data-companion-activity-toggle]', 'the companion shows no activity');
-      if ((await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click();
-      await t.need('[data-current-session] [data-companion-job-card]', 'the companion’s chat shows no job cards');
+      await t.need('[data-current-session] [data-companion-tabs]', 'her chat has no tabs');
+      await t.need('[data-current-session] [data-thread-started]', 'no message in her chat has a thread');
       await t.settle();
-      // From the top of the chat: what you asked and the jobs she started for it.
-      await t.page.evaluate(() => {
-        let area = document.querySelector<HTMLElement>('[data-current-session] [data-companion-job-card]')!.parentElement;
-        while (area && !(area.scrollHeight > area.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(area).overflowY))) area = area.parentElement;
-        if (area) area.scrollTop = 0;
-      });
+      // From the top of the chat: what you asked and the sessions she started for it.
+      await t.page.evaluate(() => void (document.querySelector('[data-current-session] [data-transcript]')!.scrollTop = 0));
       await t.settle();
       await t.shot('companion');
       await t.home();

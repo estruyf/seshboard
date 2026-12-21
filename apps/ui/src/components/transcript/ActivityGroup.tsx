@@ -11,6 +11,7 @@ import { StartedSessionLine } from './StartedSessionLine.tsx';
 import { isStartTool } from './startedSession.ts';
 import { LiveToolOutput } from './LiveToolOutput.tsx';
 import { ToolDetails, ToolImages } from './ToolDetails.tsx';
+import { useFlatMessage } from './flatMessage.ts';
 import { useOpenKey } from './useOpenKey.ts';
 import { activitySummary, stepLabel } from './toolSummary.ts';
 
@@ -65,6 +66,16 @@ function Step({ item, cwd, sessionId }: { item: DisplayItem; cwd: string | null;
   );
 }
 
+/** "· Show work" after what a run of steps did, where it is part of a message. */
+export function ShowWork({ open }: { open: boolean }) {
+  return (
+    <span className="shrink-0 text-muted">
+      <span aria-hidden>· </span>
+      <span className="text-link group-hover:underline">{open ? 'Hide work' : 'Show work'}</span>
+    </span>
+  );
+}
+
 /**
  * A run of tool calls as one line, like Claude Code: while Claude works, the step it's on
  * ("Reading src/a.ts") with a timer; afterwards, what it did ("Ran 3 commands and edited a file").
@@ -93,6 +104,7 @@ export function ActivityGroupView({
   reveal?: boolean;
 }) {
   const [kept, toggle] = useOpenKey(group.key);
+  const flat = useFlatMessage();
   const open = kept || reveal;
   const now = useTicker(active && !live);
   const items = group.items;
@@ -110,6 +122,8 @@ export function ActivityGroupView({
   const running = active ? items.findLast((i): i is Extract<DisplayItem, { kind: 'tool' }> => i.kind === 'tool' && i.result === null) : undefined;
   const stepsId = useId();
 
+  // Under the words it led to, in a companion's Detailed chat: "Ran 2 commands · Show work".
+  const quiet = flat && !active;
   return (
     <div data-activity={active ? 'active' : 'done'} data-folded-messages={messages > 0 ? messages : undefined}>
       <button
@@ -120,21 +134,22 @@ export function ActivityGroupView({
         className="group flex h-6.5 w-full min-w-0 items-center gap-2 text-left text-ui"
         data-tooltip={open ? 'Hide steps' : 'Show each step'}
       >
-        <span className="flex w-4 shrink-0 justify-center" aria-hidden>
+        {!quiet && <span className="flex w-4 shrink-0 justify-center" aria-hidden>
           {active ? <WorkingPanel state={live?.waitingSince != null ? 'waiting' : 'working'} /> : <span className={`size-1.5 rounded-full ${failures > 0 ? 'bg-error' : 'bg-ok'}`} />}
-        </span>
+        </span>}
         <span className={`min-w-0 truncate ${active ? 'text-text/85' : 'text-muted group-hover:text-text'}`}>{label}</span>
         {failures > 0 && !active && <span className="shrink-0 text-meta text-error">· {failures} failed</span>}
         {/* While Claude works on it: the turn's time and tokens so far, as the setting says. */}
         {active && live && <LiveTurnParts live={live} startedAt={null} />}
         {/* How long the run took (still counting while Claude works on it). */}
-        {duration && !(active && live) && (
+        {quiet && <ShowWork open={open} />}
+        {duration && !quiet && !(active && live) && (
           <span className="shrink-0 text-meta text-faint tabular-nums">
             <span className="sr-only">{active ? ', running for ' : ', took '}</span>
             {duration}
           </span>
         )}
-        <ChevronRight size={13} className={`shrink-0 text-faint opacity-0 transition group-hover:opacity-100 ${open ? 'rotate-90 opacity-100' : ''}`} aria-hidden />
+        {!quiet && <ChevronRight size={13} className={`shrink-0 text-faint opacity-0 transition group-hover:opacity-100 ${open ? 'rotate-90 opacity-100' : ''}`} aria-hidden />}
       </button>
 
       {!open && running && (
@@ -153,7 +168,7 @@ export function ActivityGroupView({
 
       {open && (
         // Each step is a quiet row of its own, indented under the summary; no box around them.
-        <div id={stepsId} className="ml-6" data-steps>
+        <div id={stepsId} className={quiet ? '' : 'ml-6'} data-steps>
           {items.map((item) =>
             isFoldedMessage(item) ? (
               <div key={item.key} className="py-1" data-folded-message>

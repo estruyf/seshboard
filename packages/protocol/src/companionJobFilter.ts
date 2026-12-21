@@ -1,6 +1,6 @@
 /*
- * A companion's jobs (#424) as both apps show them, on the computer and the phone: where each stands, its words, and the
- * search in the job tray's Earlier (board 17). Pure and without zod, so both apps and their tests use it.
+ * A companion's jobs (#424) as both apps show them, on the computer and the phone: where each stands and its
+ * words. Pure and without zod, so both apps and their tests use it.
  */
 
 /**
@@ -26,15 +26,8 @@ export interface JobFilterItem {
   since?: number;
 }
 
-/** Whether every word of the query is in the job's title or project, ignoring case. */
-export function jobMatches(job: Pick<JobFilterItem, 'title' | 'project'>, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const text = `${job.title} ${job.project}`.toLowerCase();
-  return words.every((w) => text.includes(w));
-}
-
 /** A job's state in words, for its card and its thread's header. */
-export const JOB_STATE_WORD: Record<JobFilterState, string> = { 'needs-you': 'Needs you', review: 'To review', 'follow-up': 'Follow up', running: 'Working', done: 'Done' };
+const JOB_STATE_WORD: Record<JobFilterState, string> = { 'needs-you': 'Needs you', review: 'To review', 'follow-up': 'Follow up', running: 'Working', done: 'Done' };
 
 /** The words for a session's status where they say more than its state (the computer says running, the phone working). */
 const STATUS_WORD: Record<string, string> = { error: 'Failed', running: 'Working', working: 'Working', background: 'In background' };

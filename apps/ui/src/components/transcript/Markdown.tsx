@@ -1,5 +1,5 @@
-import { Component, createContext, memo, useContext, useMemo, useRef, type ReactNode } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
+import { Component, createContext, memo, useContext, useMemo, useRef, type ComponentProps, type ReactNode } from 'react';
+import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import { withoutSkimMarks } from '@seshboard/protocol/client';
 import { CheckMark } from '../ui/Checkbox.tsx';
 import { PLAIN_REHYPE_PLUGINS, REHYPE_PLUGINS, REMARK_PLUGINS, REMARK_REHYPE_OPTIONS, remarkPluginsFor } from './chatPlugins.ts';
@@ -8,22 +8,38 @@ import { escapeLoneTags } from './escapeLoneTags.ts';
 import { FileLink } from './FileLink.tsx';
 import { MermaidBlock } from './MermaidBlock.tsx';
 import { isMermaidFence } from './mermaidRender.ts';
-import { ReplyImage } from './ReplyImage.tsx';
+import { InLinkContext, ReplyImage } from './ReplyImage.tsx';
 import { fileRefFromHref, fileUrlTransform, parseFileRef } from './fileRefs.ts';
 import { MathCode, streamingBlocks } from './Maths.tsx';
 import { mathKind } from './maths.ts';
 import { newStreamingCache, streamingBlockTexts } from './streamingMarkdown.ts';
+import { rehypeSessionNames, SessionNamesContext } from '../detailed/sessionNames.ts';
+
+/** A session's name in a companion's message as its chip; any other span as it is. */
+export function SessionName({ children, ...props }: ComponentProps<'span'>) {
+  const names = useContext(SessionNamesContext);
+  const job = (props as Record<string, unknown>)['data-session-job'];
+  return names && typeof job === 'string' ? names.chip(job, children) : <span {...props}>{children}</span>;
+}
+
+/** The rehype plugins of a text, with the one that finds session names where a companion's chat gives them. */
+export function useSessionNames(base: Options['rehypePlugins']): Options['rehypePlugins'] {
+  const names = useContext(SessionNamesContext);
+  return useMemo(() => (names ? [...(base ?? []), [rehypeSessionNames, { jobs: names.jobs }]] : base), [base, names]);
+}
 
 /** Fenced-block languages that get a Preview | Source switch. */
 const MARKDOWN = new Set(['markdown', 'md']);
 
 /** How an answer's Markdown renders; a previewed file's (`components/filePreview/FileMarkdown.tsx`) builds on it. */
 export const markdownComponents: Components = {
+  // The name of a session, in a companion's chat (`rehypeSessionNames`).
+  span: ({ node: _, children, ...props }) => <SessionName {...props}>{children}</SessionName>,
   a: ({ href, children, ...props }) => {
     // The main process opens http(s) links in the browser and blocks everything else.
     const link = (
       <a href={href} target="_blank" rel="noreferrer" className="text-link underline decoration-link/40 underline-offset-2">
-        {children}
+        <InLinkContext.Provider value>{children}</InLinkContext.Provider>
       </a>
     );
     // A link to a file in the project (`[a.ts](src/a.ts#L12)`) opens in the editor instead.
@@ -33,7 +49,7 @@ export const markdownComponents: Components = {
     if (barePath && !fileRef) return <>{children}</>;
     return fileRef ? (
       <FileLink fileRef={fileRef} fallback={barePath ? <>{children}</> : link}>
-        {children}
+        <InLinkContext.Provider value>{children}</InLinkContext.Provider>
       </FileLink>
     ) : (
       link
@@ -175,10 +191,11 @@ class BlockBoundary extends Component<{ text: string; children: ReactNode }, { f
  */
 const Block = memo(function Block({ text, keep = null, html }: { text: string; keep?: readonly number[] | null; html: boolean }) {
   const plugins = useMemo(() => (keep ? remarkPluginsFor(keep) : REMARK_PLUGINS), [keep]);
+  const rehype = useSessionNames(html ? REHYPE_PLUGINS : PLAIN_REHYPE_PLUGINS);
   return (
     <BlockBoundary text={text}>
       <RawHtml.Provider value={html}>
-        <ReactMarkdown remarkPlugins={plugins} rehypePlugins={html ? REHYPE_PLUGINS : PLAIN_REHYPE_PLUGINS} remarkRehypeOptions={REMARK_REHYPE_OPTIONS} urlTransform={fileUrlTransform} components={markdownComponents}>
+        <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehype} remarkRehypeOptions={REMARK_REHYPE_OPTIONS} urlTransform={fileUrlTransform} components={markdownComponents}>
           {text}
         </ReactMarkdown>
       </RawHtml.Provider>

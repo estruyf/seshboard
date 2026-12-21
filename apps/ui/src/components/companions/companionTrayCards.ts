@@ -2,8 +2,8 @@ import type { FollowUpAction } from '@seshboard/protocol/client';
 import type { ChatJob } from './companionReplyState.ts';
 
 /*
- * The actions on a card in the job tray (#424, board 17): its next step first (the primary button), then the rest,
- * outlined. Each has a full label for screen readers, naming the job. Pure, so tests import it.
+ * The actions on a session's card in a thread (#424, board 17): its next step first (the primary button), then the
+ * rest, outlined. Each has a full label for screen readers, naming the job. Pure, so tests import it.
  */
 
 export type TrayActionKind = 'allow' | 'answer' | 'commit' | 'follow-up';
@@ -51,10 +51,4 @@ export function trayJobActions(job: Pick<ChatJob, 'state' | 'title' | 'pending'>
     default:
       return [];
   }
-}
-
-/** A question card's buttons: its choices (the first is the default, primary), then Not now unless it waits under Later. */
-export function trayQuestionActions(question: { question: string; choices: readonly string[] }, later: boolean): Array<{ choice: string | null; label: string; aria: string; primary: boolean }> {
-  const choices = question.choices.map((choice, i) => ({ choice, label: choice, aria: `${choice}: ${question.question}`, primary: i === 0 }));
-  return later ? choices : [...choices, { choice: null, label: 'Not now', aria: `Not now: ${question.question}`, primary: false }];
 }

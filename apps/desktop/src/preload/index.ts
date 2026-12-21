@@ -62,7 +62,7 @@ const bridge: SeshboardBridge = {
     return () => ipcRenderer.off(IpcChannel.preferencesChanged, handler);
   },
   onOpenSettings(listener) {
-    const handler = (_event: unknown, section: unknown) => listener(section === 'about' || section === 'sync' ? section : null);
+    const handler = (_event: unknown, section: unknown) => listener(section === 'about' || section === 'sync' || section === 'worktree-cleanup' ? section : null);
     ipcRenderer.on(IpcChannel.openSettings, handler);
     return () => ipcRenderer.off(IpcChannel.openSettings, handler);
   },

@@ -19,7 +19,7 @@ import type { SharedSchedules } from './sharedSchedules.ts';
  */
 
 /** The app choices that mean the same on every device (not the personal folder's path, not New session's folder). */
-export const SYNCED_CHOICES = ['editor.default', 'claudeUpdate.enabled', 'pipelines.showBuiltIns', 'clone.settings'] as const;
+export const SYNCED_CHOICES = ['editor.default', 'claudeUpdate.enabled', 'pipelines.showBuiltIns', 'clone.settings', 'worktrees.cleanup'] as const;
 
 /** How a folder is written in a synced entry: the project's id, and the folder inside it. */
 const REF = 'seshboard-project:';

@@ -1631,7 +1631,50 @@ export const migrations: readonly string[] = [
   ALTER TABLE companion_questions ADD COLUMN context TEXT;
   ALTER TABLE companion_sessions ADD COLUMN summary_json TEXT;
   `,
-  // v116: Claude's answers to messages you sent while it worked (Answer while working), by the message's uuid. The
+  // v116: cleaning up finished worktrees on a schedule (#545): its settings (off until you turn it on), the moment its
+  // runs were dealt with up to and the run you skipped, and its history: what went, when, how much space it freed and
+  // what stayed with why. Your choices, and what nothing else has: kept.
+  `
+  CREATE TABLE worktree_cleanup_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE worktree_cleanup_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at  INTEGER NOT NULL,
+    finished_at INTEGER,
+    run_json    TEXT NOT NULL
+  );
+  `,
+  // v117: how a companion's chat looks (Simple chat or Detailed) and the canvas beside it (`readCompanionChat`), and
+  // whether it has no projects at all: without a row in `companion_projects` it has all of them. Your choices: kept.
+  `
+  ALTER TABLE companions ADD COLUMN chat_json TEXT;
+  ALTER TABLE companions ADD COLUMN no_projects INTEGER NOT NULL DEFAULT 0;
+  `,
+  // v118: Waiting on you and the threads of a companion's chat. A question's choices each get a line and one can be
+  // recommended, a question can be put off until a time, and its answer is kept so you can change it. `companion_later`:
+  // what else you put off (one of its sessions' requests, a review), until a time or until you open it (null).
+  // `companion_follows`: the threads you follow or stopped following yourself, by their root message. Your choices: kept.
+  `
+  ALTER TABLE companion_questions ADD COLUMN details_json TEXT;
+  ALTER TABLE companion_questions ADD COLUMN recommended INTEGER;
+  ALTER TABLE companion_questions ADD COLUMN later_until INTEGER;
+  ALTER TABLE companion_questions ADD COLUMN answer TEXT;
+  CREATE TABLE companion_later (
+    companion_id TEXT NOT NULL,
+    item         TEXT NOT NULL,
+    until        INTEGER,
+    PRIMARY KEY (companion_id, item)
+  );
+  CREATE TABLE companion_follows (
+    companion_id TEXT NOT NULL,
+    root         TEXT NOT NULL,
+    follow       INTEGER NOT NULL,
+    PRIMARY KEY (companion_id, root)
+  );
+  `,
+  // v119: Claude's answers to messages you sent while it worked (Answer while working), by the message's uuid. The
   // transcript only has them in a note for the model: kept. And which messages in Up next you wrote yourself: only those
   // get an answer (one from before counts as not yours, so it gets none).
   `

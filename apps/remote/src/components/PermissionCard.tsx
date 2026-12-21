@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
-import type { PermissionDecision, RemoteApproval, RemotePrompt } from '@seshboard/protocol/remote-client';
+import { plainPermission, type PermissionDecision, type PlainPlaces, type RemoteApproval, type RemotePrompt } from '@seshboard/protocol/remote-client';
 import { allowApproval, allowWithPicks, approvalBlocks, DECLINED, initialPicks, promptAsk, promptKind, promptText, toolLabel } from '../lib/prompts.ts';
 import { editLines } from '../lib/transcript.ts';
 import { answer } from './answer.ts';
@@ -24,12 +24,40 @@ export function promptTitle(prompt: RemotePrompt, agent = 'Claude'): string {
   return prompt.title ?? `Allow ${toolLabel(prompt.toolName)}?`;
 }
 
+/** The heading in Simple chat: the question in plain words. What exactly it allows is under Details on the same card. */
+export function plainTitle(prompt: RemotePrompt, places: PlainPlaces, agent: string): string {
+  const kind = promptKind(prompt);
+  if (kind === 'question') return 'A question for you';
+  return (kind === 'tool' && plainPermission(prompt.toolName, prompt.input, places)) || promptTitle(prompt, agent);
+}
+
+/** In Simple chat, what exactly a card allows, one tap away on the card itself; in Detailed it is simply there. */
+function CardDetails({ plain, what, children }: { plain: boolean; /** The heading Detailed shows. */ what: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  if (!plain) return children;
+  return (
+    <>
+      <button type="button" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)} className="-ml-1.5 flex min-h-9 items-center gap-1 self-start rounded-lg px-1.5 text-ui text-muted active:bg-selected pointer-fine:min-h-7 pointer-fine:hover:bg-border/45" data-remote-prompt-details>
+        <ChevronRight className={`size-3.5 transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden />
+        Details
+      </button>
+      {open && (
+        <div id={id} className="flex flex-col gap-2" data-remote-prompt-exact>
+          <p className="text-ui break-words text-muted">{what}</p>
+          {children}
+        </div>
+      )}
+    </>
+  );
+}
+
 /**
  * The prompts a session waits on, docked above the message box so they never scroll away: a pink frame, "Claude needs
  * you", and the same choices as the card on the computer. The chevron folds it to one line to read the conversation
  * first; a new prompt opens it again. With more than one, "1 of 2" and arrows step through them.
  */
-export function DockedPrompt({ prompts, client, sessionTitle, onGone, hints = false, typing = false, agent = 'Claude', computer }: { /** The computer's name, for what can only be done there. */ computer?: string | undefined; prompts: RemotePrompt[]; client: Client; sessionTitle: string | undefined; onGone: () => void; /** Who asks, by its short name (Codex); Claude by default. */ agent?: string; /** Key hints on the buttons (a wide screen). */ hints?: boolean; /** The keyboard is up: one line, so the message box stays above it. */ typing?: boolean }) {
+export function DockedPrompt({ prompts, client, sessionTitle, onGone, hints = false, typing = false, agent = 'Claude', computer, plain }: { /** Simple chat: plain words on the card, the exact request under Details. */ plain?: PlainPlaces | undefined; /** The computer's name, for what can only be done there. */ computer?: string | undefined; prompts: RemotePrompt[]; client: Client; sessionTitle: string | undefined; onGone: () => void; /** Who asks, by its short name (Codex); Claude by default. */ agent?: string; /** Key hints on the buttons (a wide screen). */ hints?: boolean; /** The keyboard is up: one line, so the message box stays above it. */ typing?: boolean }) {
   const [index, setIndex] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -72,7 +100,7 @@ export function DockedPrompt({ prompts, client, sessionTitle, onGone, hints = fa
           <span aria-hidden className="text-faint">
             ·
           </span>
-          <span className="min-w-0 flex-1 truncate text-ui font-semibold">{promptAsk(prompt)}</span>
+          <span className="min-w-0 flex-1 truncate text-ui font-semibold">{plain ? plainTitle(prompt, plain, agent) : promptAsk(prompt)}</span>
           {prompts.length > 1 && <span className="shrink-0 text-meta text-muted tabular-nums">{prompts.length}</span>}
           <ChevronRight className="size-4 shrink-0 text-faint" aria-hidden />
         </button>
@@ -85,7 +113,7 @@ export function DockedPrompt({ prompts, client, sessionTitle, onGone, hints = fa
       <div className="mx-auto flex max-h-[min(55dvh,32rem)] w-full max-w-3xl flex-col rounded-xl border-2 border-warn bg-card">
         <div className="flex shrink-0 items-center gap-2 py-1.5 pr-1.5 pl-3">
           <span className="rounded-md bg-warn/12 px-1.5 py-0.5 text-meta font-semibold text-warn">{agent} needs you</span>
-          {collapsed && <span className="min-w-0 flex-1 truncate text-ui font-semibold">{promptTitle(prompt, agent)}</span>}
+          {collapsed && <span className="min-w-0 flex-1 truncate text-ui font-semibold">{plain ? plainTitle(prompt, plain, agent) : promptTitle(prompt, agent)}</span>}
           {!collapsed && <span className="flex-1" />}
           {prompts.length > 1 && (
             <span className="flex items-center text-meta text-muted tabular-nums" data-remote-prompt-pager>
@@ -104,7 +132,7 @@ export function DockedPrompt({ prompts, client, sessionTitle, onGone, hints = fa
         </div>
         {!collapsed && (
           <div className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-3">
-            <PromptBody key={prompt.requestId} prompt={prompt} disabled={disabled} respond={respond} loadText={approvalTextFrom(client, prompt.requestId)} computer={computer} hints={hints} agent={agent} />
+            <PromptBody key={prompt.requestId} prompt={prompt} disabled={disabled} respond={respond} loadText={approvalTextFrom(client, prompt.requestId)} computer={computer} hints={hints} agent={agent} plain={plain} />
           </div>
         )}
       </div>
@@ -126,6 +154,8 @@ type Props = {
   compact?: boolean;
   /** Who asks, by its short name (Codex); Claude by default. */
   agent?: string;
+  /** Simple chat (`plainTitle`): the question in plain words, what it exactly allows under Details. */
+  plain?: PlainPlaces | undefined;
 };
 
 /** A prompt's choices: a tool's Deny, Always and Allow, a question's options, or a plan's Keep planning and Start. */
@@ -146,7 +176,7 @@ export const approvalTextFrom = (client: Client, requestId: string) => async (bl
  * come when it opens, and Allow stays off until all of them are here, so nothing is approved unseen (the computer
  * checks the same). Open in editor needs the computer.
  */
-function Approval({ prompt, card, disabled, respond, loadText, computer, hints, compact, agent = 'Claude' }: Props & { card: RemoteApproval }) {
+function Approval({ prompt, card, disabled, respond, loadText, computer, hints, compact, agent = 'Claude', plain }: Props & { card: RemoteApproval }) {
   const [loaded, setLoaded] = useState<ReadonlyMap<number, string>>(new Map());
   const [failed, setFailed] = useState(false);
   const [ticked, setTicked] = useState<Record<string, boolean>>(() => Object.fromEntries(card.options.map((o) => [o.key, o.checked])));
@@ -165,7 +195,8 @@ function Approval({ prompt, card, disabled, respond, loadText, computer, hints, 
   const deny = () => void respond({ behavior: 'deny', message: feedback.trim() || DECLINED });
   return (
     <div className="flex flex-col gap-2" data-remote-approval={card.kind} data-remote-approval-ready={ready}>
-      {compact ? <p className="text-ui font-semibold break-words">{promptTitle(prompt, agent)}</p> : <h2 className="text-title font-semibold break-words">{promptTitle(prompt, agent)}</h2>}
+      {compact ? <p className="text-ui font-semibold break-words">{promptTitle(prompt, agent)}</p> : <h2 className="text-title font-semibold break-words">{plain ? plainTitle(prompt, plain, agent) : promptTitle(prompt, agent)}</h2>}
+      <CardDetails plain={plain !== undefined} what={promptTitle(prompt, agent)}>
       {card.description && <p className="text-ui text-muted break-words">{card.description}</p>}
       {card.lines.length > 0 && (
         <ul className="flex flex-col gap-1">
@@ -185,6 +216,7 @@ function Approval({ prompt, card, disabled, respond, loadText, computer, hints, 
           {block.text === null ? <p className="rounded-lg bg-code p-2 text-ui text-muted">This text hasn’t arrived yet.</p> : <pre className="max-h-48 overflow-auto rounded-lg bg-code p-2 font-mono text-meta break-words whitespace-pre-wrap">{block.text}</pre>}
         </div>
       ))}
+      </CardDetails>
       {(card.choices ?? []).map((choice) => (
         <div key={choice.key} className="flex items-center justify-between gap-3 text-ui" data-remote-prompt-choice={choice.key}>
           <span className="min-w-0 text-muted">{choice.label}</span>
@@ -251,20 +283,25 @@ function Approval({ prompt, card, disabled, respond, loadText, computer, hints, 
   );
 }
 
-function ToolPrompt({ prompt, disabled, respond, hints, compact, agent }: Props) {
+function ToolPrompt({ prompt, disabled, respond, hints, compact, agent = 'Claude', plain }: Props) {
   const diff = editLines(prompt.toolName, prompt.input);
   // The card's pickers (the tool a pipeline's steps run with), text only, starting on the computer's own default.
   const choices = prompt.choices ?? [];
   const [picks, setPicks] = useState(() => initialPicks(prompt.choices));
   return (
     <div className="flex flex-col gap-2">
-      {!compact && <h2 className="text-title font-semibold">{promptTitle(prompt, agent)}</h2>}
+      {!compact && <h2 className="text-title font-semibold">{plain ? plainTitle(prompt, plain, agent) : promptTitle(prompt, agent)}</h2>}
+      <CardDetails plain={plain !== undefined} what={promptTitle(prompt, agent)}>
       {prompt.detail && <p className="text-ui font-medium break-words">{prompt.detail}</p>}
       {prompt.description && <p className="text-ui text-muted">{prompt.description}</p>}
       {/* All of it, every line: Allow approves all of it. */}
       <pre className="max-h-48 overflow-auto rounded-lg bg-code p-2 font-mono text-meta break-words whitespace-pre-wrap" data-remote-prompt-text>
         {diff ? diff.map((line, i) => <div key={i} className={line.kind === '+' ? 'bg-diff-added' : 'bg-diff-removed'}>{`${line.kind} ${line.text}`}</div>) : promptText(prompt)}
       </pre>
+      {/* Simple chat's question leaves out the fields its one line doesn't name: here is all of it. */}
+      {plain && <pre className="max-h-48 overflow-auto rounded-lg bg-code p-2 font-mono text-meta break-words whitespace-pre-wrap text-muted">{JSON.stringify(prompt.input, null, 2)}</pre>}
+      {plain && prompt.alwaysLabel && <p className="text-meta break-words text-muted">Always allow: {prompt.alwaysLabel}</p>}
+      </CardDetails>
       {prompt.truncated && <p className="text-meta text-warn">This is too long to show in full. Allow approves all of it.</p>}
       {choices.map((choice) => (
         <div key={choice.key} className="flex items-center justify-between gap-3 text-ui" data-remote-prompt-choice={choice.key}>
@@ -301,7 +338,7 @@ function ToolPrompt({ prompt, disabled, respond, hints, compact, agent }: Props)
   );
 }
 
-function Questions({ prompt, disabled, respond, hints, compact, agent }: Props) {
+function Questions({ prompt, disabled, respond, hints, compact, agent = 'Claude', plain }: Props) {
   const questions = ((prompt.input as { questions?: Question[] } | null)?.questions ?? []).filter((q) => q && typeof q.question === 'string');
   const [answers, setAnswers] = useState<Record<string, string[]>>({});
   const [other, setOther] = useState<Record<string, string>>({});
@@ -318,7 +355,7 @@ function Questions({ prompt, disabled, respond, hints, compact, agent }: Props) 
   };
   return (
     <div className="flex flex-col gap-3">
-      {!compact && <h2 className="text-title font-semibold">{promptTitle(prompt, agent)}</h2>}
+      {!compact && <h2 className="text-title font-semibold">{plain ? plainTitle(prompt, plain, agent) : promptTitle(prompt, agent)}</h2>}
       {questions.map((q) => (
         <fieldset key={q.question} className={compact ? 'flex flex-wrap gap-1.5' : 'flex flex-col gap-2'}>
           <legend className="pb-1 text-body">{q.question}</legend>

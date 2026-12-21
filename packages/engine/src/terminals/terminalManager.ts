@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import type { LogLevel, TerminalInfo, TerminalKind } from '@seshboard/protocol';
 import { userShell, type UserShell } from '../system/shell.ts';
 import { keepUrlLines, scanChunk, serverUrls } from './serverUrls.ts';
+import { skipExitedShell } from './stalePid.ts';
 
 /** The slice of node-pty's IPty the manager uses (injectable for tests). */
 export interface Pty {
@@ -115,7 +116,7 @@ export function ensureSpawnHelperExecutable(): void {
 async function loadNodePty(): Promise<SpawnPty> {
   ensureSpawnHelperExecutable();
   const pty = await import('node-pty');
-  return (file, args, options) => pty.spawn(file, args, options);
+  return (file, args, options) => skipExitedShell(pty.spawn(file, args, options));
 }
 
 /** Terminals for session panels: login shells and the Claude Code TUI. They outlive window switches. */

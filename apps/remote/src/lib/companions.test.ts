@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RemoteCompanion, RemoteCompanionAsk } from '@seshboard/protocol/remote-client';
-import { ASK_FACE, askLine, boxFaceImage, withCompanionAsks, companionBadge, companionPanelView, computerLabel, companionLine, companionOfPrompt, companionSessionKeys, companionStarting, listCompanions, stripOrder, faceImage, phoneFace } from './companions.ts';
+import { ASK_FACE, askLine, boxFaceImage, withCompanionAsks, companionPanelView, computerLabel, companionLine, companionOfPrompt, companionSessionKeys, companionStarting, listCompanions, stripOrder, faceImage, phoneFace } from './companions.ts';
 
 const NOW = new Date(2026, 11, 7, 15, 0).getTime();
 const companion = (over: Partial<RemoteCompanion> = {}): RemoteCompanion => ({ id: 'c1', name: 'Nova', sessionId: 'own', projects: 'All projects', paused: false, state: 'idle', working: 0, needsYou: 0, started: [], ...over });
@@ -36,10 +36,16 @@ describe('companions on the phone', () => {
     expect(order.map((c) => c.name)).toEqual(['D', 'C', 'B', 'E', 'A']);
   });
 
-  it('counts its questions, says how it is, and names it on a card and a started session', () => {
+  it('counts what needs your call in its work, and no suggestion', () => {
+    const asks = (sessionId: string) => ({ requestId: `r-${sessionId}`, sessionId, toolName: 'Bash', input: { command: 'ls' }, title: null, description: null, alwaysLabel: null, createdAt: NOW });
+    const own = companion({ started: ['w1', 'w2'], suggestions: [{ id: 's', text: 'Fix it', project: null }], questions: [{ id: 'q', job: null, question: 'Push it?', choices: ['Yes'], askedAt: NOW, later: false }] });
+    const list = (prompts: Array<ReturnType<typeof asks>>) => listCompanions([{ id: 'a', sessions: { companions: [own], sessions: [{ id: 'w2', title: 'Docs', status: 'needs-you', updatedAt: NOW }] as never, prompts } }], NOW)[0]!.waiting;
+    expect(list([asks('own'), asks('w2'), asks('other')])).toBe(3);
+    expect(list([])).toBe(2);
+  });
+
+  it('says how it is, and names it on a card and a started session', () => {
     const [nova] = listCompanions([{ id: 'a', sessions: { companions: [companion({ started: ['w1', 'w2'] })] } }]);
-    expect(companionBadge(nova!, [{ sessionId: 'a:own' }, { sessionId: 'a:w2' }, { sessionId: 'a:other' }])).toBe(2);
-    expect(companionBadge({ ...nova!, suggestions: [{ id: 's', text: 'Fix it', project: null }] }, [])).toBe(1);
     expect(companionLine(companion())).toBe('Asleep');
     expect(companionLine(companion({ working: 2, needsYou: 1, state: 'needs-you' }))).toBe('2 working · 1 needs you');
     expect(companionLine(companion({ paused: true, state: 'working' }))).toBe('Paused · Working');

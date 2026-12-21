@@ -37,6 +37,9 @@ export const REMOTE_FEATURE_BRANCHES = 'branches';
  */
 export const REMOTE_FEATURE_WORKTREE_BASE = 'worktree.base';
 
+/** In `hello`'s `features`: `session.setFlags` with `archived` stops a turn that still goes on first, with its background tasks, so Done asks first. */
+export const REMOTE_FEATURE_STOP_ON_DONE = 'session.setFlags.stop';
+
 /** In `hello`'s `features`: `session.markUnread` answers, so Mark as read can be undone. */
 export const REMOTE_FEATURE_MARK_UNREAD = 'session.markUnread';
 
@@ -101,6 +104,12 @@ export const REMOTE_FEATURE_ARCHIVED = 'sessions.archived';
  * one in the session's scratchpad) opens on the phone or on another computer.
  */
 export const REMOTE_FEATURE_FILES = 'files.read';
+
+/**
+ * In `hello`'s `features`: `files.read` and `files.image` also give the files of the session's project folder, by a
+ * relative path too, `files.read` gives other text files (`text`), and `files.resolve` says which paths open.
+ */
+export const REMOTE_FEATURE_PROJECT_FILES = 'files.project';
 
 /** In `hello`'s `features`: `session.commands` answers, so the / menu of another computer's session lists its skills and commands. */
 export const REMOTE_FEATURE_COMMANDS = 'session.commands';
@@ -210,6 +219,19 @@ export const REMOTE_FEATURE_COMPANION_WORK = 'agents.companion-work';
 export const REMOTE_FEATURE_COMPANION_OWN_ANSWER = 'companion-own-answer';
 
 /**
+ * In `hello`'s `features`: `sessions.list`'s companions say how their chat looks (`chatStyle`: Simple chat or Detailed)
+ * and the name of the canvas beside it. A computer without it sends neither, so its companions show Detailed.
+ */
+export const REMOTE_FEATURE_COMPANION_SIMPLE = 'companion-simple';
+
+/**
+ * A companion's chat as threads: what you answered, put off and follow comes with the companion, `companion.question`
+ * takes Later, Dismiss and Edit, and `companion.later` and `companion.follow` work. Without it, a phone or a computer
+ * shows the threads (they come from the conversation) and leaves those out.
+ */
+export const REMOTE_FEATURE_COMPANION_THREADS = 'companion-threads';
+
+/**
  * In `hello`'s `features`: `session.message` takes `approval`, a relayed approval (`on_behalf_of_user`) the user allowed
  * on the calling computer. This computer takes it only for a session that asking agent started here, at the Message
  * level with the policy's `relayApprovals`, and writes the header itself. Without it, the calling computer refuses
@@ -260,6 +282,8 @@ export const REMOTE_FEATURE_ELICITATION_FORMS = 'elicitation.forms';
  */
 export const REMOTE_FILE_TEXT_BYTES = 1_000_000;
 export const REMOTE_FILE_IMAGE_BYTES = 2_500_000;
+/** The most paths one `files.resolve` takes. */
+export const REMOTE_FILE_PATHS = 100;
 
 /** The first version that can be updated from another computer (`REMOTE_FEATURE_UPDATE`), for "needs … or later". */
 export const REMOTE_UPDATE_SINCE = '1.3.0';

@@ -1,0 +1,118 @@
+import { Fragment, useEffect, type ReactNode, type RefObject } from 'react';
+import { CornerDownRight } from 'lucide-react';
+import { reportsOn, rowAuthor, rowSide, threadEntries, threadUnder, type PhoneRow } from '../lib/detailedChat.ts';
+import { PhoneCompanionCard } from './CompanionCards.tsx';
+import { PhoneRelayRow } from './CompanionReplyParts.tsx';
+import { DayLine, PhoneMessageRow, TEXT_COLUMN } from './PhoneMessageRow.tsx';
+import { PhoneQuestion } from './PhoneQuestion.tsx';
+import { awaitsYou, JobReview, NewDivider, SessionNames, ThreadFoot } from './PhoneSessions.tsx';
+import { AskRow, TranscriptRow, type RowParts } from './TranscriptRow.tsx';
+import { useDetailedChat } from './usePhoneDetailed.ts';
+
+/**
+ * One row of a companion's chat: in Messages, in a thread, and in Waiting. A message has who wrote it and when, then its
+ * work; anything else sits where the messages' text does. `children`: what hangs under it.
+ */
+export function PhoneRowView({ row, parts, compact, onRead, reply = false, children }: { row: PhoneRow; parts: RowParts; compact: boolean; onRead(key: string): void; /** Reply and a swipe open its thread. */ reply?: boolean; children?: ReactNode }) {
+  const chat = useDetailedChat();
+  const by = rowAuthor(row);
+  const draw = (one: PhoneRow) => {
+    const flash = chat.flash === one.key;
+    if (one.kind === 'item') return <TranscriptRow key={one.key} item={one.item} parts={parts} flash={flash} compact={compact} onRead={onRead} companion={chat.companion} onReply={reply && rowSide(one) && parts.live !== one.key ? () => chat.openThread(threadUnder(chat.chat, one)?.root ?? chat.chat.asks.threadOf.get(one.key) ?? one.key, true) : null} onJump={chat.jump} />;
+    if (one.kind === 'ask') return <AskRow ask={one.ask} companions={parts.companions} onOpenSession={parts.onOpenSession} />;
+    return (
+      <div className={`rounded-xl ${flash ? 'reply-flash' : ''}`} data-remote-item={one.key}>
+        {one.kind === 'relay' ? <PhoneRelayRow relay={one.relay} companion={chat.companion} onJump={chat.jump} onOpen={chat.openSession} /> : chat.client && <PhoneCompanionCard client={chat.client} companionId={chat.companion.id} card={one.card} onOpenSession={chat.openSession} />}
+      </div>
+    );
+  };
+  const body = (
+    <div className="flex min-w-0 flex-col gap-4">
+      {draw(row)}
+      {chat.chat.under.get(row.key)?.map((run) => <div key={run.key} className="-mt-3" data-remote-message-steps={run.key}>{draw(run)}</div>)}
+      {children}
+    </div>
+  );
+  if (by) return <PhoneMessageRow by={by} at={chat.chat.timeOf(row)}>{body}</PhoneMessageRow>;
+  return row.kind === 'item' && row.item.kind === 'notice' ? body : <div className={TEXT_COLUMN}>{body}</div>;
+}
+
+/** Messages: the chat, with each thread's line under the message it hangs off. */
+export function MessageRows({ parts, compact, onRead }: { parts: RowParts; compact: boolean; onRead(key: string): void }) {
+  const chat = useDetailedChat();
+  const { main, asks, asked, days } = chat.chat;
+  return (
+    <SessionNames>
+      {main.map((row) => {
+        const thread = threadUnder(chat.chat, row);
+        const from = asks.inChat.has(row.key) ? asks.threadOf.get(row.key) : undefined;
+        const day = days.get(row.key);
+        return (
+          <Fragment key={row.key}>
+            {day !== undefined && <DayLine at={day} />}
+            {chat.divider?.key === row.key && <NewDivider count={chat.divider.count} />}
+            <PhoneRowView row={row} parts={parts} compact={compact} onRead={onRead} reply>
+              {from !== undefined && (
+                <button type="button" onClick={() => chat.openThread(from)} className="-mt-3 -ml-1.5 flex min-h-9 items-center gap-1.5 self-start rounded-lg px-1.5 text-meta text-muted active:bg-selected" data-remote-in-thread={from}>
+                  <CornerDownRight className="size-3.5" aria-hidden />
+                  Also in a thread
+                </button>
+              )}
+              {asked.get(row.key)?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
+              {thread && <ThreadFoot thread={thread} />}
+            </PhoneRowView>
+          </Fragment>
+        );
+      })}
+      {/* A question no message here holds. */}
+      {asked.get('')?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
+    </SessionNames>
+  );
+}
+
+/** A thread's rows after its root, with where else its sessions come up, and what is next on the last message about each. */
+export function ThreadRows({ root, parts, compact, onRead }: { root: string; parts: RowParts; compact: boolean; onRead(key: string): void }) {
+  const chat = useDetailedChat();
+  const thread = chat.chat.asks.threads.get(root);
+  if (!thread) return null;
+  const entries = threadEntries(chat.chat, thread);
+  const reviews = new Map<string, ReactNode[]>();
+  for (const id of thread.jobs) {
+    const job = chat.jobs.get(id);
+    if (!job || !awaitsYou(job)) continue;
+    const last = entries.findLast((entry) => entry.kind === 'row' && (reportsOn(entry.row) === id || chat.chat.asks.names.get(entry.row.key)?.includes(id)));
+    const key = last?.key ?? '';
+    reviews.set(key, [...(reviews.get(key) ?? []), <JobReview key={id} job={job} />]);
+  }
+  return (
+    <>
+      {reviews.has('') && <div className={TEXT_COLUMN}>{reviews.get('')}</div>}
+      {entries.map((entry) =>
+        entry.kind === 'link' ? (
+          <button key={entry.key} type="button" onClick={() => chat.jump(entry.link.key)} className="-my-2 ml-10 flex min-h-10 min-w-0 items-center gap-1.5 rounded-lg text-left text-ui text-muted active:bg-selected" data-remote-thread-link={entry.link.key}>
+            <CornerDownRight className="size-3.5 shrink-0" aria-hidden />
+            <span className="shrink-0">Also in {entry.link.root === null ? 'the chat' : 'another thread'}:</span>
+            <span className="truncate text-link">{chat.lineOf(entry.link.key)}</span>
+          </button>
+        ) : (
+          <Fragment key={entry.key}>
+            {chat.divider?.key === entry.key && <NewDivider count={chat.divider.count} />}
+            <PhoneRowView row={entry.row} parts={parts} compact={compact} onRead={onRead}>
+              {chat.chat.asked.get(entry.key)?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
+              {reviews.get(entry.key)}
+            </PhoneRowView>
+          </Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
+/** Brings the row a jump went to in view, once this list shows it. */
+export function useShowFlash(scroller: RefObject<HTMLElement | null>, flash: string | null, shows: boolean): void {
+  useEffect(() => {
+    if (!flash || !shows) return;
+    const frame = requestAnimationFrame(() => scroller.current?.querySelector(`[data-remote-item="${CSS.escape(flash)}"]`)?.scrollIntoView({ block: 'center' }));
+    return () => cancelAnimationFrame(frame);
+  }, [flash, shows]);
+}

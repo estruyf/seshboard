@@ -53,6 +53,7 @@ import { CanvasListed, CanvasLogLine, CanvasSettings, MyCanvas } from './canvase
 import { CANVAS_ID } from './canvasPrefs.ts';
 import { ChangesBase, CheckLog, ChecksFinished, DiffImage, GithubStarStatus, GitChanges, GitSyncAction, PrChecks, PrDraft, PrProgress, WorktreeStatus } from './git.ts';
 import { Capabilities } from './capabilities.ts';
+import { WorktreeCleanupChange, WorktreeCleanupPreview, WorktreeCleanupRun, WorktreeCleanupState } from './worktreeCleanupSchema.ts';
 import { WorktreeFacts, WorktreeList, WorktreePullRequest, WorktreeRemoveItem, WorktreeRemoveResult, WorktreeSize } from './worktrees.ts';
 import { BranchDeleteItem, BranchDeleteResult, BranchList } from './branches.ts';
 import { ProfileColor, ProfilesSnapshot } from './profiles.ts';
@@ -66,6 +67,7 @@ import { AutomationSwitch, TRIGGER_OUTCOME_DAYS, Trigger, TriggerEvent, TriggerF
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
+import { CHAT_STYLES, MAX_CANVAS_NAME } from './companionChat.ts';
 import { COMPANION_ASK_STATES, COMPANION_REACHES, MAX_COMPANION_FOLDERS, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RAIL_PIN_LIMIT, RULE_TOOLS, type CompanionAskState } from './companions.ts';
 import { COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_VOICES, type CompanionColor } from './companionFaces.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
@@ -73,7 +75,7 @@ import { MAX_TOKENS, MAX_WAKES, WAKE_EVENTS, WORK_MODES, type WakeEvent } from '
 import { CARD_ACTIONS, CARD_ICONS, CARD_KINDS } from './companionCards.ts';
 import { MAX_SOURCE_NOTES, MAX_SOURCE_REPOS, REPO_REACHES, SOURCE_KINDS, SOURCE_LEVELS } from './companionSources.ts';
 import { DUTY_EVENTS, DUTY_OUTCOMES, MAX_DUTY_HOURS, MAX_DUTY_NAME, MAX_DUTY_SENTENCE, MIN_DUTY_HOURS } from './companionDuties.ts';
-import { MAX_CHOICE, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION, MAX_QUESTION_CONTEXT } from './companionQuestion.ts';
+import { MAX_CHOICE, MAX_CHOICE_DETAIL, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION, MAX_QUESTION_CONTEXT, QUESTION_ACTIONS } from './companionQuestion.ts';
 import { CompanionSummary } from './companionSummary.ts';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
@@ -247,8 +249,8 @@ const DutyViewSchema = z.object({ id: z.string(), name: z.string(), sentence: z.
 const DutyProposalSchema = z.object({ sentence: z.string(), name: z.string(), when: DutyWhenSchema, sources: z.array(z.string()), outcome: z.enum(DUTY_OUTCOMES), reasons: z.object({ name: z.string(), when: z.string(), sources: z.string(), outcome: z.string() }), repos: z.array(z.string()).optional() });
 /** A suggestion of its background look. */
 const CompanionSuggestionSchema = z.object({ id: z.string(), companionId: z.string(), projectRoot: z.string().nullable(), text: z.string().max(MAX_SUGGESTION), state: z.enum(['new', 'started', 'not-now', 'never']), createdAt: z.number() });
-/** An open question of a companion's (ask_user, board 17): a card in its job tray. */
-const CompanionQuestionSchema = z.object({ id: z.string(), companionId: z.string(), job: z.string().nullable(), question: z.string().max(MAX_QUESTION), context: z.string().max(MAX_QUESTION_CONTEXT).optional(), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), askedAt: z.number(), state: z.enum(['open', 'later', 'answered']) });
+/** An open question of a companion's (ask_user, board 17): a card on the message that asked it, and in Waiting on you. */
+const CompanionQuestionSchema = z.object({ id: z.string(), companionId: z.string(), job: z.string().nullable(), question: z.string().max(MAX_QUESTION), context: z.string().max(MAX_QUESTION_CONTEXT).optional(), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), details: z.array(z.string().max(MAX_CHOICE_DETAIL)).max(MAX_CHOICES).optional(), recommended: z.number().int().min(0).optional(), askedAt: z.number(), state: z.enum(['open', 'later', 'answered']), laterUntil: z.number().nullable().optional() });
 /** A companion (#424), as the windows show it (`NamedCompanion`). */
 const NamedCompanionSchema = z.object({
   id: z.string(),
@@ -290,12 +292,19 @@ const NamedCompanionSchema = z.object({
   looks: z.array(z.object({ at: z.number(), tokens: z.number().nullable(), suggestions: z.number(), error: z.string().nullable(), cards: z.number().default(0) })),
   suggestions: z.array(CompanionSuggestionSchema),
   questions: z.array(CompanionQuestionSchema),
+  handled: z.array(CompanionQuestionSchema.extend({ answer: z.string().nullable(), handledAt: z.number() })).default([]),
+  later: z.array(z.object({ item: z.string(), until: z.number().nullable() })).default([]),
+  decides: z.array(z.object({ id: z.string(), title: z.string(), at: z.number() })).default([]),
+  follows: z.record(z.string(), z.boolean()).default({}),
   newsAt: z.number().nullable().optional(),
   appearance: z.enum(['face', 'initial']),
   body: z.enum(COMPANION_BODIES),
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]),
   voice: z.enum(COMPANION_VOICES),
   persona: z.string().max(MAX_COMPANION_PERSONA),
+  chatStyle: z.enum(CHAT_STYLES).default('detailed'),
+  canvas: z.object({ id: z.string(), project: z.string().nullable(), name: z.string().optional() }).nullable().default(null),
+  canvasOpen: z.boolean().default(true),
   reach: z.enum(COMPANION_REACHES),
   folders: z.array(z.string()),
   pinnedToRail: z.boolean(),
@@ -320,7 +329,7 @@ const CompanionAskSchema = z.object({
 });
 /** A reply sent from a companion's chat straight to one of its sessions (`CompanionRelay`). */
 /** What you have seen of a companion's jobs: by job (its session id), the time of the newest item you saw in it. */
-const CompanionSeenSchema = z.record(z.string().min(1).max(400), z.number().nonnegative()).refine((r) => Object.keys(r).length <= 500, 'Too many jobs');
+const CompanionSeenSchema = z.record(z.string().min(1).max(400), z.number().nonnegative()).refine((r) => Object.keys(r).length <= 2000, 'Too many threads');
 
 const CompanionRelaySchema = z.object({
   id: z.string(),
@@ -348,6 +357,9 @@ const CompanionDraftSchema = z.object({
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]).nullable().optional(),
   voice: z.enum(COMPANION_VOICES).optional(),
   persona: z.string().max(MAX_COMPANION_PERSONA).optional(),
+  chatStyle: z.enum(CHAT_STYLES).optional(),
+  canvas: z.object({ id: CanvasId, project: AbsolutePath.nullable(), name: z.string().max(MAX_CANVAS_NAME).optional() }).nullable().optional(),
+  canvasOpen: z.boolean().optional(),
   /** How it works for you, from New companion's last step; left out: On demand. Edit leaves it as it is. */
   work: z.lazy(() => CompanionWorkSchema).optional(),
 });
@@ -1334,6 +1346,11 @@ export const contract = {
     'canvases.checkFolder': { params: z.object({ folder: z.string().max(1024) }), result: z.object({ problem: z.string().nullable() }) },
     /** The end of the canvas's log: what it wrote (stdout, stderr, `host.log`) and what Seshboard did with it. */
     'canvases.log': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: z.object({ lines: z.array(CanvasLogLine) }) },
+    /**
+     * You press Show or Undo on a canvas change in a conversation (`canvasChange.ts`): runs that action of that canvas
+     * through the same checks as the agent's `canvas_action` there. `project` is the one the agent's call named, if any.
+     */
+    'canvases.action': { params: z.object({ sessionId: SessionId, canvas: CanvasId, project: z.string().max(1024).nullable(), action: z.string().min(1).max(64), input: z.unknown() }), result: z.object({ text: z.string() }) },
     /** A session's panel shows one of your canvases on another project (its picker), or on the session's own (null). */
     'canvases.useProject': { params: z.object({ sessionId: SessionId, id: CanvasId, project: AbsolutePath.nullable() }), result: z.object({}) },
     /** Your answer to a canvas's `host.startSessions` (`canvases.startAsk`): start them, or not. The first answer counts. */
@@ -1596,6 +1613,37 @@ export const contract = {
     'worktrees.push': { params: z.object({ path: AbsolutePath }), result: z.object({}) },
     /** Ignored files in a worktree that removing it would delete, leaving out dependencies and build output (node_modules, dist, …). */
     'worktrees.ignoredFiles': { params: z.object({ path: AbsolutePath }), result: z.object({ files: z.array(z.string()), total: z.number() }) },
+
+    /**
+     * A session whose worktree was removed: how it can be made again (from its branch, or from the recovery ref a clean-up
+     * saved), and where the session goes on until then. Null when its folder is there or isn't a removed worktree; `again`
+     * is null when nothing has its commits any more.
+     */
+    'worktrees.gone': {
+      params: z.object({ sessionId: SessionId }),
+      result: z.object({
+        gone: z.object({ path: z.string(), name: z.string(), root: z.string(), again: z.object({ branch: z.string(), from: z.enum(['branch', 'recoveryRef']) }).nullable() }).nullable(),
+      }),
+    },
+    /**
+     * Makes a session's removed worktree again, at the same folder and on the same branch, moves the session back into it
+     * and runs the project's "new worktree" actions there. NOT_FOUND when it can't be made again.
+     */
+    'worktrees.makeAgain': { params: z.object({ sessionId: SessionId }), result: z.object({ path: z.string(), branch: z.string() }) },
+
+    // --- Clean up worktrees on a schedule (#545) ---------------------------------------------------
+    /** The settings (off until you turn it on), the next run and whether one runs now. */
+    'worktreeCleanup.get': { params: z.object({}), result: WorktreeCleanupState },
+    /** Changes the settings; what is left out stays. Turned on or at another time, its runs count from now. */
+    'worktreeCleanup.save': { params: WorktreeCleanupChange, result: WorktreeCleanupState },
+    /** What would go now and what would stay, in every project, after a fetch. Changes nothing; takes as long as the fetches do. Sizes come through `worktrees.size`. */
+    'worktreeCleanup.preview': { params: z.object({}), result: WorktreeCleanupPreview },
+    /** Runs now, whether it is on or off, and answers when it is done. While one runs, its answer is this one's too. */
+    'worktreeCleanup.runNow': { params: z.object({}), result: z.object({ run: WorktreeCleanupRun }) },
+    /** Skip this run (`at`, the next run's time), or take it back. INVALID when that isn't the next run. */
+    'worktreeCleanup.skipNext': { params: z.object({ at: z.number(), skip: z.boolean() }), result: WorktreeCleanupState },
+    /** The last runs, newest first: what went, how much space that freed, and what stayed with why. */
+    'worktreeCleanup.history': { params: z.object({}), result: z.object({ runs: z.array(WorktreeCleanupRun) }) },
 
     // --- Branch overview (a project's branches, here and on its remotes) ---------------------------
     /**
@@ -2028,8 +2076,18 @@ export const contract = {
     /** Runs its brief now (Run it now): null when it ran, else why it couldn't (paused, Do not disturb, a usage limit). */
     'companions.lookNow': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ held: z.string().nullable() }) },
     /** Answers a suggestion: Start sends it to the companion, Not now and Never put it away. */
-    /** Answers one of its questions (ask_user): a choice, or `text` in your own words, sends it the answer and the card goes; Not now moves it under Later. */
-    'companions.question': { params: z.object({ id: z.string().min(1).max(100), questionId: z.string().min(1).max(100), action: z.enum(['answer', 'not-now']), choice: z.string().max(MAX_CHOICE).optional(), text: z.string().trim().min(1).max(MAX_OWN_ANSWER).optional() }), result: z.object({}) },
+    /**
+     * Answers one of its questions (ask_user): a choice, or `text` in your own words, sends it the answer and the card goes (a choice with `text`: your note on it).
+     * Not now moves it under Later, Later until a time (`until`), and Open takes it back from there. Dismiss settles it
+     * without an answer, and Edit changes the answer you gave: the companion hears of both.
+     */
+    'companions.question': { params: z.object({ id: z.string().min(1).max(100), questionId: z.string().min(1).max(100), action: z.enum(QUESTION_ACTIONS), choice: z.string().max(MAX_CHOICE).optional(), text: z.string().trim().min(1).max(MAX_OWN_ANSWER).optional(), until: z.number().nullable().optional() }), result: z.object({}) },
+    /** Puts another item of Waiting on you off (`laterKey`): until a time, or until you open it (null). Left out, it waits again. */
+    'companions.later': { params: z.object({ id: z.string().min(1).max(100), item: z.string().min(1).max(600), until: z.number().nullable().optional() }), result: z.object({}) },
+    /** Follows a thread of its chat, or stops following it: only a followed one's replies are new and notify you. */
+    'companions.follow': { params: z.object({ id: z.string().min(1).max(100), root: z.string().min(1).max(200), follow: z.boolean() }), result: z.object({}) },
+    /** Whether a companion's last turn is news: false when it went to a thread of its chat you don't follow. True for any other session. */
+    'companions.turnFollowed': { params: z.object({ sessionId: z.string().min(1).max(200) }), result: z.object({ followed: z.boolean() }) },
     'companions.suggestion': { params: z.object({ id: z.string().min(1).max(100), suggestionId: z.string().min(1).max(100), action: z.enum(['start', 'not-now', 'never']) }), result: z.object({}) },
     /** Deletes a companion. Its folder, notes and the sessions it started stay. */
     'companions.remove': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
@@ -2609,6 +2667,10 @@ export const contract = {
     'worktrees.facts': z.object({ root: z.string(), facts: z.array(WorktreeFacts) }),
     /** The pull requests of a project's branches, by branch, once `gh` answered after `worktrees.list` (null: it can't, so none are known). */
     'worktrees.pullRequests': z.object({ root: z.string(), pullRequests: z.record(z.string(), WorktreePullRequest).nullable() }),
+    /** Clean up worktrees: its settings, its next run, or whether one runs now changed. */
+    'worktreeCleanup.changed': WorktreeCleanupState,
+    /** A clean-up is done (also one that removed nothing): main's notifier says what went. */
+    'worktreeCleanup.finished': z.object({ run: WorktreeCleanupRun }),
     /** A `git.prCreate` moved on: pushing, creating, done or failed. */
     'git.pr': PrProgress,
     /** A pull request's checks were read (`git.prChecks`, or the engine reading running ones again). */

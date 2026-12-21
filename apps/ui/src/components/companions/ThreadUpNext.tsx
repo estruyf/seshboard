@@ -84,13 +84,3 @@ export function ThreadUpNext({
     </div>
   );
 }
-
-/** How many messages wait in a job's Up next (its host's, else what the engine kept), for its card's meta line. */
-export function useQueuedCount(job: string): number {
-  const live = useHosts((s) => {
-    const host = s.hosts.get(job);
-    return isActiveHost(host) ? host.queue.length : null;
-  });
-  const kept = useUpNext((s) => s.queues.get(job)?.length ?? 0);
-  return live ?? kept;
-}

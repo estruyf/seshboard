@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { editCompanion, pinCompanion, unpinCompanion } from '../../state/companionsStore.ts';
+import { useSimpleChat } from '../../state/simpleChatStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu, useMenu } from '../Menu.tsx';
 import { useOpenIn } from '../OpenInButton.tsx';
@@ -23,6 +24,8 @@ export function useCompanionActions(companion: NamedCompanion) {
 export function useCompanionMenu(companion: NamedCompanion, actions: ReturnType<typeof useCompanionActions>): { openBelow(el: HTMLElement): void; node: ReactNode } {
   const menu = useMenu();
   const activity = useActivityMenu(companion, !!menu.at);
+  const detailed = useSimpleChat((s) => companion.sessionId !== null && s.detailed.has(companion.sessionId));
+  const chat = companion.sessionId;
   const node = menu.at && (
     <Menu
       x={menu.at.x}
@@ -32,6 +35,8 @@ export function useCompanionMenu(companion: NamedCompanion, actions: ReturnType<
       onClose={menu.close}
       entries={[
         ...activity,
+        // Simple chat: Detailed for this visit, without changing its Chat style.
+        ...(chat && companion.chatStyle === 'simple' ? [{ label: 'Show details', detail: 'Tools, jobs and details, until you leave this chat', checkbox: true, checked: detailed, onSelect: () => useSimpleChat.getState().setDetailed(chat, !detailed), data: { 'data-companion-menu-details': true } }] : []),
         { label: companion.paused ? 'Resume' : 'Pause', detail: companion.paused ? undefined : 'It starts no sessions until you resume it', onSelect: actions.pause, data: { 'data-companion-menu-pause': companion.paused ? 'resume' : 'pause' } },
         { label: 'Notes', onSelect: actions.notes, data: { 'data-companion-menu-notes': true } },
         { label: 'Settings', onSelect: actions.settings, data: { 'data-companion-menu-settings': true } },

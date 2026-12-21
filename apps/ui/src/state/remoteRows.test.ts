@@ -84,6 +84,12 @@ describe('remote rows', () => {
     });
     expect(isRemoteProjectKey(row!.projectRoot)).toBe(true);
     expect(sourceOf(row!)).toBe('m1');
+    // No permission mode: another app runs it there, so its Seshboard can't stop it.
+    expect(row!.remote?.elsewhere).toBe(true);
+    const [hosted] = remoteRows([mystic], new Map([['m1', { sessions: [session('s1', 'working', { permissionMode: 'default' })], prompts: [] }]]));
+    expect(hosted!.remote?.elsewhere).toBe(false);
+    const [idle] = remoteRows([mystic], new Map([['m1', { sessions: [session('s1', 'idle')], prompts: [] }]]));
+    expect(idle!.remote?.elsewhere).toBe(false);
     expect(sourceOf(local('a'))).toBe(THIS_COMPUTER);
   });
 
@@ -177,6 +183,9 @@ describe('pipeline runs on another computer', () => {
     expect(rows.map((r) => r.id)).toEqual(['remote:m1:s1']);
     expect(rows[0]!.remote).toMatchObject({ treeRunId: 'run-1' });
     expect(rows[0]!.remote?.runRow).toBeUndefined();
+    // A parent with a run is stopped through its run, not taken for a session another app runs.
+    const [parent] = remoteRows([mystic], new Map([['m1', { ...list, sessions: [session('s1', 'working')] }]]));
+    expect(parent!.remote?.elsewhere).toBe(false);
   });
 
   it('puts a run row’s steps under it in step order, and lifts a parent while its run waits for you', () => {
@@ -424,9 +433,9 @@ describe('companions on another computer (#424)', () => {
     expect(innie).toMatchObject({ key: 'm1:c1', name: 'Innie', computerName: 'mystic', offline: false, rowId: 'remote:m1:chat', own: 'unread', look: { appearance: 'face', body: 'cup', color: 'teal' } });
     expect(innie!.started).toEqual(['running', 'running', 'needs-you']);
     // Its brief there made its chat unread; with a question of its own it needs you, and says so.
-    const quiet = { ...innie!, started: [] };
+    const quiet = { ...innie!, started: [], waits: 0 };
     expect(remoteCompanionState(quiet, 'lively')).toMatchObject({ face: 'done', indicator: { ring: 'none', unread: true }, state: { status: 'unread', line: 'New reply', unread: true } });
-    expect(remoteCompanionState({ ...quiet, asks: true }, 'lively')).toMatchObject({ face: 'question', indicator: { ring: 'needs-you' }, state: { status: 'needs-you', line: 'Needs you', unread: true } });
+    expect(remoteCompanionState({ ...quiet, asks: true, waits: 1 }, 'lively')).toMatchObject({ face: 'question', indicator: { ring: 'needs-you' }, state: { status: 'needs-you', line: 'Needs you', unread: true } });
     // Not started yet: no chat to open; a computer from before faces gets the initial.
     expect(later).toMatchObject({ rowId: null, own: undefined, started: [], look: { appearance: 'initial' } });
   });

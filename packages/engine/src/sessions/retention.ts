@@ -47,7 +47,8 @@ export function retentionCandidates(sources: SessionSources & { drafts: Readonly
       id: summary.id,
       summary,
       listing: {
-        attention: status === 'needs-you' || status === 'error',
+        attention: status === 'needs-you',
+        failed: status === 'error',
         working: status === 'working',
         pinned: summary.pinned,
         archivedAt: summary.archivedAt,

@@ -22,6 +22,7 @@ import { ProjectRegistry } from '../projects/projectRegistry.ts';
 import { ScheduleStore } from '../schedules/scheduleStore.ts';
 import { TriggerStore } from '../triggers/triggerStore.ts';
 import { AutomationSettingsStore } from '../triggers/automationSettings.ts';
+import { CleanupStore } from '../worktreeCleanup/cleanupStore.ts';
 import { PERSONAL_MEMORY, projectMemoryPrefix, toolPrefix } from './itemIds.ts';
 import { CLAUDE_ENTRIES, CODEX_ENTRIES, ToolFilesSource, type ItemSource } from './itemSources.ts';
 import { MemoryFolderSource } from './memoryItems.ts';
@@ -144,6 +145,7 @@ function device(name: string, options: DeviceOptions = {}) {
     schedules: new ScheduleStore(cache.db),
     triggers: new TriggerStore(cache.db),
     automation: new AutomationSettingsStore(cache.db),
+    worktreeCleanup: new CleanupStore(cache.db),
     pipelines: new PipelineStore(cache.db),
     prompts: new SavedPromptStore(cache.db),
     later: new LaterStore(cache.db),
@@ -588,6 +590,9 @@ describe('projects in sync', () => {
     a.stores.browser.favorites.save({ id: 'f1', url: 'https://example.com', title: 'Example', favicon: null, position: 0 });
     a.stores.appState.set('clone.settings', { enabled: true, folder: join(a.home, 'Developer') });
     a.stores.appState.set('pipelines.showBuiltIns', false);
+    a.stores.worktreeCleanup.save({ enabled: true, afterDays: 30 });
+    a.stores.worktreeCleanup.keep({ ...a.stores.worktreeCleanup.start('hand'), finishedAt: 1, projects: [{ root: appA, project: 'Cleaned here', reason: 'Turned off for this project' }] });
+    a.stores.projects.setDefaults(appA, { ...a.stores.projects.defaultsOf(appA), keepWorktrees: true });
     await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
     expect(allText(shared)).not.toContain(appA);
     expect(allText(shared)).not.toContain('Only here');
@@ -595,6 +600,9 @@ describe('projects in sync', () => {
     expect(allText(shared)).not.toContain(a.home);
     expect(allText(shared)).not.toContain('Not synced');
     expect(allText(shared)).not.toContain('lastUsedAt');
+    // The clean-up's settings sync; what it removed here doesn't.
+    expect(allText(shared)).toContain('worktrees.cleanup');
+    expect(allText(shared)).not.toContain('Cleaned here');
 
     await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
     expect(b.stores.projects.addedEntries()).toMatchObject([{ root: appB, name: 'Acme app' }]);
@@ -612,6 +620,9 @@ describe('projects in sync', () => {
     expect(b.stores.browser.favorites.list().map((x) => x.id)).toEqual(['f1']);
     expect(b.stores.appState.get('clone.settings')).toEqual({ enabled: true, folder: join(b.home, 'Developer') });
     expect(b.stores.appState.get('pipelines.showBuiltIns')).toBe(false);
+    expect(b.stores.worktreeCleanup.saved()).toMatchObject({ enabled: true, afterDays: 30 });
+    expect(b.stores.worktreeCleanup.runs()).toEqual([]);
+    expect(b.stores.projects.defaultsOf(appB).keepWorktrees).toBe(true);
     expect(b.stores.prompts.all().map((p) => [p.name, p.scope, p.uses])).toEqual([
       ['Review', { kind: 'global' }, 0],
       ['Ship it', { kind: 'personal', root: appB }, 0],

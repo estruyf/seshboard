@@ -589,6 +589,22 @@ export function ProjectSettingsTab({ project, isGitRepo }: { project: ProjectInf
           data-project-session-tools-choice
         />
       </SettingRow>
+      <SettingRow
+        label="Clean up worktrees"
+        hint="Whether the scheduled clean-up may remove this project's finished worktrees. When it runs is in Settings › Projects and sessions. Off, they stay until you remove them in the Worktrees tab."
+        data-project-worktree-cleanup
+      >
+        <Switch
+          label="Let the scheduled clean-up remove this project's finished worktrees"
+          checked={project.defaults.keepWorktrees !== true}
+          onChange={async (on) => {
+            if (!client) return;
+            await client.call('projects.setDefaults', { root: project.root, defaults: { ...project.defaults, keepWorktrees: !on } });
+            reload();
+          }}
+          dataAttrs={{ 'data-project-worktree-cleanup-switch': true, 'data-on': project.defaults.keepWorktrees !== true }}
+        />
+      </SettingRow>
       <ProjectCanvases root={project.root} off={project.defaults.canvasesOff ?? []} onChange={async (canvasesOff) => {
         if (!client) return;
         await client.call('projects.setDefaults', { root: project.root, defaults: { ...project.defaults, canvasesOff } });

@@ -252,6 +252,17 @@ export function settingsIndex(): SettingEntry[] {
       target: '[data-claude-cleanup]',
       fallback: '[data-sessions-settings]',
     },
+    {
+      id: 'worktree-cleanup',
+      page: 'sessions',
+      label: 'Clean up worktrees',
+      detail: 'Removes worktrees whose work is merged, on a schedule, in all your projects. Off until you turn it on.',
+      keywords: 'worktree automatic remove merged finished disk space weekly daily schedule run now preview history',
+      target: '[data-cleanup-enabled]',
+    },
+    { id: 'worktree-cleanup-when', page: 'sessions', label: 'Clean up worktrees: when', detail: 'Every day, or every week on a day, at a time.', keywords: 'worktree schedule time day weekly daily', target: '[data-cleanup-repeat]' },
+    { id: 'worktree-cleanup-after', page: 'sessions', label: 'Clean up worktrees: only after', detail: 'Days without activity before a worktree may go.', keywords: 'worktree inactive days old', target: '[data-cleanup-after]' },
+    { id: 'worktree-cleanup-branches', page: 'sessions', label: 'Also delete merged branches', detail: 'The local branch goes with its worktree. A recovery ref keeps its commits.', keywords: 'worktree branch delete merged recovery ref clean up', target: '[data-cleanup-branches]' },
     { id: 'all-sessions', page: 'sessions', label: 'All sessions', detail: 'Every session, grouped by month, with filters. Reopen them or move them to the ' + trash + '.', keywords: 'manage overview table disk size unarchive', target: '[data-session-manager]' },
 
     // Projects
@@ -620,6 +631,8 @@ export function settingsIndex(): SettingEntry[] {
     // Companions
     { id: 'companions', page: 'companions', label: 'Companions', detail: 'Agents you name that start sessions in their projects and keep notes.', keywords: 'companion agent assistant named nova always pause model effort instructions persona face body colour color voice look initial', target: '[data-companions-settings]', fallback: '[data-settings-page="companions"] section' },
     { id: 'companion-animations', page: 'companions', label: 'Companion animations', detail: 'Lively, Calm or Off: how much companions move.', keywords: 'companion face animation motion move lively calm off still bounce blink', target: '[data-companion-animations-setting]' },
+    { id: 'companions-chat-style', page: 'companions', label: 'Companion chat style', detail: 'Simple chat or Detailed: how a companion’s chat looks.', keywords: 'companion simple chat detailed bubbles messages plain conversation personal coach diary', target: '[data-companion-row="chat-style"]', fallback: '[data-settings-page="companions"] section' },
+    { id: 'companions-canvas', page: 'companions', label: 'A companion’s canvas', detail: 'The canvas that stays beside its chat and that it keeps up to date.', keywords: 'companion canvas beside chat open panel week schedule', target: '[data-companion-row="canvas"]', fallback: '[data-settings-page="companions"] section' },
     { id: 'companions-look', page: 'companions', label: 'Background look', detail: 'When a companion looks over its projects and leaves suggestions.', keywords: 'companion background look schedule suggestions every hours away proactive', target: '[data-companion-look]', fallback: '[data-settings-page="companions"] section' },
     { id: 'companions-rules', page: 'companions', label: 'Companion rules', detail: 'Ask, Allow or Block what a companion starts, messages and saves, per project.', keywords: 'companion rules allow block ask cards permissions approve automatic', target: '[data-companion-rules]', fallback: '[data-settings-page="companions"] section' },
 

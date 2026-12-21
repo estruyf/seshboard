@@ -76,4 +76,4 @@ export function waitingLabel(createdAt: number, now: number): string | null {
 }
 
 /** Same check the message box uses before Escape stops Claude: an open overlay gets the key instead. */
-export const OVERLAY_SELECTOR = '[role=dialog], [role=alertdialog], [role=menu], [role=listbox]:not([data-inbox-threads]), [data-context-breakdown]';
+export const OVERLAY_SELECTOR = '[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-context-breakdown]';

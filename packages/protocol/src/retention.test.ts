@@ -27,6 +27,10 @@ describe('listedInMainList', () => {
   it('keeps what needs you, is pinned, unread, working or open in the app, however old', () => {
     const old = NOW - 100 * DAY_MS;
     expect(listedInMainList(listing({ updatedAt: old, attention: true }), NOW, 3)).toBe(true);
+    // Failed: listed, unless marked done after it failed. A later failure brings it back.
+    expect(listedInMainList(listing({ updatedAt: old, failed: true }), NOW, 3)).toBe(true);
+    expect(listedInMainList(listing({ updatedAt: old, failed: true, archivedAt: old + 1 }), NOW, 3)).toBe(false);
+    expect(listedInMainList(listing({ updatedAt: old, failed: true, archivedAt: old - 1 }), NOW, 3)).toBe(true);
     expect(listedInMainList(listing({ updatedAt: old, pinned: true }), NOW, 3)).toBe(true);
     expect(listedInMainList(listing({ updatedAt: old, unread: true }), NOW, 3)).toBe(true);
     expect(listedInMainList(listing({ updatedAt: old, openInApp: true }), NOW, 3)).toBe(true);
