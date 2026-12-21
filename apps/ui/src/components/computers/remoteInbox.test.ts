@@ -19,6 +19,7 @@ it('attributes paired messages before qualifying the jobs, reports, questions an
   expect(model.history.general.map((i) => i.key)).toEqual(['start']);
   expect(model.history.byId.get('remote:mac:job-a')?.map((i) => i.key)).toEqual(['report', 'both', 'companion-relay:r']);
   expect(model.history.byId.get('remote:mac:job-b')?.map((i) => i.key)).toEqual(['both']);
-  expect(model.threads.rows[0]).toMatchObject({ id: 'remote:mac:job-a', lane: 3, fresh: 2 });
+  expect(model.threads.rows.find((r) => r.job)).toMatchObject({ id: 'remote:mac:job-a', lane: 3, fresh: 2 });
+  expect(model.threads.rows[0]?.id).toBe('general');
   expect(model.threads.groups.cards['needs-you'][0]).toMatchObject({ question: { job: 'remote:mac:job-a', context: 'CI passed.' } });
 });

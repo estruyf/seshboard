@@ -174,7 +174,8 @@ function VisualFrame({ id, visual, title }: { id: string; visual: Visual; title:
   const latest = useRef({ host, code: visual.code });
   latest.current = { host, code: visual.code };
 
-  useEffect(() => {
+  // In the commit that puts the frame in the page, so its `ready` is never missed (as `VisualBlock` does).
+  useLayoutEffect(() => {
     let ready = false;
     const post = (message: object) => ref.current?.contentWindow?.postMessage(message, '*');
     const theme = () => {

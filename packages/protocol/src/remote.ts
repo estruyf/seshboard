@@ -25,7 +25,7 @@ import { AskEvent, AskThreadList } from './sideQuestions.ts';
 import { COLOR_PATTERN } from './color.ts';
 import { ActiveHours, AutomationSwitch } from './triggerSchema.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
-import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
+import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
 import { UsageBreakdown, UsageGroup, UsagePeriod, UsageRow, UsageSnapshot, WindowCost } from './usage.ts';
 
@@ -1094,18 +1094,28 @@ export const remoteContract = {
     /** One changed file's unified diff, at most `REMOTE_DIFF_LINES` lines. Only files `changes.get` lists. */
     'changes.diff': { params: z.object({ sessionId: SessionId, path: z.string().min(1).max(4096) }), result: z.object({ diff: z.string(), truncated: z.boolean() }) },
     /**
-     * Reads a file the session made, to preview it: one Claude wrote with Write in this session, or one in the
-     * session's scratchpad. Any other path is NOT_FOUND, whether it exists or not. The shape of the app's `files.read`,
-     * with at most `REMOTE_FILE_TEXT_BYTES` of text and an HTML page's images left out. With `REMOTE_FEATURE_FILES`.
+     * Reads a file of the session, to preview it: one Claude wrote with Write in this session, one in the session's
+     * scratchpad, or (with `REMOTE_FEATURE_PROJECT_FILES`) one inside the session's own folder that git doesn't ignore
+     * and that doesn't usually hold secrets. `path` is absolute or from the session's folder. Any other path is NOT_FOUND
+     * with the same words, whether it exists or not. The shape of the app's `files.read`, with at most
+     * `REMOTE_FILE_TEXT_BYTES` of text and an HTML page's images left out. With `REMOTE_FEATURE_FILES`.
      */
     'files.read': {
       params: z.object({ sessionId: SessionId, path: z.string().min(1).max(4096) }),
-      result: z.object({ kind: z.enum(['markdown', 'html', 'code']), size: z.number(), content: z.string().nullable(), modified: z.number() }),
+      result: z.object({ kind: z.enum(['markdown', 'html', 'code', 'text']), size: z.number(), content: z.string().nullable(), modified: z.number() }),
     },
-    /** An image the session made (as `files.read` decides), as base64, up to `REMOTE_FILE_IMAGE_BYTES`. With `REMOTE_FEATURE_FILES`. */
+    /** An image of the session (as `files.read` decides), as base64, up to `REMOTE_FILE_IMAGE_BYTES`. With `REMOTE_FEATURE_FILES`. */
     'files.image': {
       params: z.object({ sessionId: SessionId, path: z.string().min(1).max(4096) }),
       result: z.object({ mediaType: z.string(), data: z.string() }),
+    },
+    /**
+     * Which of the paths a reply names `files.read` or `files.image` would open, so only those show as links. A yes or no
+     * for each, in order: a path that is refused and one that isn't there get the same no. With `REMOTE_FEATURE_PROJECT_FILES`.
+     */
+    'files.resolve': {
+      params: z.object({ sessionId: SessionId, paths: z.array(z.string().min(1).max(4096)).max(REMOTE_FILE_PATHS) }),
+      result: z.object({ opens: z.array(z.boolean()) }),
     },
     /**
      * Commits every change in the session's checkout, without a terminal. A failed commit (a hook said no) is not an

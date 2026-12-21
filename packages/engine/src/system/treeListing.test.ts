@@ -212,7 +212,7 @@ describe('who else reads the project', () => {
   it('has no request for the tree on a phone or another computer', () => {
     const offered = Object.keys(remoteContract.requests);
     expect(offered).toContain('files.read');
-    expect(offered.filter((name) => /^files\./.test(name)).sort()).toEqual(['files.image', 'files.read']);
+    expect(offered.filter((name) => /^files\./.test(name)).sort()).toEqual(['files.image', 'files.read', 'files.resolve']);
   });
 
   it('reads and saves an ignored .env as any text file', async () => {

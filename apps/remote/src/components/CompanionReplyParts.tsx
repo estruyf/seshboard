@@ -4,6 +4,7 @@ import { COMPANION_COLORS, isCompanionColor, laneColor, type RemoteCompanionRela
 import { isPhoneJobReply, REPLY_SWIPE, swipeReplies, type PhoneReplyDraft } from '../lib/companionReplies.ts';
 import { startsEdgeSwipe } from '../lib/drawer.ts';
 import { useReducedMotion } from '../lib/media.ts';
+import { actionClass } from './messageActions.ts';
 import { BoxFace, useDark, type BoxCompanion } from './CompanionParts.tsx';
 import { LinkedText } from './LinkedText.tsx';
 
@@ -136,11 +137,11 @@ export function SwipeToReply({ onReply, children }: { onReply: () => void; child
 }
 
 /** Reply, under a message where Copy is: the way to reply without a swipe. */
-export function ReplyButton({ onClick }: { onClick: () => void }) {
+export function ReplyButton({ onClick, compact = false }: { onClick: () => void; compact?: boolean }) {
   return (
-    <button type="button" onClick={onClick} aria-label="Reply" className="flex min-h-8 w-fit items-center gap-1 rounded-md px-1.5 text-meta text-faint hover:bg-border/50 hover:text-text pointer-fine:min-h-6" data-remote-reply>
-      <CornerUpLeft className="size-3.5" aria-hidden />
-      Reply
+    <button type="button" onClick={onClick} aria-label="Reply" className={`${actionClass(compact)} text-faint`} data-remote-reply>
+      <CornerUpLeft className={compact ? 'size-4' : 'size-3.5'} aria-hidden />
+      {!compact && 'Reply'}
     </button>
   );
 }

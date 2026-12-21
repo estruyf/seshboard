@@ -5,7 +5,7 @@ import { parseSessionUpdate } from './orchestrator.ts';
 import { doneAtOf, readAtOf } from './companionFollowUp.ts';
 import { jobHiccup } from './jobHiccup.ts';
 import { liveLine, type LiveStep } from './liveLine.ts';
-import { trayGroups } from './companionTray.ts';
+import { trayButtons, trayGroups } from './companionTray.ts';
 import type { JobFilterItem, JobFilterState } from './companionJobFilter.ts';
 import type { JobPr } from './jobPr.ts';
 import type { RemoteBlock, RemoteCompanion, RemoteMessage, RemoteSession } from './remote.ts';
@@ -519,4 +519,12 @@ export function phoneHeaderChips(jobs: readonly string[]): { shown: readonly str
 export function phoneTrayNews<J extends { id: string; state: JobFilterState; doneAt?: number | undefined; readAt?: number | undefined }>(jobs: readonly J[], lastAt: ReadonlyMap<string, number | null>, seen: Readonly<Record<string, number>>): { jobs: ReadonlySet<string>; states: ReadonlySet<JobFilterState> } {
   const fresh = phoneSinceYouLooked(jobs, lastAt, seen);
   return { jobs: new Set(fresh.map((j) => j.id)), states: new Set(fresh.map((j) => j.state)) };
+}
+
+/**
+ * The states the phone's tray row shows: only those with something in them, so it stays one short line (none: no row).
+ * Jobs done before today open from the chat's `⋯` menu when Done has no button.
+ */
+export function phoneTrayStates(counts: Record<JobFilterState, number>): JobFilterState[] {
+  return trayButtons(counts).filter((state) => counts[state] > 0);
 }

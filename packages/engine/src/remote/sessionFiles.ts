@@ -1,13 +1,18 @@
 import { lstat, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { RpcError, type TranscriptMessage } from '@seshboard/protocol';
+import { expandHome, isLocalAbsolutePath, RpcError, sessionFileKind, type TranscriptMessage } from '@seshboard/protocol';
+import { isOtherText } from '../system/filePreview.ts';
+import { usuallySecret } from '../system/secretFiles.ts';
+import { projectFiles } from './projectFiles.ts';
 
 /**
- * Which files another device may preview from a session (`files.read` and `files.image` in the remote contract): only
- * what the session made. A path from a phone or another computer is never trusted, and a path Claude only names in a
- * reply proves nothing (a web page or a file it read can make it name any path), so only two kinds of file pass:
+ * Which files another device may preview from a session (`files.read`, `files.image` and `files.resolve` in the remote
+ * contract). A path from a phone or another computer is never trusted, and a path Claude only names in a reply proves
+ * nothing (a web page or a file it read can make it name any path), so only three kinds of file pass:
  *
+ * - one of the session's project, inside the session's own folder, that git doesn't ignore and that doesn't usually hold
+ *   secrets (`projectFiles.ts`);
  * - one Claude wrote with the Write tool in this session, and that call did not fail;
  * - one in this session's own scratchpad, `<temp>/claude-<user>/<project>/<session id>/scratchpad/…`.
  *
@@ -15,7 +20,7 @@ import { RpcError, type TranscriptMessage } from '@seshboard/protocol';
  */
 
 /** The answer to every path a device may not read, missing or not. */
-const notShared = () => new RpcError('NOT_FOUND', 'That file is not one this session made');
+export const notShared = () => new RpcError('NOT_FOUND', 'That file is gone, or it can’t be opened from another device');
 
 /** The paths Write calls of the transcript wrote, resolved: a call without a result yet, or with an error, wrote nothing. */
 export function writtenPaths(messages: readonly TranscriptMessage[]): Set<string> {
@@ -55,20 +60,65 @@ export async function scratchpadRoots(): Promise<string[]> {
   return [...new Set(roots.filter((root): root is string => root !== null))];
 }
 
+/** A file a device may have: where to read it, and whether the session made it or it is the project's. */
+export interface SharedFile {
+  file: string;
+  from: 'session' | 'project';
+}
+
+/** The session a device asks about. */
+export interface SessionOfFiles {
+  id: string;
+  /** Where it works: its project's folder, or its worktree. Null when it has none. */
+  folder: string | null;
+  transcript(): Promise<readonly TranscriptMessage[]>;
+  scratchpadRoots(): Promise<readonly string[]>;
+  /** The home folder; tests pass their own. */
+  home?: string;
+}
+
 /**
- * The file at `path` if the session made it (see above), or NOT_FOUND. A link is refused even when Claude wrote the
- * path: a later command could swap the file for a link to anything on the disk.
+ * The file at `path` if the session made it (see above), or null. A link is refused even when Claude wrote the path: a
+ * later command could swap the file for a link to anything on the disk.
  */
-export async function sessionFile(path: string, sessionId: string, messages: readonly TranscriptMessage[], roots: readonly string[]): Promise<string> {
-  if (!isAbsolute(path)) throw notShared();
-  const asked = resolve(path);
-  let real: string;
+async function madeFile(asked: string, sessionId: string, written: ReadonlySet<string>, roots: readonly string[]): Promise<string | null> {
+  const own = written.has(asked);
+  // On Windows, looking at `\\server\share\…` connects to that server and sends it the user's Windows login.
+  if (!own && !isLocalAbsolutePath(asked, process.platform)) return null;
   try {
-    if (!(await lstat(asked)).isFile()) throw notShared();
-    real = await realpath(asked);
+    if (!(await lstat(asked)).isFile()) return null;
+    return own || inScratchpad(await realpath(asked), sessionId, roots) ? asked : null;
   } catch {
-    throw notShared();
+    return null;
   }
-  if (writtenPaths(messages).has(asked) || inScratchpad(real, sessionId, roots)) return asked;
-  throw notShared();
+}
+
+/**
+ * For each of `paths` (absolute, `~/…` or from the session's folder), the file a device may have, or null. A null never
+ * says whether the file is missing or refused.
+ */
+export async function sessionFiles(paths: readonly string[], session: SessionOfFiles): Promise<Array<SharedFile | null>> {
+  const home = session.home ?? homedir();
+  const project = await projectFiles(paths, session.folder, home);
+  if (project.every((file) => file !== null)) return project.map((file) => ({ file: file!, from: 'project' }));
+  const [messages, roots] = await Promise.all([session.transcript(), session.scratchpadRoots()]);
+  const written = writtenPaths(messages);
+  return Promise.all(
+    paths.map(async (path, i) => {
+      if (project[i]) return { file: project[i], from: 'project' };
+      const full = expandHome(path, home);
+      if (path.includes('\0') || (!isAbsolute(full) && !session.folder)) return null;
+      const made = await madeFile(isAbsolute(full) ? resolve(full) : resolve(session.folder!, full), session.id, written, roots);
+      return made ? { file: made, from: 'session' } : null;
+    }),
+  );
+}
+
+/** Whether a device gets this file's plain text (`text`, of a type `previewKind` doesn't know): never an `.env` or a key the session wrote. */
+export const sharesText = ({ file, from }: SharedFile): boolean => from === 'project' || !usuallySecret(file);
+
+/** Whether `files.read` or `files.image` opens the file: an image, a type that previews, or other text. */
+export async function opensThere(shared: SharedFile): Promise<boolean> {
+  if (sessionFileKind(shared.file)) return true;
+  return sharesText(shared) && (await isOtherText(shared.file).catch(() => false));
 }

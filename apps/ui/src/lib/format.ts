@@ -27,7 +27,7 @@ export function basename(path: string): string {
 
 /** The folder a path is in: everything before its last `/` or `\` (Windows paths have either). */
 export function dirnameOf(path: string): string {
-  return path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')));
+  return path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'), 0));
 }
 
 /** The last `count` parts of a path, joined with its own separator: `memory/profile.md`, or `memory\profile.md` on Windows. */

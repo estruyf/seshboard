@@ -109,6 +109,11 @@ async function looksLikeText(path: string): Promise<boolean> {
   }
 }
 
+/** Whether a file whose type `previewKind` doesn't know shows as its text. Images are `files.image`'s, whatever their bytes say. */
+export async function isOtherText(path: string): Promise<boolean> {
+  return !/\.(png|jpe?g|gif|webp|bmp|ico|tiff?|avif|heic)$/i.test(path) && (await looksLikeText(path));
+}
+
 /**
  * Reads a file to show it: Markdown, HTML and code by extension, and any other file as `text` when its start has no
  * NUL byte. A binary file is UNSUPPORTED. A file over `maxBytes` (`MAX_PREVIEW_BYTES`) comes back without content, so
@@ -117,8 +122,7 @@ async function looksLikeText(path: string): Promise<boolean> {
  */
 export async function readPreview(path: string, options: { maxBytes?: number; inlineImages?: boolean; raw?: boolean } = {}): Promise<FilePreview> {
   const info = await statFile(path);
-  // Images are `files.image`'s, whatever their bytes say.
-  const kind = previewKind(path) ?? (!/\.(png|jpe?g|gif|webp|bmp|ico|tiff?|avif|heic)$/i.test(path) && (await looksLikeText(path)) ? 'text' : null);
+  const kind = previewKind(path) ?? ((await isOtherText(path)) ? 'text' : null);
   if (!kind) throw new RpcError('UNSUPPORTED', `Seshboard can't show this file: ${path}`);
   const base = { kind, size: info.size, modified: Math.floor(info.mtimeMs) };
   if (info.size > (options.maxBytes ?? MAX_PREVIEW_BYTES)) return { ...base, content: null };

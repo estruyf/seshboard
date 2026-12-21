@@ -115,10 +115,20 @@ describe('the places', () => {
 });
 
 describe('Recent', () => {
-  it('takes the first sessions in the order of their groups, and says when there are more', () => {
-    const groups = [{ sessions: ['a', 'b'] }, { sessions: ['c', 'd', 'e'] }];
-    expect(recentOf(groups, 3)).toEqual({ sessions: ['a', 'b', 'c'], more: true });
-    expect(recentOf(groups, 5)).toEqual({ sessions: ['a', 'b', 'c', 'd', 'e'], more: false });
-    expect(recentOf([], 5)).toEqual({ sessions: [], more: false });
+  const row = (id: string, updatedAt: number) => ({ id, updatedAt });
+  const ids = (recent: ReturnType<typeof recentOf>) => recent.sessions.map((s) => s.id);
+
+  it('lists the session changed last first, and says when there are more', () => {
+    const sessions = [row('pinned-old', 1), row('newest', 9), row('middle', 5)];
+    expect(ids(recentOf(sessions))).toEqual(['newest', 'middle', 'pinned-old']);
+    expect(recentOf(sessions, null, 2)).toEqual({ sessions: [row('newest', 9), row('middle', 5)], more: true });
+    expect(recentOf(sessions, null, 3).more).toBe(false);
+    expect(recentOf([])).toEqual({ sessions: [], more: false });
+  });
+
+  it('keeps the rows on screen in their places while a finger is on the list', () => {
+    const sessions = [row('a', 3), row('b', 8), row('new', 9)];
+    expect(ids(recentOf(sessions, ['a', 'gone', 'b']))).toEqual(['a', 'b', 'new']);
+    expect(ids(recentOf(sessions, ['a', 'b'], 2))).toEqual(['a', 'b']);
   });
 });

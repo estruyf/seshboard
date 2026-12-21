@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ChevronDown, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import type { CompanionCard, NamedCompanion, TrayState } from '@seshboard/protocol/client';
 import { matches } from '../../lib/shortcuts.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
@@ -50,7 +50,7 @@ export function CompanionInbox({ companion, overview, threads, board, onFind, on
   const selected = overview.openJob ?? GENERAL;
   const { rows, counts, groups } = threads;
   const byId = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
-  const { visible, earlierCount, moreCount, order } = useMemo(() => inboxRows(rows, filter, earlier, query, more), [rows, filter, earlier, query, more]);
+  const { visible, older, earlierCount, moreCount, order } = useMemo(() => inboxRows(rows, filter, earlier, query, more), [rows, filter, earlier, query, more]);
   const previous = useRef<string[]>([]);
   useEffect(() => {
     if (previous.current.length === order.length && order.every((id, i) => previous.current[i] === id)) return;
@@ -107,6 +107,7 @@ export function CompanionInbox({ companion, overview, threads, board, onFind, on
     options[index + (event.key === 'ArrowUp' ? -1 : 1)]?.focus();
   };
   const tabStop = order.includes(selected) ? selected : order[0];
+  const thread = (row: (typeof visible)[number]) => <InboxRow key={row.id} row={row} overview={overview} selected={row.id === selected} tabStop={row.id === tabStop} />;
   const jobCard = (id: string) => {
     const row = byId.get(id);
     return row && <InboxJobCard key={`job:${id}`} row={row} overview={overview} board={board} />;
@@ -116,10 +117,11 @@ export function CompanionInbox({ companion, overview, threads, board, onFind, on
   const hasWaiting = waitingCount > 0 || groups.later.length > 0;
   const waiting = <InboxWaiting companion={companion} overview={overview} groups={groups} cards={decisions} approvals={approvals} jobCard={jobCard} />;
   return (
-    <div ref={root} className="@container flex h-full min-h-0 w-full min-w-0 flex-col bg-bg" data-companion-inbox={companion.id}>
+    // The list is a side panel next to the open thread (`bg-sidebar`, as the sidebar is), the board the whole view.
+    <div ref={root} className={`@container flex h-full min-h-0 w-full min-w-0 flex-col ${board ? 'bg-bg' : 'bg-sidebar forced-colors:border-r'}`} data-companion-inbox={companion.id}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
         <div className="flex basis-full flex-wrap items-center gap-1">
-          {chips.map(({ state, label, dot }) => state === 'done' && !board ? null : (
+          {chips.map(({ state, label, dot }) => (
             <Button key={state} size="sm" variant="quiet" selected={!board && filter === state} aria-pressed={board ? undefined : filter === state} onClick={() => choose(state)} data-inbox-count={state === 'running' ? 'working' : state}>
               <span className={`size-1.5 rounded-full ${dot}`} aria-hidden />
               {label}
@@ -141,17 +143,30 @@ export function CompanionInbox({ companion, overview, threads, board, onFind, on
           )}
           <SectionHeader as="h3" action={<Button variant="quiet" size="sm" iconOnly icon={<Search size={14} />} aria-label="Find a job" shortcut="companion.find-job" onClick={() => { setSearch(!search); setQuery(''); }} data-inbox-find />}>Threads</SectionHeader>
           {search && <input ref={input} type="search" aria-label="Find a job" placeholder="Find a job" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setQuery(''); setSearch(false); } }} className={`${FIELD} my-2 h-7 w-full px-2.5 text-ui`} data-inbox-search />}
-          <div role="listbox" data-inbox-threads aria-label="Threads" onKeyDown={move}>
-            {visible.map((row) => <InboxRow key={row.id} row={row} overview={overview} selected={row.id === selected} tabStop={row.id === tabStop} />)}
+          {/* One keyboard path through today's rows and Earlier's: ↑ and ↓ cross from one list to the other. */}
+          <div onKeyDown={move}>
+            <div role="listbox" data-inbox-threads aria-label="Threads">
+              {visible.map(thread)}
+            </div>
+            {!visible.length && <p className="p-2 text-ui text-muted">No matching threads.</p>}
+            {/* Under the rows it adds to, its text in line with theirs; it goes once they show. */}
+            {moreCount > 0 && (
+              <div className="mt-1 flex items-center pl-1.5" data-inbox-footer>
+                <Button variant="quiet" size="sm" onClick={() => setMore(true)} data-inbox-more>{moreCount} more today</Button>
+              </div>
+            )}
+            {/* A section of its own: the toggle stays above the rows it opens, however many there are. */}
+            {earlierCount > 0 && (
+              <section className="mt-3" data-inbox-earlier-section>
+                <SectionHeader as="h3" count={earlierCount} className="h-6" toggle={{ expanded: earlier, onToggle: () => setEarlier(!earlier), data: { 'data-inbox-earlier': true } }}>Earlier</SectionHeader>
+                {earlier && (
+                  <div role="listbox" data-inbox-threads="earlier" aria-label="Earlier threads" className="mt-1">
+                    {older.map(thread)}
+                  </div>
+                )}
+              </section>
+            )}
           </div>
-          {!visible.length && <p className="p-2 text-ui text-muted">No matching threads.</p>}
-          {moreCount > 0 && <Button variant="quiet" size="sm" onClick={() => setMore(true)} data-inbox-more>{moreCount} more today</Button>}
-          {moreCount > 0 && earlierCount > 0 && <span aria-hidden className="text-muted">·</span>}
-          {!filter && !query && earlierCount > 0 && (
-            <Button variant="quiet" size="sm" aria-expanded={earlier} onClick={() => setEarlier(!earlier)} data-inbox-earlier>
-              <ChevronDown size={13} aria-hidden className={earlier ? '' : '-rotate-90'} /> Earlier · {earlierCount}
-            </Button>
-          )}
         </div>
       )}
       {composer}

@@ -35,7 +35,7 @@ import {
   type TranscriptMessage,
   writeStub,
 } from '@seshboard/protocol';
-import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, type TranscriptUpdate } from '@seshboard/protocol';
+import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges } from '../git/gitChanges.ts';
 import { openCacheDatabase } from '../db/database.ts';
@@ -112,7 +112,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; followed?: Record<string, string>; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; followed?: Record<string, string>; folder?: string; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -209,6 +209,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       defaultId: options.codexProfile ? 'codex' : 'default',
     }),
     readTranscript: async () => options.transcript ?? ['a', 'b', 'c'].map(message),
+    sessionFolder: () => options.folder ?? null,
     // No scratchpads: the tests of `sessionFiles.ts` cover them.
     scratchpadRoots: async () => [],
     watchTranscript: (sessionId, listener) => (watching.add(sessionId), transcriptListeners.set(sessionId, listener), () => void watching.delete(sessionId)),
@@ -1605,6 +1606,42 @@ describe('Remote hub', () => {
     // Written by the session, but not a kind a phone shows; the others it did not write.
     await expect(remote.call('files.read', { sessionId: SESSION, path: env })).rejects.toMatchObject({ code: 'UNSUPPORTED' });
     for (const path of [local, other]) await expect(remote.call('files.read', { sessionId: SESSION, path })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('reads the project’s files by a relative path, and says which paths open without saying why not', async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-remote-project-')));
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
+    execFileSync('git', ['init', '-q'], { cwd: folder });
+    mkdirSync(join(folder, 'coach'));
+    writeFileSync(join(folder, '.gitignore'), 'debug.txt\n');
+    writeFileSync(join(folder, 'coach', 'ride.zwo'), '<workout_file/>');
+    writeFileSync(join(folder, 'shot.png'), Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+    writeFileSync(join(folder, 'data.bin'), Buffer.from([1, 0, 2]));
+    writeFileSync(join(folder, 'big.txt'), 'x'.repeat(REMOTE_FILE_TEXT_BYTES + 1));
+    writeFileSync(join(folder, 'big.png'), Buffer.alloc(REMOTE_FILE_IMAGE_BYTES + 1));
+    for (const name of ['debug.txt', '.env']) writeFileSync(join(folder, name), 'MADE_UP_KEY=not-a-secret');
+    const { hub, port, on } = await setup({ transcript: [], folder });
+    await on();
+    const { remote } = await pair(hub, port);
+    const read = (path: string) => remote.call('files.read', { sessionId: SESSION, path });
+    expect(await read('coach/ride.zwo')).toMatchObject({ kind: 'text', content: '<workout_file/>' });
+    expect((await remote.call('files.image', { sessionId: SESSION, path: 'shot.png' })).mediaType).toBe('image/png');
+    expect(await read('big.txt')).toMatchObject({ content: null, size: REMOTE_FILE_TEXT_BYTES + 1 });
+    await expect(remote.call('files.image', { sessionId: SESSION, path: 'big.png' })).rejects.toMatchObject({ code: 'TOO_LARGE' });
+    // The same words for an ignored file, one with secrets, a missing one and one outside the project.
+    const refused = { code: 'NOT_FOUND', message: 'That file is gone, or it can’t be opened from another device' };
+    for (const path of ['debug.txt', '.env', '.git/config', 'gone.md', '../gone.md', '/etc/hosts']) {
+      await expect(read(path)).rejects.toMatchObject(refused);
+      await expect(remote.call('files.image', { sessionId: SESSION, path })).rejects.toMatchObject(refused);
+    }
+    // A binary file of the project: the error doesn't say where the project is on that computer.
+    const binary = await read('data.bin').catch((error: Error) => error);
+    expect(binary).toMatchObject({ code: 'UNSUPPORTED' });
+    expect((binary as Error).message).not.toContain(folder);
+    const paths = ['coach/ride.zwo', 'shot.png', 'big.txt', 'debug.txt', '.env', '.git/config', 'gone.md', '/etc/hosts', 'data.bin', 'coach', 'and/or'];
+    expect(await remote.call('files.resolve', { sessionId: SESSION, paths })).toEqual({ opens: [true, true, true, false, false, false, false, false, false, false, false] });
+    await expect(remote.call('files.resolve', { sessionId: HIDDEN, paths })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'No such session' });
+    await expect(remote.call('files.resolve', { sessionId: SESSION, paths: Array.from({ length: REMOTE_FILE_PATHS + 1 }, () => 'a.md') })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
   });
 
   it('lists changes, diffs only listed files with a cap, and commits without a terminal', async () => {

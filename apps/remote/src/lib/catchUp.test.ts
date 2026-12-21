@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CatchUp } from '@seshboard/protocol/remote-client';
-import { catchUpChips, catchUpView, cleanCatchUpFirst, commitTitle, reviewLabel, showsCatchUp, stateLabel, stripLine, withHashes } from './catchUp.ts';
+import { asksSomething, catchUpChips, catchUpView, cleanCatchUpFirst, commitTitle, reviewLabel, showsCatchUp, stateLabel, stripLine, withHashes } from './catchUp.ts';
 
 const card = (change: Partial<CatchUp> = {}, signals: Partial<CatchUp['signals']> = {}): CatchUp => ({
   sessionId: 's',
@@ -41,6 +41,13 @@ describe('catch-up wording', () => {
     expect(showsCatchUp(card(), false, true)).toBe(false);
     expect(showsCatchUp(card({ state: 'waiting' }), false, false)).toBe(false);
     expect(showsCatchUp(null, false, false)).toBe(false);
+  });
+
+  it('asks something of you, unless there is nothing to review and nothing failed', () => {
+    const none = { kind: 'none', title: '', text: '' } as const;
+    expect(asksSomething(card())).toBe(true);
+    expect(asksSomething(card({ need: none }))).toBe(false);
+    expect(asksSomething(card({ need: none, state: 'error' }))).toBe(true);
   });
 
   it('starts a commit message from the ask', () => {
