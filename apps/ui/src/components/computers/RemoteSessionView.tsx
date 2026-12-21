@@ -1161,7 +1161,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
     };
   }, [client, computer.id, session.id, listsCommands, working]);
   const savedPrompts = useRemoteSavedPrompts({ key: draftKey, draft, setDraft, areaRef, initialFill: saved.fill, disabled: !connected, commands });
-  const { fill: fillState, setFill, fillerRef, menu, setMenu, updateMenu, choose, clearFill } = savedPrompts;
+  const { fill: fillState, setFill, fillerRef, menu, updateMenu, choose, clearFill } = savedPrompts;
   useEffect(() => saveRemoteDraft(draftKey, { text: draft, ...(fillState ? { fill: fillState } : {}) }), [draftKey, draft, fillState]);
   const name = computer.name;
   // Reply on the catch-up puts the caret here.
@@ -1383,7 +1383,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
             setDraft(event.target.value);
             updateMenu(event.target.value, event.target.selectionStart);
           }}
-          onBlur={() => setTimeout(() => setMenu(null), 100)}
+          onBlur={savedPrompts.onBlur}
           onKeyDown={onKeyDown}
           onPaste={attachments.onPaste}
           rows={1}

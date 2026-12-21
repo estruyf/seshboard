@@ -582,7 +582,7 @@ export function RemoteNewSession({ client, computer }: { client: RpcClient<Contr
                   setPrompt(event.target.value);
                   savedPrompts.updateMenu(event.target.value, event.target.selectionStart);
                 }}
-                onBlur={() => setTimeout(() => savedPrompts.setMenu(null), 100)}
+                onBlur={savedPrompts.onBlur}
                 onKeyDown={onKeyDown}
                 onPaste={attachments.onPaste}
                 rows={1}

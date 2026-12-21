@@ -7970,9 +7970,11 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `${routeBranch} === 'feat/onboarding'`, 3_000))) return `back in the current checkout, the picked branch is gone (${await js(routeBranch)})`;
   // The saved prompt, picked with / in the message box.
   const prompt = savedText;
-  await js("document.querySelector('[data-remote-new-session] textarea').focus()");
+  // Out of the box and back just before: the list typed after that stays, as the box has the focus again.
+  await js("(() => { const box = document.querySelector('[data-remote-new-session] textarea'); box.focus(); box.blur(); box.focus(); })()");
   await win.webContents.insertText('/smoke');
   if (!(await waitInPage(win, "document.querySelector('[data-remote-new-session] [data-saved-prompt-option=\"smoke-remote-prompt\"]')", 3_000))) return 'typing / in New session on the other computer did not list the saved prompt';
+  if (await waitInPage(win, "!document.querySelector('[data-remote-new-session] [data-saved-prompt-option=\"smoke-remote-prompt\"]')", 200)) return 'the / list in New session on the other computer closed by itself, with the focus in the box';
   await js(`document.querySelector('[data-remote-new-session] [data-saved-prompt-option="smoke-remote-prompt"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
   if (!(await waitInPage(win, "document.querySelector('[data-remote-new-session] [data-saved-prompt-header]') && document.querySelector('[data-remote-new-session] textarea').value === ''", 3_000))) return `picking the saved prompt did not put it over the message box, without the / (the box has "${await js("document.querySelector('[data-remote-new-session] textarea')?.value")}")`;
   // A prompt typed for it: the sidebar's + carries the pen, and stays on the other computer, with the prompt.

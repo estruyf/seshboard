@@ -80,6 +80,15 @@ export function useRemoteSavedPrompts({ key, draft, setDraft, areaRef, initialFi
     });
   }, [request, disabled]);
 
+  /** Focus left the box: the open list waits a moment, so a click on it lands. */
+  const onBlur = () => {
+    setTimeout(() => {
+      // Focus back in the box by then: this list is one typed since, and closing it would let Enter act on the text.
+      if (document.hasFocus() && document.activeElement === areaRef.current) return;
+      setMenu(null);
+    }, 100);
+  };
+
   /** Arrows, Enter, Tab and Escape while the / menu is open; true when the key was the menu's. */
   const onMenuKey = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     if (!menu) return false;
@@ -119,7 +128,7 @@ export function useRemoteSavedPrompts({ key, draft, setDraft, areaRef, initialFi
     if (sentFill) void engineClient()?.call('savedPrompts.used', { id: sentFill.prompt.id, scope: sentFill.prompt.scope }).catch(() => {});
   };
 
-  return { fill, setFill, fillerRef, left, menu, setMenu, updateMenu, choose, clearFill, onMenuKey, message, sent, hasPrompts: prompts.length > 0 };
+  return { fill, setFill, fillerRef, left, menu, updateMenu, choose, clearFill, onBlur, onMenuKey, message, sent, hasPrompts: prompts.length > 0 };
 }
 
 /** The / menu over a remote message box: saved prompts, then the session's commands, each group with its heading. */
