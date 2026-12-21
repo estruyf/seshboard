@@ -307,6 +307,24 @@ export function runPhoneOrchestratorStep(shot?: (win: BrowserWindow, name: strin
   });
 }
 
+/** Real touches in the window, as the browser itself sees them: a tap, or a long press where `ms` is long. */
+async function withFinger<T>(win: BrowserWindow, run: (press: (at: { x: number; y: number }, ms: number) => Promise<void>) => Promise<T>): Promise<T> {
+  const { debugger: page } = win.webContents;
+  const attached = page.isAttached();
+  if (!attached) page.attach('1.3');
+  try {
+    await page.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    // A finger's window has the phone's larger type: what is on screen moves first.
+    await waitInPage(win, "matchMedia('(pointer: coarse)').matches", 2_000);
+    await settle(win);
+    // The browser's own gesture: single touch events make no long press on a Mac, so they never select.
+    return await run(async (at, ms) => void (await page.sendCommand('Input.synthesizeTapGesture', { ...at, duration: ms, gestureSourceType: 'touch' })));
+  } finally {
+    await page.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false });
+    if (!attached) page.detach();
+  }
+}
+
 /**
  * Companions (#424) on the computer (scripts/remote-demo.ts): Home has a strip with Nova, which what waits on you puts
  * first with a badge, and Atlas; Nova's chat is not in the list. The drawer has each one's face and Change order, which
@@ -425,6 +443,38 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     if (!/^Reply,Copy as Markdown,Read(,Listen)?$/.test(theirs) || !(await js("!!document.querySelector('[role=menu] [data-turn-meta]')"))) return `the ⋯ of Nova’s reply has ${theirs}`;
     await shot?.(win, 'phone-detailed-message-menu.png');
     if (!(await closeMenu())) return 'Escape did not close the ⋯ of Nova’s reply';
+    // With a real finger: a tap on the message has the same menu, a long press still selects text for Quote, and the tap
+    // that puts the selection away, or closes the menu, does nothing else.
+    const words = `${own}.querySelector('[data-quote-source] > p')`;
+    const menu = "document.querySelector('[role=menu]')";
+    const pill = "document.querySelector('[data-remote-quote-selection]')";
+    const touched = await withFinger(win, async (press) => {
+      const on = async (what: string, ms: number) => {
+        await js(`${what}.scrollIntoView({ block: 'center' })`);
+        await settle(win);
+        const at = (await js(`(() => { const r = ${what}.getBoundingClientRect(); return { x: Math.round(r.left + 30), y: Math.round(r.top + 10) }; })()`)) as { x: number; y: number };
+        await press(at, ms);
+        return at;
+      };
+      const at = await on(words, 40);
+      if (!(await waitInPage(win, `!!${menu}`, 2_000))) return 'a tap on your message showed nothing';
+      const shown = (await js(`(() => { const box = ${menu}.getBoundingClientRect(); return { items: [...${menu}.querySelectorAll('[role=menuitem]')].map((i) => i.innerText.trim()).join(), near: Math.min(Math.abs(box.top - ${at.y}), Math.abs(box.bottom - ${at.y})) <= 8 && box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth }; })()`)) as { items: string; near: boolean };
+      if (shown.items !== 'Reply,Copy' || !shown.near) return `a tap on your message showed ${JSON.stringify(shown)}`;
+      await shot?.(win, 'phone-detailed-message-tap.png');
+      await on(last, 40);
+      await settle(win);
+      if (await js(`!!${menu}`)) return 'the tap that closed the menu opened another';
+      await on(words, 900);
+      if (!(await waitInPage(win, `getSelection().toString().trim().length > 0 && !!${pill} && getComputedStyle(${pill}).visibility !== 'hidden'`, 3_000))) return `a long press on your message did not select text for Quote (${JSON.stringify(await js('getSelection().toString()'))})`;
+      if (await js(`!!${menu}`)) return 'a long press on your message opened its menu too';
+      await shot?.(win, 'phone-detailed-message-select.png');
+      await on(`${last}.querySelector('[data-quote-source]')`, 40);
+      await waitInPage(win, `!${pill}`, 2_000);
+      if (await js(`!!${menu}`)) return 'the tap that put the selection away opened a menu';
+      return null;
+    });
+    await js('getSelection().removeAllRanges()');
+    if (touched) return touched;
     await shotBoth('phone-detailed-messages');
     // Its thread, full screen: the request, the sessions, the replies, the question, and a box with To and Also send to chat.
     const thread = `document.querySelector('[data-remote-thread="${root}"]')`;
@@ -432,7 +482,9 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
       await js(`${foot}.querySelector('[data-remote-thread-replies]').click()`);
       return waitInPage(win, `!!${thread}`, 3_000);
     };
-    if (!(await openThread())) return 'the replies did not open the thread';
+    // A tap on the replies line is its own: the thread, not the message's menu.
+    await withFinger(win, async (press) => press((await js(`(() => { const line = ${foot}.querySelector('[data-remote-thread-replies]'); line.scrollIntoView({ block: 'center' }); const r = line.getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number }, 40));
+    if (!(await waitInPage(win, `!!${thread} && !document.querySelector('[role=menu]')`, 3_000))) return 'a tap on the replies did not open the thread, or opened a menu too';
     const inThread = `(() => { const t = ${thread}; const v = t.getBoundingClientRect(); return { whole: v.top === 0 && v.width === innerWidth && Math.abs(v.bottom - innerHeight) < 2, asks: t.innerText.includes('Move the login form to the new API, and pick a cache'), sessions: t.querySelectorAll('[data-remote-session-row]').length, question: !!t.querySelector('[data-remote-question="demo-question-1"]'), prompt: !!t.querySelector('[data-remote-session-prompt]'), to: [...t.querySelectorAll('[data-remote-thread-target]')].map((b) => b.innerText.trim()), also: t.querySelector('[data-remote-thread-also]')?.getAttribute('aria-checked') ?? null, box: t.querySelector('textarea[data-remote-message]')?.placeholder ?? null }; })()`;
     const shown = (await js(inThread)) as { whole: boolean; asks: boolean; sessions: number; question: boolean; prompt: boolean; to: string[]; also: string | null; box: string | null };
     if (!shown.whole || !shown.asks || shown.sessions !== 2 || !shown.question || !shown.prompt || shown.to[0] !== 'Nova' || shown.to.length !== 3 || shown.also !== 'false' || shown.box !== 'Reply in thread') return `the thread is not whole: ${JSON.stringify(shown)}`;

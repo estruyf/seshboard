@@ -1,10 +1,11 @@
-import { Fragment, useEffect, type ReactNode, type RefObject } from 'react';
+import { Fragment, useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { CornerDownRight } from 'lucide-react';
-import { turnLine } from '../lib/turns.ts';
-import { MessageMenu } from './MessageMenu.tsx';
 import { copyText, reportsOn, rowAuthor, rowSide, threadEntries, threadUnder, type PhoneRow } from '../lib/detailedChat.ts';
+import { turnLine } from '../lib/turns.ts';
 import { PhoneCompanionCard } from './CompanionCards.tsx';
 import { PhoneRelayRow } from './CompanionReplyParts.tsx';
+import { menuPoint, type MenuPoint } from './Menu.tsx';
+import { MessageMenu } from './MessageMenu.tsx';
 import { DayLine, PhoneMessageRow, TEXT_COLUMN } from './PhoneMessageRow.tsx';
 import { PhoneQuestion } from './PhoneQuestion.tsx';
 import { awaitsYou, JobReview, NewDivider, RequestState, SessionNames, THUMB, ThreadFoot } from './PhoneSessions.tsx';
@@ -18,6 +19,7 @@ import { useDetailedChat } from './usePhoneDetailed.ts';
 export function PhoneRowView({ row, parts, onRead, reply = false, state, children }: { row: PhoneRow; parts: RowParts; onRead(key: string): void; /** Reply and a swipe open its thread. */ reply?: boolean; state?: ReactNode; children?: ReactNode }) {
   const chat = useDetailedChat();
   const by = rowAuthor(row);
+  const [tapped, setTapped] = useState<MenuPoint | null>(null);
   /** Reply on a message opens its thread; not while it is still being written. */
   const replyTo = (one: PhoneRow) => (reply && rowSide(one) && parts.live !== one.key ? () => chat.openThread(threadUnder(chat.chat, one)?.root ?? chat.chat.asks.threadOf.get(one.key) ?? one.key, true) : null);
   const draw = (one: PhoneRow) => {
@@ -41,9 +43,9 @@ export function PhoneRowView({ row, parts, onRead, reply = false, state, childre
     const item = row.kind === 'item' ? row.item : null;
     const end = item?.kind === 'text' ? parts.ends.get(item.key) : undefined;
     const menu = parts.live !== row.key && rowSide(row) && (
-      <MessageMenu id={row.key} whose={by === 'you' ? 'your message' : `${chat.companion.name}’s message`} text={copyText(row)} reply={item?.kind === 'text'} onReply={replyTo(row)} onRead={end ? () => onRead(row.key) : null} turn={end ? turnLine(end) : null} />
+      <MessageMenu id={row.key} whose={by === 'you' ? 'your message' : `${chat.companion.name}’s message`} text={copyText(row)} reply={item?.kind === 'text'} onReply={replyTo(row)} onRead={end ? () => onRead(row.key) : null} turn={end ? turnLine(end) : null} tapped={tapped} onClose={() => setTapped(null)} />
     );
-    return <PhoneMessageRow by={by} at={chat.chat.timeOf(row)} device={item?.kind === 'message' ? item.message.device : undefined} state={state} menu={menu}>{body}</PhoneMessageRow>;
+    return <PhoneMessageRow by={by} at={chat.chat.timeOf(row)} device={item?.kind === 'message' ? item.message.device : undefined} state={state} menu={menu} onTap={menu ? (event) => setTapped(menuPoint(event, event.currentTarget)) : null}>{body}</PhoneMessageRow>;
   }
   return row.kind === 'item' && row.item.kind === 'notice' ? body : <div className={TEXT_COLUMN}>{body}</div>;
 }

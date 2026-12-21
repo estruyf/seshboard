@@ -114,17 +114,21 @@ export function ContextMenu({ label, items, point, owner, onClose }: { label: st
   const opener = useRef(owner);
   opener.current = owner;
   const [left, setLeft] = useState(point.x);
+  const [, place] = useState(0);
   // Kept inside the window on the right, once its width is known.
   useLayoutEffect(() => {
     const width = list.current?.offsetWidth ?? 0;
     setLeft(Math.max(8, Math.min(point.x, window.innerWidth - width - 8)));
   }, [point.x]);
   useEffect(() => {
+    // A phone's keyboard that goes away, because the menu takes the focus, makes the window taller, not wider.
+    const { innerWidth } = window;
+    const resize = () => (window.innerWidth === innerWidth ? place(window.innerHeight) : onClose());
     window.addEventListener('blur', onClose);
-    window.addEventListener('resize', onClose);
+    window.addEventListener('resize', resize);
     return () => {
       window.removeEventListener('blur', onClose);
-      window.removeEventListener('resize', onClose);
+      window.removeEventListener('resize', resize);
     };
   }, [onClose]);
   const style: CSSProperties = point.above ? { left, bottom: window.innerHeight - point.y } : { left, top: point.y };

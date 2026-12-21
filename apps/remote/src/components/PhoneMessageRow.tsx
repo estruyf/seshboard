@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { chatDay, chatTime } from '@seshboard/protocol/remote-client';
 import type { RowAuthor } from '../lib/detailedChat.ts';
 import { ClaudeIcon } from './ClaudeIcon.tsx';
 import { BoxFace } from './CompanionParts.tsx';
 import { useDetailedChat } from './usePhoneDetailed.ts';
+import { useMessageTap } from './useMessageTap.ts';
 
 /** Where the text of a message starts, for what belongs under it: past the avatar's column. */
 export const TEXT_COLUMN = 'pl-10';
@@ -12,12 +13,13 @@ export const TEXT_COLUMN = 'pl-10';
  * A row of a team chat (board 22): the avatar, the name and the time on one line, and what was said under it, yours
  * too. The computer never tells a phone what your account is called, so you are "You" here. `state`: at the end of that
  * line, where a request stands. `device`: the phone or computer it was sent from. `menu`: what you can do with it, last
- * on that line.
+ * on that line. `onTap`: a tap on what it says or on that line.
  */
-export function PhoneMessageRow({ by, at, device, state, menu, children }: { by: RowAuthor; at: number | null; device?: string | undefined; state?: ReactNode; menu?: ReactNode; children: ReactNode }) {
+export function PhoneMessageRow({ by, at, device, state, menu, onTap = null, children }: { onTap?: ((event: MouseEvent<HTMLElement>) => void) | null; by: RowAuthor; at: number | null; device?: string | undefined; state?: ReactNode; menu?: ReactNode; children: ReactNode }) {
   const { companion, now } = useDetailedChat();
+  const tap = useMessageTap('[data-quote-source], [data-remote-byline]', onTap);
   return (
-    <div className="grid grid-cols-[1.875rem_minmax(0,1fr)] gap-x-2.5" data-remote-message-row={by}>
+    <div {...tap} className="grid grid-cols-[1.875rem_minmax(0,1fr)] gap-x-2.5" data-remote-message-row={by}>
       {by === 'companion' ? (
         <span className="size-7.5" aria-hidden>
           <span className="flex size-6 origin-top-left scale-125">
