@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Bell, Check, ChevronLeft, ChevronRight, Laptop, Moon, Plug, PlugZap, Plus, Type, Bot, NotebookText } from 'lucide-react';
+import { Bell, Check, ChevronLeft, ChevronRight, Laptop, Moon, Plug, PlugZap, Plus, Type, NotebookText } from 'lucide-react';
+import type { ListedCompanion } from '../lib/companions.ts';
 import { nameOf, type Computer } from '../lib/computers.ts';
 import { computerRowLine, pairedAgo } from '../lib/computer.ts';
 import { currentSupport, outdated, update, type PushComputers } from '../lib/push.ts';
@@ -7,6 +8,7 @@ import type { PushPrefs } from '../lib/pushSupport.ts';
 import { TEXT_SIZES } from '../lib/textSize.ts';
 import { chooseCatchUpFirst, useCatchUpFirst } from '../lib/catchUpChoice.ts';
 import { chooseTextSize, subscribeTextSize, textSizeChoice } from '../lib/themeApply.ts';
+import { CompanionMark } from './CompanionParts.tsx';
 import { TONE_DOT } from './ConnectionStatus.tsx';
 import { anyMoment, toggleCompanion } from '../lib/pushSupport.ts';
 import { AWAY_NOTE, awayNote, MomentChoices, pushNote, switchPush, SwitchLook } from './Notifications.tsx';
@@ -56,7 +58,7 @@ export function SettingsView({
   onBack: () => void;
   banner: ReactNode;
   /** The companions (#424), each with a switch for its notifications on this phone; `computer` with more than one. */
-  companions?: ReadonlyArray<{ key: string; name: string; computer?: string }>;
+  companions?: ReadonlyArray<{ companion: ListedCompanion; computer?: string }>;
 }) {
   const textSize = useSyncExternalStore(subscribeTextSize, textSizeChoice);
   const catchUpFirst = useCatchUpFirst();
@@ -145,14 +147,14 @@ export function SettingsView({
               </div>
             )}
             {/* A switch per companion: off, that companion's pushes don't come to this phone. */}
-            {companions.map((c) => {
+            {companions.map(({ companion: c, computer }) => {
                 const on = !prefs.mutedCompanions.includes(c.key);
                 return (
                   <SwitchRow
                     key={c.key}
-                    icon={<Bot />}
+                    icon={<CompanionMark companion={c} />}
                     label={c.name}
-                    detail={`Its notifications${c.computer ? ` from ${c.computer}` : ''}`}
+                    detail={`Its notifications${computer ? ` from ${computer}` : ''}`}
                     checked={pushOn && on}
                     disabled={!canChange || !pushOn}
                     onToggle={() => void change(() => update(push, { mutedCompanions: toggleCompanion(prefs, c.key, !on) }))}

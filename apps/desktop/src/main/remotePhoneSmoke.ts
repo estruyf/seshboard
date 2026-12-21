@@ -303,7 +303,16 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     if (await js("[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].some((r) => r.innerText.startsWith('Nova'))")) return 'Nova’s chat is in the session list too';
     const card = await js("[...document.querySelectorAll('[data-remote-prompt-card]')].some((c) => c.querySelector('[data-remote-prompt-companion=\"Nova\"]') && c.innerText.includes('Pick a cache'))");
     if (!card) return 'the Needs you card of the session Nova started does not name Nova';
+    if (!(await js("!!document.querySelector('[data-remote-prompt-companion=\"Nova\"] [data-companion-avatar=\"face\"]')"))) return 'the Needs you card does not show Nova’s face';
     await shot?.(win, 'phone-companions.png');
+    // The drawer's rows show each companion's own face, not one robot for all.
+    const drawerRow = (name: string) => `document.querySelector('[data-remote-drawer="open"] [data-remote-companions="rows"] [data-remote-companion="${name}"]')`;
+    await js("document.querySelector('[data-remote-menu-button]').click()");
+    if (!(await waitInPage(win, `Boolean(${drawerRow('Nova')}) && Boolean(${drawerRow('Atlas')})`, 3_000))) return 'the drawer has no Nova and Atlas';
+    const faces = (await js(`[${drawerRow('Nova')}, ${drawerRow('Atlas')}].map((row) => row.querySelector('img[data-remote-companion-face]')?.src ?? null)`)) as Array<string | null>;
+    if (!faces[0] || !faces[1] || faces[0] === faces[1]) return 'the drawer’s rows do not show Nova’s and Atlas’s own faces';
+    await js("document.querySelector('[data-remote-drawer-close]').click()");
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-drawer]') && !history.state?.sheet", 3_000))) return 'the drawer did not close';
     // The first look at a chat marks what is there as seen. With the phone's clock an hour back for it, the replies since
     // are new, as when you come back to it.
     await js('window.__clock = Date.now; Date.now = () => window.__clock() - 3_600_000; undefined');
@@ -458,7 +467,7 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js("history.replaceState({ kind: 'settings' }, ''); location.reload()");
     if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-settings-switch="companion:Nova"]')) && Boolean(document.querySelector('[data-remote-settings-switch="companion:Atlas"]'))`, 15_000))) return 'Settings has no notifications switch per companion';
     await js("document.querySelector('[data-remote-settings-back]')?.click()");
-    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for what waits and Atlas, its chat stayed out of the list, the card named Nova, its chat had Messages, Waiting and Overview, a request listed what it started, its thread opened over the chat with its question, To and Also send to chat and the back gesture closed it, Waiting had its sections, Later with times put the question off and Remove brought it back, Not now put the suggestion away, Overview stacked its cards, an answer folded to one line with Edit, the replies since you last looked were new, a reply stayed in its thread, its ⋯ had Activity, whose sheet listed what it started with its tokens, a session’s row opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
+    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for what waits and Atlas, its chat stayed out of the list, the card named Nova with its face, the drawer’s rows had each one’s own face, its chat had Messages, Waiting and Overview, a request listed what it started, its thread opened over the chat with its question, To and Also send to chat and the back gesture closed it, Waiting had its sections, Later with times put the question off and Remove brought it back, Not now put the suggestion away, Overview stacked its cards, an answer folded to one line with Edit, the replies since you last looked were new, a reply stayed in its thread, its ⋯ had Activity, whose sheet listed what it started with its tokens, a session’s row opened its own chat, with Started by Nova and The session or Ask Nova instead over its box, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
   });
 }
 

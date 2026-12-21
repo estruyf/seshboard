@@ -791,7 +791,7 @@ export function SessionView({
           {overview && <OrchestratorBar groups={overview} onOpen={() => setOverviewSheet(true)} />}
           {startedBy && startedByTitle && onOpenSession && <BackToOrchestrator title={startedByTitle} onOpen={() => onOpenSession(startedBy.sessionId)} />}
           {session?.agentLinks?.length && onOpenSession && !simple ? <AgentLinksBar links={session.agentLinks} canOpen={(id) => listed.has(id)} onOpen={onOpenSession} /> : null}
-          {ownCompanion && activity && wide && !simple && <CompanionActivityBar line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.ownAsks || activity.needs.some((r) => r.state === 'waiting')} onOpen={() => setCompanionSheet('activity')} />}
+          {ownCompanion && activity && wide && !simple && <CompanionActivityBar companion={ownCompanion} line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.ownAsks || activity.needs.some((r) => r.state === 'waiting')} onOpen={() => setCompanionSheet('activity')} />}
           {waitingLine && ownCompanion && companionSheet !== 'activity' && (
             <PhoneWaitingFold key={sessionId} name={ownCompanion.name} line={waitingLine}>
               {suggestionCards}
@@ -802,7 +802,7 @@ export function SessionView({
           {cardStrip && simple && !calm && companionSheet !== 'activity' && <div className="max-h-[45vh] overflow-y-auto border-b border-border bg-sidebar px-3 py-2 sm:px-6"><div className="mx-auto w-full max-w-3xl">{cardStrip}</div></div>}
           {starter && (
             <StartedByCompanion
-              name={starter.name}
+              companion={starter}
               from={startedFrom}
               steps={jobSteps && onMoved ? { ...jobSteps, onGo: onMoved } : null}
               onOpen={

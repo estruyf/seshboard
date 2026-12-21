@@ -421,7 +421,6 @@ export function Connected({
    * A companion's chat: its session, started again when it has none. `focus` (Message Nova) puts the cursor in its
    * message box once it is on screen.
    */
-  const companionNameOf = (sessionKey: string) => companionOfPrompt(companions, sessionKey)?.name ?? null;
   const openCompanion = (companion: ListedCompanion, focus = false) => {
     const afterOpen = () => focus && requestAnimationFrame(() => setTimeout(() => document.querySelector<HTMLElement>('[data-remote-composer]')?.focus(), 150));
     const there = listComputers.get(companion.computer);
@@ -708,7 +707,7 @@ export function Connected({
         onForget={() => forget(current)}
         onBack={wide ? () => root('home') : back}
         banner={wide ? null : banner}
-        companions={companions.map((c) => ({ key: c.key, name: c.name, ...(multi ? { computer: computerOf(c.computer).name || 'Your computer' } : {}) }))}
+        companions={companions.map((c) => ({ companion: c, ...(multi ? { computer: computerOf(c.computer).name || 'Your computer' } : {}) }))}
       />
     ) : route.kind === 'automation' ? (
       <AutomationView computers={automationComputers} labels={multi} onBack={wide ? () => root('home') : back} banner={wide ? null : listTopBanner} />
@@ -773,7 +772,7 @@ export function Connected({
       }
       usage={<UsageCard usage={usage} offline={listOffline} />}
       onPalette={() => setPalette(true)}
-      companionOf={companionNameOf}
+      companionOf={(sessionKey) => companionOfPrompt(companions, sessionKey)}
       companions={<CompanionsStrip companions={companions} variant={wide ? 'rows' : 'chips'} labelOf={(c) => (multi ? computerOf(c).name || 'Your computer' : undefined)} selectedKey={currentKey} onOpen={(c) => openCompanion(c)} />}
     />
   );

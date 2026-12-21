@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { doneQuestion } from '../lib/background.ts';
 import { CalendarClock, ChevronRight, CircleDashed, House, ListTree, MoreHorizontal, NotebookPen, Plus, Search, X } from 'lucide-react';
 import { REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_STOP_ON_DONE } from '@seshboard/protocol/remote-client';
+import type { ListedCompanion } from '../lib/companions.ts';
 import type { ConnectionState } from '../lib/connection.ts';
 import type { ListedPrompt, ListedRun, ListedSession, ListedSessions } from '../lib/everywhere.ts';
 import { childLine, keepOpenTrees, listTree, openTrees, runOfRow, treeLine, type ChildTone } from '../lib/runs.ts';
@@ -182,7 +183,7 @@ export function SessionList({
   /** The companions (#424): a strip on Home on a phone, a group under the places in the drawer and the sidebar. */
   companions?: ReactNode;
   /** The companion a prompt's session belongs to (its chat, or one it started), by the session's key. */
-  companionOf?: (sessionKey: string) => string | null;
+  companionOf?: (sessionKey: string) => ListedCompanion | null;
 }) {
   const now = useNow();
   const fab = useFab();

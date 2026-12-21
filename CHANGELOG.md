@@ -42,6 +42,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Your companions have their own faces everywhere on your phone.** In the menu and the sidebar, each one shows its own body and colour instead of the same robot. So do **Started by**, the cards that need you and the notification switches in Settings.
 - **The / list stays open in a message box for another computer.** When you left the box and came straight back, the list you had just opened with / could close by itself.
 - **Copying a quoted draft as plain text** keeps its paragraphs apart and its list items as `- ` bullets, where a paste used to run the list into the next paragraph and lose the bullets.
 - **A session you just used stays on your phone.** With more than 100 unread sessions, one you had read could drop off the phone's list. The list now keeps what works or needs you, then the newest.

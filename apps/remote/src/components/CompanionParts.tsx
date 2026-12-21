@@ -33,27 +33,37 @@ export function useDark(): boolean {
 }
 
 /**
- * A companion's 32px body with its state's eyes in the strip (the desktop's drawing), or its initial in its colour
- * with a status dot; a computer from before faces sends no look, and it keeps the mark it had. Its name is beside it.
+ * A companion's 32px body with its state's eyes in the strip and its rows (the desktop's drawing), or its initial in
+ * its colour with a status dot; a computer from before faces sends no look, and it keeps the robot. Its name is beside
+ * it. `row`: on the sidebar's background, where the robot takes the face's width so the names line up.
  */
-function CompanionFace({ companion }: { companion: ListedCompanion }) {
+export function CompanionFace({ companion, row = false }: { companion: ListedCompanion; row?: boolean }) {
   const dark = useDark();
   const image = faceImage(companion, dark);
   if (image) return <img src={image} alt="" width={32} height={32} className="size-8 shrink-0" data-remote-companion-face={phoneFace(companion)} />;
-  if (companion.appearance === 'initial' && isCompanionColor(companion.color)) {
+  if (companion.appearance) {
+    const color = isCompanionColor(companion.color) ? companion.color : 'violet';
     return (
-      <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full text-ui font-semibold" style={{ background: COMPANION_COLORS[companion.color][dark ? 'dark' : 'light'], color: dark ? '#1d1b2a' : '#fff' }} aria-hidden data-remote-companion-face="initial">
+      <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full text-ui font-semibold" style={{ background: COMPANION_COLORS[color][dark ? 'dark' : 'light'], color: dark ? '#1d1b2a' : '#fff' }} aria-hidden data-remote-companion-face="initial">
         {companion.name.slice(0, 1).toUpperCase()}
-        <span className={`absolute -right-px -bottom-px size-2.5 rounded-full ring-2 ring-card ${STATE_DOT[companion.state]}`} />
+        <span className={`absolute -right-px -bottom-px size-2.5 rounded-full ring-2 ${row ? 'ring-sidebar' : 'ring-card'} ${STATE_DOT[companion.state]}`} />
       </span>
     );
   }
   return (
-    <span className="relative">
-      <Bot className="size-4 text-accent-ink" aria-hidden />
-      <span aria-hidden className={`absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ${STATE_DOT[companion.state]}`} />
+    <span className={row ? 'flex w-8 shrink-0 justify-center' : 'contents'}>
+      <span className="relative">
+        <Bot className="size-4 text-accent-ink" aria-hidden />
+        <span aria-hidden className={`absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ${STATE_DOT[companion.state]}`} />
+      </span>
     </span>
   );
+}
+
+/** A companion's 16px face beside its name in a line (Started by Nova, a Needs you card, Settings); the robot when its computer sends no look. */
+export function CompanionMark({ companion }: { companion: ListedCompanion }) {
+  if (!companion.appearance) return <Bot className="size-4 shrink-0 text-accent-ink" aria-hidden />;
+  return <BoxFace companion={companion} state={phoneFace(companion)} size={16} />;
 }
 
 /** The blue dot of something unread in its chat; the line beside it says it in words. */
@@ -117,10 +127,7 @@ export function CompanionsStrip({ companions, variant, labelOf, selectedKey, onO
                 data-remote-companion={c.name}
                 data-remote-companion-state={c.state}
               >
-                <span className="relative shrink-0">
-                  <Bot className="size-4 text-accent-ink" aria-hidden />
-                  <span aria-hidden className={`absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ${STATE_DOT[c.state]}`} />
-                </span>
+                <CompanionFace companion={c} row />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="flex items-center gap-1.5 truncate text-body font-semibold">
                     {c.name}
@@ -150,20 +157,20 @@ export function CompanionsStrip({ companions, variant, labelOf, selectedKey, onO
  * Over a session a companion started: "Started by Nova", with the message of yours it started from when the computer
  * knows it (board 16). A tap opens the companion's chat, at that message.
  */
-export function StartedByCompanion({ name, from = null, onOpen, steps = null }: { name: string; from?: { excerpt: string } | null; onOpen: (() => void) | null; /** Previous and next through the jobs in its state (`phoneJobSteps`), at the line's end. */ steps?: (PhoneJobSteps & { onGo(job: string): void }) | null }) {
-  const line = phoneStartedLine(name, from);
+export function StartedByCompanion({ companion, from = null, onOpen, steps = null }: { companion: ListedCompanion; from?: { excerpt: string } | null; onOpen: (() => void) | null; /** Previous and next through the jobs in its state (`phoneJobSteps`), at the line's end. */ steps?: (PhoneJobSteps & { onGo(job: string): void }) | null }) {
+  const line = phoneStartedLine(companion.name, from);
   return (
-    <div className="border-b border-border bg-sidebar px-3 py-1.5 sm:px-6" data-remote-started-by-companion={name}>
+    <div className="border-b border-border bg-sidebar px-3 py-1.5 sm:px-6" data-remote-started-by-companion={companion.name}>
       <div className="mx-auto flex w-full max-w-3xl items-center gap-2 text-meta text-muted">
         {onOpen ? (
           <Button variant="quiet" size="md" onClick={onOpen} className="-ml-1 min-w-0 gap-2 px-2!" aria-label={`${line}. Open its chat`} data-remote-started-from={from ? 'message' : undefined}>
             <ArrowUp className="size-4 shrink-0" aria-hidden />
-            <Bot className="size-4 shrink-0 text-accent-ink" aria-hidden />
+            <CompanionMark companion={companion} />
             <span className="min-w-0 truncate">{line}</span>
           </Button>
         ) : (
           <span className="flex items-center gap-2 px-1">
-            <Bot className="size-4 shrink-0 text-accent-ink" aria-hidden />
+            <CompanionMark companion={companion} />
             <span className="min-w-0 truncate">{line}</span>
           </span>
         )}
@@ -282,12 +289,12 @@ export function CompanionNotesSheet({ name, text, read, onClose }: { name: strin
 }
 
 /** Under a companion's chat header: its Activity's one line, which opens the sheet. */
-export function CompanionActivityBar({ line, waiting, onOpen }: { line: string; waiting: boolean; onOpen: () => void }) {
+export function CompanionActivityBar({ companion, line, waiting, onOpen }: { companion: ListedCompanion; line: string; waiting: boolean; onOpen: () => void }) {
   return (
     <div className="border-b border-border bg-sidebar px-3 py-1.5 sm:px-6" data-remote-companion-bar>
       <div className="mx-auto flex w-full max-w-3xl items-center">
         <button type="button" onClick={onOpen} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg text-left pointer-fine:min-h-8" aria-label={`Activity: ${line}. Show it`} data-remote-companion-activity-open>
-          <Bot className="size-4 shrink-0 text-accent-ink" aria-hidden />
+          <CompanionMark companion={companion} />
           <span className="min-w-0 flex-1 truncate text-ui">
             <span className="font-semibold text-text">Activity</span>
             <span className={waiting ? 'text-warn' : 'text-muted'} data-remote-companion-activity-line>
