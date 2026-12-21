@@ -70,7 +70,11 @@ export async function runCompactedStep(win: BrowserWindow, { shot, openLink }: {
     return 'ok: a compaction is one line with its summary behind a click, from the file and in the open session, and your own message with the same words stays yours';
   } finally {
     rmSync(folder, { recursive: true, force: true });
-    rmSync(cwd, { recursive: true, force: true });
+    try {
+      rmSync(cwd, { recursive: true, force: true });
+    } catch {
+      // A temp folder left behind is harmless: on Windows the engine can still hold the open session's folder (EPERM).
+    }
     if (before) openLink(`seshboard://session/${before}`);
   }
 }
