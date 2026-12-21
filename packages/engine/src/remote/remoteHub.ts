@@ -1506,8 +1506,13 @@ export class RemoteHub {
         throw new RpcError('NOT_FOUND', 'That visual is no longer in the conversation');
       },
       'session.send': async ({ sessionId, text, mode, images, files }) => {
-        this.checkSession(sessionId);
         checkAttachments(images, files);
+        // A session in Done takes a message too, as on the computer: the send wakes it, so one that fails leaves it in
+        // Done. A phone may reopen it anyway (`sessions.archived`).
+        if (!this.list().sessions.some((s) => s.id === sessionId)) {
+          if (!this.archived().some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
+          this.archivedFromPhone.delete(sessionId);
+        }
         const prompt = promptWithFiles(text, saveRemoteFiles(this.options.filesDir, files));
         // A run's parent: what you write links the run, so Claude gets its brief first, as on the computer. After the
         // stubs the phone typed were defused: this one is the computer's own.

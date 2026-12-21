@@ -1219,6 +1219,17 @@ describe('Remote hub', () => {
     expect(calls.at(-1)).toBe(`flags ${SESSION} {"archived":false}`);
   });
 
+  it('sends to a session in Done, which the send wakes, and still refuses one out of reach', async () => {
+    const archived = new Set([SESSION, HIDDEN]);
+    const { hub, port, on, calls, sent } = await setup({ archived });
+    await on();
+    const { remote } = await pair(hub, port);
+    await remote.call('session.send', { sessionId: SESSION, text: 'One more thing' });
+    expect(sent).toContain('One more thing');
+    await expect(remote.call('session.send', { sessionId: HIDDEN, text: 'Hi' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(sent).not.toContain('Hi');
+  });
+
   it('reopens a session a pipeline ran from with its run\'s tree', async () => {
     const { hub, port, on, calls } = await setup({ archived: new Set([SESSION]), runs: [runOf('run-1', SESSION)] });
     await on();
