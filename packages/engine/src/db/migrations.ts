@@ -1631,7 +1631,22 @@ export const migrations: readonly string[] = [
   ALTER TABLE companion_questions ADD COLUMN context TEXT;
   ALTER TABLE companion_sessions ADD COLUMN summary_json TEXT;
   `,
-  // v116: how a companion's chat looks (Simple chat or Detailed) and the canvas beside it (`readCompanionChat`), and
+  // v116: cleaning up finished worktrees on a schedule (#545): its settings (off until you turn it on), the moment its
+  // runs were dealt with up to and the run you skipped, and its history: what went, when, how much space it freed and
+  // what stayed with why. Your choices, and what nothing else has: kept.
+  `
+  CREATE TABLE worktree_cleanup_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE worktree_cleanup_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at  INTEGER NOT NULL,
+    finished_at INTEGER,
+    run_json    TEXT NOT NULL
+  );
+  `,
+  // v117: how a companion's chat looks (Simple chat or Detailed) and the canvas beside it (`readCompanionChat`), and
   // whether it has no projects at all: without a row in `companion_projects` it has all of them. Your choices: kept.
   `
   ALTER TABLE companions ADD COLUMN chat_json TEXT;

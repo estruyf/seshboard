@@ -266,10 +266,10 @@ function run(command: string, args: string[], cwd: string, env: Record<string, s
  * signed in, or the repository isn't on GitHub. `env` is the login shell's, so `gh` is on the PATH.
  */
 export async function fetchPullRequests(root: string, env: Record<string, string>, gh: GhCommand = defaultGh()): Promise<Map<string, WorktreePullRequest> | null> {
-  const out = await run(gh.file, [...gh.args, 'pr', 'list', '--state', 'all', '--limit', '200', '--json', 'number,state,headRefName,baseRefName,url,isDraft,mergedAt'], root, ghEnv(env), 15_000);
+  const out = await run(gh.file, [...gh.args, 'pr', 'list', '--state', 'all', '--limit', '200', '--json', 'number,state,headRefName,headRefOid,baseRefName,url,isDraft,mergedAt'], root, ghEnv(env), 15_000);
   if (out === null) return null;
   try {
-    const list = JSON.parse(out) as Array<{ number: number; state: string; headRefName: string; baseRefName?: string; url: string; isDraft?: boolean; mergedAt?: string | null }>;
+    const list = JSON.parse(out) as Array<{ number: number; state: string; headRefName: string; headRefOid?: string; baseRefName?: string; url: string; isDraft?: boolean; mergedAt?: string | null }>;
     const byBranch = new Map<string, WorktreePullRequest>();
     // gh lists the newest first; an open one wins over an older merged or closed one either way.
     for (const pr of list) {
@@ -278,7 +278,7 @@ export async function fetchPullRequests(root: string, env: Record<string, string
       const known = byBranch.get(pr.headRefName);
       const mergedAt = state === 'merged' && pr.mergedAt ? Date.parse(pr.mergedAt) || null : null;
       if (!known || (state === 'open' && known.state !== 'open'))
-        byBranch.set(pr.headRefName, { number: pr.number, state, url: pr.url, ...(state === 'open' ? { draft: pr.isDraft === true } : {}), ...(pr.baseRefName ? { base: pr.baseRefName } : {}), ...(state === 'merged' ? { mergedAt } : {}) });
+        byBranch.set(pr.headRefName, { number: pr.number, state, url: pr.url, ...(state === 'open' ? { draft: pr.isDraft === true } : {}), ...(pr.baseRefName ? { base: pr.baseRefName } : {}), ...(state === 'merged' ? { mergedAt } : {}), ...(pr.headRefOid ? { headOid: pr.headRefOid } : {}) });
     }
     return byBranch;
   } catch {
@@ -372,9 +372,12 @@ const REBUILDABLE = new Set([
   '.DS_Store',
 ]);
 
-/** The ignored files and folders in a worktree that `git worktree remove` would delete, without rebuildable ones. */
-export async function ignoredFiles(path: string, limit = 200): Promise<{ files: string[]; total: number }> {
-  const out = await git(path, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '--no-empty-directory', '-z']);
+/**
+ * The ignored files and folders in a worktree that `git worktree remove` would delete, without rebuildable ones. A
+ * folder that is ignored as a whole is one entry (`logs/`), unless `folders` is false: then every file in it is.
+ */
+export async function ignoredFiles(path: string, limit = 200, options: { folders?: boolean } = {}): Promise<{ files: string[]; total: number }> {
+  const out = await git(path, ['ls-files', '--others', '--ignored', '--exclude-standard', ...(options.folders === false ? [] : ['--directory', '--no-empty-directory']), '-z']);
   const files = out
     .split('\0')
     .filter(Boolean)
@@ -432,14 +435,23 @@ const NO_LIMIT = 0;
 export async function removeWorktreeEntry(
   root: string,
   entry: WorktreeEntry,
-  options: { deleteBranch: boolean; recoveryRef: boolean; now?: Date },
+  options: {
+    deleteBranch: boolean;
+    recoveryRef: boolean;
+    now?: Date;
+    /** A last look once it is this removal's turn in the repository, right before anything changes; throws to keep the worktree. */
+    check?(): Promise<void>;
+  },
 ): Promise<{ recoveryRef: string | null; branchDeleted: boolean }> {
   const refusal = removalRefusal(entry);
   if (refusal) throw refusal;
-  const recoveryRef = options.recoveryRef && entry.branch && entry.head ? await saveRecoveryRef(root, entry.branch, entry.head, options.now ?? new Date()) : null;
   // One git change at a time in a repository (`withRepoLock`): a worktree being made meanwhile must not race this.
-  if (entry.missing) await withRepoLock(root, () => git(root, ['worktree', 'prune'], { timeout: NO_LIMIT }));
-  else await withRepoLock(root, () => git(root, ['worktree', 'remove', entry.path], { timeout: NO_LIMIT }));
+  const recoveryRef = await withRepoLock(root, async () => {
+    await options.check?.();
+    const saved = options.recoveryRef && entry.branch && entry.head ? await saveRecoveryRef(root, entry.branch, entry.head, options.now ?? new Date()) : null;
+    await git(root, entry.missing ? ['worktree', 'prune'] : ['worktree', 'remove', entry.path], { timeout: NO_LIMIT });
+    return saved;
+  });
   let branchDeleted = false;
   if (options.deleteBranch && entry.branch) {
     // Never let a branch name be read as an option.
@@ -492,7 +504,13 @@ export function sessionsBlocking(path: string, activity: readonly SessionActivit
 export async function removeWorktrees(
   root: string,
   items: readonly WorktreeRemoveItem[],
-  hooks: { activity(): SessionActivity[] | Promise<SessionActivity[]>; release(sessionIds: string[]): Promise<void>; now?: Date },
+  hooks: {
+    activity(): SessionActivity[] | Promise<SessionActivity[]>;
+    release(sessionIds: string[]): Promise<void>;
+    now?: Date;
+    /** The caller's own rule, right before each removal (the clean-up on a schedule judges everything again); throws to keep it. */
+    check?(entry: WorktreeEntry): Promise<void>;
+  },
 ): Promise<WorktreeRemoveResult[]> {
   const results: WorktreeRemoveResult[] = [];
   // Only the quick look: what it takes to remove one (its path, branch, lock) is in it, and the changes are counted
@@ -518,7 +536,7 @@ export async function removeWorktrees(
         if (blocking.refusal) throw blocking.refusal;
         if (blocking.release.length) await hooks.release(blocking.release);
       }
-      const done = await removeWorktreeEntry(root, entry, { deleteBranch: item.deleteBranch, recoveryRef: item.recoveryRef, now: hooks.now });
+      const done = await removeWorktreeEntry(root, entry, { deleteBranch: item.deleteBranch, recoveryRef: item.recoveryRef, now: hooks.now, ...(hooks.check ? { check: () => hooks.check!(entry) } : {}) });
       Object.assign(result, { ok: true, removed: true, ...done });
     } catch (error) {
       result.code = error instanceof WorktreeRefusal ? error.code : 'GIT_FAILED';

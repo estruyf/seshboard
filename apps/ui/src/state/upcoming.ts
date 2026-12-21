@@ -65,6 +65,15 @@ export interface UpcomingFold {
 }
 export type UpcomingGroup = UpcomingDay | UpcomingFold;
 
+/** The scheduled worktree clean-up (#545) among the runs: it isn't a schedule, so it has an id no schedule has. */
+export const CLEANUP_RUN = 'worktree-cleanup';
+
+/** The runs with the next clean-up in its place by time, when it is within the days the timeline shows. */
+export function withCleanup(runs: readonly UpcomingRun[], next: { at: number; skipped: boolean } | null, now: number): UpcomingRun[] {
+  if (!next || next.at < now || dayDiff(next.at, now) > UPCOMING_DAYS) return [...runs];
+  return [...runs, { scheduleId: CLEANUP_RUN, at: next.at, cwd: '', skipped: next.skipped }].sort((a, b) => a.at - b.at);
+}
+
 /** A day's runs as a signature: the same schedules at the same times, none skipped. */
 const signature = (day: UpcomingDay) => (day.runs.some((r) => r.skipped) ? null : day.runs.map((r) => `${r.scheduleId}@${runClock(r.at)}`).join('|'));
 
