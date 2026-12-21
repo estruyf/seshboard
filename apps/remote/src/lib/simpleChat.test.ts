@@ -40,8 +40,8 @@ describe('Simple chat on the phone', () => {
     const started = [message('m1', 'Tell my coach'), run('r2', call('t1', 'mcp__seshboard__start_session'), call('t2', 'mcp__seshboard__start_session')), text('a3', 'On it.')];
     const own: SimplePhoneOptions['companion'] = { started: ['job-a', 'job-b'], startedSessions: [{ id: 'job-a', title: 'Coach letter', startedAt: 2 }, { id: 'job-b', title: 'Weekly look', startedAt: 9 }, { id: 'old', title: 'Old', startedAt: 0 }], questions: [] };
     const { rows, queued } = simplePhoneRows(started, options({ companion: own, results: new Map([['t1', ok('Started "Coach letter" as session job-a, in its own worktree.')], ['t2', ok('"Plan the block" waits in the queue: You\'re at your focus limit (3 of 3). It starts when a slot frees.')]]) }));
-    expect(show(rows)).toEqual(['you:m1', 'companion:a3', 'job:job-a', 'job:queued:t2', 'job:job-b']);
-    expect(simplePhoneJob('queued:t2', [], queued, own)).toMatchObject({ title: 'Plan the block', state: 'running' });
+    expect(show(rows)).toEqual(['you:m1', 'companion:a3', 'job:job-a', 'job:queued:r2#1', 'job:job-b']);
+    expect(simplePhoneJob('queued:r2#1', [], queued, own)).toMatchObject({ title: 'Plan the block', state: 'running' });
   });
 
   it('reads a job from the list, or from what the computer heard of one that runs elsewhere', () => {

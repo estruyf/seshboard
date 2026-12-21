@@ -110,14 +110,14 @@ describe('simpleStream', () => {
   });
 
   it('puts a job’s line under the companion’s message that started it', () => {
-    const jobs = new Map([['b', 's1']]);
-    expect(shape(simpleStream([you('a'), does('b', start()), says('c'), you('d'), says('e')], { places, jobs }))).toEqual(['you:a', 'companion:c', 'job s1', 'you:d', 'companion:e']);
-    expect(shape(simpleStream([you('a'), says('c'), does('b', start())], { places, jobs }))).toEqual(['you:a', 'companion:c', 'job s1']);
+    const asks = { starts: new Map([['b', 's1']]), rootOf: new Map([['s1', 'a']]), loose: [] };
+    expect(shape(simpleStream([you('a'), does('b', start()), says('c'), you('d'), says('e')], { places, asks }))).toEqual(['you:a', 'companion:c', 'job s1', 'you:d', 'companion:e']);
+    expect(shape(simpleStream([you('a'), says('c'), does('b', start())], { places, asks }))).toEqual(['you:a', 'companion:c', 'job s1']);
   });
 
-  it('keeps reports out of sight, and puts a job nothing here started by time', () => {
+  it('keeps reports out of sight, and puts a job nothing here started under the message it hangs off', () => {
     const report: SimpleSource<string> = { key: 'r', at: 20, item: 'r', as: 'hidden', starts: true };
-    expect(shape(simpleStream([you('a', 1), says('b', 2), report, says('c', 21)], { places, looseJobs: [{ id: 's2', at: 10 }] }))).toEqual(['you:a', 'companion:b', 'job s2', 'companion:c']);
+    expect(shape(simpleStream([you('a', 1), says('b', 2), report, says('c', 21)], { places, asks: { starts: new Map(), rootOf: new Map([['s2', 'b']]), loose: [{ id: 's2', at: 10, root: 'b' }, { id: 'old', at: 0, root: null }] } }))).toEqual(['you:a', 'companion:b', 'job s2', 'companion:c']);
   });
 
   it('shows a question where it was asked, with its choices while it waits', () => {

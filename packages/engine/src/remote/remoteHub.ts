@@ -53,6 +53,8 @@ import {
   type RemoteStatus,
   type RemoteContract,
   type SendMode,
+  type QuestionAction,
+  type QuestionReply,
   type TranscriptMessage,
   type TranscriptUpdate,
   type StreamDelta,
@@ -271,8 +273,11 @@ export interface RemoteHubOptions {
     activity(id: string): { today: number; week: number };
     lookNow?(id: string): Promise<string | null>;
     answer(id: string, suggestionId: string, action: 'start' | 'not-now' | 'never'): Promise<void>;
-    /** Answers one of its questions (ask_user): a choice, your own words (`text`), or Not now. */
-    answerQuestion(id: string, questionId: string, action: 'answer' | 'not-now', choice?: string, text?: string): Promise<void>;
+    /** Answers one of its questions (ask_user): a choice, your own words (`text`), or puts it off, dismisses it or changes the answer. */
+    answerQuestion(id: string, questionId: string, action: QuestionAction, reply: QuestionReply): Promise<void>;
+    /** Puts something else under Waiting on you off, and follows a thread or stops following it. */
+    setLater?(id: string, item: string, until: number | null | undefined): void;
+    setFollow?(id: string, root: string, follow: boolean): void;
     /** What you asked companions from a session (`@Nova …`) and their answers. */
     asks?(sessionId: string): readonly CompanionAsk[];
     /** A companion chat's replies sent straight to its sessions (To the session). */
@@ -1993,9 +1998,17 @@ export class RemoteHub {
         if (!lookNow) throw new RpcError('UNSUPPORTED', 'This computer can’t run a brief');
         return { held: await lookNow(id) };
       },
-      'companion.question': async ({ id, questionId, action, choice, text }) => {
+      'companion.later': ({ id, item, until }) => {
+        this.companions().setLater?.(id, item, until);
+        return {};
+      },
+      'companion.follow': ({ id, root, follow }) => {
+        this.companions().setFollow?.(id, root, follow);
+        return {};
+      },
+      'companion.question': async ({ id, questionId, action, ...reply }) => {
         try {
-          await this.companions().answerQuestion(id, questionId, action, choice, text);
+          await this.companions().answerQuestion(id, questionId, action, reply);
         } catch (error) {
           throw new RpcError('INVALID_PARAMS', (error as Error).message);
         }

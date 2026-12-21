@@ -974,10 +974,26 @@ const hub: RemoteHub = new RemoteHub({
       demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, suggestions: c.suggestions.filter((s) => s.id !== suggestionId) } : c));
       hub.sessionsChanged();
     },
-    answerQuestion: async (id, questionId, action, choice, text) => {
+    answerQuestion: async (id, questionId, action, { choice, text, until }) => {
       console.log(`Nova's question: ${action} ${choice ?? text ?? ''}`);
-      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, questions: (c.questions ?? []).flatMap((q) => (q.id !== questionId ? [q] : action === 'not-now' ? [{ ...q, state: 'later' as const }] : [])) } : c));
+      demoCompanions = demoCompanions.map((c) => {
+        const asked = c.id === id ? [...c.questions, ...(c.handled ?? [])].find((q) => q.id === questionId) : undefined;
+        if (!asked) return c;
+        const questions = c.questions.filter((q) => q.id !== questionId);
+        if (action === 'not-now' || action === 'later') return { ...c, questions: [...questions, { ...asked, state: 'later' as const, laterUntil: until ?? null }] };
+        if (action === 'open') return { ...c, questions: [...questions, { ...asked, state: 'open' as const, laterUntil: null }] };
+        const answer = action === 'dismiss' ? null : [choice, text].filter(Boolean).join('. ');
+        return { ...c, questions, handled: [{ ...asked, state: 'answered' as const, answer, handledAt: Date.now() }, ...(c.handled ?? []).filter((q) => q.id !== questionId)] };
+      });
       if (id === COACH && choice) coachAnswered(choice);
+      hub.sessionsChanged();
+    },
+    setLater: (id, item, until) => {
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, later: [...(c.later ?? []).filter((l) => l.item !== item), ...(until === undefined ? [] : [{ item, until }])] } : c));
+      hub.sessionsChanged();
+    },
+    setFollow: (id, root, follow) => {
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, follows: { ...c.follows, [root]: follow } } : c));
       hub.sessionsChanged();
     },
     activity: (id) => (id === 'demo-nova' ? { today: 182_000, week: 2_400_000 } : { today: 0, week: 0 }),

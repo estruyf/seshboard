@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { readCompanionChat, type CompanionChat, COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionCard, type CardState, isCardKind, MAX_CARDS, type CompanionSource, type SourceStatus, type SourceTool, isSourceLevel, isGithub, readRepos, type CompanionDuty, readDutyWhen, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
+import { readCompanionChat, type CompanionChat, COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionCard, type CardState, isCardKind, MAX_CARDS, type CompanionSource, type SourceStatus, type SourceTool, isSourceLevel, isGithub, readRepos, type CompanionDuty, readDutyWhen, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type HandledQuestion, type WaitingLater, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
 
 /** A companion as it is stored: `companions` and its rows in `companion_projects`. */
 export interface StoredCompanion {
@@ -156,6 +156,22 @@ export function companionNewsOf(db: DatabaseSync): (sessionId: string) => Compan
   };
 }
 
+type QuestionRow = Pick<CompanionQuestion, 'id' | 'companionId' | 'job' | 'question' | 'askedAt' | 'state'> & { choicesJson: string; context: string | null; detailsJson: string | null; recommended: number | null; laterUntil: number | null };
+
+const toQuestion = (row: QuestionRow): CompanionQuestion => ({
+  id: row.id,
+  companionId: row.companionId,
+  job: row.job,
+  question: row.question,
+  ...(row.context ? { context: row.context } : {}),
+  choices: JSON.parse(row.choicesJson) as string[],
+  ...(row.detailsJson ? { details: JSON.parse(row.detailsJson) as string[] } : {}),
+  ...(row.recommended === null ? {} : { recommended: row.recommended }),
+  askedAt: row.askedAt,
+  state: row.state,
+  ...(row.laterUntil === null ? {} : { laterUntil: row.laterUntil }),
+});
+
 export class CompanionStore {
   private readonly statements;
   /** The news in a companion's chat, by its session (`companionNewsOf`). */
@@ -196,10 +212,20 @@ export class CompanionStore {
       addSuggestion: db.prepare('INSERT INTO companion_suggestions (id, companion_id, project_root, text, state, created_at) VALUES (?, ?, ?, ?, \'new\', ?)'),
       answerSuggestion: db.prepare('UPDATE companion_suggestions SET state = ?, answered_at = ? WHERE id = ?'),
       removeSuggestions: db.prepare('DELETE FROM companion_suggestions WHERE companion_id = ?'),
-      questions: db.prepare("SELECT id, companion_id AS companionId, job, question, context, choices_json AS choicesJson, asked_at AS askedAt, state FROM companion_questions WHERE companion_id = ? AND state != 'answered' ORDER BY asked_at, rowid"),
-      addQuestion: db.prepare("INSERT INTO companion_questions (id, companion_id, job, question, context, choices_json, state, asked_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)"),
-      replaceQuestion: db.prepare('UPDATE companion_questions SET question = ?, context = ?, choices_json = ? WHERE id = ?'),
-      setQuestionState: db.prepare('UPDATE companion_questions SET state = ?, answered_at = ? WHERE id = ?'),
+      questions: db.prepare("SELECT id, companion_id AS companionId, job, question, context, choices_json AS choicesJson, details_json AS detailsJson, recommended, asked_at AS askedAt, state, later_until AS laterUntil FROM companion_questions WHERE companion_id = ? AND state != 'answered' ORDER BY asked_at, rowid"),
+      handled: db.prepare("SELECT id, companion_id AS companionId, job, question, context, choices_json AS choicesJson, details_json AS detailsJson, recommended, asked_at AS askedAt, state, later_until AS laterUntil, answer, answered_at AS handledAt FROM companion_questions WHERE companion_id = ? AND state = 'answered' AND answered_at >= ? ORDER BY answered_at DESC, rowid DESC LIMIT 50"),
+      addQuestion: db.prepare("INSERT INTO companion_questions (id, companion_id, job, question, context, choices_json, details_json, recommended, state, asked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)"),
+      replaceQuestion: db.prepare('UPDATE companion_questions SET question = ?, context = ?, choices_json = ?, details_json = ?, recommended = ? WHERE id = ?'),
+      setQuestionState: db.prepare('UPDATE companion_questions SET state = ?, answered_at = ?, later_until = ?, answer = ? WHERE id = ?'),
+      dueQuestions: db.prepare("UPDATE companion_questions SET state = 'open' WHERE state = 'later' AND later_until IS NOT NULL AND later_until <= ?"),
+      later: db.prepare('SELECT item, until FROM companion_later WHERE companion_id = ? ORDER BY rowid'),
+      putOff: db.prepare('INSERT INTO companion_later (companion_id, item, until) VALUES (?, ?, ?) ON CONFLICT (companion_id, item) DO UPDATE SET until = excluded.until'),
+      takeBack: db.prepare('DELETE FROM companion_later WHERE companion_id = ? AND item = ?'),
+      dueLater: db.prepare('DELETE FROM companion_later WHERE until IS NOT NULL AND until <= ?'),
+      removeLater: db.prepare('DELETE FROM companion_later WHERE companion_id = ?'),
+      follows: db.prepare('SELECT root, follow FROM companion_follows WHERE companion_id = ?'),
+      setFollow: db.prepare('INSERT INTO companion_follows (companion_id, root, follow) VALUES (?, ?, ?) ON CONFLICT (companion_id, root) DO UPDATE SET follow = excluded.follow'),
+      removeFollows: db.prepare('DELETE FROM companion_follows WHERE companion_id = ?'),
       removeQuestions: db.prepare('DELETE FROM companion_questions WHERE companion_id = ?'),
       addLook: db.prepare('INSERT INTO companion_looks (companion_id, at, tokens, tokens_unknown, suggestions, error, kind, ref, cards) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
       runsSince: db.prepare('SELECT at, kind, tokens, tokens_unknown FROM companion_looks WHERE companion_id = ? AND at >= ? ORDER BY at'),
@@ -397,6 +423,8 @@ export class CompanionStore {
     this.statements.removeSeen.run(id);
     this.statements.removeSuggestions.run(id);
     this.statements.removeQuestions.run(id);
+    this.statements.removeLater.run(id);
+    this.statements.removeFollows.run(id);
     this.statements.removeLooks.run(id);
     this.statements.removeCards.run(id);
     this.statements.removeFires.run(id);
@@ -580,21 +608,51 @@ export class CompanionStore {
 
   /** Its questions not answered yet (open, or under Later), oldest first. */
   questionsOf(id: string): CompanionQuestion[] {
-    const rows = this.statements.questions.all(id) as unknown as Array<Omit<CompanionQuestion, 'choices' | 'context'> & { choicesJson: string; context: string | null }>;
-    return rows.map(({ choicesJson, context, ...q }) => ({ ...q, ...(context ? { context } : {}), choices: JSON.parse(choicesJson) as string[] }));
+    return (this.statements.questions.all(id) as unknown as QuestionRow[]).map(toQuestion);
+  }
+
+  /** The questions answered or dismissed since a time, newest first, with what you said. */
+  handledSince(id: string, since: number): HandledQuestion[] {
+    return (this.statements.handled.all(id, since) as unknown as Array<QuestionRow & { answer: string | null; handledAt: number }>).map((row) => ({ ...toQuestion(row), answer: row.answer, handledAt: row.handledAt }));
   }
 
   addQuestion(question: Omit<CompanionQuestion, 'state'>): void {
-    this.statements.addQuestion.run(question.id, question.companionId, question.job, question.question, question.context ?? null, JSON.stringify(question.choices), question.askedAt);
+    this.statements.addQuestion.run(question.id, question.companionId, question.job, question.question, question.context ?? null, JSON.stringify(question.choices), question.details ? JSON.stringify(question.details) : null, question.recommended ?? null, question.askedAt);
   }
 
   /** A second ask of the same question: its words and choices replace the card's, which stays where it is. */
-  replaceQuestion(id: string, question: string, choices: readonly string[], context?: string): void {
-    this.statements.replaceQuestion.run(question, context ?? null, JSON.stringify(choices), id);
+  replaceQuestion(id: string, ask: Pick<CompanionQuestion, 'question' | 'choices' | 'context' | 'details' | 'recommended'>): void {
+    this.statements.replaceQuestion.run(ask.question, ask.context ?? null, JSON.stringify(ask.choices), ask.details ? JSON.stringify(ask.details) : null, ask.recommended ?? null, id);
   }
 
-  setQuestionState(id: string, state: CompanionQuestionState): void {
-    this.statements.setQuestionState.run(state, state === 'answered' ? this.now() : null, id);
+  /** `until`: when one put off waits again; `answer`: what you said, when it was you who settled it. */
+  setQuestionState(id: string, state: CompanionQuestionState, { until = null, answer = null }: { until?: number | null; answer?: string | null } = {}): void {
+    this.statements.setQuestionState.run(state, state === 'answered' ? this.now() : null, state === 'later' ? until : null, answer, id);
+  }
+
+  /** What else you put off under Waiting on you, with until when. */
+  laterOf(id: string): WaitingLater[] {
+    return this.statements.later.all(id) as unknown as WaitingLater[];
+  }
+
+  /** Puts one off, until a time or until you open it (null); undefined takes it back. */
+  setLater(id: string, item: string, until: number | null | undefined): void {
+    if (until === undefined) this.statements.takeBack.run(id, item);
+    else this.statements.putOff.run(id, item, until);
+  }
+
+  /** Whatever was put off until `now` or before waits again. True when anything does. */
+  wakeLater(now: number): boolean {
+    return Number(this.statements.dueQuestions.run(now).changes) + Number(this.statements.dueLater.run(now).changes) > 0;
+  }
+
+  /** The threads you follow or stopped following yourself, by their root's key. */
+  followsOf(id: string): Record<string, boolean> {
+    return Object.fromEntries((this.statements.follows.all(id) as Array<{ root: string; follow: number }>).map((row) => [row.root, row.follow === 1]));
+  }
+
+  setFollow(id: string, root: string, follow: boolean): void {
+    this.statements.setFollow.run(id, root, follow ? 1 : 0);
   }
 
   rulesOf(companionId: string): CompanionRule[] {

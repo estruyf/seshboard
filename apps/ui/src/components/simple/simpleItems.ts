@@ -1,5 +1,6 @@
-import { simpleNotice, simplePrompt, simpleStream, VISUAL_TOOL, type PlainTool, type SimpleRow, type SimpleSource, type SimpleStreamOptions } from '@seshboard/protocol/client';
-import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
+import { simpleNotice, simplePrompt, simpleStream, VISUAL_TOOL, type SimpleRow, type SimpleSource, type SimpleStreamOptions } from '@seshboard/protocol/client';
+import { plainTool } from '../companions/chatItems.ts';
+import type { RenderItem } from '../transcript/displayItems.ts';
 import { answeredQuestions } from '../transcript/questionAnswers.ts';
 
 /*
@@ -8,8 +9,6 @@ import { answeredQuestions } from '../transcript/questionAnswers.ts';
  * outline work as in Detailed; only what has no item of its own (a plain line, a job, a question, an opened turn) is
  * a `simple` row. Pure, so tests import it.
  */
-
-const plainTool = (item: Extract<DisplayItem, { kind: 'tool' }>): PlainTool => ({ id: item.id, name: item.name, input: item.input, result: item.result && { text: item.result.text, isError: item.result.isError } });
 
 /** One item as the stream takes it: what Simple chat does with each kind. */
 export function simpleSource(item: RenderItem): SimpleSource<RenderItem> {

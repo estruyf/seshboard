@@ -73,7 +73,7 @@ import { MAX_TOKENS, MAX_WAKES, WAKE_EVENTS, WORK_MODES, type WakeEvent } from '
 import { CARD_ACTIONS, CARD_ICONS, CARD_KINDS } from './companionCards.ts';
 import { MAX_SOURCE_NOTES, MAX_SOURCE_REPOS, REPO_REACHES, SOURCE_KINDS, SOURCE_LEVELS } from './companionSources.ts';
 import { DUTY_EVENTS, DUTY_OUTCOMES, MAX_DUTY_HOURS, MAX_DUTY_NAME, MAX_DUTY_SENTENCE, MIN_DUTY_HOURS } from './companionDuties.ts';
-import { MAX_CHOICE, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION, MAX_QUESTION_CONTEXT } from './companionQuestion.ts';
+import { MAX_CHOICE, MAX_CHOICE_DETAIL, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION, MAX_QUESTION_CONTEXT, QUESTION_ACTIONS } from './companionQuestion.ts';
 import { CompanionSummary } from './companionSummary.ts';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
@@ -248,7 +248,7 @@ const DutyProposalSchema = z.object({ sentence: z.string(), name: z.string(), wh
 /** A suggestion of its background look. */
 const CompanionSuggestionSchema = z.object({ id: z.string(), companionId: z.string(), projectRoot: z.string().nullable(), text: z.string().max(MAX_SUGGESTION), state: z.enum(['new', 'started', 'not-now', 'never']), createdAt: z.number() });
 /** An open question of a companion's (ask_user, board 17): a card in its job tray. */
-const CompanionQuestionSchema = z.object({ id: z.string(), companionId: z.string(), job: z.string().nullable(), question: z.string().max(MAX_QUESTION), context: z.string().max(MAX_QUESTION_CONTEXT).optional(), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), askedAt: z.number(), state: z.enum(['open', 'later', 'answered']) });
+const CompanionQuestionSchema = z.object({ id: z.string(), companionId: z.string(), job: z.string().nullable(), question: z.string().max(MAX_QUESTION), context: z.string().max(MAX_QUESTION_CONTEXT).optional(), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), details: z.array(z.string().max(MAX_CHOICE_DETAIL)).max(MAX_CHOICES).optional(), recommended: z.number().int().min(0).optional(), askedAt: z.number(), state: z.enum(['open', 'later', 'answered']), laterUntil: z.number().nullable().optional() });
 /** A companion (#424), as the windows show it (`NamedCompanion`). */
 const NamedCompanionSchema = z.object({
   id: z.string(),
@@ -290,6 +290,9 @@ const NamedCompanionSchema = z.object({
   looks: z.array(z.object({ at: z.number(), tokens: z.number().nullable(), suggestions: z.number(), error: z.string().nullable(), cards: z.number().default(0) })),
   suggestions: z.array(CompanionSuggestionSchema),
   questions: z.array(CompanionQuestionSchema),
+  handled: z.array(CompanionQuestionSchema.extend({ answer: z.string().nullable(), handledAt: z.number() })).default([]),
+  later: z.array(z.object({ item: z.string(), until: z.number().nullable() })).default([]),
+  follows: z.record(z.string(), z.boolean()).default({}),
   newsAt: z.number().nullable().optional(),
   appearance: z.enum(['face', 'initial']),
   body: z.enum(COMPANION_BODIES),
@@ -2037,8 +2040,16 @@ export const contract = {
     /** Runs its brief now (Run it now): null when it ran, else why it couldn't (paused, Do not disturb, a usage limit). */
     'companions.lookNow': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ held: z.string().nullable() }) },
     /** Answers a suggestion: Start sends it to the companion, Not now and Never put it away. */
-    /** Answers one of its questions (ask_user): a choice, or `text` in your own words, sends it the answer and the card goes; Not now moves it under Later. */
-    'companions.question': { params: z.object({ id: z.string().min(1).max(100), questionId: z.string().min(1).max(100), action: z.enum(['answer', 'not-now']), choice: z.string().max(MAX_CHOICE).optional(), text: z.string().trim().min(1).max(MAX_OWN_ANSWER).optional() }), result: z.object({}) },
+    /**
+     * Answers one of its questions (ask_user): a choice, or `text` in your own words, sends it the answer and the card goes (a choice with `text`: your note on it).
+     * Not now moves it under Later, Later until a time (`until`), and Open takes it back from there. Dismiss settles it
+     * without an answer, and Edit changes the answer you gave: the companion hears of both.
+     */
+    'companions.question': { params: z.object({ id: z.string().min(1).max(100), questionId: z.string().min(1).max(100), action: z.enum(QUESTION_ACTIONS), choice: z.string().max(MAX_CHOICE).optional(), text: z.string().trim().min(1).max(MAX_OWN_ANSWER).optional(), until: z.number().nullable().optional() }), result: z.object({}) },
+    /** Puts another item of Waiting on you off (`laterKey`): until a time, or until you open it (null). Left out, it waits again. */
+    'companions.later': { params: z.object({ id: z.string().min(1).max(100), item: z.string().min(1).max(600), until: z.number().nullable().optional() }), result: z.object({}) },
+    /** Follows a thread of its chat, or stops following it: only a followed one's replies are new and notify you. */
+    'companions.follow': { params: z.object({ id: z.string().min(1).max(100), root: z.string().min(1).max(200), follow: z.boolean() }), result: z.object({}) },
     'companions.suggestion': { params: z.object({ id: z.string().min(1).max(100), suggestionId: z.string().min(1).max(100), action: z.enum(['start', 'not-now', 'never']) }), result: z.object({}) },
     /** Deletes a companion. Its folder, notes and the sessions it started stay. */
     'companions.remove': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },

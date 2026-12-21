@@ -336,7 +336,10 @@ export function remoteCompanions(
         return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, lane: s.lane, ...(s.summary ? { summary: s.summary } : {}), ...(s.pr ? { pr: s.pr } : {}), ...(followUp ? { followUp } : {}), ...(doneAt !== null ? { doneAt } : {}), ...(s.startedFrom ? { startedFrom: { key: s.startedFrom.key.slice(0, 200), excerpt: s.startedFrom.excerpt.slice(0, 300) } } : {}), ...(computer ? { computer } : {}) };
       }),
       suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
-      questions: (c.questions ?? []).slice(-50).map((q) => ({ id: q.id, job: q.job, question: q.question, ...(q.context ? { context: q.context } : {}), choices: q.choices, askedAt: q.askedAt, later: q.state === 'later' })),
+      questions: (c.questions ?? []).slice(-50).map((q) => ({ id: q.id, job: q.job, question: q.question, ...(q.context ? { context: q.context } : {}), choices: q.choices, ...(q.details ? { details: q.details } : {}), ...(q.recommended === undefined ? {} : { recommended: q.recommended }), askedAt: q.askedAt, later: q.state === 'later', ...(q.laterUntil == null ? {} : { laterUntil: q.laterUntil }) })),
+      ...(c.handled?.length ? { handled: c.handled.slice(0, 50).map((q) => ({ id: q.id, job: q.job, question: q.question, choices: q.choices, answer: q.answer, askedAt: q.askedAt, handledAt: q.handledAt })) } : {}),
+      ...(c.later?.length ? { later: c.later.slice(-200) } : {}),
+      ...(Object.keys(c.follows ?? {}).length ? { follows: c.follows } : {}),
       ...(asks ? { asks } : {}),
       newsAt: c.newsAt ?? null,
       appearance: c.appearance,

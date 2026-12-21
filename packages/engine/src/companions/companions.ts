@@ -146,6 +146,11 @@ import {
   questionLine,
   questionsMeant,
   questionAnswerMessage,
+  questionDismissedMessage,
+  questionEditMessage,
+  HANDLED_MS,
+  type QuestionAction,
+  type QuestionReply,
   ASKED,
   type CompanionQuestion,
   type RuleChoice,
@@ -582,6 +587,9 @@ export class Companions {
       looks: this.deps.store.looksOf(c.id),
       suggestions: this.deps.store.suggestionsOf(c.id).filter((s) => s.state === 'new'),
       questions: this.deps.store.questionsOf(c.id),
+      handled: this.deps.store.handledSince(c.id, this.deps.store.clock() - HANDLED_MS),
+      later: this.deps.store.laterOf(c.id),
+      follows: this.deps.store.followsOf(c.id),
       newsAt: (c.sessionId && this.deps.store.newsIn(c.sessionId)?.at) || null,
       appearance: c.appearance,
       body: c.body,
@@ -1476,6 +1484,7 @@ export class Companions {
    * they end; any other hold skips it to its next time. After sleep, only one late brief runs.
    */
   tick(now: number): void {
+    if (this.deps.store.wakeLater(now)) this.deps.changed();
     for (const companion of this.deps.store.list()) {
       try {
         this.tickDuties(companion, now);
@@ -2359,7 +2368,7 @@ export class Companions {
     if ('error' in ask) return fail(ask.error);
     if (ask.job && !this.deps.store.sessionsOf(companion.id).some((s) => s.sessionId === ask.job && s.kind !== 'own')) return fail(`No session ${ask.job} that you started. Leave out job, or give the id from start_session or list_sessions.`);
     const waiting = sameQuestion(this.deps.store.questionsOf(companion.id), ask);
-    if (waiting) this.deps.store.replaceQuestion(waiting.id, ask.question, ask.choices, ask.context);
+    if (waiting) this.deps.store.replaceQuestion(waiting.id, ask);
     else this.deps.store.addQuestion({ id: randomUUID(), companionId: companion.id, ...ask, askedAt: Date.now() });
     this.deps.changed();
     return { text: ASKED };
@@ -2465,25 +2474,48 @@ export class Companions {
 
   /**
    * You answered one of its questions: a choice, or `text` in your own words, sends it "Answer to “…”: <answer>" (about its
-   * job when it has one) and the card goes; Not now keeps the card, under Later.
+   * job when it has one) and the card goes; Not now and Later keep the card, under Later, until its time or until you
+   * open it. Dismiss settles it without an answer and Edit changes the one you gave: the companion hears of both.
    */
-  async answerQuestion(id: string, questionId: string, action: 'answer' | 'not-now', choice?: string, text?: string): Promise<void> {
+  async answerQuestion(id: string, questionId: string, action: QuestionAction, { choice, text, until }: QuestionReply = {}): Promise<void> {
     const companion = this.deps.store.get(id);
     if (!companion) throw new Error('No such companion.');
-    const question = this.deps.store.questionsOf(id).find((q) => q.id === questionId);
-    if (!question) throw new Error('That question was answered already.');
-    if (action === 'not-now') {
-      this.deps.store.setQuestionState(questionId, 'later');
+    const handled = action === 'edit' ? this.deps.store.handledSince(id, 0).find((q) => q.id === questionId) : undefined;
+    const question = handled ?? this.deps.store.questionsOf(id).find((q) => q.id === questionId);
+    if (!question) throw new Error(action === 'edit' ? 'That answer can no longer be changed.' : 'That question was answered already.');
+    if (action === 'not-now' || action === 'later' || action === 'open') {
+      this.deps.store.setQuestionState(questionId, action === 'open' ? 'open' : 'later', { until: action === 'later' ? (until ?? null) : null });
       this.deps.changed();
       return;
     }
-    const answer = questionAnswer(question, { choice, text });
-    if (answer === null) throw new Error('That is not one of its choices.');
     const started = question.job ? this.deps.store.sessionsOf(id).find((s) => s.sessionId === question.job) : undefined;
     const job = question.job ? { sessionId: question.job, title: started?.title ?? 'A session' } : null;
-    this.deps.store.setQuestionState(questionId, 'answered');
+    if (action === 'dismiss') {
+      this.deps.store.setQuestionState(questionId, 'answered');
+      this.deps.changed();
+      await this.messageFromUser(id, questionDismissedMessage(question, job), null);
+      return;
+    }
+    const answer = questionAnswer(question, { ...(choice === undefined ? {} : { choice }), ...(text === undefined ? {} : { text }) });
+    if (answer === null) throw new Error('That is not one of its choices.');
+    if (handled && handled.answer === answer) return;
+    this.deps.store.setQuestionState(questionId, 'answered', { answer });
     this.deps.changed();
-    await this.messageFromUser(id, questionAnswerMessage(question, answer, job), null);
+    await this.messageFromUser(id, handled ? questionEditMessage(question, handled.answer ?? 'no answer', answer, job) : questionAnswerMessage(question, answer, job), null);
+  }
+
+  /** Puts something else under Waiting on you off (one of its sessions' requests, a review); `until` undefined takes it back. */
+  setLater(id: string, item: string, until: number | null | undefined): void {
+    if (!this.deps.store.get(id)) throw new Error('No such companion.');
+    this.deps.store.setLater(id, item, until);
+    this.deps.changed();
+  }
+
+  /** Follows one of its threads, or stops following it. */
+  setFollow(id: string, root: string, follow: boolean): void {
+    if (!this.deps.store.get(id)) throw new Error('No such companion.');
+    this.deps.store.setFollow(id, root, follow);
+    this.deps.changed();
   }
 
   questionsOf(id: string): CompanionQuestion[] {

@@ -1,4 +1,5 @@
-import { parseGithubBlocks, phoneJobCalls, simpleNotice, simplePrompt, simpleStream, withoutContext, type BlockedNotice, type PhoneJob, type PhoneStartedSession, type PlainJob, type PlainPlaces, type RemoteCompanion, type SimpleQuestion, type SimpleRow, type SimpleSource } from '@seshboard/protocol/remote-client';
+import { choicesInOrder, parseGithubBlocks, readThreads, simpleNotice, simplePrompt, simpleStream, withoutContext, type BlockedNotice, type PhoneJob, type PlainJob, type PlainPlaces, type RemoteCompanion, type SimpleQuestion, type SimpleRow, type SimpleSource } from '@seshboard/protocol/remote-client';
+import { chatItems, stepKey, threadJobs, type Results } from './chatItems.ts';
 import { phoneJobState } from './companionReplies.ts';
 import type { TranscriptItem } from './steps.ts';
 
@@ -10,11 +11,6 @@ import type { TranscriptItem } from './steps.ts';
 /** What a row draws: an item of the conversation (a run's steps one by one), or what Seshboard stopped. */
 export type SimplePhoneItem = TranscriptItem | { kind: 'blocked'; key: string; notice: BlockedNotice };
 export type SimplePhoneRow = SimpleRow<SimplePhoneItem>;
-
-type Results = ReadonlyMap<string, { text: string; isError: boolean }>;
-
-/** A session that waits in the queue, until it starts: known by the call that asked for it. */
-const QUEUED = 'queued:';
 
 /** What your message says in its bubble: your words, without what Seshboard put around them. Null for one that isn't yours. */
 export function simpleWords(item: Extract<TranscriptItem, { kind: 'message' }>): { text: string; pictures: number; attached: string[] } | null {
@@ -56,8 +52,6 @@ function sourcesOf(item: TranscriptItem, results: Results, at: number | null, bl
   }
 }
 
-const stepKey = (run: string, index: number) => `${run}#${index}`;
-
 export interface SimplePhoneOptions {
   companion: Pick<RemoteCompanion, 'started' | 'startedSessions' | 'questions'>;
   results: Results;
@@ -71,35 +65,18 @@ export interface SimplePhoneOptions {
 /** The conversation as rows, and the sessions that still wait in the queue, by their job id. */
 export function simplePhoneRows(items: readonly TranscriptItem[], options: SimplePhoneOptions): { rows: SimplePhoneRow[]; queued: ReadonlyMap<string, string> } {
   const { companion, results } = options;
-  const known: readonly PhoneStartedSession[] = companion.startedSessions ?? [];
-  const calls = phoneJobCalls(items, companion.started, results, known);
-  const jobs = new Map<string, string>();
-  const queued = new Map<string, string>();
-  for (const item of items) {
-    if (item.kind !== 'run') continue;
-    item.steps.forEach((step, i) => {
-      if (step.type !== 'tool_use') return;
-      const title = calls.queued.get(step.id);
-      const job = calls.begun.get(step.id) ?? (title !== undefined ? QUEUED + step.id : null);
-      if (job) jobs.set(stepKey(item.key, i), job);
-      if (title !== undefined) queued.set(QUEUED + step.id, title);
-    });
-  }
-  // Older pages come on request: a job from before what is loaded has its line there, not at the top of this one.
-  const from = items.map((item) => options.timeOf(item.key)).find((at) => at !== null) ?? Infinity;
-  const called = new Set(jobs.values());
+  const asks = readThreads(chatItems(items, results, options.timeOf), threadJobs(companion));
   const blocked = new Map(options.blocked.map((notice) => [notice.callId, notice]));
   const rows = simpleStream(
     items.flatMap((item) => sourcesOf(item, results, options.timeOf(item.key), blocked)),
     {
       places: options.places,
       opened: options.opened,
-      jobs,
-      looseJobs: known.filter((s) => !called.has(s.id) && s.startedAt >= from).map((s) => ({ id: s.id, at: s.startedAt })),
-      questions: (companion.questions ?? []).map((q): SimpleQuestion => ({ ...q })),
+      asks,
+      questions: (companion.questions ?? []).map((q): SimpleQuestion => ({ ...q, choices: choicesInOrder(q) })),
     },
   );
-  return { rows, queued };
+  return { rows, queued: new Map([...asks.queued].map(([id, start]) => [id, start.title])) };
 }
 
 /** A job's status line on the phone: from the list, a queued start, or what the computer heard of one that runs elsewhere. */

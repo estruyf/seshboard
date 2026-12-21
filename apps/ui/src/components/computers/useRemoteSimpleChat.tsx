@@ -1,7 +1,8 @@
 import { useMemo, type ReactNode } from 'react';
-import { simplePrompt, simpleQuestions, VISUAL_TOOL, type CompanionCard, type Computer, type Contract, type PlainPlaces, type RemoteCompanion, type RemoteMessage, type RemoteSession, type RpcClient } from '@seshboard/protocol/client';
+import { readThreads, simplePrompt, simpleQuestions, VISUAL_TOOL, type CompanionCard, type Computer, type Contract, type PlainPlaces, type RemoteCompanion, type RemoteMessage, type RemoteSession, type RpcClient } from '@seshboard/protocol/client';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { CanvasChangeCard } from '../canvas/CanvasChangeCard.tsx';
+import { chatItems, threadJobs } from '../companions/chatItems.ts';
 import { isQueuedJob, QUEUED_JOB } from '../companions/companionJobs.ts';
 import { CompanionCardView } from '../companions/CompanionCardView.tsx';
 import type { SimpleChatValue, SimpleJob } from '../simple/SimpleChatContext.ts';
@@ -63,11 +64,13 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
     if (!on) return null;
     const from = items.find((item) => item.at !== null)?.at ?? Infinity;
     const timed = cards.filter((card) => card.at >= from).map((card) => ({ kind: 'companion-card' as const, key: `companion-card:${card.id}`, at: card.at, card }));
-    return simpleItems(withTimed(withBlockedCards([...items], blockedNotices(messages)), timed), {
+    const flow = withTimed(withBlockedCards([...items], blockedNotices(messages)), timed);
+    // The conversation names each session by the id it has on that computer.
+    const known = model && threadJobs(model.started).map((job) => ({ ...job, sessionId: model.raw.get(job.id)! }));
+    return simpleItems(flow, {
       places,
       opened: turns.opened,
-      jobs: model?.calls,
-      looseJobs: model?.loose.filter((job) => job.at >= from),
+      ...(known ? { asks: readThreads(chatItems(flow), known) } : {}),
       questions: simpleQuestions(model?.questions ?? []),
     });
   }, [on, items, cards, messages, places, turns.opened, model]);

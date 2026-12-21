@@ -225,6 +225,13 @@ export const REMOTE_FEATURE_COMPANION_OWN_ANSWER = 'companion-own-answer';
 export const REMOTE_FEATURE_COMPANION_SIMPLE = 'companion-simple';
 
 /**
+ * A companion's chat as threads: what you answered, put off and follow comes with the companion, `companion.question`
+ * takes Later, Dismiss and Edit, and `companion.later` and `companion.follow` work. Without it, a phone or a computer
+ * shows the threads (they come from the conversation) and leaves those out.
+ */
+export const REMOTE_FEATURE_COMPANION_THREADS = 'companion-threads';
+
+/**
  * In `hello`'s `features`: `session.message` takes `approval`, a relayed approval (`on_behalf_of_user`) the user allowed
  * on the calling computer. This computer takes it only for a session that asking agent started here, at the Message
  * level with the policy's `relayApprovals`, and writes the header itself. Without it, the calling computer refuses

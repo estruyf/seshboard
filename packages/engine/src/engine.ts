@@ -4812,7 +4812,9 @@ export function createEngine(options: EngineOptions): Engine {
         },
         notes: (id, path) => companions.notes(id, path),
         answer: (id, suggestionId, action) => companions.answer(id, suggestionId, action),
-        answerQuestion: (id, questionId, action, choice, text) => companions.answerQuestion(id, questionId, action, choice, text),
+        answerQuestion: (id, questionId, action, reply) => companions.answerQuestion(id, questionId, action, reply),
+        setLater: (id, item, until) => companions.setLater(id, item, until),
+        setFollow: (id, root, follow) => companions.setFollow(id, root, follow),
         asks: (sessionId) => companions.asks(sessionId),
         relays: (sessionId) => companions.relays(sessionId),
         seen: (id) => companions.seen(id),
@@ -6741,9 +6743,17 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('NOT_FOUND', (error as Error).message);
       }
     },
-    'companions.question': async ({ id, questionId, action, choice, text }) => {
+    'companions.later': ({ id, item, until }) => {
+      companions.setLater(id, item, until);
+      return {};
+    },
+    'companions.follow': ({ id, root, follow }) => {
+      companions.setFollow(id, root, follow);
+      return {};
+    },
+    'companions.question': async ({ id, questionId, action, ...reply }) => {
       try {
-        await companions.answerQuestion(id, questionId, action, choice, text);
+        await companions.answerQuestion(id, questionId, action, reply);
       } catch (error) {
         throw new RpcError('INVALID', (error as Error).message);
       }

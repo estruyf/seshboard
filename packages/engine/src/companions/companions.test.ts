@@ -793,17 +793,17 @@ describe('Companions: ask_user, its open questions (board 17)', () => {
     await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
     await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push to dev', 'Keep it local'], job: 'worker-1' });
     const [question] = companions.infos()[0]!.questions;
-    await expect(companions.answerQuestion(id, question!.id, 'answer', 'Delete it all')).rejects.toThrow('not one of its choices');
-    await companions.answerQuestion(id, question!.id, 'answer', 'Push to dev');
+    await expect(companions.answerQuestion(id, question!.id, 'answer', { choice: 'Delete it all' })).rejects.toThrow('not one of its choices');
+    await companions.answerQuestion(id, question!.id, 'answer', { choice: 'Push to dev' });
     const message = sent.at(-1)!;
     expect(message.sessionId).toBe('own-1');
     expect(message.text).toContain('About the job "Fix login" (session worker-1): <!-- reply-to job=worker-1 -->');
     expect(message.text).toContain('Answer to “Push Fix login to dev?”: Push to dev');
     expect(companions.infos()[0]!.questions).toEqual([]);
-    await expect(companions.answerQuestion(id, question!.id, 'answer', 'Push to dev')).rejects.toThrow('answered already');
+    await expect(companions.answerQuestion(id, question!.id, 'answer', { choice: 'Push to dev' })).rejects.toThrow('answered already');
     // About no job: the answer alone.
     await companions.run(id, 'own-1', 'ask_user', { question: 'Look again tomorrow?', choices: ['Yes'] });
-    await companions.answerQuestion(id, companions.infos()[0]!.questions[0]!.id, 'answer', 'Yes');
+    await companions.answerQuestion(id, companions.infos()[0]!.questions[0]!.id, 'answer', { choice: 'Yes' });
     expect(sent.at(-1)!.text).toContain('Answer to “Look again tomorrow?”: Yes');
     expect(sent.at(-1)!.text).not.toContain('reply-to');
   });
@@ -822,14 +822,50 @@ describe('Companions: ask_user, its open questions (board 17)', () => {
     expect(companions.infos()[0]!.questions).toHaveLength(1);
   });
 
+  it('puts a question off until a time, dismisses one, and changes an answer', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create(DRAFT);
+    const info = () => companions.infos()[0]!;
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Which plan?', choices: ['Short', 'Long'], details: ['Two weeks', ''], recommended: 1 });
+    const { id: ask } = info().questions[0]!;
+    expect(info().questions[0]).toMatchObject({ details: ['Two weeks', ''], recommended: 1 });
+    const until = Date.now() + 60_000;
+    await companions.answerQuestion(id, ask, 'later', { until });
+    companions.tick(until - 1);
+    expect(info().questions).toMatchObject([{ state: 'later', laterUntil: until }]);
+    companions.tick(until);
+    expect(info().questions).toMatchObject([{ state: 'open', laterUntil: until }]);
+    await companions.answerQuestion(id, ask, 'answer', { choice: 'Short', text: 'No hills' });
+    expect(sent.at(-1)!.text).toBe('Answer to “Which plan?”: Short. No hills');
+    expect(info()).toMatchObject({ questions: [], handled: [{ id: ask, answer: 'Short. No hills' }] });
+    await companions.answerQuestion(id, ask, 'edit', { choice: 'Long' });
+    expect(sent.at(-1)!.text).toBe('New answer to “Which plan?”: Long\n\n(I first said: Short. No hills)');
+    await companions.run(id, 'own-1', 'ask_user', { question: 'Rest day?', choices: ['Yes'] });
+    await companions.answerQuestion(id, info().questions[0]!.id, 'dismiss');
+    expect(sent.at(-1)!.text).toContain('Dismissed “Rest day?”');
+    expect(info().handled).toMatchObject([{ question: 'Rest day?', answer: null }, { answer: 'Long' }]);
+  });
+
+  it('puts another item off until its time, and keeps the threads you follow', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create(DRAFT);
+    companions.setLater(id, 'worker-1:review', 5_000);
+    companions.setLater(id, 'worker-2:p1', null);
+    companions.setFollow(id, 'm1', false);
+    expect(companions.infos()[0]).toMatchObject({ later: [{ item: 'worker-1:review', until: 5_000 }, { item: 'worker-2:p1', until: null }], follows: { m1: false } });
+    companions.tick(5_000);
+    companions.setLater(id, 'worker-2:p1', undefined);
+    expect(companions.infos()[0]!.later).toEqual([]);
+  });
+
   it('sends an answer in your own words as a choice goes, tagged with its job', async () => {
     const { companions, sent } = setup();
     const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
     await companions.run(id, 'own-1', 'start_session', { title: 'Fix login', prompt: 'Fix it' });
     await companions.run(id, 'own-1', 'ask_user', { question: 'Push Fix login to dev?', choices: ['Push to dev'], job: 'worker-1' });
     const ask = companions.infos()[0]!.questions[0]!.id;
-    await expect(companions.answerQuestion(id, ask, 'answer', undefined, '  ')).rejects.toThrow('not one of its choices');
-    await companions.answerQuestion(id, ask, 'answer', undefined, ' Only after the beta ');
+    await expect(companions.answerQuestion(id, ask, 'answer', { text: '  ' })).rejects.toThrow('not one of its choices');
+    await companions.answerQuestion(id, ask, 'answer', { text: ' Only after the beta ' });
     expect(sent.at(-1)!.text).toContain('reply-to job=worker-1');
     expect(sent.at(-1)!.text).toContain('Answer to “Push Fix login to dev?”: Only after the beta');
     expect(companions.infos()[0]!.questions).toEqual([]);
@@ -841,7 +877,7 @@ describe('Companions: ask_user, its open questions (board 17)', () => {
     await companions.run(id, 'own-1', 'start_session', { project: 'app', computer: 'mystic', title: 'Win fix', prompt: 'Go' });
     expect(await companions.run(id, 'own-1', 'ask_user', { question: 'Push the Win fix?', choices: ['Push'], job: 'remote:m:x1' })).toEqual({ text: expect.stringMatching(/^Asked/) });
     expect((await companions.run(id, 'own-1', 'list_sessions', {})).text).toContain('“Push the Win fix?” (about remote:m:x1)');
-    await companions.answerQuestion(id, companions.infos()[0]!.questions[0]!.id, 'answer', undefined, 'Wait for CI');
+    await companions.answerQuestion(id, companions.infos()[0]!.questions[0]!.id, 'answer', { text: 'Wait for CI' });
     expect(sent.at(-1)!.text).toContain('About the job "Win fix" (session remote:m:x1): <!-- reply-to job=remote:m:x1 -->');
     expect(sent.at(-1)!.text).toContain('Answer to “Push the Win fix?”: Wait for CI');
   });
@@ -864,7 +900,7 @@ describe('Companions: ask_user, its open questions (board 17)', () => {
     await close({ question: about.id, reason: 'pushed' });
     expect(companions.infos()[0]!.questions).toMatchObject([{ job: null, question: 'Push Fix login to dev?' }]);
     expect(sent).toHaveLength(before);
-    await expect(companions.answerQuestion(id, about.id, 'answer', 'Push')).rejects.toThrow('answered already');
+    await expect(companions.answerQuestion(id, about.id, 'answer', { choice: 'Push' })).rejects.toThrow('answered already');
   });
 
   it('shows the companion its open questions: in list_sessions, and in the update of the session they are about', async () => {

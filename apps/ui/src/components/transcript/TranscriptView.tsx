@@ -7,7 +7,7 @@ import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, parseAgentMessage, parseSessionUpdate, pathInside, projectPrBase, PROVIDER_NAMES, simpleQuestions, type CanvasChangeCall, type CanvasChangeStep, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
+import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, parseAgentMessage, parseSessionUpdate, pathInside, projectPrBase, PROVIDER_NAMES, readThreads, simpleQuestions, type CanvasChangeCall, type CanvasChangeStep, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
@@ -139,7 +139,8 @@ import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts'
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { useCompanionCards } from '../../state/companionCardsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
-import { aboutJobs, askedIn, isQueuedJob, jobStarts, jobTags, queuedStarts, QUEUED_JOB, startedSessions, turnWork } from '../companions/companionJobs.ts';
+import { aboutJobs, askedIn, isQueuedJob, jobStarts, jobTags, queuedStarts, QUEUED_JOB, turnWork } from '../companions/companionJobs.ts';
+import { chatItems, threadJobs } from '../companions/chatItems.ts';
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { answerQuotes, chatJobs, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadDraft } from '../companions/companionReplyState.ts';
 import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
@@ -1074,18 +1075,14 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const questions = chatCompanion?.questions;
   const simpleView = useMemo(() => {
     if (!simple) return null;
-    const calls = new Map([...startedSessions(items, started ?? [])].map(([index, job]) => [items[index]!.key, job]));
-    for (const key of jobs?.queued.keys() ?? []) calls.set(key, `${QUEUED_JOB}${key}`);
-    const called = new Set(calls.values());
-    const from = items.find((item) => item.at !== null)?.at ?? Infinity;
-    return simpleItems(withTimed(withCompanionAsks(withBlockedCards(items, blocked), companionAsks), [...inlineItems, ...cardItems]), {
+    const flow = withTimed(withCompanionAsks(withBlockedCards(items, blocked), companionAsks), [...inlineItems, ...cardItems]);
+    return simpleItems(flow, {
       places: simplePlaces,
       opened: openTurns.opened,
-      jobs: calls,
-      looseJobs: (started ?? []).filter((s) => !called.has(s.sessionId) && s.startedAt >= from).map((s) => ({ id: s.sessionId, at: s.startedAt })),
+      ...(started ? { asks: readThreads(chatItems(flow), threadJobs(started)) } : {}),
       questions: simpleQuestions(questions ?? []),
     });
-  }, [simple, items, started, jobs, blocked, companionAsks, inlineItems, cardItems, simplePlaces, openTurns.opened, questions]);
+  }, [simple, items, started, blocked, companionAsks, inlineItems, cardItems, simplePlaces, openTurns.opened, questions]);
   const renderItems = simpleView?.items ?? overview?.general ?? allRenderItems;
   const threadJob = useCompanionThread((s) => (chatCompanion ? (s.open[sessionId] ?? null) : null));
   const seen = useCompanionSeen(chatCompanion?.id ?? null);

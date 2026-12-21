@@ -6,8 +6,9 @@
 
 import { parseAgentMessage } from './agentMessage.ts';
 import { canvasChangeOf, type CanvasChange } from './canvasChange.ts';
+import { answeredQuestion, type ChatThreads } from './companionAsks.ts';
 import type { JobFilterState } from './companionJobFilter.ts';
-import { normalizeQuestion, type CompanionQuestion } from './companionQuestion.ts';
+import { choicesInOrder, normalizeQuestion, type CompanionQuestion } from './companionQuestion.ts';
 import { parseCompanionReply } from './companionReply.ts';
 import { COMPANION_GREETING } from './companions.ts';
 import { parseSessionUpdate } from './orchestrator.ts';
@@ -228,8 +229,9 @@ export const TRY_AGAIN = 'Try again';
  */
 export function simplePrompt(text: string): string | null {
   if (text.trim() === COMPANION_GREETING || parseSessionUpdate(text) || parseAgentMessage(text)) return null;
-  const said = parseCompanionReply(text)?.text ?? text;
-  return /^Answer to “[^\n]*?”: ([\s\S]+)$/.exec(said)?.[1] ?? said;
+  const answered = answeredQuestion(text);
+  if (answered) return answered.answer ?? 'Dismissed';
+  return parseCompanionReply(text)?.text ?? text;
 }
 
 const COMPACTED = new Set(['Conversation compacted', 'Compacted while idle']);
@@ -296,7 +298,8 @@ export type SimpleRow<T> =
   | { kind: 'keep'; key: string; at: number | null; item: T }
   /** A question in a bubble; `open` while it waits, with its choices as chips. */
   | { kind: 'question'; key: string; at: number | null; text: string; open: SimpleQuestion | null; turn: string; first: boolean; face: boolean; job: string | null }
-  | { kind: 'job'; key: string; at: number | null; job: string }
+  /** `root`: the message its work hangs off (`companionAsks`), the same one its thread has in Detailed. */
+  | { kind: 'job'; key: string; at: number | null; job: string; root: string | null }
   | { kind: 'change'; key: string; at: number | null; call: CanvasChangeCall }
   /** A turn you opened with Details: everything it did, as Detailed shows it. */
   | { kind: 'details'; key: string; at: number | null; turn: string; items: T[] };
@@ -305,10 +308,8 @@ export interface SimpleStreamOptions {
   places: PlainPlaces;
   /** The turns you opened with Details, by the turn's key. */
   opened?: ReadonlySet<string>;
-  /** The sessions each start_session call started, by the call's item key. */
-  jobs?: ReadonlyMap<string, string>;
-  /** Jobs no call in this conversation started (a duty's, or one before it): shown where they began. */
-  looseJobs?: ReadonlyArray<{ id: string; at: number }>;
+  /** A companion's sessions and the messages they hang off, as its threads have them; none for a plain session. */
+  asks?: Pick<ChatThreads, 'starts' | 'rootOf' | 'loose'>;
   /** Its questions that still wait for you. */
   questions?: readonly SimpleQuestion[];
 }
@@ -354,7 +355,7 @@ export function simpleStream<T>(sources: readonly SimpleSource<T>[], options: Si
       if (source.as === 'work') {
         const tool = source.tool;
         if (!tool) continue;
-        const job = options.jobs?.get(source.key);
+        const job = options.asks?.starts.get(source.key);
         if (job) jobsHere.push({ job, after: rows.length, key: source.key, at: source.at });
         const changed = canvasChangeCall(tool);
         if (changed) {
@@ -386,7 +387,7 @@ export function simpleStream<T>(sources: readonly SimpleSource<T>[], options: Si
       const next = rows.findIndex((row, i) => i >= after && row.kind === 'bubble' && row.side === 'companion');
       let place = next < 0 ? after : next + 1;
       while (next < 0 && rows[place]?.kind === 'plain') place++;
-      rows.splice(place, 0, { kind: 'job', key: `job:${job}:${callKey}`, at, job });
+      rows.splice(place, 0, { kind: 'job', key: `job:${job}:${callKey}`, at, job, root: options.asks?.rootOf.get(job) ?? null });
     }
     // Details sit on the turn's last bubble, or its last plain line when it has no words.
     let carrier = rows.findLastIndex((row) => row.kind === 'bubble' && row.side === 'companion');
@@ -401,11 +402,17 @@ export function simpleStream<T>(sources: readonly SimpleSource<T>[], options: Si
     }
     out.push(...rows);
   }
-  // A question no call here asked (a duty's run asked it), and a job none started: by time.
-  const loose: Array<SimpleRow<T> & { at: number }> = [
-    ...waiting.map((q) => ({ kind: 'question' as const, key: `question:${q.id}`, at: q.askedAt, text: q.question, open: q, turn: '', first: false, face: false, job: q.job })),
-    ...(options.looseJobs ?? []).map((job) => ({ kind: 'job' as const, key: `job:${job.id}`, at: job.at, job: job.id })),
-  ].sort((a, b) => a.at - b.at);
+  // A job no call here started goes under the message it hangs off; one from before this conversation has none, and no line.
+  for (const job of options.asks?.loose ?? []) {
+    if (job.root === null) continue;
+    const root = out.findIndex((row) => row.key === job.root);
+    const row = { kind: 'job' as const, key: `job:${job.id}`, at: job.at, job: job.id, root: job.root };
+    let place = root < 0 ? out.length : root + 1;
+    while (out[place]?.kind === 'job') place++;
+    out.splice(place, 0, row);
+  }
+  // A question no call here asked (a duty's run asked it): by time.
+  const loose = waiting.map((q) => ({ kind: 'question' as const, key: `question:${q.id}`, at: q.askedAt, text: q.question, open: q, turn: '', first: false, face: false, job: q.job }));
   return withFaces(mergeByTime(out, loose));
 }
 
@@ -439,7 +446,7 @@ function withFaces<T>(rows: Array<SimpleRow<T>>): Array<SimpleRow<T>> {
 
 /** A companion's waiting questions (open, or put off with Not now) as the stream takes them. */
 export const simpleQuestions = (questions: readonly CompanionQuestion[]): SimpleQuestion[] =>
-  questions.filter((q) => q.state !== 'answered').map((q) => ({ id: q.id, question: q.question, context: q.context, choices: q.choices, job: q.job, askedAt: q.askedAt, later: q.state === 'later' }));
+  questions.filter((q) => q.state !== 'answered').map((q) => ({ id: q.id, question: q.question, context: q.context, choices: choicesInOrder(q), job: q.job, askedAt: q.askedAt, later: q.state === 'later' }));
 
 /** The last thing the companion said, when nothing of yours came after it: where the suggested reply goes. */
 export function suggestionRow<T>(rows: ReadonlyArray<SimpleRow<T>>): string | null {

@@ -4,7 +4,7 @@ import type { CompanionSuggestion, LookSchedule } from './companionLook.ts';
 import type { CompanionWork } from './companionWork.ts';
 import type { SourceView } from './companionSources.ts';
 import type { DutyView } from './companionDuties.ts';
-import { MAX_CHOICE, MAX_CHOICES, MAX_QUESTION, MAX_QUESTION_CONTEXT, type CompanionQuestion } from './companionQuestion.ts';
+import { MAX_CHOICE, MAX_CHOICE_DETAIL, MAX_CHOICES, MAX_QUESTION, MAX_QUESTION_CONTEXT, type CompanionQuestion, type HandledQuestion, type WaitingLater } from './companionQuestion.ts';
 import { COMPANION_SIMPLE_CHAT, companionCanvasAbout, companionCanvasLine, type ChatStyle, type CompanionCanvas } from './companionChat.ts';
 import { NOTE_FILE_MAX, NOTE_FILES_MAX, NOTES_INDEX_MAX } from './companionNotes.ts';
 
@@ -115,6 +115,12 @@ export interface NamedCompanion {
   suggestions: CompanionSuggestion[];
   /** Its unanswered questions (ask_user), oldest first. */
   questions: CompanionQuestion[];
+  /** The questions you answered or dismissed in the last day, newest first: Edit changes an answer. */
+  handled?: HandledQuestion[];
+  /** What else you put off under Waiting on you: one of its sessions' requests or a review, by `laterKey`. */
+  later?: WaitingLater[];
+  /** The threads you follow or stopped following yourself, by their root's key. */
+  follows?: Record<string, boolean>;
   /** When it last put a card in its chat on its own that still stands (its brief, an event, a draft); null for none. */
   newsAt?: number | null;
   /** How it looks (`companionFaces.ts`): a face with a body, or the initial; its colour; how it writes. */
@@ -556,6 +562,8 @@ export const COMPANION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
         question: text('The question, in one sentence', MAX_QUESTION),
         context: text('One sentence explaining why you are asking and what the decision affects.', MAX_QUESTION_CONTEXT),
         choices: { type: 'array', minItems: 1, maxItems: MAX_CHOICES, items: { type: 'string', maxLength: MAX_CHOICE }, description: 'One to three short button labels, the default action first, such as ["Push to dev", "Keep it local"]' },
+        details: { type: 'array', maxItems: MAX_CHOICES, items: { type: 'string', maxLength: MAX_CHOICE_DETAIL }, description: 'What each choice means, in one short line, in the order of the choices ("" for none).' },
+        recommended: { type: 'integer', minimum: 0, maximum: MAX_CHOICES - 1, description: 'The index of the choice you recommend (0 for the first). Leave out without a preference.' },
         job: text('The id of the session it is about, when it is about one you started. Leave out otherwise.'),
       },
       required: ['question', 'choices'],

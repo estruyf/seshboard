@@ -39,7 +39,8 @@ export { agentMessageSender, approvalNote, parseAgentMessage, type AgentMessageA
 export { parseCompanionReply, replyExcerpt, writeCompanionReply, type CompanionReply, type ReplyJob, type ReplyTarget } from './companionReply.ts';
 export { matchQueuedStarts, queuedStartTitle, type QueuedCandidate } from './companionQueuedStart.ts';
 export { companionNameError, MAX_COMPANION_NAME } from './companions.ts';
-export { MAX_OWN_ANSWER, type CompanionQuestion } from './companionQuestion.ts';
+export { choicesInOrder, MAX_OWN_ANSWER, type CompanionQuestion } from './companionQuestion.ts';
+export { parsePeerMessage } from './peerMessage.ts';
 export { AVATAR_STATE_WORDS, avatarState, facePaint, faceSvg, faceSvgContent, isCompanionBody, isCompanionColor, COMPANION_COLORS, JOB_LANES, laneColor, type AvatarState, type AvatarSize, type CompanionAppearance, type CompanionBody, type CompanionColor } from './companionFaces.ts';
 export { readIndex } from './companionNotes.ts';
 export { jobMatches, jobStatusWord, JOB_STATE_WORD, type JobFilterItem, type JobFilterState } from './companionJobFilter.ts';
@@ -69,3 +70,4 @@ export { jobPrLabel, type JobPr } from './jobPr.ts';
 export { CHAT_STYLE_TEXT, type ChatStyle } from './companionChat.ts';
 export type { CanvasChange, CanvasChangeLine, CanvasChangeStep } from './canvasChange.ts';
 export * from './simpleChat.ts';
+export * from './companionAsks.ts';
