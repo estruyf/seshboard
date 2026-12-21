@@ -1,9 +1,8 @@
 import { useMemo, type ReactNode } from 'react';
-import { readThreads, simplePrompt, simpleQuestions, VISUAL_TOOL, type CompanionCard, type Computer, type Contract, type PlainPlaces, type RemoteCompanion, type RemoteMessage, type RemoteSession, type RpcClient } from '@seshboard/protocol/client';
+import { isQueuedJob, readThreads, simplePrompt, simpleQuestions, VISUAL_TOOL, type CompanionCard, type Computer, type Contract, type PlainPlaces, type RemoteCompanion, type RemoteMessage, type RemoteSession, type RpcClient } from '@seshboard/protocol/client';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { CanvasChangeCard } from '../canvas/CanvasChangeCard.tsx';
-import { chatItems, threadJobs } from '../companions/chatItems.ts';
-import { isQueuedJob, QUEUED_JOB } from '../companions/companionJobs.ts';
+import { chatItems } from '../companions/chatItems.ts';
 import { CompanionCardView } from '../companions/CompanionCardView.tsx';
 import type { SimpleChatValue, SimpleJob } from '../simple/SimpleChatContext.ts';
 import { SimpleBubble, SimpleRowView } from '../simple/SimpleRows.tsx';
@@ -14,28 +13,12 @@ import { blockedNotices } from '@seshboard/protocol/bridge';
 import { withBlockedCards, withTimed, type DisplayItem, type RenderItem } from '../transcript/displayItems.ts';
 import { TurnMetaLine } from '../transcript/TurnMeta.tsx';
 import { callComputer } from './callComputer.ts';
-import type { RemoteTool } from './computerSessions.ts';
 import { cardCompanionOf, RemoteCardHandlers } from './RemoteCompanionCards.tsx';
-import type { remoteInbox } from './remoteInbox.ts';
+import { remoteToolOf } from './remoteJobs.ts';
+import type { RemoteSimpleJobs } from './useRemoteDetailed.tsx';
 import { RemoteText } from './RemoteText.tsx';
 import { RemoteToolList } from './RemoteToolList.tsx';
 import { RemoteVisual } from '../transcript/RemoteVisual.tsx';
-
-/** What the companion's chat on that computer says about its jobs and questions (`useRemoteInbox` in Simple chat). */
-export interface RemoteSimpleJobs {
-  model: ReturnType<typeof remoteInbox>;
-  open(key: string): void;
-  openSession(key: string): void;
-}
-
-const remoteTool = (item: Extract<DisplayItem, { kind: 'tool' }>): RemoteTool => ({
-  id: item.id,
-  name: item.name,
-  input: item.input,
-  truncated: item.inputTruncated,
-  failed: item.result?.isError === true,
-  result: item.result && { text: item.result.text, isError: item.result.isError, truncated: item.result.truncated },
-});
 
 /**
  * Simple chat for a session on another computer: the same rows as a chat here (`simpleItems`), drawn as remote text and
@@ -65,12 +48,10 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
     const from = items.find((item) => item.at !== null)?.at ?? Infinity;
     const timed = cards.filter((card) => card.at >= from).map((card) => ({ kind: 'companion-card' as const, key: `companion-card:${card.id}`, at: card.at, card }));
     const flow = withTimed(withBlockedCards([...items], blockedNotices(messages)), timed);
-    // The conversation names each session by the id it has on that computer.
-    const known = model && threadJobs(model.started).map((job) => ({ ...job, sessionId: model.raw.get(job.id)! }));
     return simpleItems(flow, {
       places,
       opened: turns.opened,
-      ...(known ? { asks: readThreads(chatItems(flow), known) } : {}),
+      ...(model ? { asks: readThreads(chatItems(flow), model.threadJobs) } : {}),
       questions: simpleQuestions(model?.questions ?? []),
     });
   }, [on, items, cards, messages, places, turns.opened, model]);
@@ -80,7 +61,7 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
   const now = Date.now();
   const jobOf = (id: string): SimpleJob | null => {
     if (isQueuedJob(id)) {
-      const title = model?.queued.get(id.slice(QUEUED_JOB.length))?.title;
+      const title = jobs?.queued.get(id)?.title;
       return title === undefined ? null : { id, title, state: 'running', failed: false, at: now };
     }
     const job = model?.jobs.get(id);
@@ -96,7 +77,7 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
     toggleTurn,
     suggestion,
     jobOf,
-    openJob: (id) => jobs?.open(id),
+    openJob: (id) => jobs?.openSession(id),
     jobAsk: (id) => jobs && <SimpleJobAsk chatSessionId={rowId} job={id} onOpenSession={jobs.openSession} />,
     answer: async (asked, choice) => {
       if (!companion) return;
@@ -107,7 +88,7 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
     now,
   };
   const renderTurn = (turn: string, steps: readonly unknown[]) => {
-    const tools = (steps as readonly RenderItem[]).flatMap((item) => (item.kind === 'tool' ? [remoteTool(item)] : []));
+    const tools = (steps as readonly RenderItem[]).flatMap((item) => (item.kind === 'tool' ? [remoteToolOf(item)] : []));
     const said = view.rows.findLast((row) => row.kind === 'bubble' && row.side === 'companion' && row.turn === turn);
     return (
       <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
@@ -141,7 +122,7 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
       case 'blocked':
         return <BlockedCard notice={item.notice} sessionId={rowId} />;
       case 'tool':
-        return item.name === VISUAL_TOOL ? <RemoteVisual id={item.id} input={item.input} truncated={item.inputTruncated} failed={item.result?.isError === true} sessionId={rowId} /> : <RemoteToolList tools={[remoteTool(item)]} />;
+        return item.name === VISUAL_TOOL ? <RemoteVisual id={item.id} input={item.input} truncated={item.inputTruncated} failed={item.result?.isError === true} sessionId={rowId} /> : <RemoteToolList tools={[remoteToolOf(item)]} />;
       default:
         return null;
     }

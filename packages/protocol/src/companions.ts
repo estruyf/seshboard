@@ -5,6 +5,7 @@ import type { CompanionWork } from './companionWork.ts';
 import type { SourceView } from './companionSources.ts';
 import type { DutyView } from './companionDuties.ts';
 import { MAX_CHOICE, MAX_CHOICE_DETAIL, MAX_CHOICES, MAX_QUESTION, MAX_QUESTION_CONTEXT, type CompanionQuestion, type HandledQuestion, type WaitingLater } from './companionQuestion.ts';
+import { waitingCount, waitingList, type DecisionCard } from './companionWaiting.ts';
 import { COMPANION_SIMPLE_CHAT, companionCanvasAbout, companionCanvasLine, type ChatStyle, type CompanionCanvas } from './companionChat.ts';
 import { NOTE_FILE_MAX, NOTE_FILES_MAX, NOTES_INDEX_MAX } from './companionNotes.ts';
 
@@ -119,6 +120,8 @@ export interface NamedCompanion {
   handled?: HandledQuestion[];
   /** What else you put off under Waiting on you: one of its sessions' requests or a review, by `laterKey`. */
   later?: WaitingLater[];
+  /** Its open cards that ask you to decide (a proposed duty, a change to one), oldest first: they wait for you as a question does. */
+  decides?: DecisionCard[];
   /** The threads you follow or stopped following yourself, by their root's key. */
   follows?: Record<string, boolean>;
   /** When it last put a card in its chat on its own that still stands (its brief, an event, a draft); null for none. */
@@ -178,11 +181,12 @@ export interface CompanionDraft {
 }
 
 /**
- * Whether a companion waits for your answer itself, so its row, its face and the phone say it needs you: an open question
- * (ask_user; one put off with Not now is not), or an unread card that asks you to decide (`decision`: a proposed duty, a
- * change to one). A brief's, an event's or a draft's buttons are offers: those cards are only new.
+ * Whether a companion waits for your answer itself, so its row, its face and the phone say it needs you: a question
+ * (ask_user), or a card that asks you to decide, that you didn't put off. A brief's, an event's or a draft's buttons
+ * are offers: those cards are only new. The same items as under Needs your call (`waitingList`), without its sessions'.
  */
-export const companionAsks = (companion: { questions?: ReadonlyArray<Pick<CompanionQuestion, 'state'>> }, decision: boolean): boolean => decision || (companion.questions ?? []).some((q) => q.state === 'open');
+export const companionAsks = (companion: { questions?: ReadonlyArray<CompanionQuestion>; decides?: readonly DecisionCard[]; later?: readonly WaitingLater[] }, now = Date.now()): boolean =>
+  waitingCount(waitingList({ questions: companion.questions ?? [], jobs: [], cards: companion.decides ?? [], later: companion.later ?? [] }, now)) > 0;
 
 /** Why a name can't be a companion's (empty, too long, `@` or a space, taken); null when it can. */
 export function companionNameError(name: string, taken: readonly string[]): string | null {

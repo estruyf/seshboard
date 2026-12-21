@@ -3,7 +3,7 @@ import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { remarkAlerts } from '../filePreview/remarkAlerts.ts';
 import { CodeBlock } from '../transcript/CodeBlock.tsx';
-import { fencedBlock, PROSE, READING_PROSE, TaskBox, type MarkdownVariant } from '../transcript/Markdown.tsx';
+import { fencedBlock, PROSE, READING_PROSE, SessionName, TaskBox, useSessionNames, type MarkdownVariant } from '../transcript/Markdown.tsx';
 import { FileLink, RemoteFileLink, useAsksComputer } from '../transcript/FileLink.tsx';
 import type { FileRef } from '../transcript/fileRefs.ts';
 import { RemoteFileContext } from '../filePreview/remotePreview.ts';
@@ -48,9 +48,9 @@ function componentsFor(variant: MarkdownVariant, previews: boolean): Components 
       ),
     input: TaskBox,
     img: ({ alt }) => (alt ? <span className="text-muted">[{alt}]</span> : null),
-    span: ({ children, ...props }) => {
+    span: ({ node: _, children, ...props }) => {
       const file = markedFile(props);
-      return file ? <SessionFileLink file={file}>{children}</SessionFileLink> : <span>{children}</span>;
+      return file ? <SessionFileLink file={file}>{children}</SessionFileLink> : <SessionName {...props}>{children}</SessionName>;
     },
     // Fenced blocks render through CodeBlock; `pre` is just a pass-through.
     pre: ({ children }) => <>{children}</>,
@@ -99,9 +99,10 @@ const RemotePreview = memo(function RemotePreview({ text, variant }: { text: str
 /** `reading`: reading mode's roomier prose, as for `Markdown`. */
 export const RemoteText = memo(function RemoteText({ text, variant = 'chat' }: { text: string; variant?: MarkdownVariant }) {
   const plugins = useAsksComputer() ? ASKING_PLUGINS : PLUGINS;
+  const rehype = useSessionNames(undefined);
   return (
     <div className={variant === 'reading' ? READING_PROSE : PROSE}>
-      <ReactMarkdown remarkPlugins={plugins} components={COMPONENTS[variant]}>
+      <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehype} components={COMPONENTS[variant]}>
         {text}
       </ReactMarkdown>
     </div>

@@ -29,9 +29,6 @@ export function itemAt(item: RenderItem): number | null {
   return 'at' in item && typeof item.at === 'number' ? item.at : null;
 }
 
-/** The main area is too narrow for the overview and a job's thread side by side under this width (together). */
-export const THREAD_SIDE_BY_SIDE = 1000;
-
 /**
  * The room under the chat's message box and under a thread's, whatever the width of their columns: side by side, the
  * two boxes (each on its tray) then end on one line. The session view's box keeps its own, tighter in a narrow pane.
@@ -43,9 +40,6 @@ export const COMPANION_COMPOSER_FOOT = 'pb-3';
  * on another computer: narrower in a narrow pane (the nearest `@container`). Add the room under it.
  */
 export const COMPOSER_AREA = 'mx-auto flex min-h-0 w-full max-w-4xl flex-col gap-2 px-6 pt-3 @max-[860px]:px-4 @max-[560px]:px-3 @max-[560px]:pt-2';
-
-/** Whether a job's thread opens beside the overview (else it takes its place, with a back arrow). */
-export const threadBeside = (areaWidth: number | null): boolean => areaWidth === null || areaWidth >= THREAD_SIDE_BY_SIDE;
 
 /** How much of the session's body what sits beside the chat and the thread takes (the panels the rail opens). */
 export const threadBesideWidth = (widths: readonly number[]): number => Math.round(widths.reduce((sum, w) => sum + Math.max(0, w), 0));
@@ -74,14 +68,3 @@ export function reportLine(item: RenderItem): string | null {
   return message ? firstLine(message.text) : null;
 }
 
-/** A prompt that launched a job stays where you wrote it, even if it was itself a reply. */
-export function staysInOverview(item: RenderItem, tagged: boolean, start: boolean): boolean {
-  if (item.kind === 'companion-card' && item.card.state === 'open' && (item.card.kind === 'proposal' || item.card.kind === 'change')) return false;
-  return !tagged || (start && chatSide(item) === 'you');
-}
-
-/** The general conversation, without job messages or placeholder cards. */
-export function overviewRows(items: readonly RenderItem[], tags: readonly (string | readonly string[] | null)[], starts: ReadonlyMap<string, string>, about: ReadonlyMap<string, readonly string[]> = new Map()): RenderItem[] {
-  const prompts = new Set(starts.values());
-  return items.filter((item, i) => staysInOverview(item, !!tags[i] || !!about.get(item.key)?.length, prompts.has(item.key)));
-}

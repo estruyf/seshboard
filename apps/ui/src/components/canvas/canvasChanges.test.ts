@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CANVAS_RETURNED } from '@seshboard/protocol/client';
 import type { DisplayItem } from '../transcript/displayItems.ts';
-import { canvasChangeOfItem, canvasNamed, changedAgo, lastCanvasChange } from './canvasChanges.ts';
+import { canvasChangeOfItem, canvasNamed, canvasChangesOf, changedAgo } from './canvasChanges.ts';
 
 const action = (key: string, canvas: string, at: number, result: unknown, isError = false): DisplayItem => ({
   kind: 'tool', key, at, id: key, name: 'mcp__seshboard__canvas_action', input: { canvas, action: 'set_day' }, inputTruncated: false, subagent: false,
@@ -26,8 +26,8 @@ describe('canvas changes in a conversation', () => {
 
   it('says when a canvas last changed, not another one', () => {
     const items = [action('a', 'this-week', 10, changed), action('b', 'other', 20, changed), action('c', 'this-week', 30, { ok: true })];
-    expect(lastCanvasChange(items, week)).toBe(11);
-    expect(lastCanvasChange(items, { id: 'x', name: 'X' })).toBeNull();
+    expect(canvasChangesOf(items, week)[0]?.at).toBe(11);
+    expect(canvasChangesOf(items, { id: 'x', name: 'X' })).toEqual([]);
   });
 
   it('counts a change as recent for an hour', () => {

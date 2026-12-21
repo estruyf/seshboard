@@ -1,17 +1,15 @@
-import { threadTargetOf, withThreadTarget } from '../components/companions/jobThread.ts';
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { engineConnection } from '../engine/connection.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
-import { usePreferences } from './preferencesStore.ts';
-import { applySeen, baselineSeen, markSeen, type SeenMap } from './companionSeen.ts';
+import { markSeen, type SeenMap } from './companionSeen.ts';
 import { doneKey } from './jobReview.ts';
 import { readKey } from '@seshboard/protocol/client';
 import { useHeldRead } from './heldRead.ts';
 import { useCompanions } from './companionsStore.ts';
 
 /*
- * What you have seen of each companion's jobs (#424, board 14): the engine keeps it, so every window and the phone
+ * What you have seen of each companion's chat and its threads (#424, board 22): the engine keeps it, so every window and the phone
  * share it, and tells them when it changes (`companions.seen`). Loaded per companion as its chat shows. The rules are in
  * `companionSeen.ts`.
  */
@@ -62,13 +60,6 @@ function write(companionId: string, before: SeenMap, next: SeenMap): void {
   void client()?.call('companions.markSeen', { id: companionId, seen: changed }).catch(() => {});
 }
 
-/** Marks `jobs` seen up to their newest item; nothing goes to the engine when nothing changes. */
-export function markJobsSeen(companionId: string, jobs: readonly string[], lastAt: ReadonlyMap<string, number | null>): void {
-  if (!jobs.length || !loaded(companionId)) return;
-  const seen = useSeenStore.getState().seen[companionId] ?? NONE;
-  write(companionId, seen, applySeen(seen, jobs, lastAt));
-}
-
 /**
  * Done on a job (To review or Follow-up): kept in the seen map as `done:<job>` at `at`, so every window and the phone
  * agree that its pending work was closed on purpose (`followUpOf`).
@@ -112,19 +103,9 @@ export function useJobReadWatch(): void {
   );
 }
 
-/** The first look at a companion's overview: what is there is seen, so an old chat doesn't open with every job new. */
-export function baselineCompanionSeen(companionId: string, lastAt: ReadonlyMap<string, number | null>): void {
+/** Marks parts of its chat seen up to a time: the chat itself, or a thread (`threadSeenKey`). */
+export function markChatSeen(companionId: string, upTo: Readonly<Record<string, number>>): void {
   if (!loaded(companionId)) return;
   const seen = useSeenStore.getState().seen[companionId] ?? NONE;
-  // A job read before the first look (`read:`) is no look at the overview.
-  if (Object.keys(seen).some((key) => !key.startsWith('read:'))) return;
-  // `*` marks the first look as done, so a companion with no jobs yet is not baselined again later.
-  write(companionId, seen, { ...baselineSeen(lastAt), '*': 0 });
-}
-
-/** Where a job's thread sends (board 16): the session by default, or the companion ("Ask Nova instead"), per companion. */
-export const useThreadTarget = (companionId: string | null): 'session' | 'companion' => usePreferences((s) => threadTargetOf(s.prefs.companionThreadAskCompanion, companionId));
-
-export function setThreadTarget(companionId: string, target: 'session' | 'companion'): void {
-  usePreferences.getState().update({ companionThreadAskCompanion: withThreadTarget(usePreferences.getState().prefs.companionThreadAskCompanion, companionId, target) });
+  write(companionId, seen, Object.entries(upTo).reduce((map, [key, at]) => markSeen(map, key, at), seen));
 }

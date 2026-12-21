@@ -57,7 +57,7 @@ Seshboard's own approval cards (every kind in `APPROVAL_KINDS`: save a pipeline,
 | An MCP server's form | Yes | Says it waits on the computer |
 | An MCP server's page to open | Says it waits there: the page has to open on that computer | Says it waits on the computer |
 | A sign-in, a call Seshboard stopped | A card in the conversation that says what to do there | The same |
-| A companion's question and cards | In its chat (`companion.question`, `companion.cards`) | The same |
+| A companion's question and cards | In its chat (`companion.question`, `companion.cards`, `companion.later`, `companion.follow`) | The same |
 | A mod's question in the message box | No: mods run only in that computer's window | No |
 
 ### Triggers and schedules

@@ -127,6 +127,8 @@ export function useCardShortcuts(cardRef: RefObject<HTMLElement | null>, kind: C
       const s = latest.current.shortcuts;
       if (action.type === 'pick' && !s.pick) return;
       if (action.type === 'enter' && !s.enter) return;
+      // In a companion's thread and under Waiting on you, Esc also closes or goes back: it denies only from the card itself.
+      if (action.type === 'deny' && !card.contains(document.activeElement) && card.closest('[data-companion-thread], [data-waiting-view]')) return;
       event.preventDefault();
       event.stopPropagation();
       // Esc closes "Why Claude asks" before it says no.

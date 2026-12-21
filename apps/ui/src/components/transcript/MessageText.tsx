@@ -86,8 +86,9 @@ export function MessageText({ item, className = '' }: { item: Extract<DisplayIte
       <Speaker name={item.subagent ? 'Subagent' : 'Claude'} />
       {skim && turn ? <SkimReply item={item} turn={turn} skim={skim} /> : <Markdown text={item.text} html />}
       {/* The actions, then (under a turn's last reply) when the turn ended, how long it took and its tokens: both
-          hidden until the reply is hovered or the row has focus, with their space kept. */}
-      <div className="group/reply-row -ml-1 mt-1 flex h-6 min-w-0 items-center gap-2">
+          hidden until the reply is hovered or the row has focus, with their space kept. In a companion's chat a message
+          with something under it (a question, its thread) shows them on the right of that instead, over no space. */}
+      <div className="group/reply-row -ml-1 mt-1 flex h-6 min-w-0 items-center gap-2 group-data-[message-followed]/detailed:z-10 group-data-[message-followed]/detailed:mt-0 group-data-[message-followed]/detailed:h-0 group-data-[message-followed]/detailed:items-start group-data-[message-followed]/detailed:justify-end">
         <MessageToolbar itemKey={item.key} kind="text" text={item.text} copyOnly={item.subagent} />
         {!item.subagent && <ReadButton itemKey={item.key} />}
         {!item.subagent && <TurnMetaLine itemKey={item.key} className={REVEAL_IN_REPLY_ROW} />}

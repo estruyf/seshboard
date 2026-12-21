@@ -589,6 +589,7 @@ export class Companions {
       questions: this.deps.store.questionsOf(c.id),
       handled: this.deps.store.handledSince(c.id, this.deps.store.clock() - HANDLED_MS),
       later: this.deps.store.laterOf(c.id),
+      decides: this.deps.store.decisionsOf(c.id),
       follows: this.deps.store.followsOf(c.id),
       newsAt: (c.sessionId && this.deps.store.newsIn(c.sessionId)?.at) || null,
       appearance: c.appearance,

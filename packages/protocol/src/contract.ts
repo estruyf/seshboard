@@ -292,6 +292,7 @@ const NamedCompanionSchema = z.object({
   questions: z.array(CompanionQuestionSchema),
   handled: z.array(CompanionQuestionSchema.extend({ answer: z.string().nullable(), handledAt: z.number() })).default([]),
   later: z.array(z.object({ item: z.string(), until: z.number().nullable() })).default([]),
+  decides: z.array(z.object({ id: z.string(), title: z.string(), at: z.number() })).default([]),
   follows: z.record(z.string(), z.boolean()).default({}),
   newsAt: z.number().nullable().optional(),
   appearance: z.enum(['face', 'initial']),
@@ -326,7 +327,7 @@ const CompanionAskSchema = z.object({
 });
 /** A reply sent from a companion's chat straight to one of its sessions (`CompanionRelay`). */
 /** What you have seen of a companion's jobs: by job (its session id), the time of the newest item you saw in it. */
-const CompanionSeenSchema = z.record(z.string().min(1).max(400), z.number().nonnegative()).refine((r) => Object.keys(r).length <= 500, 'Too many jobs');
+const CompanionSeenSchema = z.record(z.string().min(1).max(400), z.number().nonnegative()).refine((r) => Object.keys(r).length <= 2000, 'Too many threads');
 
 const CompanionRelaySchema = z.object({
   id: z.string(),

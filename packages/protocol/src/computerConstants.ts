@@ -122,6 +122,8 @@ export const COMPUTER_METHODS = [
   'companion.markSeen',
   'companion.cards',
   'companion.cardAction',
+  'companion.later',
+  'companion.follow',
   'companion.tryDuty',
   'companion.saveDuty',
 ] as const satisfies ReadonlyArray<MethodName<RemoteContract>>;

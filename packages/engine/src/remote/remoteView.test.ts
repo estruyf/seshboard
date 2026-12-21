@@ -317,17 +317,19 @@ describe('remoteCompanions', () => {
     expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [companion] }).success).toBe(true);
   });
 
-  it('needs you for an open question or an unread card to decide on, not for one put off or a plain card, and says when its last card came', () => {
+  it('needs you for an open question or a card to decide on, not for one put off or a plain card, and says when its last card came', () => {
     const nova = { id: 'c1', name: 'Nova', projects: null, sessionId: 'own', paused: false, started: [], suggestions: [], questions: [], newsAt: 7 } as unknown as NamedCompanion;
     const question = (state: 'open' | 'later') => ({ id: 'q', companionId: 'c1', job: null, question: 'Ship it?', choices: ['Yes'], askedAt: 1, state });
-    const of = (c: NamedCompanion, decides = false) => remoteCompanions([c], [{ id: 'own', status: 'unread' }], new Map(), undefined, [], undefined, () => decides)[0]!;
+    const of = (c: NamedCompanion) => remoteCompanions([c], [{ id: 'own', status: 'unread' }], new Map())[0]!;
+    const deciding: NamedCompanion = { ...nova, decides: [{ id: 'k', title: 'A new duty', at: 5 }] };
     expect(of(nova)).toMatchObject({ state: 'idle', newsAt: 7 });
     expect(of(nova).asks).toBeUndefined();
     expect(of({ ...nova, questions: [question('later')] })).toMatchObject({ state: 'idle' });
     expect(of({ ...nova, questions: [question('open')] })).toMatchObject({ state: 'needs-you', asks: true, needsYou: 0 });
-    expect(of(nova, true)).toMatchObject({ state: 'needs-you', asks: true });
-    expect(checkRemoteSessions({ sessions: [], prompts: [], companions: [of(nova, true)] })?.dropped).toBe(0);
-    expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [of(nova, true)] }).success).toBe(true);
+    expect(of(deciding)).toMatchObject({ state: 'needs-you', asks: true, decides: [{ id: 'k', title: 'A new duty', at: 5 }] });
+    expect(of({ ...deciding, later: [{ item: 'card:k', until: null }] }).asks).toBeUndefined();
+    expect(checkRemoteSessions({ sessions: [], prompts: [], companions: [of(deciding)] })?.dropped).toBe(0);
+    expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [of(deciding)] }).success).toBe(true);
   });
 
   it('sends the sessions it started on other computers with their computer and last state there, and counts them', () => {
@@ -374,7 +376,7 @@ describe('remoteCompanions', () => {
       const summary = summaries.get(id);
       return summary ? jobDoneAt(summary) : null;
     };
-    const [companion] = remoteCompanions([nova as never], [{ id: 'w2', status: 'idle' }], new Map(), undefined, [], followUps, () => false, doneAt);
+    const [companion] = remoteCompanions([nova as never], [{ id: 'w2', status: 'idle' }], new Map(), undefined, [], followUps, doneAt);
     expect(companion!.startedSessions!.map((s) => [s.id, s.doneAt ?? null, s.followUp?.kind ?? null])).toEqual([
       ['w1', 20, null],
       ['w2', null, 'uncommitted'],

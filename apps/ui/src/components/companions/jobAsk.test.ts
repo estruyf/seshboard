@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PermissionRequest, RemotePrompt } from '@seshboard/protocol/client';
-import { answersOnCard, jobAsk, jobAskId, jobAskKind, jobAskLine } from './jobAsk.ts';
+import { jobAsk, jobAskId, jobAskKind, jobAskLine } from './jobAsk.ts';
 import { answeredLine, outcomeOf } from '../../state/companionQuestions.ts';
 
 const request = (over: Partial<PermissionRequest> = {}): PermissionRequest => ({
@@ -54,7 +54,6 @@ describe('jobAsk', () => {
     const computers = [{ id: 'mac', name: 'Studio', connected: true }];
     const card = prompt({ toolName: 'mcp__seshboard__save_schedule', title: 'Claude wants to save a schedule', approval: { kind: 'schedule', description: null, allowLabel: 'Save', lines: [], blocks: [], options: [], editor: false } });
     const ask = jobAsk('remote:mac:s9', [], new Map([['mac', { prompts: [card] }]]), computers)!;
-    expect(answersOnCard(ask)).toBe(false);
     expect(jobAskLine(ask)).toBe('Asks: Claude wants to save a schedule');
     const waiting = jobAsk('remote:mac:s9', [], new Map([['mac', { prompts: [], waiting: [{ requestId: 'w', sessionId: 's9', what: 'open a page for an MCP server', createdAt: 1 }] }]]), computers);
     expect(waiting).toMatchObject({ kind: 'unreachable', reason: 'Waiting for you on Studio: open a page for an MCP server. Answer it there.' });
@@ -80,14 +79,6 @@ describe('the job card', () => {
     expect(jobAskLine({ kind: 'local', request: request() })).toBe('Asks to run: npm test');
     expect(jobAskLine({ kind: 'local', request: request({ title: 'Claude wants to edit a.ts' }) })).toBe('Asks: Claude wants to edit a.ts');
     expect(jobAskLine({ kind: 'remote', computerId: 'mac', computerName: 'Studio', prompt: prompt({ toolName: 'mcp__github__create_issue' }) })).toBe('Asks to use create_issue');
-  });
-
-  it('answers a plain permission with Allow and Not now, and opens the thread for the rest', () => {
-    expect(answersOnCard({ kind: 'local', request: request() })).toBe(true);
-    expect(answersOnCard({ kind: 'remote', computerId: 'mac', computerName: 'Studio', prompt: prompt() })).toBe(true);
-    expect(answersOnCard({ kind: 'local', request: question })).toBe(false);
-    expect(answersOnCard({ kind: 'local', request: request({ toolName: 'ExitPlanMode' }) })).toBe(false);
-    expect(answersOnCard({ kind: 'local', request: request({ approval: { kind: 'session' } as unknown as PermissionRequest['approval'] }) })).toBe(false);
   });
 
   it('folds an answer to one line', () => {

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { readCompanionChat, type CompanionChat, COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionCard, type CardState, isCardKind, MAX_CARDS, type CompanionSource, type SourceStatus, type SourceTool, isSourceLevel, isGithub, readRepos, type CompanionDuty, readDutyWhen, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type HandledQuestion, type WaitingLater, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
+import { readCompanionChat, type CompanionChat, COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionCard, type CardState, type DecisionCard, isCardKind, MAX_CARDS, type CompanionSource, type SourceStatus, type SourceTool, isSourceLevel, isGithub, readRepos, type CompanionDuty, readDutyWhen, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type HandledQuestion, type WaitingLater, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
 
 /** A companion as it is stored: `companions` and its rows in `companion_projects`. */
 export interface StoredCompanion {
@@ -515,6 +515,13 @@ export class CompanionStore {
   cardsOf(companionId: string, limit = MAX_CARDS): CompanionCard[] {
     const rows = this.statements.cards.all(companionId, limit) as unknown as Array<{ id: string; at: number; kind: string; cardJson: string; state: string; ref: string | null }>;
     return rows.flatMap((r) => this.readCard(r, companionId) ?? []);
+  }
+
+  /** Its open cards that ask you to decide, oldest first: a proposed duty, a change to one. */
+  decisionsOf(companionId: string): DecisionCard[] {
+    return this.cardsOf(companionId)
+      .flatMap((card) => (card.state === 'open' && (card.kind === 'proposal' || card.kind === 'change') ? [{ id: card.id, title: card.title, at: card.at }] : []))
+      .reverse();
   }
 
   card(id: string): CompanionCard | null {

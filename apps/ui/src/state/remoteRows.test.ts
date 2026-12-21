@@ -433,9 +433,9 @@ describe('companions on another computer (#424)', () => {
     expect(innie).toMatchObject({ key: 'm1:c1', name: 'Innie', computerName: 'mystic', offline: false, rowId: 'remote:m1:chat', own: 'unread', look: { appearance: 'face', body: 'cup', color: 'teal' } });
     expect(innie!.started).toEqual(['running', 'running', 'needs-you']);
     // Its brief there made its chat unread; with a question of its own it needs you, and says so.
-    const quiet = { ...innie!, started: [] };
+    const quiet = { ...innie!, started: [], waits: 0 };
     expect(remoteCompanionState(quiet, 'lively')).toMatchObject({ face: 'done', indicator: { ring: 'none', unread: true }, state: { status: 'unread', line: 'New reply', unread: true } });
-    expect(remoteCompanionState({ ...quiet, asks: true }, 'lively')).toMatchObject({ face: 'question', indicator: { ring: 'needs-you' }, state: { status: 'needs-you', line: 'Needs you', unread: true } });
+    expect(remoteCompanionState({ ...quiet, asks: true, waits: 1 }, 'lively')).toMatchObject({ face: 'question', indicator: { ring: 'needs-you' }, state: { status: 'needs-you', line: 'Needs you', unread: true } });
     // Not started yet: no chat to open; a computer from before faces gets the initial.
     expect(later).toMatchObject({ rowId: null, own: undefined, started: [], look: { appearance: 'initial' } });
   });

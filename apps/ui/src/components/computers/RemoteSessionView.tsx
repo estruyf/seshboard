@@ -1,6 +1,6 @@
 import { focusHeld } from '../../lib/focusHeld.ts';
 import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestrator/OrchestratorOverview.tsx';
-import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
 import { agentName, apiRetryLine, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
@@ -116,12 +116,25 @@ import { approvalTextOf, newSessionOnFromSelection, remoteSessionEntries, respon
 import { paneHandle, paneHeader, remoteLine, type PaneProps } from './ComputerView.tsx';
 import { PaneClose } from '../split/PaneClose.tsx';
 import { RemoteTriggerOriginBar } from '../triggers/TriggerOriginBar.tsx';
-import { phoneThreadMessage, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_WORK } from '@seshboard/protocol/client';
+import { parseCompanionReply, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_WORK } from '@seshboard/protocol/client';
 import { COMPANION_HEADER } from '../companions/CompanionHeader.tsx';
 import { JobCrumb } from '../companions/CompanionCrumb.tsx';
 import { useRemoteCompanionHeader } from './RemoteCompanionHeader.tsx';
 import { threadRoomOf } from '../companions/companionChatLayout.ts';
-import { useRemoteInbox, type RemoteThreadDraft } from './useRemoteInbox.tsx';
+import { useRemoteDetailed, type RemoteThreadDraft } from './useRemoteDetailed.tsx';
+import { remoteRowOf, type RemoteRow } from './remoteJobs.ts';
+import { chatSide } from '../companions/companionChatLayout.ts';
+import { TranscriptItem } from '../transcript/TranscriptItem.tsx';
+import { RelayRow } from '../companions/CompanionReplyParts.tsx';
+import { tabPanelId } from '../detailed/CompanionTabs.tsx';
+import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
+import { saidOf } from '../detailed/detailedModel.ts';
+import { MessageFrame } from '../detailed/MessageFrame.tsx';
+import { SessionNames } from '../detailed/SessionNamesProvider.tsx';
+import { threadStepKey } from '../detailed/ThreadPane.tsx';
+import { ThreadDivider } from '../detailed/threadParts.tsx';
+import { WorkingLine } from '../detailed/WorkingLine.tsx';
+import type { RenderItem } from '../transcript/displayItems.ts';
 import { useRemoteSimpleChat } from './useRemoteSimpleChat.tsx';
 import { SimpleChatContext } from '../simple/SimpleChatContext.ts';
 import { SimpleTyping } from '../simple/SimpleRows.tsx';
@@ -634,21 +647,134 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const simpleHere = useSimpleChat((s) => s.sessions.has(rowId));
   const simple = companion ? companion.chatStyle === 'simple' && hasPanel && !detailedNow : simpleHere;
   useEffect(() => () => useSimpleChat.getState().setDetailed(rowId, false), [rowId]);
-  const inbox = useRemoteInbox(client, computer, hasPanel ? companion : null, rowId, session, display.items, loaded, companionCards, pane.active && !conversationHidden,
-    threadRoomOf(bodyWidth, right.tab || showLauncher ? panelWidth : 0), scroller,
-    connected ? prompts.map((prompt) => ({ at: prompt.createdAt, node: <li key={prompt.requestId}><ComputerPrompt prompt={prompt} respond={(decision) => respond(prompt, decision)} agent={agentName(session.provider)} computerName={name} loadText={approvalTextOf(client, id, prompt.requestId)} /></li> })) : [],
-    (sent, thread, destination = session) => destination.readOnly
-      ? <ReadOnlyNotice provider={destination.provider ?? null} sessionId={destination.id} command={destination.readOnly.resumeCommand} />
-      : <RemoteComposer key={thread?.key ?? rowId} client={client} computer={computer} session={destination} thread={thread}
-          hint={thread ? thread.target === 'session' ? 'Message the session' : `Ask ${companion?.name} about this job` : simple ? `Message ${companion?.name}` : `New job or question for ${companion?.name}…`} simple={simple}
-          working={destination.status === 'working'} answering={prompts.length > 0}
-          onSent={() => { if (!thread) atBottom.current = true; sent(); }}
-          onStop={() => void callComputer(client, id, 'session.interrupt', { sessionId: destination.id }).catch((e: Error) => toast(e.message))} />, simple);
+  const workingLine = (working || status === 'needs-you') && connected && (
+    <p className="flex h-6.5 items-center gap-2 text-ui text-text/85" role="status" data-computer-working>
+                <span className="flex w-4 shrink-0 justify-center">
+                  <WorkingPanel state={status === 'needs-you' ? 'waiting' : 'working'} />
+                </span>
+                <span className="min-w-0 truncate">{status === 'needs-you' ? 'Waiting for you' : retry ? apiRetryLine(retry, retryNow) : streaming.kind === 'tool' ? `${usingLabel(streaming.text)}…` : streaming.kind === 'thinking' ? 'Thinking…' : 'Working…'}</span>
+                <LiveTurnParts live={live} startedAt={null} />
+              </p>
+  );
+  /** A row of the conversation, as every session there shows it. */
+  const drawRow = (item: RemoteRow) =>
+    item.kind === 'blocked' ? (
+      <BlockedCard key={item.key} notice={item.notice} sessionId={rowId} />
+    ) : item.kind === 'card' ? (
+      cardCompanion && (
+        <RemoteCardHandlers key={item.key} client={client} computerId={id} companionId={cardCompanion.id}>
+          <CompanionCardView companion={cardCompanion} card={item.card} />
+        </RemoteCardHandlers>
+      )
+    ) : item.kind === 'user' ? (
+      <div key={item.key} className="flex justify-end">
+        <div className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5" data-prompt-bubble data-remember-from="user" data-message-key={item.key} data-tooltip={item.at !== null ? sentLine(item.at, item.device) : undefined}>
+          <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
+            <LinkedText text={item.text} />
+          </ClampedPrompt>
+          {item.device && <p className="mt-1 text-meta text-faint">from {item.device}</p>}
+          <MessageToolbar itemKey={item.key} kind="user" text={item.text} copyOnly />
+        </div>
+      </div>
+    ) : item.kind === 'notice' ? (
+      <p key={item.key} className="text-center text-meta whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">
+        {item.text}
+      </p>
+    ) : item.kind === 'text' ? (
+      <div key={item.key} className="group/message relative text-body">
+        {/* The text only, so a right-click on the row of actions under it is not a right-click on the message. */}
+        <div data-remember-from="claude" data-message-key={item.key}>
+          <RemoteText text={item.text} />
+        </div>
+        {/* As on this computer: the actions, then the turn's line under a turn's last reply, shown on hover or focus. */}
+        <div className="group/reply-row -ml-1 mt-1 flex h-6 min-w-0 items-center gap-2">
+          <MessageToolbar itemKey={item.key} kind="text" text={item.text} copyOnly />
+          {turnMeta.byReply.has(item.key) && (
+            <Button
+              variant="quiet"
+              size="sm"
+              icon={<BookOpen size={13} />}
+              aria-keyshortcuts={ariaKeysFor('read.toggle')}
+              data-tooltip={`Read this reply (${shortcutGlyphs(keysFor('read.toggle'))})`}
+              className={`h-6 shrink-0 ${REVEAL_IN_REPLY_ROW}`}
+              onClick={() => useReadMode.getState().openReply(rowId, turnMeta.byReply.get(item.key)!.key)}
+              data-remote-read
+              data-turn-key={turnMeta.byReply.get(item.key)!.key}
+            >
+              Read
+            </Button>
+          )}
+          <TurnMetaLine itemKey={item.key} className={REVEAL_IN_REPLY_ROW} />
+        </div>
+      </div>
+    ) : item.kind === 'visual' ? (
+      <RemoteVisual key={item.key} id={item.tool.id} input={item.tool.input} truncated={item.tool.truncated === true} failed={item.tool.failed} sessionId={rowId} />
+    ) : item.kind === 'change' ? (
+      // The canvas runs on that computer: the card only says what changed.
+      <CanvasChangeCard key={item.key} call={item.call} color={companion?.color ?? null} canvasName={companion?.canvasName ?? item.call.canvas} />
+    ) : (
+      <ToolRun key={item.key} tools={item.tools} />
+    );
+  /** A message of a companion's chat: the same row, without what Detailed says around it already. */
+  const drawMessage = (row: RenderItem): ReactNode => {
+    if (row.kind === 'companion-relay') return <RelayRow relay={row.relay} />;
+    if (chatSide(row) === 'update') return <TranscriptItem item={row} cwd={null} sessionId={rowId} />;
+    const item = remoteRowOf(row);
+    if (!item) return null;
+    const sent = item.kind === 'user' ? items.find((one) => one.key === item.key) : undefined;
+    return drawRow(item.kind === 'user' ? { ...item, text: parseCompanionReply(item.text)?.text ?? item.text, device: sent?.kind === 'user' ? sent.device : null } : item);
+  };
+  const promptCard = (prompt: RemotePrompt) => (
+    <ComputerPrompt key={prompt.requestId} prompt={prompt} respond={(decision) => respond(prompt, decision)} agent={agentName(session.provider)} computerName={name} loadText={approvalTextOf(client, id, prompt.requestId)} />
+  );
+  const detailed = useRemoteDetailed({
+    client,
+    computer,
+    companion: hasPanel ? companion : null,
+    chat: rowId,
+    session,
+    messages,
+    items: display.items,
+    loaded,
+    complete: !hasMore,
+    cards: companionCards,
+    prompts,
+    active: pane.active && !conversationHidden,
+    room: threadRoomOf(bodyWidth, right.tab || showLauncher ? panelWidth : 0),
+    scroller,
+    simple,
+    streaming: connected && (
+      <div className="grid gap-3 pt-3">
+        {streaming.kind === 'text' && streaming.text && <div className="text-body"><RemoteText text={streaming.text} /></div>}
+        {workingLine}
+      </div>
+    ),
+    composer: (sent, thread, destination, hint) =>
+      destination.readOnly ? (
+        <ReadOnlyNotice provider={destination.provider ?? null} sessionId={destination.id} command={destination.readOnly.resumeCommand} />
+      ) : (
+        <RemoteComposer
+          key={thread.key}
+          client={client}
+          computer={computer}
+          session={destination}
+          thread={thread}
+          hint={hint}
+          working={destination.status === 'working'}
+          answering={prompts.length > 0}
+          onSent={sent}
+          onStop={() => void callComputer(client, id, 'session.interrupt', { sessionId: destination.id }).catch((e: Error) => toast(e.message))}
+        />
+      ),
+    message: drawMessage,
+    prompt: promptCard,
+  });
+  const inDetailed = !!detailed?.value;
   const sendSimple = useStableCallback((text: string) => {
     atBottom.current = true;
     void callComputer(client, id, 'session.send', { sessionId: session.id, text, mode: 'queue', images: [] }).catch((e: Error) => toast(e.message));
   });
-  const simpleChat = useRemoteSimpleChat({ on: simple, client, computer, session, rowId, companion, messages, items: display.items, cards: companionCards, jobs: inbox?.simple ?? null, working, send: sendSimple });
+  const simpleChat = useRemoteSimpleChat({ on: simple, client, computer, session, rowId, companion, messages, items: display.items, cards: companionCards, jobs: detailed?.simple ?? null, working, send: sendSimple });
 
   return (
     <VisualHostContext.Provider value={visualHost}>
@@ -658,7 +784,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       {/* `@container`: the header compacts itself when the pane is narrow. The rail of tools sits beside it, as in a session here. */}
       <div className="@container flex min-w-0 flex-1 flex-col">
         <header className={`${companion ? COMPANION_HEADER : PANE_HEADER} ${remoteLine(pane)}`} data-companion-header={companion?.name} data-scrolled={!edge.atTop || undefined} data-remote-header {...paneHeader(pane)}>
-          {companion ? companionHeader.heading(simple ? null : inbox, pane.tiled, simple) : <>
+          {companion ? companionHeader.heading(pane.tiled, simple) : <>
           <span className="flex shrink-0 @max-[400px]:hidden">
             <ProjectIcon project={undefined} root={session.projectId} name={session.projectName} size={22} remote />
           </span>
@@ -716,11 +842,13 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         <RemoteTriggerOriginBar origin={triggerOriginOf(session.trigger)} />
 
         {/* The conversation and the message box, with the side panel (Changes, Browser, Ask) on the right. */}
-        <div ref={bodyRef} className={`flex min-h-0 flex-1 ${inbox ? COMPANION_CHAT_INSET : ''}`}>
-        {!conversationHidden && !simple && inbox?.panes}
+        {detailed?.tabs}
+        <div ref={bodyRef} id={inDetailed ? tabPanelId(rowId) : undefined} role={inDetailed ? 'tabpanel' : undefined} className={`flex min-h-0 flex-1 ${detailed ? COMPANION_CHAT_INSET : ''}`}>
+        <DetailedChatContext.Provider value={detailed?.value ?? null}>
+        <SessionNames jobs={inDetailed ? detailed!.threadJobs : null}>
+        <TurnMetaContext.Provider value={turnMeta}>
         <SimpleChatContext.Provider value={simpleChat?.value ?? null}>
-        <div className={`min-w-0 flex-1 flex-col ${conversationHidden || (inbox && !inbox.showChat) ? 'hidden' : 'flex'}`}>
-        {inbox?.header}
+        <div className={`min-w-0 flex-1 flex-col ${conversationHidden || (detailed && !detailed.showChat) ? 'hidden' : 'flex'}`}>
         {/* The conversation, with Find over its top right corner. */}
         <div className="relative flex min-h-0 flex-1 flex-col">
         {!(catchUp && show) && <CatchUpPassBar rowId={rowId} active={pane.active} />}
@@ -737,14 +865,14 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             remember.handlers.onScroll();
           }}
           onContextMenu={remember.handlers.onContextMenu}
+          onKeyDown={(event) => inDetailed && threadStepKey(event, detailed!.roots, detailed!.root, detailed!.openThread)}
           onClick={openLink}
           role="region"
           aria-label="Conversation"
-          className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto ${inbox ? COMPANION_SCROLL : ''}`}
+          className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto ${detailed ? COMPANION_SCROLL : ''}`}
           data-transcript
           data-chat-style={simple ? 'simple' : 'detailed'}
         >
-          <TurnMetaContext.Provider value={turnMeta}>
           <div className={`grid ${CHAT_COLUMN} grid-cols-[minmax(0,1fr)] ${simple ? '' : 'gap-3'} pt-3 pb-6`} data-chat-list>
             {error && <Notice tone="error">{error}</Notice>}
             {!loaded && !error && (
@@ -757,88 +885,31 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 Show earlier messages
               </Button>
             )}
-            {simpleChat ? simpleChat.rows : rows.flatMap((item) => {
-              if (inbox && (inbox.hidden.has(item.key) || (item.kind === 'card' && item.card.state === 'open' && (item.card.kind === 'proposal' || item.card.kind === 'change')))) return [];
-              return inbox?.divider?.key === item.key ? [{ kind: 'divider' as const, key: 'new', node: inbox.divider.node }, item] : [item];
-            }).map((item) =>
-              item.kind === 'divider' ? <div key={item.key}>{item.node}</div> :
-              item.kind === 'blocked' ? (
-                <BlockedCard key={item.key} notice={item.notice} sessionId={rowId} />
-              ) : item.kind === 'card' ? (
-                cardCompanion && (
-                  <RemoteCardHandlers key={item.key} client={client} computerId={id} companionId={cardCompanion.id}>
-                    <CompanionCardView companion={cardCompanion} card={item.card} />
-                  </RemoteCardHandlers>
-                )
-              ) : item.kind === 'user' ? (
-                <div key={item.key} className="flex justify-end">
-                  <div className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5" data-prompt-bubble data-remember-from="user" data-message-key={item.key} data-tooltip={item.at !== null ? sentLine(item.at, item.device) : undefined}>
-                    <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
-                      <LinkedText text={item.text} />
-                    </ClampedPrompt>
-                    {item.device && <p className="mt-1 text-meta text-faint">from {item.device}</p>}
-                    <MessageToolbar itemKey={item.key} kind="user" text={item.text} copyOnly />
-                  </div>
-                </div>
-              ) : item.kind === 'notice' ? (
-                <p key={item.key} className="text-center text-meta whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">
-                  {item.text}
-                </p>
-              ) : item.kind === 'text' ? (
-                <div key={item.key} className="group/message relative text-body">
-                  {/* The text only, so a right-click on the row of actions under it is not a right-click on the message. */}
-                  <div data-remember-from="claude" data-message-key={item.key}>
-                    <RemoteText text={item.text} />
-                  </div>
-                  {/* As on this computer: the actions, then the turn's line under a turn's last reply, shown on hover or focus. */}
-                  <div className="group/reply-row -ml-1 mt-1 flex h-6 min-w-0 items-center gap-2">
-                    <MessageToolbar itemKey={item.key} kind="text" text={item.text} copyOnly />
-                    {turnMeta.byReply.has(item.key) && (
-                      <Button
-                        variant="quiet"
-                        size="sm"
-                        icon={<BookOpen size={13} />}
-                        aria-keyshortcuts={ariaKeysFor('read.toggle')}
-                        data-tooltip={`Read this reply (${shortcutGlyphs(keysFor('read.toggle'))})`}
-                        className={`h-6 shrink-0 ${REVEAL_IN_REPLY_ROW}`}
-                        onClick={() => useReadMode.getState().openReply(rowId, turnMeta.byReply.get(item.key)!.key)}
-                        data-remote-read
-                        data-turn-key={turnMeta.byReply.get(item.key)!.key}
-                      >
-                        Read
-                      </Button>
-                    )}
-                    <TurnMetaLine itemKey={item.key} className={REVEAL_IN_REPLY_ROW} />
-                  </div>
-                </div>
-              ) : item.kind === 'visual' ? (
-                <RemoteVisual key={item.key} id={item.tool.id} input={item.tool.input} truncated={item.tool.truncated === true} failed={item.tool.failed} sessionId={rowId} />
-              ) : item.kind === 'change' ? (
-                // The canvas runs on that computer: the card only says what changed.
-                <CanvasChangeCard key={item.key} call={item.call} color={companion?.color ?? null} canvasName={companion?.canvasName ?? item.call.canvas} />
-              ) : (
-                <ToolRun key={item.key} tools={item.tools} />
-              ),
-            )}
+            {simpleChat
+              ? simpleChat.rows
+              : detailed?.value
+                ? detailed.rows.flatMap((row) =>
+                    row.kind === 'activity' && !remoteRowOf(row) && !detailed.model.asks.threads.has(row.items[0]!.key) ? [] : (
+                      <div key={row.key} className={detailed.flash === row.key ? 'reply-flash' : undefined} data-chat-row={row.key}>
+                        {detailed.divider?.key === row.key && <ThreadDivider count={detailed.divider.count} />}
+                        <MessageFrame item={row} place="chat" said={saidOf(row)}>
+                          {drawMessage(row)}
+                        </MessageFrame>
+                      </div>
+                    ),
+                  )
+                : rows.map(drawRow)}
             {simpleChat && connected && (working || (streaming.kind === 'text' && streaming.text)) && status !== 'needs-you' && (
               <div className="pt-3">
                 <SimpleTyping line={retry ? 'This takes a little longer than usual…' : null}>{streaming.kind === 'text' && streaming.text ? <RemoteText text={streaming.text} /> : null}</SimpleTyping>
               </div>
             )}
-            {!simpleChat && streaming.kind === 'text' && streaming.text && (
+            {!simpleChat && !detailed?.elsewhere && streaming.kind === 'text' && streaming.text && (
               <div className="text-body">
                 <RemoteText text={streaming.text} />
               </div>
             )}
-            {!simpleChat && (working || status === 'needs-you') && connected && (
-              <p className="flex h-6.5 items-center gap-2 text-ui text-text/85" role="status" data-computer-working>
-                <span className="flex w-4 shrink-0 justify-center">
-                  <WorkingPanel state={status === 'needs-you' ? 'waiting' : 'working'} />
-                </span>
-                <span className="min-w-0 truncate">{status === 'needs-you' ? 'Waiting for you' : retry ? apiRetryLine(retry, retryNow) : streaming.kind === 'tool' ? `${usingLabel(streaming.text)}…` : streaming.kind === 'thinking' ? 'Thinking…' : 'Working…'}</span>
-                <LiveTurnParts live={live} startedAt={null} />
-              </p>
-            )}
+            {!simpleChat && !detailed?.elsewhere && workingLine}
             {!simpleChat && !working && background && connected && (
               <p className="flex h-6.5 items-center gap-2 text-ui text-ok" role="status" data-computer-background>
                 <span className="flex w-4 shrink-0 justify-center" aria-hidden>
@@ -871,7 +942,6 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           )}
           {/* Room for the fade over the composer, so the Working line and a reply's end aren't under it. */}
           <div className="composer-fade-room" aria-hidden />
-          </TurnMetaContext.Provider>
         </div>
         </div>
         {remember.overlay}
@@ -919,11 +989,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             </div>
           )}
           {runState && <RemoteRunCard client={client} computer={computer} state={runState} now={runNow} />}
-          {(!inbox || simple) && connected && prompts.length > 0 && (
+          {connected && prompts.length > 0 && (
             <div className="-m-1 grid max-h-[55vh] gap-2 overflow-y-auto p-1" data-permissions>
-              {prompts.map((prompt) => (
-                <ComputerPrompt key={prompt.requestId} prompt={prompt} respond={(decision) => respond(prompt, decision)} agent={agentName(session.provider)} computerName={name} loadText={approvalTextOf(client, id, prompt.requestId)} />
-              ))}
+              {prompts.map(promptCard)}
             </div>
           )}
           {connected &&
@@ -934,16 +1002,29 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             ))}
           {connected && <RemoteLimitNotice client={client} computer={computer} sessionId={session.id} limit={limit} held={queue.length} busy={working || prompts.length > 0} />}
           {connected && <RemoteUpNext client={client} computer={computer} sessionId={session.id} queue={queue} limited={limit?.stopped === true} />}
-          {inbox ? inbox.generalBox : session.readOnly ? (
+          {inDetailed && connected && <WorkingLine working={working} />}
+          {session.readOnly ? (
             // Its provider can't continue it there (a read-only provider): that computer's command to continue it in its CLI.
             <ReadOnlyNotice provider={session.provider ?? null} sessionId={session.id} command={session.readOnly.resumeCommand} />
           ) : (
-            <RemoteComposer client={client} computer={computer} session={session} simple={simple} hint={simple ? 'Message Claude' : undefined} working={working} answering={prompts.length > 0} onSent={() => (atBottom.current = true)} onStop={stop} />
+            <RemoteComposer client={client} computer={computer} session={session} simple={simple} hint={companion ? (simple ? `Message ${companion.name}` : `New job or question for ${companion.name}…`) : simple ? 'Message Claude' : undefined} working={working} answering={prompts.length > 0} onSent={() => (atBottom.current = true)} onStop={stop} />
           )}
         </div>
         </div>
+        {!conversationHidden && detailed?.pane && (
+          <RemoteCardHandlers client={client} computerId={id} companionId={companion!.id}>
+            {detailed.pane}
+          </RemoteCardHandlers>
+        )}
+        {!conversationHidden && detailed?.view && (
+          <RemoteCardHandlers client={client} computerId={id} companionId={companion!.id}>
+            {detailed.view}
+          </RemoteCardHandlers>
+        )}
         </SimpleChatContext.Provider>
-        {!conversationHidden && simple && inbox?.panes}
+        </TurnMetaContext.Provider>
+        </SessionNames>
+        </DetailedChatContext.Provider>
         {showLauncher && <PanelLauncher rows={launcherRows} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} quiet={launcherQuiet} onPick={pickFromLauncher} onClose={() => closePanelLauncher(rowId)} />}
         {right.tab === 'changes' && (
           <RemoteChangesPanel
@@ -1038,7 +1119,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
   const localProfiles = useProfiles((s) => s.profiles);
   // What you typed stays with the session when you go elsewhere and come back, also after a restart, until it is sent.
   const draftKey = thread?.key ?? remoteSessionDraftKey(computer.id, session.id);
-  const relay = thread?.target === 'session';
+  const relay = thread?.relay ?? null;
   const delivery = computer.features.includes(REMOTE_FEATURE_COMPANION_RELAY_MODE);
   const [saved] = useState(() => loadRemoteDraft(draftKey));
   const [draft, setDraft] = useState(saved.text);
@@ -1108,7 +1189,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
   const attachedOnly = !thread && computer.features.includes(REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY) && attachments.items.length > 0;
   const hasMessage = !!draft.trim() || !!fillState || attachedOnly;
   // While Claude works there, Enter queues or steers (Settings › Conversation, this computer's), as for a local session.
-  const queueOnly = relay && !delivery;
+  const queueOnly = relay !== null && !delivery;
   const whileWorking = usePreferences((p) => queueOnly ? 'queue' : p.prefs.whileWorking);
   const otherMode: SendMode = whileWorking === 'queue' ? 'steer' : 'queue';
   // Esc stops Claude there, by default only when pressed twice (Settings › Conversation).
@@ -1124,8 +1205,8 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
     setSending(true);
     if (!hint) onSent();
     const request = relay
-      ? callComputer(client, computer.id, 'companion.relay', { id: thread.companionId, sessionId: thread.sessionId, text, ...(delivery ? { mode: working ? mode : 'queue', images } : {}) })
-      : callComputer(client, computer.id, 'session.send', { sessionId: session.id, text: thread ? phoneThreadMessage(text, { sessionId: thread.sessionId, title: thread.title }, false) : text, mode, images, ...(files.length ? { files } : {}) });
+      ? callComputer(client, computer.id, 'companion.relay', { id: relay.companionId, sessionId: relay.sessionId, text, ...(delivery ? { mode: working ? mode : 'queue', images } : {}) })
+      : callComputer(client, computer.id, 'session.send', { sessionId: session.id, text: thread ? thread.prompt(text) : text, mode, images, ...(files.length ? { files } : {}) });
     void request
       .then(
         () => {

@@ -52,9 +52,3 @@ export function trayJobActions(job: Pick<ChatJob, 'state' | 'title' | 'pending'>
       return [];
   }
 }
-
-/** A question card's buttons: its choices (the first is the default, primary), then Not now unless it waits under Later. */
-export function trayQuestionActions(question: { question: string; choices: readonly string[] }, later: boolean): Array<{ choice: string | null; label: string; aria: string; primary: boolean }> {
-  const choices = question.choices.map((choice, i) => ({ choice, label: choice, aria: `${choice}: ${question.question}`, primary: i === 0 }));
-  return later ? choices : [...choices, { choice: null, label: 'Not now', aria: `Not now: ${question.question}`, primary: false }];
-}

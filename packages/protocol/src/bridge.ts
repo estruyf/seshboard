@@ -20,6 +20,7 @@ import type { McpAppCsp } from "./visuals.ts";
 import { DEFAULT_SITE_ACTIONS, sanitizeSiteActions, type SiteAction } from "./sitePages.ts";
 import { BROWSER_SEARCH_ENGINES, SEARCH_URL_MAX, type BrowserSearchEngine } from "./browserSearch.ts";
 import { sanitizeRemoteRailPins, type RemoteRailPin } from "./railRemoteCompanions.ts";
+import { COMPANION_THREAD_MIN, COMPANION_THREAD_WIDTH, sanitizeCompanionTabs, type CompanionTab } from "./companionChat.ts";
 import { CANVAS_ID, CANVAS_IDLE_MINUTES, isMyCanvas, sanitizeCanvasPrefs, sanitizeCanvasSessions, sanitizeNavCanvases, sanitizeRailHiddenCanvases, type CanvasIdleMinutes, type CanvasPref } from "./canvasPrefs.ts";
 
 export * from "./retention.ts";
@@ -849,8 +850,10 @@ export interface Preferences {
   providerOffersDismissed: string[];
   /** Settings › Companions: companions (their ids) whose "asks you before every start" hint was put away. */
   companionRulesHintDismissed: string[];
-  /** A job's thread: the companions (their ids) whose thread sends to the companion ("Ask Nova instead"); the others send to the session. */
-  companionThreadAskCompanion: string[];
+  /** The tab each companion's chat last showed (Messages, Waiting on you, Overview), by its id; Messages isn't kept. */
+  companionTabs: Record<string, CompanionTab>;
+  /** How wide a companion's thread is beside its messages, in pixels. */
+  companionThreadWidth: number;
   /** The sidebar's order (its Recent | Quickest to unblock control). */
   sidebarSort: SidebarSort;
   /** The sidebar's View button: group the sessions by state, by project or by computer. */
@@ -994,7 +997,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   githubHintSeen: [],
   providerOffersDismissed: [],
   companionRulesHintDismissed: [],
-  companionThreadAskCompanion: [],
+  companionTabs: {},
+  companionThreadWidth: COMPANION_THREAD_WIDTH,
   sidebarSort: "recent",
   sidebarGroup: "state",
   sidebarShowDone: true,
@@ -1267,8 +1271,8 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     out.hiddenMods = [...new Set(raw.hiddenMods.filter((m): m is string => typeof m === "string" && m.length > 0 && m.length <= 400))].slice(0, 500);
   if (Array.isArray(raw.providerOffersDismissed))
     out.providerOffersDismissed = [...new Set(raw.providerOffersDismissed.filter((p): p is string => typeof p === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(p)))].slice(0, 20);
-  if (Array.isArray(raw.companionThreadAskCompanion))
-    out.companionThreadAskCompanion = [...new Set(raw.companionThreadAskCompanion.filter((c): c is string => typeof c === "string" && c.length > 0 && c.length <= 100))].slice(-200);
+  if (raw.companionTabs !== undefined) out.companionTabs = sanitizeCompanionTabs(raw.companionTabs);
+  if (typeof raw.companionThreadWidth === "number" && Number.isFinite(raw.companionThreadWidth)) out.companionThreadWidth = Math.round(Math.min(1600, Math.max(COMPANION_THREAD_MIN, raw.companionThreadWidth)));
   if (Array.isArray(raw.companionRulesHintDismissed))
     out.companionRulesHintDismissed = [...new Set(raw.companionRulesHintDismissed.filter((c): c is string => typeof c === "string" && c.length > 0 && c.length <= 100))].slice(-200);
   if (Array.isArray(raw.githubHintSeen))

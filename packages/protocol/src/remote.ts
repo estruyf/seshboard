@@ -288,7 +288,7 @@ export type RemoteOrchestrator = z.infer<typeof RemoteOrchestrator>;
  * `REMOTE_FEATURE_COMPANIONS`.
  */
 /** What you have seen of a companion's jobs (#424, board 14): by job (its session id), the time of the newest item seen. */
-export const RemoteCompanionSeen = z.record(z.string().min(1).max(400), z.number().nonnegative()).refine((r) => Object.keys(r).length <= 500, 'Too many jobs');
+export const RemoteCompanionSeen = z.record(z.string().min(1).max(400), z.number().nonnegative()).refine((r) => Object.keys(r).length <= 2000, 'Too many threads');
 export type RemoteCompanionSeen = z.infer<typeof RemoteCompanionSeen>;
 
 export const RemoteCompanion = z.object({
@@ -362,10 +362,12 @@ export const RemoteCompanion = z.object({
   handled: z.array(z.object({ id: z.string().max(100), job: z.string().max(200).nullable(), question: z.string().max(MAX_QUESTION), choices: z.array(z.string().max(MAX_CHOICE)).max(MAX_CHOICES), answer: z.string().max(MAX_OWN_ANSWER + MAX_CHOICE + 10).nullable(), askedAt: z.number(), handledAt: z.number() })).max(50).optional().catch(undefined),
   /** What else you put off under Waiting on you, by `laterKey`. With `REMOTE_FEATURE_COMPANION_THREADS`. */
   later: z.array(z.object({ item: z.string().max(600), until: z.number().nullable() })).max(200).optional().catch(undefined),
+  /** Its open cards that ask you to decide, oldest first. With `REMOTE_FEATURE_COMPANION_THREADS`. */
+  decides: z.array(z.object({ id: z.string().max(100), title: z.string().max(500), at: z.number() })).max(50).optional().catch(undefined),
   /** The threads you follow or stopped following yourself, by their root's key. With `REMOTE_FEATURE_COMPANION_THREADS`. */
   follows: z.record(z.string().max(200), z.boolean()).optional().catch(undefined),
   /**
-   * It waits for your answer itself: an open question, or an unread card that asks you to decide. `state` is then
+   * It waits for your answer itself: an open question, or a card that asks you to decide. `state` is then
    * `needs-you`. Left out when it doesn't, and by a computer from before.
    */
   asks: z.boolean().optional(),

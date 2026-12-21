@@ -12,8 +12,8 @@ const RING: Record<CompanionIndicator['ring'], string> = {
 const MOTION: Record<CompanionIndicator['motion'], string> = { spin: 'companion-ring-spin', 'spin-slow': 'companion-ring-spin companion-ring-slow', pulse: '', still: '' };
 
 /**
- * A 32px face with its state around it (`companionIndicator`): the ring, the count of sessions it runs at the bottom
- * right, and the unread dot at the top right (`unreadDot`: off where the row shows its own). Drawn whatever the motion
+ * A 32px face with its state around it (`companionIndicator`): the ring, how many things wait on you, or sessions
+ * it runs, at the bottom right, and the unread dot at the top right (`unreadDot`: off where the row shows its own). Drawn whatever the motion
  * says; only the ring's motion stops with Animations Off or Reduce motion. CSS only (styles.css), no stores, so tests
  * render it. Hidden from screen readers: the button's label says the state.
  */
@@ -26,7 +26,7 @@ export function CompanionIndicatorView({ indicator, ring = 'sidebar', unreadDot 
       {indicator.motion === 'pulse' && <span aria-hidden className="companion-ring-pulse pointer-events-none absolute -inset-0.5 rounded-full border-2 border-warn" data-companion-ring-pulse />}
       {children}
       {indicator.count !== null && (
-        <span aria-hidden className={`pointer-events-none absolute -right-1 -bottom-1 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-accent-ink px-0.5 text-[10px] leading-none font-bold text-bg tabular-nums ring-2 ${edge}`} data-companion-count={indicator.count}>
+        <span aria-hidden className={`pointer-events-none absolute -right-1 -bottom-1 flex h-[15px] min-w-[15px] items-center justify-center rounded-full ${indicator.ring === 'needs-you' ? 'bg-warn' : 'bg-accent-ink'} px-0.5 text-[10px] leading-none font-bold text-bg tabular-nums ring-2 ${edge}`} data-companion-count={indicator.count} data-companion-count-of={indicator.ring === 'needs-you' ? 'waiting' : 'running'}>
           {indicator.count > 9 ? '9+' : indicator.count}
         </span>
       )}

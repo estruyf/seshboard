@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { companionAsks, type AvatarState, type NamedCompanion } from '@seshboard/protocol/client';
+import { companionAsks, waitingCount, waitingList, type AvatarState, type NamedCompanion } from '@seshboard/protocol/client';
 import { companionPace, motionMode, SLOW_AFTER_MS, type Moment } from './companionMotion.ts';
 import { companionIndicator, indicatorSignals, type CompanionIndicator } from './companionIndicator.ts';
 import { useReducedMotion } from '../../lib/useMedia.ts';
@@ -10,6 +10,9 @@ import { useHosts } from '../../state/hostsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useRemoteRowSplit } from '../../state/useRemoteRows.ts';
+import { useComputers } from '../../state/computersStore.ts';
+import { jobAsk } from './jobAsk.ts';
+import { countedJobs, ownRequests } from './waiting.ts';
 import { rowStatus, type RowStatus } from '../../state/sidebarRows.ts';
 
 /**
@@ -42,16 +45,35 @@ export function useStatusOf(): (sessionId: string) => RowStatus | undefined {
   }, [rows, hosts, permissions, sessions, remote]);
 }
 
-/** Whether a companion waits for your answer itself (`companionAsks`): an open question, or an unread card to decide on. */
-export function useAsksOf(): (companion: Pick<NamedCompanion, 'sessionId' | 'questions'>) => boolean {
-  const sessions = useSessions((s) => s.sessions);
-  return useMemo(
-    () => (companion) => {
-      const chat = companion.sessionId ? sessions.get(companion.sessionId) : undefined;
-      return companionAsks(companion, !!chat?.unread && chat.companionNews === 'decision');
-    },
-    [sessions],
-  );
+/** Whether a companion waits for your answer itself (`companionAsks`): an open question, or a card to decide on. */
+export function useAsksOf(): (companion: Pick<NamedCompanion, 'questions' | 'decides' | 'later'>) => boolean {
+  return useMemo(() => (companion) => companionAsks(companion), []);
+}
+
+/**
+ * How many things wait on you in a companion's chat: its questions, its cards to decide on, its own requests and its
+ * sessions that need you, less what you put off. The number on its Waiting on you tab, its rail face and its row.
+ */
+export function useWaitsOf(): (companion: Pick<NamedCompanion, 'sessionId' | 'started' | 'questions' | 'decides' | 'later'>, statusOf: (sessionId: string) => RowStatus | undefined) => number {
+  const permissions = useHosts((s) => s.permissions);
+  const lists = useComputers((s) => s.lists);
+  const computers = useComputers((s) => s.status?.computers);
+  return useMemo(() => {
+    const known = (computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected' }));
+    return (companion, statusOf) =>
+      waitingCount(
+        waitingList(
+          {
+            questions: companion.questions,
+            cards: companion.decides ?? [],
+            later: companion.later ?? [],
+            own: ownRequests(permissions.values(), companion.sessionId),
+            jobs: countedJobs(companion.started, statusOf, (id) => jobAsk(id, permissions.values(), lists, known, true)),
+          },
+          Date.now(),
+        ),
+      );
+  }, [permissions, lists, computers]);
 }
 
 /** A companion's face now (`companionAvatarState`). */
@@ -79,9 +101,9 @@ export function useCompanionMotionMode() {
 /** A companion's state at a glance (`companionIndicator`): the ring, the count and the unread dot, and its words. */
 export function useCompanionIndicator(companion: NamedCompanion, statusOf: (sessionId: string) => RowStatus | undefined): CompanionIndicator {
   const starting = useCompanions((s) => s.starting.has(companion.id));
-  const asks = useAsksOf()(companion);
+  const waits = useWaitsOf()(companion, statusOf);
   const mode = useCompanionMotionMode();
-  return useMemo(() => companionIndicator(indicatorSignals(companion, statusOf, starting, asks), mode), [companion, statusOf, starting, asks, mode]);
+  return useMemo(() => companionIndicator(indicatorSignals(companion, statusOf, starting, waits), mode), [companion, statusOf, starting, waits, mode]);
 }
 
 /**

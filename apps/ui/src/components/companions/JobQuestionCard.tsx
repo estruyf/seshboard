@@ -39,6 +39,17 @@ export function useJobAsk(job: string | null, needsYou = false): JobAsk | null {
   }, [job, permissions, lists, status, needsYou]);
 }
 
+/** The same, for any session: read when it is asked for, and again when a request comes or goes. */
+export function useJobAsks(): (job: string) => JobAsk | null {
+  const permissions = useHosts((s) => s.permissions);
+  const lists = useComputers((s) => s.lists);
+  const computers = useComputers((s) => s.status?.computers);
+  return useMemo(() => {
+    const known = (computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected' }));
+    return (job) => jobAsk(job, permissions.values(), lists, known, true);
+  }, [permissions, lists, computers]);
+}
+
 /** Notes an answer for the line the card folds to ("Allowed · 12:04"). */
 function noteAnswer(job: string, request: Pick<PermissionRequest, 'requestId' | 'createdAt' | 'toolName'>, decision: PermissionDecision, title: string): void {
   useCompanionAnswers.getState().add({ requestId: request.requestId, sessionId: job, askedAt: request.createdAt, at: Date.now(), outcome: outcomeOf(decision, request.toolName), title, context: null });
@@ -48,11 +59,11 @@ function noteAnswer(job: string, request: Pick<PermissionRequest, 'requestId' | 
  * Answers a job's request from its card in the overview (Allow, Not now): as the session's own card would, here or on
  * its computer. Resolves to whether it was taken.
  */
-export function useAnswerJobAsk(job: string): (ask: JobAsk, allow: boolean) => Promise<boolean> {
+export function useAnswerJobAsk(): (job: string, ask: JobAsk, allow: boolean, said?: string) => Promise<boolean> {
   const connection = useEngineConnection();
-  return async (ask, allow) => {
+  return async (job, ask, allow, said = DECLINED) => {
     if (connection.status !== 'connected' || ask.kind === 'unreachable') return false;
-    const decision: PermissionDecision = allow ? { behavior: 'allow', always: false } : { behavior: 'deny', message: DECLINED };
+    const decision: PermissionDecision = allow ? { behavior: 'allow', always: false } : { behavior: 'deny', message: said };
     const request = ask.kind === 'local' ? ask.request : ask.prompt;
     if (ask.kind === 'remote') {
       if (!(await respondRemote(connection.client, ask.computerId, ask.prompt, decision))) return false;

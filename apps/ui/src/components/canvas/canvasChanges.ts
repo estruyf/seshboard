@@ -20,14 +20,15 @@ export function canvasNamed<T extends { id: string; name: string }>(canvases: re
   return canvases.find((c) => c.id === named) ?? canvases.find((c) => c.id === `~${named}`) ?? canvases.find((c) => c.name.toLowerCase() === named.toLowerCase()) ?? null;
 }
 
-/** When the agent last changed `canvas` in this conversation (its call said what changed); null for never. */
-export function lastCanvasChange(items: readonly DisplayItem[], canvas: { id: string; name: string }): number | null {
+/** What the agent changed on `canvas` in this conversation (the calls that said so), the newest first. */
+export function canvasChangesOf(items: readonly DisplayItem[], canvas: { id: string; name: string }): Array<{ call: CanvasChangeCall; at: number | null }> {
+  const out: Array<{ call: CanvasChangeCall; at: number | null }> = [];
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!;
     const call = canvasChangeOfItem(item);
-    if (call && item.kind === 'tool' && canvasNamed([canvas], call.canvas)) return item.result?.at ?? item.at;
+    if (call && item.kind === 'tool' && canvasNamed([canvas], call.canvas)) out.push({ call, at: item.result?.at ?? item.at });
   }
-  return null;
+  return out;
 }
 
 /** "now", or how long ago in the fewest letters ("5m"); null once it is no longer recent. */

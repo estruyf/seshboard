@@ -27,6 +27,10 @@ function chatItem(item: RenderItem): ChatItem[] {
       return [{ ...base, as: 'card' }];
     case 'companion-relay':
       return [{ ...base, as: 'relay', text: item.relay.text, job: item.relay.sessionId }];
+    // Your answers to its permissions, and what you asked other companions from here: always in the chat, in no thread.
+    case 'companion-question':
+    case 'companion-ask':
+      return [];
     default:
       return [{ ...base, as: 'other' }];
   }

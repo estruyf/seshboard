@@ -376,11 +376,9 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⇧⇥ | Previous blank (in a saved prompt; Backspace in an empty blank takes it out of the prompt) |
 | ↑ or ↓ | Bring back an earlier message (at the start of your text; Esc goes back to what you were typing) |
 | ⌥↑ or ⌥↓ | Highlight a message to reply to (in a companion's chat, with the message box empty; Esc takes the highlight off) |
-| R | Reply to the highlighted message (in a companion's chat, with a message highlighted and the message box empty, or a job's card focused; The reply quotes it. Esc or × cancels the reply) |
-| ⌘⇧↩ | Send to the other target once (in a job's thread in a companion's chat; Sends to the other target once, except when addressing a working session, when it sends now) |
-| ⌘⌥J | Find a job (in a companion's chat; Find a job in the companion’s inbox. ⌘J is the terminal) |
-| ⌥↑ or K | Previous job (in a companion's inbox, in the current list order; K outside a text field; ⌥↑ in the thread's message box while it is empty) |
-| ⌥↓ or J | Next job (in a companion's inbox, in the current list order; J outside a text field; ⌥↓ in the thread's message box while it is empty) |
+| R | Reply in thread (in a companion's chat, with a message highlighted and the message box empty; Opens the message's thread, with the text cursor in its box) |
+| ⌥↑ or K | Previous thread (in a companion's chat, in the order of its messages; K outside a text field; ⌥↑ in the thread's message box while it is empty) |
+| ⌥↓ or J | Next thread (in a companion's chat, in the order of its messages; J outside a text field; ⌥↓ in the thread's message box while it is empty) |
 
 **Permissions and questions**
 
