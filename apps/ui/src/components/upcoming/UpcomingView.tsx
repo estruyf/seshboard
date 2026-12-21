@@ -2,7 +2,7 @@ import { ViewHeader } from '../ViewHeader.tsx';
 import { createPortal } from 'react-dom';
 import { usePanelView } from '../../state/panelSlotStore.ts';
 import { PanelFilterList } from '../sidebar/PanelFilterList.tsx';
-import { CalendarClock, Check, ChevronDown, GripVertical, History, Info, ListEnd, Loader2, MoreHorizontal, Pause, Play, Repeat, SkipForward } from 'lucide-react';
+import { BrushCleaning, CalendarClock, Check, ChevronDown, GripVertical, History, Info, ListEnd, Loader2, MoreHorizontal, Pause, Play, Repeat, SkipForward } from 'lucide-react';
 import { describe, formatPast, pastRuns, SKIPPED_BY_YOU, upcomingRuns, type PastRun, type Schedule, type ScheduleLastRun, type UpcomingRun } from '@seshboard/protocol/client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isContextMenuKey } from '../../lib/contextMenu.ts';
@@ -12,11 +12,12 @@ import { useProjects } from '../../state/projectsStore.ts';
 import { projectOf, queueRowLabel, type QueueEntry } from '../../state/queue.ts';
 import { openToSchedule, setSchedulePaused, skipRun, unskipRun, runScheduleNow, useSchedules } from '../../state/schedulesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { dayGroups, HISTORY_DAYS, inProject, listedSchedules, projectCounts, runClock, runLabel, UPCOMING_DAYS, visibleCards, type UpcomingDay, type UpcomingKind } from '../../state/upcoming.ts';
+import { CLEANUP_RUN, dayGroups, HISTORY_DAYS, inProject, listedSchedules, projectCounts, runClock, runLabel, UPCOMING_DAYS, visibleCards, withCleanup, type UpcomingDay, type UpcomingKind } from '../../state/upcoming.ts';
 import { goneLine, runningHere, runsOnLine } from '../../state/schedules.ts';
 import { RunHere } from '../schedules/RunHere.tsx';
 import { WhereNotice } from '../schedules/WhereNotice.tsx';
 import { useUpcoming } from '../../state/upcomingStore.ts';
+import { askToCleanUp, skipCleanup, useWorktreeCleanup } from '../../state/worktreeCleanupStore.ts';
 import { useProjectName, useQueue } from '../../state/useQueue.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { ProjectIcon } from '../ProjectIcon.tsx';
@@ -36,6 +37,7 @@ import { cardNews } from '../../state/triggersList.ts';
 import { turnSchedulesOff, turnSchedulesOn } from '../../state/triggersActions.ts';
 import { useTriggersFlow } from '../../state/triggersFlowStore.ts';
 import { untilClock } from '../../state/triggerSwitches.ts';
+import { openSetting } from '../settingsSearch/openSetting.ts';
 import { OffSwitch } from '../triggers/OffSwitch.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { RemindersCard, snoozedSessions } from './UpcomingReminders.tsx';
@@ -89,7 +91,9 @@ export function UpcomingView() {
   // Every schedule of the project counts for History; the lists leave out one-time ones that have run.
   const inFilter = useMemo(() => schedules.filter((s) => inProject(s.draft.cwd, project)), [schedules, project]);
   const shownSchedules = useMemo(() => listedSchedules(inFilter, now), [inFilter, now]);
-  const runs = useMemo(() => upcomingRuns(runningHere(shownSchedules, computers), now, UPCOMING_DAYS), [shownSchedules, computers, now]);
+  // The next clean-up of worktrees (#545) is in with the runs. It covers every project, so a project filter leaves it out.
+  const cleanup = useWorktreeCleanup((s) => s.next);
+  const runs = useMemo(() => withCleanup(upcomingRuns(runningHere(shownSchedules, computers), now, UPCOMING_DAYS), project === null ? cleanup : null, now), [shownSchedules, computers, now, cleanup, project]);
   const history = useMemo(() => pastRuns(inFilter, now, HISTORY_DAYS), [inFilter, now]);
   const byId = useMemo(() => new Map(schedules.map((s) => [s.id, s])), [schedules]);
   const shownTriggers = useMemo(() => allTriggers.filter((t) => inProject(t.projectRoot, project)), [allTriggers, project]);
@@ -100,7 +104,7 @@ export function UpcomingView() {
   const cards = visibleCards(filter.kind);
   const sessionsById = useSessions((s) => s.sessions);
   const reminders = useMemo(() => snoozedSessions(sessionsById.values()).filter((s) => inProject(s.projectRoot, project)), [sessionsById, project]);
-  const nothing = queue.entries.length === 0 && listedSchedules(schedules, now).length === 0 && history.length === 0 && allTriggers.length === 0 && reminders.length === 0;
+  const nothing = queue.entries.length === 0 && listedSchedules(schedules, now).length === 0 && history.length === 0 && allTriggers.length === 0 && reminders.length === 0 && !cleanup;
 
   const nameOf = (cwd: string) => projectName(projectOf(cwd));
   // The panel beside the nav rail, while it shows Upcoming: the same project filter as the chip, as a list.
@@ -374,7 +378,7 @@ function QueueCard({ entries, total, rows, nameOf }: { entries: QueueEntry[]; to
 /** The scheduled runs still to come in the next seven days, by day, with the days that repeat folded. */
 function RunsCard({ runs, schedules, now, nameOf, onMenu }: { runs: UpcomingRun[]; schedules: Schedule[]; now: number; nameOf(cwd: string): string; onMenu(menu: OpenMenu): void }) {
   const byId = useMemo(() => new Map(schedules.map((s) => [s.id, s])), [schedules]);
-  const groups = useMemo(() => dayGroups(runs, now, (id) => byId.get(id)?.name ?? 'Schedule'), [runs, now, byId]);
+  const groups = useMemo(() => dayGroups(runs, now, (id) => (id === CLEANUP_RUN ? CLEANUP_NAME : (byId.get(id)?.name ?? 'Schedule'))), [runs, now, byId]);
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   return (
     <section aria-labelledby="upcoming-runs" className={CARD} data-upcoming-runs>
@@ -431,6 +435,7 @@ function Day({ day, byId, nameOf, onMenu }: { day: UpcomingDay; byId: Map<string
       </h3>
       <ul aria-labelledby={id} className="grid gap-0.5">
         {day.runs.map((run) => {
+          if (run.scheduleId === CLEANUP_RUN) return <CleanupRow key={CLEANUP_RUN} at={run.at} skipped={run.skipped} />;
           const schedule = byId.get(run.scheduleId);
           return schedule ? <RunRow key={`${run.scheduleId}@${run.at}`} run={run} schedule={schedule} project={nameOf(run.cwd)} onMenu={onMenu} /> : null;
         })}
@@ -490,6 +495,53 @@ function RunRow({ run, schedule, project, onMenu }: { run: UpcomingRun; schedule
             Skip this run
           </Button>
           <Button variant="quiet" size="sm" iconOnly icon={<MoreHorizontal size={15} aria-hidden />} aria-label={`More for this run of ${schedule.name}`} onClick={(e) => menuAt(e.currentTarget)} data-upcoming-run-more />
+        </span>
+      )}
+    </li>
+  );
+}
+
+const CLEANUP_NAME = 'Clean up worktrees';
+
+/** The next clean-up of finished worktrees (Settings › Projects and sessions), as a run: Run now, Skip this run and Undo. */
+function CleanupRow({ at, skipped }: { at: number; skipped: boolean }) {
+  const running = useWorktreeCleanup((s) => s.running);
+  return (
+    <li
+      tabIndex={0}
+      aria-label={`${runLabel(at, CLEANUP_NAME, 'all projects')}${skipped ? ', skipped by you' : ''}`}
+      className="group/run flex min-h-11 min-w-0 items-center gap-3 rounded-lg px-1 py-1.5 hover:bg-border/45 focus-visible:bg-border/45"
+      data-upcoming-cleanup={at}
+      data-upcoming-run-state={skipped ? 'skipped-by-you' : 'next'}
+    >
+      <span className={`w-12 shrink-0 text-ui tabular-nums ${skipped ? 'text-faint' : 'text-text'}`}>{runClock(at)}</span>
+      <span className={`flex size-[22px] shrink-0 items-center justify-center text-muted ${skipped ? 'opacity-60' : ''}`}>
+        <BrushCleaning size={16} aria-hidden />
+      </span>
+      <button type="button" onClick={() => openSetting('worktree-cleanup')} className="grid min-w-0 flex-1 gap-px text-left" data-tooltip="Open its settings">
+        <span className={`truncate text-body ${skipped ? 'text-muted' : 'text-text'}`}>{CLEANUP_NAME}</span>
+        <span className="truncate text-meta text-faint">All projects</span>
+      </button>
+      {running ? (
+        <span className="flex shrink-0 items-center gap-1.5 text-meta text-muted" role="status">
+          <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden />
+          Cleaning up…
+        </span>
+      ) : skipped ? (
+        <span className="flex shrink-0 items-center gap-2 text-meta text-muted">
+          Skipped by you
+          <Button size="sm" onClick={() => void skipCleanup(at, false)} data-upcoming-cleanup-unskip>
+            Undo
+          </Button>
+        </span>
+      ) : (
+        <span className="flex shrink-0 items-center gap-1.5 opacity-0 group-focus-within/run:opacity-100 group-hover/run:opacity-100">
+          <Button size="md" icon={<Play size={11} fill="currentColor" aria-hidden />} onClick={askToCleanUp} data-upcoming-cleanup-run-now>
+            Run now
+          </Button>
+          <Button size="md" icon={<SkipForward size={12} aria-hidden />} onClick={() => void skipCleanup(at, true)} data-upcoming-cleanup-skip>
+            Skip this run
+          </Button>
         </span>
       )}
     </li>

@@ -169,7 +169,7 @@ import { GithubService } from './git/github.ts';
 import { FORK_READ_ONLY, GithubOriginStore } from './git/githubOrigins.ts';
 import { checkoutPullRequest as checkoutPullRequest_, PrCheckoutError } from './git/prCheckout.ts';
 import { releaseBranch } from './git/releaseBranch.ts';
-import { makeWorktree, makeWorktreeFrom, worktreePath, WorktreeFromError, type WorktreeOptions } from './git/worktreeFrom.ts';
+import { makeWorktree, makeWorktreeAgain, makeWorktreeFrom, worktreeAgain, worktreePath, WorktreeFromError, type WorktreeOptions } from './git/worktreeFrom.ts';
 import { BaseFetches } from './git/baseFetches.ts';
 import { LaterStore } from './later/laterStore.ts';
 import { QueueAutoStarter } from './later/autoStart.ts';
@@ -181,6 +181,9 @@ import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './trigge
 import { TriggerStore } from './triggers/triggerStore.ts';
 import { triggerOutcome } from './triggers/triggerOutcome.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
+import { WorktreeCleanup } from './worktreeCleanup/cleanupRunner.ts';
+import { CleanupStore } from './worktreeCleanup/cleanupStore.ts';
+import type { WorktreeUse } from './worktreeCleanup/candidates.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
 import { DeletedTriggers, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
 import { queueReadiness, scheduleRunsOf } from './triggers/capInputs.ts';
@@ -3813,6 +3816,8 @@ export function createEngine(options: EngineOptions): Engine {
   // gh's sign-in and rate limit for the Triggers view's health line: asked at most every few minutes, from the home folder.
   const ghHealth = new GhHealthReader({ gh: ghIn, cwd: homedir() });
 
+  /** Cleans up finished worktrees on a schedule (#545), on the scheduler's timer; set below, once what it looks at exists. */
+  let worktreeCleanup: WorktreeCleanup | null = null;
   const scheduler = new Scheduler({
     store: schedules,
     places: schedulePlaces,
@@ -3836,9 +3841,13 @@ export function createEngine(options: EngineOptions): Engine {
     tick: () => {
       void triggerWatcher?.check();
       void autoStarter?.check();
+      worktreeCleanup?.check();
     },
-    // Triggers are due on the clock (:00, :05, :10…): the timer wakes on their beat.
-    nextWake: () => triggerWatcher?.nextDue() ?? null,
+    // Triggers are due on the clock (:00, :05, :10…): the timer wakes on their beat, and for the worktree clean-up's run.
+    nextWake: () => {
+      const due = [triggerWatcher?.nextDue() ?? null, worktreeCleanup?.nextDue() ?? null].filter((at) => at !== null);
+      return due.length ? Math.min(...due) : null;
+    },
     log,
     now: scheduleNow,
     // Node keeps the time zone it started with: writing TZ makes it look again, so a change is seen within a tick.
@@ -4356,6 +4365,74 @@ export function createEngine(options: EngineOptions): Engine {
   /** How long `worktrees.list` waits for the facts and pull requests before it answers without them: a few worktrees are read in that time, dozens aren't. */
   const WORKTREE_FACTS_WAIT_MS = options.worktreeFactsWaitMs ?? 1500;
 
+  /** What uses the folder at `path`, so a clean-up that nobody is there to answer keeps the worktree. */
+  const worktreeUse = (path: string): WorktreeUse => {
+    const here = (cwd: string | null | undefined) => !!cwd && isSameOrInside(cwd, path);
+    const activity = sessionActivity().filter((a) => here(a.cwd));
+    const known = sessions.snapshot().sessions;
+    // Where a session is filed and where it moved to both count: a folder is kept rather than lost.
+    const ids = new Set([...known.filter((s) => here(s.cwd) || here(sessionFolders.get(s.id))).map((s) => s.id), ...activity.map((a) => a.sessionId)]);
+    const inside = known.filter((s) => ids.has(s.id));
+    const run = runStore.list().find((r) => r.status !== 'done' && r.archivedAt == null && here(r.cwd));
+    const other = terminals.list().some((t) => t.exitCode === null && here(t.cwd))
+      ? 'A terminal is running there'
+      : run
+        ? `The pipeline run “${run.title}” uses it`
+        : triggers.list().some((t) => here(t.projectRoot))
+          ? 'A trigger uses it'
+          : projects.addedEntries().some((p) => here(p.root))
+            ? 'It is one of your projects'
+            : null;
+    return {
+      busy: activity.filter((a) => a.busy).length,
+      open: activity.filter((a) => !a.busy).length,
+      pinned: inside.some((s) => s.pinned),
+      queued: later.list().some((item) => here(item.cwd)) || upNext.all().some((q) => q.queue.length > 0 && ids.has(q.sessionId)) || limits.state().resumes.some((r) => ids.has(r.sessionId)),
+      reminder: inside.some((s) => s.remindAt != null),
+      schedule: schedules.list().some((s) => here(s.draft.cwd)),
+      other,
+    };
+  };
+  const cleanupStore = new CleanupStore(cache.db, scheduleNow);
+  const cleanup = new WorktreeCleanup({
+    store: cleanupStore,
+    projects: () => listProjects().filter((p) => p.added && p.exists && resolver.resolve(p.root).gitDir).map((p) => ({ root: p.root, name: p.name, keep: p.defaults.keepWorktrees === true })),
+    env: async () => (await shell.ready).env,
+    pullRequests: (root) => pullRequestsFor(root, true),
+    sessions: () => [...sessionPlaces(), ...sessions.snapshot().sessions.flatMap((s) => (sessionFolders.get(s.id) ? [{ id: s.id, cwd: sessionFolders.get(s.id)!, updatedAt: s.updatedAt }] : []))],
+    useOf: worktreeUse,
+    activity: sessionActivity,
+    size: (path) => measureSize(path),
+    removed: (root, results) => {
+      for (const { path } of results) worktreeSizes.delete(path);
+      worktreeFacts.invalidate(results.map((r) => r.path));
+      gitStatus.touch(root);
+    },
+    changed: () => broadcast('worktreeCleanup.changed', cleanup.state()),
+    finished: (run) => broadcast('worktreeCleanup.finished', { run }),
+    log,
+    now: scheduleNow,
+    ...(options.stubQueueStarts ? { lateDelayMs: 0 } : {}),
+  });
+  worktreeCleanup = cleanup;
+
+  /**
+   * A session whose worktree was removed: the folder it had, and how it can be made again. The likeliest branch first:
+   * what a clean-up wrote down, what the session was on, and the name Claude Code gives a worktree's branch.
+   */
+  const goneWorktree = async (sessionId: string) => {
+    const summary = sessions.get(sessionId);
+    const was = resolver.resolve(summary?.cwd ?? '/');
+    if (!summary?.cwd || !was.worktree || existsSync(was.worktree.path) || !isFolder(was.root)) return null;
+    // It went on in another folder of yours and works there: nothing to offer. The main checkout is where a removal left it.
+    const now = sessionCwd(sessionId);
+    if (now && isFolder(now) && resolver.resolve(now).worktree) return null;
+    const { path, name } = was.worktree;
+    const cleaned = cleanupStore.runs().flatMap((r) => r.items).find((i) => i.path === path && i.result === 'removed');
+    const branches = [cleaned?.branch, summary.worktree?.branch, summary.gitBranch === 'HEAD' ? null : summary.gitBranch, `worktree-${name}`].filter((b): b is string => !!b);
+    return { path, name, root: was.root, again: await worktreeAgain(was.root, path, branches).catch(() => null) };
+  };
+
   /** Finds a project action and refuses an unapproved one. */
   const findAction = (projectRoot: string, id: string) => {
     const action = actions.list(projectRoot).actions.find((a) => a.id === id);
@@ -4440,6 +4517,13 @@ export function createEngine(options: EngineOptions): Engine {
     prompts: savedPrompts,
     later,
     browser: { profiles: browserProfiles, bookmarks: browserBookmarks, favorites: browserFavorites },
+    worktreeCleanup: {
+      saved: () => cleanupStore.saved(),
+      save: (settings) => {
+        cleanup.save(settings);
+        scheduler.rearm();
+      },
+    },
   };
   /** After an import or a sync brought settings in: what keeps them in memory reads them again, and every window shows them. */
   const settingsReloaded = () => {
@@ -5837,7 +5921,7 @@ export function createEngine(options: EngineOptions): Engine {
       questions.assertNotProject(root);
       // The orchestrator's and plan mode's instructions have their own editors: a save that doesn't name them (the
       // defaults editor, Save as project default) keeps them, and an empty text takes them away.
-      const { orchestratorInstructions: named, planModeInstructions: namedPlan, sessionTools: namedTools, canvasesOff: namedOff, ...rest } = defaults;
+      const { orchestratorInstructions: named, planModeInstructions: namedPlan, sessionTools: namedTools, canvasesOff: namedOff, keepWorktrees: namedKeep, ...rest } = defaults;
       const saved = projects.defaultsOf(root);
       const instructions = (named === undefined ? saved.orchestratorInstructions : named)?.trim();
       const planInstructions = (namedPlan === undefined ? saved.planModeInstructions : namedPlan)?.trim();
@@ -5845,7 +5929,9 @@ export function createEngine(options: EngineOptions): Engine {
       const toolSet = namedTools ?? saved.sessionTools;
       // And for its canvases turned off: only the project's Canvases switches name them.
       const canvasesOff = namedOff ?? saved.canvasesOff ?? [];
-      projects.setDefaults(root, { ...rest, ...(instructions ? { orchestratorInstructions: instructions } : {}), ...(planInstructions ? { planModeInstructions: planInstructions } : {}), ...(toolSet === 'sessions' ? { sessionTools: 'sessions' as const } : {}), ...(canvasesOff.length ? { canvasesOff } : {}) });
+      // And for its place in the worktree clean-up: only the project's own switch names it.
+      const keepWorktrees = namedKeep ?? saved.keepWorktrees ?? false;
+      projects.setDefaults(root, { ...rest, ...(keepWorktrees ? { keepWorktrees } : {}), ...(instructions ? { orchestratorInstructions: instructions } : {}), ...(planInstructions ? { planModeInstructions: planInstructions } : {}), ...(toolSet === 'sessions' ? { sessionTools: 'sessions' as const } : {}), ...(canvasesOff.length ? { canvasesOff } : {}) });
       if (namedOff !== undefined) broadcast('canvases.changed', { folder: root });
       // Its default branch is the base branch git status compares with.
       gitStatus.settingsChanged();
@@ -7433,6 +7519,42 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('GIT_FAILED', (error as Error).message);
       }
     },
+    'worktrees.gone': async ({ sessionId }) => {
+      const gone = await goneWorktree(sessionId);
+      return { gone: gone && { ...gone, again: gone.again && { branch: gone.again.branch, from: gone.again.from } } };
+    },
+    'worktrees.makeAgain': async ({ sessionId }) => {
+      const gone = await goneWorktree(sessionId);
+      if (!gone?.again) throw new RpcError('NOT_FOUND', gone ? 'Its branch is gone, and no recovery ref has it.' : 'Its worktree is there.');
+      assertTrusted(gone.root);
+      const { path, branch, from } = gone.again;
+      try {
+        await makeWorktreeAgain(gone.root, gone.again, { env: (await shell.ready).env });
+      } catch (error) {
+        throw new RpcError('GIT_FAILED', (error as Error).message);
+      }
+      log('info', `worktrees: made ${path} again from ${from === 'branch' ? branch : gone.again.ref}`);
+      // A message sent meanwhile moved it to the main checkout: back it goes.
+      const now = sessionCwd(sessionId);
+      if (now && !isSameOrInside(now, path)) await moveSession(sessionId, now, path, 'asked');
+      gitStatus.touch(gone.root);
+      sessions.refresh?.();
+      void worktreeSetup(sessionId, gone.root, gone.name, branch)?.().catch((error: Error) => log('warn', `worktrees: setup in ${path} failed: ${error.message}`));
+      return { path, branch };
+    },
+    'worktreeCleanup.get': () => cleanup.state(),
+    'worktreeCleanup.save': (change) => {
+      cleanup.save(change);
+      scheduler.rearm();
+      return cleanup.state();
+    },
+    'worktreeCleanup.preview': () => cleanup.preview(),
+    'worktreeCleanup.runNow': async () => ({ run: await cleanup.runNow() }),
+    'worktreeCleanup.skipNext': ({ at, skip }) => {
+      if (!cleanup.skipNext(at, skip)) throw new RpcError('INVALID', 'That run is not the next one any more');
+      return cleanup.state();
+    },
+    'worktreeCleanup.history': () => ({ runs: cleanupStore.runs() }),
     'branches.list': async ({ root, fetch }) => {
       if (!resolver.resolve(root).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
       if (fetch) {
@@ -8124,6 +8246,7 @@ export function createEngine(options: EngineOptions): Engine {
       clearTimeout(resumeRuns);
       runner?.close();
       scheduler.close();
+      cleanup.close();
       triggerWatcher?.close();
       if (demoLimitFile) unwatchFile(demoLimitFile);
       if (demoQueueFile) unwatchFile(demoQueueFile);

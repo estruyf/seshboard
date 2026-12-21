@@ -52,6 +52,7 @@ import { CanvasListed, CanvasLogLine, CanvasSettings, MyCanvas } from './canvase
 import { CANVAS_ID } from './canvasPrefs.ts';
 import { ChangesBase, CheckLog, ChecksFinished, DiffImage, GithubStarStatus, GitChanges, GitSyncAction, PrChecks, PrDraft, PrProgress, WorktreeStatus } from './git.ts';
 import { Capabilities } from './capabilities.ts';
+import { WorktreeCleanupChange, WorktreeCleanupPreview, WorktreeCleanupRun, WorktreeCleanupState } from './worktreeCleanupSchema.ts';
 import { WorktreeFacts, WorktreeList, WorktreePullRequest, WorktreeRemoveItem, WorktreeRemoveResult, WorktreeSize } from './worktrees.ts';
 import { BranchDeleteItem, BranchDeleteResult, BranchList } from './branches.ts';
 import { ProfileColor, ProfilesSnapshot } from './profiles.ts';
@@ -1610,6 +1611,37 @@ export const contract = {
     /** Ignored files in a worktree that removing it would delete, leaving out dependencies and build output (node_modules, dist, …). */
     'worktrees.ignoredFiles': { params: z.object({ path: AbsolutePath }), result: z.object({ files: z.array(z.string()), total: z.number() }) },
 
+    /**
+     * A session whose worktree was removed: how it can be made again (from its branch, or from the recovery ref a clean-up
+     * saved), and where the session goes on until then. Null when its folder is there or isn't a removed worktree; `again`
+     * is null when nothing has its commits any more.
+     */
+    'worktrees.gone': {
+      params: z.object({ sessionId: SessionId }),
+      result: z.object({
+        gone: z.object({ path: z.string(), name: z.string(), root: z.string(), again: z.object({ branch: z.string(), from: z.enum(['branch', 'recoveryRef']) }).nullable() }).nullable(),
+      }),
+    },
+    /**
+     * Makes a session's removed worktree again, at the same folder and on the same branch, moves the session back into it
+     * and runs the project's "new worktree" actions there. NOT_FOUND when it can't be made again.
+     */
+    'worktrees.makeAgain': { params: z.object({ sessionId: SessionId }), result: z.object({ path: z.string(), branch: z.string() }) },
+
+    // --- Clean up worktrees on a schedule (#545) ---------------------------------------------------
+    /** The settings (off until you turn it on), the next run and whether one runs now. */
+    'worktreeCleanup.get': { params: z.object({}), result: WorktreeCleanupState },
+    /** Changes the settings; what is left out stays. Turned on or at another time, its runs count from now. */
+    'worktreeCleanup.save': { params: WorktreeCleanupChange, result: WorktreeCleanupState },
+    /** What would go now and what would stay, in every project, after a fetch. Changes nothing; takes as long as the fetches do. Sizes come through `worktrees.size`. */
+    'worktreeCleanup.preview': { params: z.object({}), result: WorktreeCleanupPreview },
+    /** Runs now, whether it is on or off, and answers when it is done. While one runs, its answer is this one's too. */
+    'worktreeCleanup.runNow': { params: z.object({}), result: z.object({ run: WorktreeCleanupRun }) },
+    /** Skip this run (`at`, the next run's time), or take it back. INVALID when that isn't the next run. */
+    'worktreeCleanup.skipNext': { params: z.object({ at: z.number(), skip: z.boolean() }), result: WorktreeCleanupState },
+    /** The last runs, newest first: what went, how much space that freed, and what stayed with why. */
+    'worktreeCleanup.history': { params: z.object({}), result: z.object({ runs: z.array(WorktreeCleanupRun) }) },
+
     // --- Branch overview (a project's branches, here and on its remotes) ---------------------------
     /**
      * Every local branch of the repository at `root`, each with its copy on a remote, and the remote branches that have
@@ -2632,6 +2664,10 @@ export const contract = {
     'worktrees.facts': z.object({ root: z.string(), facts: z.array(WorktreeFacts) }),
     /** The pull requests of a project's branches, by branch, once `gh` answered after `worktrees.list` (null: it can't, so none are known). */
     'worktrees.pullRequests': z.object({ root: z.string(), pullRequests: z.record(z.string(), WorktreePullRequest).nullable() }),
+    /** Clean up worktrees: its settings, its next run, or whether one runs now changed. */
+    'worktreeCleanup.changed': WorktreeCleanupState,
+    /** A clean-up is done (also one that removed nothing): main's notifier says what went. */
+    'worktreeCleanup.finished': z.object({ run: WorktreeCleanupRun }),
     /** A `git.prCreate` moved on: pushing, creating, done or failed. */
     'git.pr': PrProgress,
     /** A pull request's checks were read (`git.prChecks`, or the engine reading running ones again). */
