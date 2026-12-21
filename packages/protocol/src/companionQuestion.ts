@@ -1,6 +1,6 @@
 /*
- * A companion's open questions (#424, board 17): what it asks you once with ask_user, as a card in the job tray under
- * Needs you, until you answer. Not now keeps it, folded under Later. Plain TypeScript, no zod.
+ * A companion's open questions (#424, board 17): what it asks you once with ask_user, as a card on its message and in
+ * Waiting on you, until you answer. Later keeps it for a time you pick. Plain TypeScript, no zod.
  */
 
 import { writeCompanionReply } from './companionReply.ts';

@@ -2,8 +2,8 @@ import type { FollowUpAction } from '@seshboard/protocol/client';
 import type { ChatJob } from './companionReplyState.ts';
 
 /*
- * The actions on a card in the job tray (#424, board 17): its next step first (the primary button), then the rest,
- * outlined. Each has a full label for screen readers, naming the job. Pure, so tests import it.
+ * The actions on a session's card in a thread (#424, board 17): its next step first (the primary button), then the
+ * rest, outlined. Each has a full label for screen readers, naming the job. Pure, so tests import it.
  */
 
 export type TrayActionKind = 'allow' | 'answer' | 'commit' | 'follow-up';

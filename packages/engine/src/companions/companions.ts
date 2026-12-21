@@ -2361,7 +2361,7 @@ export class Companions {
   }
 
   /**
-   * ask_user: a question for you, once, on a card in its job tray (board 17). Asking the same question about the same
+   * ask_user: a question for you, once, on a card in its chat (board 17). Asking the same question about the same
    * job while it waits replaces it, so there is never a second card. Returns at once; the answer comes as a message.
    */
   private askUser(companion: StoredCompanion, args: Record<string, unknown>): OrchestratorToolResult {

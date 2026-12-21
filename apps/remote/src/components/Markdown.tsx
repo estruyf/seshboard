@@ -1,9 +1,10 @@
-import { memo, useContext, useMemo, useState } from 'react';
+import { Fragment, memo, useContext, useMemo, useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { parseMarkdown, type Block, type Inline } from '../lib/markdown.ts';
 import { healMarkdown, splitBlocks } from '../lib/streamingMarkdown.ts';
-import { isAbsolutePath, withoutSkimMarks } from '@seshboard/protocol/remote-client';
+import { isAbsolutePath, namedJobs, withoutSkimMarks } from '@seshboard/protocol/remote-client';
 import { FileOpenerContext, useOpens } from './fileOpener.ts';
+import { SessionNamesContext } from './sessionNames.ts';
 import { toast } from './Toasts.tsx';
 
 const PROSE = 'markdown flex min-w-0 flex-col gap-2 text-body break-words';
@@ -109,7 +110,7 @@ function inlines(nodes: Inline[]) {
 function InlineView({ node }: { node: Inline }) {
   switch (node.type) {
     case 'text':
-      return <>{node.text}</>;
+      return <Words text={node.text} />;
     case 'strong':
       return <strong className="font-semibold">{inlines(node.children)}</strong>;
     case 'em':
@@ -125,12 +126,25 @@ function InlineView({ node }: { node: Inline }) {
     case 'link':
       return node.href ? (
         <a href={node.href} target="_blank" rel="noopener noreferrer" className="text-link underline decoration-link/40 underline-offset-2 hover:decoration-link">
-          {inlines(node.children)}
+          <SessionNamesContext.Provider value={null}>{inlines(node.children)}</SessionNamesContext.Provider>
         </a>
       ) : (
         <>{inlines(node.children)}</>
       );
   }
+}
+
+/** Plain words; in a companion's chat the sessions they name are chips. A name in code or in a link stays as it is. */
+function Words({ text }: { text: string }) {
+  const names = useContext(SessionNamesContext);
+  if (!names) return text;
+  const out: ReactNode[] = [];
+  let from = 0;
+  for (const one of namedJobs(text, names.jobs)) {
+    out.push(text.slice(from, one.from), <Fragment key={one.from}>{names.chip(one.id, text.slice(one.from, one.to))}</Fragment>);
+    from = one.to;
+  }
+  return from ? [...out, text.slice(from)] : text;
 }
 
 /** A path to a file on the computer: it opens in a sheet where the computer reads its sessions' files, else it is text. */

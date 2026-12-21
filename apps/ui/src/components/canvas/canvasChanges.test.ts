@@ -21,6 +21,8 @@ describe('canvas changes in a conversation', () => {
     expect(canvasNamed([week], 'this-week')).toBe(week);
     expect(canvasNamed([week], 'this WEEK')).toBe(week);
     expect(canvasNamed([{ id: '~board', name: 'My board' }], 'board')?.id).toBe('~board');
+    // A paired computer's canvas is known by its title alone, the call names its folder.
+    expect(canvasNamed([{ id: 'This week', name: 'This week' }], 'this-week')?.id).toBe('This week');
     expect(canvasNamed([week], 'other')).toBeNull();
   });
 

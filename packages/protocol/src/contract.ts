@@ -247,7 +247,7 @@ const DutyViewSchema = z.object({ id: z.string(), name: z.string(), sentence: z.
 const DutyProposalSchema = z.object({ sentence: z.string(), name: z.string(), when: DutyWhenSchema, sources: z.array(z.string()), outcome: z.enum(DUTY_OUTCOMES), reasons: z.object({ name: z.string(), when: z.string(), sources: z.string(), outcome: z.string() }), repos: z.array(z.string()).optional() });
 /** A suggestion of its background look. */
 const CompanionSuggestionSchema = z.object({ id: z.string(), companionId: z.string(), projectRoot: z.string().nullable(), text: z.string().max(MAX_SUGGESTION), state: z.enum(['new', 'started', 'not-now', 'never']), createdAt: z.number() });
-/** An open question of a companion's (ask_user, board 17): a card in its job tray. */
+/** An open question of a companion's (ask_user, board 17): a card on the message that asked it, and in Waiting on you. */
 const CompanionQuestionSchema = z.object({ id: z.string(), companionId: z.string(), job: z.string().nullable(), question: z.string().max(MAX_QUESTION), context: z.string().max(MAX_QUESTION_CONTEXT).optional(), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), details: z.array(z.string().max(MAX_CHOICE_DETAIL)).max(MAX_CHOICES).optional(), recommended: z.number().int().min(0).optional(), askedAt: z.number(), state: z.enum(['open', 'later', 'answered']), laterUntil: z.number().nullable().optional() });
 /** A companion (#424), as the windows show it (`NamedCompanion`). */
 const NamedCompanionSchema = z.object({

@@ -251,6 +251,11 @@ export interface CanvasChangeCall {
   change: CanvasChange;
 }
 
+const canvasSlug = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+
+/** Whether two names mean one canvas: a call names it by its folder ("this-week"), a paired computer or phone knows its title ("This week"). */
+export const sameCanvasName = (a: string, b: string): boolean => canvasSlug(a) === canvasSlug(b);
+
 /** The change a `canvas_action` call made, when its result says so; null for any other call. */
 export function canvasChangeCall(tool: PlainTool): CanvasChangeCall | null {
   if (!isCanvasAction(tool.name) || !tool.result || tool.result.isError) return null;

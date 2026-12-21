@@ -354,7 +354,7 @@ export const RemoteCompanion = z.object({
   /** What its background look suggests and waits for your answer, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */
   suggestions: z.array(z.object({ id: z.string().max(100), text: z.string().max(MAX_SUGGESTION), project: z.string().max(200).nullable() })).max(50).optional(),
   /**
-   * Its open questions (ask_user, board 17), oldest first: cards under Needs you in the job tray. `later`: put off with
+   * Its open questions (ask_user, board 17), oldest first: cards in its chat and in Waiting on you. `later`: put off with
    * Not now. A computer from before sends none; one that sends them answers `companion.question`.
    */
   questions: z.array(z.object({ id: z.string().max(100), job: z.string().max(200).nullable(), question: z.string().max(MAX_QUESTION), context: z.string().max(MAX_QUESTION_CONTEXT).optional(), choices: z.array(z.string().max(MAX_CHOICE)).min(1).max(MAX_CHOICES), details: z.array(z.string().max(MAX_CHOICE_DETAIL)).max(MAX_CHOICES).optional().catch(undefined), recommended: z.number().int().min(0).optional().catch(undefined), askedAt: z.number(), later: z.boolean(), laterUntil: z.number().nullable().optional().catch(undefined) })).max(50).optional(),

@@ -96,7 +96,6 @@ export * from './companionJobFilter.ts';
 export { jobHiccup } from './jobHiccup.ts';
 export * from './companionJobOrder.ts';
 export * from './companionFollowUp.ts';
-export * from './companionTray.ts';
 export * from './remoteOrchestrator.ts';
 export * from './appUpdate.ts';
 export type * from './mods.ts';

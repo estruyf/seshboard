@@ -1,4 +1,4 @@
-import { canvasChangeCall, type CanvasChangeCall } from '@seshboard/protocol/client';
+import { canvasChangeCall, sameCanvasName, type CanvasChangeCall } from '@seshboard/protocol/client';
 import type { DisplayItem } from '../transcript/displayItems.ts';
 
 /*
@@ -15,9 +15,9 @@ export function canvasChangeOfItem(item: DisplayItem): CanvasChangeCall | null {
   return canvasChangeCall({ id: item.id, name: item.name, input: item.input, result: item.result && { text: item.result.text, isError: item.result.isError } });
 }
 
-/** The canvas an agent named: by its id, by the id of one of yours without its `~`, or by its name. */
+/** The canvas an agent named: by its id, by the id of one of yours without its `~`, or by its name, as its title or its folder writes it. */
 export function canvasNamed<T extends { id: string; name: string }>(canvases: readonly T[], named: string): T | null {
-  return canvases.find((c) => c.id === named) ?? canvases.find((c) => c.id === `~${named}`) ?? canvases.find((c) => c.name.toLowerCase() === named.toLowerCase()) ?? null;
+  return canvases.find((c) => c.id === named) ?? canvases.find((c) => c.id === `~${named}`) ?? canvases.find((c) => sameCanvasName(c.name, named)) ?? null;
 }
 
 /** What the agent changed on `canvas` in this conversation (the calls that said so), the newest first. */
