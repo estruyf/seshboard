@@ -617,6 +617,8 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await settle(win);
     await js(`${message}.scrollIntoView({ block: 'center' })`);
     await settle(win);
+    // settle waits for animations, not for a list that still scrolls (a smooth scroll to the end): wait until it stays put.
+    await js(`new Promise((resolve) => { setTimeout(resolve, 2200); const end = performance.now() + 2000; let last = ''; let still = 0; const tick = () => { const now = ${list}; still = now === last ? still + 1 : 0; last = now; if (still >= 10 || performance.now() > end) resolve(now); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })`);
     const before = await js(list);
     let during: unknown = null;
     try {

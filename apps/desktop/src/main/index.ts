@@ -15114,8 +15114,8 @@ async function runQuickStartPanelStep(): Promise<string> {
     return await withQuickStart(async (panel, js) => {
       const row = `document.querySelector('[data-quick-start-section="needs-you"] [data-quick-start-session="${waiting}"]')`;
       if (!(await waitInPage(panel, `!!${row}`, 5_000))) return `failed: the waiting session is not under Needs you (${await js("JSON.stringify([...document.querySelectorAll('[data-quick-start-section]')].map((s) => s.dataset.quickStartSection))")})`;
-      const wants = (await js(`${row}.innerText`)) as string;
-      if (!wants.includes('Wants to run echo smoke')) return `failed: the waiting row says ${JSON.stringify(wants)}`;
+      // The row comes first, what the session wants once its prompt is in.
+      if (!(await waitInPage(panel, `${row}?.innerText.includes('Wants to run echo smoke')`, 3_000))) return `failed: the waiting row says ${JSON.stringify(await js(`${row}?.innerText ?? ''`))}`;
       // The engine adds the throwaway project on its own channel: showing the panel again reloads the list, as the shortcut does.
       const listed = "!!document.querySelector('[data-quick-start-section=\"projects\"] [data-quick-start-project]')";
       if (!(await waitInPage(panel, listed, 2_500))) panel.webContents.send(IpcChannel.quickStartShown, true);
@@ -16413,7 +16413,9 @@ async function runTriggersSwitchStep(win: BrowserWindow): Promise<string> {
     await c.click(`${view} [data-triggers-change-off]`);
     if (!(await c.wait("!!document.querySelector('[role=menu] [data-triggers-change=\"tomorrow\"]')", 2_000))) return 'Change… has no "until tomorrow morning"';
     await c.click('[role=menu] [data-triggers-change="tomorrow"]');
-    if (!(await c.wait(`/^Back on tomorrow /.test(document.querySelector('${backOn}')?.innerText ?? '')`, 3_000))) return `Change… did not move it to tomorrow (header: "${await c.text(backOn)}")`;
+    // Tomorrow morning is "Back on at 08:00" after midnight, and between 23:00 and midnight the hour already says "Back on
+    // tomorrow": wait for the header to change, so Undo below is the change's.
+    if (!(await c.wait(`(document.querySelector('${backOn}')?.innerText ?? '') !== ${JSON.stringify(hour)} && /^Back on (at|tomorrow) /.test(document.querySelector('${backOn}')?.innerText ?? '')`, 3_000))) return `Change… did not move it to tomorrow (header: "${await c.text(backOn)}")`;
     await c.js("[...document.querySelectorAll('[data-triggers-off-toast] [data-toast-undo]')].at(-1)?.click()");
     if (!(await c.wait(`document.querySelector('${backOn}')?.innerText === ${JSON.stringify(hour)} && document.querySelector('${sw}')?.getAttribute('aria-checked') === 'false'`, 4_000))) return `Undo of the change did not put "${hour}" back (header: "${await c.text(backOn)}")`;
 
