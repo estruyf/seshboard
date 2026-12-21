@@ -4335,9 +4335,10 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     // left, which is no project any more (the projects step removes its own): that one is added the same way, or the
     // link to make Copilot the project's is not offered.
     const folderOf = `document.querySelector('${nsv} [data-folder-select]')?.dataset.value`;
-    const notProject = `!!document.querySelector('${nsv} [data-add-as-project]')`;
-    await waitInPage(win, `!${folderOf} || ${notProject}`, 2_000);
-    if (!(await js(`!!${folderOf} && !${notProject}`))) {
+    // From the projects list, not the Add as project box: that one waits for the folder's check, which can take longer.
+    const isProject = `!!document.querySelector('${nsv}[data-folder-project]')`;
+    await waitInPage(win, `!!${folderOf}`, 1_000);
+    if (!(await js(`!!${folderOf} && ${isProject}`))) {
       await js(`document.querySelector('${nsv} [data-add-folder]')?.click()`);
       if (!(await waitInPage(win, "!!document.querySelector('[data-add-project-dialog] [data-known-project][data-added=\"false\"]')", 5_000))) return 'New session has no project to add';
       addedProject = (await js(
