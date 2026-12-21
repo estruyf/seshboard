@@ -2,6 +2,7 @@ import { checkRemoteSessions, REMOTE_FEATURE_THEME, unreadableLine, type RemoteS
 import { Connection, type ConnectionState, type Dial } from './connection.ts';
 import { computerId, type Paired } from './link.ts';
 import type { PushComputers, PushTarget } from './push.ts';
+import { movedOn, NOTHING_KNOWN, parseKnown, remember, unreadCompanions, withKnown, type Known } from './companionMemory.ts';
 import { cleanTheme } from './theme.ts';
 import { cacheTheme, cachedTheme } from './themeApply.ts';
 
@@ -16,12 +17,22 @@ export interface Computer {
   theme: RemoteTheme | null;
   /** What its last session list had that this app can't read (`unreadableLine`), for a banner; null when all was fine. */
   problem: string | null;
+  /** Its companions and what it can do, as last heard: kept on the phone (`lib/companionMemory.ts`). */
+  known: Known;
+  /** `sessions` came from the computer since the app opened; else it is the copy of last time, or empty. */
+  fresh: boolean;
 }
 
 const EMPTY: RemoteSessions = { sessions: [], prompts: [] };
 
 /** The computer's name, from its hello, else from its last one. */
 export const nameOf = (computer: Pick<Computer, 'state' | 'paired'>): string => (computer.state.kind === 'connected' && computer.state.computerName) || computer.paired.computerName || '';
+
+/** What the computer can do: from its hello, and while it is away, from its last one. */
+export const featuresOf = (computer: Pick<Computer, 'state' | 'known'>): readonly string[] => (computer.state.kind === 'connected' ? computer.state.features : computer.known.features);
+
+/** Its sessions, with the companions the phone knows while its own list isn't there yet. */
+export const sessionsNow = (computer: Pick<Computer, 'sessions' | 'known' | 'fresh'>): RemoteSessions => (computer.fresh ? computer.sessions : withKnown(computer.sessions, computer.known, { fresh: false }));
 
 /** How many of a computer's sessions wait on you. */
 export const needsYouOf = (computer: Pick<Computer, 'sessions'>): number => computer.sessions.sessions.filter((s) => s.status === 'needs-you').length;
@@ -81,7 +92,7 @@ export class Computers {
       }
       if (known) this.remove(id);
       const connection = new Connection(paired, this.options.dial ? { dial: this.options.dial } : {});
-      this.entries.set(id, { id, paired, connection, state: connection.current, sessions: cachedSessions(id), theme: cachedTheme(id), problem: null });
+      this.entries.set(id, { id, paired, connection, state: connection.current, sessions: cachedSessions(id), theme: cachedTheme(id), problem: null, known: loadKnown(id), fresh: false });
       connection.subscribe((state) => this.stateChanged(id, connection, state));
       connection.start({ disconnected: wasDisconnected(id) });
     }
@@ -105,9 +116,32 @@ export class Computers {
     const checked = checkRemoteSessions(value);
     const name = nameOf(entry);
     const problem = !checked ? unreadableLine(name, null) : checked.dropped ? unreadableLine(name, checked.dropped) : null;
-    this.entries.set(id, { ...entry, ...(checked ? { sessions: checked.list } : {}), problem });
-    if (checked) cacheSessions(id, checked.list);
+    if (!checked) {
+      this.entries.set(id, { ...entry, problem });
+      return this.changed();
+    }
+    // One this version can't read is still there: it shows as last known.
+    const unread = unreadCompanions(value, checked.list);
+    const sessions = withKnown(checked.list, entry.known, { fresh: true, unread });
+    this.entries.set(id, { ...entry, sessions, problem, fresh: true, known: this.keepKnown(id, entry.known, remember(entry.known, checked.list, unread)) });
+    cacheSessions(id, sessions);
     this.changed();
+  }
+
+  /** A session the phone watches went on under another id (/clear); the computer's next list says so too. */
+  private sessionMoved(id: string, from: string, to: string): void {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    const sessions = movedOn(entry.sessions, from, to);
+    this.entries.set(id, { ...entry, sessions, known: this.keepKnown(id, entry.known, remember(entry.known, sessions, entry.known.companions.map((c) => c.id))) });
+    this.changed();
+  }
+
+  /** Written only when it says something new: a list comes with every change on the computer. */
+  private keepKnown(id: string, before: Known, now: Known): Known {
+    if (JSON.stringify(now) === JSON.stringify(before)) return before;
+    saveKnown(id, now);
+    return now;
   }
 
   /** A theme from the computer: kept, and shown when it is the one Theme shows. */
@@ -147,11 +181,11 @@ export class Computers {
     this.listing.get(id)?.();
     this.listing.delete(id);
     // Connected again: it may have been updated since, and its next list says.
-    const next = { ...entry, state, ...(state.kind === 'connected' ? { problem: null } : {}) };
+    const next = { ...entry, state, ...(state.kind === 'connected' ? { problem: null, known: this.keepKnown(id, entry.known, { ...entry.known, features: state.features }) } : {}) };
     this.entries.set(id, next);
     if (state.kind === 'connected') {
       const { client } = state;
-      const offs = [client.on('sessions.changed', (sessions) => this.setSessions(id, sessions))];
+      const offs = [client.on('sessions.changed', (sessions) => this.setSessions(id, sessions)), client.on('session.idChanged', ({ from, to }) => this.sessionMoved(id, from, to))];
       if (state.features.includes(REMOTE_FEATURE_THEME)) {
         offs.push(client.on('theme.changed', (theme) => this.setTheme(id, theme)));
         void client.call('theme.get', {}).then(({ theme }) => this.setTheme(id, theme), () => {});
@@ -212,6 +246,34 @@ function cacheSessions(id: string, sessions: RemoteSessions): void {
     sessionStorage.setItem(`${CACHE}:${id}`, JSON.stringify(sessions));
   } catch {
     // Storage is full or off: the list just isn't kept.
+  }
+}
+
+/** What the phone knows of a computer's companions, until you forget it. Names only, no messages: localStorage. */
+const KNOWN = 'seshboard-remote:known';
+
+function loadKnown(id: string): Known {
+  try {
+    return parseKnown(localStorage.getItem(`${KNOWN}:${id}`));
+  } catch {
+    return NOTHING_KNOWN;
+  }
+}
+
+function saveKnown(id: string, known: Known): void {
+  try {
+    localStorage.setItem(`${KNOWN}:${id}`, JSON.stringify(known));
+  } catch {
+    // Storage is full or off: known until the app closes.
+  }
+}
+
+/** A computer you forgot. */
+export function forgetKnown(id: string): void {
+  try {
+    localStorage.removeItem(`${KNOWN}:${id}`);
+  } catch {
+    // Storage is off: nothing was kept.
   }
 }
 

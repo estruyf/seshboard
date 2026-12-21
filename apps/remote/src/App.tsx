@@ -4,7 +4,7 @@ import { Connected, type OpenRequest } from './components/Connected.tsx';
 import { LinkEntry } from './components/LinkEntry.tsx';
 import { Button, Message } from './components/ui.tsx';
 import { PairScreen } from './components/PairScreen.tsx';
-import { Computers, keepDisconnected, pushComputers, pushTarget } from './lib/computers.ts';
+import { Computers, forgetKnown, keepDisconnected, pushComputers, pushTarget } from './lib/computers.ts';
 import { computerId, currentComputer, startFrom, type Paired } from './lib/link.ts';
 import { STANDALONE } from './lib/platform.ts';
 import { showAppIcon } from './lib/favicon.ts';
@@ -160,6 +160,7 @@ export function App() {
     setPairings(remaining);
     // After the pairing: until its computer is gone, its companions still count as listed.
     forgetCompanionOrder(computer.id);
+    forgetKnown(computer.id);
     const next = currentComputer(remaining, null);
     if (next) choose(computerId(next));
     else setScreen({ kind: 'welcome' });

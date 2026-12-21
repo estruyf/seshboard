@@ -7,30 +7,38 @@ import { useEffect, useRef } from 'react';
 
 /** Open overlays, so only the top one takes Escape and the back gesture. */
 const stack: number[] = [];
-let nextId = 1;
+/** Not from 1: after a reload an entry from before must not pass for one that is open now. */
+let nextId = Date.now();
 /**
  * An overlay closed by a button or Escape takes back its history entry with `history.back()`, which lands a moment
  * later. Until it has, its popstate is nobody's back gesture, and an overlay opening meanwhile (Changes, then Commit)
  * waits to add its own entry.
  */
-let goingBack: Promise<void> | null = null;
+let goingBack: Promise<unknown> | null = null;
+/** The step back under way is on the way to another screen (`stepBack`): the one it lands on isn't shown. */
+let passing = false;
 
-function takeBackEntry(): void {
-  goingBack = new Promise((resolve) => {
-    const done = () => {
-      window.removeEventListener('popstate', done);
+/** One step back by the app itself; false when the browser had none to take. */
+function goBack(): Promise<boolean> {
+  const mine: Promise<boolean> = new Promise((resolve) => {
+    const done = (landed: boolean) => {
+      window.removeEventListener('popstate', onPop);
       clearTimeout(timer);
       // After every popstate listener has seen it: theirs run after this one.
       setTimeout(() => {
-        goingBack = null;
-        resolve();
+        if (goingBack === mine) goingBack = null;
+        resolve(landed);
       });
     };
-    // A browser that doesn't fire it (nothing to go back to) mustn't hold overlays back for ever.
-    const timer = setTimeout(done, 500);
-    window.addEventListener('popstate', done);
+    const onPop = () => done(true);
+    // A browser that doesn't fire it (nothing to go back to) mustn't hold overlays back for ever. Not too soon either: a
+    // phone that is busy takes its time, and what is opened meanwhile would land in the wrong entry.
+    const timer = setTimeout(() => done(false), 2_000);
+    window.addEventListener('popstate', onPop);
   });
+  goingBack = mine;
   history.back();
+  return mine;
 }
 
 /**
@@ -38,8 +46,31 @@ function takeBackEntry(): void {
  * must not replace the drawer's own.
  */
 export function afterOverlays(run: () => void): void {
-  if (goingBack) void goingBack.then(run);
+  if (goingBack) void goingBack.then(() => afterOverlays(run));
   else run();
+}
+
+/** One step back on the way to another screen, which nothing on screen follows; false when there was none. */
+export async function stepBack(): Promise<boolean> {
+  passing = true;
+  try {
+    return await goBack();
+  } finally {
+    passing = false;
+  }
+}
+
+/**
+ * Whether a popstate is the app's own business: a step on the way to another screen, or an entry of an overlay that
+ * isn't open. Such an entry stays ahead when a sheet or the drawer closes, with the screen it was over in it, and a
+ * swipe forward (or back over it) must not bring that screen: it steps back to the entry under it.
+ */
+export function ownPop(state: unknown): boolean {
+  if (passing) return true;
+  const sheet = (state as { sheet?: unknown } | null)?.sheet;
+  if (typeof sheet !== 'number' || stack.includes(sheet)) return false;
+  void goBack();
+  return true;
 }
 
 /** Whether this overlay is the top one. */
@@ -66,7 +97,7 @@ export function useOverlayHistory(onClose: () => void, { escape = true }: { esca
       pushed = true;
       history.pushState({ ...(history.state as object | null), sheet: id }, '');
     };
-    const push = setTimeout(() => (goingBack ? void goingBack.then(add) : add()));
+    const push = setTimeout(() => afterOverlays(add));
     const onPop = () => {
       if (goingBack || !pushed || stack.at(-1) !== id) return;
       viaHistory = true;
@@ -86,7 +117,7 @@ export function useOverlayHistory(onClose: () => void, { escape = true }: { esca
       cancelled = true;
       stack.splice(stack.indexOf(id), 1);
       // Closed another way: take back the history entry it added.
-      if (pushed && !viaHistory && (history.state as { sheet?: number } | null)?.sheet === id) takeBackEntry();
+      if (pushed && !viaHistory && (history.state as { sheet?: number } | null)?.sheet === id) void goBack();
     };
   }, [escape]);
   return idRef;

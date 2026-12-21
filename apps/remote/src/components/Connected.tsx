@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Archive, Bell, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, RefreshCw, Settings, Zap } from 'lucide-react';
 import { checkRemoteSessions, companionChatAccess, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_AUTOMATION, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
-import { keepDisconnected, nameOf, needsYouOf, pushComputers, type Computer } from '../lib/computers.ts';
+import { featuresOf, keepDisconnected, nameOf, needsYouOf, pushComputers, sessionsNow, type Computer } from '../lib/computers.ts';
 import { fromKey, listKey, mergeSessions, mergeUsage, runOnDefault } from '../lib/everywhere.ts';
 import { companionOfPrompt, companionSessionKeys, listCompanions, type ListedCompanion } from '../lib/companions.ts';
+import { placeNow } from '../lib/companionMemory.ts';
+import { opening, placeOf, type Trail } from '../lib/trail.ts';
 import { placeNewCompanions } from '../lib/companionOrderChoice.ts';
 import { CompanionOrderSheet } from './CompanionOrderSheet.tsx';
 import { CompanionsStrip } from './CompanionParts.tsx';
@@ -30,7 +32,7 @@ import { RunView } from './RunView.tsx';
 import { SessionView } from './SessionView.tsx';
 import { ComputerChip, ComputerRow, ComputerTitle, ConnectionBanner, OfflineHelp, UnpairedBanner, UnreadableBanner, type ComputerProps } from './ConnectionStatus.tsx';
 import { connectionOf } from './connectionOf.ts';
-import { afterOverlays } from './overlayHistory.ts';
+import { afterOverlays, ownPop, stepBack } from './overlayHistory.ts';
 import { AutomationView, type AutomationComputer } from './AutomationView.tsx';
 import { DoneView, type DoneComputer } from './DoneView.tsx';
 import { DrawerButton, SessionsDrawer, useEdgeSwipe } from './SessionsDrawer.tsx';
@@ -52,7 +54,7 @@ import { anyMoment } from '../lib/pushSupport.ts';
  * screen (the sessions, where the app opens), and a `home` entry shows it too. `settings` is the Settings page, `done`
  * the sessions in Done.
  */
-export type Route = { kind: 'home' } | { kind: 'list' } | { kind: 'session'; sessionId: string; changes?: boolean; computer?: string } | { kind: 'new'; projectId?: string; computer?: string; /** New session from a selection: the quote for its box. */ prompt?: string } | { kind: 'settings' } | { kind: 'done' } | { kind: 'automation' };
+export type Route = { kind: 'home' } | { kind: 'list' } | { kind: 'session'; sessionId: string; changes?: boolean; computer?: string; /** Whose chat it is: it leads to that companion's chat, also once that is another session. */ companion?: string; /** Picked from a list of sessions (`Place`). */ asIs?: boolean; /** You came back to it: where you were in it comes back too. Not in the history entry. */ returned?: boolean } | { kind: 'new'; projectId?: string; computer?: string; /** New session from a selection: the quote for its box. */ prompt?: string } | { kind: 'settings' } | { kind: 'done' } | { kind: 'automation' };
 
 /** An answer from a notification's Deny or Allow (public/sw.js), sent once connected if the prompt is still open. */
 export interface NotificationAnswer {
@@ -117,11 +119,14 @@ export function Connected({
   const multi = computers.length > 1;
   const byId = (computer: string | null | undefined) => (computer ? computers.find((c) => c.id === computer) : undefined);
   // A reload keeps the history entry's state: back on the screen you were on (Reload after an update).
-  const [route, setRoute] = useState<Route>(() => routeOf(history.state, computers));
+  const [entry, setRoute] = useState<Route>(() => routeOf(history.state, computers));
+  // An entry of a companion's chat shows its chat of now, whatever session it was when you opened it.
+  const route = useMemo(() => currentRoute(entry, computers), [entry, computers]);
   const routeComputer = route.kind === 'session' || route.kind === 'new' ? route.computer : undefined;
   /** The computer of what is on screen: the open session's, New session's, else the one looked at last. */
   const current = byId(routeComputer) ?? byId(focus) ?? computers[0]!;
-  const { id, state, paired, sessions } = current;
+  const { id, state, paired } = current;
+  const sessions = useMemo(() => sessionsNow(current), [current]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   /** How far an edge swipe has pulled the drawer out, while the finger is down. */
   const [edge, setEdge] = useState<number | null>(null);
@@ -183,7 +188,7 @@ export function Connected({
   const update = useUpdate();
   /** Loads the newer remote app, on this screen: the route is in the history entry, which a reload keeps. */
   const reloadApp = () => {
-    history.replaceState(route, '');
+    keepEntry(route);
     location.reload();
   };
   useAskSync(client, id);
@@ -235,19 +240,68 @@ export function Connected({
 
   // Back to an entry shows its screen, on its computer.
   useEffect(() => {
-    const back = (event: PopStateEvent) => setRoute(routeOf(event.state, latestComputers.current));
+    const back = (event: PopStateEvent) => {
+      if (!ownPop(event.state)) setRoute(cameBack(event.state));
+    };
     window.addEventListener('popstate', back);
+    // Reloaded with a sheet or the drawer open: its entry is a step of nothing now.
+    ownPop(history.state);
     return () => window.removeEventListener('popstate', back);
   }, []);
 
+  const cameBack = (state: unknown): Route => {
+    const to = routeOf(state, latestComputers.current);
+    return to.kind === 'session' ? { ...to, returned: true } : to;
+  };
+  /** On top of the entry the browser is at. */
+  const addEntry = (next: Route) => {
+    const under = history.state as (Route & Trail) | null;
+    history.pushState({ ...stored(next), step: (under?.step ?? 0) + 1, under: placeOf(currentRoute(routeOf(under, latestComputers.current), latestComputers.current)) }, '');
+  };
+  /** In the entry the browser is at, which stays the same step (and an open sheet's own entry). */
+  const keepEntry = (next: Route) => {
+    const { step, under, sheet } = (history.state ?? {}) as Trail & { sheet?: number };
+    history.replaceState({ ...stored(next), ...(step === undefined ? {} : { step }), ...(under === undefined ? {} : { under }), ...(sheet === undefined ? {} : { sheet }) }, '');
+  };
   const go = (next: Route) => {
-    history.pushState(next, '');
+    addEntry(next);
     setRoute(next);
   };
   const swap = (next: Route) => {
-    history.replaceState(next, '');
+    keepEntry(next);
     setRoute(next);
   };
+  // The entry follows: which companion's chat it is, and its session of now.
+  useEffect(() => {
+    if (route !== entry) swap(route);
+  }, [route]);
+  /** Opens a screen as `opening` (`lib/trail.ts`) says: the one way to a session, a companion's chat or New session. */
+  const show = (next: Route, { fromDrawer = false, waited = false }: { fromDrawer?: boolean; waited?: boolean } = {}): void => {
+    const { under, sheet } = (history.state ?? {}) as Trail & { sheet?: number };
+    // Picked in a sheet that closes with it: its own entry goes first.
+    if (sheet !== undefined && !waited) return void setTimeout(() => afterOverlays(() => show(next, { fromDrawer, waited: true })));
+    switch (opening({ target: placeOf(next), here: placeOf(route), under, atRoot, wide, fromDrawer, companionHere: route.kind === 'session' && route.companion !== undefined })) {
+      case 'stay':
+        return;
+      case 'on-top':
+        return go(next);
+      case 'replace':
+        return swap(next);
+      case 'back':
+        setRoute(next.kind === 'session' ? { ...next, returned: true } : next);
+        return void stepBack().then(() => {
+          // That entry has what was opened since: on top of it then.
+          if (placeOf(currentRoute(routeOf(history.state, latestComputers.current), latestComputers.current)) === placeOf(next)) setRoute(cameBack(history.state));
+          else addEntry(next);
+        });
+      case 'instead':
+        setRoute(next);
+        // One step back and on again, so what was on screen isn't ahead either: a swipe forward would bring it back.
+        if (!(history.state as Trail | null)?.step) return keepEntry(next);
+        return void stepBack().then((stepped) => (stepped ? addEntry(next) : keepEntry(next)));
+    }
+  };
+  const sessionRoute = (on: string, sessionId: string, options: { changes?: boolean; asIs?: boolean } = {}): Route => currentRoute({ kind: 'session', sessionId, computer: on, ...(options.changes ? { changes: true } : {}), ...(options.asIs ? { asIs: true } : {}) }, latestComputers.current);
 
   // A notification, on the computer it came from: that session, or its answer. Opened with one, the list is one step back.
   useEffect(() => {
@@ -255,7 +309,12 @@ export function Connected({
     handledRequest = request.id;
     if (request.sessionId && !request.answer) {
       if (request.launch) history.replaceState({ kind: 'list' }, '');
-      go({ kind: 'session', sessionId: request.sessionId, computer: request.computer });
+      const next = sessionRoute(request.computer, request.sessionId);
+      if (placeOf(next) !== placeOf(route)) {
+        // Over an open drawer, it closes first, as for a session picked in it.
+        setDrawerOpen(false);
+        setTimeout(() => afterOverlays(() => go(next)));
+      }
     }
     if (request.answer) setFromNotification({ ...request.answer, computer: request.computer });
   }, [request, computers]);
@@ -410,33 +469,30 @@ export function Connected({
    */
   const newRoute = (projectId?: string, on?: string, prompt?: string): Route => ({ kind: 'new', ...(projectId ? { projectId } : {}), computer: runOnDefault(computerStates, on, lastRunOn() ?? focus) ?? id, ...(prompt ? { prompt } : {}) });
   const startNew = (projectId?: string, on?: string) => (wide && !atRoot ? swap(newRoute(projectId, on)) : go(newRoute(projectId, on)));
-  /** On a wide screen, picking another session replaces the open one rather than stacking up history. */
-  const openSession = (on: string, sessionId: string, options: { changes?: boolean } = {}) => {
-    const next: Route = { kind: 'session', sessionId, computer: on, ...(options.changes ? { changes: true } : {}) };
-    if (wide && !atRoot) swap(next);
-    else go(next);
-  };
+  const openSession = (on: string, sessionId: string, { fromDrawer = false, ...options }: { changes?: boolean; asIs?: boolean; fromDrawer?: boolean } = {}) => show(sessionRoute(on, sessionId, options), { fromDrawer });
   /** A session by its key in the list (`lib/everywhere.ts`). */
   const showSession: OpenSession = (key, options = {}) => {
     const at = fromKey(key);
-    if (at) openSession(at.computer, at.id, options);
+    if (at) openSession(at.computer, at.id, { ...options, asIs: true });
   };
   const currentKey = route.kind === 'session' ? listKey(id, route.sessionId) : null;
   /**
    * A companion's chat: its session, started again when it has none. `focus` (Message Nova) puts the cursor in its
    * message box once it is on screen.
    */
-  const openCompanion = (companion: ListedCompanion, focus = false) => {
+  const openCompanion = (companion: ListedCompanion, { focus = false, fromDrawer = false }: { focus?: boolean; fromDrawer?: boolean } = {}) => {
     const afterOpen = () => focus && requestAnimationFrame(() => setTimeout(() => document.querySelector<HTMLElement>('[data-remote-composer]')?.focus(), 150));
     const there = listComputers.get(companion.computer);
-    const list = computers.find((c) => c.id === companion.computer)?.sessions;
+    // Only a list from the computer says whether the chat can be read there; an old copy doesn't.
+    const from = computers.find((c) => c.id === companion.computer);
+    const list = from?.fresh ? from.sessions : undefined;
     const access = companion.sessionId && list && there?.online ? companionChatAccess(list, companion.sessionId, there?.features ?? []) : null;
     // An older computer leaves a chat idle past its archive days in Done, and reads it only once it is reopened.
     if (companion.sessionId && access === 'reopen' && there?.client) {
       const sessionId = companion.sessionId;
       void there.client.call('session.setFlags', { sessionId, archived: false }).then(
         () => {
-          openSession(companion.computer, sessionId);
+          openSession(companion.computer, sessionId, { fromDrawer });
           afterOpen();
         },
         (error: Error) => toast(`${companion.name}'s chat could not open: ${error.message}`, { tone: 'error' }),
@@ -444,15 +500,15 @@ export function Connected({
       return;
     }
     if (access === 'missing') return toast(`${companion.name}'s chat can't be opened here. Update Seshboard on that computer, or open it there.`, { tone: 'error' });
-    if (companion.sessionKey) {
-      showSession(companion.sessionKey);
+    if (companion.sessionId) {
+      openSession(companion.computer, companion.sessionId, { fromDrawer });
       return afterOpen();
     }
     const on = there?.client;
     if (!on) return toast("That didn't reach your computer.", { tone: 'error' });
     void on.call('companion.start', { id: companion.id }).then(
       ({ sessionId }) => {
-        openSession(companion.computer, sessionId);
+        openSession(companion.computer, sessionId, { fromDrawer });
         afterOpen();
       },
       (error: Error) => toast(`${companion.name} could not start: ${error.message}`, { tone: 'error' }),
@@ -460,7 +516,7 @@ export function Connected({
   };
   const nextKey = nextNeedsYou({ sessions: counted, prompts: merged.prompts }, currentKey);
 
-  /** What you pick in the drawer replaces the entry under it, once the drawer has closed and taken back its own. */
+  /** What you pick in the drawer opens (`show`) once the drawer has closed and taken back its own entry. */
   const fromDrawer = (run: () => void) => {
     setDrawerOpen(false);
     setTimeout(() =>
@@ -480,7 +536,7 @@ export function Connected({
   const pick = (key: string) =>
     fromDrawer(() => {
       const at = fromKey(key);
-      if (at) swap({ kind: 'session', sessionId: at.id, computer: at.computer });
+      if (at) openSession(at.computer, at.id, { asIs: true, fromDrawer: true });
     });
   /** The drawer's Home row: Home on a wide screen, the first screen on a phone (its only home). */
   const pickHome = () => fromDrawer(() => swap(homeRoute(wide)));
@@ -489,9 +545,10 @@ export function Connected({
   const pickAutomation = () => fromDrawer(openAutomation);
   /**
    * The drawer's New session row: in place of the open session or page, as a picked session is, so Back goes to the
-   * list; from the list or Home it is a step of its own. Already on New session, the drawer only closes.
+   * list; from the list, Home or a companion's chat it is a step of its own. Already on New session, the drawer only
+   * closes.
    */
-  const pickNew = () => fromDrawer(() => (route.kind === 'new' ? undefined : atRoot ? go(newRoute()) : swap(newRoute())));
+  const pickNew = () => fromDrawer(() => (route.kind === 'new' ? undefined : show(newRoute(), { fromDrawer: true })));
   /** ⌘B, or the toggle in the session's header: the sidebar folds into the drawer, or comes back. */
   const toggleFold = () => {
     setFolded((current) => {
@@ -594,7 +651,7 @@ export function Connected({
     const companionAction = /^action:(message|go)-companion:(.+)$/.exec(item.id);
     if (companionAction) {
       const companion = companions.find((c) => c.key === companionAction[2]);
-      if (companion) openCompanion(companion, companionAction[1] === 'message');
+      if (companion) openCompanion(companion, { focus: companionAction[1] === 'message' });
       return;
     }
     switch (item.id) {
@@ -691,6 +748,7 @@ export function Connected({
         onRefresh={refresh}
         wide={wide}
         initialChanges={route.changes ?? false}
+        returned={route.returned ?? false}
         computerName={multi ? computer || 'Your computer' : undefined}
         onOpenSession={(sessionId) => openSession(id, sessionId)}
         onMoved={(sessionId) => swap({ ...route, sessionId })}
@@ -717,7 +775,7 @@ export function Connected({
     ) : route.kind === 'automation' ? (
       <AutomationView computers={automationComputers} labels={multi} onBack={wide ? () => root('home') : back} banner={wide ? null : listTopBanner} />
     ) : route.kind === 'done' ? (
-      <DoneView computers={doneComputers} labels={multi} onOpen={(on, sessionId) => openSession(on, sessionId)} onBack={wide ? () => root('home') : back} banner={wide ? null : listTopBanner} />
+      <DoneView computers={doneComputers} labels={multi} onOpen={(on, sessionId) => openSession(on, sessionId, { asIs: true })} onBack={wide ? () => root('home') : back} banner={wide ? null : listTopBanner} />
     ) : route.kind === 'new' ? (
       <NewSession
         key={route.projectId ?? ''}
@@ -795,7 +853,7 @@ export function Connected({
         selectedId={currentKey}
         newOpen={route.kind === 'new'}
         onOpen={pick}
-        companions={<CompanionsStrip companions={companions} variant="rows" labelOf={companionLabel} selectedKey={currentKey} onOpen={(c) => fromDrawer(() => openCompanion(c))} onOrder={() => setOrdering(true)} />}
+        companions={<CompanionsStrip companions={companions} variant="rows" labelOf={companionLabel} selectedKey={currentKey} onOpen={(c) => fromDrawer(() => openCompanion(c, { fromDrawer: true }))} onOrder={() => setOrdering(true)} />}
         onNew={pickNew}
         onHome={pickHome}
         homeOpen={atRoot}
@@ -873,7 +931,6 @@ export function Connected({
 }
 
 const clientOf = (computer: Computer): Client => (computer.state.kind === 'connected' ? computer.state.client : null);
-const featuresOf = (computer: Computer): readonly string[] => (computer.state.kind === 'connected' ? computer.state.features : NO_FEATURES);
 /** A computer that isn't paired any more, for a row that outlived it by a render. */
 const NOWHERE: ListComputer = { client: null, features: [], name: '', online: false };
 
@@ -885,6 +942,24 @@ function routeOf(state: unknown, computers: readonly Computer[]): Route {
   const route = state as Route | null;
   if (route && (route.kind === 'session' || route.kind === 'new') && route.computer && !computers.some((c) => c.id === route.computer)) return { kind: 'list' };
   return route && (route.kind === 'session' || route.kind === 'new' || route.kind === 'home' || route.kind === 'settings' || route.kind === 'done' || route.kind === 'automation') ? route : { kind: 'list' };
+}
+
+/** A route as its history entry has it: without what only counts while it is on screen. */
+function stored(route: Route): Route {
+  if (route.kind !== 'session') return route;
+  const { returned: _, ...rest } = route;
+  return rest;
+}
+
+/** A session's route with the companion whose chat it is, and that companion's chat of now (`placeNow`). The same route when nothing changed. */
+function currentRoute(route: Route, computers: readonly Computer[]): Route {
+  if (route.kind !== 'session') return route;
+  const computer = computers.find((c) => c.id === route.computer);
+  if (!computer) return route;
+  const now = placeNow(route, sessionsNow(computer).companions ?? [], computer.known);
+  if (now.sessionId === route.sessionId && (now.companion ?? undefined) === route.companion) return route;
+  const { companion: _, ...rest } = route;
+  return { ...rest, sessionId: now.sessionId, ...(now.companion ? { companion: now.companion } : {}) };
 }
 
 /** The sidebar folded away where it can (an iPad in portrait), kept in this browser. */
@@ -905,8 +980,6 @@ function keepFolded(on: boolean): void {
     // Storage is off: it stays the way it is until the page closes.
   }
 }
-
-const NO_FEATURES: string[] = [];
 
 export type Client = RpcClient<RemoteContract> | null;
 

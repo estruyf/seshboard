@@ -898,6 +898,162 @@ export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: stri
 }
 
 /**
+ * The computer out of reach and back, as after iOS froze the app: the page's sockets to it are closed (`drop`) and new
+ * ones don't open until `reach`, also in a page that loads meanwhile. `titles` is every title a session's view had. Not
+ * Vite's own socket, whose loss reloads the page.
+ */
+const OUT_OF_REACH = `(() => {
+  const Real = window.WebSocket;
+  const sockets = [];
+  let reach = () => {};
+  let reached = Promise.resolve();
+  const shut = () => (reached = new Promise((resolve) => (reach = resolve)));
+  if (localStorage.getItem('smoke:out-of-reach')) shut();
+  window.WebSocket = class extends Real {
+    constructor(url, protocols) {
+      super(url, protocols);
+      this.toComputer = protocols === undefined;
+      if (this.toComputer) sockets.push(this);
+    }
+    addEventListener(type, listener, options) {
+      super.addEventListener(type, this.toComputer && type === 'open' ? (event) => reached.then(() => listener.call(this, event)) : listener, options);
+    }
+  };
+  const titles = [];
+  new MutationObserver(() => {
+    const title = document.querySelector('[data-remote-session-view] h1')?.innerText;
+    if (title !== undefined && title !== titles.at(-1)) titles.push(title);
+  }).observe(document, { subtree: true, childList: true, characterData: true });
+  window.smokeReach = {
+    titles,
+    drop: () => (localStorage.setItem('smoke:out-of-reach', '1'), shut(), sockets.forEach((s) => s.close())),
+    reach: () => (localStorage.removeItem('smoke:out-of-reach'), reach()),
+  };
+})()`;
+
+/**
+ * Every way back to a companion on the phone is to its chat, in its own style and where you left it: from a session you
+ * went to it from in the menu, from one of its own sessions (Back, the menu, forward and back), after the menu opened
+ * and closed over it, and with its computer out of reach or its list late, also in a page iOS had thrown away. Show
+ * details is over once you leave.
+ */
+export function runPhoneCompanionBackStep(): Promise<string> {
+  const coachFile = process.env.SESHBOARD_SMOKE_PHONE_LINK ? join(dirname(process.env.SESHBOARD_SMOKE_PHONE_LINK), 'simple-chat') : null;
+  return onPhone(async (run, win) => {
+    if (!coachFile) return 'ok: skipped, no made-up computer';
+    const js = (code: string) => run(code).catch((error: Error) => Promise.reject(new Error(`${error.message.slice(0, 40)}: ${code.slice(-160)}`)));
+    const { debugger: devtools } = win.webContents;
+    const attached = !devtools.isAttached();
+    if (attached) devtools.attach('1.3');
+    await devtools.sendCommand('Page.enable');
+    const { identifier } = (await devtools.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: OUT_OF_REACH })) as { identifier: string };
+    writeFileSync(coachFile, '');
+    // A short phone, so the chat is longer than its screen.
+    const [width, height] = win.getSize() as [number, number];
+    win.setSize(width, 520);
+    try {
+      await js('location.reload()');
+      const view = "document.querySelector('[data-remote-session-view]')";
+      const title = `${view}?.querySelector('h1')?.innerText`;
+      const chip = `document.querySelector('[data-remote-companions="chips"] [data-remote-companion="Coach"]')`;
+      const JOB = 'Tell the coach about the knee';
+      const home = `!${view} && !document.querySelector('[data-remote-drawer]') && !!${chip}`;
+      const coach = `${title} === 'Coach' && !!${view}.querySelector('[data-simple-header]') && !!${view}.querySelector('[data-chat-style="simple"] [data-simple-bubble]')`;
+      const session = `${title} === '${JOB}' && !${view}.querySelector('[data-chat-style="simple"]')`;
+      const now = async () => String(await js(`${title} ? ${title} + (${view}.querySelector('[data-chat-style="simple"]') ? ' in Simple chat' : ' as a session') : document.querySelector('[data-remote-list]') ? 'Home' : 'nothing'`));
+      const back = () => js('history.back()');
+      const pick = async (row: string) => {
+        await js("document.querySelector('[data-remote-drawer-button]').click()");
+        if (!(await waitInPage(win, `!!document.querySelector('[data-remote-drawer="open"] ${row}')`, 3_000))) return false;
+        await js(`document.querySelector('[data-remote-drawer="open"] ${row}').click()`);
+        return waitInPage(win, "!document.querySelector('[data-remote-drawer]') && !history.state?.sheet", 3_000);
+      };
+      const inMenu = '[data-remote-companion="Coach"]';
+      const row = `[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].find((r) => r.innerText.includes('${JOB}'))`;
+      if (!(await waitInPage(win, `!!window.smokeReach && ${home} && !!${row}`, 15_000))) return 'Home has no Coach, or not its session';
+      // From a session to the companion in the menu: Back leads Home, not to the session.
+      await js(`${row}.click()`);
+      if (!(await waitInPage(win, session, 5_000))) return `a session from Home is ${await now()}`;
+      if (!(await pick(inMenu)) || !(await waitInPage(win, coach, 5_000))) return `Coach in the menu, from a session, is ${await now()}`;
+      await back();
+      if (!(await waitInPage(win, home, 3_000))) return `Back from Coach, picked in the menu over a session, is ${await now()}, not Home`;
+      // From the chat to one of its sessions, and back to where the chat was left.
+      await js(`${chip}.click()`);
+      if (!(await waitInPage(win, coach, 5_000))) return `Coach from Home is ${await now()}`;
+      const oldest = `[...(${view}?.querySelectorAll('[data-remote-item]') ?? [])]`;
+      const list = `(() => { let el = ${oldest}[0]; while (el && getComputedStyle(el).overflowY !== 'auto') el = el.parentElement; return el; })()`;
+      const place = `(() => { const l = ${list}; if (!l) return 'nowhere'; const top = l.getBoundingClientRect().top; const first = ${oldest}.find((r) => r.getBoundingClientRect().bottom > top); return first ? first.dataset.remoteItem + ' ' + Math.round((first.getBoundingClientRect().top - top) / 4) : 'nowhere'; })()`;
+      const details = `${view}?.querySelector('[data-simple-job="a0000000-0000-4000-8000-0000000000c1"] [data-simple-job-details]')`;
+      if (!(await waitInPage(win, `!!${details}`, 5_000))) return 'Coach’s chat has no Details on its finished job';
+      if (!(await waitInPage(win, `(() => { const l = ${list}; return l && l.scrollHeight > l.clientHeight + 200; })()`, 3_000))) return 'Coach’s chat is too short to leave halfway';
+      // In messages it only has after Show earlier messages.
+      const items = Number(await js(`${oldest}.length`));
+      await js("[...document.querySelectorAll('[data-remote-session-view] button')].find((b) => b.innerText === 'Show earlier messages')?.click()");
+      if (!(await waitInPage(win, `${oldest}.length > ${items}`, 5_000))) return 'Coach’s chat has no earlier messages to show';
+      await js(`(() => { const l = ${list}; l.scrollTop = 300; })()`);
+      await waitInPage(win, `!!${view}.querySelector('[data-remote-jump]')`, 2_000);
+      const left = await js(place);
+      const toJob = async () => {
+        await js(`${details}.click()`);
+        return waitInPage(win, session, 5_000);
+      };
+      if (!(await toJob())) return `Details of its job is ${await now()}`;
+      await back();
+      if (!(await waitInPage(win, coach, 5_000))) return `Back from its session is ${await now()}`;
+      if (!(await waitInPage(win, `${place} === ${JSON.stringify(left)}`, 5_000))) return `Back in the chat it is at ${String(await js(place))}, not at ${String(left)}`;
+      // Forward is the session you were in, as a session; the menu leads back to the chat, with Home behind it.
+      await js('history.forward()');
+      if (!(await waitInPage(win, session, 5_000))) return `forward to its session is ${await now()}`;
+      if (!(await pick(inMenu)) || !(await waitInPage(win, coach, 5_000))) return `Coach in the menu, from its session, is ${await now()}`;
+      if (!(await waitInPage(win, `${place} === ${JSON.stringify(left)}`, 5_000))) return `Coach in the menu, from its session, is at ${String(await js(place))}, not at ${String(left)}`;
+      // The menu opened and closed over it is no step.
+      await js("document.querySelector('[data-remote-drawer-button]').click()");
+      await waitInPage(win, `!!document.querySelector('[data-remote-drawer="open"]') && !!history.state?.sheet`, 3_000);
+      await js("document.querySelector('[data-remote-drawer-close]').click()");
+      await waitInPage(win, "!document.querySelector('[data-remote-drawer]') && !history.state?.sheet", 3_000);
+      await js('history.forward()');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      if (!(await waitInPage(win, `${coach} && !history.state?.sheet`, 2_000))) return `forward after the menu closed over Coach is ${await now()}`;
+      // A session picked in the menu goes on top of the chat.
+      if (!(await pick('[data-remote-session]:not([data-remote-run-row])')) || !(await waitInPage(win, `!!${view} && ${title} !== 'Coach'`, 5_000))) return `a session picked in the menu over Coach is ${await now()}`;
+      await back();
+      if (!(await waitInPage(win, coach, 5_000))) return `Back from a session picked in the menu over Coach is ${await now()}`;
+      // Show details is for this visit.
+      const item = `document.querySelector('[data-remote-menu-item="companion-details"]')`;
+      await js("document.querySelector('[data-remote-session-more]').click()");
+      await waitInPage(win, `!!${item}`, 2_000);
+      await js(`${item}.click()`);
+      if (!(await waitInPage(win, `${title} === 'Coach' && !${view}.querySelector('[data-chat-style="simple"]')`, 3_000))) return 'Show details did not show them';
+      await back();
+      if (!(await waitInPage(win, home, 3_000))) return `Back from Coach is ${await now()}`;
+      await js('history.forward()');
+      if (!(await waitInPage(win, coach, 5_000))) return `Coach again after Show details is ${await now()}`;
+      // Its computer out of reach: the chat stays as it is, and is that again after.
+      await js('window.smokeReach.drop()');
+      if (!(await waitInPage(win, `${view}?.innerText.includes("Can't reach")`, 5_000))) return 'the phone did not lose its computer';
+      if (!(await js(coach))) return `with its computer out of reach, Coach is ${await now()}`;
+      // The page thrown away with the last list, and the new one late: Coach all the time.
+      await js("sessionStorage.clear(); location.reload()");
+      if (!(await waitInPage(win, `window.smokeReach?.titles.length && ${title} === 'Coach' && !!${view}.querySelector('[data-simple-header]')`, 10_000))) return `without a list yet, Coach is ${await now()}`;
+      await js('window.smokeReach.reach()');
+      if (!(await waitInPage(win, coach, 15_000))) return `once the list came, Coach is ${await now()}`;
+      const titles = (await js('window.smokeReach.titles')) as string[];
+      if (titles.join('|') !== 'Coach') return `on the way back it showed ${JSON.stringify(titles)}`;
+      return 'ok: Back from Coach was Home and not the session under the menu, Back from its session and Coach in the menu were its chat where it was left, forward was the session as a session, the menu opened and closed was no step, a session from the menu had the chat behind it, Show details was over after leaving, and Coach stayed in Simple chat with its computer out of reach and with its list late';
+    } finally {
+      win.setSize(width, height);
+      await js('window.smokeReach?.reach()').catch(() => {});
+      await devtools.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => {});
+      if (attached && devtools.isAttached()) devtools.detach();
+      rmSync(coachFile, { force: true });
+      // Without the script again.
+      await js("history.replaceState({ kind: 'list' }, ''); location.reload()").catch(() => {});
+      await waitInPage(win, "document.querySelector('[data-remote-computer-title][data-remote-connection=\"connected\"]')", 15_000);
+    }
+  });
+}
+
+/**
  * A companion's session on another computer (scripts/demo-vega.ts), from the phone: the made-up computer pairs with the
  * Computers list's Studio Mac for this step. In the thread, To has that session, and not the one on a computer that is
  * no longer paired, with why. A message that computer refuses stays in the box; Send now reaches it there, through the

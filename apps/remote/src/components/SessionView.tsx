@@ -62,6 +62,7 @@ import { toast } from './Toasts.tsx';
 import { stopSpeaking } from './ReadAloud.tsx';
 import { useFinePointer, useMedia } from '../lib/media.ts';
 import { useVisualViewport } from './useVisualViewport.ts';
+import { usePlaceLeft, type LeftPlace } from './usePlaceLeft.ts';
 import { AttachButton, AttachmentTray, useAttachments } from './Attachments.tsx';
 import { autoFace, MODE_DOT, MODE_SHORT, modelLabel, PROFILE_DOT, sessionCan, takesEffort } from '../lib/options.ts';
 import { ChangesPanel, panelWasOpen, rememberPanel } from './ChangesPanel.tsx';
@@ -103,6 +104,7 @@ export function SessionView({
   onRefresh,
   wide = false,
   initialChanges = false,
+  returned = false,
   computerName,
   computerId,
   onOpenSession,
@@ -126,6 +128,8 @@ export function SessionView({
   wide?: boolean;
   /** Opened from a card's Changes: Changes open from the start. */
   initialChanges?: boolean;
+  /** You came back to it: it opens where you left it. */
+  returned?: boolean;
   /** The computer it runs on, with more than one paired: the header says it. */
   computerName?: string | undefined;
   /** Opens another session (or run row) of this computer: a pipeline run's parent or one of its steps. */
@@ -219,8 +223,8 @@ export function SessionView({
   // What you asked companions from here (`@Nova …`) and their answers, apart from the transcript.
   const [companionAsks, setCompanionAsks] = useState<RemoteCompanionAsk[]>([]);
   const takesAsks = features.includes(REMOTE_FEATURE_COMPANIONS);
+  // While the connection is away, what was there stays.
   useEffect(() => {
-    setCompanionAsks([]);
     if (!client || !takesAsks) return;
     let live = true;
     // An older computer has no `companion.asks`: nothing to show.
@@ -235,7 +239,6 @@ export function SessionView({
   const [relays, setRelays] = useState<RemoteCompanionRelay[]>([]);
   const chatOn = Boolean(ownCompanion) && features.includes(REMOTE_FEATURE_COMPANION_RELAY);
   useEffect(() => {
-    setRelays([]);
     if (!client || !chatOn) return;
     let live = true;
     // An older computer has no `companion.relays`: nothing to show.
@@ -615,7 +618,14 @@ export function SessionView({
   /** The header's title and the line under it: how it is, the project, the branch and the profile. */
   const titleLine = (
     <>
-      <h1 className="truncate text-title font-semibold">{session?.title ?? 'Session'}</h1>
+      <h1 className="truncate text-title font-semibold">{session?.title ?? ownCompanion?.name ?? 'Session'}</h1>
+      {!session && ownCompanion && (
+        // Its computer's list isn't there yet.
+        <p className="flex items-center gap-1.5 truncate text-meta text-muted">
+          {computerName && <ComputerTag name={computerName} />}
+          {simple && <span className="min-w-0 truncate" data-simple-header>{ownCompanion.projects}</span>}
+        </p>
+      )}
       {session && (
         <p className="flex items-center gap-1.5 truncate text-meta text-muted">
           {computerName && <ComputerTag name={computerName} />}
@@ -858,6 +868,7 @@ export function SessionView({
             } : undefined}
             asks={companionAsks}
             startJump={startJump}
+            left={{ key: `${computerId}:${sessionId}`, returned, companion: Boolean(ownCompanion) }}
             strip={shown.strip && card && <CatchUpStrip card={card} now={now} committed={committed === card.turnId} open={catchUpOpen} onToggle={() => setCatchUpOpen(!catchUpOpen)} />}
             toTop={shown.card && !catchUpFirst}
             toEndOn={replied}
@@ -1043,6 +1054,7 @@ function Transcript({
   onNewSession,
   asks,
   startJump = null,
+  left,
   simple = null,
 }: {
   items: readonly TranscriptItem[];
@@ -1058,6 +1070,8 @@ function Transcript({
   simple?: PhoneSimpleChat | null;
   /** The message (its uuid) to go to once it is loaded: a job's "Started by" line opened this chat (board 16). */
   startJump?: string | null;
+  /** Whose place this is (`usePlaceLeft`). */
+  left: LeftPlace;
   messages: RemoteMessage[];
   streaming: Streaming;
   working: boolean;
@@ -1140,13 +1154,19 @@ function Transcript({
    * Keeps the end in view while you follow it, not when you just scrolled up (`scrolledUp`). Also when a visual or an image
    * grows (`VisualResizedContext`), before the observer below reads where you are.
    */
+  const place = usePlaceLeft({ scroller, atEnd, last: messages.at(-1)?.uuid ?? null, jumps: startJump !== null, ...left });
   const keepEnd = useCallback(() => {
+    if (place.restore()) return void (leftAt.current = scroller.current?.scrollTop ?? 0);
     const el = scroller.current;
     if (!el || !atEnd.current || scrolledUp(el, leftAt.current)) return;
     el.scrollTop = el.scrollHeight;
     leftAt.current = el.scrollTop;
   }, []);
   useLayoutEffect(keepEnd);
+  // Left in earlier messages: those first.
+  useEffect(() => {
+    if (hasMore && !folded && place.missing()) onOlder();
+  }, [items, hasMore, folded]);
   useEffect(() => {
     if (!atEnd.current && last) setMissed(true);
   }, [last]);
