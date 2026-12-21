@@ -1527,6 +1527,11 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
 [data-message-frame]:not([data-message-followed]) [data-reply-row] {
   margin-bottom: -1rem;
 }
+/* The state of a request ends its line with who wrote it: the actions that show there on hover stay left of it. */
+[data-message-frame]:has([data-message-byline] > [data-thread-state]) [data-message-actions],
+[data-message-frame='root']:has([data-message-byline] > [data-thread-state]) [data-message-toolbar] {
+  right: 6rem;
+}
 [data-simple-bubble='you'] :is(a, code, strong, em, blockquote, li, h1, h3, h4) {
   color: inherit;
 }

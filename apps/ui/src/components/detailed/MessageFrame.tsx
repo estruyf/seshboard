@@ -8,10 +8,10 @@ import { FlatMessage } from '../transcript/flatMessage.ts';
 import { setOpenKeys, useAnyOpen } from '../transcript/useOpenKey.ts';
 import { Button } from '../ui/Button.tsx';
 import { DetailedChatContext, useDetailed } from './DetailedChatContext.ts';
-import { aboutJob } from './detailedModel.ts';
+import { aboutJob, threadUnder } from './detailedModel.ts';
 import { DayLine, MessageRow, TEXT_COLUMN } from './MessageRow.tsx';
 import { QuestionAsk } from './QuestionAsk.tsx';
-import { ThreadFoot } from './threadParts.tsx';
+import { RequestState, ThreadFoot } from './threadParts.tsx';
 
 /** Where a message shows: in Messages, in a thread, or as the one its thread hangs off, at the top of the pane. */
 export type MessagePlace = 'chat' | 'thread' | 'root';
@@ -62,6 +62,9 @@ function Toolbar({ item, text, place }: { item: RenderItem; text: string; place:
   );
 }
 
+/** Takes half the gap between two rows off each side, so two requests in a row meet at their line. */
+const REQUEST_ROOM = '-my-1.5';
+
 /** What Copy and the toolbar need of a message, or null for one you can't act on (a run of steps, a note, a card). */
 export interface FrameText {
   text: string;
@@ -77,12 +80,17 @@ export interface FrameText {
 export function MessageFrame({ item, place, said, highlighted = false, followed = false, children }: { item: RenderItem; place: MessagePlace; said: FrameText | undefined; highlighted?: boolean; /** Something comes right under it. */ followed?: boolean; children: ReactNode }) {
   const chat = useDetailed();
   const { asks, asked } = chat.model;
-  const thread = place === 'chat' ? asks.threads.get(item.key) ?? threadOfGroup(chat.model.asks.threads, item) : undefined;
+  const root = place === 'thread' ? undefined : threadUnder(asks.threads, item);
+  const thread = place === 'chat' ? root : undefined;
+  // A request that started sessions has room around it, and a line between it and the request before it.
+  const request = (thread?.jobs.length ?? 0) > 0;
   const inThread = place === 'chat' ? asks.threadOf.get(item.key) : undefined;
   const questions = asked.get(item.key);
   const steps = chat.model.under.get(item.key);
   const day = place === 'chat' ? chat.model.days.get(item.key) : undefined;
   const open = place === 'chat' && chat.open !== null && (chat.open === item.key || thread?.root === chat.open);
+  const named = isMessage(item);
+  const state = <RequestState thread={root} />;
   const body = (
     <>
       {children}
@@ -97,12 +105,13 @@ export function MessageFrame({ item, place, said, highlighted = false, followed 
           in thread
         </Button>
       )}
-      {thread && <ThreadFoot thread={thread} />}
+      {thread && <ThreadFoot thread={thread} state={named ? null : state} />}
     </>
   );
+  const line = place === 'chat' && day === undefined && chat.model.lines.has(item.key);
   const frame = (
     <div
-      className={`group/detailed relative rounded-xl ${open ? '-mx-2 bg-accent/10 px-2 py-1.5' : ''} ${highlighted ? 'ring-2 ring-accent-ink/60 ring-offset-2 ring-offset-bg' : ''}`}
+      className={`group/detailed relative rounded-xl ${request ? 'py-3.5' : open ? 'py-1.5' : ''} ${open ? '-mx-2 bg-accent/10 px-2' : ''} ${highlighted ? 'ring-2 ring-accent-ink/60 ring-offset-2 ring-offset-bg' : ''}`}
       data-message-frame={place}
       data-message-of={item.key}
       data-thread-open={open || undefined}
@@ -111,25 +120,21 @@ export function MessageFrame({ item, place, said, highlighted = false, followed 
       data-reply-highlighted={highlighted || undefined}
     >
       {said && !said.own && <Toolbar item={item} text={said.text} place={place} />}
-      {isMessage(item) ? <MessageRow item={item}>{body}</MessageRow> : <FlatMessage.Provider value={true}>{chatSide(item) === 'center' ? body : <div className={TEXT_COLUMN}>{body}</div>}</FlatMessage.Provider>}
+      {named ? <MessageRow item={item} state={state}>{body}</MessageRow> : <FlatMessage.Provider value={true}>{chatSide(item) === 'center' ? body : <div className={TEXT_COLUMN}>{body}</div>}</FlatMessage.Provider>}
     </div>
   );
-  return day === undefined ? (
-    frame
-  ) : (
+  return (
     <>
-      <DayLine at={day} />
-      {frame}
+      {day !== undefined && <DayLine at={day} />}
+      {request ? (
+        // The room is the frame's own, so the list's gaps don't add to it.
+        <div className={REQUEST_ROOM}>
+          {line && <div className="h-px bg-border" data-request-line={item.key} />}
+          {frame}
+        </div>
+      ) : (
+        frame
+      )}
     </>
   );
-}
-
-/** A thread can hang off a step of a folded run: a start with no words around it. */
-function threadOfGroup<T extends { root: string }>(threads: ReadonlyMap<string, T>, item: RenderItem): T | undefined {
-  if (item.kind !== 'activity') return undefined;
-  for (const step of item.items) {
-    const thread = threads.get(step.key);
-    if (thread) return thread;
-  }
-  return undefined;
 }

@@ -34,7 +34,7 @@ function RowAvatar({ side, you }: { side: ChatSide; you: string }) {
 }
 
 /** A row of a team chat (board 22): the avatar, the name and the time on one line, and what was said under it. */
-function Row({ side, at, children }: { side: ChatSide; at: number | null; children: ReactNode }) {
+function Row({ side, at, state, children }: { side: ChatSide; at: number | null; state?: ReactNode; children: ReactNode }) {
   const { companion, now } = useDetailed();
   const you = useYourName();
   return (
@@ -44,6 +44,7 @@ function Row({ side, at, children }: { side: ChatSide; at: number | null; childr
         <p className="mb-0.5 flex min-w-0 items-baseline gap-2" data-message-byline={side}>
           <span className="truncate text-ui font-semibold text-text">{side === 'you' ? you : side === 'update' ? 'A session' : companion.name}</span>
           {at !== null && <span className="shrink-0 text-meta text-faint tabular-nums">{chatTime(at, now)}</span>}
+          {state}
         </p>
         {children}
       </div>
@@ -51,11 +52,11 @@ function Row({ side, at, children }: { side: ChatSide; at: number | null; childr
   );
 }
 
-/** A message with who wrote it and when, in Messages, in a thread and under Waiting on you. */
-export function MessageRow({ item, children }: { item: RenderItem; children: ReactNode }) {
+/** A message with who wrote it and when, in Messages, in a thread and under Waiting on you. `state`: at the end of that line, where a request stands. */
+export function MessageRow({ item, state, children }: { item: RenderItem; state?: ReactNode; children: ReactNode }) {
   return (
     <FlatMessage.Provider value={true}>
-      <Row side={chatSide(item)} at={itemAt(item)}>
+      <Row side={chatSide(item)} at={itemAt(item)} state={state}>
         {children}
       </Row>
     </FlatMessage.Provider>

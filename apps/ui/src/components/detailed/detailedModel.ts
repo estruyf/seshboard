@@ -1,4 +1,4 @@
-import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parseSessionUpdate, readThreads, stepsUnderWords, writeCompanionReply, type AskedHere, type AskedQuestionState, type ChatThread, type ChatThreads, type CompanionQuestion, type HandledQuestion, type ThreadJob, type ThreadLink } from '@seshboard/protocol/client';
+import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parseSessionUpdate, readThreads, replyPreviews, requestLines, stepsUnderWords, writeCompanionReply, type AskedHere, type AskedQuestionState, type ChatThread, type ChatThreads, type CompanionQuestion, type HandledQuestion, type ReplyPreview, type ThreadJob, type ThreadLink } from '@seshboard/protocol/client';
 import { chatItems, threadKey } from '../companions/chatItems.ts';
 import { chatSide } from '../companions/companionChatLayout.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
@@ -33,6 +33,10 @@ export interface DetailedModel {
   lastAt: ReadonlyMap<string, number>;
   /** How many replies each thread shows, by its root. */
   replies: ReadonlyMap<string, number>;
+  /** The last thing said in each thread, by its root. */
+  previews: ReadonlyMap<string, ReplyPreview>;
+  /** The rows of the chat with a line over them: each request that started sessions, after the first. */
+  lines: ReadonlySet<string>;
 }
 
 /** The chat's own key in what you have seen; a thread goes by `threadSeenKey`. */
@@ -135,7 +139,21 @@ export function detailedModel(input: {
     replies.set(thread.root, thread.replies.filter((reply) => !hidden.has(reply.key)).length);
   }
 
-  return { asks, main, inThread: (root) => threads.get(root) ?? [], rootRow: (root) => roots.get(root) ?? rows.find((row) => row.key === rowOf.get(root)) ?? null, live: asks.live, asked, under, days: chatDays(main, (row) => ({ key: row.key, at: at(row) })), work, rowOf, lastAt, replies };
+  const previews = replyPreviews(items, asks.threads.values(), (key) => !hidden.has(key));
+  const lines = requestLines(main, (row) => threadUnder(asks.threads, row));
+
+  return { asks, main, inThread: (root) => threads.get(root) ?? [], rootRow: (root) => roots.get(root) ?? rows.find((row) => row.key === rowOf.get(root)) ?? null, live: asks.live, asked, under, days: chatDays(main, (row) => ({ key: row.key, at: at(row) })), work, rowOf, lastAt, replies, previews, lines };
+}
+
+/** The thread under a row. It can hang off a step of a folded run: a start with no words around it. */
+export function threadUnder<T extends Pick<ChatThread, 'root'>>(threads: ReadonlyMap<string, T>, row: RenderItem): T | undefined {
+  const own = threads.get(row.key);
+  if (own || row.kind !== 'activity') return own;
+  for (const step of row.items) {
+    const thread = threads.get(step.key);
+    if (thread) return thread;
+  }
+  return undefined;
 }
 
 /** Up to when you have seen a thread: read here, or on the first look at threads at all. */
