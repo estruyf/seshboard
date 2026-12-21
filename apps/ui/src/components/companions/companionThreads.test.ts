@@ -44,20 +44,20 @@ describe('companion inbox', () => {
     expect(overview.byId.get('job-b')).toEqual([messages[2]]);
   });
 
-  it('orders by activity, counts messages after each visit and groups only active questions', () => {
+  it('puts the chat with the companion first, orders jobs by activity, counts messages after each visit and groups only active questions', () => {
     const jobs = chatJobs(started, (id) => id === 'job-a' ? 'running' : id === 'job-b' ? 'needs-you' : 'idle', () => null, () => 'project');
     const questions = (['open', 'later', 'answered'] as const).map((state): CompanionQuestion => ({ id: state, state, askedAt: day, question: 'Ship?', choices: ['Yes'], job: null, companionId: 'nova' }));
     const inbox = companionThreads(overview, jobs, new Map([['t', { title: 'Queued', at: day + 4 }]]), { 'job-a': day + 1, general: day }, questions, 'Nova', false, day);
     expect(inbox.rows.map((row) => [row.id, row.fresh, row.today])).toEqual([
-      ['queued:t', 0, true], ['job-a', 2, true], ['job-b', 1, true], [GENERAL, 0, true], ['job-c', 0, false],
+      [GENERAL, 0, true], ['queued:t', 0, true], ['job-a', 2, true], ['job-b', 1, true], ['job-c', 0, false],
     ]);
-    expect(inbox.rows[1]?.preview).toBe('Ship it');
-    expect(inbox.rows[2]?.preview).toBe('job-a and job-b are ready.');
+    expect(inbox.rows[2]?.preview).toBe('Ship it');
+    expect(inbox.rows[3]?.preview).toBe('job-a and job-b are ready.');
     expect(inbox.counts).toEqual({ 'needs-you': 2, running: 1, review: 0, 'follow-up': 0, done: 0 });
     expect(inbox.groups.later.map((q) => q.id)).toEqual(['later']);
     const order = inbox.rows.filter((row) => row.state !== 'queued').map((row) => row.id);
-    expect(navPlace(order, 'job-b')).toMatchObject({ previous: 'job-a', next: GENERAL });
-    expect(navPlace(order.slice(1, 3), GENERAL)).toMatchObject({ previous: 'job-b', next: null });
+    expect(navPlace(order, 'job-b')).toMatchObject({ previous: 'job-a', next: 'job-c' });
+    expect(navPlace(order, GENERAL)).toMatchObject({ previous: null, next: 'job-a' });
   });
 
   it('opens only the unread tail, or the last three messages if caught up', () => {

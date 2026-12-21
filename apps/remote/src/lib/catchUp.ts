@@ -35,6 +35,9 @@ export function catchUpChips(card: CatchUp): Array<{ id: 'tests' | 'diff'; text:
 /** A catch-up worth a card: a turn that ended (not one that waits for you), while Claude isn't working, in the background either. */
 export const showsCatchUp = (card: CatchUp | null, working: boolean, waiting: boolean): card is CatchUp => Boolean(card && card.state !== 'waiting' && !working && !waiting);
 
+/** In a companion's chat on a phone, only a catch-up with something in it for you: one that says "Nothing to review" is a line less to read. */
+export const asksSomething = (card: CatchUp): boolean => card.need.kind !== 'none' || card.state === 'error';
+
 /** The commit message to start from: the ask that started the work, on one line. */
 export function commitTitle(card: CatchUp | null): string {
   const line = (card?.ask ?? '').split('\n')[0]!.trim().replace(/[.\s]+$/, '');

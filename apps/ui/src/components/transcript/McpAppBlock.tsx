@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { RpcError, type McpAppCall } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
@@ -103,7 +103,8 @@ function McpAppFrame({ item, app, title, sessionId }: { item: ToolItem; app: Mcp
 
   // The host, for the page at this address; it goes (and asks the page to wrap up) with the address or the view.
   const url = page.state === 'ready' ? page.url : null;
-  useEffect(() => {
+  // Listening from the commit that puts the frame in the page, so the page's first message is never missed.
+  useLayoutEffect(() => {
     if (!url) return;
     const frame = () => ref.current;
     const context = (): McpAppHostContext => {

@@ -6,6 +6,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Open the files of a project from a session on another computer, or on your phone.** When Claude names a file there, such as `src/app.ts:12` or `plans/week.zwo`, click or tap the path to see it, as in a session here. Only paths that computer opens are links. It shows files in the session's project folder or worktree, and never files that git ignores or that usually hold secrets, such as `.env` and private keys. Both computers need this version.
+
 - **The rail opens the same companion chat as Sessions**, here or on a paired computer. Switch between Inbox and Board in the header. Your sidebar stays put and notifications continue as usual.
 
 - **A companion’s inbox** puts questions first and gives each job its own thread with a short summary, new messages and live progress, here and on paired computers. Switch to Board to see jobs by state, or queue, steer or send a reply now while a session works.
@@ -23,11 +25,21 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 - **Type to search as soon as Settings opens.** The Overview now starts with a big **Search settings** field, and the keyboard is already in it, so you can type right away. The results and keys are the same as before: ↑ ↓ to move, Enter to open, Esc to clear or close. On every other page, the search field stays at the top of the menu.
 - **A companion's chat shows only what matters.** When a job reports back, its card updates in place with **NEW**, and no extra line appears at the bottom of the chat. The job tray shows the progress: a state with something new has a dot, and the job's card there shows **NEW** until you open its thread, read it or mark it Done. Reading a session or marking it Done anywhere counts too, so a new message no longer brings back old jobs. Only a job's own reports count as new. The same goes for your phone.
+- **More room for a companion's messages on your phone.** The bars around a companion's chat are fewer: Activity is now in the ⋯ menu, the catch-up line only shows when there is something to review, and the job counts are one line with only the states that have a job (jobs from earlier days are in ⋯ › Earlier jobs). Its suggestions and cards fold into one line too; tap it to open them. Copy, Read, Listen and Reply under a message are icons on one line with its time.
+- **A companion's inbox shows what still needs you.** Done jobs leave the thread list: the new **Done today** chip lists them, today's first and older ones under **Earlier**, and search still finds them. Your chat with the companion is always the first thread. The list now has its own background beside the open thread, in light and dark.
+- **With a thread open, its message box and your companion's line up.** Both boxes now start and end at the same height. The thread's "sees what you send here" line sits on a tray under its box, like the options under your companion's box.
+- **A companion's threads are as wide as your chat with it.** Everything in a job's thread now sits in the same centred column as **You and** your companion, also for a companion or a job on another computer. In a wide window the messages no longer run from edge to edge.
+- **Your companion's chat shows what your message led to.** Under a message that gave your companion work, a line names each session it started or sent a message to, here or on another computer. Click it to open that thread. When the answer went to the thread, its first line shows here too.
 
 ### Fixed
 
 - **Mark as done inside a session works like the sidebar's Done.** A session that still works, waits for you or runs background tasks asks to stop first. Before, it went to Done, kept working and came back to the list when its turn ended. This goes for the palette, the catch-up card and the ⋯ menu of a Copilot or Codex session. A session that failed now goes to Done too.
+- **Closing a terminal on Windows no longer ends another program.** When its shell had already stopped, Seshboard could end a program that had just started, such as one of its own windows or a Git command, 5 seconds later.
+- **Steps stay folded on your phone while the agent works.** A run of steps opened by itself until it was done. It is now one line with the step the agent is on, and a tap shows them all.
+- **Recent on your phone lists the session that changed last first.** Pinned sessions, and ones that need you or work, came before newer ones in the menu. **All sessions** still shows them in their groups.
 - **Closing the last tab no longer closes a session's browser.** The panel stays open on a new tab with your favourites, at the size it had. Close it with its own **×**. **⌘W** on a new tab, also with a favourite focused, now closes that tab and never the window.
+- **A companion's inbox lists its older threads tidily.** **N more today** now sits on its own line under the threads, in line with them, and no longer runs off the bottom of a narrow inbox. **Earlier** is a section header: it opens its threads right under it, and closes them again from the same place.
+- **A companion on another computer has its message box in place.** The box under its inbox ran to the column's edges. It now has the same room around it as a companion's on this computer.
 - **A middle click on a browser tab no longer pastes on Linux.** It closed the tab, and also pasted the text you had selected into the address bar or the message box.
 - **A schedule, trigger or queued prompt never runs with another account.** When its profile wasn't on this computer, Seshboard used the project's profile without saying so. It now waits, says which profile it needs, and has **Match…** to pick it.
 - **A device that joins your sync no longer overwrites your preferences.** If you changed a setting on a new device before it joined, such as its theme, all its Seshboard preferences counted as newer and replaced those on your other devices. It now takes your synced preferences and themes when it joins. Its own stay in the history, where **Restore mine** in Settings › Sync and backup brings them back.
@@ -37,6 +49,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **A session on another computer no longer waits silently.** When something can only be answered there, it says **Waiting for you on** that computer, and what for.
 - **Copy a link from the terminal.** Right-click a link for **Open link** and **Copy link**, which copies the whole address when it wraps over several lines. A right-click no longer opens the link. Point at a link to see where it goes. Seshboard only asks first when a link shows one site's address and opens another.
 - **Usage fits a narrow window.** On the Limits tab, **What used this window** ran past the edge of its card when another computer wasn't counted. The note now wraps and names the computers with the same reason in one sentence, and cost and share stay in view: in a narrow card the model moves under the session's name. The computer and period switches above the tabs no longer run off the side.
+- **A visual no longer stays on its loading line.** On a busy computer, a chart or diagram could keep loading and then say it couldn't be drawn. This also goes for visuals on your phone and for the apps of MCP servers.
 
 ## [1.6.0] - 2026-12-16
 

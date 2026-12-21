@@ -92,11 +92,12 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
   let waitingHosts: string[] = [];
   let briefed: string[] = [];
   smoke.summaries = {
-    seed: (list: Array<{ id: string; title: string; cwd: string; unread: boolean; startedByCompanion: string | null }>) => {
+    // `updatedAt`: when it last moved (now when left out), so a companion's inbox can list it under Earlier.
+    seed: (list: Array<{ id: string; title: string; cwd: string; unread: boolean; startedByCompanion: string | null; updatedAt?: number }>) => {
       const model = [...useSessions.getState().sessions.values()][0];
       if (!model) return false;
       const now = Date.now();
-      const upserted = list.map((s) => ({ ...model, id: s.id, title: s.title, cwd: s.cwd, projectRoot: s.cwd, unread: s.unread, startedByCompanion: s.startedByCompanion, updatedAt: now, archivedAt: null, restoredAt: null, pinned: false, parentId: null, origin: 'app' as const, inApp: true }));
+      const upserted = list.map((s) => ({ ...model, id: s.id, title: s.title, cwd: s.cwd, projectRoot: s.cwd, unread: s.unread, startedByCompanion: s.startedByCompanion, updatedAt: s.updatedAt ?? now, archivedAt: null, restoredAt: null, pinned: false, parentId: null, origin: 'app' as const, inApp: true }));
       useSessions.getState().applyChanged([{ upserted, removed: [], complete: true }]);
       summaries = [...new Set([...summaries, ...list.map((s) => s.id)])];
       return true;

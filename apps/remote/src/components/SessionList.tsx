@@ -218,6 +218,7 @@ export function SessionList({
   const listEl = useRef<HTMLElement>(null);
   const touch = useTouchHold(listEl);
   const onScreen = useRef<ReturnType<typeof groupSessions<ListedSession>>>([]);
+  const recentOnScreen = useRef<string[]>([]);
   const cards = leaving.merge(shown.prompts);
   const promptOf = useMemo(() => {
     const first = new Map<string, ListedPrompt>();
@@ -379,7 +380,8 @@ export function SessionList({
   const fresh = groupSessions(shown.sessions);
   const groups = touch.held ? holdGroups(onScreen.current, fresh) : fresh;
   onScreen.current = groups;
-  const recent = recentOf(groups);
+  const recent = recentOf(shown.sessions, touch.held ? recentOnScreen.current : null);
+  recentOnScreen.current = recent.sessions.map((s) => s.id);
   const needsYouRows = groups.find((g) => g.group === 'needs-you')?.sessions.length ?? 0;
   const empty = sessions.sessions.length === 0;
   const nothingMatches = !empty && cards.length === 0 && groups.length === 0;

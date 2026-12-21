@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { writeAgentMessage, writeCompanionReply, writeSessionUpdate } from '@seshboard/protocol/client';
 import type { DisplayItem } from '../transcript/displayItems.ts';
-import { askedIn, jobOf, jobStarts, jobTags } from './companionJobs.ts';
+import { aboutJobs, askedIn, jobOf, jobStarts, jobTags, turnWork } from './companionJobs.ts';
 
 const started = [{ sessionId: 'job-a' }, { sessionId: 'job-b' }];
 
@@ -122,5 +122,35 @@ describe('jobTags', () => {
     const items = [user('p1', 'Fix the login and the docs'), startCall('t1', 'job-a'), startCall('t2', 'job-b'), text('a1'), update('u1', 'job-a')];
     const tags = jobTags(items, started);
     expect(jobStarts(items, tags)).toEqual(new Map([['job-a', 'p1'], ['job-b', 'p1']]));
+  });
+});
+
+describe('turnWork: what your message led to, under it in the chat', () => {
+  const work = (items: DisplayItem[], jobs = started) => {
+    const tags = jobTags(items, jobs);
+    return turnWork(items, tags, jobs, aboutJobs(items, tags, jobs));
+  };
+  const message = (key: string, sessionId: string, result = 'Sent.') => tool(key, 'mcp__seshboard__message_session', { sessionId, message: 'Also the tests.' }, result);
+
+  it('lists the sessions it started and wrote to, with its answer when that went to their threads', () => {
+    const items = [user('u1', 'Fix the login'), startCall('t1', 'job-a'), text('a1', '**Started** job-a for the login.\nMore detail.'), user('u2', 'Add tests to it'), message('t2', 'job-a'), text('a2', 'Told job-a to add tests.')];
+    const out = work(items);
+    expect(out.get('u1')).toEqual({ jobs: [{ job: 'job-a', kind: 'started' }], reply: 'Started job-a for the login.' });
+    expect(out.get('u2')).toEqual({ jobs: [{ job: 'job-a', kind: 'sent' }], reply: 'Told job-a to add tests.' });
+  });
+
+  it('has no answer when the last words stay in the chat, and nothing for a message that led to no work', () => {
+    const items = [user('u1', 'Start two'), startCall('t1', 'job-a'), startCall('t2', 'job-b'), text('a1', 'Both are running.'), user('u2', 'Thanks'), text('a2', 'Any time.')];
+    expect(work(items).get('u1')).toEqual({ jobs: [{ job: 'job-a', kind: 'started' }, { job: 'job-b', kind: 'started' }], reply: null });
+    expect(work(items).has('u2')).toBe(false);
+  });
+
+  it('works for a job on another computer and for a call still running, and leaves out reports', () => {
+    const remote = [{ sessionId: 'remote:mac:x1', title: 'On the Mac' }];
+    const items = [user('u1', 'Nudge it'), message('t1', 'remote:mac:x1'), user('u2', 'Again'), tool('t2', 'mcp__seshboard__message_session', { sessionId: 'remote:mac:x1' }, null), update('r1', 'remote:mac:x1')];
+    const out = work(items, remote);
+    expect(out.get('u1')?.jobs).toEqual([{ job: 'remote:mac:x1', kind: 'sent' }]);
+    expect(out.get('u2')?.jobs).toEqual([{ job: 'remote:mac:x1', kind: 'sent' }]);
+    expect(out.has('r1')).toBe(false);
   });
 });

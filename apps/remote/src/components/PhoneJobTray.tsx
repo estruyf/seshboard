@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { jobMatches, jobStatusWord, laneColor, laterLabel, MAX_OWN_ANSWER, trayButtons, trayCounts, trayGroups, TRAY_LABEL, type JobFilterState, type TrayCard } from '@seshboard/protocol/remote-client';
-import { phoneHeaderChips, questionJob, type PhoneJob, type QuestionJob } from '../lib/companionReplies.ts';
+import { phoneHeaderChips, phoneTrayStates, questionJob, type PhoneJob, type QuestionJob } from '../lib/companionReplies.ts';
 import { age } from '../lib/groups.ts';
 import { BoxFace, useDark, type BoxCompanion } from './CompanionParts.tsx';
 import { Sheet } from './Sheet.tsx';
@@ -41,13 +41,18 @@ export function usePhoneTray(jobs: readonly PhoneJob[], questions: readonly Phon
   }, [jobs, questions, day]);
 }
 
-/** The row of states above the box: a tap opens that state's sheet. */
+/**
+ * The row of states above the box: a tap opens that state's sheet. On a phone it is one line of the states with
+ * something in them, with no bar behind it, and it scrolls sideways; with nothing in any, there is no row.
+ */
 export function PhoneTrayRow({ counts, news, onOpen, wide = false }: { counts: Record<JobFilterState, number>; news: ReadonlySet<JobFilterState>; onOpen: (state: JobFilterState) => void; wide?: boolean }) {
+  const states = wide ? trayButtons(counts) : phoneTrayStates(counts);
+  if (!states.length) return null;
   return (
-    <div className={`pt-2 ${wide ? 'px-3 sm:px-6' : 'px-3'}`} data-job-tray="phone">
-      <div role="group" aria-label="Jobs by state" className={`flex w-full flex-wrap items-center gap-1 rounded-[14px] bg-text/6 p-1 ${wide ? 'mx-auto max-w-3xl' : ''}`} data-job-tray-states>
-        {trayButtons(counts).map((state) => (
-          <button key={state} type="button" onClick={() => onOpen(state)} aria-haspopup="dialog" aria-label={`${TRAY_LABEL[state]}: ${counts[state]}${news.has(state) ? ', something new' : ''}`} className="relative flex min-h-8 items-center gap-1.5 rounded-full px-2.5 text-ui text-muted active:bg-selected" data-job-tray-tab={state} data-job-tray-count={counts[state]}>
+    <div className={wide ? 'px-3 pt-2 sm:px-6' : 'px-3 pt-1'} data-job-tray="phone">
+      <div role="group" aria-label="Jobs by state" className={`flex w-full items-center gap-1 ${wide ? 'mx-auto max-w-3xl flex-wrap rounded-[14px] bg-text/6 p-1' : 'scroll-row'}`} data-job-tray-states>
+        {states.map((state) => (
+          <button key={state} type="button" onClick={() => onOpen(state)} aria-haspopup="dialog" aria-label={`${TRAY_LABEL[state]}: ${counts[state]}${news.has(state) ? ', something new' : ''}`} className={`relative flex shrink-0 items-center gap-1.5 rounded-full px-2.5 text-ui whitespace-nowrap text-muted active:bg-selected ${wide ? 'min-h-8' : 'min-h-9'}`} data-job-tray-tab={state} data-job-tray-count={counts[state]}>
             <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[state]}`} />
             {TRAY_LABEL[state]}
             <span className="tabular-nums text-text">{counts[state]}</span>

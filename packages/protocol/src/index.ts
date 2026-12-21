@@ -90,6 +90,7 @@ export * from './pipelines.ts';
 export * from './pipelineView.ts';
 export * from './pipelineSchema.ts';
 export * from './filePreview.ts';
+export * from './fileRefs.ts';
 export * from './sessionFileLinks.ts';
 export * from './remoteSessionsCheck.ts';
 export * from './triggerOrigin.ts';
