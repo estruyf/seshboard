@@ -71,6 +71,9 @@ describe('isActive', () => {
     // Idle in another Claude Code window (e.g. Claude desktop reopening it at launch) isn't news.
     expect(isActive(row('a', { updatedAt: old, live: live('idle') }), NOW, DAYS)).toBe(false);
     expect(isActive(row('a', { updatedAt: old, error: true }), NOW, DAYS)).toBe(true);
+    // Marked done after it failed: it goes to Done. Done before a later failure: the failure brings it back.
+    expect(isActive(row('a', { updatedAt: old, error: true, archivedAt: old + 1 }), NOW, DAYS)).toBe(false);
+    expect(isActive(row('a', { updatedAt: old, error: true, archivedAt: old - 1 }), NOW, DAYS)).toBe(true);
   });
 
   it('honours archiving by hand until there is new activity, but never hides work in progress', () => {

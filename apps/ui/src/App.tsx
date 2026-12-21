@@ -15,6 +15,7 @@ import { otherModalOpen, overlayOpen } from './lib/modalGuards.ts';
 import { LinkError } from './components/LinkError.tsx';
 import { QuitPrompt } from './components/QuitPrompt.tsx';
 import { ArchiveDraftDialog } from './components/drafts/ArchiveDraftDialog.tsx';
+import { StopArchiveDialog } from './components/sidebar/StopAndArchive.tsx';
 import { SessionNoteDialog } from './components/notes/SessionNoteDialog.tsx';
 import { RemindDialog } from './components/notes/RemindDialog.tsx';
 import { UnsentList } from './components/drafts/UnsentList.tsx';
@@ -395,6 +396,7 @@ export function App() {
       <AddContextDialogHost />
       <UnsentList />
       <ArchiveDraftDialog />
+      <StopArchiveDialog />
       <SessionNoteDialog />
       <RemindDialog />
       {adding && <AddProjectDialog onClose={() => useProjects.getState().showAdd(false)} />}

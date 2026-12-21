@@ -20496,7 +20496,14 @@ async function runQuickActionsStep(win: BrowserWindow): Promise<string> {
     await js("[...document.querySelectorAll('[data-stop-archive-confirm] button')].find((b) => b.innerText === 'Cancel').click()");
     if (!(await waitInPage(win, "!document.querySelector('[data-stop-archive-confirm]')", 2_000))) return 'Cancel did not close the question';
     if (!(await waitInPage(win, `(${list}.scrollTop = 0, ${inMainList(busy)})`, 1_000))) return 'Cancel archived the working session anyway';
-    working = 'a working session asked first';
+    // The same from inside the session: the palette's Mark as done asks first too.
+    await js(`${row(busy)}.click()`);
+    if (!(await runPaletteCommand(win, 'Mark as done', 'archive'))) return 'the palette has no Mark as done for the working session';
+    if (!(await waitInPage(win, "!!document.querySelector('[data-stop-archive-confirm]')", 2_000))) return 'Mark as done in a working session did not ask first';
+    await js("[...document.querySelectorAll('[data-stop-archive-confirm] button')].find((b) => b.innerText === 'Cancel').click()");
+    if (!(await waitInPage(win, `(${list}.scrollTop = 0, ${inMainList(busy)})`, 1_000))) return 'Cancel in the session archived the working session anyway';
+    await js(`${row(id)}.click()`);
+    working = 'a working session asked first, in the sidebar and in the session';
   } finally {
     unbusy();
   }
