@@ -117,8 +117,8 @@ const PR_TEXT: Record<NonNullable<ChatJob['pr']>['state'], string> = { open: 'te
 /** The same in a line of text, after its session's chip: "#212 merged". */
 export function JobPrText({ job, pr }: { job: string; pr: NonNullable<ChatJob['pr']> }) {
   return (
-    <button type="button" onClick={() => openWebLink(pr.url, job)} className={`inline-flex shrink-0 items-center gap-1 rounded-sm text-ui hover:underline ${PR_TEXT[pr.state]}`} aria-label={jobPrLabel(pr)!} data-tooltip="Open on GitHub" data-job-pr={pr.number}>
-      <GitPullRequest size={12} aria-hidden className="shrink-0" />#{pr.number} {pr.state}
+    <button type="button" onClick={() => openWebLink(pr.url, job)} className={`inline-flex shrink-0 items-baseline gap-1 rounded-sm text-ui hover:underline ${PR_TEXT[pr.state]}`} aria-label={jobPrLabel(pr)!} data-tooltip="Open on GitHub" data-job-pr={pr.number}>
+      <GitPullRequest size={12} aria-hidden className="shrink-0 self-center" />#{pr.number} {pr.state}
     </button>
   );
 }

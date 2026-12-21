@@ -107,8 +107,8 @@ const PR_TEXT = { open: 'text-link', merged: 'text-ok', closed: 'text-muted' } a
 /** The same in a line of text, after its session's chip: "#212 merged". */
 function PrText({ pr }: { pr: NonNullable<CompanionJob['pr']> }) {
   return (
-    <a href={pr.url} target="_blank" rel="noreferrer" className={`inline-flex shrink-0 items-center gap-1 rounded-sm text-ui tabular-nums active:bg-selected ${THUMB} ${PR_TEXT[pr.state]}`} aria-label={jobPrLabel(pr)!} data-remote-job-pr={pr.number}>
-      <GitPullRequest className="size-3 shrink-0" aria-hidden />#{pr.number} {pr.state}
+    <a href={pr.url} target="_blank" rel="noreferrer" className={`inline-flex shrink-0 items-baseline gap-1 rounded-sm text-ui tabular-nums active:bg-selected ${THUMB} ${PR_TEXT[pr.state]}`} aria-label={jobPrLabel(pr)!} data-remote-job-pr={pr.number}>
+      <GitPullRequest className="size-3 shrink-0 self-center" aria-hidden />#{pr.number} {pr.state}
     </a>
   );
 }
