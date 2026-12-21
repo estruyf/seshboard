@@ -31,6 +31,7 @@ import { RemoteHub, type RemotePipelines } from '../packages/engine/src/remote/r
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
 import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.ts';
 import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
+import { NOVA_QUESTION, novaTranscript } from './demo-nova.ts';
 import { VIBE_MODES } from '../packages/engine/src/providers/vibe/vibeModes.ts';
 
 const APP_URL = process.env.SESHBOARD_REMOTE_APP_URL ?? 'http://localhost:5199/remote/';
@@ -84,7 +85,7 @@ let demoCompanions: NamedCompanion[] = [
     { sessionId: 'a0000000-0000-4000-8000-000000000004', title: 'Move the login form to the new API', projectRoot: '/demo/tideline', startedAt: Date.now() - 600_000, kind: 'worker', summary: { lines: ['The login form is ready on its branch.'], at: Date.now() - 420_000 } },
     { sessionId: 'a0000000-0000-4000-8000-000000000003', title: 'Pick a cache for the tiles', projectRoot: '/demo/lighthouse', startedAt: Date.now() - 900_000, kind: 'worker' },
   ], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'every', hours: 4 }, lastLookAt: Date.now() - 3_600_000, nextLookAt: Date.now() + 3 * 3_600_000, looking: false, looks: [{ at: Date.now() - 3_600_000, tokens: 41_000, suggestions: 1, error: null }], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', suggestions: [{ id: 'demo-suggestion-1', companionId: 'demo-nova', projectRoot: '/demo/harbor-api', text: 'The upload retry test failed three times this week. Make it wait for the upload instead of a fixed delay.', state: 'new', createdAt: Date.now() - 3_500_000 }],
-    questions: [{ id: 'demo-question-1', companionId: 'demo-nova', job: 'a0000000-0000-4000-8000-000000000004', question: 'Move the login form is ready on its branch, with the old endpoint still behind a flag for the mobile app. Push it to dev now, or wait until the mobile release on Friday so both go out together?', context: 'The mobile release is on Friday.', choices: ['Push to dev', 'Wait for Friday'], askedAt: Date.now() - 420_000, state: 'open' }] },
+    questions: [{ id: 'demo-question-1', companionId: 'demo-nova', job: 'a0000000-0000-4000-8000-000000000004', ...NOVA_QUESTION, askedAt: Date.now() - 420_000, state: 'open' }] },
   { ...companionBase, id: 'demo-atlas', name: 'Atlas', projects: ['/demo/harbor-api'], sessionId: null, folder: '/demo/.seshboard/companions/atlas', started: [], rules: [], agent: 'Mistral Vibe', lookAvailable: true, look: { kind: 'off' }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], appearance: 'face', body: 'screen', color: 'teal', voice: 'calm', persona: '' },
 ];
 const SESSIONS: DemoSession[] = [
@@ -396,6 +397,7 @@ const DRAWN = process.env.SESHBOARD_DEMO_VISUAL === '1';
 
 function transcript(sessionId: string): TranscriptMessage[] {
   if (sessionId === COACH_CHAT) return [...coachMessages];
+  if (sessionId === COMPANION_CHAT) return novaTranscript(now);
   const p = sessionId.slice(-2);
   // A file Claude wrote, by its absolute path: the reply names it, and the app previews it through `files.read`.
   const review = join(dir, 'review.md');

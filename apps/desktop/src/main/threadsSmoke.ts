@@ -1,0 +1,235 @@
+import type { BrowserWindow } from 'electron';
+import { companionRow, js, lines, makePersonal, removeCompanion, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
+import type { CompanionsSmoke } from './companionsSmoke.ts';
+import { setFieldValue, until, waitInPage } from './pageDriver.ts';
+
+// The smoke step of a companion's Detailed chat: Messages with threads under the message that started the work, Waiting
+// on you and Overview. Everything runs on stand-ins, as the companions steps do.
+
+/**
+ * companions: "Mentor" in Detailed. One request that starts two sessions is one thread under that message: what it
+ * started, its replies, a reply of yours, the change of its canvas with Undo and the next step of a finished session
+ * all show in it, not in Messages. What the canvas composes goes to the thread's box while one is open. A question is a
+ * card in Messages; answered under Waiting on you it folds in both, and Later hides one until its time. Overview lists
+ * its sessions and its canvas's last change. In Simple chat it is one stream, with the job lines under the same message.
+ */
+export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke): Promise<string> {
+  if (!process.env.SESHBOARD_SMOKE_DEMO) return 'ok: skipped, it starts sessions in a listed project, so only in the demo home (npm run smoke:demo)';
+  const name = 'Mentor';
+  const row = companionRow(name);
+  const beforeStarts = lines(deps.logs.starts).length;
+  const made: MadeCompanion = { name, ownId: '', ownFolder: '', root: '', canvasDir: '' };
+  const tools = (tool: string) => lines<Answered>(deps.logs.tools).filter((a) => a.sessionId === made.ownId && a.tool === tool);
+  const sent = () => lines<Started>(deps.logs.starts).slice(beforeStarts).filter((l) => l.kind === 'send' && l.sessionId === made.ownId).map((l) => l.text ?? '');
+  const [width, height] = win.getContentSize() as [number, number];
+  const jobs: string[] = [];
+  try {
+    const own = await makePersonal(win, deps, made);
+    if (typeof own === 'string') return own;
+    const { ownId, root } = made;
+    win.setContentSize(1500, height);
+    await js(win, `${row}.click()`);
+    const switched = await setChatStyle(win, deps, made, 'detailed');
+    if (switched) return switched;
+    const chat = `document.querySelector('[data-current-session="${ownId}"]')`;
+    const has = (selector: string, within = chat) => `!!${within}?.querySelector(${JSON.stringify(selector)})`;
+    const text = async (expression: string) => JSON.stringify(await js(win, `(${expression})?.innerText?.replace(/\\s+/g, ' ').slice(0, 300) ?? 'nothing'`));
+    const tab = async (id: string) => {
+      await js(win, `${chat}.querySelector('[data-companion-tab="${id}"]').click()`);
+      return waitInPage(win, `${chat}.querySelector('[data-companion-tab="${id}"]').getAttribute('aria-selected') === 'true'`, 3_000);
+    };
+    const press = (target: string, key: string) => js(win, `${target}.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `[...(${chat}?.querySelectorAll('[data-companion-tab]') ?? [])].map((t) => t.dataset.companionTab).join() === 'messages,waiting,overview'`, 5_000))) return 'a Detailed companion has no Messages, Waiting on you and Overview';
+    if (await js(win, has('[data-companion-inbox], [data-companion-board], [data-companion-view-switch]'))) return 'the inbox or the board is still there';
+
+    // Its canvas opens beside the chat here too.
+    const panel = `${chat}?.querySelector('[data-canvas-panel="reading-list"]')`;
+    if (!(await waitInPage(win, `!!${panel}?.querySelector('[data-its-canvas="${name}"]')`, 8_000))) return 'its canvas did not open beside its Detailed chat';
+    if ((await js(win, `${panel}.dataset.canvasView`)) === 'trust') await js(win, `${panel}.querySelector('[data-canvas-trust]').click()`);
+    if (!(await waitInPage(win, `${panel}?.dataset.canvasView === 'page'`, 20_000))) return 'its canvas did not start';
+
+    // One request that starts two sessions: one thread, under your message.
+    const { record, call, say, from } = transcriptWriter();
+    from(20 * 60_000);
+    const hello = record('user', 'What is on my reading list?');
+    const list = say('Three books, all novels. Emma is the longest.');
+    deps.live(ownId, [hello, list]);
+    const titles = ['Plan the reading club', 'Write the club invitation'];
+    const started: string[] = [];
+    for (const title of titles) {
+      deps.tool(ownId, 'start_session', { project: root, title, prompt: 'Do it.' });
+      if (!(await until(() => tools('start_session').length > started.length, 8_000))) return `start_session did not answer for ${title}`;
+      const answer = tools('start_session').at(-1)!.result;
+      const id = /as session (\S+?)[,.]/.exec(answer.text)?.[1];
+      if (answer.error || !id) return `start_session said: ${answer.text}`;
+      started.push(answer.text);
+      jobs.push(id);
+    }
+    const [plan, invitation] = jobs as [string, string];
+    const request = record('user', 'Start a reading club: plan the evenings, and write the invitation.');
+    const onIt = say('On it. Plan the reading club comes first, then Write the club invitation.');
+    deps.live(ownId, [request, ...titles.flatMap((title, i) => call('mcp__seshboard__start_session', { project: root, title }, started[i]!)), onIt]);
+    const frame = (uuid: string, place = 'chat') => `${chat}?.querySelector('[data-message-frame="${place}"][data-message-of^="${uuid}"]')`;
+    const foot = `${frame(request.uuid)}?.querySelector('[data-thread-foot]')`;
+    if (!(await waitInPage(win, `${foot}?.querySelector('[data-thread-started="2"]')?.innerText.includes('Started 2 sessions') && !!${foot}.querySelector('[data-thread-replies]')`, 8_000))) return `the request that started two sessions reads ${await text(frame(request.uuid))}, and the chat ${await text(`${chat}.querySelector('[data-transcript]')`)}`;
+    await js(win, `${foot}.querySelector('[data-thread-started]').click()`);
+    if (!(await waitInPage(win, `${foot}.querySelectorAll('[data-session-row]').length === 2`, 3_000))) return 'the Started line did not list the two sessions';
+    await deps.shotBoth('detailed-messages');
+
+    // Its thread: both sessions, and what is said there stays there.
+    const rootKey = (await js(win, `${foot}.dataset.threadFoot`)) as string;
+    const pane = `${chat}?.querySelector('[data-companion-thread]')`;
+    await js(win, `${foot}.querySelector('[data-thread-replies]').click()`);
+    if (!(await waitInPage(win, `${pane}?.dataset.companionThread === ${JSON.stringify(rootKey)} && ${pane}.querySelectorAll('[data-started-list] [data-session-row]').length === 2`, 5_000))) return 'the replies button did not open its thread with both sessions';
+    if (!(await js(win, `!!${frame(request.uuid)}?.dataset.threadOpen`))) return 'the message of the open thread has no tint';
+    const box = `${pane}?.querySelector('[data-companion-thread-composer] textarea[data-composer]')`;
+    if (!(await waitInPage(win, `!!${box}`, 3_000))) return 'the thread has no box';
+    await setFieldValue(win, `[data-current-session="${ownId}"] [data-companion-thread-composer] textarea[data-composer]`, 'Put a book on the list for the first evening.');
+    await press(box, 'Enter');
+    if (!(await until(() => sent().some((t) => t.includes('Put a book on the list')), 5_000))) return `the reply in the thread was not sent (${JSON.stringify(sent())})`;
+    const canvasCall = async (action: string, input?: unknown) => {
+      const before = tools('canvas_action').length;
+      deps.tool(ownId, 'canvas_action', { canvas: 'reading-list', action, ...(input ? { input } : {}) });
+      return (await until(() => tools('canvas_action').length > before, 10_000)) ? tools('canvas_action').at(-1)!.result : null;
+    };
+    const add = { title: 'Project Hail Mary' };
+    const added = await canvasCall('add_item', add);
+    if (!added || added.error) return `add_item answered ${added?.text ?? 'nothing'}`;
+    from(60_000);
+    const reply = record('user', sent().find((t) => t.includes('Put a book on the list'))!);
+    const listed = say('Project Hail Mary is on it, for the first evening.');
+    deps.live(ownId, [reply, ...call('mcp__seshboard__canvas_action', { canvas: 'reading-list', action: 'add_item', input: add }, added.text), listed]);
+    if (!(await waitInPage(win, `!!${frame(reply.uuid, 'thread')} && !!${frame(listed.uuid, 'thread')}`, 5_000))) return `the reply and its answer are not in the thread, which reads ${await text(pane)}`;
+    if (await js(win, `!!${frame(reply.uuid)} || !!${frame(listed.uuid)}`)) return 'a reply in the thread shows in Messages too';
+    const card = `${pane}?.querySelector('[data-canvas-change-card]')`;
+    if (!(await waitInPage(win, `${card}?.innerText.includes('Added a book to Reading list')`, 5_000))) return `a canvas change in a thread shows no card (${await text(pane)})`;
+    await deps.shotBoth('detailed-thread');
+    // No room for all three: the canvas is a button, and pressed it takes its place back, with the thread over Messages.
+    // What it composes goes to the thread's box, not to the one of Messages.
+    await js(win, `${chat}.querySelector('[data-its-canvas-button="reading-list"]').click()`);
+    if (!(await waitInPage(win, `${panel}?.dataset.canvasView === 'page' && ${pane}?.dataset.companionThreadMode === 'replace'`, 10_000))) return `with a thread open, its button did not bring the canvas back beside it (${String(await js(win, `[${panel}?.dataset.canvasView, ${pane}?.dataset.companionThreadMode].join()`))})`;
+    await deps.shot('detailed-thread-canvas.png');
+    await canvasCall('ask');
+    if (!(await waitInPage(win, `${box}.value.includes('Is Emma a long read?')`, 5_000))) return 'with a thread open, what the canvas composed did not reach the thread’s box';
+    await setFieldValue(win, `[data-current-session="${ownId}"] [data-companion-thread-composer] textarea[data-composer]`, '');
+    await js(win, `${panel}.querySelector('[data-canvas-close]').click()`);
+    if (!(await waitInPage(win, `!${panel} && ${pane}?.dataset.companionThreadMode === 'beside'`, 5_000))) return 'without its canvas, the thread did not go back beside Messages';
+    await js(win, `${card}.querySelector('[data-canvas-change-undo]').click()`);
+    if (!(await waitInPage(win, `${card}?.dataset.canvasChangeState === 'undone'`, 8_000))) return 'Undo in the thread did not mark the card';
+    if (((await canvasCall('list'))?.text ?? '').includes(add.title)) return 'after Undo in the thread, the book is still on the list';
+
+    // A session of the thread is done: its next step sits on the message about it. Its own conversation is behind its row.
+    deps.host(invitation, root, 'idle');
+    await deps.endTurn(invitation, 'The invitation is written.');
+    // Not read yet: the stand-in's unread is the page's own.
+    await js(win, `window.__smoke.summaries.seed(${JSON.stringify([{ id: invitation, title: titles[1], cwd: root, unread: true, startedByCompanion: name }])})`);
+    from(30_000);
+    const ready = say('Write the club invitation is ready for you: one page, friendly.');
+    deps.live(ownId, [ready]);
+    if (!(await waitInPage(win, has(`[data-job-review="${invitation}"]`, `${frame(ready.uuid, 'thread')}?.closest('[data-thread-item]')`), 8_000))) return `the message about the finished session has no next step (${await text(pane)})`;
+    if (!(await js(win, has(`[data-session-chip="${invitation}"]`, frame(ready.uuid, 'thread'))))) return 'its message names the session, but not as a chip';
+    await deps.shotBoth('detailed-thread-review');
+    await js(win, `${pane}.querySelector('[data-started-list] [data-session-open="${plan}"]').click()`);
+    if (!(await waitInPage(win, `${pane}?.querySelector('[data-thread-session]')?.dataset.threadSession === '${plan}'`, 3_000))) return 'a session in the Started list did not open its conversation in the thread';
+    await deps.shot('detailed-thread-session.png');
+    await js(win, `${pane}.querySelector('[data-thread-session-back]').click()`);
+    if (!(await waitInPage(win, `!${pane}?.querySelector('[data-thread-session]') && !!${pane}.querySelector('[data-thread-root]')`, 3_000))) return '← did not go back to the thread';
+    // Full, then beside again, then closed.
+    await js(win, `${pane}.querySelector('[data-thread-full]').click()`);
+    if (!(await waitInPage(win, `${pane}?.dataset.companionThreadMode === 'full'`, 3_000))) return '⤢ did not fill the pane';
+    await js(win, `${pane}.querySelector('[data-thread-full]').click()`);
+    await js(win, `${pane}.querySelector('[data-companion-thread-close]').click()`);
+    if (!(await waitInPage(win, `!${pane}`, 3_000))) return '✕ did not close the thread';
+    if (!(await waitInPage(win, `/^\\d+ repl/.test(${foot}?.querySelector('[data-thread-replies]')?.innerText ?? '')`, 3_000))) return `the replies button reads ${await text(`${foot}?.querySelector('[data-thread-replies]')`)}`;
+
+    // A question is a card in Messages; under Waiting on you a number and ⏎ answer it, and it folds in both.
+    const ask = async (input: Record<string, unknown>) => {
+      from(10_000);
+      const { you, lead: _, ...question } = input;
+      const before = tools('ask_user').length;
+      deps.tool(ownId, 'ask_user', question);
+      if (!(await until(() => tools('ask_user').length > before, 8_000))) return null;
+      const mine = record('user', String(you));
+      const words = say(String(input.lead));
+      deps.live(ownId, [mine, words, ...call('mcp__seshboard__ask_user', question, tools('ask_user').at(-1)!.result.text)]);
+      return words;
+    };
+    const first = await ask({ you: 'Do you need anything from me?', lead: 'One thing before I invite people.', question: 'Which evening suits you?', context: 'Most of them are free on both.', choices: ['Tuesday', 'Thursday'], details: ['The library is open late', 'Two of them can stay longer'], recommended: 1 });
+    if (!first) return 'ask_user did not answer';
+    const asked = `${chat}?.querySelector('[data-message-frame="chat"] [data-question-ask]')`;
+    if (!(await waitInPage(win, `[...(${asked}?.querySelectorAll('[data-question-choice]') ?? [])].map((c) => c.dataset.questionChoice).join() === 'Tuesday,Thursday' && ${asked}.innerText.includes('Recommended') && ${asked}.innerText.includes('The library is open late')`, 8_000))) return `its question shows no card in Messages (${await text(asked)})`;
+    const count = `${chat}?.querySelector('[data-companion-tab="waiting"] [data-waiting-count]')?.dataset.waitingCount ?? '0'`;
+    if (!(await waitInPage(win, `(${count}) === '1'`, 3_000))) return `Waiting on you counts ${String(await js(win, count))}, not its one question`;
+    await deps.shotBoth('detailed-question');
+    if (!(await tab('waiting'))) return 'Waiting on you did not open';
+    const waiting = `${chat}?.querySelector('[data-waiting-view]')`;
+    const open = `${waiting}?.querySelector('[data-waiting-section="call"] [data-waiting-open]')`;
+    if (!(await waitInPage(win, `!!${open}?.querySelector('[data-question-ask]') && !!${waiting}.querySelector('[data-waiting-section="look"] [data-waiting-item]')`, 5_000))) return `Waiting on you does not open its question and list the session to look at (${await text(waiting)})`;
+    await deps.shotBoth('detailed-waiting');
+    const waitingRow = `${open}.querySelector('[data-waiting-row]')`;
+    await js(win, `${waitingRow}.focus()`);
+    await press(waitingRow, '2');
+    await waitInPage(win, `${open}.querySelector('[data-question-choice="Thursday"]').getAttribute('aria-checked') === 'true'`, 2_000);
+    await press(waitingRow, 'Enter');
+    if (!(await until(() => sent().some((t) => t.includes('Thursday')), 5_000))) return `2 and ⏎ under Waiting on you did not answer (${JSON.stringify(sent().slice(-2))})`;
+    if (!(await tab('messages'))) return 'Messages did not open again';
+    if (!(await waitInPage(win, `!${asked} && [...${chat}.querySelectorAll('[data-message-frame="chat"] [data-question-answered]')].some((e) => e.innerText.includes('You chose Thursday'))`, 5_000))) return `answered under Waiting on you, the card in Messages did not fold (${await text(`${frame(first.uuid)}`)})`;
+
+    // Later hides one until its time, and the time brings it back at the top.
+    if (!(await ask({ you: 'And for the evening itself?', lead: 'And the snacks.', question: 'Shall I order the snacks?', choices: ['Order them', 'We bring our own'] }))) return 'the second ask_user did not answer';
+    if (!(await waitInPage(win, `!!${asked}`, 5_000))) return 'its second question shows no card';
+    await js(win, `${asked}.focus()`);
+    await press(asked, 'h');
+    if (!(await waitInPage(win, `!!document.querySelector('[data-later-menu] [data-later-choice="hour"]')`, 3_000))) return 'H did not offer the times of Later';
+    await deps.shot('detailed-later-menu.png');
+    await js(win, `document.querySelector('[data-later-menu] [data-later-choice="hour"]').click()`);
+    if (!(await waitInPage(win, `(${count}) === '0'`, 5_000))) return 'a question put off still counts under Waiting on you';
+    if (!(await tab('waiting'))) return 'Waiting on you did not open again';
+    if (!(await waitInPage(win, `!${waiting}.querySelector('[data-waiting-kind="question"]') && ${waiting}.querySelector('[data-waiting-later-list]')?.dataset.waitingLaterList === '1'`, 3_000))) return `a question put off still waits (${await text(waiting)})`;
+    await js(win, `${waiting}.querySelector('[data-waiting-later-list]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-later-list] [data-later-group="upcoming"] [data-later-item]')`, 3_000))) return 'Later does not list it under Upcoming';
+    await deps.shotBoth('detailed-later');
+    await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    // Two hours on, in this window's own clock: the chat reads the time again when it opens.
+    await js(win, `(() => { const now = Date.now.bind(Date); window.__smokeNow = Date.now; Date.now = () => now() + 7_200_000; })()`);
+    try {
+      await deps.home();
+      await js(win, `${row}.click()`);
+      if (!(await waitInPage(win, `(${count}) === '1' && !!${waiting}?.querySelector('[data-waiting-section="call"] [data-waiting-kind="question"] [data-waiting-back]')`, 8_000))) return `once its time has passed, it does not wait again (${await text(waiting)})`;
+    } finally {
+      await js(win, `(() => { Date.now = window.__smokeNow; delete window.__smokeNow; })()`);
+    }
+
+    // Overview: its sessions, and its canvas with its last change.
+    if (!(await tab('overview'))) return 'Overview did not open';
+    const card2 = (id: string) => `${chat}?.querySelector('[data-overview-card="${id}"]')`;
+    if (!(await waitInPage(win, `${card2('sessions')}?.querySelectorAll('[data-session-row]').length === 2 && ${card2('canvas')}?.innerText.includes('Last changed by ${name}') && ${card2('canvas')}.innerText.includes('Added a book')`, 5_000))) return `Overview reads ${await text(`${chat}?.querySelector('[data-overview]')`)}`;
+    await deps.shotBoth('detailed-overview');
+
+    // Narrow: the canvas goes behind its button and a thread takes the place of Messages.
+    if (!(await tab('messages'))) return 'Messages did not open after Overview';
+    win.setContentSize(1000, height);
+    if (!(await waitInPage(win, has('[data-its-canvas-button="reading-list"]'), 5_000))) return 'with no room, the header has no button for its canvas';
+    await js(win, `${foot}.querySelector('[data-thread-replies]').click()`);
+    if (!(await waitInPage(win, `${pane}?.dataset.companionThreadMode === 'replace' && !!${pane}.querySelector('[data-companion-thread-back]')`, 5_000))) return 'in a narrow window the thread did not take the place of Messages';
+    await deps.shotBoth('detailed-narrow');
+    await js(win, `${pane}.querySelector('[data-companion-thread-back]').click()`);
+    if (!(await waitInPage(win, `!${pane} && ${frame(request.uuid)}?.offsetWidth > 0`, 3_000))) return '← did not go back to Messages';
+    win.setContentSize(1500, height);
+
+    // The same conversation in Simple chat: one stream, with the jobs' lines under the message the thread hangs off.
+    const simple = await setChatStyle(win, deps, made, 'simple');
+    if (simple) return simple;
+    const order = `(() => { const all = [...${chat}.querySelectorAll('[data-simple-bubble], [data-simple-job]')]; const at = (test) => all.findIndex(test); const said = (words) => at((e) => e.dataset.simpleBubble !== undefined && e.innerText.includes(words)); return [said('Start a reading club'), at((e) => e.dataset.simpleJob === '${plan}'), at((e) => e.dataset.simpleJob === '${invitation}'), said('Put a book on the list'), said('Project Hail Mary is on it')]; })()`;
+    if (!(await waitInPage(win, `(${order}).every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1]))`, 5_000))) return `in Simple chat, the request, its two jobs and the reply come at ${JSON.stringify(await js(win, order))}`;
+    if (await js(win, has('[data-companion-tab], [data-thread-foot], [data-companion-thread]'))) return 'Simple chat still shows tabs or threads';
+    await deps.shot('detailed-as-simple.png');
+    return 'ok: one request with two sessions is one thread under its message; a reply, a canvas change with Undo and a session’s next step stay in it; a question answered under Waiting on you folds in Messages, Later hides one until its time, Overview lists its sessions and canvas, and Simple chat shows the same as one stream';
+  } finally {
+    win.setContentSize(width, height);
+    await js(win, 'window.__smoke.summaries.clear()');
+    for (const id of jobs) deps.host(id, made.root, 'closed');
+    await removeCompanion(win, deps, made);
+    await deps.home();
+  }
+}

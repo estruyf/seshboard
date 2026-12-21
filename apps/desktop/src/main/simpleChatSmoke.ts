@@ -1,28 +1,12 @@
 import type { BrowserWindow } from 'electron';
-import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { companionRow, js, lines, makePersonal, removeCompanion, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
 import type { CompanionsSmoke } from './companionsSmoke.ts';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 
 // The smoke step of a companion's Simple chat: bubbles, plain lines, questions with chips and jobs in the background.
 // Everything runs on stand-ins, as the companions steps do.
-
-const js = (win: BrowserWindow, code: string) => win.webContents.executeJavaScript(code);
-
-const lines = <T>(file: string): T[] => {
-  try {
-    return readFileSync(file, 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as T);
-  } catch {
-    return [];
-  }
-};
-
-type Started = { kind: string; sessionId: string; cwd: string; appendSystem?: string; text?: string };
-type Answered = { sessionId: string; tool: string; result: { text: string; error?: boolean } };
 
 /**
  * companions: New companion › Personal makes "Coach" with one project and Simple chat. Its chat is bubbles with no
@@ -34,61 +18,17 @@ type Answered = { sessionId: string; tool: string; result: { text: string; error
 export async function runSimpleChatStep(win: BrowserWindow, deps: CompanionsSmoke): Promise<string> {
   if (!process.env.SESHBOARD_SMOKE_DEMO) return 'ok: skipped, it starts a job in a listed project, so only in the demo home (npm run smoke:demo)';
   const name = 'Coach';
-  const row = `document.querySelector('[data-sidebar-companions] [data-companion-row="${name}"]')`;
-  const dialog = `document.querySelector('[data-companion-dialog]')`;
+  const row = companionRow(name);
   const beforeStarts = lines(deps.logs.starts).length;
   const starts = () => lines<Started>(deps.logs.starts).slice(beforeStarts);
-  const tools = (tool: string) => lines<Answered>(deps.logs.tools).filter((a) => a.sessionId === ownId && a.tool === tool);
+  const tools = (tool: string) => lines<Answered>(deps.logs.tools).filter((a) => a.sessionId === made.ownId && a.tool === tool);
   const [width, height] = win.getContentSize() as [number, number];
-  let ownId = '';
-  let ownFolder = '';
+  const made: MadeCompanion = { name, ownId: '', ownFolder: '', root: '', canvasDir: '' };
   let jobId = '';
-  let root = '';
-  let canvasDir = '';
   try {
-    // Personal, its name, its project and the rest as it comes. Starting sessions needs no card, so the jobs run by themselves.
-    if (!(await deps.paletteCommand('New companion', 'new-companion'))) return 'the palette did not run New companion…';
-    if (!(await waitInPage(win, `!!${dialog}?.querySelector('[data-companion-purpose="personal"]')`, 3_000))) return 'New companion did not ask what it is for';
-    await js(win, `${dialog}.querySelector('[data-companion-purpose="personal"]').click()`);
-    const next = async (step: number) => {
-      await js(win, `${dialog}.querySelector('[data-companion-next]').click()`);
-      return waitInPage(win, `${dialog}?.dataset.companionStep === '${step}'`, 3_000);
-    };
-    if (!(await next(2))) return 'Next did not go to its name';
-    await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
-    if (!(await next(3))) return 'Next did not go to its projects';
-    await js(win, `${dialog}.querySelector('[data-companion-project-picker]').click()`);
-    const option = `[...document.querySelectorAll('[data-prompt-project]')].at(-1)`;
-    if (!(await waitInPage(win, `!!${option}`, 3_000))) return 'the project picker lists no projects';
-    root = (await js(win, `${option}.dataset.promptProject`)) as string;
-    // The project's canvas is there before the project is picked: that is when the wizard reads the list.
-    const fixture = process.env.SESHBOARD_SMOKE_LIST_CANVAS;
-    if (!fixture || !existsSync(fixture)) return 'the list canvas of the smoke run is missing';
-    canvasDir = join(root, '.seshboard', 'canvases', 'reading-list');
-    mkdirSync(canvasDir, { recursive: true });
-    copyFileSync(fixture, join(canvasDir, 'canvas.mjs'));
-    await js(win, `${option}.click()`);
-    await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-    await waitInPage(win, `!document.querySelector('[data-project-multi-search]')`, 2_000);
-    // Its canvas: the project's, offered once the project is picked; Open it with the chat is on.
-    if (!(await waitInPage(win, `!!${dialog}.querySelector('[data-companion-canvas-select]:not(:disabled)')`, 3_000))) return 'New companion has no field for its canvas';
-    const select = `${dialog}.querySelector('[data-companion-canvas-select]')`;
-    const listed = `[...document.querySelectorAll('[data-select-list] [data-option-value]')].find((o) => /reading-list/.test(o.dataset.optionValue))`;
-    await js(win, `${select}.click()`);
-    if (!(await waitInPage(win, `!!${listed}`, 5_000))) return 'New companion does not offer the project’s canvas';
-    await js(win, `${listed}.click()`);
-    if (!(await waitInPage(win, `${dialog}.querySelector('[data-companion-canvas]').dataset.companionCanvas === 'reading-list' && !!${dialog}.querySelector('[data-companion-canvas-open]')`, 2_000))) return 'picking its canvas did not take, with Open it with the chat';
-    await deps.shotBoth('companion-new-canvas');
-    if (!(await next(4)) || !(await next(5))) return 'Next did not go to how much it does on its own';
-    await js(win, `${dialog}.querySelector('[data-companion-preset="sessions"]').click()`);
-    if (!(await next(6))) return 'Next did not go to how it works for you';
-    await js(win, `${dialog}.querySelector('[data-companion-wizard-mode="on-demand"]').click()`);
-    await js(win, `${dialog}.querySelector('[data-companion-save]').click()`);
-    if (!(await waitInPage(win, `!${dialog} && !!${row}`, 8_000))) return 'Create did not show the companion in the sidebar';
-    if (!(await until(() => starts().some((l) => l.kind === 'companion'), 5_000))) return 'the companion’s session did not start';
-    const own = starts().find((l) => l.kind === 'companion')!;
-    ownId = own.sessionId;
-    ownFolder = own.cwd;
+    const own = await makePersonal(win, deps, made);
+    if (typeof own === 'string') return own;
+    const { ownId, root } = made;
     if (!own.appendSystem?.includes('one-to-one chat')) return 'its session did not get the Simple chat instructions';
 
     if (!own.appendSystem.includes('reading-list')) return 'its session does not know which canvas is its own';
@@ -105,35 +45,12 @@ export async function runSimpleChatStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `${panel}?.dataset.canvasView === 'page'`, 20_000))) return 'its canvas did not start';
 
     // Detailed in Settings, then Simple chat again.
-    const inSettings = async (value: 'simple' | 'detailed') => {
-      await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
-      if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-edit]')`, 2_000))) return 'its row has no Edit…';
-      await js(win, `document.querySelector('[role=menu] [data-companion-edit]').click()`);
-      const card = `document.querySelector('[data-settings-page="companions"] [data-companion-settings]')`;
-      const choice = `${card}?.querySelector('[data-companion-chat-style="${value}"]')`;
-      if (!(await waitInPage(win, `!!${choice}`, 5_000))) return 'Settings › Companions has no Chat style';
-      await js(win, `${choice}.click()`);
-      const save = `document.querySelector('[data-companion-settings-save]')`;
-      if (!(await waitInPage(win, `!!${save} && !${save}.disabled`, 3_000))) return 'Chat style offers no Save';
-      await js(win, `${choice}.scrollIntoView({ block: 'center' })`);
-      if (value === 'simple') await deps.shotBoth('companion-settings-chat-style');
-      await js(win, `${save}.click()`);
-      await waitInPage(win, `!${save} || ${save}.disabled`, 5_000);
-      await js(win, "document.querySelector('[data-close-settings]').click()");
-      await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000);
-      return (await waitInPage(win, style(value), 5_000)) ? null : `saving ${value} in Settings did not change its chat`;
-    };
-    const switched = (await inSettings('detailed')) ?? (await inSettings('simple'));
+    const switched = (await setChatStyle(win, deps, made, 'detailed')) ?? (await setChatStyle(win, deps, made, 'simple', true));
     if (switched) return switched;
 
     // What its agent would have written: your question, two tools, its answer, then a job it starts.
-    let at = Date.now() - 30 * 60_000;
-    const record = (type: 'user' | 'assistant', content: unknown) => ({ type, uuid: randomUUID(), content, timestamp: new Date((at += 20_000)).toISOString() });
-    const call = (tool: string, input: unknown, result: string, error = false) => {
-      const id = `toolu_${randomUUID().replaceAll('-', '').slice(0, 20)}`;
-      return [record('assistant', [{ type: 'tool_use', id, name: tool, input }]), record('user', [{ type: 'tool_result', tool_use_id: id, content: result, ...(error ? { is_error: true } : {}) }])];
-    };
-    const say = (text: string) => record('assistant', [{ type: 'text', text }]);
+    const { record, call, say, from } = transcriptWriter();
+    from(30 * 60_000);
     const question = record('user', 'My knee is sore after yesterday. Can I still do Thursday’s intervals?');
     const advice = say('Skip the hard ones. Two options for Thursday:\n\n- **Sweet spot**, 2×20 min\n- An easy hour, flat\n\nYour last three rides were long, so either is fine.');
     deps.live(ownId, [question, ...call('mcp__seshboard__read_notes', { path: 'knee.md' }, 'Sore since the 12th.'), ...call('mcp__strava__list_activities', {}, '3 rides'), record('assistant', [{ type: 'thinking', thinking: 'A sore knee: no VO2max.' }]), advice]);
@@ -160,7 +77,7 @@ export async function runSimpleChatStep(win: BrowserWindow, deps: CompanionsSmok
     const answer = tools('start_session').at(-1)!.result;
     jobId = /as session (\S+?)[,.]/.exec(answer.text)?.[1] ?? '';
     if (answer.error || !jobId) return `start_session said: ${answer.text}`;
-    at = Date.now() - 60_000;
+    from(60_000);
     const asked = record('user', 'Take Thursday easier, and tell my coach about the knee.');
     const onIt = say('On it. I’ll let you know.');
     deps.live(ownId, [asked, ...call('mcp__seshboard__start_session', { project: root, title: jobTitle }, answer.text), onIt]);
@@ -202,7 +119,7 @@ export async function runSimpleChatStep(win: BrowserWindow, deps: CompanionsSmok
     const add = { title: 'Project Hail Mary' };
     const done = await canvasCall('add_item', add);
     if (!done || done.error || !done.text.includes('"changed"')) return `add_item answered ${done?.text ?? 'nothing'}`;
-    at = Date.now() - 5_000;
+    from(5_000);
     const changeRecords = call('mcp__seshboard__canvas_action', { canvas: 'reading-list', action: 'add_item', input: add }, done.text);
     deps.live(ownId, [record('user', 'Sweet spot it is. And put Project Hail Mary on my list, for the rest day.'), ...changeRecords, say('Done. It is on your list.')]);
     const card = `${chat}?.querySelector('[data-canvas-change-card]')`;
@@ -235,7 +152,7 @@ export async function runSimpleChatStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!!${button}`, 3_000))) return 'with no room, the header has no button for its canvas';
     const rename = { id: 'emma', title: 'Emma, the illustrated one' };
     const again = await canvasCall('rename_item', rename);
-    at = Date.now();
+    from(0);
     deps.live(ownId, call('mcp__seshboard__canvas_action', { canvas: 'reading-list', action: 'rename_item', input: rename }, again?.text ?? ''));
     if (!(await waitInPage(win, `!!${chat}?.querySelector('[data-its-canvas-news]') && !${panel}`, 5_000))) return 'a change while its canvas was closed put no dot on its button';
     if (!(await waitInPage(win, `[...${chat}.querySelectorAll('[data-canvas-change-card]')].at(-1)?.querySelector('[data-canvas-change-before]')?.innerText.endsWith('Emma') === true`, 3_000))) return 'an edit’s card does not show the old value';
@@ -247,26 +164,15 @@ export async function runSimpleChatStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!${panel}`, 3_000))) return 'its button did not go back to the chat';
     win.setContentSize(1500, height);
 
-    // Details of the job: its thread beside the chat.
+    // Details of the job: its session, and back.
     if (!(await waitInPage(win, `!!${job}?.querySelector('[data-simple-job-details]')`, 5_000))) return `back from its canvas, the chat lost the job’s line (${String(await js(win, `[...${chat}.querySelectorAll('[data-simple-bubble], [data-simple-job], [data-simple-line]')].map((e) => e.innerText.slice(0, 40)).join(' | ')`))})`;
     await js(win, `${job}.querySelector('[data-simple-job-details]').click()`);
-    if (!(await waitInPage(win, `!!${chat}?.querySelector('[data-companion-thread="${jobId}"]')`, 5_000))) return 'Details of the job did not open its thread';
-    await deps.shotBoth('simple-chat-thread');
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${jobId}"]')`, 5_000))) return 'Details of the job did not open its session';
     return 'ok: Personal made a Simple chat companion and Settings switched it to Detailed and back; its chat is bubbles with one plain line for its tools, its job one line that ran, asked in place and finished, a chip answered its question, and its canvas opened beside it, showed its change as a card with Show and Undo, and went behind a button with no room';
   } finally {
     win.setContentSize(width, height);
-    if (jobId) deps.host(jobId, root, 'closed');
-    if (canvasDir) rmSync(canvasDir, { recursive: true, force: true });
-    await js(win, `[...document.querySelectorAll('[data-companion-dialog] button')].find((b) => b.innerText.trim() === 'Cancel')?.click()`).catch(() => {});
-    if (ownId) {
-      await js(win, `${row}?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
-      if (await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-delete]')`, 2_000)) {
-        await js(win, `document.querySelector('[role=menu] [data-companion-delete]').click()`);
-        if (await waitInPage(win, `!!document.querySelector('[data-companion-delete-confirm]')`, 2_000)) await js(win, `document.querySelector('[data-companion-delete-confirm] [data-confirm]').click()`);
-        await waitInPage(win, `!${row}`, 5_000);
-      }
-      deps.host(ownId, ownFolder, 'closed');
-    }
+    if (jobId) deps.host(jobId, made.root, 'closed');
+    await removeCompanion(win, deps, made);
     await deps.home();
   }
 }
