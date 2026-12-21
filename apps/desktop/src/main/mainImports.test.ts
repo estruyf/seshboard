@@ -122,6 +122,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'costEstimate.ts',
   'fileImageCache.ts',
   'filePreview.ts',
+  'fileRefs.ts',
   'focus.ts',
   'githubContext.ts',
   'githubRepo.ts',

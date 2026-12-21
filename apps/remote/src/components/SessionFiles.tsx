@@ -1,14 +1,14 @@
 import { useMemo, type ReactNode } from 'react';
 import { createFileImageCache } from '@seshboard/protocol/remote-client';
 import type { Client } from './Connected.tsx';
-import { FileImageContext, FileOpenerContext, type FileImages } from './fileOpener.ts';
+import { FileImageContext, FileOpenerContext, type FileImages, type FileOpener } from './fileOpener.ts';
 
 /** A few, as each can be 3 MB; read again after a minute, for one Claude wrote again under the same name. */
 const cache = createFileImageCache({ size: 12, maxAgeMs: 60_000 });
 
-/** Lets Claude's text inside open the session's files (`open`) and show its images. `open` is null for a computer that doesn't read them. */
-export function SessionFiles({ client, computerId, sessionId, open, children }: { client: Client; computerId: string; sessionId: string; open: ((path: string) => void) | null; children: ReactNode }) {
-  const reads = open !== null;
+/** Lets Claude's text inside open the session's files (`opener`) and show its images. `opener` is null for a computer that doesn't read them. */
+export function SessionFiles({ client, computerId, sessionId, opener, children }: { client: Client; computerId: string; sessionId: string; opener: FileOpener | null; children: ReactNode }) {
+  const reads = opener !== null;
   const images = useMemo<FileImages | null>(() => {
     if (!reads) return null;
     const key = (path: string) => `${computerId}:${sessionId}:${path}`;
@@ -19,7 +19,7 @@ export function SessionFiles({ client, computerId, sessionId, open, children }: 
     };
   }, [client, computerId, sessionId, reads]);
   return (
-    <FileOpenerContext.Provider value={open}>
+    <FileOpenerContext.Provider value={opener}>
       <FileImageContext.Provider value={images}>{children}</FileImageContext.Provider>
     </FileOpenerContext.Provider>
   );

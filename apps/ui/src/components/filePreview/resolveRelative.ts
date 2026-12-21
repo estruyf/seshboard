@@ -21,12 +21,16 @@ export function resolveRelative(href: string | undefined, baseDir: string): stri
   }
   if (!path) return null;
   if (isAbsolutePath(path)) return path;
-  const root = /^[A-Za-z]:[\\/]/.test(baseDir) ? baseDir.slice(0, 3) : '/';
+  // A folder named from another computer's project (`docs`, `~/docs`) has no root here: that computer resolves it.
+  const fromProject = baseDir !== '' && !isAbsolutePath(baseDir);
+  const root = fromProject ? '' : /^[A-Za-z]:[\\/]/.test(baseDir) ? baseDir.slice(0, 3) : '/';
   const resolved: string[] = [];
   for (const part of [...baseDir.slice(root.length).split(/[\\/]/), ...path.split(/[\\/]/)]) {
     if (part === '' || part === '.') continue;
-    if (part === '..') resolved.pop();
+    if (part === '..' && fromProject && (resolved.length === 0 || resolved.at(-1) === '..')) resolved.push(part);
+    else if (part === '..') resolved.pop();
     else resolved.push(part);
   }
-  return resolved.length === 0 ? null : joinPath(root, resolved.join('/'));
+  if (resolved.length === 0) return null;
+  return fromProject ? resolved.join('/') : joinPath(root, resolved.join('/'));
 }

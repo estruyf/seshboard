@@ -2348,7 +2348,7 @@
     },
     {
       "id": "feature:computer-session-files",
-      "name": "Preview a file a session on another computer wrote, from its path in the conversation",
+      "name": "Preview a file of a session on another computer, here or on your phone, from its path in the conversation: a file in its project (also by a relative path, with a line, and other text files) or one the session wrote, never one git ignores or that usually holds secrets",
       "page": "other-computers"
     },
     {

@@ -19,7 +19,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
 import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
@@ -445,6 +445,8 @@ function transcript(sessionId: string): TranscriptMessage[] {
         '- `src/webhooks/limit.ts`: a small *token bucket* per customer, kept in memory',
         '- `src/webhooks/router.ts`: the limit runs before `handle`',
         '- 3 new tests in `limit.test.ts`',
+        // For the smoke steps: a relative path of an unknown type with a line, which opens, and an .env, which doesn't.
+        ...(DRAWN ? ['- `load/peak.scn:2`: the load test, with its key in `.env`'] : []),
         '',
         '| Endpoint | Limit |',
         '| --- | --- |',
@@ -459,7 +461,7 @@ function transcript(sessionId: string): TranscriptMessage[] {
         '',
         'See [the RFC](https://www.rfc-editor.org/rfc/rfc6585#section-4) for `429`. <script>alert(1)</script> stays text.',
         '',
-        ...(DRAWN ? [`![Requests per day](${savedChart(sessionId)})`, ''] : []),
+        ...(DRAWN ? [`![Requests per day](${savedChart(sessionId)})`, '', '![The load test](load/peak.png)', ''] : []),
         `My review notes are in ${review}.`,
       ].join('\n'),
       34,
@@ -471,6 +473,18 @@ function transcript(sessionId: string): TranscriptMessage[] {
 const dir = process.env.SESHBOARD_DEMO_DIR ?? join(tmpdir(), 'seshboard-remote-demo');
 mkdirSync(dir, { recursive: true });
 writeFileSync(join(dir, 'review.md'), '# Review\n\nThe limit holds under load. **No changes needed.**\n');
+// The project the sessions work in: the paths the reply names open from here (`sessionFolder`).
+const projectDir = join(dir, 'project');
+for (const [path, content] of Object.entries({
+  'src/webhooks/limit.ts': "/** A token bucket per customer, kept in memory. */\nexport function limit({ perMinute }: { perMinute: number }) {\n  return { perMinute };\n}\n",
+  'src/webhooks/router.ts': "router.post('/hooks/:id', limit({ perMinute: 100 }), handle);\n",
+  'load/peak.scn': 'scenario peak\nrate 120 per minute\nexpect 429 after 100\n',
+  '.env': 'MADE_UP_KEY=not-a-secret\n',
+})) {
+  mkdirSync(dirname(join(projectDir, path)), { recursive: true });
+  writeFileSync(join(projectDir, path), content);
+}
+writeFileSync(join(projectDir, 'load/peak.png'), demoChartPng());
 const keyFile = join(dir, 'identity.key');
 if (!existsSync(keyFile)) writeFileSync(keyFile, crypto.getRandomValues(new Uint8Array(32)));
 const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
@@ -758,7 +772,9 @@ const hub: RemoteHub = new RemoteHub({
   projects: () => PROJECTS.map((p, order) => ({ ...p, exists: true, added: true, order, defaults: { ...NO_DEFAULTS, branch: null } })),
   profiles: () => ({ profiles: PROFILES, defaultId: 'default' }),
   readTranscript: async (sessionId) => transcript(sessionId),
-  scratchpadRoots: async () => [realpathSync(dir)],
+  // `native`, as the engine resolves paths: on Windows the other one keeps a short name (`RUNNER~1`) in the temp folder.
+  scratchpadRoots: async () => [realpathSync.native(dir)],
+  sessionFolder: () => projectDir,
   watchTranscript: (sessionId, listener) => {
     const set = watchers.get(sessionId) ?? new Set();
     watchers.set(sessionId, set.add(listener));

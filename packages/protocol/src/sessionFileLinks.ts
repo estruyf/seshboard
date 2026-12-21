@@ -3,7 +3,7 @@ import { previewKind, type PreviewKind } from './filePreview.ts';
 /**
  * Paths in a session on another computer (or on the phone) that open through Remote's `files.read` and `files.image`.
  * The paths name that computer's disk, so they are found in the text, never looked up here: the other computer decides
- * whether the session made the file. Plain TypeScript, shared by the app and the remote app.
+ * whether it gives the file. Plain TypeScript, shared by the app and the remote app.
  */
 
 /** What a session's file opens as: a preview kind of `previewKind`, or an image. */
@@ -54,10 +54,11 @@ const REPLY_IMAGE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
 
 /**
  * The file a Markdown image in a session's reply (`![chart](/a/chart.png)`) names on the computer it runs on, for
- * `files.image`, or null when it names none: a web address, a relative path, a share (`//host/…`, `\\host\…`,
- * `file://host/…`), or a file that is no image. Absolute, of either platform, plain or as `file:///…`.
+ * `files.image`, or null when it names none: a web address, a share (`//host/…`, `\\host\…`, `file://host/…`), or a file
+ * that is no image. Absolute, of either platform, plain or as `file:///…`. `relative`: that computer also takes a path
+ * from the session's folder (`docs/shot.png`) or the home folder (`~/shot.png`).
  */
-export function replyImageFile(src: string): string | null {
+export function replyImageFile(src: string, { relative = false }: { relative?: boolean } = {}): string | null {
   let path = src.trim().replace(/^file:\/\/(?:localhost)?(?=\/)/i, '');
   try {
     path = decodeURIComponent(path);
@@ -66,6 +67,25 @@ export function replyImageFile(src: string): string | null {
   }
   // `file:///C:/a.png` is `C:/a.png`.
   path = path.replace(/^\/(?=[A-Za-z]:[\\/])/, '');
-  if (/[\u0000-\u001f\u007f]/.test(path) || !/^(?:\/|[A-Za-z]:[\\/])(?![\\/])/.test(path)) return null;
-  return REPLY_IMAGE.test(path) ? path : null;
+  if (/[\u0000-\u001f\u007f]/.test(path) || !REPLY_IMAGE.test(path)) return null;
+  if (/^(?:\/|[A-Za-z]:[\\/])(?![\\/])/.test(path)) return path;
+  return relative && !/^(?:[\\/?#]|[a-z][a-z\d+.-]*:)/i.test(path) ? path : null;
+}
+
+/** Markdown's escapes: a backslash before any of these is dropped. */
+const ESCAPED = /\\([!-/:-@[-`{-~])/g;
+
+/**
+ * The Windows path a Markdown image names, whole, or null when it names none. Markdown takes a backslash before
+ * punctuation for an escape, so `![x](C:\repo\.out\_a.png)` arrives as `C:\repo.out_a.png`: the path is read again from
+ * what was written. `source`: the image (or the definition it refers to) as written; `url`: its address as parsed. A path
+ * with its backslashes doubled (`C:\\repo`) was escaped on purpose, so there `url` is right.
+ */
+export function drivePathInMarkdown(source: string, url: string): string | null {
+  for (const [, angled, plain] of source.matchAll(/\](?:\(|:)\s*(?:<([^<>\n]*)>|(\S+))/g)) {
+    for (const written of [angled ?? plain!, (angled ?? plain!).replace(/\)$/, '')]) {
+      if (/^[A-Za-z]:\\(?!\\)/.test(written) && written.replace(ESCAPED, '$1') === url) return written;
+    }
+  }
+  return /^[A-Za-z]:\\/.test(url) ? url : null;
 }

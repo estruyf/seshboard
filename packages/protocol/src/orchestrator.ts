@@ -129,7 +129,7 @@ export const SESSION_INSTRUCTIONS = [
   'Use it when the user asks for a new or sub-session, or for a task outside your own, such as a fix you noticed on the way.',
   'The new session knows nothing of this conversation: give it everything it needs in the prompt.',
   'To start it on another computer paired with Seshboard (such as "run the Windows smoke on the Windows box"), call list_computers, then start_session with its computer.',
-  // Any other file stays out of reach of the user's phone and other computers (`remote/sessionFiles.ts` in the engine).
+  // The scratchpad always reaches the user's phone and other computers; elsewhere git may ignore the file (`remote/sessionFiles.ts` in the engine).
   'To show the user an image in a reply, save it in your scratchpad and write ![what it shows](/absolute/path.png): it shows in the conversation, also on their phone and other computers.',
 ].join(' ');
 

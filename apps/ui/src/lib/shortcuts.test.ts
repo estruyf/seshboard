@@ -283,7 +283,7 @@ describe('the shortcut registry', () => {
       'composer.take-reply': [SESSION, HOME],
       'composer.next-blank': [SESSION, HOME],
       'composer.previous-blank': [at({ view: 'new-session' }), HOME],
-      'composer.history': [SESSION, at({ view: 'new-session' })],
+      'composer.history': [at({ view: 'new-session' }), HOME],
       'companion.reply-pick': [SESSION, at({ view: 'new-session' })],
       'companion.reply': [SESSION, at({ view: 'new-session' })],
       'companion.thread-send-other': [SESSION, at({ view: 'new-session' })],

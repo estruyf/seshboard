@@ -624,7 +624,8 @@
 @utility composer-fade {
   pointer-events: none;
   height: var(--spacing-composer-fade);
-  background: linear-gradient(to bottom, transparent, var(--sb-bg));
+  /* `--composer-fade-to`: the surface under the box when it isn't the conversation's (a companion's inbox). */
+  background: linear-gradient(to bottom, transparent, var(--composer-fade-to, var(--sb-bg)));
   @media (forced-colors: active) {
     display: none;
   }

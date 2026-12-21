@@ -1,9 +1,10 @@
 import { ImageOff } from 'lucide-react';
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { replyImageFile } from '@seshboard/protocol/client';
 import { basename } from '../../lib/format.ts';
 import type { RemoteFileSession } from '../filePreview/remotePreview.ts';
 import { useFileImage } from '../filePreview/useFileImage.ts';
-import { SessionFolderContext } from './FileLink.tsx';
+import { ImageComputerContext, SessionFolderContext, useAsksComputer } from './FileLink.tsx';
 import { parseDataUrl } from './imageFile.ts';
 import { replyImageAddress } from './replyImageAddress.ts';
 import { TranscriptImage } from './TranscriptImage.tsx';
@@ -50,12 +51,27 @@ export function FileImage({ path, alt, remote }: { path: string; alt?: string; r
 }
 
 /**
+ * An image in a reply of a session on another computer (`remote`), read by that computer, which gives only images of the
+ * session's project and images the session made. `relative`: it takes a path from the session's folder too.
+ */
+export function RemoteReplyImage({ src, alt, remote, relative }: { src?: string | Blob; alt?: string; remote: RemoteFileSession; relative: boolean }): ReactNode {
+  if (typeof src !== 'string') return <ImageAlt alt={alt} />;
+  if (/^https?:/i.test(src)) return <WebImage src={src} alt={alt} />;
+  const path = replyImageFile(src, { relative });
+  return path ? <FileImage path={path} alt={alt} remote={remote} /> : <ImageAlt alt={alt} />;
+}
+
+/**
  * An image in a reply (`![chart](/a/chart.png)`): a file on this computer, read through the engine; a relative path is
  * read from the session's folder. One whose address `fileUrlTransform` blocked (a share) arrives with an empty `src`: it
- * shows its alt text, instead of an `<img>` that loads nothing.
+ * shows its alt text, instead of an `<img>` that loads nothing. In a session on another computer, that computer reads it.
  */
 export function ReplyImage({ src, alt }: { src?: string | Blob; alt?: string }): ReactNode {
-  const address = replyImageAddress(typeof src === 'string' ? src : undefined, useContext(SessionFolderContext));
+  const remote = useContext(ImageComputerContext);
+  const relative = useAsksComputer();
+  const folder = useContext(SessionFolderContext);
+  if (remote) return <RemoteReplyImage src={src} alt={alt} remote={remote} relative={relative} />;
+  const address = replyImageAddress(typeof src === 'string' ? src : undefined, folder);
   if (!address) return <ImageAlt alt={alt} />;
   return 'web' in address ? <WebImage src={address.web} alt={alt} /> : <FileImage path={address.path} alt={alt} remote={null} />;
 }

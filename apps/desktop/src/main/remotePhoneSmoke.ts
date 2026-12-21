@@ -154,18 +154,36 @@ export function runPhoneMoreStep(): Promise<string> {
 }
 
 /**
- * Done from a row's menu takes a session out of the list ("Upgrade to Node 24", which no other step uses); ⋯ › Done
- * sessions lists it, and Reopen puts it back in the list and off the page.
+ * Done on a working session asks first, and Cancel leaves it in the list (the question is the page's own confirm, stubbed
+ * here). Done from a row's menu takes a session out of the list ("Upgrade to Node 24", which no other step uses); ⋯ ›
+ * Done sessions lists it, and Reopen puts it back in the list and off the page.
  */
 export function runPhoneDoneStep(): Promise<string> {
   return onPhone(async (js, win) => {
+    const doneItem = "[...document.querySelectorAll('[role=menu] [role=menuitem]')].find((item) => item.innerText.trim() === 'Done')";
+    const busy = "document.querySelector('[data-remote-list] [data-remote-session-status=\"working\"]')";
+    if (!(await waitInPage(win, `Boolean(${busy})`, 5_000))) return 'the list has no working session';
+    const busyId = (await js(`${busy}.dataset.remoteSession`)) as string;
+    const busyRow = `document.querySelector('[data-remote-list] [data-remote-session=${JSON.stringify(busyId)}]')`;
+    await js("window.__asked = []; window.__confirm = window.confirm; window.confirm = (q) => (window.__asked.push(q), false); true");
+    let asked: string[] = [];
+    try {
+      await js(`${busyRow}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 300 }))`);
+      if (!(await waitInPage(win, `Boolean(${doneItem})`, 3_000))) return "the working row's menu has no Done";
+      await js(`${doneItem}.click()`);
+    } finally {
+      // The next steps get the page's own confirm back, also after a failure.
+      asked = (await js('(window.confirm = window.__confirm, window.__asked)')) as string[];
+    }
+    if (!asked[0]?.startsWith('Stop it and mark it done?')) return `Done on a working session asked ${JSON.stringify(asked)}`;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (!(await js(`Boolean(${busyRow})`))) return 'Cancel took the working session out of the list anyway';
     const title = 'Upgrade to Node 24';
     const row = `[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].find((r) => r.innerText.includes(${JSON.stringify(title)}))`;
     if (!(await waitInPage(win, `Boolean(${row})`, 5_000))) return `"${title}" is not in the list`;
     await js(`${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 300 }))`);
-    const done = "[...document.querySelectorAll('[role=menu] [role=menuitem]')].find((item) => item.innerText.trim() === 'Done')";
-    if (!(await waitInPage(win, `Boolean(${done})`, 3_000))) return "the row's menu has no Done";
-    await js(`${done}.click()`);
+    if (!(await waitInPage(win, `Boolean(${doneItem})`, 3_000))) return "the row's menu has no Done";
+    await js(`${doneItem}.click()`);
     if (!(await waitInPage(win, `!${row}`, 5_000))) return `Done did not take "${title}" out of the list`;
     await js("document.querySelector('[data-remote-more]').click()");
     if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-remote-menu-item=\"done\"]')", 3_000))) return '⋯ has no Done sessions';
@@ -178,7 +196,7 @@ export function runPhoneDoneStep(): Promise<string> {
     if (!(await waitInPage(win, `!${listed}`, 5_000))) return 'Reopen left it on the Done page';
     await js('history.back()');
     if (!(await waitInPage(win, `Boolean(${row})`, 5_000))) return `Reopen did not put "${title}" back in the list`;
-    return `ok: Done took "${title}" out of the list, the Done page listed it ("${line}"), Reopen put it back`;
+    return `ok: Done on a working session asked first and Cancel kept it; Done took "${title}" out of the list, the Done page listed it ("${line}"), Reopen put it back`;
   });
 }
 
@@ -609,8 +627,9 @@ export function runPhoneBlockedStep(shot?: (win: BrowserWindow, name: string) =>
 
 /**
  * A path in a finished reply to a file Claude wrote on the computer (scripts/remote-demo.ts writes `review.md`) is a
- * link: a tap opens the file in a sheet, read by the computer (`files.read`), and the back gesture closes it. The image
- * in the reply (in the session's scratchpad there) shows in the text, and a tap opens it the same way.
+ * link: a tap opens the file in a sheet, read by the computer (`files.read`), and the back gesture closes it. So is a
+ * relative path to a file of the session's project, and not one to its `.env`. The images in the reply (one in the
+ * session's scratchpad there, one of its project) show in the text, and a tap opens them the same way.
  */
 export function runPhoneFileStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
   return onPhone(async (js, win) => {
@@ -637,12 +656,30 @@ export function runPhoneFileStep(shot?: (win: BrowserWindow, name: string) => Pr
     if (!(await waitInPage(win, `document.querySelector('${sheet} [data-remote-file="image"] img')`, 10_000))) return 'a tap on the image did not open it in a sheet';
     await js('history.back()');
     if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'the back gesture did not close the image';
+    // And one of the session's project, by its path from there.
+    const ofProject = `document.querySelector('${view} [data-remote-reply-image="loaded"] img[alt="The load test"]')`;
+    await js(`document.querySelectorAll('${view} [data-remote-reply-image]')[1]?.scrollIntoView({ block: 'center' })`);
+    if (!(await waitInPage(win, `${ofProject}?.naturalWidth === 960`, 10_000))) return 'the image of the project did not load';
+    // A file of the project by its relative path, of a type the app doesn't know; the .env beside it stays text.
+    const inProject = `document.querySelector('${view} [data-remote-file-link="load/peak.scn"]')`;
+    if (!(await waitInPage(win, `Boolean(${inProject})`, 5_000))) return 'a relative path to a file in the project is not a link';
+    if (await js(`Boolean(document.querySelector('${view} [data-remote-file-link$=".env"]'))`)) return 'the .env of the project is a link';
+    await js(`${inProject}.scrollIntoView({ block: 'center' })`);
+    await shot?.(win, 'phone-project-file-link.png');
+    await js(`${inProject}.click()`);
+    if (!(await waitInPage(win, `document.querySelector('${sheet} [data-remote-file="text"]')?.innerText.includes('rate 120 per minute')`, 10_000))) {
+      return `the project file did not open in a sheet: ${await js(`document.querySelector('${sheet}')?.innerText.replace(/\\s+/g, ' ').slice(0, 160) ?? 'no sheet'`)}`;
+    }
+    await settle(win);
+    await shot?.(win, 'phone-project-file.png');
+    await js('history.back()');
+    if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'the back gesture did not close the project file';
     // The address in your own prompt is a link too, without its full stop, and opens outside the app.
     const issue = `document.querySelector('${view} [data-quote-source] a[data-text-link]')`;
     if (!(await waitInPage(win, `${issue}?.getAttribute('href') === 'https://github.com/acme/webhooks/issues/42' && ${issue}.target === '_blank'`, 3_000))) {
       return `the address in your prompt is not a link: ${await js(`document.querySelector('${view} [data-quote-source]')?.innerHTML.slice(0, 300) ?? 'no prompt'`)}`;
     }
-    return 'ok: the path in the reply opened review.md in a sheet, read by the computer, and Back closed it; the image in the reply shows and opens; the address in the prompt is a link';
+    return 'ok: the path in the reply opened review.md in a sheet, read by the computer, a relative path opened a file of the project, the .env stayed text, and Back closed them; the images in the reply show, and one opened; the address in the prompt is a link';
   });
 }
 

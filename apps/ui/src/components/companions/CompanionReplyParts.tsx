@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { Check, Copy, CornerUpLeft, X } from 'lucide-react';
+import { ArrowRight, Check, Copy, CornerUpLeft, X } from 'lucide-react';
 import { replyExcerpt, type CompanionRelay, type CompanionReply, type NamedCompanion, type ReplyTarget } from '@seshboard/protocol/client';
 import { useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
@@ -10,6 +10,7 @@ import { LinkedText } from '../transcript/LinkedText.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { companionColorVars } from './companionAsk.ts';
 import { replyStrip } from './companionReplyState.ts';
+import type { TurnWork } from './companionJobs.ts';
 
 /*
  * The pieces of replies in a companion's chat (#424, board 10): the quote on a reply, the job chip, the hover toolbar,
@@ -34,6 +35,10 @@ export interface CompanionChatValue {
   jump(key: string): void;
   /** The item the keys highlight. */
   highlighted: string | null;
+  /** What one of your messages led to (`turnWork`): the jobs its turn started or wrote to, and the answer. */
+  workOf(key: string): TurnWork | null;
+  /** Opens a job's thread. */
+  openJob(job: string): void;
 }
 
 export const CompanionChatContext = createContext<CompanionChatValue | null>(null);
@@ -171,6 +176,34 @@ export function CompanionItemFrame({ item, replyable, toolbar, text, header, chi
       )}
       {replyable && toolbar && <ReplyToolbar itemKey={item.key} text={text} />}
       {children}
+      {item.kind === 'user' && <TurnWorkLine itemKey={item.key} />}
+    </div>
+  );
+}
+
+/**
+ * Under a message of yours that led to work: the companion's answer in one line, when it went to a job's thread, and
+ * each session it started or wrote to, a click from its thread. The full answer stays in the thread.
+ */
+function TurnWorkLine({ itemKey }: { itemKey: string }) {
+  const chat = useContext(CompanionChatContext)!;
+  const work = chat.workOf(itemKey);
+  if (!work) return null;
+  return (
+    <div className="mt-2 flex min-w-0 flex-col items-start gap-0.5" data-turn-work={itemKey}>
+      {work.reply && (
+        <p className="flex w-full min-w-0 items-center gap-1.5 text-ui" data-turn-work-reply>
+          <SmallHead companion={chat.companion} />
+          <span className="shrink-0 font-semibold text-text">{chat.companion.name}</span>
+          <span className="min-w-0 truncate text-muted">{work.reply}</span>
+        </p>
+      )}
+      {work.jobs.map(({ job, kind }) => (
+        <Button key={job} variant="quiet" size="sm" className="max-w-full" icon={work.reply ? undefined : <SmallHead companion={chat.companion} />} onClick={() => chat.openJob(job)} data-tooltip="Open its thread" data-turn-work-job={job} data-turn-work-kind={kind}>
+          <span className="min-w-0 truncate">{kind === 'started' ? 'Started' : 'Sent to'} “{chat.titleOf(job)}”</span>
+          <ArrowRight size={12} className="shrink-0" aria-hidden />
+        </Button>
+      ))}
     </div>
   );
 }

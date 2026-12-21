@@ -1,8 +1,8 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
 import { BlockedCard } from './BlockedCard.tsx';
-import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
-import { backgroundLine, inBackground } from '../lib/background.ts';
+import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_STOP_ON_DONE, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { backgroundLine, doneQuestion, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
 import { RunBar, RunPipelineSheet, RunSheet } from './RunParts.tsx';
@@ -33,6 +33,7 @@ import { turnEnds, turnLine } from '../lib/turns.ts';
 import { answer } from './answer.ts';
 import { CatchUpCard, CatchUpStrip } from './CatchUpCard.tsx';
 import { ChangesSheet, CommitSheet, type ChangesState } from './ChangesSheet.tsx';
+import { useFileResolver } from './fileOpener.ts';
 import { SessionFiles } from './SessionFiles.tsx';
 import { FileSheet } from './FileSheet.tsx';
 import { useNow } from './SessionList.tsx';
@@ -131,7 +132,9 @@ export function SessionView({
   const [runSheet, setRunSheet] = useState(false);
   /** The file a path in Claude's text opened; paths are links only when the computer reads its sessions' files. */
   const [file, setFile] = useState<string | null>(null);
-  const openFile = features.includes(REMOTE_FEATURE_FILES) ? setFile : null;
+  const readsFiles = features.includes(REMOTE_FEATURE_FILES);
+  const fileResolver = useFileResolver(client, sessionId, features.includes(REMOTE_FEATURE_PROJECT_FILES));
+  const fileOpener = useMemo(() => (readsFiles ? { open: setFile, resolver: fileResolver } : null), [readsFiles, fileResolver]);
   const [pipelineSheet, setPipelineSheet] = useState(false);
   const listed = new Set(sessions.sessions.map((s) => s.id));
   // The orchestrator this session is, with its overview, or the one that started it (docs/orchestrator.md).
@@ -490,6 +493,8 @@ export function SessionView({
     return key;
   });
   const [replyFocus, setReplyFocus] = useState(0);
+  // Done that stops the session first takes a few seconds: a second tap meanwhile sends nothing.
+  const archiving = useRef(false);
   /** Starts a reply to an item (a swipe, or Reply under it): the strip over the box, and the box takes focus. */
   const startReply = (key: string) => {
     if (!chat) return;
@@ -569,7 +574,12 @@ export function SessionView({
     label: treeSteps ? `Done, with ${treeSteps === 1 ? 'its step' : `its ${treeSteps} steps`}` : 'Done',
     disabled: !client,
     hook: 'archive',
-    onSelect: () =>
+    onSelect: () => {
+      // One that still works asks first: the computer stops it, then moves it to Done. A run's tree says so itself.
+      const question = treeRun || !features.includes(REMOTE_FEATURE_STOP_ON_DONE) ? null : doneQuestion(session);
+      if (archiving.current || (question && !confirm(question))) return;
+      archiving.current = true;
+      if (question && session?.permissionMode != null) toast(`Stopping ${session?.title ?? 'the session'}…`);
       void setArchived(true)
         .then(() => {
           toast(`Done: ${session?.title ?? 'the session'}`, { action: { label: 'Undo', run: () => void setArchived(false).catch(fail) } });
@@ -578,7 +588,9 @@ export function SessionView({
           if (next && onMoved) onMoved(next);
           else onLeave();
         })
-        .catch(fail),
+        .catch(fail)
+        .finally(() => (archiving.current = false));
+    },
   };
   /** The sidebar layout's `⋯`, with Ask and Changes as buttons in the header. */
   const menu: MenuItem[] = [...others, archiveItem];
@@ -706,7 +718,7 @@ export function SessionView({
   const asked = card ? turnPrompt(messages, card.turnId) : null;
 
   return (
-    <SessionFiles client={client} computerId={computerId} sessionId={sessionId} open={openFile}>
+    <SessionFiles client={client} computerId={computerId} sessionId={sessionId} opener={fileOpener}>
       <div className="flex h-full bg-bg" style={frame ? { position: 'fixed', left: 0, right: 0, top: frame.top, height: frame.height, zIndex: 20 } : undefined} data-remote-session-view>
         <div className="flex min-w-0 flex-1 flex-col">
           {wide ? (

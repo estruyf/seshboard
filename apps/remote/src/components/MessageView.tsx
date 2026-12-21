@@ -222,12 +222,12 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
 
 /** "6 steps · edited 3 files, ran 2 commands" (or the step Claude is on); opened, each step as before. */
 function Run({ steps, results, live }: { steps: Extract<TranscriptItem, { kind: 'run' }>['steps']; results: ReturnType<typeof resultsByCall>; live: boolean }) {
-  const [chosen, setChosen] = useState<boolean | null>(null);
-  const open = chosen ?? live;
+  // Closed while it runs too: its line already says the step the agent is on.
+  const [open, setOpen] = useState(false);
   const failed = steps.some((s) => s.type === 'tool_use' && results.get(s.id)?.isError);
   return (
     <div className="text-ui" data-remote-run>
-      <button type="button" onClick={() => setChosen(!open)} aria-expanded={open} className="group -mx-1.5 flex w-[calc(100%+0.75rem)] items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-border/45">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="group -mx-1.5 flex w-[calc(100%+0.75rem)] items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-border/45">
         <Chevron open={open} />
         <span className={`min-w-0 flex-1 truncate ${failed ? 'text-error' : 'text-muted group-hover:text-text'}`}>{runLabel(steps, live)}</span>
         {live && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent-ink pulse-dot" />}

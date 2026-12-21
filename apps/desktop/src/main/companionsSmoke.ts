@@ -270,14 +270,18 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `${peek}?.querySelector('[data-companion-peek-text]')?.innerText.includes('Fix the smoke redirect')`, 5_000))) return `no peek with its question from another session (${String(await js(win, `${peek}?.innerText ?? null`))})`;
     // It never covers the message box, its send button or its tray; it names the companion and the project, and shows
     // its whole body.
-    await new Promise((r) => setTimeout(r, 500)); // the peek follows the box's place every 400ms: let it settle.
-    const overlap = (await js(win, `(() => {
-      const parts = [...${peek}.querySelectorAll('[role=status], [data-companion-peek-body]')].map((e) => e.getBoundingClientRect());
+    // The box still grows after the session opens, and the peek follows it every 400ms: wait until it stays clear of the
+    // box for longer than that.
+    const clear = `(() => {
+      const parts = [...(${peek}?.querySelectorAll('[role=status], [data-companion-peek-body]') ?? [])].map((e) => e.getBoundingClientRect());
       const others = [...document.querySelectorAll('[data-composer-area], [data-composer-root], [data-composer-chips], [data-composer-root] button')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
       const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-      return parts.some((p) => others.some((o) => hit(p, o)));
-    })()`)) as boolean;
-    if (overlap) return 'the peek covers the message box or its tray';
+      if (!parts.length || !others.length || parts.some((p) => others.some((o) => hit(p, o)))) { window.__peekClearSince = null; return false; }
+      window.__peekClearSince ??= performance.now();
+      return performance.now() - window.__peekClearSince >= 600;
+    })()`;
+    await js(win, 'window.__peekClearSince = null');
+    if (!(await waitInPage(win, clear, 5_000))) return `the peek covers the message box or its tray (${String(await js(win, `JSON.stringify([${peek}?.getBoundingClientRect(), document.querySelector('[data-composer-area]')?.getBoundingClientRect()])`))})`;
     const peekText = (await js(win, `${peek}.querySelector('[data-companion-peek-text]').innerText`)) as string;
     if (!peekText.startsWith(`${name} wants to start a session in `)) return `the peek's question reads ${JSON.stringify(peekText)}, not as ${name}`;
     if (!(await js(win, `(() => { const body = ${peek}.querySelector('[data-companion-peek-body]').getBoundingClientRect(); const face = ${peek}.querySelector('[data-companion-avatar]').getBoundingClientRect(); return face.top >= body.top - 1 && face.bottom <= body.bottom + 1 && face.bottom <= innerHeight; })()`))) return `the peek cuts off the companion's body (${String(await js(win, `JSON.stringify([${peek}.querySelector('[data-companion-peek-body]').getBoundingClientRect(), ${peek}.querySelector('[data-companion-avatar]').getBoundingClientRect()])`))})`;
@@ -870,9 +874,37 @@ async function answerFromThread(win: BrowserWindow, deps: CompanionsSmoke, ids: 
 }
 
 /** Back to the list on a narrow screen, then General. On a wide screen the list never went away. */
+/** Turns the Done chip of a companion's inbox on or off (a list chip: the board's have no `aria-pressed`). */
+async function doneFilter(win: BrowserWindow, inbox: string, on: boolean): Promise<boolean> {
+  const chip = `${inbox}?.querySelector('[data-inbox-count="done"]')`;
+  await js(win, `if (${chip}?.getAttribute('aria-pressed') === '${!on}') ${chip}.click()`);
+  return waitInPage(win, `${chip}?.getAttribute('aria-pressed') !== '${!on}'`, 2_000);
+}
+
+/** A done job leaves the inbox's list: it is gone from it, and under the Done chip as done. The chip is off again after. */
+async function inDone(win: BrowserWindow, inbox: string, id: string): Promise<boolean> {
+  const row = `${inbox}?.querySelector('[data-inbox-thread="${id}"]')`;
+  if (!(await waitInPage(win, `!${row}`, 5_000))) return false;
+  await doneFilter(win, inbox, true);
+  const listed = await waitInPage(win, `${row}?.dataset.inboxState === 'done'`, 3_000);
+  return (await doneFilter(win, inbox, false)) && listed;
+}
+
+/** Opens a job's thread from its row, through the Done chip when it is done, and lets the chip go again. */
+async function openInboxRow(win: BrowserWindow, inbox: string, id: string): Promise<boolean> {
+  const row = `${inbox}?.querySelector('[data-inbox-thread="${id}"]')`;
+  if (!(await waitInPage(win, `!!${row}`, 1_000))) {
+    await doneFilter(win, inbox, true);
+    if (!(await waitInPage(win, `!!${row}`, 3_000))) return false;
+  }
+  await js(win, `${row}.click()`);
+  return doneFilter(win, inbox, false);
+}
+
 async function returnToGeneral(win: BrowserWindow, ownId: string): Promise<boolean> {
   const chat = `document.querySelector('[data-current-session="${ownId}"]')`;
   const general = `${chat}?.querySelector('[data-inbox-thread="general"]')`;
+  await doneFilter(win, `${chat}?.querySelector('[data-companion-inbox]')`, false);
   await js(win, `${chat}?.querySelector('[data-companion-thread-back]')?.click()`);
   if (!(await waitInPage(win, `!!${general}?.offsetWidth`, 3_000))) return false;
   await js(win, `${general}.click()`);
@@ -908,6 +940,44 @@ async function checkCompanionBoard(win: BrowserWindow, deps: CompanionsSmoke, ch
   win.setContentSize(1500, height);
   if (!(await waitInPage(win, `!!${chat}?.querySelector('[data-general-thread]')`, 3_000))) return 'General did not reopen beside the wider inbox';
   return null;
+}
+
+/** The left and right edges of the first element `expr` gives, in whole pixels, or null when it isn't laid out. */
+export const edgesOf = (win: BrowserWindow, expr: string) => js(win, `(() => { const r = ${expr}?.getBoundingClientRect(); return r?.width ? [Math.round(r.left), Math.round(r.right)] : null; })()`) as Promise<[number, number] | null>;
+
+/**
+ * A job's thread is the same column as "You and <companion>": its messages, the line over them, its session and its
+ * message box have the edges General's messages have, in a wide window and in a narrow one. Starts and ends in the
+ * job's open thread, with its session open. Null when it worked, else what is off.
+ */
+async function checkThreadColumn(win: BrowserWindow, deps: CompanionsSmoke, at: { chat: string; thread: string; ownId: string; reopen(): Promise<boolean> }): Promise<string | null> {
+  const [width, height] = win.getContentSize() as [number, number];
+  // A pane of about 400px, as beside a wide side panel: the window itself doesn't go that narrow by hand.
+  const [minWidth, minHeight] = win.getMinimumSize() as [number, number];
+  win.setMinimumSize(500, minHeight);
+  const parts = ['[data-job-thread-started]', '[data-thread-item]', '[data-companion-thread-body] > [data-job-thread-label]', '[data-companion-thread-composer] [data-composer-card]'];
+  try {
+    for (const [size, wide] of [['wide', 1900], ['narrow', 504]] as const) {
+      win.setContentSize(wide, height);
+      if (!(await returnToGeneral(win, at.ownId))) return `General did not open in a ${size} window`;
+      const message = `${at.chat}?.querySelector('[data-chat-column] [data-transcript-item]')`;
+      if (!(await waitInPage(win, `!!${message}?.offsetWidth`, 3_000))) return `General shows no messages in a ${size} window`;
+      await settle(win);
+      const general = await edgesOf(win, message);
+      await deps.shotBoth(`companion-column-general-${size}`);
+      if (!(await at.reopen())) return `the thread did not open in a ${size} window`;
+      await settle(win);
+      for (const part of parts) {
+        const edges = await edgesOf(win, `${at.thread}?.querySelector('${part}')`);
+        if (!general || !edges || Math.abs(edges[0] - general[0]) > 1 || Math.abs(edges[1] - general[1]) > 1) return `in a ${size} window the thread's ${part} runs from ${String(edges)}, General's messages from ${String(general)}`;
+      }
+      await deps.shotBoth(`companion-column-thread-${size}`);
+    }
+    return null;
+  } finally {
+    win.setContentSize(width, height);
+    win.setMinimumSize(minWidth, minHeight);
+  }
 }
 
 /** Three jobs in a companion’s inbox and board, with their updates, replies and questions. */
@@ -955,7 +1025,9 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
   try {
     win.setContentSize(1500, height);
     await js(win, `${row}.click()`);
-    if (!(await waitInPage(win, `!!${inboxRow('general')} && !!${inboxRow(first)} && !!${inboxRow(second)} && !!${inboxRow(third)}`, 8_000))) return 'the inbox did not show General and the three started jobs';
+    // The list holds the jobs still going, with General first; a finished one that was read is behind the Done chip.
+    const listed = async (id: string) => (await waitInPage(win, `!!${inboxRow(id)}`, 2_000)) || (await inDone(win, inbox, id));
+    if (!(await waitInPage(win, `${inbox}?.querySelector('[data-inbox-threads] [data-inbox-thread]')?.dataset.inboxThread === 'general'`, 8_000)) || !(await listed(first)) || !(await listed(second)) || !(await listed(third))) return `the inbox did not show General and the three started jobs (${String(await js(win, `JSON.stringify([...(${inbox}?.querySelectorAll('[data-inbox-thread]') ?? [])].map((r) => [r.innerText.split('\\n')[0], r.dataset.inboxState]))`))})`;
     if (!(await closeThread())) return 'could not open General';
     const general = `${chat}?.querySelector('[data-chat-column]')`;
     if (!(await waitInPage(win, atTop(general, `!!${general}?.querySelector('[data-message-key="${opening.uuid}"]')`), 5_000))) return 'General did not show the opening message';
@@ -991,6 +1063,16 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await waitInPage(win, `(${startedLine}?.innerText ?? '').includes('Started by ${name} from your message:') && (${startedLine}?.innerText ?? '').includes('Fix the smoke redirect, start') && !!${startedLine}?.querySelector('[data-job-thread-see]')`, 3_000))) return `the thread has no "Started by ${name} from your message" line with See (${String(await js(win, `${thread(first)}?.querySelector('[data-job-thread-started]')?.outerHTML.slice(0, 300) ?? 'none'`))})`;
     if (!(await waitInPage(win, `!!${thread(first)}?.querySelector('[data-blocked-card="scripts-off"] [data-blocked-switch]')`, 3_000))) return 'the thread has no card for the call Seshboard stopped';
     await deps.shotBoth('companion-thread');
+    const column = await checkThreadColumn(win, deps, {
+      chat, ownId, thread: thread(first),
+      reopen: async () => {
+        if (!(await openInboxRow(win, inbox, first)) || !(await waitInPage(win, `!!${toggle}`, 3_000))) return false;
+        // Its messages were read by now, so they are under Earlier.
+        await js(win, `[...${thread(first)}.querySelectorAll('[data-thread-earlier][aria-expanded="false"], [data-thread-session-toggle][aria-expanded="false"]')].forEach((b) => b.click())`);
+        return waitInPage(win, sessionShown, 5_000);
+      },
+    });
+    if (column) return column;
 
     // The thread's box sends to the session by default: your words go to it as your prompt, and the companion gets no
     // turn for them.
@@ -1046,7 +1128,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (await js(win, `!!${thread(first)}.querySelector('[data-composer-chips], [data-model-chip]')`)) return 'the thread’s message box shows the session’s option chips';
     await setFieldValue(win, threadBox, 'A draft about the redirect');
     if (!(await closeThread())) return 'the thread did not close to keep its draft';
-    await js(win, `${firstRow}.click()`);
+    if (!(await openInboxRow(win, inbox, first))) return 'the first job has no row, in the list or under Done';
     if (!(await waitInPage(win, `document.querySelector('${threadBox}')?.value === 'A draft about the redirect'`, 3_000))) return `the thread’s draft was not kept (${String(await js(win, `document.querySelector('${threadBox}')?.value ?? 'no box'`))})`;
     await setFieldValue(win, threadBox, '');
 
@@ -1113,7 +1195,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     const shared = 'Fix the smoke redirect is done, and Allowed by a rule waits for a look.';
     deps.live(ownId, [record('assistant', [{ type: 'text', text: shared }])]);
     for (const [id, otherTitle] of [[first, 'Allowed by a rule'], [second, 'Fix the smoke redirect']] as const) {
-      await js(win, `${inboxRow(id)}.click()`);
+      if (!(await openInboxRow(win, inbox, id))) return `the inbox has no row for ${id}, in its list or under Done`;
       if (!(await waitInPage(win, `[...(${thread(id)}?.querySelectorAll('[data-thread-item]') ?? [])].some((el) => el.innerText.includes(${JSON.stringify(shared)}) && el.innerText.includes('Also in') && el.innerText.includes(${JSON.stringify(otherTitle)}))`, 5_000))) return `the shared message in ${id} did not say Also in ${otherTitle}`;
       if (id === first) {
         const earlier = `${thread(first)}.querySelector('[data-thread-earlier]')`;
@@ -1194,6 +1276,29 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (reviewed) return reviewed;
     const order = await runJobOrder(win, deps, { chat, ownFolder: ids.ownFolder, jobs: [first, second, third] });
     if (!order.startsWith('ok')) return order;
+    // Under your message, what it led to: the sessions its turn started, and one it wrote to with its answer.
+    const chatColumn = `${chat}?.querySelector('[data-chat-column]')`;
+    if (!(await closeThread())) return 'could not return to General for what your messages led to';
+    const workLine = `${chatColumn}?.querySelector('[data-turn-work="${opening.uuid}"]')`;
+    const startedJobs = `[...(${workLine}?.querySelectorAll('[data-turn-work-kind="started"]') ?? [])].map((b) => b.dataset.turnWorkJob).join()`;
+    if (!(await waitInPage(win, atTop(chatColumn, `${startedJobs} === ${JSON.stringify([first, second, third].join())}`), 5_000))) return `your first message does not list the three sessions it started (${String(await js(win, startedJobs))})`;
+    const passedOn = record('user', 'Ask the redirect fix to add a test for the expired token.');
+    const call = `toolu_${randomUUID().replaceAll('-', '').slice(0, 20)}`;
+    at = Math.max(at, Date.now());
+    deps.live(ownId, [
+      passedOn,
+      record('assistant', [{ type: 'tool_use', id: call, name: 'mcp__seshboard__message_session', input: { sessionId: first, message: 'Add a test for the expired token.' } }]),
+      record('user', [{ type: 'tool_result', tool_use_id: call, content: 'Sent.' }]),
+      record('assistant', [{ type: 'text', text: 'Asked the redirect fix to add the expired-token test.' }]),
+    ]);
+    const sentLine = `${chatColumn}?.querySelector('[data-turn-work="${passedOn.uuid}"]')`;
+    const sentShown = `!!${sentLine}?.querySelector('[data-turn-work-kind="sent"][data-turn-work-job="${first}"]') && (${sentLine}.querySelector('[data-turn-work-reply]')?.innerText ?? '').includes('Asked the redirect fix') && ${chatColumn}.querySelectorAll('[data-message-key="${passedOn.uuid}"]').length > 0`;
+    if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, ${sentShown})`, 5_000))) return `your message that ${name} passed on has no "Sent to" line with its answer (${String(await js(win, `${sentLine}?.innerText ?? 'none'`))})`;
+    if (await js(win, `[...${chatColumn}.querySelectorAll('[data-message-key]')].some((el) => el.innerText.includes('Asked the redirect fix') && !el.closest('[data-turn-work]'))`)) return 'the answer that went to the job’s thread shows in full in General too';
+    await deps.shotBoth('companion-turn-work');
+    await js(win, `${sentLine}.querySelector('[data-turn-work-job="${first}"]').click()`);
+    if (!(await waitInPage(win, `!!${thread(first)}`, 3_000))) return 'Sent to did not open the job’s thread';
+    if (!(await closeThread())) return 'the thread Sent to opened did not close';
     return `ok: the inbox showed state, report and new count, Where it stands and the divider opened with the thread, and Also in named both jobs. Board counts matched, a card opened its thread, and Back worked on a narrow screen. The session received messages, pictures, Steer and Send now, queued messages could be removed and drained, and Ask ${name} went only to the companion. Waiting on you showed a repeated question once, accepted words and choices and put a question off for later. Review later, follow-up, Done and Undo moved jobs between groups; ${order.slice(4)}`;
   } finally {
     win.setContentSize(width, height);
@@ -1214,6 +1319,7 @@ async function jobReviewChecks(
   ctx: { name: string; chat: string; inboxRow(id: string): string; thread(id: string): string; closeThread(): Promise<boolean>; projectPath: string; toReview: string; alsoInReview: string; followUp: string },
 ): Promise<string | null> {
   const { inboxRow, thread, toReview, alsoInReview, followUp } = ctx;
+  const inbox = `${ctx.chat}?.querySelector('[data-companion-inbox]')`;
   await deps.endTurn(toReview, 'Ran the smoke again.');
   deps.live(toReview, [
     { type: 'user', uuid: randomUUID(), content: 'Run the smoke once more.', timestamp: new Date(Date.now() - 2_000).toISOString() },
@@ -1273,7 +1379,7 @@ async function jobReviewChecks(
     if (!(await ctx.closeThread())) return 'the job’s thread did not close again';
     if (!(await waitInPage(win, `${sectionOf(toReview)} === 'follow-up'`, 3_000))) return `the read job did not move to To follow up (${await where()})`;
     await js(win, `window.__smoke.summaries.tidied(${JSON.stringify(toReview)})`);
-    if (!(await waitInPage(win, `${sectionOf(toReview)} === 'done' && ${inReview(alsoInReview)}`, 3_000))) return `the tidied job did not move alone to Done today (${await where()})`;
+    if (!(await inDone(win, inbox, toReview)) || !(await js(win, inReview(alsoInReview)))) return `the tidied job did not move alone to Done today (${await where()})`;
     await js(win, `${inboxRow(followUp)}.click()`);
     if (!(await waitInPage(win, `!!${thread(followUp)}?.querySelector('[data-job-done]')`, 5_000))) return 'the follow-up’s thread has no Done';
     // Done is the sidebar's Done on its session. The engine indexes no stand-in, so seed the changed flag.
@@ -1282,14 +1388,14 @@ async function jobReviewChecks(
     if (!(await waitInPage(win, `${doneToast}?.innerText.startsWith('Done: ') && !!${doneToast}.querySelector('[data-toast-undo]')`, 3_000))) return 'Done in the thread showed no “Done: …” toast with Undo';
     if (!(await ctx.closeThread())) return 'the follow-up’s thread did not close';
     await js(win, `window.__smoke.summaries.flag(${JSON.stringify(followUp)}, true)`);
-    if (!(await waitInPage(win, `${sectionOf(followUp)} === 'done'`, 5_000))) return `Done did not move the follow-up to Done today (${await where()})`;
+    if (!(await inDone(win, inbox, followUp))) return `Done did not move the follow-up to Done today (${await where()})`;
     // Undo reopens its session, and the job is back where it belongs: To follow up, its changes still pending.
     await js(win, `${doneToast}.querySelector('[data-toast-undo]').click()`);
     await js(win, `window.__smoke.summaries.flag(${JSON.stringify(followUp)}, false)`);
     if (!(await waitInPage(win, `${sectionOf(followUp)} === 'follow-up'`, 5_000))) return `Undo did not bring the job back to To follow up (${await where()})`;
     // Marked Done elsewhere (the sidebar, the phone, another computer): the job goes to Done with no action here.
     await js(win, `window.__smoke.summaries.flag(${JSON.stringify(followUp)}, true)`);
-    if (!(await waitInPage(win, `${sectionOf(followUp)} === 'done'`, 5_000))) return `the session marked Done elsewhere did not move its job to Done today (${await where()})`;
+    if (!(await inDone(win, inbox, followUp))) return `the session marked Done elsewhere did not move its job to Done today (${await where()})`;
     return null;
   } finally {
     await js(win, 'window.__smoke.summaries.clear()');

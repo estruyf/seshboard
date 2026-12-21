@@ -1,18 +1,19 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ImageOff } from 'lucide-react';
 import { sessionFileKind } from '@seshboard/protocol/remote-client';
-import { FileImageContext, FileOpenerContext } from './fileOpener.ts';
+import { FileImageContext, FileOpenerContext, pathFrom } from './fileOpener.ts';
 import { VisualResizedContext } from './PhoneVisual.tsx';
 import { useNear } from './useNear.ts';
 
 /**
  * An image in Claude's text (`![chart](/…/chart.png)`), read by the computer once it is near the view. The computer gives
- * only images the session made; for another, or on a computer that reads no files, the alt text shows. A tap opens it in
- * a sheet (not an SVG: the sheet has its source).
+ * only images of the session's project and images the session made; for another, or on a computer that reads no files,
+ * the alt text shows. A tap opens it in a sheet (not an SVG: the sheet has its source).
  */
-export function ReplyImage({ path, alt }: { path: string; alt: string }) {
+export function ReplyImage({ path: written, alt }: { path: string; alt: string }) {
   const images = useContext(FileImageContext);
-  const open = useContext(FileOpenerContext);
+  const opener = useContext(FileOpenerContext);
+  const path = pathFrom(opener?.baseDir, written);
   const resized = useContext(VisualResizedContext);
   const ref = useRef<HTMLSpanElement>(null);
   const near = useNear(ref);
@@ -38,8 +39,8 @@ export function ReplyImage({ path, alt }: { path: string; alt: string }) {
   return (
     <span ref={ref} className="block" data-remote-reply-image={url ? 'loaded' : failed ? 'failed' : 'pending'}>
       {picture ? (
-        open && sessionFileKind(path) === 'image' ? (
-          <button type="button" onClick={() => open(path)} aria-label={`${name}: show full size`} className="block max-w-full">
+        opener && sessionFileKind(path) === 'image' ? (
+          <button type="button" onClick={() => opener.open(path)} aria-label={`${name}: show full size`} className="block max-w-full">
             {picture}
           </button>
         ) : (

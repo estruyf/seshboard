@@ -254,3 +254,61 @@ export function aboutJobs(items: readonly DisplayItem[], tags: ReadonlyArray<str
   }
   return out;
 }
+
+/** What one of your messages led to: the jobs its turn started or wrote to, and the companion's answer if it went to them. */
+export interface TurnWork {
+  jobs: Array<{ job: string; kind: 'started' | 'sent' }>;
+  /** The first line of the companion's last words in that turn, when they are in a job's thread rather than here. */
+  reply: string | null;
+}
+
+/** The first line with words, without the marks of a heading, a list or bold text. */
+const firstLine = (text: string): string | null => {
+  const line = text.split('\n').map((l) => l.trim()).find(Boolean);
+  return line ? line.replace(/^(#+|[-*]|\d+\.)\s+/, '').replace(/\*\*/g, '') : null;
+};
+
+/** A message of yours that begins a turn: not a report, a session's message or a reply about a job. */
+function yours(item: DisplayItem): boolean {
+  if (item.kind !== 'user' || item.subagent || item.peer) return false;
+  if (parseSessionUpdate(item.text) || parseAgentMessage(item.text)) return false;
+  return !parseCompanionReply(item.text)?.to.job;
+}
+
+/**
+ * For each of your messages in the chat, by its key, what the companion did with jobs in the turn it started: the
+ * sessions it started (start_session) and wrote to (message_session), and the first line of its answer when that went to
+ * a job's thread (`tags`, `about`). The chat shows it under your message, so the work it led to is never out of sight.
+ * Only messages that led to work are listed.
+ */
+export function turnWork(items: readonly DisplayItem[], tags: ReadonlyArray<string | null>, started: readonly JobSession[], about: ReadonlyMap<string, readonly string[]>): Map<string, TurnWork> {
+  const begunAt = startedSessions(items, started);
+  const out = new Map<string, TurnWork>();
+  let i = 0;
+  while (i < items.length) {
+    let end = i + 1;
+    while (end < items.length && !startsTurn(items[end]!)) end++;
+    const first = items[i]!;
+    if (yours(first)) {
+      const jobs: TurnWork['jobs'] = [];
+      let reply: string | null = null;
+      for (let j = i + 1; j < end; j++) {
+        const item = items[j]!;
+        if ('subagent' in item && item.subagent) continue;
+        if (item.kind === 'text') {
+          if (tags[j] || about.get(item.key)?.length) reply = firstLine(item.text);
+          else reply = null;
+          continue;
+        }
+        if (item.kind !== 'tool') continue;
+        const begun = begunAt.get(j);
+        const sent = !begun && toolName(item.name) === 'message_session' && !item.result?.isError ? touchedBy(item, started) : null;
+        const job = begun ?? sent;
+        if (job && !jobs.some((w) => w.job === job)) jobs.push({ job, kind: begun ? 'started' : 'sent' });
+      }
+      if (jobs.length) out.set(first.key, { jobs, reply });
+    }
+    i = end;
+  }
+  return out;
+}

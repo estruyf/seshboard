@@ -36,7 +36,7 @@ import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 import { runChangesReloadStep } from './changesReloadSmoke.ts';
 import { runWorkflowFromDiskStep, runWorkflowViewStep } from './workflowSmoke.ts';
 import { runAgentCommandStep } from './backgroundTasksSmoke.ts';
-import { finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, type CompanionsSmoke } from './companionsSmoke.ts';
+import { edgesOf, finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, type CompanionsSmoke } from './companionsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
@@ -3413,6 +3413,24 @@ async function typeInShell(win: BrowserWindow, line: string, ran: () => boolean)
 }
 
 /**
+ * Waits until the shell has the width the terminal on screen has now, which it is told a moment after the panel beside it
+ * closes. Told later, bash draws its prompt again over the row above when the prompt wrapped at the old width (a long
+ * computer name does that), which is the end of a link printed meanwhile. Windows has no `stty`, and its links fit one row.
+ */
+async function shellKnowsWidth(win: BrowserWindow, marker: string): Promise<boolean> {
+  if (process.platform === 'win32') return true;
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  if (!(await waitInPage(win, "!document.querySelector('[data-current-session] [data-web-preview]')", 3_000))) return false;
+  await settle(win);
+  const terminal = "[...document.querySelectorAll('[data-terminal-panel] [data-terminal]')].find((el) => el.checkVisibility())";
+  const cols = Number(await js(`${terminal}?.dataset.cols`));
+  if (!cols) return false;
+  rmSync(marker, { force: true });
+  await js(`${terminal}.querySelector('textarea').focus()`);
+  return typeInShell(win, `until [ "$(stty size | cut -d ' ' -f 2)" = ${cols} ]; do sleep 0.05; done; touch ${JSON.stringify(marker)}`, () => existsSync(marker));
+}
+
+/**
  * Links in the terminal on screen, with `at` on its first row and the browser on: a right-click opens nothing and its
  * menu copies the whole address, a wrapped one included. A link the program marked itself (OSC 8) opens as a plain one
  * does, never through xterm's own question, and one that shows another site's address asks first. Made-up addresses;
@@ -3558,6 +3576,7 @@ async function runTerminalStep(win: BrowserWindow): Promise<string> {
     }
     if (!(await js(`${address}?.value.includes('smoke-terminal-link')`))) return 'failed: a click on a link in the terminal did not open it in the session\'s browser';
     await js("document.querySelector('[data-current-session] [data-web-preview-close]')?.click()");
+    if (!(await shellKnowsWidth(win, marker))) return 'failed: the shell was not told the width of the terminal after the browser closed';
     const links = await terminalLinkMenu(win, marker, at);
     if (!links.startsWith('ok')) return links;
     // Middle-click on a tab closes it.
@@ -5808,6 +5827,7 @@ async function runProjectsStep(win: BrowserWindow): Promise<string> {
   // The command palette's New session needs a project: this is the one moment the throwaway profile has one.
   await smokeRun.step('command palette, new session', () => runPaletteNewSessionStep(win), { cleanup: false });
   await smokeRun.step('unsent New session prompt', () => runUnsentNewSessionStep(win), { cleanup: false });
+  await smokeRun.step('New session prompt history', () => runNewSessionHistoryStep(win), { cleanup: false });
   await smokeRun.step('link a session with @', () => runLinkSessionStep(win), { cleanup: false });
   await smokeRun.step('pick a project with @', () => runProjectTagStep(win), { cleanup: false });
   // Here New session has a folder (the project just added), so starting while Auto chooses can be checked too.
@@ -7217,6 +7237,16 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "document.querySelector('[data-computer-scope-menu] [data-computer-scope-option=\"all\"]')", 3_000))) return 'the chip’s menu has no All';
     await click('[data-computer-scope-menu] [data-computer-scope-option="all"]');
     pressKey(win, 'Escape');
+    // A session that works there asks first, as one here does, and Cancel keeps it.
+    await filterSessions(win, 'Move the login form to the new API');
+    const busy = `[...document.querySelectorAll('[data-session-list] [data-remote-row=${JSON.stringify(computerId)}]')].find((r) => r.innerText.includes('Move the login form to the new API'))`;
+    if (!(await waitInPage(win, `Boolean(${busy})`, 10_000))) return 'the search did not find the working session on the other computer';
+    await js(`(() => { const row = ${busy}; const r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 })); })()`);
+    if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-remote-archive]')", 3_000))) return 'the working remote row’s menu has no Done';
+    await click('[role=menu] [data-remote-archive]');
+    if (!(await waitInPage(win, "document.querySelector('[data-stop-archive-confirm=\"stop\"]')", 3_000))) return 'Done on a working session on the other computer did not ask first';
+    await js("[...document.querySelectorAll('[data-stop-archive-confirm] button')].find((b) => b.innerText === 'Cancel').click()");
+    if (!(await waitInPage(win, `!document.querySelector('[data-stop-archive-confirm]') && ${busy}?.dataset.archived !== 'true'`, 3_000))) return 'Cancel marked the working session on the other computer done anyway';
     // The search narrows the list to the one session, Done included, so the virtualised list has it on screen.
     await filterSessions(win, 'Upgrade to Node 24');
     const row = `[...document.querySelectorAll('[data-session-list] [data-remote-row=${JSON.stringify(computerId)}]')].find((r) => r.innerText.includes('Upgrade to Node 24'))`;
@@ -7238,7 +7268,7 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
     await js(`${row}.click()`);
     if (!(await waitInPage(win, `${row}?.dataset.archived !== 'true' && document.querySelector('[data-remote-reopened-toast]')`, 10_000))) return 'a click did not reopen it';
     if (!(await waitInPage(win, `${row}?.getAttribute('aria-current') === 'true'`, 5_000))) return 'the click reopened it but did not open it';
-    return `ok: Done took "Upgrade to Node 24" to this sidebar’s Done; its menu has ${items}; a click reopened and opened it`;
+    return `ok: Done on a working session there asked first; Done took "Upgrade to Node 24" to this sidebar’s Done; its menu has ${items}; a click reopened and opened it`;
   })();
   // Clean up: the search cleared, the computer removed through ⋯ › Remove….
   await filterSessions(win, '');
@@ -7403,6 +7433,22 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string)
   if (!(await waitInPage(win, `${row}?.getAttribute('aria-current') === 'true' && ${face}?.dataset.selected === 'true' && !!document.querySelector('[data-remote-header]')`, 5_000))) return 'a click on its face did not open its chat on Smoke Mac';
   const inbox = `document.querySelector('[data-companion-inbox="demo-nova"]')`;
   if (!(await waitInPage(win, `!!${inbox}?.querySelector('[data-inbox-waiting]') && !!${inbox}.querySelector('[data-inbox-thread="general"]')`, 5_000))) return 'Nova on Smoke Mac has no inbox with decisions and a general thread';
+  // Its message box has the room around it that a companion's here has, not the inbox's edges.
+  const inset = (await js(`(() => {
+    const inbox = ${inbox};
+    const box = inbox.querySelector('[data-remote-composer]')?.getBoundingClientRect();
+    const row = inbox.querySelector('[data-inbox-threads] [data-inbox-thread]')?.getBoundingClientRect();
+    const edge = inbox.getBoundingClientRect();
+    if (!box || !row) return 'Nova on Smoke Mac has no message box or thread row in its inbox';
+    // The same room on both sides, at least the rows' own (the session view's rule, as a companion's here has it).
+    const left = box.left - edge.left, right = edge.right - box.right;
+    if (Math.abs(left - right) > 1 || left < row.left - edge.left - 1) return 'Nova’s message box on Smoke Mac runs to the inbox’s edge: ' + JSON.stringify({ box: [box.left, box.right], row: row.left, inbox: [edge.left, edge.right] });
+    // And the room under it (its tray included) that a companion's box here has, 12px.
+    if (Math.abs(edge.bottom - box.bottom - 12) > 1) return 'Nova’s message box on Smoke Mac does not keep 12px under it: ' + (edge.bottom - box.bottom);
+    return '';
+  })()`)) as string;
+  if (inset) return inset;
+  await shot(win, 'remote-companion-composer.png');
   const question = `${inbox}.querySelector('[data-job-tray-question="demo-question-1"]')`;
   if (!(await js(`${question}?.querySelector('[data-inbox-question-context]')?.textContent.includes('Friday')`))) return 'Nova’s paired question has no context';
   const offline = (value: boolean) => js(`window.__smoke.computerOffline(${JSON.stringify(computerId)}, ${value})`);
@@ -7421,6 +7467,13 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string)
   if (!(await js(`!!${heading}?.querySelector('[data-avatar-size="64"]') && !!${heading}.querySelector('[data-remote-chip]')`))) return 'the pinned companion has no paired header';
   await js(`${row}.click()`);
   if (!(await waitInPage(win, `!!${heading} && !!${inbox}`, 3_000))) return 'the paired sidebar row did not show the same companion';
+  // Its chat and a job's thread are the same column, as a companion's here are: the edges of one, compared below.
+  await js(`${inbox}.querySelector('[data-inbox-thread="general"]').click()`);
+  const said = `document.querySelector('[data-chat-list] > *')`;
+  if (!(await waitInPage(win, `!!${said}?.offsetWidth`, 3_000))) return 'the chat with the paired companion shows no messages';
+  await settle(win);
+  const chatEdges = await edgesOf(win, said);
+  await js(`document.querySelector('[data-inbox-back]')?.click()`);
   await js(`${heading}.querySelector('[data-inbox-view="board"]').click()`);
   const job = `remote:${computerId}:a0000000-0000-4000-8000-000000000004`;
   const card = `document.querySelector('[data-board-job=${JSON.stringify(job)}] [data-inbox-job-open]')`;
@@ -7428,6 +7481,13 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string)
   await js(`${card}.click()`);
   const thread = `document.querySelector('[data-companion-thread=${JSON.stringify(job)}]')`;
   if (!(await waitInPage(win, `${thread}?.querySelector('[data-thread-summary]')?.innerText.includes('login form is ready') && !!${thread}.querySelector('[data-remote-composer]')`, 5_000))) return 'the paired job did not open with its summary and reply box';
+  await settle(win);
+  for (const part of ['[data-thread-summary]', '[data-job-thread-started]', '[data-thread-session-toggle]', '[data-companion-thread-composer] [data-composer-card]']) {
+    const edges = await edgesOf(win, `${thread}.querySelector('${part}')`);
+    // The session's button is as wide as its words: only its left edge is the column's.
+    const off = !edges || !chatEdges || Math.abs(edges[0] - chatEdges[0]) > 1 || (part !== '[data-thread-session-toggle]' && Math.abs(edges[1] - chatEdges[1]) > 1);
+    if (off) return `the paired thread's ${part} runs from ${String(edges)}, the chat's messages from ${String(chatEdges)}`;
+  }
   await js(`${thread}.querySelector('[data-thread-session-toggle]').click()`);
   if (!(await waitInPage(win, `!!${thread}?.querySelector('[data-job-thread-source="remote"]')`, 5_000))) return 'the paired companion’s thread did not read its session on Smoke Mac';
   await js(`(() => {
@@ -7477,7 +7537,12 @@ async function remoteJobThreadCheck(win: BrowserWindow, computerId: string): Pro
   const thread = (id: string) => `${chat}?.querySelector('[data-companion-thread=${JSON.stringify(id)}]')`;
   const openCard = async (id: string): Promise<boolean> => {
     await js(`${chat}?.querySelector('[data-inbox-earlier][aria-expanded="false"]')?.click()`);
-    if (!(await waitInPage(win, `!!${card(id)}?.offsetWidth`, 5_000))) return false;
+    if (!(await waitInPage(win, `!!${card(id)}?.offsetWidth`, 3_000))) {
+      // A job that is done (the one on a gone computer, read and with no state) is behind the Done chip.
+      await js(`${chat}?.querySelector('[data-inbox-count="done"][aria-pressed="false"]')?.click()`);
+      await js(`${chat}?.querySelector('[data-inbox-earlier][aria-expanded="false"]')?.click()`);
+      if (!(await waitInPage(win, `!!${card(id)}?.offsetWidth`, 5_000))) return false;
+    }
     await js(`${card(id)}.click()`);
     const toggle = `${thread(id)}?.querySelector('[data-thread-session-toggle]')`;
     if (!(await waitInPage(win, `!!${toggle}`, 3_000))) return false;
@@ -7485,6 +7550,7 @@ async function remoteJobThreadCheck(win: BrowserWindow, computerId: string): Pro
     return true;
   };
   const closeThread = async () => {
+    await js(`${chat}?.querySelector('[data-inbox-count="done"][aria-pressed="true"]')?.click()`);
     await js(`(${chat}?.querySelector('[data-companion-thread-back]') ?? ${card('general')})?.click()`);
     return waitInPage(win, `!${chat}?.querySelector('[data-companion-thread]')`, 3_000);
   };
@@ -7513,6 +7579,147 @@ async function remoteJobThreadCheck(win: BrowserWindow, computerId: string): Pro
   } finally {
     engine.send({ type: 'smokeCompanionJobs', name, remove: true });
     await waitInPage(win, `!${row}`, 5_000);
+  }
+}
+
+/**
+ * A companion's inbox with more jobs than it lists (the engine's `smokeCompanionJobs`, nothing starts): thirteen to
+ * review (ten today, three from days ago) and five done (three today, two older). The list shows what is still alive,
+ * with the chat with the companion first: no done job, "2 more today" in a footer row of its own under the rows, its
+ * text in line with theirs and whole inside the list once scrolled to the end, at the inbox's width and in a narrow
+ * one. Earlier is a section header that opens its rows under it, and ↓ goes on from today's rows into them. The Done
+ * chip lists the done jobs by day the same way. The list is a surface of its own beside the open chat, in light and dark.
+ */
+async function runInboxFooterStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const name = 'Ledger';
+  const now = Date.now();
+  const day = 86_400_000;
+  const cwd = join(tmpdir(), 'seshboard-smoke-ledger');
+  const job = (title: string, unread: boolean, updatedAt: number) => ({ id: randomUUID(), title, cwd, unread, startedByCompanion: name, updatedAt });
+  const jobs = [
+    ...Array.from({ length: 13 }, (_, i) => job(`Ledger job ${i + 1}`, true, i < 10 ? now - i * 60_000 : now - (i - 7) * day)),
+    ...Array.from({ length: 5 }, (_, i) => job(`Ledger done ${i + 1}`, false, i < 3 ? now - (i + 11) * 60_000 : now - (i + 2) * day)),
+  ];
+  const row = `document.querySelector('[data-companion-row="${name}"]')`;
+  const inbox = `document.querySelector('[data-current-session] [data-companion-inbox]')`;
+  const list = `${inbox}?.querySelector('[data-inbox-list]')`;
+  const column = `${inbox}?.closest('[data-inbox-column]')`;
+  const rows = `[...${inbox}.querySelectorAll('[data-inbox-threads] [data-inbox-thread]')]`;
+  const chip = `${inbox}.querySelector('[data-inbox-count="done"]')`;
+  // The footer and the Earlier header inside the list's visible box once it is scrolled to the end, lined up with the rows.
+  const placed = `(() => {
+    const list = ${list};
+    list.scrollTop = list.scrollHeight;
+    const box = list.getBoundingClientRect();
+    const rows = [...list.querySelectorAll('[data-inbox-threads] [data-inbox-thread]')];
+    const last = rows.at(-1).getBoundingClientRect();
+    const footer = list.querySelector('[data-inbox-footer]');
+    const more = footer?.querySelector('[data-inbox-more]');
+    const earlier = list.querySelector('[data-inbox-earlier]');
+    const threads = [...list.querySelectorAll('h3')].find((h) => h.textContent.startsWith('Threads'));
+    if (!footer || !more || !earlier || !threads) return 'no footer, Earlier or Threads header';
+    const f = footer.getBoundingClientRect(), e = earlier.getBoundingClientRect();
+    const inside = (r) => r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5 && r.left >= box.left - 0.5 && r.right <= box.right + 0.5;
+    if (!inside(f) || !inside(e)) return 'cut off: ' + JSON.stringify({ list: [box.top, box.bottom, box.left, box.right], footer: [f.top, f.bottom, f.left, f.right], earlier: [e.top, e.bottom] });
+    if (f.top < last.bottom + 2) return 'the footer has no room above it: ' + (f.top - last.bottom);
+    const textOf = (el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft);
+    const rowText = textOf(rows[0]);
+    if (Math.abs(textOf(more) - rowText) > 1) return 'More today is not in line with the rows: ' + textOf(more) + ' vs ' + rowText;
+    if (Math.abs(e.left - threads.getBoundingClientRect().left) > 1) return 'Earlier is not in line with Threads';
+    if (/·/.test(footer.textContent)) return 'the footer still has a dot';
+    return '';
+  })()`;
+  const [width, height] = win.getContentSize() as [number, number];
+  const scheme = preferences.get().colorScheme;
+  try {
+    await showSessionsList(win);
+    if (!(await js(`window.__smoke.summaries.seed(${JSON.stringify(jobs)})`))) return 'could not seed the stand-in jobs';
+    engine.send({ type: 'smokeCompanionJobs', name, jobs: jobs.map((j) => ({ sessionId: j.id, title: j.title })) });
+    if (!(await waitInPage(win, `!!${row}`, 8_000))) return `the companion ${name} has no row in the sidebar`;
+    await js(`${row}.click()`);
+    const ready = `${inbox}?.querySelector('[data-inbox-more]')?.innerText.trim() === '2 more today' && ${inbox}.querySelector('[data-inbox-earlier]')?.innerText.includes('3')`;
+    if (!(await waitInPage(win, ready, 8_000))) return `the inbox has no "2 more today" and Earlier · 3 (${String(await js(`${list}?.innerText.replace(/\\s+/g, ' ').slice(-200) ?? 'no list'`))})`;
+    const listed = (await js(`JSON.stringify(${rows}.map((r) => [r.dataset.inboxThread, r.dataset.inboxState]))`)) as string;
+    const shown = JSON.parse(listed) as Array<[string, string]>;
+    if (shown[0]?.[0] !== 'general') return `the chat with ${name} is not the first row: ${listed}`;
+    if (shown.some(([, state]) => state === 'done')) return `the list shows done jobs without a filter: ${listed}`;
+    if (shown.length !== 9) return `the list does not show General and eight jobs: ${listed}`;
+    const wide = (await js(placed)) as string;
+    if (wide) return `at the inbox's width, ${wide}`;
+    await shot(win, 'companion-inbox-footer.png');
+    await js(`Object.assign(${column}.style, { width: '330px', flex: 'none' })`);
+    await settle(win);
+    const narrow = (await js(placed)) as string;
+    if (narrow) return `in a 330px inbox, ${narrow}`;
+    await shot(win, 'companion-inbox-footer-narrow.png');
+    await js(`(() => { const c = ${column}; c.style.width = ''; c.style.flex = ''; })()`);
+    // Opened, Earlier's rows come under its header, not above it, and the keys go on into them.
+    await js(`${inbox}.querySelector('[data-inbox-earlier]').click()`);
+    const older = `[...${inbox}.querySelectorAll('[data-inbox-threads="earlier"] [data-inbox-thread]')]`;
+    if (!(await waitInPage(win, `${older}.length === 3 && !${inbox}.querySelector('[data-inbox-more]')`, 3_000))) return 'opening Earlier did not list its three jobs under it';
+    if (!(await js(`${inbox}.querySelector('[data-inbox-earlier]').getBoundingClientRect().bottom <= ${older}[0].getBoundingClientRect().top`))) return 'the Earlier header is not above its rows';
+    await js(`(() => { const today = [...${inbox}.querySelectorAll('[data-inbox-threads]:not([data-inbox-threads="earlier"]) [role=option]:enabled')].at(-1); today.focus(); today.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); })()`);
+    if (!(await js(`document.activeElement === ${older}[0]`))) return '↓ on the last of today’s rows did not go on to Earlier’s first';
+    await js(`(() => { const l = ${list}; l.scrollTop = l.scrollHeight; })()`);
+    await shot(win, 'companion-inbox-earlier-open.png');
+    await js(`${inbox}.querySelector('[data-inbox-earlier]').click()`);
+    if (!(await waitInPage(win, `${older}.length === 0`, 3_000))) return 'Earlier did not close again';
+    // Done is a chip like the others: it lists the done jobs, today's and then the older ones under Earlier.
+    if (!(await js(`!!${chip} && ${chip}.innerText.includes('3')`))) return `the list has no Done chip with today's three (${String(await js(`${chip}?.innerText ?? 'none'`))})`;
+    await js(`${chip}.click()`);
+    if (!(await waitInPage(win, `${chip}.getAttribute('aria-pressed') === 'true' && ${rows}.length === 3 && ${rows}.every((r) => r.dataset.inboxState === 'done') && ${inbox}.querySelector('[data-inbox-earlier]')?.innerText.includes('2')`, 3_000))) {
+      return `the Done chip did not list the three done today and Earlier · 2 (${String(await js(`JSON.stringify(${rows}.map((r) => [r.innerText.split('\\n')[0], r.dataset.inboxState]))`))})`;
+    }
+    await js(`${chip}.click()`);
+    if (!(await waitInPage(win, `${chip}.getAttribute('aria-pressed') === 'false' && ${rows}[0]?.dataset.inboxThread === 'general'`, 3_000))) return 'a second click on Done did not bring the list back';
+    // Beside the open chat, the list is a surface of its own, in light and in dark.
+    win.setContentSize(1600, height);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session] [data-general-thread]') && !!${column} && getComputedStyle(${column}).display !== 'none'`, 5_000))) return 'the chat with the companion did not open beside the list in a wide window';
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await setColorScheme(win, colorScheme);
+      const surfaces = (await js(`JSON.stringify([getComputedStyle(${inbox}).backgroundColor, getComputedStyle(document.querySelector('[data-current-session] [data-chat-column]')).backgroundColor, getComputedStyle(document.querySelector('[data-current-session] [data-general-thread]').closest('[data-current-session]')).backgroundColor])`)) as string;
+      const [listBg, chatBg, viewBg] = JSON.parse(surfaces) as string[];
+      const chatSurface = chatBg === 'rgba(0, 0, 0, 0)' ? viewBg : chatBg;
+      if (listBg === chatSurface) return `in ${colorScheme}, the list and the open chat have the same background (${listBg})`;
+      await shot(win, `companion-inbox-zones-${colorScheme}.png`);
+    }
+    // With a job's thread open beside the list, its message box and the chat's own sit at the same height: the same top
+    // and bottom at rest, and the same bottom while one grows with a second line.
+    const jobRow = `${inbox}.querySelector('[data-inbox-thread="${jobs[0]!.id}"]')`;
+    await js(`${jobRow}.click()`);
+    const pane = `document.querySelector('[data-current-session] [data-companion-thread="${jobs[0]!.id}"]')`;
+    if (!(await waitInPage(win, `!!${pane}?.querySelector('[data-composer-card]') && !!${inbox}.querySelector('[data-composer-card]')`, 5_000))) return 'a job’s thread did not open beside the list with its message box';
+    const boxes = `JSON.stringify([${inbox}, ${pane}].map((root) => { const r = root.querySelector('[data-composer-card]').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; }))`;
+    const level = async (when: string): Promise<string> => {
+      await settle(win);
+      const [[lt, lb], [rt, rb]] = JSON.parse((await js(boxes)) as string) as [[number, number], [number, number]];
+      if (Math.abs(lb - rb) > 1) return `${when}, the two message boxes end at different heights (list ${lt}–${lb}, thread ${rt}–${rb})`;
+      if (when === 'at rest' && Math.abs(lt - rt) > 1) return `${when}, the two message boxes start at different heights (list ${lt}–${lb}, thread ${rt}–${rb})`;
+      return '';
+    };
+    if (!(await js(`Math.abs(${inbox}.querySelector('[data-composer-card]').getBoundingClientRect().left - ${inbox}.querySelector('[data-inbox-threads] [data-inbox-thread]').getBoundingClientRect().left) <= 1`))) return 'the chat’s message box is not in line with the list’s rows';
+    const under = (await js(`${inbox}.getBoundingClientRect().bottom - ${inbox}.querySelector('[data-composer-root]').getBoundingClientRect().bottom`)) as number;
+    if (Math.abs(under - 12) > 1) return `the chat’s message box does not keep 12px under it (${under})`;
+    const rest = await level('at rest');
+    if (rest) return rest;
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await setColorScheme(win, colorScheme);
+      await shot(win, `companion-inbox-boxes-level-${colorScheme}.png`);
+    }
+    const threadBox = `${pane}.querySelector('textarea[data-composer]')`;
+    await js(`(() => { const box = ${threadBox}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'One line\\nand a second'); box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    const grown = await level('with two lines in the thread’s box');
+    await js(`(() => { const box = ${threadBox}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, ''); box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    if (grown) return grown;
+    return 'ok: alive jobs with General first, Done behind its chip, More today in its own row, Earlier a section, the list its own surface';
+  } finally {
+    updatePreferences({ colorScheme: scheme });
+    win.setContentSize(width, height);
+    await js(`(() => { const c = ${column}; if (c) { c.style.width = ''; c.style.flex = ''; } })()`);
+    engine.send({ type: 'smokeCompanionJobs', name, remove: true });
+    await waitInPage(win, `!${row}`, 5_000);
+    await js('window.__smoke.summaries.clear()');
   }
 }
 
@@ -7695,11 +7902,29 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (await js("Boolean(document.querySelector('[data-file-preview] button[aria-label=\"Open in editor\"], [data-file-preview] [data-file-preview-dock]'))")) return 'the preview of a file on the other computer offers Open in editor or Dock to the side';
   pressKey(win, 'Escape');
   if (!(await waitInPage(win, "!document.querySelector('[data-file-preview]')", 3_000))) return 'Esc did not close the preview of the other computer’s file';
+  // A file of its project too, by the relative path in the reply, of a type Seshboard doesn't know, at the line it names.
+  // Only what that computer opens is a link: not the .env in the same sentence, and not `handle`'s `/hooks/:id`.
+  const projectFile = '[data-remote-session] [data-session-file-link="load/peak.scn"]';
+  if (!(await waitInPage(win, `document.querySelector('${projectFile}')`, 5_000))) return 'a relative path to a file in the other computer’s project is not a link';
+  if (await js("Boolean(document.querySelector('[data-remote-session] [data-session-file-link$=\".env\"]'))")) return 'the .env of the other computer’s project is a link';
+  await js(`document.querySelector('${projectFile}').scrollIntoView({ block: 'center' })`);
+  await shot(win, 'remote-project-file-link.png');
+  await click(projectFile);
+  const projectSource = "document.querySelector('[data-file-preview][data-file-preview-kind=text] [data-file-preview-source]')";
+  if (!(await waitInPage(win, `${projectSource}?.innerText.includes('rate 120 per minute')`, 10_000))) {
+    return `the project file did not open in the preview: ${await js("document.querySelector('[data-file-preview]')?.innerText.replace(/\\s+/g, ' ').slice(0, 200) ?? 'no preview'")}`;
+  }
+  await shot(win, 'remote-project-file.png');
+  pressKey(win, 'Escape');
+  if (!(await waitInPage(win, "!document.querySelector('[data-file-preview]')", 3_000))) return 'Esc did not close the preview of the other computer’s project file';
 
   // 3a''. The image in the reply, from the session's scratchpad there, shows in the text and opens full size.
   const image = "document.querySelector('[data-remote-session] [data-transcript] [data-reply-image=\"loaded\"] img')";
   if (!(await waitInPage(win, `${image}?.naturalWidth === 960`, 10_000))) return `the image in the other computer's reply did not load: ${await js("document.querySelector('[data-remote-session] [data-reply-image]')?.outerHTML.slice(0, 300) ?? 'no image'")}`;
   await js(`${image}.scrollIntoView({ block: 'center' })`);
+  // And one of the session's project, by its path from there.
+  const projectImage = "document.querySelector('[data-remote-session] [data-transcript] [data-reply-image=\"loaded\"] img[alt=\"The load test\"]')";
+  if (!(await waitInPage(win, `${projectImage}?.naturalWidth === 960`, 10_000))) return 'the image of the other computer’s project did not load';
   await settle(win);
   await shot(win, 'computers-reply-image.png');
   await js(`${image}.closest('button').click()`);
@@ -11816,6 +12041,24 @@ async function runUnsentStep(win: BrowserWindow): Promise<string> {
 
   await waitInPage(win, "document.querySelector('[data-transcript-item]')", 5_000);
   return 'ok: pen, Draft line and "1 unsent" for a left message; the list jumped back with the caret at the end; Discard cleared the text, the pen and the chip';
+}
+
+/**
+ * ↑ in New session's empty box brings back the first message of a session started earlier, ↓ empties it again. Needs a
+ * folder (run while the projects step has one added); nothing is sent.
+ */
+async function runNewSessionHistoryStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const box = "document.querySelector('[data-new-session-view] [data-composer]')";
+  if (!(await waitInPage(win, `${box} && !${box}.disabled && ${box}.value === '' && Number(${box}.dataset.history) > 0`, 5_000))) return `New session's box is not ready: ${JSON.stringify(await js(`({ history: ${box}?.dataset.history, disabled: ${box}?.disabled, value: ${box}?.value.slice(0, 60) })`))}`;
+  const total = Number(await js(`${box}.dataset.history`));
+  await js(`${box}.focus()`);
+  pressKey(win, 'Up');
+  if (!(await waitInPage(win, `${box}.value !== ''`, 2_000))) return '↑ did not bring back an earlier message';
+  await settle(win);
+  pressKey(win, 'Down');
+  if (!(await waitInPage(win, `${box}.value === ''`, 2_000))) return '↓ did not empty the box again';
+  return `ok: ↑ brought back the newest of ${total} earlier first messages, ↓ emptied the box`;
 }
 
 /**
@@ -20310,7 +20553,14 @@ async function runQuickActionsStep(win: BrowserWindow): Promise<string> {
     await js("[...document.querySelectorAll('[data-stop-archive-confirm] button')].find((b) => b.innerText === 'Cancel').click()");
     if (!(await waitInPage(win, "!document.querySelector('[data-stop-archive-confirm]')", 2_000))) return 'Cancel did not close the question';
     if (!(await waitInPage(win, `(${list}.scrollTop = 0, ${inMainList(busy)})`, 1_000))) return 'Cancel archived the working session anyway';
-    working = 'a working session asked first';
+    // The same from inside the session: the palette's Mark as done asks first too.
+    await js(`${row(busy)}.click()`);
+    if (!(await runPaletteCommand(win, 'Mark as done', 'archive'))) return 'the palette has no Mark as done for the working session';
+    if (!(await waitInPage(win, "!!document.querySelector('[data-stop-archive-confirm]')", 2_000))) return 'Mark as done in a working session did not ask first';
+    await js("[...document.querySelectorAll('[data-stop-archive-confirm] button')].find((b) => b.innerText === 'Cancel').click()");
+    if (!(await waitInPage(win, `(${list}.scrollTop = 0, ${inMainList(busy)})`, 1_000))) return 'Cancel in the session archived the working session anyway';
+    await js(`${row(id)}.click()`);
+    working = 'a working session asked first, in the sidebar and in the session';
   } finally {
     unbusy();
   }
@@ -21663,6 +21913,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Needs the companion of the step above.
   await step('companions: Waiting for you, its links, how it works for you, Delete and a companion on Vibe', () => runCompanionsWorkStep(win, companionsDeps), { timeoutMs: 120_000 });
   await finishCompanionsSteps(win, companionsDeps);
+  await step('companions: the inbox lists alive jobs with its own chat first, Done behind its chip, More today in a footer and Earlier as a section', () => runInboxFooterStep(win), { timeoutMs: 60_000 });
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
   await step('compacting: the status stays after switching to another session and back', () => runCompactingStep(win));
@@ -21926,7 +22177,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: New session over a selection opens New session with the quote', runPhoneNewFromSelectionStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: a call Seshboard stopped has a card that says what to do on the computer', () => runPhoneBlockedStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a chart Claude drew shows in the conversation, cut off from the app', () => runPhoneVisualStep(shot), { timeoutMs: 75_000 });
-  await step('remote app on a phone: a path to a file Claude wrote opens in a sheet, and an image in the reply shows', () => runPhoneFileStep(shot), { timeoutMs: 75_000 });
+  await step('remote app on a phone: a path to a file Claude wrote and one of the project open in a sheet, and the images in the reply show', () => runPhoneFileStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, a model picked in Options shows in the accent colour', runPhoneOptionsStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, Start is dim while empty and ready with a task', runPhoneStartStep, { timeoutMs: 75_000 });

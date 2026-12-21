@@ -10,7 +10,7 @@ const there = createFileImageCache({ size: 40, maxAgeMs: 60_000 });
 
 /**
  * The image in a file as a data URL, through the engine (the renderer never loads `file://`), or through the other
- * computer for a file of its session (`remote`), which gives only images the session made. `error`: why it can't be read.
+ * computer for a file of its session (`remote`), which gives only images of its project and images the session made. `error`: why it can't be read.
  */
 export function useFileImage(path: string, remote: RemoteFileSession | null): { url: string | null; error: string | null } {
   const connection = useEngineConnection();

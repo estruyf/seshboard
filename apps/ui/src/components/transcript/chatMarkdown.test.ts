@@ -152,6 +152,17 @@ describe('what a reply may load', () => {
     expect(render('<img src="HTTPS://example.com/a.png">')).toContain('src="https://example.com/a.png"');
   });
 
+  it('keeps the Windows path of an image whole', () => {
+    const src = (text: string) => /<img[^>]* src="([^"]*)"/.exec(render(text))?.[1];
+    expect(src('![x](C:\\Users\\RUNNER~1\\Temp\\a.png)')).toBe('C:/Users/RUNNER~1/Temp/a.png');
+    expect(src('![x](<C:\\Users\\me\\my pictures\\a.png>)')).toBe('C:/Users/me/my%20pictures/a.png');
+    // Markdown takes a backslash before punctuation for an escape.
+    expect(src('- **See** ![x](D:\\repo\\.out\\_new\\-a.png "Title")')).toBe('D:/repo/.out/_new/-a.png');
+    expect(src('![x][shot]\n\n[shot]: C:\\repo\\_a.png')).toBe('C:/repo/_a.png');
+    expect(src('![x](C:\\\\repo\\\\a.png)')).toBe('C:/repo/a.png');
+    for (const share of ['\\\\host\\a.png', '\\\\\\\\host\\\\a.png', 'C:\\\\\\\\host\\\\a.png']) expect(src(`![x](${share})`) ?? '', share).toBe('');
+  });
+
   it('takes no keyboard, form or id attributes', () => {
     const html = render('<p tabindex="0" accesskey="x" id="root" aria-labelledby="root">a</p>\n\n<a href="https://example.com" tabindex="1" accesskey="k" action="x" method="post" enctype="t">b</a>');
     expect(html).not.toMatch(/tabindex|accesskey|id=|aria-labelledby|action|method|enctype/i);

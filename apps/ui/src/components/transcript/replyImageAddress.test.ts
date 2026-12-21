@@ -4,12 +4,21 @@ import { describe, expect, it, vi } from 'vitest';
 import { replyImageAddress } from './replyImageAddress.ts';
 
 // The image itself comes from the engine and opens in the lightbox, which need a window; what shows around it doesn't.
-const read = vi.hoisted(() => ({ result: { url: null as string | null, error: null as string | null } }));
-vi.mock('../filePreview/useFileImage.ts', () => ({ useFileImage: () => read.result }));
+const read = vi.hoisted(() => ({ result: { url: null as string | null, error: null as string | null }, asked: vi.fn() }));
+vi.mock('../filePreview/useFileImage.ts', () => ({
+  useFileImage: (path: string, remote: unknown) => {
+    read.asked(path, remote);
+    return read.result;
+  },
+}));
 vi.mock('./TranscriptImage.tsx', () => ({ TranscriptImage: ({ image }: { image: object }) => createElement('i', { 'data-image': JSON.stringify({ ...image, url: undefined }) }) }));
-vi.mock('./FileLink.tsx', async () => ({ SessionFolderContext: (await import('react')).createContext('/work/app') }));
+vi.mock('./FileLink.tsx', async () => {
+  const { createContext } = await import('react');
+  return { SessionFolderContext: createContext('/work/app'), ImageComputerContext: createContext(null), useAsksComputer: () => true };
+});
 
 const { InLinkContext, ReplyImage } = await import('./ReplyImage.tsx');
+const { ImageComputerContext } = await import('./FileLink.tsx');
 
 describe('replyImageAddress', () => {
   it('finds a file on this computer, a relative one in the session folder', () => {
@@ -48,5 +57,19 @@ describe('ReplyImage', () => {
     expect(html({ src: '/a/shot.png', alt: 'The menu' }, true)).toMatch(/^<img src="data:image\/png;base64,AAAA" alt="The menu"/);
     read.result = { url: null, error: 'Not found: /a/shot.png' };
     expect(html({ src: '/a/shot.png' })).toMatch(/data-tooltip="Not found: \/a\/shot\.png" data-reply-image="failed".*shot\.png/);
+  });
+
+  it('has the other computer read an image of a session there, never this one', () => {
+    const there = { computerId: 'work', sessionId: 's1' };
+    const onOther = (src: string) => renderToStaticMarkup(createElement(ImageComputerContext.Provider, { value: there }, createElement(ReplyImage, { src, alt: 'shot' })));
+    for (const [src, path] of [['/a/shot.png', '/a/shot.png'], ['C:/repo/my%20shot.png', 'C:/repo/my shot.png'], ['docs/shot.png', 'docs/shot.png']] as const) {
+      read.asked.mockClear();
+      onOther(src);
+      expect(read.asked.mock.calls).toEqual([[path, there]]);
+    }
+    read.asked.mockClear();
+    expect(onOther('')).toBe('<span class="text-muted">[shot]</span>');
+    expect(onOther('//host/a.png')).toBe('<span class="text-muted">[shot]</span>');
+    expect(read.asked).not.toHaveBeenCalled();
   });
 });
