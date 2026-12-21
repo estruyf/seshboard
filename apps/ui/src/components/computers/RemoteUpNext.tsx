@@ -1,6 +1,6 @@
 import { GripVertical, X, Zap } from 'lucide-react';
 import { Fragment, useEffect, useRef, type KeyboardEvent } from 'react';
-import { REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, withoutContext, type Computer, type Contract, type QueuedMessage, type RpcClient } from '@seshboard/protocol/client';
+import { REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, replyWords, withoutContext, type Computer, type Contract, type QueuedMessage, type RpcClient } from '@seshboard/protocol/client';
 import { matches } from '../../lib/shortcuts.ts';
 import { moveTarget } from '../../state/queue.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -72,7 +72,7 @@ export function RemoteUpNext({ client, computer, sessionId, queue, limited }: {
       )}
       <ul ref={listRef} className="grid max-h-[calc(5*1.75rem+4px)] grid-cols-[minmax(0,1fr)] gap-px overflow-x-hidden overflow-y-auto" aria-label="Messages waiting for Claude" data-queue-list>
         {queue.map((message, index) => {
-          const typed = withoutContext(message.text);
+          const typed = withoutContext(replyWords(message.text));
           const text = firstLine(typed);
           const attachments = attachmentLabel(message.attachments);
           const mark = canMove ? drag.markFor(message.id) : null;

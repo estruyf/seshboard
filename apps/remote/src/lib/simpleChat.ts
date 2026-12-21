@@ -1,4 +1,4 @@
-import { choicesInOrder, parseGithubBlocks, readThreads, simpleNotice, simplePrompt, simpleStream, withoutContext, type BlockedNotice, type PhoneJob, type PlainJob, type PlainPlaces, type RemoteCompanion, type SimpleQuestion, type SimpleRow, type SimpleSource } from '@seshboard/protocol/remote-client';
+import { bubbleQuote, choicesInOrder, parseGithubBlocks, readThreads, simpleNotice, simplePrompt, simpleStream, withoutContext, type BlockedNotice, type PhoneJob, type PlainJob, type PlainPlaces, type RemoteCompanion, type ReplyTarget, type SimpleQuestion, type SimpleRow, type SimpleSource } from '@seshboard/protocol/remote-client';
 import { chatItems, stepKey, threadJobs, type Results } from './chatItems.ts';
 import { phoneJobState } from './companionReplies.ts';
 import type { TranscriptItem } from './steps.ts';
@@ -12,12 +12,12 @@ import type { TranscriptItem } from './steps.ts';
 export type SimplePhoneItem = TranscriptItem | { kind: 'blocked'; key: string; notice: BlockedNotice };
 export type SimplePhoneRow = SimpleRow<SimplePhoneItem>;
 
-/** What your message says in its bubble: your words, without what Seshboard put around them. Null for one that isn't yours. */
-export function simpleWords(item: Extract<TranscriptItem, { kind: 'message' }>): { text: string; pictures: number; attached: string[] } | null {
+/** What your message says in its bubble: your words, without what Seshboard put around them, and the message they answer. Null for one that isn't yours. */
+export function simpleWords(item: Extract<TranscriptItem, { kind: 'message' }>): { text: string; pictures: number; attached: string[]; quote: ReplyTarget | null; /** As it went out, for a reply to it. */ sent: string } | null {
   const raw = item.message.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
   const said = simplePrompt(raw);
   if (said === null) return null;
-  return { text: withoutContext(said), pictures: item.message.blocks.filter((b) => b.type === 'image').length, attached: parseGithubBlocks(said).blocks.map((b) => `#${b.number} ${b.title}`) };
+  return { text: withoutContext(said), pictures: item.message.blocks.filter((b) => b.type === 'image').length, attached: parseGithubBlocks(said).blocks.map((b) => `#${b.number} ${b.title}`), quote: bubbleQuote(raw), sent: raw };
 }
 
 /** An item as the stream takes it; a run gives one per step, so each call can be a job, a question or a canvas's change. */

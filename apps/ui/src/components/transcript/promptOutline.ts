@@ -1,3 +1,4 @@
+import { replyWords } from '@seshboard/protocol/client';
 import type { DisplayItem, RenderItem } from './displayItems.ts';
 
 // The prompt outline: a rail beside the conversation with a mark for each of your prompts. Everything here is
@@ -38,7 +39,7 @@ export interface OutlinePrompt {
 export function outlinePrompts(items: readonly RenderItem[]): OutlinePrompt[] {
   const prompts: OutlinePrompt[] = [];
   items.forEach((item, index) => {
-    if (isPrompt(item)) prompts.push({ key: item.key, index, text: item.text, at: item.at, hasImage: item.images.length > 0, images: item.images.length });
+    if (isPrompt(item)) prompts.push({ key: item.key, index, text: replyWords(item.text), at: item.at, hasImage: item.images.length > 0, images: item.images.length });
   });
   return prompts;
 }

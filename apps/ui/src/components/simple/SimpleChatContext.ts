@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { CanvasChangeCall, PlainJob, PlainPlaces, SimpleQuestion } from '@seshboard/protocol/client';
+import type { CanvasChangeCall, PlainJob, PlainPlaces, ReplyTarget, SimpleQuestion } from '@seshboard/protocol/client';
 import type { ReactNode } from 'react';
 import type { AvatarCompanion } from '../companions/CompanionAvatarView.tsx';
 
@@ -16,11 +16,17 @@ export interface SimpleJob extends PlainJob {
 export interface SimpleChatValue {
   /** Whose chat it is; null in a plain session, which has no face. */
   companion: AvatarCompanion | null;
+  /** Who answers in a plain session: Claude, or another provider's agent. */
+  agent: string;
   places: PlainPlaces;
   /** It is on a turn now: Retry and the suggested reply wait. */
   working: boolean;
   /** Sends a message as if you typed it. */
   send(text: string): void;
+  /** Puts a message over the box to reply to it; null where there is no box to write in. */
+  reply: ((to: ReplyTarget) => void) | null;
+  /** What a click on a quote does: goes to its message and flashes it. Null for one this chat doesn't have. */
+  jumpTo(key: string): (() => void) | null;
   /** The turns opened with Details, and opening or closing one. */
   opened: ReadonlySet<string>;
   toggleTurn(turn: string): void;

@@ -171,6 +171,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'sessionNote.ts',
   'sideQuestionConstants.ts',
   'simpleChat.ts',
+  'simpleReply.ts',
   'sitePages.ts',
   'skimMarks.ts',
   'streamBlock.ts',

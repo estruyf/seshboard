@@ -744,6 +744,11 @@ const setUpNext = (sessionId: string, queue: QueuedMessage[]) => {
 const deliver = (sessionId: string, message: string): string => {
   const uuid = `sent-${Date.now()}`;
   suggestions.delete(sessionId);
+  // Coach's chat keeps what you send, so a reply shows with its quote.
+  if (sessionId === COACH_CHAT) {
+    coachSays({ ...text(uuid, 'user', message, 0), timestamp: Date.now() }, { ...text(`${uuid}-reply`, 'assistant', 'Noted.', 0), timestamp: Date.now() });
+    return uuid;
+  }
   for (const listener of watchers.get(sessionId) ?? []) listener({ sessionId, mode: 'append', messages: [text(uuid, 'user', message, 0)], error: null } as TranscriptUpdate);
   streamReply(sessionId);
   return uuid;
@@ -792,14 +797,18 @@ const setCoach = (on: boolean) => {
     PROJECTS.push(coachProject);
   }
 };
+/** Adds to its chat, for everyone who has it open. */
+const coachSays = (...added: TranscriptMessage[]) => {
+  coachMessages.push(...added);
+  for (const listener of watchers.get(COACH_CHAT) ?? []) listener({ sessionId: COACH_CHAT, mode: 'append', messages: added, error: null } as TranscriptUpdate);
+};
 /** Your answer to its question is a message in its chat, and it says something back. */
 const coachAnswered = (choice: string) => {
   const at = Date.now();
   const line = (uuid: string, role: 'user' | 'assistant', body: string): TranscriptMessage => ({ ...text(uuid, role, body, 0), timestamp: at });
   const added = [line(`c0-answer-${at}`, 'user', `Answer to “How long do you want to ride on Sunday?”: ${choice}`), line(`c0-reply-${at}`, 'assistant', `${choice} it is. I’ll keep it flat.`)];
-  coachMessages.push(...added);
   suggestions.set(COACH_CHAT, 'Thanks, put it in the week');
-  for (const listener of watchers.get(COACH_CHAT) ?? []) listener({ sessionId: COACH_CHAT, mode: 'append', messages: added, error: null } as TranscriptUpdate);
+  coachSays(...added);
 };
 const demoSeen: Record<string, number> = {};
 const demoRelays: import('@seshboard/protocol').CompanionRelay[] = [];

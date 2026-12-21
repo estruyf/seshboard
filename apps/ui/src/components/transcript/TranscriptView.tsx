@@ -7,7 +7,7 @@ import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, simpleQuestions, type CanvasChangeCall, type CanvasChangeStep, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun } from '@seshboard/protocol/client';
+import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, bubbleQuote, replyPrompt, replyWords, simpleQuestions, type CanvasChangeCall, type CanvasChangeStep, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type ReplyTarget, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
@@ -144,7 +144,7 @@ import { useRows } from '../../state/rowsStore.ts';
 import { threadJobs } from '../companions/chatItems.ts';
 import { jobGroupEntries } from '../../state/jobGroupEntries.ts';
 import { chatJobs, jumpTarget, relayItem, stepHighlight } from '../companions/companionReplyState.ts';
-import { CompanionChatContext, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
+import { ReplyStrip, CompanionChatContext, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
 import { CHAT_COLUMN, CHAT_COLUMN_ROW, COMPANION_CHAT_INSET, COMPANION_SCROLL } from './chatColumn.ts';
 import { COMPANION_COMPOSER_FOOT, COMPOSER_AREA, threadBesideWidth, threadRoomOf } from '../companions/companionChatLayout.ts';
 import { chatRoom } from '../detailed/chatRoom.ts';
@@ -1805,7 +1805,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     container: scrollRef,
     textOf: (key) => {
       const item = items.find((i) => i.key === key);
-      return item && (item.kind === 'user' || item.kind === 'text') ? item.text : null;
+      return item && (item.kind === 'user' || item.kind === 'text') ? (item.kind === 'user' ? replyWords(item.text) : item.text) : null;
     },
     onRemember: (text, from) => usePaletteBus.getState().showDialog({ kind: 'remember', text, from, sessionId, root: projectRoot }),
     onQuote: (text) => useDrafts.getState().requestQuote(sessionId, text),
@@ -1883,12 +1883,13 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
    * back, or a fork, goes through the focus limit's gate; answering a session that already counts never
    * does. `ungated`: finishing work (commit, compact), which the limit never stands in the way of.
    * `mode`: what the message does while Claude is working (queue it, steer, or stop and send now).
+   * `to`: the message it answers, quoted in the prompt; one for another companion goes there without it.
    */
-  const send = async (text: string, attachments: ImageAttachment[], fork = false, ungated = false, mode?: SendMode): Promise<void | false> => {
+  const send = async (typed: string, attachments: ImageAttachment[], fork = false, ungated = false, mode?: SendMode, to: ReplyTarget | null = null): Promise<void | false> => {
     if (!client) throw new Error('Not connected to the engine');
     // `@Nova …`: the message goes to that companion, with this session linked, not to this session's agent (#424).
     const { status: computerStatus, lists: computerLists } = useComputers.getState();
-    const addressed = fork ? null : companionAddressIn(text, useCompanions.getState().companions, sessionId, remoteCompanionEntries(computerStatus?.computers ?? [], computerLists));
+    const addressed = fork ? null : companionAddressIn(typed, useCompanions.getState().companions, sessionId, remoteCompanionEntries(computerStatus?.computers ?? [], computerLists));
     // `@Innie@involv-elio …`: to a companion on another computer, in its chat there, with this session's brief.
     if (addressed?.companion.computer) {
       const { companion } = addressed;
@@ -1928,7 +1929,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       }
       return;
     }
-    const typedFast = !otherProvider && !fork && attachments.length === 0 ? fastCommand(text) : null;
+    const typedFast = !otherProvider && !fork && attachments.length === 0 ? fastCommand(typed) : null;
     if (typedFast) {
       if (!activeHost) {
         setActionError('Fast mode can be turned on once this session runs. Send a message first.');
@@ -1941,6 +1942,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       await client.call('session.setFastMode', { sessionId, on: typedFast === 'toggle' ? fastModeFace(activeHost).next : typedFast === 'on' });
       return;
     }
+    const text = replyPrompt(to, typed);
     if (restart) {
       // The engine can't resume a session it has no transcript or folder for: start it again, and show the new one.
       const outcome = await startNewSession(
@@ -1990,8 +1992,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     if (!client) return false;
     const { message } = await client.call('session.queue.remove', { sessionId, id });
     if (!message) return false;
+    // In Simple chat a reply comes back as one: its quote over the box, your words in it.
+    const quoted = simple ? bubbleQuote(message.text) : null;
+    if (quoted) useCompanionReplies.getState().setReplyTo(sessionId, quoted);
     const draft = useDrafts.getState().drafts[sessionId];
-    const merged = mergeIntoBox({ text: draft?.text ?? '', attachments: draft?.attachments ?? [] }, backInBox(message.text, message.attachments));
+    const merged = mergeIntoBox({ text: draft?.text ?? '', attachments: draft?.attachments ?? [] }, backInBox(quoted ? replyWords(message.text) : message.text, message.attachments));
     presetBox(merged.text, merged.attachments);
     return true;
   };
@@ -2014,7 +2019,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             undo: () => {
               // Still working: back in its place. Otherwise it would go at once, so it returns to the message box instead.
               if (!running) {
-                const back = backInBox(removed.text, removed.attachments);
+                const quoted = simple ? bubbleQuote(removed.text) : null;
+                if (quoted) useCompanionReplies.getState().setReplyTo(sessionId, quoted);
+                const back = backInBox(quoted ? replyWords(removed.text) : removed.text, removed.attachments);
                 return presetBox(back.text, back.attachments);
               }
               void client
@@ -2367,8 +2374,20 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const boxLinks = useMemo(() => ({ sessionId, root: projectRoot }), [sessionId, projectRoot]);
   const boxGithub = useMemo(() => ({ root: options.projectActions ? projectRoot : null }), [options.projectActions, projectRoot]);
   const boxStatus = useMemo(() => <ModFooterChips sessionId={sessionId} profileId={profileId} />, [sessionId, profileId]);
+  // Simple chat: the message you reply to, over the box.
+  const simpleReply = useCompanionReplies((s) => (simple ? (s.replyTo.get(sessionId) ?? null) : null));
+  const replyJumps = simpleReply?.key != null && (simpleView?.bubbles.has(simpleReply.key) ?? false);
+  const jumpToQuoted = useCallback((key: string) => useCompanionReplies.getState().jumpTo(sessionId, key), [sessionId]);
+  const boxReply = useMemo(
+    () => simpleReply && <ReplyStrip to={simpleReply} companion={chatCompanion} agent={agentName} onJump={replyJumps ? jumpToQuoted : undefined} onCancel={() => (useCompanionReplies.getState().setReplyTo(sessionId, null), useDrafts.getState().requestFocus(sessionId))} />,
+    [simpleReply, chatCompanion, agentName, replyJumps, jumpToQuoted, sessionId],
+  );
   const submitGeneral = async (text: string, attachments: ImageAttachment[], mode: SendMode, fork = false) => {
-    return send(toRun(text), attachments, fork, false, mode);
+    const to = simpleReply;
+    const sent = await send(toRun(text), attachments, fork, false, mode, to);
+    // Another message picked while it was on its way stays over the box.
+    if (sent !== false && to && useCompanionReplies.getState().replyTo.get(sessionId) === to) useCompanionReplies.getState().setReplyTo(sessionId, null);
+    return sent;
   };
   const submitBox = useStableCallback((text: string, attachments: ImageAttachment[]) => submitGeneral(text, attachments, whileWorking, openElsewhere));
   const submitNow = useStableCallback((text: string, attachments: ImageAttachment[]) => submitGeneral(text, attachments, 'now'));
@@ -2400,6 +2419,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const openAskInBox = useStableCallback(() => void openAsk(client, sessionId));
   const boxAsk = useMemo(() => (canAsk ? { onAsk: askInBox, onOpen: openAskInBox, open: ask.open, ready: ask.ready } : undefined), [canAsk, askInBox, openAskInBox, ask.open, ask.ready]);
   const escapeBox = useStableCallback(() => {
+    // In Simple chat Esc first takes the message you reply to off the box.
+    if (simpleReply) {
+      useCompanionReplies.getState().setReplyTo(sessionId, null);
+      return true;
+    }
     // In a companion's chat Esc takes the highlight off.
     if (chatCompanion && useCompanionReplies.getState().highlights.has(sessionId)) {
       useCompanionReplies.getState().setHighlight(sessionId, null);
@@ -2779,6 +2803,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                       : undefined
                   }
                   onSubmit={submitBox}
+                  top={boxReply}
                   secondary={boxSecondary}
                   others={boxOthers}
                   onRecallQueued={recallQueued}
@@ -2833,9 +2858,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     ? null
     : {
         companion: chatCompanion,
+        agent: agentName,
         places: simplePlaces,
         working: running,
         send: sendSimple,
+        reply: otherProvider && readOnly ? null : (to) => (useCompanionReplies.getState().setReplyTo(sessionId, to), useDrafts.getState().requestFocus(sessionId)),
+        jumpTo: (key) => (simpleView?.bubbles.has(key) ? () => jumpToQuoted(key) : null),
         opened: openTurns.opened,
         toggleTurn,
         suggestion,
@@ -3382,7 +3410,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 const result = await client!.call('session.rewind', { sessionId, messageUuid: rewinding.uuid, dryRun: false });
                 if (!result.canRewind) throw new Error(result.error ?? 'Could not undo the changes');
                 // The message left the conversation: it waits in the box, to send again or change.
-                if (rewindsConversation && rewinding.text) useDrafts.getState().requestQuote(sessionId, rewinding.text, { plain: true });
+                if (rewindsConversation && rewinding.text) useDrafts.getState().requestQuote(sessionId, replyWords(rewinding.text), { plain: true });
               }}
               onClose={() => setRewinding(null)}
             />

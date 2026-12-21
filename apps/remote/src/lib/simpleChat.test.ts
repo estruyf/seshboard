@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CANVAS_RETURNED } from '@seshboard/protocol/client';
-import { suggestionRow, type RemoteCompanion, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import { replyPrompt, replyToBubble, suggestionRow, type RemoteCompanion, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import { phoneJobs } from './companionReplies.ts';
 import { simplePhoneGap, simplePhoneJob, simplePhoneRows, simpleTurnItems, simpleWords, type SimplePhoneOptions, type SimplePhoneRow } from './simpleChat.ts';
 import type { TranscriptItem, ToolUse } from './steps.ts';
@@ -62,7 +62,15 @@ describe('Simple chat on the phone', () => {
 
   it('shows only your words in your bubble', () => {
     const words = (item: TranscriptItem) => item.kind === 'message' && simpleWords(item);
-    expect(words(message('m1', 'Answer to “Which one?”: Sweet spot', 1))).toEqual({ text: 'Sweet spot', pictures: 1, attached: [] });
+    expect(words(message('m1', 'Answer to “Which one?”: Sweet spot', 1))).toMatchObject({ text: 'Sweet spot', pictures: 1, attached: [], quote: null });
+  });
+
+  it('says which message yours answers, without the marker in your words', () => {
+    const sent = replyPrompt(replyToBubble({ key: 'a3', side: 'companion', text: 'A **good** one.' }), 'Thanks!');
+    const item = message('m4', sent);
+    expect(item.kind === 'message' && simpleWords(item)).toEqual({ text: 'Thanks!', pictures: 0, attached: [], quote: { key: 'a3', who: 'companion', job: null, excerpt: 'A good one.' }, sent });
+    // A reply to that reply quotes its words, not its quote.
+    expect(replyToBubble({ key: 'm4', side: 'you', text: sent }).excerpt).toBe('Thanks!');
   });
 
   it('keeps one side’s bubbles close together', () => {

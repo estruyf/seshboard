@@ -1,6 +1,7 @@
-import { useMemo, type ReactNode } from 'react';
-import { isQueuedJob, readThreads, simplePrompt, simpleQuestions, VISUAL_TOOL, type CompanionCard, type Computer, type Contract, type PlainPlaces, type RemoteCompanion, type RemoteMessage, type RemoteSession, type RpcClient } from '@seshboard/protocol/client';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { agentName, isQueuedJob, readThreads, simplePrompt, simpleQuestions, VISUAL_TOOL, type CompanionCard, type Computer, type Contract, type PlainPlaces, type RemoteCompanion, type ReplyTarget, type RemoteMessage, type RemoteSession, type RpcClient } from '@seshboard/protocol/client';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
+import { toast } from '../../state/toastStore.ts';
 import { CanvasChangeCard } from '../canvas/CanvasChangeCard.tsx';
 import { chatItems } from '../companions/chatItems.ts';
 import { CompanionCardView } from '../companions/CompanionCardView.tsx';
@@ -22,9 +23,9 @@ import { RemoteVisual } from '../transcript/RemoteVisual.tsx';
 
 /**
  * Simple chat for a session on another computer: the same rows as a chat here (`simpleItems`), drawn as remote text and
- * answered there. Null in Detailed.
+ * answered there. Null in Detailed. A quote goes to its message, reading older ones first when it isn't here yet.
  */
-export function useRemoteSimpleChat({ on, client, computer, session, rowId, companion, messages, items, cards, jobs, working, send }: {
+export function useRemoteSimpleChat({ on, client, computer, session, rowId, companion, messages, items, cards, jobs, working, send, reply, scroller, atBottom, loadEarlier }: {
   on: boolean;
   client: RpcClient<Contract>;
   computer: Computer;
@@ -37,6 +38,13 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
   jobs: RemoteSimpleJobs | null;
   working: boolean;
   send(text: string): void;
+  /** Puts a message over the box; null where there is none. */
+  reply: ((to: ReplyTarget) => void) | null;
+  scroller: RefObject<HTMLElement | null>;
+  /** Whether the view follows the newest message: a jump lets go of it. */
+  atBottom: RefObject<boolean>;
+  /** Reads the messages before these; null when there are none. */
+  loadEarlier: (() => Promise<void>) | null;
 }): { value: SimpleChatValue; rows: ReactNode } | null {
   const turns = useOpenTurns(rowId);
   const toggleTurn = useStableCallback(turns.toggle);
@@ -56,6 +64,42 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
     });
   }, [on, items, cards, messages, places, turns.opened, model]);
   const suggestion = useSuggestion(view, session.suggestion);
+  // A quote you clicked: its message, looked for until it is on screen, and the one that flashes.
+  const [wanted, setWanted] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  /** The oldest message when older ones were last asked for: they are asked for once per page. */
+  const asked = useRef<string | null>(null);
+  const seek = useEffectEvent(() => {
+    if (!wanted || !view) return;
+    if (view.bubbles.has(wanted)) {
+      setWanted(null);
+      atBottom.current = false;
+      // The same message again flashes again: the class goes, then comes back.
+      setFlash(null);
+      requestAnimationFrame(() => {
+        scroller.current?.querySelector(`[data-chat-row="${CSS.escape(wanted)}"]`)?.scrollIntoView({ block: 'center' });
+        setFlash(wanted);
+      });
+      return;
+    }
+    const first = messages[0]?.uuid;
+    if (!first || !loadEarlier || items.some((item) => item.key === wanted)) {
+      setWanted(null);
+      toast('That message is no longer in this chat');
+    } else if (asked.current !== first) {
+      asked.current = first;
+      loadEarlier().catch((e: Error) => {
+        setWanted(null);
+        toast(e.message);
+      });
+    }
+  });
+  useEffect(() => seek(), [wanted, view]);
+  useEffect(() => {
+    if (!flash) return;
+    const timer = setTimeout(() => setFlash(null), 1_200);
+    return () => clearTimeout(timer);
+  }, [flash]);
   if (!view) return null;
 
   const now = Date.now();
@@ -70,9 +114,19 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
   };
   const value: SimpleChatValue = {
     companion: companion && cardCompanionOf(companion),
+    agent: agentName(session.provider),
     places,
     working,
     send,
+    reply,
+    // One that is loaded but isn't a bubble (a step of its work) has nothing to go to.
+    jumpTo: (key) =>
+      view.bubbles.has(key) || (loadEarlier && !items.some((item) => item.key === key))
+        ? () => {
+            asked.current = null;
+            setWanted(key);
+          }
+        : null,
     opened: turns.opened,
     toggleTurn,
     suggestion,
@@ -105,7 +159,7 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
       const text = item.kind === 'command' ? `${item.name} ${item.args}`.trim() : (simplePrompt(item.text) ?? item.text);
       const pictures = item.kind === 'user' ? item.images.length : 0;
       return (
-        <SimpleBubble row={bubble} text={text}>
+        <SimpleBubble row={bubble} text={text} {...(item.kind === 'user' ? { sent: item.text, pictures } : {})}>
           {/* Its pictures stay on that computer. */}
           {pictures > 0 && <p className="text-ui italic">{pictures === 1 ? 'A picture' : `${pictures} pictures`}</p>}
           {text && <RemoteText text={text} />}
@@ -130,7 +184,7 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
   return {
     value,
     rows: view.items.map((item, i) => (
-      <div key={item.key} className={`min-w-0 ${simpleGap(item, view, view.items[i - 1])}`} data-item-kind={item.kind}>
+      <div key={item.key} className={`min-w-0 ${simpleGap(item, view, view.items[i - 1])} ${flash === item.key ? 'reply-flash' : ''}`} data-item-kind={item.kind} data-chat-row={item.key}>
         {render(item)}
       </div>
     )),

@@ -67,5 +67,6 @@ export { jobPrLabel, type JobPr } from './jobPr.ts';
 export { CHAT_STYLE_TEXT, COMPANION_TABS, type ChatStyle, type CompanionTab } from './companionChat.ts';
 export type { CanvasChange, CanvasChangeLine, CanvasChangeStep } from './canvasChange.ts';
 export * from './simpleChat.ts';
+export * from './simpleReply.ts';
 export * from './companionAsks.ts';
 export * from './companionWaiting.ts';

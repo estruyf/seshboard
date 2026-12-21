@@ -1,6 +1,6 @@
 import { GripVertical, Pencil, Play, X, Zap } from 'lucide-react';
 import { Fragment, memo, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { withoutContext, type QueuedMessage, type SessionHostInfo } from '@seshboard/protocol/client';
+import { replyWords, withoutContext, type QueuedMessage, type SessionHostInfo } from '@seshboard/protocol/client';
 import { matches } from '../../lib/shortcuts.ts';
 import { moveTarget } from '../../state/queue.ts';
 import { useMidTurnReply } from '../../state/midTurnReplies.ts';
@@ -157,7 +157,7 @@ export const UpNext = memo(function UpNext({
       >
         {queue.map((message, index) => {
           // A linked session's stub isn't something you typed: the row shows your words only.
-          const typed = withoutContext(message.text);
+          const typed = withoutContext(replyWords(message.text));
           const text = firstLine(typed);
           const attachments = attachmentLabel(message.attachments);
           const mark = drag.markFor(message.id);

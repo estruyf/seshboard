@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply } from '@seshboard/protocol/remote-client';
-import { companionPhoneJobs, phoneCardLine, phoneJobs, phoneJobSteps, phoneKeyOf, phoneMoveOn, phoneStartedLine, phoneThreadMessage, phoneThreadSend, swipeReplies } from './companionReplies.ts';
+import { companionPhoneJobs, phoneCardLine, phoneJobs, phoneJobSteps, phoneKeyOf, phoneMoveOn, phoneStartedLine, phoneThreadMessage, phoneThreadSend, swipeAxis, swipeReplies } from './companionReplies.ts';
 
 describe('replying on the phone', () => {
   it('replies on a swipe to the right that goes far enough, not on a scroll', () => {
@@ -8,6 +8,14 @@ describe('replying on the phone', () => {
     expect(swipeReplies(40, 0)).toBe(false);
     expect(swipeReplies(70, 60)).toBe(false);
     expect(swipeReplies(-80, 0)).toBe(false);
+  });
+
+  it('follows a finger that goes right, and leaves a scroll and a long press alone', () => {
+    expect(swipeAxis(5, 3)).toBeNull();
+    expect(swipeAxis(12, 4)).toBe('x');
+    expect(swipeAxis(12, 12)).toBe('y');
+    expect(swipeAxis(-20, 0)).toBe('y');
+    expect(swipeAxis(12, 0, 500)).toBe('y');
   });
 });
 

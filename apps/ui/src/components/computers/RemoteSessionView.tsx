@@ -118,7 +118,7 @@ import { approvalTextOf, newSessionOnFromSelection, remoteSessionEntries, respon
 import { paneHandle, paneHeader, remoteLine, type PaneProps } from './ComputerView.tsx';
 import { PaneClose } from '../split/PaneClose.tsx';
 import { RemoteTriggerOriginBar } from '../triggers/TriggerOriginBar.tsx';
-import { parseCompanionReply, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_WORK } from '@seshboard/protocol/client';
+import { bubbleQuote, parseCompanionReply, replyPrompt, replyWords, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_WORK, type ReplyTarget } from '@seshboard/protocol/client';
 import { COMPANION_HEADER } from '../companions/CompanionHeader.tsx';
 import { JobCrumb } from '../companions/CompanionCrumb.tsx';
 import { useRemoteCompanionHeader } from './RemoteCompanionHeader.tsx';
@@ -127,7 +127,8 @@ import { useRemoteDetailed, type RemoteThreadDraft } from './useRemoteDetailed.t
 import { remoteRowOf, type RemoteRow } from './remoteJobs.ts';
 import { chatSide } from '../companions/companionChatLayout.ts';
 import { TranscriptItem } from '../transcript/TranscriptItem.tsx';
-import { RelayRow } from '../companions/CompanionReplyParts.tsx';
+import { RelayRow, ReplyQuote, ReplyStrip } from '../companions/CompanionReplyParts.tsx';
+import { useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { tabPanelId } from '../detailed/CompanionTabs.tsx';
 import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
 import { saidOf } from '../detailed/detailedModel.ts';
@@ -272,10 +273,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [messages, streaming, prompts.length]);
 
-  const loadEarlier = () => {
+  const loadEarlier = async () => {
     const first = messages[0];
     if (!first) return;
-    void callComputer(client, id, 'transcript.get', { sessionId: session.id, before: first.uuid, limit: PAGE }).then((page) => {
+    await callComputer(client, id, 'transcript.get', { sessionId: session.id, before: first.uuid, limit: PAGE }).then((page) => {
       atBottom.current = false;
       setMessages((m) => prependMessages(m, page.messages));
       setHasMore(page.hasMore);
@@ -631,7 +632,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     container: scroller,
     textOf: (key) => {
       const item = items.find((i) => i.key === key);
-      return item && (item.kind === 'user' || item.kind === 'text') ? item.text : null;
+      return item && (item.kind === 'user' || item.kind === 'text') ? (item.kind === 'user' ? replyWords(item.text) : item.text) : null;
     },
     onQuote: (text) => useDrafts.getState().requestQuote(draftKey, text),
     // New session for that computer, in this session's project (a companion's chat there has none to offer).
@@ -676,11 +677,12 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     ) : item.kind === 'user' ? (
       <div key={item.key} className={flat ? '' : 'flex flex-col items-end'}>
         <div className={`group/message relative min-w-0 ${flat ? '' : YOUR_BUBBLE}`} data-prompt-bubble data-remember-from="user" data-message-key={item.key} data-tooltip={item.at !== null ? sentLine(item.at, item.device) : undefined}>
+          <RowQuote text={item.text} companion={cardCompanion} agent={agentName(session.provider)} />
           <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
-            <LinkedText text={item.text} />
+            <LinkedText text={replyWords(item.text)} />
           </ClampedPrompt>
           {item.device && <p className="mt-1 text-meta text-faint">from {item.device}</p>}
-          <MessageToolbar itemKey={item.key} kind="user" text={item.text} copyOnly />
+          <MessageToolbar itemKey={item.key} kind="user" text={replyWords(item.text)} copyOnly />
         </div>
         <MidTurnReplyNote messageUuid={messageUuid(item.key)} />
       </div>
@@ -786,7 +788,44 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     atBottom.current = true;
     void callComputer(client, id, 'session.send', { sessionId: session.id, text, mode: 'queue', images: [] }).catch((e: Error) => toast(e.message));
   });
-  const simpleChat = useRemoteSimpleChat({ on: simple, client, computer, session, rowId, companion, messages, items: display.items, cards: companionCards, jobs: detailed?.simple ?? null, working, send: sendSimple });
+  // Simple chat: the message you reply to, over the box.
+  const replyingTo = useCompanionReplies((s) => (simple ? (s.replyTo.get(rowId) ?? null) : null));
+  const replyHere = (to: ReplyTarget | null) => {
+    useCompanionReplies.getState().setReplyTo(rowId, to);
+    useDrafts.getState().requestFocus(draftKey);
+  };
+  const simpleChat = useRemoteSimpleChat({
+    on: simple,
+    client,
+    computer,
+    session,
+    rowId,
+    companion,
+    messages,
+    items: display.items,
+    cards: companionCards,
+    jobs: detailed?.simple ?? null,
+    working,
+    send: sendSimple,
+    reply: session.readOnly ? null : replyHere,
+    scroller,
+    atBottom,
+    loadEarlier: hasMore && connected ? loadEarlier : null,
+  });
+  const quoting: RemoteQuoting | undefined = replyingTo
+    ? {
+        strip: <ReplyStrip to={replyingTo} companion={cardCompanion} agent={agentName(session.provider)} onJump={simpleChat?.value.jumpTo(replyingTo.key!) ?? undefined} onCancel={() => replyHere(null)} />,
+        prompt: (text) => replyPrompt(replyingTo, text),
+        sent: () => {
+          // Another message picked while it was on its way stays over the box.
+          if (useCompanionReplies.getState().replyTo.get(rowId) === replyingTo) useCompanionReplies.getState().setReplyTo(rowId, null);
+          // You replied from further up: down to your answer.
+          atBottom.current = true;
+          scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+        },
+        cancel: () => replyHere(null),
+      }
+    : undefined;
 
   return (
     <VisualHostContext.Provider value={visualHost}>
@@ -893,7 +932,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
               </p>
             )}
             {hasMore && (
-              <Button variant="quiet" size="sm" className="justify-self-center" onClick={loadEarlier}>
+              <Button variant="quiet" size="sm" className="justify-self-center" onClick={() => void loadEarlier()}>
                 Show earlier messages
               </Button>
             )}
@@ -1020,7 +1059,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             // Its provider can't continue it there (a read-only provider): that computer's command to continue it in its CLI.
             <ReadOnlyNotice provider={session.provider ?? null} sessionId={session.id} command={session.readOnly.resumeCommand} />
           ) : (
-            <RemoteComposer client={client} computer={computer} session={session} simple={simple} hint={companion ? (simple ? `Message ${companion.name}` : `New job or question for ${companion.name}…`) : simple ? 'Message Claude' : undefined} working={working} answering={prompts.length > 0} onSent={() => (atBottom.current = true)} onStop={stop} />
+            <RemoteComposer client={client} computer={computer} session={session} simple={simple} hint={companion ? (simple ? `Message ${companion.name}` : `New job or question for ${companion.name}…`) : simple ? 'Message Claude' : undefined} working={working} answering={prompts.length > 0} onSent={() => (atBottom.current = true)} onStop={stop} quoting={quoting} />
           )}
         </div>
         </div>
@@ -1087,6 +1126,20 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   );
 }
 
+/** In your message, what it answers. It shows in Simple chat, where the replies are written; in Detailed its head is off already. */
+function RowQuote({ text, companion, agent }: { text: string; companion: ReturnType<typeof cardCompanionOf> | null; agent: string }) {
+  const to = bubbleQuote(text);
+  return to && <ReplyQuote to={to} companion={companion} agent={agent} className="mb-2" />;
+}
+
+/** The message you reply to in Simple chat: its strip over the box, and the prompt your words go in. */
+interface RemoteQuoting {
+  strip: ReactNode;
+  prompt(text: string): string;
+  sent(): void;
+  cancel(): void;
+}
+
 function Sep() {
   return (
     <span aria-hidden className="text-faint">
@@ -1132,7 +1185,7 @@ function ToolRun({ tools, openKey }: { tools: RemoteTool[]; /** What Show work o
  * counts it, is on the right. Stop while Claude works, and a `remote` frame. Images and files go with the message
  * (`RemoteAttachments.tsx`): files only to a computer whose Seshboard takes them.
  */
-function RemoteComposer({ client, computer, session, working, answering, onSent, onStop, thread, hint, simple = false }: { /** Simple chat: no chips or cost under the box. */ simple?: boolean; client: RpcClient<Contract>; computer: Computer; session: RemoteSession; working: boolean; answering: boolean; onSent(): void; onStop(): void; thread?: RemoteThreadDraft | undefined; hint?: string }) {
+function RemoteComposer({ client, computer, session, working, answering, onSent, onStop, thread, hint, simple = false, quoting }: { quoting?: RemoteQuoting | undefined; /** Simple chat: no chips or cost under the box. */ simple?: boolean; client: RpcClient<Contract>; computer: Computer; session: RemoteSession; working: boolean; answering: boolean; onSent(): void; onStop(): void; thread?: RemoteThreadDraft | undefined; hint?: string }) {
   const localProfiles = useProfiles((s) => s.profiles);
   // What you typed stays with the session when you go elsewhere and come back, also after a restart, until it is sent.
   const draftKey = thread?.key ?? remoteSessionDraftKey(computer.id, session.id);
@@ -1223,7 +1276,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
     if (!hint) onSent();
     const request = relay
       ? callComputer(client, computer.id, 'companion.relay', { id: relay.companionId, sessionId: relay.sessionId, text, ...(delivery ? { mode: working ? mode : 'queue', images } : {}) })
-      : callComputer(client, computer.id, 'session.send', { sessionId: session.id, text: thread ? thread.prompt(text) : text, mode, images, ...(files.length ? { files } : {}) });
+      : callComputer(client, computer.id, 'session.send', { sessionId: session.id, text: thread ? thread.prompt(text) : quoting ? quoting.prompt(text) : text, mode, images, ...(files.length ? { files } : {}) });
     void request
       .then(
         () => {
@@ -1233,6 +1286,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
           clearRemoteDraft(draftKey);
           setDraft('');
           savedPrompts.sent(sentFill);
+          quoting?.sent();
           attachments.clear();
         },
         (e: Error) => toast(e.message),
@@ -1272,6 +1326,11 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
       return;
     }
     if (editKey(event, setDraft)) return;
+    // Esc first takes the message you reply to off the box.
+    if (quoting && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      return quoting.cancel();
+    }
     const mode = event.nativeEvent.isComposing ? null : sendKeyMode(event.nativeEvent, working, whileWorking);
     if (mode) {
       event.preventDefault();
@@ -1352,6 +1411,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
         className={`relative z-[1] rounded-[18px] border bg-card px-3 pt-3 pb-2 shadow-md transition-colors ${connected ? 'border-remote/45 focus-within:border-remote/80' : 'border-border'}`}
         data-composer-card
       >
+        {quoting?.strip}
         {fillState && (
           <>
             <PromptFiller ref={fillerRef} state={fillState} onChange={setFill} projectName={name} root={null} cwd={null} disabled={!connected} onClear={clearFill} onSend={() => send()} onLeave={() => areaRef.current?.focus()} />

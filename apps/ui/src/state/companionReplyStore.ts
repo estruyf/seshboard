@@ -1,10 +1,10 @@
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
-import type { CompanionRelay } from '@seshboard/protocol/client';
+import type { CompanionRelay, ReplyTarget } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../engine/useEngine.ts';
 
 // Replies in a companion's chat (#424, board 10): the message ⌥↑ and ⌥↓ highlight, a quote's jump, and the rows of
-// replies sent straight to a session (the engine keeps those).
+// replies sent straight to a session (the engine keeps those). In Simple chat, also the message you reply to.
 
 interface CompanionReplyState {
   /** By chat: the message the keys highlight. */
@@ -13,10 +13,13 @@ interface CompanionReplyState {
   jump: { sessionId: string; key: string; nonce: number } | null;
   /** By chat: its replies sent straight to a session, oldest first. */
   relays: ReadonlyMap<string, readonly CompanionRelay[]>;
+  /** By chat: the message you reply to, over its box until you send or cancel it. */
+  replyTo: ReadonlyMap<string, ReplyTarget>;
   setHighlight(sessionId: string, key: string | null): void;
   jumpTo(sessionId: string, key: string): void;
   jumped(): void;
   setRelays(sessionId: string, relays: readonly CompanionRelay[]): void;
+  setReplyTo(sessionId: string, to: ReplyTarget | null): void;
 }
 
 const without = <V>(map: ReadonlyMap<string, V>, key: string): Map<string, V> => {
@@ -31,10 +34,12 @@ export const useCompanionReplies = create<CompanionReplyState>()((set) => ({
   highlights: new Map(),
   jump: null,
   relays: new Map(),
+  replyTo: new Map(),
   setHighlight: (sessionId, key) => set((s) => ({ highlights: key ? new Map(s.highlights).set(sessionId, key) : without(s.highlights, sessionId) })),
   jumpTo: (sessionId, key) => set({ jump: { sessionId, key, nonce: ++jumps } }),
   jumped: () => set({ jump: null }),
   setRelays: (sessionId, relays) => set((s) => ({ relays: new Map(s.relays).set(sessionId, relays) })),
+  setReplyTo: (sessionId, to) => set((s) => ({ replyTo: to ? new Map(s.replyTo).set(sessionId, to) : without(s.replyTo, sessionId) })),
 }));
 
 const NONE: readonly CompanionRelay[] = [];

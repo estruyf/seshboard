@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { Check, CircleAlert, Copy, ImageIcon, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Paperclip, X } from 'lucide-react';
-import { COMPANION_COLORS, isCompanionColor, plainJobLine, suggestionRow, TRY_AGAIN, type BlockedNotice, type CanvasChangeCall, type PlainPlaces, type RemotePrompt, type SimpleQuestion } from '@seshboard/protocol/remote-client';
+import { Check, CircleAlert, Copy, CornerUpLeft, ImageIcon, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Paperclip, X } from 'lucide-react';
+import { COMPANION_COLORS, isCompanionColor, plainJobLine, replyToBubble, suggestionRow, TRY_AGAIN, type BlockedNotice, type CanvasChangeCall, type PlainPlaces, type RemotePrompt, type ReplyTarget, type SimpleQuestion } from '@seshboard/protocol/remote-client';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { age } from '../lib/groups.ts';
 import { replyLabel } from '../lib/quickReply.ts';
-import type { PhoneJob } from '../lib/companionReplies.ts';
+import { LONG_PRESS, type PhoneJob } from '../lib/companionReplies.ts';
 import { simplePhoneGap, simplePhoneJob, simplePhoneRows, simpleTurnItems, simpleWords, type SimplePhoneRow } from '../lib/simpleChat.ts';
 import type { TranscriptItem } from '../lib/steps.ts';
 import type { resultsByCall, Streaming } from '../lib/transcript.ts';
 import { answer } from './answer.ts';
 import { BlockedCard } from './BlockedCard.tsx';
 import { BoxFace, useDark } from './CompanionParts.tsx';
+import { PhoneQuote, SwipeToReply } from './CompanionReplyParts.tsx';
 import type { Client } from './Connected.tsx';
 import { LinkedText } from './LinkedText.tsx';
 import { Markdown, StreamingMarkdown } from './Markdown.tsx';
@@ -23,8 +24,8 @@ import { Button } from './ui.tsx';
 
 /*
  * Simple chat on the phone (a companion's Chat style): bubbles, one plain line for what it did, its jobs on one line
- * and its questions with chips. The rows come from `lib/simpleChat.ts`; a long press on a bubble has its time, Details
- * and Copy.
+ * and its questions with chips. The rows come from `lib/simpleChat.ts`; a long press on a bubble has its time, Details,
+ * Reply and Copy, and a swipe to the right replies to it.
  */
 
 /** What the session's view knows and does for Simple chat. */
@@ -39,6 +40,8 @@ export interface PhoneSimpleChat {
   suggestion: string | null;
   timeOf: (key: string) => number | null;
   send: (text: string) => Promise<void>;
+  /** Puts a message over the box to reply to it; null where there is no box to write in. */
+  reply: ((to: ReplyTarget) => void) | null;
   answerQuestion: ((id: string, answer: { choice: string } | null) => Promise<boolean>) | null;
   /** Opens a job's thread, full screen. */
   openJob: (id: string) => void;
@@ -47,8 +50,6 @@ export interface PhoneSimpleChat {
 }
 
 type Bubble = Extract<SimplePhoneRow, { kind: 'bubble' }>;
-
-const LONG_PRESS = 450;
 
 /** A long press with a finger (it moves less than a scroll does), or a right click. */
 function useLongPress(onPress: () => void) {
@@ -112,8 +113,8 @@ function TheirBubble({ children, tail, ...rest }: { children: ReactNode; tail: b
   );
 }
 
-/** A long press's row under a bubble: when it was sent, Details and Copy. */
-function BubbleActions({ at, text, details, onClose }: { at: number | null; text: string; details: { open: boolean; toggle: () => void } | null; onClose: () => void }) {
+/** A long press's row under a bubble: when it was sent, Details, Reply and Copy. */
+function BubbleActions({ at, text, details, onReply, onClose }: { at: number | null; text: string; details: { open: boolean; toggle: () => void } | null; onReply: (() => void) | null; onClose: () => void }) {
   const button = 'flex min-h-9 items-center gap-1 rounded-lg px-2 text-ui text-text active:bg-selected pointer-fine:min-h-7 pointer-fine:hover:bg-border/45';
   return (
     <p className="mt-1 flex flex-wrap items-center gap-1 text-meta text-muted" data-simple-actions>
@@ -121,6 +122,12 @@ function BubbleActions({ at, text, details, onClose }: { at: number | null; text
       {details && (
         <button type="button" aria-expanded={details.open} onClick={() => (details.toggle(), onClose())} className={button} data-simple-details-toggle>
           {details.open ? 'Hide details' : 'Details'}
+        </button>
+      )}
+      {onReply && (
+        <button type="button" onClick={() => (onReply(), onClose())} className={button} data-simple-reply>
+          <CornerUpLeft className="size-3.5" aria-hidden />
+          Reply
         </button>
       )}
       {text && (
@@ -143,30 +150,36 @@ function BubbleActions({ at, text, details, onClose }: { at: number | null; text
 /** The same row without a long press: for a keyboard, a screen reader and a mouse. */
 function MoreButton({ open, onClick }: { open: boolean; onClick: () => void }) {
   return (
-    <button type="button" aria-label="Time, details and copy" aria-expanded={open} onClick={onClick} className="pointer-events-none flex size-7 shrink-0 items-center justify-center self-center rounded-md text-muted opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 pointer-fine:group-hover/bubble:pointer-events-auto pointer-fine:group-hover/bubble:opacity-100 pointer-fine:hover:bg-border/45" data-simple-more>
+    <button type="button" aria-label="Time, details, reply and copy" aria-expanded={open} onClick={onClick} className="pointer-events-none flex size-7 shrink-0 items-center justify-center self-center rounded-md text-muted opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 pointer-fine:group-hover/bubble:pointer-events-auto pointer-fine:group-hover/bubble:opacity-100 pointer-fine:hover:bg-border/45" data-simple-more>
       <MoreHorizontal className="size-4" aria-hidden />
     </button>
   );
 }
 
-function BubbleRow({ chat, row, results, held, onHold, opened, onToggle }: { chat: PhoneSimpleChat; row: Bubble; results: ReturnType<typeof resultsByCall>; held: boolean; onHold: (key: string | null) => void; opened: boolean; onToggle: (turn: string) => void }) {
+function BubbleRow({ chat, row, jumpTo, held, onHold, opened, onToggle }: { chat: PhoneSimpleChat; row: Bubble; /** What a tap on a quote does; null for a message this chat doesn't have. */ jumpTo: (key: string) => (() => void) | null; held: boolean; onHold: (key: string | null) => void; opened: boolean; onToggle: (turn: string) => void }) {
   const press = useLongPress(() => onHold(row.key));
   const item = row.item;
   const mine = item.kind === 'message' ? simpleWords(item) : null;
   const text = mine ? mine.text : item.kind === 'text' ? item.text : '';
-  const actions = held && <BubbleActions at={row.at} text={text} details={row.details ? { open: opened, toggle: () => onToggle(row.turn) } : null} onClose={() => onHold(null)} />;
+  const reply = chat.reply && (() => chat.reply!(replyToBubble({ key: row.key, side: row.side, text: mine ? mine.sent : text, pictures: mine?.pictures ?? 0 })));
+  const actions = held && <BubbleActions onReply={reply} at={row.at} text={text} details={row.details ? { open: opened, toggle: () => onToggle(row.turn) } : null} onClose={() => onHold(null)} />;
   const more = <MoreButton open={held} onClick={() => onHold(held ? null : row.key)} />;
   if (mine) {
     return (
       <div className="flex flex-col items-end">
         <h2 className="sr-only">You</h2>
-        <div className="group/bubble flex max-w-full min-w-0 justify-end gap-1">
-          {more}
-          <div {...press} className="max-w-[82vw] min-w-0 rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-body text-on-accent [overflow-wrap:anywhere] sm:max-w-xl" data-simple-bubble="you" data-quote-source>
-            {mine.text && <p className="whitespace-pre-wrap"><LinkedText text={mine.text} /></p>}
-            {mine.pictures > 0 && <p className="flex items-center gap-1.5 text-ui"><ImageIcon className="size-3.5 shrink-0" aria-hidden />{mine.pictures === 1 ? 'A picture' : `${mine.pictures} pictures`}</p>}
-            {mine.attached.map((title) => <p key={title} className="flex min-w-0 items-center gap-1.5 text-ui"><Paperclip className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{title}</span></p>)}
-          </div>
+        <div className="w-full">
+          <SwipeToReply bubble onReply={reply}>
+            <div className="group/bubble flex max-w-full min-w-0 justify-end gap-1">
+              {more}
+              <div {...press} className="max-w-[82vw] min-w-0 rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-body text-on-accent [overflow-wrap:anywhere] sm:max-w-xl" data-simple-bubble="you" data-quote-source>
+                {mine.quote && <div className="-mx-1.5 mb-1.5"><PhoneQuote to={mine.quote} companion={chat.companion} onJump={jumpTo(mine.quote.key!)} onAccent /></div>}
+                {mine.text && <p className="whitespace-pre-wrap"><LinkedText text={mine.text} /></p>}
+                {mine.pictures > 0 && <p className="flex items-center gap-1.5 text-ui"><ImageIcon className="size-3.5 shrink-0" aria-hidden />{mine.pictures === 1 ? 'A picture' : `${mine.pictures} pictures`}</p>}
+                {mine.attached.map((title) => <p key={title} className="flex min-w-0 items-center gap-1.5 text-ui"><Paperclip className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{title}</span></p>)}
+              </div>
+            </div>
+          </SwipeToReply>
         </div>
         {item.kind === 'message' && <MidTurnReplyNote messageUuid={item.message.uuid} className="mt-1 max-w-[82vw] px-1 sm:max-w-xl" />}
         {actions}
@@ -176,15 +189,17 @@ function BubbleRow({ chat, row, results, held, onHold, opened, onToggle }: { cha
   return (
     <div>
       <h2 className="sr-only">{chat.companion.name}</h2>
-      <div className="group/bubble flex min-w-0 items-end gap-2">
-        <Face chat={chat} shown={row.face} />
-        <div className="max-w-[85%] min-w-0">
-          <TheirBubble {...press} tail={row.face} data-quote-source>
-            {item.kind === 'text' ? <Markdown text={item.text} /> : null}
-          </TheirBubble>
+      <SwipeToReply bubble onReply={reply}>
+        <div className="group/bubble flex min-w-0 items-end gap-2">
+          <Face chat={chat} shown={row.face} />
+          <div className="max-w-[85%] min-w-0">
+            <TheirBubble {...press} tail={row.face} data-quote-source>
+              {item.kind === 'text' ? <Markdown text={item.text} /> : null}
+            </TheirBubble>
+          </div>
+          {more}
         </div>
-        {more}
-      </div>
+      </SwipeToReply>
       {actions && <div className={INDENT}>{actions}</div>}
     </div>
   );
@@ -319,7 +334,7 @@ export function PhoneCanvasChange({ call, color }: { call: CanvasChangeCall; /**
 }
 
 /** The whole conversation in Simple chat, and what the companion is writing now. */
-export function SimpleConversation({ chat, items, results, blocked, streaming, working, slow, flash, now }: {
+export function SimpleConversation({ chat, items, results, blocked, streaming, working, slow, flash, onJump, hasMore, now }: {
   chat: PhoneSimpleChat;
   items: readonly TranscriptItem[];
   results: ReturnType<typeof resultsByCall>;
@@ -330,6 +345,10 @@ export function SimpleConversation({ chat, items, results, blocked, streaming, w
   slow: boolean;
   /** The item a jump went to. */
   flash: string | null;
+  /** Goes to a message and flashes it, over older pages when it isn't loaded. */
+  onJump: (key: string) => void;
+  /** There are older messages than these. */
+  hasMore: boolean;
   now: number;
 }) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
@@ -341,6 +360,8 @@ export function SimpleConversation({ chat, items, results, blocked, streaming, w
     () => simplePhoneRows(items, { companion: chat.companion, results, places: chat.places, opened, blocked, timeOf: chat.timeOf }),
     [items, chat.companion, results, chat.places, opened, blocked, chat.timeOf],
   );
+  // One that is loaded but isn't a bubble (a step of its work) has nothing to go to.
+  const jumpTo = (key: string) => (rows.some((row) => row.kind === 'bubble' && row.key === key) || (hasMore && !items.some((item) => item.key === key)) ? () => onJump(key) : null);
   // A tap anywhere else puts a bubble's row away.
   useEffect(() => {
     if (held === null) return;
@@ -367,7 +388,7 @@ export function SimpleConversation({ chat, items, results, blocked, streaming, w
       case 'bubble':
         return (
           <>
-            <BubbleRow chat={chat} row={row} results={results} held={held === row.key} onHold={setHeld} opened={opened.has(row.turn)} onToggle={toggle} />
+            <BubbleRow chat={chat} row={row} jumpTo={jumpTo} held={held === row.key} onHold={setHeld} opened={opened.has(row.turn)} onToggle={toggle} />
             {suggested?.key === row.key && (
               <div className={`mt-2 ${INDENT}`}>
                 <button type="button" disabled={sending || !chat.client} onClick={() => void send(suggested.text)} aria-label={`Send suggested reply: ${suggested.text}`} className="inline-flex min-h-10 max-w-full items-center rounded-full border border-edge bg-card px-4 text-ui enabled:active:bg-selected disabled:opacity-50 pointer-fine:min-h-8 pointer-fine:px-3" data-simple-suggestion>

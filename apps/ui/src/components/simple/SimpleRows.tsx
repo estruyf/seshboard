@@ -1,10 +1,11 @@
-import { useContext, useState, type ReactNode } from 'react';
-import { Check, CircleAlert, Copy, LoaderCircle, MessageCircleQuestion, X } from 'lucide-react';
-import { plainJobLine, TRY_AGAIN, type SimpleQuestion, type SimpleRow } from '@seshboard/protocol/client';
+import { useContext, useMemo, useState, type ReactNode } from 'react';
+import { Check, CircleAlert, Copy, CornerUpLeft, LoaderCircle, MessageCircleQuestion, X } from 'lucide-react';
+import { bubbleQuote, plainJobLine, replyToBubble, TRY_AGAIN, type SimpleQuestion, type SimpleRow } from '@seshboard/protocol/client';
 import { agoText } from '../../lib/format.ts';
 import { toast } from '../../state/toastStore.ts';
 import { companionColorVars } from '../companions/companionAsk.ts';
 import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
+import { ReplyQuote } from '../companions/CompanionReplyParts.tsx';
 import { quickReplyLabel } from '../composer/quickReply.ts';
 import { messageUuid } from '../transcript/messageActions.tsx';
 import { MidTurnReplyNote } from '../transcript/MidTurnReplyNote.tsx';
@@ -71,17 +72,41 @@ function DetailsButton({ turn }: { turn: string }) {
   );
 }
 
+/** Starts a reply to the message, its quote over the box. */
+function ReplyAction({ row, text, pictures }: { row: Extract<SimpleRow<unknown>, { kind: 'bubble' }>; text: string; pictures: number }) {
+  const chat = useContext(SimpleChatContext);
+  if (!chat?.reply) return null;
+  const { reply } = chat;
+  return <Button variant="quiet" size="sm" iconOnly icon={<CornerUpLeft size={13} aria-hidden />} aria-label="Reply" onClick={() => reply(replyToBubble({ key: row.key, side: row.side, text, pictures }))} data-simple-reply={row.key} />;
+}
+
+/** What your message answers, over your words in its bubble. */
+function BubbleQuote({ sent }: { sent: string }) {
+  const chat = useContext(SimpleChatContext);
+  const to = useMemo(() => bubbleQuote(sent), [sent]);
+  if (!to || !chat) return null;
+  return (
+    <div className="-mx-1.5 mb-1.5">
+      <ReplyQuote to={to} companion={chat.companion} agent={chat.agent} onJump={chat.jumpTo(to.key!) ?? undefined} onAccent />
+    </div>
+  );
+}
+
 /** A message in its bubble: yours on the right in the accent colour, the companion's on the left in a tint of its own. */
-export function SimpleBubble({ row, text, children }: { row: Extract<SimpleRow<unknown>, { kind: 'bubble' }>; /** For Copy. */ text: string; children: ReactNode }) {
+export function SimpleBubble({ row, text, sent = text, pictures = 0, children }: { row: Extract<SimpleRow<unknown>, { kind: 'bubble' }>; /** For Copy. */ text: string; /** Your message as it went out, with what it answers. */ sent?: string; /** How many pictures it has. */ pictures?: number; children: ReactNode }) {
   const chat = useContext(SimpleChatContext);
   const time = row.at !== null ? sentLine(row.at, null) : undefined;
   if (row.side === 'you') {
     return (
       <div className="flex flex-col items-end">
         <div className="group/bubble flex w-full items-center justify-end gap-1.5" data-simple-row="you">
-          <div className={`flex shrink-0 items-center ${REVEAL}`}>{text && <CopyText text={text} />}</div>
+          <div className={`flex shrink-0 items-center ${REVEAL}`} data-simple-hover>
+            <ReplyAction row={row} text={sent} pictures={pictures} />
+            {text && <CopyText text={text} />}
+          </div>
           <div className="min-w-0 max-w-[80%] rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-body text-on-accent [overflow-wrap:anywhere]" data-simple-bubble="you" data-message-key={row.key} data-remember-from="user" data-prompt-bubble data-tooltip={time}>
             <h2 className="sr-only">You</h2>
+            <BubbleQuote sent={sent} />
             {children}
           </div>
         </div>
@@ -99,8 +124,9 @@ export function SimpleBubble({ row, text, children }: { row: Extract<SimpleRow<u
             <h2 className="sr-only">{chat?.companion?.name ?? 'Claude'}</h2>
             {children}
           </TheirBubble>
-          <div className={`flex shrink-0 items-center ${chat?.opened.has(row.turn) && row.details ? '' : REVEAL}`}>
+          <div className={`flex shrink-0 items-center ${chat?.opened.has(row.turn) && row.details ? '' : REVEAL}`} data-simple-hover>
             {row.details && <DetailsButton turn={row.turn} />}
+            <ReplyAction row={row} text={text} pictures={0} />
             {text && <CopyText text={text} />}
           </div>
         </div>

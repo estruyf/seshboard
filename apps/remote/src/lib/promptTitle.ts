@@ -1,4 +1,4 @@
-import type { RemoteMessage } from '@seshboard/protocol/remote-client';
+import { replyWords, type RemoteMessage } from '@seshboard/protocol/remote-client';
 
 /**
  * What a session was asked, for the catch-up's "You asked": the prompt's title, and the whole prompt behind "Show the
@@ -44,7 +44,7 @@ export function turnPrompt(messages: readonly RemoteMessage[], turnId: string): 
     const message = messages[i]!;
     if (message.role !== 'user' || message.parentToolUseId) continue;
     const text = message.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n\n').trim();
-    if (text) return text;
+    if (text) return replyWords(text) || text;
   }
   return null;
 }

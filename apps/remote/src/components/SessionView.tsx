@@ -31,8 +31,10 @@ import { phoneJobSteps, phoneKeyOf, phoneMoveOn, phoneThreadSend, companionPhone
 import { canvasChangesOf } from '../lib/companionWork.ts';
 import { itemTimes, phoneRows } from '../lib/detailedChat.ts';
 import { PhoneSendTo } from './PhoneSendTo.tsx';
-import { parseCompanionReply, type RemoteCompanionCard } from '@seshboard/protocol/remote-client';
+import { parseCompanionReply, replyPrompt, replyWords, type RemoteCompanionCard, type ReplyTarget } from '@seshboard/protocol/remote-client';
 import { SimpleConversation, type PhoneSimpleChat } from './SimpleChat.tsx';
+import { PhoneReplyStrip } from './CompanionReplyParts.tsx';
+import type { BoxCompanion } from './CompanionParts.tsx';
 import { SelectionQuote } from './SelectionQuote.tsx';
 import { newSessionPrompt } from '../lib/quote.ts';
 import { StreamingMarkdown } from './Markdown.tsx';
@@ -159,6 +161,12 @@ export function SessionView({
   const [detailed, setDetailed] = useState(false);
   useEffect(() => setDetailed(false), [sessionId]);
   const simple = simpleStyle && !detailed;
+  // Simple chat: the message you reply to, over the box; picking one puts the cursor in it.
+  const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
+  const [replies, setReplies] = useState(0);
+  /** Counts the replies sent: each brings the conversation down to it. */
+  const [replied, setReplied] = useState(0);
+  useEffect(() => setReplyTo(null), [sessionId]);
   const starter = ownCompanion ? null : companionStarting(companionList, `${computerId}:${sessionId}`);
   const [companionSheet, setCompanionSheet] = useState<'rename' | 'activity' | { notes: string | null } | null>(null);
   // Its Activity, from this computer's list (the keys are the list's, `<computer>:<id>`).
@@ -433,6 +441,7 @@ export function SessionView({
           suggestion: session?.suggestion ?? null,
           timeOf,
           send: (text) => send(text),
+          reply: session?.readOnly ? null : (to) => (setReplyTo(to), setReplies((n) => n + 1)),
           answerQuestion: answerQuestion,
           // One the phone's list no longer has (Done) opens as its thread in this chat.
           openJob: (job) => (chat.jobs.get(job)?.listed ? chat.openSession(job) : chat.openJobThread(job)),
@@ -846,6 +855,7 @@ export function SessionView({
             startJump={startJump}
             strip={shown.strip && card && <CatchUpStrip card={card} now={now} committed={committed === card.turnId} open={catchUpOpen} onToggle={() => setCatchUpOpen(!catchUpOpen)} />}
             toTop={shown.card && !catchUpFirst}
+            toEndOn={replied}
             header={shown.card && card && <CatchUpCard card={card} prompt={asked} now={now} wide={wide} committed={committed === card.turnId} onChanges={() => (panelFits ? showPanel(true) : setSheet('changes'))} onCommit={() => (panelFits ? showPanel(true) : setSheet('commit'))} canCommit={Boolean(client) && files > 0} />}
           />
           {error && (
@@ -887,6 +897,8 @@ export function SessionView({
               answering={Boolean(open)}
               // In Simple chat it is a chip under the last reply.
               reply={simple ? null : (session?.suggestion ?? null)}
+              focus={replies}
+              {...(simple && replyTo && !open ? { replying: { to: replyTo, companion: ownCompanion ?? null, cancel: () => setReplyTo(null) } } : {})}
               idle={jobThread && starter ? (threadTarget === 'session' ? 'Message the session' : `Ask ${starter.name} about this job`) : idlePlaceholder}
               onSend={async (text, images, files, mode) => {
                 if (open) return answerWith(open, text, images, files);
@@ -904,7 +916,11 @@ export function SessionView({
                     return;
                   }
                 }
-                await send(text, images, files, mode);
+                const to = simple ? replyTo : null;
+                await send(replyPrompt(to, text), images, files, mode);
+                // Another message picked while it was on its way stays over the box.
+                setReplyTo((now) => (now === to ? null : now));
+                if (to) setReplied((n) => n + 1);
               }}
             />
           )}
@@ -1017,6 +1033,7 @@ function Transcript({
   header,
   strip = null,
   toTop = false,
+  toEndOn = 0,
   folded,
   onUnfold,
   onNewSession,
@@ -1055,6 +1072,8 @@ function Transcript({
   strip?: ReactNode;
   /** Back to the top when it turns true: the strip opened the card there. */
   toTop?: boolean;
+  /** To the end when it changes: you sent a reply, maybe from further up. */
+  toEndOn?: number;
   /** The conversation folds under the catch-up until you ask for it. */
   folded: boolean;
   onUnfold: () => void;
@@ -1170,6 +1189,9 @@ function Transcript({
     el.scrollTop = 0;
     setAway(el.scrollHeight - el.clientHeight >= 80);
   }, [toTop]);
+  useLayoutEffect(() => {
+    if (toEndOn) settle(true);
+  }, [toEndOn]);
   // Its end on screen for a moment: read.
   useShowFlash(scroller, folded ? null : (detailed?.flash ?? null), shows);
   const wantsFlash = folded && shows && detailed?.flash != null;
@@ -1224,7 +1246,7 @@ function Transcript({
                   </div>
                 )}
                 {simple ? (
-                  <SimpleConversation chat={simple} items={items} results={results} blocked={blocked} streaming={streaming} working={working} slow={slow} flash={flash} now={now} />
+                  <SimpleConversation chat={simple} items={items} results={results} blocked={blocked} streaming={streaming} working={working} slow={slow} flash={flash} onJump={jump} hasMore={hasMore} now={now} />
                 ) : (
                   <div className="flex flex-col gap-4">
                     {detailed ? <MessageRows parts={parts} compact={compact} onRead={reading.read} /> : rows.map((row) => (row.kind === 'ask' ? <AskRow key={row.key} ask={row.ask} companions={parts.companions} onOpenSession={parts.onOpenSession} /> : <TranscriptRow key={row.key} item={row.item} parts={parts} flash={flash === row.key} onRead={reading.read} />))}
@@ -1308,7 +1330,7 @@ function UpNext({ queue, onRemove, onSendNow, onMove }: { queue: QueuedMessage[]
           {queue.map((item, index) => (
             <li key={item.id}>
               <div className="flex items-center gap-2 py-0.5">
-              <span className="min-w-0 flex-1 truncate text-ui">{item.text}</span>
+              <span className="min-w-0 flex-1 truncate text-ui">{replyWords(item.text)}</span>
               {onMove && index > 0 && (
                 <Button variant="quiet" size="md" aria-label="Move up" title="Move up" onClick={() => onMove(item.id, index - 1)} className="px-2!" data-remote-move-up={item.id}>
                   <ArrowUp className="size-4" aria-hidden />
@@ -1380,6 +1402,7 @@ function Composer({
   idle,
   who = 'Claude',
   focus = 0,
+  replying,
   onStop,
   onSend,
   onError,
@@ -1409,6 +1432,8 @@ function Composer({
   who?: string;
   /** Changing it focuses the box (a reply started). */
   focus?: number;
+  /** Simple chat: the message this one answers, shown over the text. */
+  replying?: { to: ReplyTarget; companion: BoxCompanion | null; cancel: () => void };
   onStop: () => void;
   onSend: (text: string, images: RemoteImage[], files: RemoteFile[], mode: SendMode) => Promise<void>;
   onError: (message: string) => void;
@@ -1520,6 +1545,12 @@ function Composer({
           requestAnimationFrame(() => box.current?.setSelectionRange(value.length, value.length));
           return;
         }
+        // Esc takes the message you reply to off the box.
+        if (replying && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          replying.cancel();
+          return;
+        }
         // With a keyboard, Enter sends and Shift+Enter starts a new line, as on the computer; ⌥↵ steers, ⌘⇧↵ sends now.
         const mode = fine ? sendKey({ key: event.key, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing }, MAC) : null;
         if (mode) {
@@ -1552,6 +1583,7 @@ function Composer({
         {replyChip('flex min-w-0 pb-2')}
         <AttachmentTray state={attachments} className="pb-2" />
         <div className={`flex flex-col rounded-[24px] border bg-card px-2.5 pt-1 pb-1.5 transition-[border-color,box-shadow] focus-within:border-accent-ink focus-within:ring-4 focus-within:ring-accent/20 ${dragging ? 'border-accent-ink ring-4 ring-accent/20' : 'border-edge'}`}>
+          {replying && <PhoneReplyStrip to={replying.to} companion={replying.companion} onCancel={replying.cancel} className="pt-1.5" />}
           {field('max-h-48 min-h-11 w-full resize-none bg-transparent px-1.5 py-2.5 text-body text-text outline-none [field-sizing:content] placeholder:text-faint')}
           <div className="flex min-w-0 items-center gap-1.5">
             <AttachButton state={attachments} look="plus" disabled={disabled || answering} title={answering ? 'Answer the prompt first' : undefined} />
@@ -1609,6 +1641,7 @@ function Composer({
     >
       {replyChip('mx-auto flex w-full max-w-3xl min-w-0 pb-2')}
       <AttachmentTray state={attachments} className="mx-auto w-full max-w-3xl pb-2" />
+      {replying && <PhoneReplyStrip to={replying.to} companion={replying.companion} onCancel={replying.cancel} className="mx-auto w-full max-w-3xl pb-2" />}
       <div className={`mx-auto flex w-full max-w-3xl items-end gap-2 rounded-xl border bg-card p-1.5 pl-1.5 transition-[border-color,box-shadow] focus-within:border-accent-ink focus-within:ring-4 focus-within:ring-accent/20 ${dragging ? 'border-accent-ink ring-4 ring-accent/20' : 'border-edge'}`}>
         <AttachButton state={attachments} disabled={disabled || answering} title={answering ? 'Answer the prompt first' : undefined} />
         {field('max-h-48 min-h-9 flex-1 resize-none bg-transparent py-2 text-body text-text outline-none [field-sizing:content] placeholder:text-faint pointer-fine:min-h-7 pointer-fine:py-1')}

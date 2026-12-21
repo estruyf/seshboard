@@ -14,6 +14,7 @@ import { setFieldValue, until, waitInPage } from './pageDriver.ts';
  * a question, then done with Details), and its question shows chips that answer it. Settings switches it to Detailed
  * and back. Its canvas, picked in New companion, opens beside the chat; a change it makes there shows as a card, whose
  * Show brings the panel back and whose Undo runs the canvas's undo action; with no room, the header has its button.
+ * Reply on a bubble quotes it over the box and in the message that answers it (`replyCheck`).
  */
 export async function runSimpleChatStep(win: BrowserWindow, deps: CompanionsSmoke): Promise<string> {
   if (!process.env.SESHBOARD_SMOKE_DEMO) return 'ok: skipped, it starts a job in a listed project, so only in the demo home (npm run smoke:demo)';
@@ -69,6 +70,16 @@ export async function runSimpleChatStep(win: BrowserWindow, deps: CompanionsSmok
     await deps.shotBoth('simple-chat-details');
     await js(win, `${chat}.querySelector('[data-simple-details-close]').click()`);
     if (!(await waitInPage(win, `!${chat}.querySelector('[data-simple-details]')`, 3_000))) return 'the turn’s details did not close';
+
+    // Reply: from the actions beside a bubble, yours and the companion's.
+    const wrong = await replyCheck(win, chat, `[data-current-session="${ownId}"] textarea[data-composer]`, { mine: 'My knee is sore', theirs: 'Skip the hard ones', name }, deps.shotBoth, 'simple-chat-reply', async (words) => {
+      const out = () => starts().find((l) => l.kind === 'send' && l.sessionId === ownId && (l.text ?? '').includes(words))?.text;
+      if (!(await until(() => !!out(), 5_000))) return 'the reply was not sent';
+      if (!out()!.startsWith('Replying to') || !out()!.includes(advice.uuid)) return `the reply went out as ${JSON.stringify(out())}`;
+      deps.live(ownId, [record('user', out()!), say('Good, sweet spot then.')]);
+      return null;
+    });
+    if (wrong) return wrong;
 
     // A job: one line under the message that started it, never a card or a thread.
     const jobTitle = 'Update the coaching brief';
@@ -168,13 +179,72 @@ export async function runSimpleChatStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!!${job}?.querySelector('[data-simple-job-details]')`, 5_000))) return `back from its canvas, the chat lost the job’s line (${String(await js(win, `[...${chat}.querySelectorAll('[data-simple-bubble], [data-simple-job], [data-simple-line]')].map((e) => e.innerText.slice(0, 40)).join(' | ')`))})`;
     await js(win, `${job}.querySelector('[data-simple-job-details]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${jobId}"]')`, 5_000))) return 'Details of the job did not open its session';
-    return 'ok: Personal made a Simple chat companion and Settings switched it to Detailed and back; its chat is bubbles with one plain line for its tools, its job one line that ran, asked in place and finished, a chip answered its question, and its canvas opened beside it, showed its change as a card with Show and Undo, and went behind a button with no room';
+    // That is a plain session: in Simple chat (its ⋯) Reply works the same, under the agent's name.
+    from(20_000);
+    const update = say('The brief has the knee in it.');
+    deps.live(jobId, [record('user', 'Put the knee in the brief.'), update]);
+    const session = `document.querySelector('[data-current-session="${jobId}"]')`;
+    await js(win, `${session}.querySelector('[data-more-menu]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-simple-chat-toggle]')`, 3_000))) return 'a session’s ⋯ has no Simple chat';
+    await js(win, `document.querySelector('[data-simple-chat-toggle]').click()`);
+    if (!(await waitInPage(win, `!!${session}.querySelector('[data-chat-style="simple"] [data-simple-bubble="companion"]')`, 5_000))) return 'a plain session did not go to Simple chat';
+    const plainReply = await replyCheck(win, session, `[data-current-session="${jobId}"] textarea[data-composer]`, { mine: 'Put the knee in the brief', theirs: 'The brief has the knee in it', name: 'Claude' }, deps.shotBoth, 'simple-chat-reply-session', async (words) => {
+      const out = () => starts().find((l) => l.kind === 'send' && l.sessionId === jobId && (l.text ?? '').includes(words))?.text;
+      if (!(await until(() => !!out(), 5_000))) return 'the reply was not sent';
+      deps.live(jobId, [record('user', out()!)]);
+      return null;
+    });
+    if (plainReply) return `in a plain session, ${plainReply}`;
+    return 'ok: Personal made a Simple chat companion and Settings switched it to Detailed and back; its chat is bubbles with one plain line for its tools, its job one line that ran, asked in place and finished, a chip answered its question, Reply on a bubble quoted it over the box and in your message, and its canvas opened beside it, showed its change as a card with Show and Undo, and went behind a button with no room';
   } finally {
     win.setContentSize(width, height);
     if (jobId) deps.host(jobId, made.root, 'closed');
     await removeCompanion(win, deps, made);
     await deps.home();
   }
+}
+
+/**
+ * Replying in Simple chat: Reply is beside a bubble of each side and Tab reaches it; the message shows over the box, which
+ * has the focus and keeps what you typed; another one takes its place; Esc and × put it away. Sent, your bubble has the
+ * quote over your words, a click on it goes to the message and flashes it, and the marker shows nowhere. `sent` checks
+ * what went out and puts it in the transcript, where nothing else does.
+ */
+async function replyCheck(win: BrowserWindow, chat: string, box: string, say: { mine: string; theirs: string; name: string }, shotBoth: (name: string) => Promise<void>, shot: string, sent: (words: string) => Promise<string | null>): Promise<string | null> {
+  const field = `document.querySelector(${JSON.stringify(box)})`;
+  const strip = `document.querySelector('[data-reply-strip]')`;
+  const bubble = (side: string, text: string) => `[...${chat}.querySelectorAll('[data-simple-bubble="${side}"]')].find((b) => b.innerText.includes(${JSON.stringify(text)}))`;
+  const button = (side: string, text: string) => `${bubble(side, text)}?.closest('[data-chat-row], [data-index], [data-item-kind]')?.querySelector('[data-simple-reply]')`;
+  const reads = async (who: string, text: string) => waitInPage(win, `${strip}?.innerText.includes(${JSON.stringify(who)}) && ${strip}.innerText.includes(${JSON.stringify(text)}) && document.activeElement === ${field}`, 3_000);
+  const words = 'Sweet spot, please';
+  await setFieldValue(win, box, words);
+  for (const [side, text] of [['you', say.mine], ['companion', say.theirs]] as const) if (!(await js(win, `(() => { const b = ${button(side, text)}; b?.focus(); return document.activeElement === b && b.getAttribute('aria-label') === 'Reply'; })()`))) return `Reply is not beside the ${side === 'you' ? 'bubble of yours' : 'companion’s bubble'}, or the keyboard can’t reach it`;
+  await shotBoth(`${shot}-action`);
+  await js(win, `${button('companion', say.theirs)}.click()`);
+  if (!(await reads(say.name, say.theirs))) return `Reply on its bubble left ${JSON.stringify(await js(win, `[${strip}?.innerText, document.activeElement?.tagName]`))} over the box`;
+  await js(win, `${button('you', say.mine)}.click()`);
+  if (!(await reads('You', say.mine))) return 'Reply on another bubble did not take the place of the first';
+  await js(win, `${field}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+  if (!(await waitInPage(win, `!${strip}`, 2_000))) return 'Esc did not put the reply away';
+  await js(win, `${button('companion', say.theirs)}.click()`);
+  await reads(say.name, say.theirs);
+  await js(win, `${strip}.querySelector('[data-reply-cancel]').click()`);
+  if (!(await waitInPage(win, `!${strip} && document.activeElement === ${field}`, 2_000))) return '× did not put the reply away, or left the box';
+  if ((await js(win, `${field}.value`)) !== words) return 'replying changed what was typed already';
+  await js(win, `${button('companion', say.theirs)}.click()`);
+  if (!(await reads(say.name, say.theirs))) return 'Reply did not come back after ×';
+  await shotBoth(`${shot}-box`);
+  await js(win, `${field}.focus(); ${field}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+  const failed = await sent(words);
+  if (failed) return failed;
+  const answer = bubble('you', words);
+  if (!(await waitInPage(win, `!${strip} && ${field}.value === '' && ${answer}?.querySelector('[data-reply-quote]')?.innerText.includes(${JSON.stringify(say.theirs)})`, 5_000))) return `the reply’s bubble reads ${JSON.stringify(await js(win, `${answer}?.innerText ?? 'nothing'`))}`;
+  if (await js(win, `/reply-to|Replying to|<!--/.test(${chat}.innerText)`)) return 'the reply’s marker shows in the chat';
+  if (!(await waitInPage(win, `(() => { const b = ${answer}.getBoundingClientRect(); const view = ${answer}.closest('[data-transcript]').getBoundingClientRect(); return b.top >= view.top && b.bottom <= view.bottom; })()`, 3_000))) return 'the reply you sent is not on screen';
+  await shotBoth(shot);
+  await js(win, `${answer}.querySelector('[data-reply-quote]').click()`);
+  if (!(await waitInPage(win, `!!${bubble('companion', say.theirs)}?.closest('.reply-flash')`, 3_000))) return 'a click on the quote did not go to its message and flash it';
+  return null;
 }
 
 /**
@@ -204,6 +274,13 @@ export async function remoteSimpleChatCheck(win: BrowserWindow, computerId: stri
     const waits = `${chat}?.querySelector('[data-simple-job-state="waiting"]')`;
     if (!(await waitInPage(win, `${waits}?.innerText.includes('May I look this up online?') && !${waits}.innerText.includes('routes.example')`, 3_000))) return `its job that waits reads ${String(await js(win, `${waits}?.innerText ?? 'nothing'`))}`;
     await shotBoth('simple-chat-other-computer');
+    // Its first message there answers one from weeks ago, not read yet: the quote reads back to it.
+    const oldest = `${chat}?.querySelector('[data-chat-row="c0-old-1"]')`;
+    if (await js(win, `!!${oldest}`)) return 'the whole of Coach’s chat was read at once, so a quote has nothing to read back to';
+    await js(win, `${chat}.querySelector('[data-simple-bubble="you"] [data-reply-quote="c0-old-1"]').click()`);
+    if (!(await waitInPage(win, `!!${oldest}?.classList.contains('reply-flash')`, 8_000))) return 'a quote on Smoke Mac did not read back to its message';
+    const reply = await replyCheck(win, chat, '[data-remote-composer] textarea', { mine: 'My knee is a bit sore', theirs: 'A good one', name: 'Coach' }, shotBoth, 'simple-chat-reply-other-computer', async () => null);
+    if (reply) return `on Smoke Mac, ${reply}`;
     await js(win, `${waits}.querySelector('[data-permission-details]').click()`);
     if (!(await waitInPage(win, `${waits}?.querySelector('[data-permission-exact]')?.innerText.includes('https://routes.example/flat-60k')`, 2_000))) return 'Details on its job’s card do not show the exact address';
     await js(win, `${chat}.querySelector('[data-simple-choice="Two hours"]').click()`);

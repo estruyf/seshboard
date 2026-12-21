@@ -18,7 +18,7 @@ export function SimplePrompt({ row, item, sessionId }: { row: Extract<SimpleRow<
   }
   const text = promptParts(simplePrompt(item.text) ?? item.text, false).text;
   return (
-    <SimpleBubble row={row} text={text}>
+    <SimpleBubble row={row} text={text} sent={item.text} pictures={item.images.length}>
       {item.images.length > 0 && (
         <div className={`flex flex-wrap gap-1.5 ${text ? 'mb-2' : ''}`} data-prompt-images={item.images.length}>
           {messageImageSlots(item.images.length).map((slot) => {

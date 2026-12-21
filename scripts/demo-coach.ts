@@ -4,7 +4,7 @@
  * is in the demo's folder (a smoke step puts it there and takes it away again, so no other step sees it), or from the
  * start with `SESHBOARD_DEMO_SIMPLE=1`.
  */
-import type { NamedCompanion, PermissionRequest, TranscriptMessage } from '@seshboard/protocol';
+import { replyPrompt, replyToBubble, type NamedCompanion, type PermissionRequest, type TranscriptMessage } from '@seshboard/protocol';
 
 export const COACH = 'demo-coach';
 export const COACH_CHAT = 'a0000000-0000-4000-8000-0000000000c0';
@@ -68,6 +68,10 @@ export const coach = (base: object, now: number): NamedCompanion => ({
   persona: 'A calm training coach.',
 } as unknown as NamedCompanion);
 
+/** Messages of the weeks before, more than the phone and the app read at once: your first one of last week answers the oldest. */
+const OLDER = 120;
+export const COACH_FIRST = 'c0-old-1';
+
 /** Its conversation: what it looked up, a job that finished, a change in its canvas, a job that waits and a question. */
 export function coachTranscript(now: number): TranscriptMessage[] {
   let n = 0;
@@ -83,8 +87,14 @@ export function coachTranscript(now: number): TranscriptMessage[] {
     show: { action: 'show_day', input: { day: 'thu' } },
     undo: { action: 'set_day', input: { day: 'thu', workout: 'VO2max 5×4 min · 1h10' } },
   };
+  const older = Array.from({ length: OLDER }, (_, i): TranscriptMessage => ({
+    ...say(i % 2 ? 'assistant' : 'user', i === 0 ? 'I want to ride 100 km in the spring.' : i % 2 ? `Ride ${(i + 1) / 2} is in the diary.` : `Ride ${i / 2 + 1} is done.`, 20_000 - i * 60),
+    uuid: `c0-old-${i + 1}`,
+  }));
+  n = 0;
   return [
-    say('user', 'How was last week?', 31),
+    ...older,
+    say('user', replyPrompt(replyToBubble({ key: COACH_FIRST, side: 'you', text: 'I want to ride 100 km in the spring.' }), 'How was last week?'), 31),
     message('assistant', 31, { type: 'thinking', text: 'The notes first, then the rides.' }),
     ...call('mcp__seshboard__read_notes', {}, '# Coach’s notes', 31),
     ...call('mcp__claude_ai_Strava__list_activities', { days: 7 }, '[]', 31),

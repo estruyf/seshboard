@@ -1,15 +1,18 @@
 import { createContext, useContext } from 'react';
-import type { CompanionRelay, CompanionReply, NamedCompanion, ReplyTarget } from '@seshboard/protocol/client';
+import { X } from 'lucide-react';
+import { otherProviderOf, PROVIDER_NAMES, type CompanionRelay, type CompanionReply, type NamedCompanion, type ReplyTarget } from '@seshboard/protocol/client';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
 import { useFlatMessage } from '../transcript/flatMessage.ts';
 import { LinkedText } from '../transcript/LinkedText.tsx';
+import { Button } from '../ui/Button.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
+import type { AvatarCompanion } from './CompanionAvatarView.tsx';
 import { companionColorVars } from './companionAsk.ts';
 
 /*
- * The pieces of replies in a companion's chat (#424, board 10): the quote on a reply, and the row of a reply sent
- * straight to a session. The companion's colour only goes on the quote's bar.
+ * The pieces of replies in a companion's chat (#424, board 10) and in Simple chat: the quote on a reply, the strip over
+ * the box while you write one, and the row of a reply sent straight to a session. The companion's colour only goes on the quote's bar.
  */
 
 /** What the chat's items need from the session view, while it shows a companion's chat. */
@@ -44,31 +47,32 @@ export function JobLabel({ title }: { title: string }) {
 }
 
 /** The 3px bar of a quote and of the strip: the companion's colour for its messages, grey for yours. */
-function Bar({ companion }: { companion: boolean }) {
-  return <span aria-hidden className={`w-[3px] shrink-0 self-stretch rounded-full ${companion ? '' : 'bg-faint'}`} style={companion ? { background: 'var(--companion)' } : undefined} data-reply-bar={companion ? 'companion' : 'you'} />;
+function Bar({ companion, onAccent }: { companion: boolean; onAccent: boolean }) {
+  return <span aria-hidden className={`w-[3px] shrink-0 self-stretch rounded-full ${companion ? '' : onAccent ? 'bg-on-accent/50' : 'bg-faint'}`} style={companion ? { background: 'var(--companion)' } : undefined} data-reply-bar={companion ? 'companion' : 'you'} />;
 }
 
 /**
  * The quote at the top of a reply: the bar, whose message it is (with the companion's head) and its job, then one
- * line of it. A link: it jumps to the message and flashes it.
+ * line of it. A link: it jumps to the message and flashes it. `agent`: who answers where there is no companion.
+ * `onAccent`: inside your bubble in Simple chat, in the colours that read there, with up to two lines.
  */
-export function ReplyQuote({ to, companion, onJump, className = '' }: { to: ReplyTarget; companion: NamedCompanion | null; onJump?: (key: string) => void; className?: string }) {
+export function ReplyQuote({ to, companion, agent = 'The companion', onJump, onAccent = false, className = '' }: { to: ReplyTarget; companion: AvatarCompanion | null; agent?: string; onJump?: ((key: string) => void) | undefined; onAccent?: boolean; className?: string }) {
   const theirs = to.who === 'companion';
-  const name = theirs ? (companion?.name ?? 'The companion') : 'You';
+  const name = theirs ? (companion?.name ?? agent) : 'You';
   const body = (
     <>
-      <Bar companion={theirs && !!companion} />
+      <Bar companion={theirs && !!companion} onAccent={onAccent} />
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5 text-meta">
           {theirs && companion && <SmallHead companion={companion} />}
-          <span className="shrink-0 font-semibold text-text">{name}</span>
+          <span className={`font-semibold ${to.job ? 'shrink-0' : 'min-w-0 truncate'} ${onAccent ? '' : 'text-text'}`}>{name}</span>
           {to.job && <JobLabel title={to.job.title} />}
         </span>
-        {to.excerpt && <span className="block truncate text-meta text-muted">{to.excerpt}</span>}
+        {to.excerpt && <span className={`text-meta ${onAccent ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'block truncate text-muted'}`}>{to.excerpt}</span>}
       </span>
     </>
   );
-  const look = `flex w-full min-w-0 gap-2 rounded-lg bg-text/6 py-1.5 pr-2.5 pl-1.5 text-left ${className}`;
+  const look = `flex w-full min-w-0 gap-2 rounded-lg py-1.5 pr-2.5 pl-1.5 text-left ${onAccent ? 'bg-on-accent/10' : 'bg-text/6'} ${className}`;
   const style = companion ? companionColorVars(companion.color) : undefined;
   if (!onJump) {
     return (
@@ -78,9 +82,19 @@ export function ReplyQuote({ to, companion, onJump, className = '' }: { to: Repl
     );
   }
   return (
-    <button type="button" onClick={() => to.key !== null && onJump(to.key)} className={`${look} hover:bg-text/10`} style={style} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-companion-tint data-reply-quote={to.key ?? undefined}>
+    <button type="button" onClick={() => to.key !== null && onJump(to.key)} className={`${look} ${onAccent ? 'hover:bg-on-accent/15' : 'hover:bg-text/10'}`} style={style} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-companion-tint data-reply-quote={to.key ?? undefined}>
       {body}
     </button>
+  );
+}
+
+/** Over the text in the message box: the message you reply to, and × (or Esc) to write a plain message after all. */
+export function ReplyStrip({ to, companion, agent, onJump, onCancel }: { to: ReplyTarget; companion: AvatarCompanion | null; agent: string; onJump: ((key: string) => void) | undefined; onCancel(): void }) {
+  return (
+    <div className="mb-2 flex min-w-0 items-center gap-1.5" role="group" aria-label={`Replying to ${to.who === 'you' ? 'yourself' : (companion?.name ?? agent)}`} data-reply-strip={to.key ?? undefined}>
+      <ReplyQuote to={to} companion={companion} agent={agent} onJump={onJump} className="flex-1" />
+      <Button variant="quiet" size="sm" iconOnly icon={<X size={13} aria-hidden />} kbd="Esc" aria-label="Cancel reply" onClick={onCancel} className="shrink-0" data-reply-cancel />
+    </div>
   );
 }
 
@@ -89,9 +103,11 @@ export function ReplyQuoteOf({ reply, sessionId }: { reply: CompanionReply; sess
   const chat = useContext(CompanionChatContext);
   const companion = chat?.companion ?? null;
   const detailed = useContext(DetailedChatContext);
+  // A plain session, replied to in Simple chat: its agent's name.
+  const provider = useSessions((s) => (chat ? null : otherProviderOf(s.sessions.get(sessionId) ?? {})));
   // In its thread the message it answers is at the top already.
   if (reply.to.key === null || detailed?.model.asks.threads.has(reply.to.key)) return null;
-  return <ReplyQuote to={chat ? { ...reply.to, job: null } : reply.to} companion={companion} onJump={chat && chat.sessionId === sessionId ? chat.jump : undefined} className="mb-2" />;
+  return <ReplyQuote to={chat ? { ...reply.to, job: null } : reply.to} companion={companion} agent={PROVIDER_NAMES[provider ?? 'claude']} onJump={chat && chat.sessionId === sessionId ? chat.jump : undefined} className="mb-2" />;
 }
 
 /** A reply you sent straight to one of its sessions: "You → Fix login redirect: …", under the quote of the update. */
