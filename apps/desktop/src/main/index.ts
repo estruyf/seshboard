@@ -5827,6 +5827,7 @@ async function runProjectsStep(win: BrowserWindow): Promise<string> {
   // The command palette's New session needs a project: this is the one moment the throwaway profile has one.
   await smokeRun.step('command palette, new session', () => runPaletteNewSessionStep(win), { cleanup: false });
   await smokeRun.step('unsent New session prompt', () => runUnsentNewSessionStep(win), { cleanup: false });
+  await smokeRun.step('New session prompt history', () => runNewSessionHistoryStep(win), { cleanup: false });
   await smokeRun.step('link a session with @', () => runLinkSessionStep(win), { cleanup: false });
   await smokeRun.step('pick a project with @', () => runProjectTagStep(win), { cleanup: false });
   // Here New session has a folder (the project just added), so starting while Auto chooses can be checked too.
@@ -12012,6 +12013,24 @@ async function runUnsentStep(win: BrowserWindow): Promise<string> {
 
   await waitInPage(win, "document.querySelector('[data-transcript-item]')", 5_000);
   return 'ok: pen, Draft line and "1 unsent" for a left message; the list jumped back with the caret at the end; Discard cleared the text, the pen and the chip';
+}
+
+/**
+ * ↑ in New session's empty box brings back the first message of a session started earlier, ↓ empties it again. Needs a
+ * folder (run while the projects step has one added); nothing is sent.
+ */
+async function runNewSessionHistoryStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const box = "document.querySelector('[data-new-session-view] [data-composer]')";
+  if (!(await waitInPage(win, `${box} && !${box}.disabled && ${box}.value === '' && Number(${box}.dataset.history) > 0`, 5_000))) return `New session's box is not ready: ${JSON.stringify(await js(`({ history: ${box}?.dataset.history, disabled: ${box}?.disabled, value: ${box}?.value.slice(0, 60) })`))}`;
+  const total = Number(await js(`${box}.dataset.history`));
+  await js(`${box}.focus()`);
+  pressKey(win, 'Up');
+  if (!(await waitInPage(win, `${box}.value !== ''`, 2_000))) return '↑ did not bring back an earlier message';
+  await settle(win);
+  pressKey(win, 'Down');
+  if (!(await waitInPage(win, `${box}.value === ''`, 2_000))) return '↓ did not empty the box again';
+  return `ok: ↑ brought back the newest of ${total} earlier first messages, ↓ emptied the box`;
 }
 
 /**
