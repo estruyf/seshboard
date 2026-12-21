@@ -83,6 +83,24 @@ async function sessionCwd(win: BrowserWindow): Promise<string | null> {
   return cwd && isAbsolutePath(cwd) ? cwd : null;
 }
 
+/**
+ * Writes a file the app has open. Windows refuses that for a moment ("UNKNOWN: unknown error, open") while another
+ * process, such as git or the virus scanner, has the file mapped in memory: it is tried again until it is let go.
+ */
+async function writeOnceFree(path: string, text: string): Promise<void> {
+  let refused: unknown;
+  const wrote = await until(() => {
+    try {
+      writeFileSync(path, text);
+      return true;
+    } catch (error) {
+      refused = error;
+      return false;
+    }
+  }, 5_000);
+  if (!wrote) throw refused;
+}
+
 /** Opens the Files panel from the rail, in Files mode; false when it doesn't show. */
 async function openFiles(win: BrowserWindow): Promise<boolean> {
   if (!(await js(win, `!!${PANEL}`))) await js(win, `document.querySelector('${S} [data-toggle-files]')?.click()`);
@@ -592,7 +610,7 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
     await settle(win);
 
     // Changed on disk while there are edits: a notice says so, and a save doesn't overwrite it.
-    writeFileSync(path, `${readFileSync(path, 'utf8')}\n// written by someone else\n`);
+    await writeOnceFree(path, `${readFileSync(path, 'utf8')}\n// written by someone else\n`);
     typeKeys(win, 'x');
     if (!(await waitInPage(win, `!!${v}.querySelector('[data-files-dirty]')`, 3_000))) return 'a second edit did not mark the file unsaved';
     // The window coming to the front reads the file again, as Claude's write does through reloadKey.
@@ -618,7 +636,7 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
     await js(win, `${pv}.querySelector('[data-files-edit-done]').click()`);
     return `ok: Monaco loaded in ${loadMs}ms with ${name} in ${colours} colours on the code background (${schemes}), ⌘S wrote the typed text${lineEndings ? ' with its line endings' : ' but changed its line endings'}, a change on disk showed a notice ${notice} and was kept; ${freed.length} Monaco keys taken over by the app's shortcuts, ⌘K in the editor opened the palette, ⌘F the find bar, which closed on its button, edits kept behind another tab and asked before closing, two files in edit mode at once, Claude's marks in the gutter${changedLines ? '' : ' (none here)'}, picked lines added to the message, Esc cleared the pick, then left the editor and kept the panel, an HTML page edited as it is on disk`;
   } finally {
-    writeFileSync(path, before);
+    await writeOnceFree(path, before);
     rmSync(page, { force: true });
   }
 }
