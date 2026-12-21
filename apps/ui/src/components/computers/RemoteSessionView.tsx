@@ -130,6 +130,10 @@ import { tabPanelId } from '../detailed/CompanionTabs.tsx';
 import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
 import { saidOf } from '../detailed/detailedModel.ts';
 import { MessageFrame } from '../detailed/MessageFrame.tsx';
+import { WritingRow } from '../detailed/MessageRow.tsx';
+import { ShowWork } from '../transcript/ActivityGroup.tsx';
+import { REPLY_ROW, useFlatMessage, YOUR_BUBBLE } from '../transcript/flatMessage.ts';
+import { useOpenKey } from '../transcript/useOpenKey.ts';
 import { SessionNames } from '../detailed/SessionNamesProvider.tsx';
 import { threadStepKey } from '../detailed/ThreadPane.tsx';
 import { ThreadDivider } from '../detailed/threadParts.tsx';
@@ -657,7 +661,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
               </p>
   );
   /** A row of the conversation, as every session there shows it. */
-  const drawRow = (item: RemoteRow) =>
+  const drawRow = (item: RemoteRow, flat = false) =>
     item.kind === 'blocked' ? (
       <BlockedCard key={item.key} notice={item.notice} sessionId={rowId} />
     ) : item.kind === 'card' ? (
@@ -667,8 +671,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         </RemoteCardHandlers>
       )
     ) : item.kind === 'user' ? (
-      <div key={item.key} className="flex justify-end">
-        <div className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5" data-prompt-bubble data-remember-from="user" data-message-key={item.key} data-tooltip={item.at !== null ? sentLine(item.at, item.device) : undefined}>
+      <div key={item.key} className={flat ? '' : 'flex justify-end'}>
+        <div className={`group/message relative min-w-0 ${flat ? '' : YOUR_BUBBLE}`} data-prompt-bubble data-remember-from="user" data-message-key={item.key} data-tooltip={item.at !== null ? sentLine(item.at, item.device) : undefined}>
           <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
             <LinkedText text={item.text} />
           </ClampedPrompt>
@@ -687,7 +691,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           <RemoteText text={item.text} />
         </div>
         {/* As on this computer: the actions, then the turn's line under a turn's last reply, shown on hover or focus. */}
-        <div className="group/reply-row -ml-1 mt-1 flex h-6 min-w-0 items-center gap-2">
+        <div className={REPLY_ROW} data-reply-row>
           <MessageToolbar itemKey={item.key} kind="text" text={item.text} copyOnly />
           {turnMeta.byReply.has(item.key) && (
             <Button
@@ -713,7 +717,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       // The canvas runs on that computer: the card only says what changed.
       <CanvasChangeCard key={item.key} call={item.call} color={companion?.color ?? null} canvasName={companion?.canvasName ?? item.call.canvas} />
     ) : (
-      <ToolRun key={item.key} tools={item.tools} />
+      <ToolRun key={item.key} openKey={item.key} tools={item.tools} />
     );
   /** A message of a companion's chat: the same row, without what Detailed says around it already. */
   const drawMessage = (row: RenderItem): ReactNode => {
@@ -722,10 +726,18 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     const item = remoteRowOf(row);
     if (!item) return null;
     const sent = item.kind === 'user' ? items.find((one) => one.key === item.key) : undefined;
-    return drawRow(item.kind === 'user' ? { ...item, text: parseCompanionReply(item.text)?.text ?? item.text, device: sent?.kind === 'user' ? sent.device : null } : item);
+    return drawRow(item.kind === 'user' ? { ...item, text: parseCompanionReply(item.text)?.text ?? item.text, device: sent?.kind === 'user' ? sent.device : null } : item, true);
   };
   const promptCard = (prompt: RemotePrompt) => (
     <ComputerPrompt key={prompt.requestId} prompt={prompt} respond={(decision) => respond(prompt, decision)} agent={agentName(session.provider)} computerName={name} loadText={approvalTextOf(client, id, prompt.requestId)} />
+  );
+  /** What a companion writes now, as its message in Detailed: in the chat, or in the thread it goes to. */
+  const writes = streaming.kind === 'text' && !!streaming.text;
+  const written = connected && (writes || workingLine) && (
+    <div className="grid gap-3">
+      {writes && <WritingRow writing><div className="text-body"><RemoteText text={streaming.text} /></div></WritingRow>}
+      {workingLine && <WritingRow writing={false}>{workingLine}</WritingRow>}
+    </div>
   );
   const detailed = useRemoteDetailed({
     client,
@@ -739,16 +751,12 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     complete: !hasMore,
     cards: companionCards,
     prompts,
+    working,
     active: pane.active && !conversationHidden,
     room: threadRoomOf(bodyWidth, right.tab || showLauncher ? panelWidth : 0),
     scroller,
     simple,
-    streaming: connected && (
-      <div className="grid gap-3 pt-3">
-        {streaming.kind === 'text' && streaming.text && <div className="text-body"><RemoteText text={streaming.text} /></div>}
-        {workingLine}
-      </div>
-    ),
+    streaming: written && <div className="pt-3">{written}</div>,
     composer: (sent, thread, destination, hint) =>
       destination.readOnly ? (
         <ReadOnlyNotice provider={destination.provider ?? null} sessionId={destination.id} command={destination.readOnly.resumeCommand} />
@@ -898,18 +906,19 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                       </div>
                     ),
                   )
-                : rows.map(drawRow)}
+                : rows.map((row) => drawRow(row))}
             {simpleChat && connected && (working || (streaming.kind === 'text' && streaming.text)) && status !== 'needs-you' && (
               <div className="pt-3">
                 <SimpleTyping line={retry ? 'This takes a little longer than usual…' : null}>{streaming.kind === 'text' && streaming.text ? <RemoteText text={streaming.text} /> : null}</SimpleTyping>
               </div>
             )}
-            {!simpleChat && !detailed?.elsewhere && streaming.kind === 'text' && streaming.text && (
+            {inDetailed && !detailed?.elsewhere && written}
+            {!simpleChat && !inDetailed && streaming.kind === 'text' && streaming.text && (
               <div className="text-body">
                 <RemoteText text={streaming.text} />
               </div>
             )}
-            {!simpleChat && !detailed?.elsewhere && workingLine}
+            {!simpleChat && !inDetailed && workingLine}
             {!simpleChat && !working && background && connected && (
               <p className="flex h-6.5 items-center gap-2 text-ui text-ok" role="status" data-computer-background>
                 <span className="flex w-4 shrink-0 justify-center" aria-hidden>
@@ -1083,27 +1092,31 @@ function Sep() {
 }
 
 /** A run of tool calls as one line, like `ActivityGroup`: "Read 4 files · Edited ContentOverview.tsx +42 −6". A click shows each call. */
-function ToolRun({ tools }: { tools: RemoteTool[] }) {
-  const [open, setOpen] = useState(false);
+function ToolRun({ tools, openKey }: { tools: RemoteTool[]; /** What Show work on its message opens it by. */ openKey: string }) {
+  const [open, toggle] = useOpenKey(openKey);
+  const flat = useFlatMessage();
   const stepsId = useId();
   const failures = tools.filter((tool) => tool.failed).length;
   return (
     <div data-activity="done" data-remote-tools={tools.length}>
       <button
         type="button"
-        onClick={() => setOpen(!open)}
+        onClick={toggle}
         aria-expanded={open}
         aria-controls={open ? stepsId : undefined}
         className="group flex h-6.5 w-full min-w-0 items-center gap-2 text-left text-ui"
         data-tooltip={open ? 'Hide steps' : 'Show each step'}
       >
-        <span className="flex w-4 shrink-0 justify-center" aria-hidden>
-          <ChevronRight size={13} className={`text-faint transition ${open ? 'rotate-90' : ''}`} />
-        </span>
+        {!flat && (
+          <span className="flex w-4 shrink-0 justify-center" aria-hidden>
+            <ChevronRight size={13} className={`text-faint transition ${open ? 'rotate-90' : ''}`} />
+          </span>
+        )}
         <span className="min-w-0 truncate text-muted group-hover:text-text">{toolsSummary(tools)}</span>
         {failures > 0 && <span className="shrink-0 text-meta text-error">· {failures} failed</span>}
+        {flat && <ShowWork open={open} />}
       </button>
-      {open && <RemoteToolList id={stepsId} tools={tools} className="mt-0.5 ml-6 pb-1" />}
+      {open && <RemoteToolList id={stepsId} tools={tools} className={`mt-0.5 pb-1 ${flat ? '' : 'ml-6'}`} />}
     </div>
   );
 }

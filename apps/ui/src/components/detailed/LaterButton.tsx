@@ -60,7 +60,7 @@ export function LaterButton({ open, onOpen, onPick, label = 'Later', disabled = 
   const rect = open ? button.current?.getBoundingClientRect() : undefined;
   return (
     <>
-      <Button ref={button} size="sm" variant="quiet" icon={<Clock size={13} aria-hidden />} disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => onOpen(!open)} data-tooltip={tooltip} data-later-button>
+      <Button ref={button} icon={<Clock size={13} aria-hidden />} disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => onOpen(!open)} data-tooltip={tooltip} data-later-button>
         {label}
       </Button>
       {open && rect && <LaterMenu at={{ x: rect.left, y: rect.bottom + 4 }} anchor={button} onPick={onPick} onClose={() => onOpen(false)} />}

@@ -1,4 +1,4 @@
-import { answeredQuestion, askedWith, mainStream, parseAgentMessage, parseCompanionReply, parseSessionUpdate, readThreads, writeCompanionReply, type AskedHere, type AskedQuestionState, type ChatThread, type ChatThreads, type CompanionQuestion, type HandledQuestion, type ThreadJob, type ThreadLink } from '@seshboard/protocol/client';
+import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parseSessionUpdate, readThreads, stepsUnderWords, writeCompanionReply, type AskedHere, type AskedQuestionState, type ChatThread, type ChatThreads, type CompanionQuestion, type HandledQuestion, type ThreadJob, type ThreadLink } from '@seshboard/protocol/client';
 import { chatItems, threadKey } from '../companions/chatItems.ts';
 import { chatSide } from '../companions/companionChatLayout.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
@@ -21,6 +21,10 @@ export interface DetailedModel {
   live: string | null;
   /** Its questions, by the key of the row they show at the end of. `''`: none here holds it. */
   asked: ReadonlyMap<string, readonly AskedHere[]>;
+  /** The runs of steps that show under a message of the companion's, as one with it, by its key. */
+  under: ReadonlyMap<string, readonly RenderItem[]>;
+  /** The first message of each day in the chat, by its key, with its time. */
+  days: ReadonlyMap<string, number>;
   /** The work of the turn a row is in (its folded runs of steps, in the same place), by the row's key. */
   work: ReadonlyMap<string, readonly string[]>;
   /** The key of a row, for any key inside it (a step of a folded run). */
@@ -79,7 +83,18 @@ export function detailedModel(input: {
   const onlyAsks = (row: RenderItem) => (row.kind === 'tool' ? cards.has(row.key) : row.kind === 'activity' && row.items.every((step) => cards.has(step.key))) && !asked.has(row.key);
   const hidden = new Set(rows.flatMap((row) => ((saysAnswer(row, asked) || onlyAsks(row)) && !asks.threads.has(row.key) ? [row.key] : [])));
   const keyed = rows.filter((row) => !hidden.has(row.key)).map((row) => ({ key: threadKey(row), row }));
-  const main = mainStream(keyed, asks).map((one) => one.row);
+  // A run a thread hangs off, or a question sits on, keeps its own row; so does one with messages folded in it.
+  const under = new Map<string, readonly RenderItem[]>();
+  const movable = (row: RenderItem) => row.kind === 'activity' && !asked.has(row.key) && row.items.every((step) => step.kind !== 'text' && !asks.threads.has(step.key));
+  const fold = (list: readonly RenderItem[]): RenderItem[] => {
+    const folded = stepsUnderWords(list, (row) => (movable(row) ? 'steps' : row.kind === 'text' && !row.subagent ? 'words' : null));
+    for (const [words, steps] of folded.under) {
+      under.set(words.key, steps);
+      for (const step of steps) for (const key of [step.key, ...(step.kind === 'activity' ? step.items.map((one) => one.key) : [])]) rowOf.set(key, words.key);
+    }
+    return folded.rows;
+  };
+  const main = fold(mainStream(keyed, asks).map((one) => one.row));
 
   const threads = new Map<string, RenderItem[]>();
   const roots = new Map<string, RenderItem>();
@@ -88,6 +103,7 @@ export function detailedModel(input: {
     if (root !== null) threads.set(root, [...(threads.get(root) ?? []), row]);
     if (asks.threads.has(key)) roots.set(key, row);
   }
+  for (const [root, list] of threads) threads.set(root, fold(list));
   // A thread can hang off a step of a folded run (a start with no words around it).
   for (const root of asks.threads.keys()) {
     const row = rowOf.get(root);
@@ -119,7 +135,7 @@ export function detailedModel(input: {
     replies.set(thread.root, thread.replies.filter((reply) => !hidden.has(reply.key)).length);
   }
 
-  return { asks, main, inThread: (root) => threads.get(root) ?? [], rootRow: (root) => roots.get(root) ?? rows.find((row) => row.key === rowOf.get(root)) ?? null, live: asks.live, asked, work, rowOf, lastAt, replies };
+  return { asks, main, inThread: (root) => threads.get(root) ?? [], rootRow: (root) => roots.get(root) ?? rows.find((row) => row.key === rowOf.get(root)) ?? null, live: asks.live, asked, under, days: chatDays(main, (row) => ({ key: row.key, at: at(row) })), work, rowOf, lastAt, replies };
 }
 
 /** Up to when you have seen a thread: read here, or on the first look at threads at all. */

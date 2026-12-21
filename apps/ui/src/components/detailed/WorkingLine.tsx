@@ -21,15 +21,15 @@ export function WorkingLine({ working }: { working: boolean }) {
       <SmallFace state={job || working ? 'working' : 'question'} />
       {(working || job) && (
         <span className="min-w-0 truncate" role="status" data-working-words>
-          {job ? (
+          {working && `${chat.companion.name} is working…`}
+          {job && (
             <>
+              {working && ' · '}
               <button type="button" className="font-medium text-text hover:underline" onClick={() => chat.openJobThread(job.id)} data-working-job={job.id}>
                 {job.title}
               </button>{' '}
               is {does}
             </>
-          ) : (
-            `${chat.companion.name} is working…`
           )}
         </span>
       )}

@@ -28,6 +28,7 @@ import { DiffView } from './DiffView.tsx';
 import { ActivityGroupView } from './ActivityGroup.tsx';
 import { AnsweredQuestions } from './AnsweredQuestions.tsx';
 import { answeredQuestions } from './questionAnswers.ts';
+import { useFlatMessage, YOUR_BUBBLE } from './flatMessage.ts';
 import { ClampedPrompt } from './ClampedPrompt.tsx';
 import { isOwnThinking, type DisplayItem, type RenderItem } from './displayItems.ts';
 import { Markdown } from './Markdown.tsx';
@@ -332,6 +333,7 @@ function PeerMessageItem({ item, peer }: { item: Extract<DisplayItem, { kind: 'u
 
 /** Your prompt, on the right as a card; hovering it says when you sent it, and from which paired device. */
 function PromptItem({ item, sessionId }: { item: Extract<DisplayItem, { kind: 'user' }>; sessionId: string }) {
+  const flat = useFlatMessage();
   const device = useRemote((s) => s.sentFrom.get(messageUuid(item.key)) ?? null);
   const sent = item.at !== null ? sentLine(item.at, device) : undefined;
   // Linked sessions' briefs, attached issues, a pipeline run's brief and the project actions a step ran first show as
@@ -345,10 +347,10 @@ function PromptItem({ item, sessionId }: { item: Extract<DisplayItem, { kind: 'u
   if (update) return <SessionUpdateNote update={update} />;
   if (message) return <AgentMessageNote message={message} at={item.at} />;
   return (
-    // Your prompt sits on the right as a card, so the conversation reads like a chat.
-    <div className="flex justify-end">
+    // Your prompt sits on the right as a card, so the conversation reads like a chat; in Detailed it is a row like the others.
+    <div className={flat ? '' : 'flex justify-end'}>
       <div
-        className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5"
+        className={`group/message relative min-w-0 ${flat ? '' : YOUR_BUBBLE}`}
         data-remember-from={item.subagent ? undefined : 'user'}
         data-message-key={item.key}
         data-prompt-bubble={item.subagent ? undefined : true}
@@ -429,6 +431,7 @@ function BuiltInItem({
 }) {
   // In a conversation from another computer: its visuals draw through that computer.
   const visualHost = useVisualHost();
+  const flat = useFlatMessage();
   const changeCard = useContext(CanvasChangeContext);
   // `@Nova …` from here: your question, and the companion's answer under it (#424). Never a prompt to this session.
   if (item.kind === 'companion-ask') return <CompanionAskView ask={item.ask} />;
@@ -449,8 +452,8 @@ function BuiltInItem({
     case 'command':
       return (
         // A prompt card like your other messages: the command as a chip, then everything you wrote after it.
-        <div className="flex justify-end" data-command-item>
-          <div className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5">
+        <div className={flat ? '' : 'flex justify-end'} data-command-item>
+          <div className={`group/message relative min-w-0 ${flat ? '' : YOUR_BUBBLE}`}>
             <Speaker name="You ran a command" />
             <MessageToolbar itemKey={item.key} kind="command" text={item.args ? `${item.name} ${item.args}` : item.name} />
             <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">

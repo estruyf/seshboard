@@ -6,7 +6,7 @@ import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
-import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, simpleQuestions, type CanvasChangeCall, type CanvasChangeStep, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
@@ -151,6 +151,7 @@ import { CompanionTabs, tabPanelId } from '../detailed/CompanionTabs.tsx';
 import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
 import { detailedModel, saidOf } from '../detailed/detailedModel.ts';
 import { MessageFrame } from '../detailed/MessageFrame.tsx';
+import { WritingRow } from '../detailed/MessageRow.tsx';
 import { OverviewTab, type CanvasOverview } from '../detailed/OverviewTab.tsx';
 import { SessionNames } from '../detailed/SessionNamesProvider.tsx';
 import { AlsoToChat, ThreadPane, threadStepKey, ThreadTo, TO_COMPANION, useThreadEscape } from '../detailed/ThreadPane.tsx';
@@ -332,6 +333,9 @@ const GITHUB_RAIL_ICON = <GitHubIcon size={18} aria-hidden />;
  */
 const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndicator, live, onGrow, simple, inThread = false }: { /** In a thread, whose column is its own. */ inThread?: boolean; sessionId: string; since: number | null; showIndicator: boolean; live: LiveTurnInfo; onGrow(): void; /** Simple chat: a bubble, or three dots, without the time and the tokens. */ simple: boolean }) {
   const column = inThread ? '' : CHAT_COLUMN;
+  // In a companion's Detailed chat it is a message like the others, with its face and name.
+  const inDetailed = useContext(DetailedChatContext) !== null;
+  const row = (writing: boolean, content: ReactNode) => (inDetailed ? <WritingRow writing={writing}>{content}</WritingRow> : content);
   const block = useStreaming((s) => s.blocks.get(sessionId));
   // Before anything measures the view (its scroll edges), so following the end never shows a frame away from it.
   useLayoutEffect(() => onGrow(), [block, onGrow]);
@@ -392,8 +396,13 @@ const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndi
   if (block?.kind === 'text' && !compacting) {
     return (
       <div className={`${column} pt-3 pb-2`} data-streaming>
-        <StreamingMarkdown text={block.text} html />
-        <span className="mt-0.5 block h-3.5 w-1.5 animate-pulse bg-accent-ink" aria-hidden />
+        {row(
+          true,
+          <>
+            <StreamingMarkdown text={block.text} html />
+            <span className="mt-0.5 block h-3.5 w-1.5 animate-pulse bg-accent-ink" aria-hidden />
+          </>,
+        )}
       </div>
     );
   }
@@ -402,7 +411,7 @@ const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndi
   const panel: WorkingState = live.waitingSince !== null ? 'waiting' : compacting ? 'compacting' : 'working';
   return (
     <div className={`${column} pt-3 pb-2`} data-streaming data-compacting={compacting && live.waitingSince === null ? '' : undefined} data-api-retry={apiRetry && live.waitingSince === null && !compacting ? '' : undefined} data-wait-line={waitLine && label === waitLine ? '' : undefined}>
-      <SpinnerSlot sessionId={sessionId} message={label}>
+      {row(false, <SpinnerSlot sessionId={sessionId} message={label}>
       <p className="flex min-w-0 items-center gap-2 text-ui text-muted">
         <span className="flex w-4 shrink-0 justify-center">
           <WorkingPanel state={panel} />
@@ -412,7 +421,7 @@ const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndi
         <LiveTurnParts live={live} startedAt={since} />
         {block?.kind === 'thinking' && block.text && <span className="min-w-0 truncate text-faint italic">{block.text.slice(-160)}</span>}
       </p>
-      </SpinnerSlot>
+      </SpinnerSlot>)}
     </div>
   );
 });
@@ -1111,7 +1120,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
 
   // The run of steps Claude is on now (summary mode).
   // A blocked card sits under the run it stopped, which the agent may go on with.
-  const lastRender = renderItems.findLast((item) => item.kind !== 'blocked');
+  const lastRender = (!simple && model?.live ? model.inThread(model.live) : renderItems).findLast((item) => item.kind !== 'blocked');
   const activeGroupKey = working && lastRender?.kind === 'activity' ? lastRender.key : null;
   const finishedByReply = useMemo(() => {
     const map = new Map<string, Turn>();
@@ -1562,6 +1571,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       jobs: filterJobsById,
       threadJobs: jobNames,
       ready: status === 'ready',
+      working: running,
       active,
       now: overviewNow,
       seen: seenLoaded ? seen : null,

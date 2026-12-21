@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askedWith, readThreads, followsThread, freshReplies, mainStream, namedJobs, type ChatItem, type ThreadJob } from './companionAsks.ts';
+import { askedWith, chatDay, chatDays, chatTime, readThreads, replyingIn, followsThread, freshReplies, mainStream, namedJobs, type ChatItem, type ThreadJob } from './companionAsks.ts';
 import { questionAnswerMessage } from './companionQuestion.ts';
 import { writeCompanionReply } from './companionReply.ts';
 import { writeSessionUpdate } from './orchestrator.ts';
@@ -87,6 +87,25 @@ describe('readThreads', () => {
     // It still waits on you, and shows on the message it was asked with, in the thread.
     const open = { id: 'open-1', question: 'Which evening?', choices: ['Monday', 'Friday'], job: null, askedAt: 9, later: false };
     expect(askedWith(items, [open], []).get('on it')).toMatchObject([{ id: 'q', open: { id: 'open-1' } }]);
+  });
+
+  it('says it is replying until the thread has its first answer', () => {
+    at = 0;
+    const items = [you('ask'), starts('a', LOGIN), says('on it')];
+    const before = readThreads(items.slice(0, 2), [LOGIN]);
+    expect(replyingIn(before, true)).toBe('ask');
+    expect(replyingIn(before, false)).toBeNull();
+    expect(replyingIn(readThreads(items, [LOGIN]), true)).toBeNull();
+    expect(replyingIn(readThreads([you('hi')], []), true)).toBeNull();
+  });
+
+  it('names the day of a message, and starts a line at the first of each', () => {
+    const now = new Date(2026, 11, 21, 9, 0).getTime();
+    const on = (day: number, hour = 10) => new Date(2026, 11, day, hour, 5).getTime();
+    expect([chatDay(on(21, 8), now), chatDay(on(20), now), chatDay(on(12), now, 'en-GB')]).toEqual(['Today', 'Yesterday', expect.stringMatching(/Sat.* 12 Dec/)]);
+    expect(chatTime(on(21, 8), now, 'en-GB')).toMatch(/^0?8:05$/);
+    expect(chatTime(on(20), now, 'en-GB')).toBe('Yesterday 10:05');
+    expect([...chatDays([['a', on(20)], ['b', null], ['c', on(20, 12)], ['d', on(21, 8)]] as const, ([key, at]) => ({ key, at }))]).toEqual([['a', on(20)], ['d', on(21, 8)]]);
   });
 
   it('hangs a loose session off the companion’s message before it, or its first words on it', () => {

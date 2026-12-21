@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import type { CompanionRelay, CompanionReply, NamedCompanion, ReplyTarget } from '@seshboard/protocol/client';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
+import { useFlatMessage } from '../transcript/flatMessage.ts';
 import { LinkedText } from '../transcript/LinkedText.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { companionColorVars } from './companionAsk.ts';
@@ -96,13 +97,15 @@ export function ReplyQuoteOf({ reply, sessionId }: { reply: CompanionReply; sess
 /** A reply you sent straight to one of its sessions: "You → Fix login redirect: …", under the quote of the update. */
 export function RelayRow({ relay }: { relay: CompanionRelay }) {
   const chat = useContext(CompanionChatContext);
+  const flat = useFlatMessage();
   return (
-    <div className="flex justify-end" data-companion-relay={relay.sessionId}>
-      <div className="max-w-[80%] min-w-0 rounded-xl bg-text/6 px-3 py-2">
+    <div className={flat ? '' : 'flex justify-end'} data-companion-relay={relay.sessionId}>
+      <div className={flat ? 'min-w-0' : 'max-w-[80%] min-w-0 rounded-xl bg-text/6 px-3 py-2'}>
         {relay.quoteKey && <ReplyQuote to={{ key: relay.quoteKey, who: 'companion', job: null, excerpt: relay.excerpt }} companion={chat?.companion ?? null} onJump={chat?.jump} className="mb-1.5 bg-text/6" />}
         <p className="text-ui [overflow-wrap:anywhere] text-muted select-text">
-          <span className="font-semibold text-text">You</span>
-          {' → '}
+          {/* In Detailed your name is over it already. */}
+          {!flat && <span className="font-semibold text-text">You</span>}
+          {flat ? '→ ' : ' → '}
           <button type="button" onClick={() => useSessions.getState().select(relay.sessionId)} className="font-semibold text-text hover:underline" data-companion-relay-open>
             {relay.title}
           </button>

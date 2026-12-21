@@ -26,6 +26,7 @@ describe('a companion’s conversation as its threads read it', () => {
     const simple = simpleItems(items, { places: { projects: [] }, asks });
     const lines = simple.rows.flatMap((row) => (row.kind === 'job' ? [[row.job, row.root]] : []));
     expect(lines).toEqual([...asks.rootOf]);
-    expect(mainStream(items, asks)).toHaveLength(items.length);
+    // The chat keeps your request; what answers it is in its thread.
+    expect(mainStream(items, asks).map((item) => item.key)).toEqual(['u1']);
   });
 });

@@ -62,7 +62,7 @@ const NO_PROMPTS: readonly RemotePrompt[] = [];
  * Overview as here, on the same model. Its answers go to that computer. One from before `companion.later` keeps no
  * times and no Following. Null for a session that isn't a companion's chat.
  */
-export function useRemoteDetailed({ client, computer, companion, chat, session, messages, items, loaded, complete, cards, prompts, active, room, scroller, simple, streaming, composer, message, prompt }: {
+export function useRemoteDetailed({ client, computer, companion, chat, session, messages, items, loaded, complete, cards, prompts, working, active, room, scroller, simple, streaming, composer, message, prompt }: {
   client: RpcClient<Contract>;
   computer: Computer;
   companion: RemoteCompanion | null;
@@ -77,6 +77,8 @@ export function useRemoteDetailed({ client, computer, companion, chat, session, 
   cards: readonly CompanionCard[];
   /** What its own session asks you. */
   prompts: readonly RemotePrompt[];
+  /** It works on a turn now. */
+  working: boolean;
   active: boolean;
   /** The room for the chat and its thread; null while it isn't known. */
   room: number | null;
@@ -186,6 +188,7 @@ export function useRemoteDetailed({ client, computer, companion, chat, session, 
       jobs: known?.jobs ?? NO_JOBS,
       threadJobs: known?.threadJobs ?? NO_THREAD_JOBS,
       ready: loaded,
+      working: working && connected,
       active: active && connected,
       now,
       seen,

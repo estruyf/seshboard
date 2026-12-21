@@ -30,6 +30,8 @@ export interface DetailedChatValue {
   jobs: ReadonlyMap<string, ChatJob>;
   /** The same, as the shared model names them in a text. */
   threadJobs: readonly ThreadJob[];
+  /** The thread it still writes its first answer in, by its root; null: none. */
+  replying: string | null;
   /** The open thread's root. */
   open: string | null;
   now: number;

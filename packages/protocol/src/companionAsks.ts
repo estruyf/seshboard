@@ -447,3 +447,66 @@ export const startedLine = (count: number): string => (count === 1 ? 'Started a 
 
 /** "5 replies", or what the button says before there is one. */
 export const repliesLabel = (count: number): string => (count === 0 ? 'Reply in thread' : count === 1 ? '1 reply' : `${count} replies`);
+
+const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+
+/** The day of a message, for the line above the first one of it: Today, Yesterday, or its date. */
+export function chatDay(at: number, now: number, locale?: string): string {
+  const day = new Date(at);
+  const today = new Date(now);
+  if (sameDay(day, today) || at > now) return 'Today';
+  if (sameDay(day, new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1))) return 'Yesterday';
+  return day.toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short', ...(day.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) });
+}
+
+/** When a message was written, beside its name: the time, with the day in front when it is not today's. */
+export function chatTime(at: number, now: number, locale?: string): string {
+  const time = new Date(at).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+  const day = chatDay(at, now, locale);
+  return day === 'Today' ? time : `${day} ${time}`;
+}
+
+/** The first row of each day, by its key, with its time: what the day's line sits above. */
+export function chatDays<T>(rows: readonly T[], of: (row: T) => { key: string; at: number | null }): ReadonlyMap<string, number> {
+  const days = new Map<string, number>();
+  let last = '';
+  for (const row of rows) {
+    const { key, at } = of(row);
+    if (at === null) continue;
+    const day = new Date(at).toDateString();
+    if (day !== last) days.set(key, at);
+    last = day;
+  }
+  return days;
+}
+
+/**
+ * The thread the companion still writes its first answer in, for "Nova is replying…" on its root; null once it said
+ * something there, or while it doesn't work on one.
+ */
+export function replyingIn(asks: Pick<ChatThreads, 'live' | 'threads'>, working: boolean): string | null {
+  if (!working || asks.live === null) return null;
+  return asks.threads.get(asks.live)?.replies.every((reply) => reply.yours) ? asks.live : null;
+}
+
+/**
+ * A turn's steps go under the words that follow them ("Ran 2 commands · Show work"), as one message. `role`: a run of
+ * steps that can move, the companion's words, or anything else, which ends the run. A run without words stays a row.
+ */
+export function stepsUnderWords<T>(rows: readonly T[], role: (row: T) => 'steps' | 'words' | null): { rows: T[]; under: Map<T, T[]> } {
+  const out: T[] = [];
+  const under = new Map<T, T[]>();
+  let steps: T[] = [];
+  for (const row of rows) {
+    const as = role(row);
+    if (as === 'steps') {
+      steps.push(row);
+      continue;
+    }
+    if (as === 'words' && steps.length) under.set(row, steps);
+    else out.push(...steps);
+    steps = [];
+    out.push(row);
+  }
+  return { rows: [...out, ...steps], under };
+}

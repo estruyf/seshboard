@@ -26,10 +26,10 @@ describe('AccountWatcher', () => {
     watcher.start();
     try {
       // Claude Code writes a temp file and renames it over the real one.
-      writeFileSync(`${file}.tmp`, JSON.stringify({ oauthAccount: { emailAddress: 'work@example.com' } }));
+      writeFileSync(`${file}.tmp`, JSON.stringify({ oauthAccount: { emailAddress: 'work@example.com', displayName: 'Sam' } }));
       renameSync(`${file}.tmp`, file);
       await until(() => calls > 0);
-      expect(readAccount(file)).toEqual({ email: 'work@example.com', organization: null });
+      expect(readAccount(file)).toEqual({ email: 'work@example.com', organization: null, name: 'Sam' });
     } finally {
       watcher.stop();
     }

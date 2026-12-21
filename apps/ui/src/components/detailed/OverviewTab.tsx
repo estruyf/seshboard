@@ -22,7 +22,7 @@ export interface CanvasOverview {
 function Card({ title, count, wide = false, action, name, children }: { title: string; count?: number; wide?: boolean; action?: ReactNode; name: string; children: ReactNode }) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className={`min-w-0 rounded-xl border border-border bg-card px-4 py-3 ${wide ? '@min-[900px]:col-span-2' : ''}`} data-overview-card={name}>
+    <section aria-labelledby={id} className={`min-w-0 rounded-xl border border-border bg-card px-4 py-3 ${wide ? '@min-[600px]:col-span-2' : ''}`} data-overview-card={name}>
       <div className="mb-1.5 flex h-6 items-center gap-1.5">
         <h3 id={id} className="min-w-0 flex-1 truncate text-ui font-semibold">
           {title} {count !== undefined && <span className="font-normal text-muted tabular-nums">{count}</span>}
@@ -50,7 +50,7 @@ export function OverviewTab({ hidden, canvas }: { hidden: boolean; canvas: Canva
   const choicesOf = (id: string) => [...chat.model.asked.values()].flat().find((one) => one.open?.id === id)?.choices ?? [];
   return (
     <div className="@container min-h-0 flex-1 overflow-y-auto px-6 py-4 @max-[560px]:px-3" data-overview>
-      <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)] content-start gap-3 @min-[900px]:grid-cols-2">
+      <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)] content-start gap-3 @min-[600px]:grid-cols-2">
         <Card title="Waiting on you" count={chat.waiting.call.length} wide name="waiting">
           {chat.waiting.call.length ? (
             <ul className="grid min-w-0">
@@ -58,10 +58,12 @@ export function OverviewTab({ hidden, canvas }: { hidden: boolean; canvas: Canva
                 const choices = item.kind === 'question' ? choicesOf(item.id) : [];
                 return (
                   <li key={item.key}>
-                    <button type="button" onClick={() => chat.openWaiting(item.key)} className="-mx-2 flex min-h-8 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left text-ui hover:bg-border/45" data-overview-waiting={item.key}>
-                      <CircleHelp size={14} aria-hidden className="shrink-0 text-warn" />
-                      <span className="min-w-0 truncate font-semibold">{item.title}</span>
-                      <span className="min-w-0 flex-1 truncate text-muted">{choices.length ? choices.join(' / ') : item.want}</span>
+                    <button type="button" onClick={() => chat.openWaiting(item.key)} className="-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-start gap-2 rounded-lg px-2 py-1 text-left text-ui hover:bg-border/45" data-overview-waiting={item.key}>
+                      <CircleHelp size={14} aria-hidden className="mt-0.5 shrink-0 text-warn" />
+                      <span className="grid min-w-0 flex-1">
+                        <span className="truncate font-semibold">{item.title}</span>
+                        <span className="truncate text-muted">{choices.length ? choices.join(' / ') : item.want}</span>
+                      </span>
                     </button>
                   </li>
                 );

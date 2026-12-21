@@ -24,7 +24,7 @@ describe('Detailed’s rows', () => {
   it('keeps the request in the chat, and all that is said and done for it in its thread', () => {
     const made = model(items());
     expect(made.main.map((row) => row.key)).toEqual(['ask', 'hi', 'hello']);
-    expect(made.inThread('ask').map((row) => row.key)).toEqual(['activity:t1', 'on it', 'r1', 'activity:t2', 'done']);
+    expect(made.inThread('ask').map((row) => row.key)).toEqual(['on it', 'r1', 'done']);
     expect(made.replies.get('ask')).toBe(2);
     expect(made.live).toBeNull();
     expect(made.rootRow('ask')?.key).toBe('ask');
@@ -37,6 +37,15 @@ describe('Detailed’s rows', () => {
     expect(made.work.get('hello')).toBeUndefined();
   });
 
+  it('puts the steps of a turn under the words that follow them, and leaves a run without words a row', () => {
+    const made = model(items());
+    expect([...made.under].map(([key, runs]) => [key, runs.map((run) => run.key)])).toEqual([['on it', ['activity:t1']], ['done', ['activity:t2']]]);
+    at = 0;
+    const working = model([user('ask'), says('first'), tool('t9')], []);
+    expect(working.main.map((row) => row.key)).toEqual(['ask', 'first', 'activity:t9']);
+    expect(working.under.size).toBe(0);
+  });
+
   it('streams in the thread the last turn is in', () => {
     expect(model(items().slice(0, 6)).live).toBe('ask');
   });
@@ -45,7 +54,8 @@ describe('Detailed’s rows', () => {
     const made = model(items());
     expect(latestAbout(made, 'ask', 'job-a')).toBe('done');
     expect(latestAbout(made, 'ask', 'job-b')).toBe('ask');
-    expect(made.rowOf.get('a')).toBe('activity:t1');
+    // Its steps are under the words they led to.
+    expect(made.rowOf.get('a')).toBe('on it');
   });
 
   it('marks what came after you looked, in the thread and in the chat', () => {
@@ -77,8 +87,8 @@ describe('a thread’s pane', () => {
     at = 0;
     const items = [user('one', 'Login'), starts('a', LOGIN), says('s1'), user('two', 'Docs'), starts('b', DOCS), says('s2'), report('r1', LOGIN), says('both', 'Fix login redirect and Update the docs are ready.')];
     const made = model(items);
-    expect(made.inThread('one').map((row) => row.key)).toEqual(['activity:a', 's1', 'r1', 'both']);
-    expect(threadEntries(made, made.asks.threads.get('two')!).map((entry) => entry.key)).toEqual(['activity:b', 's2', 'link:both']);
+    expect(made.inThread('one').map((row) => row.key)).toEqual(['s1', 'r1', 'both']);
+    expect(threadEntries(made, made.asks.threads.get('two')!).map((entry) => entry.key)).toEqual(['s2', 'link:both']);
   });
 
   it('sends the companion a reply to its root, also one nobody wrote in yet', () => {

@@ -16,7 +16,7 @@ import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { inField } from './askKeys.ts';
 import { useDetailed } from './DetailedChatContext.ts';
 import { LaterMenu } from './LaterButton.tsx';
-import { MessageByline } from './MessageFrame.tsx';
+import { MessageRow } from './MessageRow.tsx';
 import { QuestionAsk, type AskHandle } from './QuestionAsk.tsx';
 import { JobReviewBar, JobState, laneVars, SmallFace, useJobLine } from './threadParts.tsx';
 
@@ -168,7 +168,7 @@ export function WaitingView({ hidden }: { hidden: boolean }) {
         <LaterList onOpen={setPicked} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 @max-[560px]:px-3" data-waiting-list>
-        <div className="mx-auto grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-4">
+        <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)] content-start gap-4">
           {!all.length && (
             <p className="py-8 text-center text-ui text-muted" data-waiting-empty>
               Nothing waits on you.
@@ -227,7 +227,7 @@ function WaitingRow({ item, open, tabbable, onFocus, onToggle, onResolve, onLate
   const job = item.job ? chat.jobs.get(item.job) : undefined;
   const source = job?.title ?? chat.companion.name;
   return (
-    <li className={`min-w-0 rounded-xl border bg-card ${open ? 'border-border' : 'border-transparent hover:border-border'}`} data-waiting-item={item.key} data-waiting-kind={item.kind} data-waiting-open={open || undefined}>
+    <li className={`min-w-0 rounded-xl border border-border bg-card ${open ? '' : 'has-[[data-waiting-row]:hover]:bg-border/45'}`} data-waiting-item={item.key} data-waiting-kind={item.kind} data-waiting-open={open || undefined}>
       <div className="flex min-w-0 items-center gap-2 pr-2 pl-3">
         <button type="button" role="checkbox" aria-checked={false} aria-label={`Resolve without answering: ${item.title}`} data-tooltip="Resolve without answering (E)" onClick={onResolve} tabIndex={-1} className="size-4 shrink-0 rounded-full border border-faint bg-bg hover:border-accent-ink hover:bg-accent/20" data-waiting-resolve={item.key} />
         <button type="button" onClick={onToggle} onFocus={onFocus} tabIndex={tabbable ? 0 : -1} aria-expanded={open} className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg text-left text-ui" data-waiting-row={item.key}>
@@ -289,9 +289,9 @@ function WaitingBody({ item, handle }: { item: WaitingItem; handle: React.RefObj
     return (
       <>
         {row?.kind === 'text' && (
-          <div data-waiting-message>
-            <MessageByline item={row} />
-            {chat.message(row)}
+          // Its card comes right under it, as in the chat.
+          <div className="group/detailed" data-message-followed data-waiting-message>
+            <MessageRow item={row}>{chat.message(row)}</MessageRow>
           </div>
         )}
         {found && <QuestionAsk asked={found.asked} handle={handle} />}

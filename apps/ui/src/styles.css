@@ -1516,12 +1516,16 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
   background: color-mix(in srgb, var(--companion) 12%, var(--sb-card));
   border-color: color-mix(in srgb, var(--companion) 18%, transparent);
 }
-/* A bubble has its own room around its words. */
-[data-simple-bubble] .markdown > :first-child {
+/* A bubble has its own room around its words, and a row in Detailed the line with who wrote it above them. */
+:is([data-simple-bubble], [data-message-row]) .markdown > :first-child {
   margin-top: 0;
 }
-[data-simple-bubble] .markdown > :last-child {
+:is([data-simple-bubble], [data-message-row]) .markdown > :last-child {
   margin-bottom: 0;
+}
+/* A reply's actions, hidden until you hover it, sit in the gap to the next row in Detailed. */
+[data-message-frame]:not([data-message-followed]) [data-reply-row] {
+  margin-bottom: -1rem;
 }
 [data-simple-bubble='you'] :is(a, code, strong, em, blockquote, li, h1, h3, h4) {
   color: inherit;

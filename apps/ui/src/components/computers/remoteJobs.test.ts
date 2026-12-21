@@ -41,7 +41,8 @@ describe('a companion on another computer', () => {
     const model = detailedModel({ ...flow, jobs: known.threadJobs, questions: known.questions, handled: [], now: 7 });
     expect(model.main.map((row) => row.key)).toEqual(['ask']);
     expect(model.asks.threads.get('ask')?.jobs).toEqual(['remote:mac:job-a', 'remote:mac:job-b']);
-    expect(model.inThread('ask').map((row) => row.key)).toEqual(['activity:a', 'on it', 'report', 'done', 'companion-relay:r']);
+    expect(model.inThread('ask').map((row) => row.key)).toEqual(['on it', 'report', 'done', 'companion-relay:r']);
+    expect(model.under.get('on it')?.map((row) => row.key)).toEqual(['activity:a']);
     expect(model.asked.get('done')?.[0]).toMatchObject({ id: 'q', question: 'Ship?' });
   });
 

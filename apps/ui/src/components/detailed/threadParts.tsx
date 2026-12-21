@@ -230,6 +230,17 @@ export function SmallFace({ state = 'default' }: { state?: 'default' | 'working'
   );
 }
 
+/** "↳ Started 2 sessions ›", which folds the list under it. */
+export function StartedLine({ count, open, onToggle }: { count: number; open: boolean; onToggle(): void }) {
+  return (
+    <button type="button" onClick={onToggle} aria-expanded={open} className="flex h-6 items-center gap-1.5 rounded-md pr-1.5 text-ui text-muted hover:text-text" data-thread-started={count}>
+      <CornerDownRight size={13} aria-hidden />
+      {startedLine(count)}
+      <ChevronRight size={12} aria-hidden className={`transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
+    </button>
+  );
+}
+
 /** Under the message a thread hangs off: what its turn started, and how much was said since. */
 export function ThreadFoot({ thread }: { thread: ChatThread }) {
   const chat = useDetailed();
@@ -237,15 +248,13 @@ export function ThreadFoot({ thread }: { thread: ChatThread }) {
   const count = chat.model.replies.get(thread.root) ?? 0;
   const fresh = chat.follows(thread.root) ? freshReplies(thread, chat.seenAt(thread.root)) : 0;
   const last = chat.model.lastAt.get(thread.root);
+  // Its first answer is on its way: say so here, since the thread doesn't open by itself.
+  const replying = chat.replying === thread.root;
   return (
     <div className="mt-1.5 grid min-w-0 justify-items-start gap-0.5" data-thread-foot={thread.root}>
       {thread.jobs.length > 0 && (
         <>
-          <button type="button" onClick={toggle} aria-expanded={open} className="flex h-6 items-center gap-1.5 rounded-md pr-1.5 text-ui text-muted hover:text-text" data-thread-started={thread.jobs.length}>
-            <CornerDownRight size={13} aria-hidden />
-            {startedLine(thread.jobs.length)}
-            <ChevronRight size={12} aria-hidden className={`transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
-          </button>
+          <StartedLine count={thread.jobs.length} open={open} onToggle={toggle} />
           {open && (
             <div className="w-full min-w-0 pb-1 pl-4.5">
               <StartedList jobs={thread.jobs} onOpen={(job, event) => opensJob(event, chat, job)} tooltip="Open the session (⌥-click for its thread)" />
@@ -256,17 +265,24 @@ export function ThreadFoot({ thread }: { thread: ChatThread }) {
       <button
         type="button"
         onClick={() => chat.openThread(thread.root, count === 0)}
-        className={`-ml-1.5 flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-ui hover:bg-border/45 ${chat.open === thread.root ? 'bg-border/45' : ''}`}
+        className={`flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-lg text-ui ${count > 0 || replying ? 'border border-border bg-card px-2 hover:border-edge' : '-ml-1.5 px-1.5 hover:bg-border/45'}`}
         data-thread-replies={count}
+        data-thread-replying={replying || undefined}
       >
-        {count > 0 ? <SmallFace /> : <MessageSquareReply size={13} aria-hidden className="text-muted" />}
-        <span className={count > 0 ? 'font-semibold text-accent-ink' : 'text-muted'}>{repliesLabel(count)}</span>
+        {count > 0 || replying ? <SmallFace state={replying ? 'working' : 'default'} /> : <MessageSquareReply size={13} aria-hidden className="text-muted" />}
+        {replying ? (
+          <span className="truncate text-muted" role="status">
+            {chat.companion.name} is replying…
+          </span>
+        ) : (
+          <span className={count > 0 ? 'font-semibold text-accent-ink' : 'text-muted'}>{repliesLabel(count)}</span>
+        )}
         {fresh > 0 && (
-          <span className="rounded-full bg-profile-purple/15 px-1.5 text-meta font-semibold text-profile-purple tabular-nums" data-thread-new={fresh}>
+          <span className="rounded-full bg-profile-purple px-1.5 text-meta font-semibold text-bg tabular-nums" data-thread-new={fresh}>
             {fresh} new
           </span>
         )}
-        {count > 0 && last !== undefined && <span className="truncate text-meta text-faint">last {agoText(last, chat.now)}</span>}
+        {count > 0 && !replying && last !== undefined && <span className="truncate text-meta text-faint">last {agoText(last, chat.now)}</span>}
       </button>
     </div>
   );

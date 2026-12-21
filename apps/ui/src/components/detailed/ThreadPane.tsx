@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { ArrowLeft, ArrowUpRight, Bell, BellOff, CornerDownRight, Maximize2, Minimize2, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Bell, BellOff, Maximize2, Minimize2, X } from 'lucide-react';
 import { repliesLabel, type ChatThread } from '@seshboard/protocol/client';
 import { matches } from '../../lib/shortcuts.ts';
 import { escapeTarget } from '../../state/companionNavigation.ts';
@@ -16,7 +16,8 @@ import { Select } from '../ui/Select.tsx';
 import { useDetailed } from './DetailedChatContext.ts';
 import { firstLineOf, latestAbout, newFrom, threadEntries, type DetailedModel } from './detailedModel.ts';
 import { MessageFrame, type FrameText } from './MessageFrame.tsx';
-import { JobPrChip, JobReviewBar, JobState, laneVars, StartedList, ThreadDivider } from './threadParts.tsx';
+import { TEXT_COLUMN } from './MessageRow.tsx';
+import { JobPrChip, JobReviewBar, JobState, laneVars, StartedLine, StartedList, ThreadDivider } from './threadParts.tsx';
 
 /** Who a thread's box writes to: the companion, or one of the thread's sessions. */
 export const TO_COMPANION = 'companion';
@@ -88,6 +89,8 @@ export function ThreadPane({ root, beside, width, onWidth, full, onFull, onClose
   const { model } = chat;
   const thread = threadOn(model, root);
   const rootRow = model.rootRow(root);
+  // Unfolded here, so each session's state shows without reading.
+  const [started, setStarted] = useState(true);
   const entries = useMemo(() => threadEntries(model, thread), [model, thread]);
   // The divider stays where you left off for as long as the thread is open.
   const [fresh] = useState(() => newFrom(model, thread, chat.seenAt(root)));
@@ -104,7 +107,7 @@ export function ThreadPane({ root, beside, width, onWidth, full, onFull, onClose
   }, [model, thread, chat.jobs, root]);
   const stepsOn = (key: string) =>
     steps.get(key)?.map((job) => (
-      <JobReviewBar key={job} job={chat.jobs.get(job)!} actions={chat.review} onOpenSession={() => chat.openSession(job)} className="mt-1.5" />
+      <JobReviewBar key={job} job={chat.jobs.get(job)!} actions={chat.review} onOpenSession={() => chat.openSession(job)} className={`mt-1.5 ${TEXT_COLUMN}`} />
     ));
 
   // What sits above and below the messages doesn't scroll: it leaves the room their scrollbar takes, so all of it is one column.
@@ -196,11 +199,9 @@ export function ThreadPane({ root, beside, width, onWidth, full, onFull, onClose
                 <p className="text-ui text-muted">The message it started from is not in this conversation.</p>
               )}
               {thread.jobs.length > 0 && (
-                <section className="mt-2" aria-label="Started">
-                  <p className="mb-1 flex items-center gap-1.5 text-ui text-muted">
-                    <CornerDownRight size={13} aria-hidden /> Started
-                  </p>
-                  <StartedList jobs={thread.jobs} stands onOpen={(job, event) => (event.altKey ? chat.openSession(job) : onSession(job))} tooltip="Its conversation, here (⌥-click to open the session)" />
+                <section className={`mt-1 ${TEXT_COLUMN}`} aria-label="Started">
+                  <StartedLine count={thread.jobs.length} open={started} onToggle={() => setStarted((open) => !open)} />
+                  {started && <StartedList jobs={thread.jobs} stands onOpen={(job, event) => (event.altKey ? chat.openSession(job) : onSession(job))} tooltip="Its conversation, here (⌥-click to open the session)" />}
                 </section>
               )}
               {stepsOn(root)}
@@ -211,7 +212,7 @@ export function ThreadPane({ root, beside, width, onWidth, full, onFull, onClose
             </div>
             {entries.map((entry) =>
               entry.kind === 'link' ? (
-                <p key={entry.key} className="pt-3 text-meta text-muted" data-thread-elsewhere={entry.link.root ?? 'chat'}>
+                <p key={entry.key} className={`pt-3 text-meta text-muted ${TEXT_COLUMN}`} data-thread-elsewhere={entry.link.root ?? 'chat'}>
                   Also in{' '}
                   <button type="button" className="text-link hover:underline" onClick={() => chat.jump(entry.link.key)}>
                     {entry.link.root === null ? 'the chat' : firstLineOf(model.rootRow(entry.link.root)) || 'another thread'}

@@ -1,45 +1,20 @@
 import { useContext, type ReactNode } from 'react';
 import { ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, MessageSquareReply, MoreHorizontal, MessagesSquare } from 'lucide-react';
 import { toast } from '../../state/toastStore.ts';
-import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
-import { chatSide, isMessage, itemAt } from '../companions/companionChatLayout.ts';
-import { ClaudeIcon } from '../providers/ClaudeIcon.tsx';
+import { chatSide, isMessage } from '../companions/companionChatLayout.ts';
 import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import type { RenderItem } from '../transcript/displayItems.ts';
+import { FlatMessage } from '../transcript/flatMessage.ts';
 import { setOpenKeys, useAnyOpen } from '../transcript/useOpenKey.ts';
 import { Button } from '../ui/Button.tsx';
 import { DetailedChatContext, useDetailed } from './DetailedChatContext.ts';
 import { aboutJob } from './detailedModel.ts';
+import { DayLine, MessageRow, TEXT_COLUMN } from './MessageRow.tsx';
 import { QuestionAsk } from './QuestionAsk.tsx';
 import { ThreadFoot } from './threadParts.tsx';
 
 /** Where a message shows: in Messages, in a thread, or as the one its thread hangs off, at the top of the pane. */
 export type MessagePlace = 'chat' | 'thread' | 'root';
-
-const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-
-/** Who wrote a message, and when: in a thread, where bubbles from three sides follow each other. */
-export function MessageByline({ item }: { item: RenderItem }) {
-  const { companion } = useDetailed();
-  const side = chatSide(item);
-  const at = itemAt(item);
-  if (side === 'you' || side === 'center') return null;
-  return (
-    <div className="mb-1 flex items-center gap-1.5 text-ui font-semibold" data-message-byline={side}>
-      {side === 'update' ? (
-        <>
-          <ClaudeIcon size={18} /> A session
-        </>
-      ) : (
-        <>
-          <CompanionAvatar companion={companion} size={24} className="scale-[.9167]" state="default" labelled={false} />
-          {companion.name}
-        </>
-      )}
-      {at !== null && <span className="text-meta font-normal text-muted">{clock(at)}</span>}
-    </div>
-  );
-}
 
 /** What replies to, folds or opens a message. Shared by the frame's own toolbar and the one on your messages. */
 function FrameActions({ item, place }: { item: RenderItem; place: MessagePlace }) {
@@ -95,8 +70,9 @@ export interface FrameText {
 }
 
 /**
- * A message in Detailed with what the chat adds to it: the toolbar, the questions asked with it, and, for one a thread
- * hangs off, what it started and its replies. In a thread it says who wrote it instead.
+ * A message in Detailed with what the chat adds to it: who wrote it and when, the toolbar, the work behind it, the
+ * questions asked with it, and, for one a thread hangs off, what it started and its replies. Anything that isn't a
+ * message (a run of steps, a canvas's change) sits where the messages' text does.
  */
 export function MessageFrame({ item, place, said, highlighted = false, followed = false, children }: { item: RenderItem; place: MessagePlace; said: FrameText | undefined; highlighted?: boolean; /** Something comes right under it. */ followed?: boolean; children: ReactNode }) {
   const chat = useDetailed();
@@ -104,20 +80,17 @@ export function MessageFrame({ item, place, said, highlighted = false, followed 
   const thread = place === 'chat' ? asks.threads.get(item.key) ?? threadOfGroup(chat.model.asks.threads, item) : undefined;
   const inThread = place === 'chat' ? asks.threadOf.get(item.key) : undefined;
   const questions = asked.get(item.key);
+  const steps = chat.model.under.get(item.key);
+  const day = place === 'chat' ? chat.model.days.get(item.key) : undefined;
   const open = place === 'chat' && chat.open !== null && (chat.open === item.key || thread?.root === chat.open);
-  return (
-    <div
-      className={`group/detailed relative rounded-xl ${open ? '-mx-2 bg-accent/10 px-2 py-1.5' : ''} ${highlighted ? 'ring-2 ring-accent-ink/60 ring-offset-2 ring-offset-bg' : ''}`}
-      data-message-frame={place}
-      data-message-of={item.key}
-      data-thread-open={open || undefined}
-      data-message-followed={followed || !!thread || inThread !== undefined || !!questions?.length || undefined}
-      data-reply-target={said ? item.key : undefined}
-      data-reply-highlighted={highlighted || undefined}
-    >
-      {place !== 'chat' && isMessage(item) && <MessageByline item={item} />}
-      {said && !said.own && <Toolbar item={item} text={said.text} place={place} />}
+  const body = (
+    <>
       {children}
+      {steps?.map((run) => (
+        <div key={run.key} className="mt-0.5" data-message-steps={run.key}>
+          {chat.message(run)}
+        </div>
+      ))}
       {questions?.map((one) => <QuestionAsk key={one.id} asked={one} />)}
       {inThread !== undefined && (
         <Button variant="quiet" size="sm" icon={<MessagesSquare size={12} aria-hidden />} onClick={() => chat.openThread(inThread)} className="mt-0.5 text-muted" data-in-thread={inThread}>
@@ -125,7 +98,29 @@ export function MessageFrame({ item, place, said, highlighted = false, followed 
         </Button>
       )}
       {thread && <ThreadFoot thread={thread} />}
+    </>
+  );
+  const frame = (
+    <div
+      className={`group/detailed relative rounded-xl ${open ? '-mx-2 bg-accent/10 px-2 py-1.5' : ''} ${highlighted ? 'ring-2 ring-accent-ink/60 ring-offset-2 ring-offset-bg' : ''}`}
+      data-message-frame={place}
+      data-message-of={item.key}
+      data-thread-open={open || undefined}
+      data-message-followed={followed || !!thread || inThread !== undefined || !!questions?.length || !!steps || undefined}
+      data-reply-target={said ? item.key : undefined}
+      data-reply-highlighted={highlighted || undefined}
+    >
+      {said && !said.own && <Toolbar item={item} text={said.text} place={place} />}
+      {isMessage(item) ? <MessageRow item={item}>{body}</MessageRow> : <FlatMessage.Provider value={true}>{chatSide(item) === 'center' ? body : <div className={TEXT_COLUMN}>{body}</div>}</FlatMessage.Provider>}
     </div>
+  );
+  return day === undefined ? (
+    frame
+  ) : (
+    <>
+      <DayLine at={day} />
+      {frame}
+    </>
   );
 }
 

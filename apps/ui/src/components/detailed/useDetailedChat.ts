@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { followsThread, waitingList, type CatchUp, type CompanionQuestion, type CompanionSuggestion, type CompanionTab, type DecisionCard, type HandledQuestion, type QuestionAction, type QuestionReply, type ThreadJob, type WaitingInput, type WaitingItem, type WaitingLater, type WaitingList } from '@seshboard/protocol/client';
+import { followsThread, replyingIn, waitingList, type CatchUp, type CompanionQuestion, type CompanionSuggestion, type CompanionTab, type DecisionCard, type HandledQuestion, type QuestionAction, type QuestionReply, type ThreadJob, type WaitingInput, type WaitingItem, type WaitingLater, type WaitingList } from '@seshboard/protocol/client';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { SEEN_DWELL_MS, type SeenMap } from '../../state/companionSeen.ts';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
@@ -33,6 +33,8 @@ export interface DetailedChatInput {
   threadJobs: readonly ThreadJob[];
   /** The conversation has loaded. */
   ready: boolean;
+  /** The companion works on a turn now. */
+  working: boolean;
   /** This pane is the one in front. */
   active: boolean;
   now: number;
@@ -209,6 +211,7 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
     if (!(await answer(item.job!, ask, false, DISMISSED))) throw new Error('It could not be answered from here. Open its session.');
   });
 
+  const replying = model ? replyingIn(model.asks, input.working) : null;
   const value = useMemo<DetailedChatValue | null>(
     () =>
       companion && model
@@ -218,6 +221,7 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
             model,
             jobs,
             threadJobs: input.threadJobs,
+            replying,
             open: root,
             now,
             openThread,
@@ -250,7 +254,7 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
           }
         : null,
     // The views read what these say when they draw; a new list or a new minute is what makes them draw again.
-    [chat, companion, model, jobs, input.threadJobs, root, now, waiting, input.handled, input.suggestions, input.follows, input.setFollow, input.putOff, input.rows, seen, input.nowLine, input.cardOf, input.summaryOf, input.message, input.ownRequest],
+    [chat, companion, model, jobs, input.threadJobs, replying, root, now, waiting, input.handled, input.suggestions, input.follows, input.setFollow, input.putOff, input.rows, seen, input.nowLine, input.cardOf, input.summaryOf, input.message, input.ownRequest],
   );
 
   const shows = on && tab === 'messages';
