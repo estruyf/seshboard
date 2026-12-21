@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteCompanion, type RemoteMessage } from '@seshboard/protocol/remote-client';
-import { cardRowKey, detailedChat, firstLineOf, itemTimes, newInChat, newInThread, phoneRows, relayRowKey, reportsOn, rowSide, threadEntries, threadReply, threadSeen, threadUnder } from './detailedChat.ts';
+import { cardRowKey, copyText, detailedChat, firstLineOf, itemTimes, newInChat, newInThread, phoneRows, relayRowKey, reportsOn, rowSide, threadEntries, threadReply, threadSeen, threadUnder } from './detailedChat.ts';
 import { transcriptItems } from './steps.ts';
 import { resultsByCall } from './transcript.ts';
 
@@ -94,5 +94,17 @@ describe('Detailed on the phone', () => {
     expect(chat.main.map(rowSide)).toEqual(['you', 'companion', 'you']);
     const update = chat.inThread('q2').find((row) => row.key === 'u1')!;
     expect([rowSide(update), reportsOn(update), firstLineOf(update)]).toEqual([null, 'login-id', 'Login form']);
+  });
+});
+
+describe('copyText', () => {
+  const row = (m: RemoteMessage) => ({ kind: 'item' as const, key: m.uuid, item: transcriptItems([m])[0]! });
+  it('takes a reply as Markdown, and your words without the quote over them', () => {
+    expect(copyText(row(message('a', 'assistant', 'It is **ready**.')))).toBe('It is **ready**.');
+    const reply = writeCompanionReply({ to: { key: 'a', who: 'companion', job: null, excerpt: 'It is ready.' }, text: 'Push it.' });
+    expect(copyText(row(message('m', 'user', reply)))).toBe('Push it.');
+  });
+  it('has nothing for a session’s update', () => {
+    expect(copyText(row(conversation().find((m) => m.uuid === 'u1')!))).toBe('');
   });
 });

@@ -1,4 +1,4 @@
-import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parsePeerMessage, parseSessionUpdate, readThreads, replyPreviews, requestLines, stepsUnderWords, writeCompanionReply, type AskedHere, type ChatItem, type ChatThread, type ChatThreads, type RemoteCompanion, type RemoteCompanionAsk, type RemoteCompanionCard, type RemoteCompanionRelay, type RemoteMessage, type ReplyPreview, type ThreadLink } from '@seshboard/protocol/remote-client';
+import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parsePeerMessage, parseSessionUpdate, readThreads, replyPreviews, requestLines, stepsUnderWords, withoutContext, writeCompanionReply, type AskedHere, type ChatItem, type ChatThread, type ChatThreads, type RemoteCompanion, type RemoteCompanionAsk, type RemoteCompanionCard, type RemoteCompanionRelay, type RemoteMessage, type ReplyPreview, type ThreadLink } from '@seshboard/protocol/remote-client';
 import { chatItems, stepKey, threadJobs, threadKey, type Results } from './chatItems.ts';
 import type { TranscriptItem } from './steps.ts';
 
@@ -197,6 +197,13 @@ export function threadEntries(chat: Pick<DetailedChat, 'inThread' | 'timeOf'>, t
 
 /** What your message or one sent to it says, as it was sent. Null for any other row. */
 export const messageText = (row: PhoneRow): string | null => (row.kind === 'item' && row.item.kind === 'message' ? row.item.message.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n') : null);
+
+/** What Copy takes of a message: a reply as Markdown, and yours without its quote or what came with it. Empty for any other row. */
+export function copyText(row: PhoneRow): string {
+  if (row.kind === 'item' && row.item.kind === 'text') return row.item.text;
+  const said = rowSide(row) === 'you' ? messageText(row) : null;
+  return said === null ? '' : withoutContext(parseCompanionReply(said)?.text ?? said);
+}
 
 /** Whose message a row is, or null for one that is neither: a run, a card, a session's update. */
 export function rowSide(row: PhoneRow): 'you' | 'companion' | null {

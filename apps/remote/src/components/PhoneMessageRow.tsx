@@ -11,9 +11,10 @@ export const TEXT_COLUMN = 'pl-10';
 /**
  * A row of a team chat (board 22): the avatar, the name and the time on one line, and what was said under it, yours
  * too. The computer never tells a phone what your account is called, so you are "You" here. `state`: at the end of that
- * line, where a request stands.
+ * line, where a request stands. `device`: the phone or computer it was sent from. `menu`: what you can do with it, last
+ * on that line.
  */
-export function PhoneMessageRow({ by, at, state, children }: { by: RowAuthor; at: number | null; state?: ReactNode; children: ReactNode }) {
+export function PhoneMessageRow({ by, at, device, state, menu, children }: { by: RowAuthor; at: number | null; device?: string | undefined; state?: ReactNode; menu?: ReactNode; children: ReactNode }) {
   const { companion, now } = useDetailedChat();
   return (
     <div className="grid grid-cols-[1.875rem_minmax(0,1fr)] gap-x-2.5" data-remote-message-row={by}>
@@ -32,7 +33,17 @@ export function PhoneMessageRow({ by, at, state, children }: { by: RowAuthor; at
         <p className="flex min-w-0 items-baseline gap-2" data-remote-byline={by}>
           <span className="truncate text-ui font-semibold">{by === 'you' ? 'You' : by === 'update' ? 'A session' : companion.name}</span>
           {at !== null && <span className="shrink-0 text-meta text-faint tabular-nums">{chatTime(at, now)}</span>}
-          {state}
+          {device && (
+            <span className="min-w-0 shrink-[99] truncate text-meta text-faint" data-remote-from={device}>
+              <span aria-hidden>· </span>
+              <span className="sr-only">from </span>
+              {device}
+            </span>
+          )}
+          <span className="ml-auto flex shrink-0 items-center gap-1 self-center">
+            {state}
+            {menu}
+          </span>
         </p>
         {children}
       </div>

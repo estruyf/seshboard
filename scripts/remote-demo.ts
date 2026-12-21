@@ -35,7 +35,7 @@ import { RemoteHub, type RemotePipelines } from '../packages/engine/src/remote/r
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
 import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.ts';
 import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
-import { NOVA_QUESTION, novaTranscript } from './demo-nova.ts';
+import { NOVA_QUESTION, NOVA_ROOT, novaTranscript } from './demo-nova.ts';
 import { VEGA, VEGA_CHAT, vega, vegaSession, vegaTranscript } from './demo-vega.ts';
 import { relayThere } from '../packages/engine/src/companions/relayThere.ts';
 import { parseRemoteKey } from '../packages/engine/src/orchestrator/remoteStart.ts';
@@ -1082,6 +1082,8 @@ const hub: RemoteHub = new RemoteHub({
   onStatus: () => {},
   log: (level, message) => console.log(`[${level}] ${message}`),
 });
+// The hub learns who sent a message as it comes in; this one was there before.
+hub['sentFrom'].set(COMPANION_CHAT, new Map([[NOVA_ROOT, 'iPhone']]));
 hub.setAppUpdate(demoUpdate);
 
 // Vega (`demo-vega.ts`): there while the file `elsewhere` is, once the computer it names is paired and connected.

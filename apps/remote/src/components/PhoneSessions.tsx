@@ -81,7 +81,7 @@ function SessionChip({ job, roomy = false, children }: { job: string; roomy?: bo
 }
 
 /** Room for a thumb around something small, without room on screen. */
-const THUMB = "relative min-w-0 before:absolute before:-inset-x-1 before:-inset-y-2 before:content-['']";
+export const THUMB = "relative min-w-0 before:absolute before:-inset-x-1 before:-inset-y-2 before:content-['']";
 
 const chip = (job: string, words: string) => <SessionChip job={job}>{words}</SessionChip>;
 
@@ -186,7 +186,7 @@ export function StartedList({ jobs, stands = false }: { jobs: readonly string[];
 /** "↳ Started 2 sessions ›", which folds the list under it, at the top of a thread. */
 export function StartedLine({ count, open, onToggle }: { count: number; open: boolean; onToggle(): void }) {
   return (
-    <button type="button" onClick={onToggle} aria-expanded={open} className="-ml-1.5 flex min-h-10 items-center gap-1.5 self-start rounded-lg px-1.5 text-ui text-muted active:bg-selected pointer-fine:min-h-7 pointer-fine:hover:bg-border/45" data-remote-thread-started={count}>
+    <button type="button" onClick={onToggle} aria-expanded={open} className={`-ml-1.5 flex min-h-7 items-center gap-1.5 self-start rounded-lg px-1.5 text-ui text-muted active:bg-selected pointer-fine:hover:bg-border/45 ${THUMB}`} data-remote-thread-started={count}>
       <CornerDownRight className="size-3.5" aria-hidden />
       {startedLine(count)}
       <ChevronRight className={`size-3.5 transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} aria-hidden />
@@ -208,9 +208,9 @@ function StartedChips({ thread, state }: { thread: ChatThread; state: ReactNode 
   if (!jobs.length) return null;
   return (
     <>
-      <div className="flex w-full min-w-0 items-baseline gap-1.5 py-1 text-ui" role="group" aria-label="Sessions it started" data-remote-thread-started={jobs.length}>
+      <div className="flex w-full min-w-0 items-baseline gap-1.5 text-ui" role="group" aria-label="Sessions it started" data-remote-thread-started={jobs.length}>
         <CornerDownRight className="size-3.5 shrink-0 translate-y-0.5 text-muted" aria-hidden />
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-3">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-2">
           {jobs.slice(0, NAMED).map((job) => {
             const known = chat.jobs.get(job);
             return (
@@ -265,9 +265,9 @@ export function ThreadFoot({ thread, state = null }: { thread: ChatThread; state
   const when = !line ? null : line.live ? 'now' : line.at === null ? null : ago(line.at, chat.now);
   const label = replying ? `${chat.companion.name} is replying…` : repliesLabel(count);
   return (
-    <div className="-mt-3 flex min-w-0 flex-col items-start" data-remote-thread-foot={thread.root}>
+    <div className="flex min-w-0 flex-col items-start gap-0.5" data-remote-thread-foot={thread.root}>
       <StartedChips thread={thread} state={state} />
-      <button type="button" onClick={() => chat.openThread(thread.root, count === 0)} aria-label={threadLineName(label, fresh, line, when)} className={`-ml-1.5 flex min-h-10 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-ui active:bg-selected pointer-fine:min-h-7 pointer-fine:hover:bg-border/45 ${line ? 'w-[calc(100%+0.75rem)]' : 'max-w-full'}`} data-remote-thread-replies={count} data-remote-thread-replying={replying || undefined}>
+      <button type="button" onClick={() => chat.openThread(thread.root, count === 0)} aria-label={threadLineName(label, fresh, line, when)} className={`relative -ml-1.5 flex min-h-7 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-ui before:absolute before:inset-x-0 before:-top-1 before:-bottom-2.5 before:content-[''] active:bg-selected pointer-fine:hover:bg-border/45 ${line ? 'w-[calc(100%+0.75rem)]' : 'max-w-full'}`} data-remote-thread-replies={count} data-remote-thread-replying={replying || undefined}>
         {count > 0 || replying ? <BoxFace companion={chat.companion} state={replying ? 'working' : 'done'} size={16} /> : <MessageSquareReply className="size-3.5 shrink-0 text-muted" aria-hidden />}
         {replying ? <span className="truncate text-muted" role="status">{label}</span> : <span className={`shrink-0 ${count > 0 ? 'font-semibold text-accent-ink' : 'text-muted'}`}>{label}</span>}
         {fresh > 0 && (

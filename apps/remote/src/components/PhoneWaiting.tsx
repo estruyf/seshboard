@@ -27,7 +27,7 @@ function askedOf(chat: PhoneDetailed, id: string): { key: string; asked: AskedHe
  * Waiting on you (board 23): what needs your call, then what needs your look, then what you handled today. The first
  * call is open, so a companion with one question is one tap away from its answer.
  */
-export function PhoneWaiting({ parts, compact, onRefresh, computer }: { parts: RowParts; compact: boolean; onRefresh(): void; computer: string | undefined }) {
+export function PhoneWaiting({ parts, onRefresh, computer }: { parts: RowParts; onRefresh(): void; computer: string | undefined }) {
   const chat = useDetailedChat();
   const { waiting, wanted } = chat;
   /** The open row: yours to choose, else the first that needs your call. */
@@ -73,7 +73,7 @@ export function PhoneWaiting({ parts, compact, onRefresh, computer }: { parts: R
   const rows = (items: readonly WaitingItem[]) =>
     items.map((item) => (
       <WaitingRow key={item.key} item={item} open={opened === item.key} onToggle={() => setPicked(opened === item.key ? null : item.key)}>
-        <WaitingBody item={item} parts={parts} compact={compact} onRead={reading.read} onRefresh={onRefresh} computer={computer} />
+        <WaitingBody item={item} parts={parts} onRead={reading.read} onRefresh={onRefresh} computer={computer} />
       </WaitingRow>
     ));
   return (
@@ -163,7 +163,7 @@ function WaitingRow({ item, open, onToggle, children }: { item: WaitingItem; ope
 }
 
 /** What an open row shows: the message it came from and its answers, as they are where it was asked. */
-function WaitingBody({ item, parts, compact, onRead, onRefresh, computer }: { item: WaitingItem; parts: RowParts; compact: boolean; onRead(key: string): void; onRefresh(): void; computer: string | undefined }) {
+function WaitingBody({ item, parts, onRead, onRefresh, computer }: { item: WaitingItem; parts: RowParts; onRead(key: string): void; onRefresh(): void; computer: string | undefined }) {
   const chat = useDetailedChat();
   const job = item.job ? chat.jobs.get(item.job) : undefined;
   if (item.kind === 'question') {
@@ -171,7 +171,7 @@ function WaitingBody({ item, parts, compact, onRead, onRefresh, computer }: { it
     const row = found?.key ? chat.chat.rootRow(found.key) : null;
     return (
       <>
-        {row?.kind === 'item' && row.item.kind === 'text' && <PhoneRowView row={row} parts={parts} compact={compact} onRead={onRead} />}
+        {row?.kind === 'item' && row.item.kind === 'text' && <PhoneRowView row={row} parts={parts} onRead={onRead} />}
         {found && <PhoneQuestion asked={found.asked} />}
       </>
     );

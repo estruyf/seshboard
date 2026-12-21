@@ -24,10 +24,10 @@ export interface ThreadTarget {
  * A thread over the whole chat (boards 22 and 24): the message it hangs off, what it started, its replies, and its own
  * box. The back gesture, Escape and ← go back to the chat.
  */
-export function PhoneThread({ root, parts, compact, tail, foot, box, onRefresh, computer }: {
+export function PhoneThread({ root, parts, tail, foot, box, onRefresh, computer }: {
   root: string;
   parts: RowParts;
-  compact: boolean;
+ 
   /** What the companion writes now, when that is in this thread. */
   tail: ReactNode;
   /** Over the box: what the companion itself asks, and what waits for this thread to be sent. */
@@ -100,7 +100,7 @@ export function PhoneThread({ root, parts, compact, tail, foot, box, onRefresh, 
   const only = jobs.length === 1 ? { sessionId: jobs[0]!.id, title: jobs[0]!.title } : null;
   // Unfolded here, so each session's state shows without reading.
   const list = thread && thread.jobs.length > 0 && (
-    <div className="-mt-3 flex min-w-0 flex-col">
+    <div className="flex min-w-0 flex-col">
       <StartedLine count={thread.jobs.length} open={started} onToggle={() => setStarted(!started)} />
       {started && <StartedList jobs={thread.jobs} stands />}
     </div>
@@ -148,7 +148,7 @@ export function PhoneThread({ root, parts, compact, tail, foot, box, onRefresh, 
         <SessionNames>
           <div ref={content} className="mx-auto flex w-full max-w-3xl flex-col gap-4">
             {row ? (
-              <PhoneRowView row={row} parts={parts} compact={compact} onRead={reading.read} state={<RequestState thread={thread} />}>
+              <PhoneRowView row={row} parts={parts} onRead={reading.read} state={<RequestState thread={thread} />}>
                 {chat.chat.asked.get(row.key)?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
                 {list}
               </PhoneRowView>
@@ -162,7 +162,7 @@ export function PhoneThread({ root, parts, compact, tail, foot, box, onRefresh, 
               {count === 0 ? 'No replies yet' : count === 1 ? '1 reply' : `${count} replies`}
               <span aria-hidden className="h-px flex-1 bg-border" />
             </p>
-            <ThreadRows root={root} parts={parts} compact={compact} onRead={reading.read} />
+            <ThreadRows root={root} parts={parts} onRead={reading.read} />
             {tail}
             {asks.map(({ job, prompt }) => <PromptCard key={prompt.requestId} prompt={prompt} title={job.title} job={job} onGone={onRefresh} computer={computer} />)}
           </div>

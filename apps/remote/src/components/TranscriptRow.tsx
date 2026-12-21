@@ -47,7 +47,7 @@ export function useReading({ ends, onQuote }: Pick<RowParts, 'ends' | 'onQuote'>
 }
 
 /** One item of a conversation, with what belongs under it. `companion`: in that companion's chat; `onReply` starts a reply to it. */
-export function TranscriptRow({ item: whole, parts, flash, compact = false, onRead, companion = null, onReply = null, onJump }: { item: TranscriptItem; parts: RowParts; flash: boolean; /** Each message's actions are icons on one line with the turn's time. */ compact?: boolean; onRead(key: string): void; companion?: ListedCompanion | null; onReply?: (() => void) | null; onJump?: (key: string) => void }) {
+export function TranscriptRow({ item: whole, parts, flash, onRead, companion = null, onReply = null, onJump }: { item: TranscriptItem; parts: RowParts; flash: boolean; onRead(key: string): void; companion?: ListedCompanion | null; onReply?: (() => void) | null; onJump?: (key: string) => void }) {
   const { results, ends, blocked, live, companions, onOpenSession, onQuote } = parts;
   const changed = whole.kind === 'run' ? whole.steps.flatMap((step) => (step.type === 'tool_use' ? (canvasChangeCall({ ...step, result: results.get(step.id) ?? null }) ?? []) : [])) : [];
   const item = changed.length && whole.kind === 'run' ? { ...whole, steps: whole.steps.filter((step) => step.type !== 'tool_use' || !changed.some((c) => c.callId === step.id)) } : whole;
@@ -61,7 +61,7 @@ export function TranscriptRow({ item: whole, parts, flash, compact = false, onRe
       onQuote={onQuote}
       companionOf={(sessionId) => companions.find((c) => c.sessionId === sessionId) ?? null}
       onOpenSession={onOpenSession}
-      reply={companion ? { companion, onReply, onJump: onJump ?? null, compact, meta: end ? turnLine(end) : null } : null}
+      reply={companion ? { companion, onReply, onJump: onJump ?? null } : null}
     />
   );
   return (
@@ -76,7 +76,8 @@ export function TranscriptRow({ item: whole, parts, flash, compact = false, onRe
         ))}
       </div>
       {item.kind === 'run' && blocked.map((notice) => item.steps.some((step) => step.type === 'tool_use' && step.id === notice.callId) && <BlockedCard key={notice.key} notice={notice} />)}
-      {end && !(compact && companion) && (
+      {/* In a companion's chat it is in the message's menu. */}
+      {end && !companion && (
         <p className="-mt-3 text-meta whitespace-nowrap text-faint tabular-nums" data-turn-meta>
           {turnLine(end)}
         </p>

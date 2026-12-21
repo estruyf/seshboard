@@ -26,7 +26,8 @@ export function novaTranscript(now: number): TranscriptMessage[] {
     say('user', 'What went out yesterday?', 48),
     ...call('mcp__seshboard__find_sessions', { query: 'merged yesterday' }, '[]', 48),
     say('assistant', 'Two things: **the webhook retries** and the new release notes. Nothing broke overnight.', 47),
-    say('user', 'Move the login form to the new API, and pick a cache for the tiles.', 16, NOVA_ROOT),
+    // Sent from a phone, with a picture.
+    { ...say('user', 'Move the login form to the new API, and pick a cache for the tiles.', 16, NOVA_ROOT), blocks: [{ type: 'text', text: 'Move the login form to the new API, and pick a cache for the tiles.' }, { type: 'image', mediaType: 'image/png', ref: null }] },
     ...call('mcp__seshboard__start_session', { title: 'Pick a cache for the tiles', project: 'lighthouse', prompt: '…' }, `The user allowed it. Started "Pick a cache for the tiles" in lighthouse as session ${NOVA_CACHE}.`, 15),
     ...call('mcp__seshboard__start_session', { title: 'Move the login form to the new API', project: 'tideline', prompt: '…' }, `The user allowed it. Started "Move the login form to the new API" in tideline as session ${NOVA_LOGIN}.`, 15),
     say('assistant', 'Both are on their way. I’ll tell you when one needs you.', 14),

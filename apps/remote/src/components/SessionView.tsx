@@ -831,7 +831,7 @@ export function SessionView({
             />
           )}
           {detail && <PhoneTabs />}
-          {detail && tab === 'waiting' && <PhoneWaiting parts={parts} compact={calm} onRefresh={onRefresh} computer={computerName} />}
+          {detail && tab === 'waiting' && <PhoneWaiting parts={parts} onRefresh={onRefresh} computer={computerName} />}
           {detail && tab === 'overview' && <PhoneOverview changes={ownCompanion?.canvasName ? canvasChangesOf(items, results, ownCompanion.canvasName, timeOf) : []} />}
           <div className={tab === 'messages' ? 'contents' : 'hidden'}>
           <Transcript
@@ -842,7 +842,6 @@ export function SessionView({
             onRead={chat ? chat.readEnd : null}
             shows={tab === 'messages' && root === null}
             simple={simpleChat}
-            compact={calm}
             streaming={streaming}
             working={working}
             slow={retry !== null}
@@ -941,7 +940,6 @@ export function SessionView({
             key={root}
             root={root}
             parts={parts}
-            compact={calm}
             tail={chat.chat.live === root ? tail : null}
             foot={
               <>
@@ -1045,7 +1043,6 @@ function Transcript({
   asks,
   startJump = null,
   simple = null,
-  compact = false,
 }: {
   items: readonly TranscriptItem[];
   /** What each row reads from the session. */
@@ -1060,8 +1057,6 @@ function Transcript({
   simple?: PhoneSimpleChat | null;
   /** The message (its uuid) to go to once it is loaded: a job's "Started by" line opened this chat (board 16). */
   startJump?: string | null;
-  /** A companion's chat on a phone: each message's actions are icons on one line with the turn's time. */
-  compact?: boolean;
   messages: RemoteMessage[];
   streaming: Streaming;
   working: boolean;
@@ -1262,7 +1257,7 @@ function Transcript({
                   <SimpleConversation chat={simple} items={items} results={results} blocked={blocked} streaming={streaming} working={working} slow={slow} flash={flash} onJump={jump} hasMore={hasMore} now={now} />
                 ) : (
                   <div className="flex flex-col gap-4">
-                    {detailed ? <MessageRows parts={parts} compact={compact} onRead={reading.read} /> : rows.map((row) => (row.kind === 'ask' ? <AskRow key={row.key} ask={row.ask} companions={parts.companions} onOpenSession={parts.onOpenSession} /> : <TranscriptRow key={row.key} item={row.item} parts={parts} flash={flash === row.key} onRead={reading.read} />))}
+                    {detailed ? <MessageRows parts={parts} onRead={reading.read} /> : rows.map((row) => (row.kind === 'ask' ? <AskRow key={row.key} ask={row.ask} companions={parts.companions} onOpenSession={parts.onOpenSession} /> : <TranscriptRow key={row.key} item={row.item} parts={parts} flash={flash === row.key} onRead={reading.read} />))}
                     {tail}
                   </div>
                 )}

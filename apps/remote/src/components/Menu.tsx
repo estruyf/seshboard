@@ -62,7 +62,9 @@ export function AnchoredMenu({ label, items, align = 'right', side = 'below', cl
       const originX = now.left - (parseFloat(menu.style.left) || 0);
       const originY = now.top - (parseFloat(menu.style.top) || 0);
       const x = align === 'right' ? anchor.right - width : anchor.left;
-      const y = side === 'above' ? anchor.top - 4 - height : anchor.bottom + 4;
+      // Under its button, but over it when it would run off the bottom and fits there.
+      const over = side === 'above' || (anchor.bottom + 4 + height > window.innerHeight - 8 && anchor.top - 4 - height >= 8);
+      const y = over ? anchor.top - 4 - height : anchor.bottom + 4;
       setPlace({ left: Math.max(8, Math.min(x, window.innerWidth - width - 8)) - originX, top: y - originY });
     };
     position();

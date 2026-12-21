@@ -56,22 +56,27 @@ function speak(key: string, text: string) {
   synth.resume();
 }
 
+/** Whether this reply speaks now, and what starts or stops it; null where the browser can't speak. */
+export function useReadAloud(id: string, text: string): { on: boolean; toggle(): void } | null {
+  const on = useSyncExternalStore(subscribe, () => speaking === id);
+  return canSpeak() ? { on, toggle: () => (on ? stopSpeaking() : speak(id, text)) } : null;
+}
+
 /** Read aloud under a finished reply, and Stop while it speaks. Quiet, beside Copy. */
-export function ReadAloudButton({ id, text, compact = false }: { id: string; text: string; compact?: boolean }) {
-  const current = useSyncExternalStore(subscribe, () => speaking);
-  if (!canSpeak()) return null;
-  const on = current === id;
+export function ReadAloudButton({ id, text }: { id: string; text: string }) {
+  const aloud = useReadAloud(id, text);
+  if (!aloud) return null;
+  const { on, toggle } = aloud;
   return (
     <button
       type="button"
-      onClick={() => (on ? stopSpeaking() : speak(id, text))}
+      onClick={toggle}
       aria-pressed={on}
-      aria-label={compact ? (on ? 'Stop' : 'Listen') : undefined}
-      className={`${actionClass(compact)} ${on ? 'text-accent-ink' : 'text-faint'}`}
+      className={`${actionClass(false)} ${on ? 'text-accent-ink' : 'text-faint'}`}
       data-remote-read-aloud={on ? 'speaking' : 'idle'}
     >
-      {on ? <Square className={compact ? 'size-4' : 'size-3.5'} aria-hidden /> : <Volume2 className={compact ? 'size-4' : 'size-3.5'} aria-hidden />}
-      {!compact && (on ? 'Stop' : 'Listen')}
+      {on ? <Square className="size-3.5" aria-hidden /> : <Volume2 className="size-3.5" aria-hidden />}
+      {on ? 'Stop' : 'Listen'}
     </button>
   );
 }

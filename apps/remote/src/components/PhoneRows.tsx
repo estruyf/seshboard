@@ -1,11 +1,13 @@
 import { Fragment, useEffect, type ReactNode, type RefObject } from 'react';
 import { CornerDownRight } from 'lucide-react';
-import { reportsOn, rowAuthor, rowSide, threadEntries, threadUnder, type PhoneRow } from '../lib/detailedChat.ts';
+import { turnLine } from '../lib/turns.ts';
+import { MessageMenu } from './MessageMenu.tsx';
+import { copyText, reportsOn, rowAuthor, rowSide, threadEntries, threadUnder, type PhoneRow } from '../lib/detailedChat.ts';
 import { PhoneCompanionCard } from './CompanionCards.tsx';
 import { PhoneRelayRow } from './CompanionReplyParts.tsx';
 import { DayLine, PhoneMessageRow, TEXT_COLUMN } from './PhoneMessageRow.tsx';
 import { PhoneQuestion } from './PhoneQuestion.tsx';
-import { awaitsYou, JobReview, NewDivider, RequestState, SessionNames, ThreadFoot } from './PhoneSessions.tsx';
+import { awaitsYou, JobReview, NewDivider, RequestState, SessionNames, THUMB, ThreadFoot } from './PhoneSessions.tsx';
 import { AskRow, TranscriptRow, type RowParts } from './TranscriptRow.tsx';
 import { useDetailedChat } from './usePhoneDetailed.ts';
 
@@ -13,12 +15,14 @@ import { useDetailedChat } from './usePhoneDetailed.ts';
  * One row of a companion's chat: in Messages, in a thread, and in Waiting. A message has who wrote it and when, then its
  * work; anything else sits where the messages' text does. `children`: what hangs under it. `state`: where a request stands.
  */
-export function PhoneRowView({ row, parts, compact, onRead, reply = false, state, children }: { row: PhoneRow; parts: RowParts; compact: boolean; onRead(key: string): void; /** Reply and a swipe open its thread. */ reply?: boolean; state?: ReactNode; children?: ReactNode }) {
+export function PhoneRowView({ row, parts, onRead, reply = false, state, children }: { row: PhoneRow; parts: RowParts; onRead(key: string): void; /** Reply and a swipe open its thread. */ reply?: boolean; state?: ReactNode; children?: ReactNode }) {
   const chat = useDetailedChat();
   const by = rowAuthor(row);
+  /** Reply on a message opens its thread; not while it is still being written. */
+  const replyTo = (one: PhoneRow) => (reply && rowSide(one) && parts.live !== one.key ? () => chat.openThread(threadUnder(chat.chat, one)?.root ?? chat.chat.asks.threadOf.get(one.key) ?? one.key, true) : null);
   const draw = (one: PhoneRow) => {
     const flash = chat.flash === one.key;
-    if (one.kind === 'item') return <TranscriptRow key={one.key} item={one.item} parts={parts} flash={flash} compact={compact} onRead={onRead} companion={chat.companion} onReply={reply && rowSide(one) && parts.live !== one.key ? () => chat.openThread(threadUnder(chat.chat, one)?.root ?? chat.chat.asks.threadOf.get(one.key) ?? one.key, true) : null} onJump={chat.jump} />;
+    if (one.kind === 'item') return <TranscriptRow key={one.key} item={one.item} parts={parts} flash={flash} onRead={onRead} companion={chat.companion} onReply={replyTo(one)} onJump={chat.jump} />;
     if (one.kind === 'ask') return <AskRow ask={one.ask} companions={parts.companions} onOpenSession={parts.onOpenSession} />;
     return (
       <div className={`rounded-xl ${flash ? 'reply-flash' : ''}`} data-remote-item={one.key}>
@@ -27,18 +31,25 @@ export function PhoneRowView({ row, parts, compact, onRead, reply = false, state
     );
   };
   const body = (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-1.5">
       {draw(row)}
-      {chat.chat.under.get(row.key)?.map((run) => <div key={run.key} className="-mt-3" data-remote-message-steps={run.key}>{draw(run)}</div>)}
+      {chat.chat.under.get(row.key)?.map((run) => <div key={run.key} data-remote-message-steps={run.key}>{draw(run)}</div>)}
       {children}
     </div>
   );
-  if (by) return <PhoneMessageRow by={by} at={chat.chat.timeOf(row)} state={state}>{body}</PhoneMessageRow>;
+  if (by) {
+    const item = row.kind === 'item' ? row.item : null;
+    const end = item?.kind === 'text' ? parts.ends.get(item.key) : undefined;
+    const menu = parts.live !== row.key && rowSide(row) && (
+      <MessageMenu id={row.key} whose={by === 'you' ? 'your message' : `${chat.companion.name}’s message`} text={copyText(row)} reply={item?.kind === 'text'} onReply={replyTo(row)} onRead={end ? () => onRead(row.key) : null} turn={end ? turnLine(end) : null} />
+    );
+    return <PhoneMessageRow by={by} at={chat.chat.timeOf(row)} device={item?.kind === 'message' ? item.message.device : undefined} state={state} menu={menu}>{body}</PhoneMessageRow>;
+  }
   return row.kind === 'item' && row.item.kind === 'notice' ? body : <div className={TEXT_COLUMN}>{body}</div>;
 }
 
 /** Messages: the chat, with each thread's line under the message it hangs off. */
-export function MessageRows({ parts, compact, onRead }: { parts: RowParts; compact: boolean; onRead(key: string): void }) {
+export function MessageRows({ parts, onRead }: { parts: RowParts; onRead(key: string): void }) {
   const chat = useDetailedChat();
   const { main, asks, asked, days, lines } = chat.chat;
   return (
@@ -52,9 +63,9 @@ export function MessageRows({ parts, compact, onRead }: { parts: RowParts; compa
         const state = request ? <RequestState thread={thread} /> : null;
         const named = rowAuthor(row) !== null;
         const view = (
-          <PhoneRowView row={row} parts={parts} compact={compact} onRead={onRead} reply state={state}>
+          <PhoneRowView row={row} parts={parts} onRead={onRead} reply state={state}>
             {from !== undefined && (
-              <button type="button" onClick={() => chat.openThread(from)} className="-mt-3 -ml-1.5 flex min-h-9 items-center gap-1.5 self-start rounded-lg px-1.5 text-meta text-muted active:bg-selected" data-remote-in-thread={from}>
+              <button type="button" onClick={() => chat.openThread(from)} className={`-ml-1.5 flex min-h-6 items-center gap-1.5 self-start rounded-lg px-1.5 text-meta text-muted active:bg-selected ${THUMB}`} data-remote-in-thread={from}>
                 <CornerDownRight className="size-3.5" aria-hidden />
                 Also in a thread
               </button>
@@ -86,7 +97,7 @@ export function MessageRows({ parts, compact, onRead }: { parts: RowParts; compa
 }
 
 /** A thread's rows after its root, with where else its sessions come up, and what is next on the last message about each. */
-export function ThreadRows({ root, parts, compact, onRead }: { root: string; parts: RowParts; compact: boolean; onRead(key: string): void }) {
+export function ThreadRows({ root, parts, onRead }: { root: string; parts: RowParts; onRead(key: string): void }) {
   const chat = useDetailedChat();
   const thread = chat.chat.asks.threads.get(root);
   if (!thread) return null;
@@ -112,7 +123,7 @@ export function ThreadRows({ root, parts, compact, onRead }: { root: string; par
         ) : (
           <Fragment key={entry.key}>
             {chat.divider?.key === entry.key && <NewDivider count={chat.divider.count} />}
-            <PhoneRowView row={entry.row} parts={parts} compact={compact} onRead={onRead}>
+            <PhoneRowView row={entry.row} parts={parts} onRead={onRead}>
               {chat.chat.asked.get(entry.key)?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
               {reviews.get(entry.key)}
             </PhoneRowView>

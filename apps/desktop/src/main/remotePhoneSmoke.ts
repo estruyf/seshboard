@@ -396,6 +396,35 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     // One of its sessions waits on you, so the request does; the other works, so the line under them says what it does.
     const stands = (await js(`(() => { const line = ${foot}.querySelector('[data-remote-thread-replies]'); return { states: [...${view}.querySelectorAll('[data-remote-byline] [data-remote-thread-state]')].map((s) => s.innerText.trim()).join(), preview: line.querySelector('[data-remote-thread-preview]')?.dataset.remoteThreadPreview ?? null, border: getComputedStyle(line).borderTopWidth, named: /^\\d+ repl.*, \\d+ new, ./.test(line.getAttribute('aria-label')), wide: ${view}.querySelector('[data-remote-byline]').scrollWidth <= innerWidth }; })()`)) as { states: string; preview: string | null; border: string; named: boolean; wide: boolean };
     if (stands.states !== 'Needs you' || stands.preview !== 'live' || stands.border !== '0px' || !stands.named || !stands.wide) return `the request does not say where it stands, and in one line what its session does: ${JSON.stringify(stands)}`;
+    // The message itself is as tall as what it says: the phone it came from is on the line with its name, its picture a chip,
+    // and Reply and Copy behind the ⋯ at the end of that line. Its parts are close together, at every text size.
+    const own = `${foot}.closest('[data-remote-message-row]')`;
+    const parts = `(() => { const row = ${own}; const scroller = row.closest('.overflow-y-auto'); const line = row.querySelector('[data-remote-byline]').getBoundingClientRect(); const boxes = [row.querySelector('[data-remote-byline]'), row.querySelector('[data-quote-source] > p'), row.querySelector('[data-remote-images]'), row.querySelector('[data-remote-thread-started]'), row.querySelector('[data-remote-thread-replies]')].map((e) => e.getBoundingClientRect()); const more = row.querySelector('[data-remote-message-more]').getBoundingClientRect(); return { gaps: boxes.slice(1).map((box, i) => Math.round(box.top - boxes[i].bottom)), from: row.querySelector('[data-remote-byline] [data-remote-from]')?.dataset.remoteFrom, chip: row.querySelector('[data-remote-images]').innerText.split(',')[0].trim(), fits: more.right <= innerWidth && more.top >= line.top - 8 && more.bottom <= line.bottom + 8 && scroller.scrollWidth <= scroller.clientWidth, buttons: ${view}.querySelectorAll('[data-remote-message-row] :is([data-remote-copy="message"], [data-remote-copy="reply"], [data-remote-reply], [data-remote-read])').length }; })()`;
+    for (const size of ['', 'large', 'larger']) {
+      await js(`document.documentElement.${size ? `setAttribute('data-text-size', '${size}')` : "removeAttribute('data-text-size')"}`);
+      const at = (await js(parts)) as { gaps: number[]; from: string; chip: string; fits: boolean; buttons: number };
+      if (size === 'larger') await shotBoth('phone-detailed-messages-larger');
+      if (at.gaps.some((gap) => gap < 0 || gap > 8) || at.from !== 'iPhone' || at.chip !== 'Image' || !at.fits || at.buttons) return `at text size ${size || 'normal'}, the parts of your message do not belong together: ${JSON.stringify(at)}`;
+    }
+    await js("document.documentElement.removeAttribute('data-text-size')");
+    const menuOf = async (row: string) => {
+      await js(`${row}.querySelector('[data-remote-message-more]').click()`);
+      if (!(await waitInPage(win, "!!document.querySelector('[role=menu]')", 2_000))) return 'none';
+      return (await js("(() => { const menu = document.querySelector('[role=menu]'); const box = menu.getBoundingClientRect(); return [...menu.querySelectorAll('[role=menuitem]')].map((i) => i.innerText.trim()).join() + (box.bottom <= innerHeight && box.right <= innerWidth ? '' : ' (off the screen)'); })()")) as string;
+    };
+    const closeMenu = async () => {
+      await js("document.querySelector('[role=menu]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+      return waitInPage(win, "!document.querySelector('[role=menu]')", 2_000);
+    };
+    // Your message near the end of the chat, whose menu has to open upwards, then a reply of Nova's.
+    const mine = await menuOf(own);
+    if (mine !== 'Reply,Copy') return `the ⋯ of your message has ${mine}`;
+    if (!(await closeMenu()) || !(await js(`document.activeElement === ${own}.querySelector('[data-remote-message-more]')`))) return 'Escape did not close the ⋯ of a message and go back to it';
+    const last = `[...${view}.querySelectorAll('[data-remote-message-row="companion"]')].at(-1)`;
+    const theirs = await menuOf(last);
+    if (!/^Reply,Copy as Markdown,Read(,Listen)?$/.test(theirs) || !(await js("!!document.querySelector('[role=menu] [data-turn-meta]')"))) return `the ⋯ of Nova’s reply has ${theirs}`;
+    await shot?.(win, 'phone-detailed-message-menu.png');
+    if (!(await closeMenu())) return 'Escape did not close the ⋯ of Nova’s reply';
     await shotBoth('phone-detailed-messages');
     // Its thread, full screen: the request, the sessions, the replies, the question, and a box with To and Also send to chat.
     const thread = `document.querySelector('[data-remote-thread="${root}"]')`;
