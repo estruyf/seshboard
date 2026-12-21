@@ -7063,11 +7063,11 @@ async function computerPage(win: BrowserWindow, computerId: string, settingsRow:
   return null;
 }
 
-/** The second computer's link the last step paired with. */
-let usedComputerLink = '';
+/** The link each made-up computer was last paired with, by its link file. */
+const usedComputerLinks = new Map<string, string>();
 
 /**
- * A pairing link of the second computer that no step used yet, or null when it writes none. A link works once, and the
+ * A pairing link of a made-up computer that no step used yet, or null when it writes none. A link works once, and the
  * computer takes a moment to write the next one, so a step right after another would paste the used one.
  */
 async function freshComputerLink(linkFile: string): Promise<string | null> {
@@ -7075,9 +7075,10 @@ async function freshComputerLink(linkFile: string): Promise<string | null> {
   // The computer writes a new link every minute, and the one before it stops working then: one about to go waits for the next.
   const lasts = () => Date.now() - statSync(linkFile).mtimeMs < 45_000;
   // After a step that failed before it paired, the link it read is still there and still works.
-  await until(() => read() !== '' && read() !== usedComputerLink && lasts(), 20_000);
-  usedComputerLink = read();
-  return usedComputerLink || null;
+  await until(() => read() !== '' && read() !== usedComputerLinks.get(linkFile) && lasts(), 20_000);
+  const link = read();
+  usedComputerLinks.set(linkFile, link);
+  return link || null;
 }
 
 /**
@@ -8117,14 +8118,15 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
 async function pairStripComputers(win: BrowserWindow, links: string[], names = /Studio Mac|Render workstation/): Promise<string[] | string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
-  if (!(await until(() => links.every((link) => existsSync(link)), 20_000))) return 'the strip’s computers wrote no pairing link';
-
   if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
   if (!(await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000))) return 'Settings has no Remote section';
   await click('[data-settings-section="remote"]');
-  for (const [i, link] of links.entries()) {
+  for (const [i, linkFile] of links.entries()) {
     if (!(await waitInPage(win, "document.querySelector('[data-computers-link]')", 5_000))) return 'Settings › Remote has no field for another computer’s link';
-    await setFieldValue(win, '[data-computers-link]', readFileSync(link, 'utf8').trim());
+    // Read just before it is pasted: each computer replaces its link every minute, and the one before stops working.
+    const link = await freshComputerLink(linkFile);
+    if (!link) return `computer ${i + 1} for the strip wrote no pairing link`;
+    await setFieldValue(win, '[data-computers-link]', link);
     await click('[data-computers-add]');
     // Its own two only: a computer an earlier step left paired doesn't count.
     if (!(await waitInPage(win, `[...document.querySelectorAll('[data-computer][data-computer-state="connected"]')].filter((el) => ${names}.test(el.innerText)).length >= ${i + 1}`, 20_000))) return `computer ${i + 1} for the strip did not connect`;
@@ -18506,6 +18508,8 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     await js(`${suggestion}.click()`);
     added = true;
     if (!(await waitInPage(win, `document.querySelector('[data-new-session-view] [data-folder-select]')?.dataset.value === ${JSON.stringify(repo)} && !document.querySelector('[data-new-session-view] [data-add-as-project]')`, 8_000))) return 'the throwaway repository was not added as a project';
+    // The pick puts the focus in the message box a frame later, which would take it from a palette opened before that.
+    if (!(await waitInPage(win, "document.activeElement?.matches('[data-new-session-view] [data-composer]')", 3_000))) return 'picking the folder did not put the focus in the message box';
 
     // 1. Off by default. What would go now: two go, two stay with their reason, and nothing is removed.
     if (!(await toSettings())) return 'the palette did not open Clean up worktrees in Settings';
@@ -18588,6 +18592,8 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     }
     await js("document.querySelector('[data-close-settings]')?.click()");
     if (added) await removeProjectInProjects(win, repo);
+    // New session forgets the folder too: it reopens on the last one picked, and later steps would find it on one that is gone.
+    engine.send({ type: 'smokeProject', path: repo, add: false });
     rmSync(folder, { recursive: true, force: true });
     try {
       rmSync(parent, { recursive: true, force: true });
