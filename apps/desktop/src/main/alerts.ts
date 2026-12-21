@@ -38,6 +38,8 @@ const EVENT_SOUND: Record<AttentionEvent['kind'], SoundEvent> = {
   // Something device sync needs fixed on this device (a project not here, a token to add): quiet, like an action that ends.
   'sync-issue': 'actionEnded',
   canvas: 'actionEnded',
+  // Finished worktrees were cleaned up: quiet, like an action that ends.
+  'worktrees-cleaned': 'actionEnded',
   // The nudge after a long wait is quiet: it never plays a sound (`alertFor`).
   nudge: 'needsYou',
 };

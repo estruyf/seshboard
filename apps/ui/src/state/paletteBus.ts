@@ -32,6 +32,7 @@ export type PaletteDialog =
   | { kind: 'rename-session'; sessionId: string; title: string }
   | { kind: 'delete-session'; sessionId: string; title: string }
   | { kind: 'rename-project'; root: string }
+  | { kind: 'clean-up-worktrees' }
   | { kind: 'revert-all'; cwd: string; paths: string[] }
   | { kind: 'transcript-diagnosis'; sessionId: string; title: string | null }
   | { kind: 'link-session'; sessionId: string }

@@ -182,7 +182,9 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'wire.ts',
   'workingPanel.ts',
   'worktreeBase.ts',
+  'worktreeCleanup.ts',
   'worktreeFacts.ts',
+  'worktreeGroups.ts',
   'worktreeName.ts',
 ];
 

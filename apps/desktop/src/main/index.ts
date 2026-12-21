@@ -1622,7 +1622,7 @@ const quitApp = () => (smokeOutDir ? (quitRecorded = true) : app.quit());
 /** Set once the app is quitting, so closing its windows on the way out doesn't ask again. */
 let quitting = false;
 
-function openSettings(section: 'about' | 'sync' | null = null): void {
+function openSettings(section: 'about' | 'sync' | 'worktree-cleanup' | null = null): void {
   sendToWindow(showWindow(), IpcChannel.openSettings, section, { latestOnly: true });
 }
 
@@ -18433,6 +18433,164 @@ async function runRowNewSessionStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * Clean up worktrees (#545), in a throwaway repository with four worktrees a month old: two finished ones, one with a
+ * changed file and one with a .env only it has. Settings' preview names what goes and why the others stay and removes
+ * nothing; turned on, the next run is in Upcoming, with Skip this run and Undo; Clean up worktrees now (palette) asks,
+ * removes the two and lists them in the history with one notification; and the session of one of them offers Make the
+ * worktree again, which puts it back on its branch.
+ *
+ * The clean-up looks at every project, so this only runs in the demo home, and only once the preview shows that nothing
+ * outside the throwaway repository would go.
+ */
+async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const configDir = process.env.CLAUDE_CONFIG_DIR;
+  if (!process.env.SESHBOARD_SMOKE_DEMO || !configDir) return 'ok: skipped, it removes worktrees, so only in the demo home (npm run smoke:demo)';
+  const parent = realpathSync.native(mkdtempSync(join(tmpdir(), 'seshboard-smoke-cleanup-')));
+  const repo = join(parent, 'cleanup-shop');
+  const old = new Date(Date.now() - 30 * 86_400_000);
+  const tree = (name: string) => join(repo, '.claude', 'worktrees', name);
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_DATE: old.toISOString(), GIT_COMMITTER_DATE: old.toISOString() } });
+  const id = randomUUID();
+  const title = 'Smoke: fix the checkout total';
+  const record = (type: string, extra: Record<string, unknown>, ms: number) =>
+    JSON.stringify({ parentUuid: null, isSidechain: false, userType: 'external', cwd: tree('checkout-total'), sessionId: id, version: '2.1.0', gitBranch: 'worktree-checkout-total', entrypoint: 'cli', type, uuid: randomUUID(), timestamp: new Date(old.getTime() + ms).toISOString(), ...extra });
+  const folder = join(configDir, 'projects', tree('checkout-total').replace(/[^a-zA-Z0-9]/g, '-'));
+  const section = "document.querySelector('[data-worktree-cleanup-settings]')";
+  const preview = `${section}?.querySelector('[data-cleanup-preview]')`;
+  const item = (name: string) => `[...(${section}?.querySelectorAll('[data-cleanup-worktree]') ?? [])].find((el) => el.dataset.cleanupWorktree === ${JSON.stringify(tree(name))})`;
+  const enabled = `${section}?.querySelector('[data-cleanup-enabled]')`;
+  const row = "document.querySelector('[data-upcoming-cleanup]')";
+  const toSettings = async () => (await runPaletteCommand(win, 'Clean up worktrees: settings', 'clean-up-worktrees-settings')) && (await waitInPage(win, `!!${enabled} && !${enabled}.disabled`, 5_000));
+  const inView = () => js(`${section}.scrollIntoView({ block: 'start' })`);
+  let added = false;
+  try {
+    mkdirSync(repo);
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(repo, '.gitignore'), '.claude/\n.env\nnode_modules/\n');
+    writeFileSync(join(repo, 'README.md'), '# Cleanup shop\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'Initial commit');
+    for (const name of ['checkout-total', 'search-filters', 'invoice-dates', 'payment-keys']) git('worktree', 'add', '-q', '-b', `worktree-${name}`, tree(name));
+    // Build output may go, and gives the sizes something to count. A changed file and a .env of its own may not.
+    mkdirSync(join(tree('search-filters'), 'node_modules'));
+    writeFileSync(join(tree('search-filters'), 'node_modules', 'bundle.bin'), Buffer.alloc(6_000_000, 1));
+    writeFileSync(join(tree('invoice-dates'), 'README.md'), '# Not committed\n');
+    writeFileSync(join(tree('payment-keys'), '.env'), 'ONLY_HERE=1\n');
+    for (const name of ['checkout-total', 'search-filters', 'invoice-dates', 'payment-keys']) utimesSync(tree(name), old, old);
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, `${id}.jsonl`);
+    writeFileSync(file, [record('user', { message: { role: 'user', content: title } }, 0), record('assistant', { message: { id: 'msg_smokecleanup', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'The total now includes shipping. Merged to main.' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } }, 4_000), JSON.stringify({ type: 'ai-title', sessionId: id, aiTitle: title })].join('\n') + '\n');
+    utimesSync(file, old, old);
+
+    // The repository as a project: the clean-up only looks at yours.
+    // A typed path in New session's folder picker adds the folder.
+    await js("document.querySelector('[data-new-session]').click()");
+    await openFolderFilter(win);
+    if (!(await waitInPage(win, "document.querySelector('[data-folder-list] input')", 5_000))) return 'the folder picker did not open';
+    const suggestion = `document.querySelector(${JSON.stringify(`[data-path-suggestion=${JSON.stringify(repo)}]`)})`;
+    await setFieldValue(win, '[data-folder-list] input', repo);
+    if (!(await waitInPage(win, suggestion, 5_000))) return 'the folder picker did not offer the throwaway repository';
+    await js(`${suggestion}.click()`);
+    added = true;
+    if (!(await waitInPage(win, `document.querySelector('[data-new-session-view] [data-folder-select]')?.dataset.value === ${JSON.stringify(repo)} && !document.querySelector('[data-new-session-view] [data-add-as-project]')`, 8_000))) return 'the throwaway repository was not added as a project';
+
+    // 1. Off by default. What would go now: two go, two stay with their reason, and nothing is removed.
+    if (!(await toSettings())) return 'the palette did not open Clean up worktrees in Settings';
+    if ((await js(`${enabled}.dataset.on`)) !== 'false') return 'cleaning up worktrees is on before anyone turned it on';
+    await js(`${section}.querySelector('[data-cleanup-look]').click()`);
+    if (!(await waitInPage(win, `!!${preview} || !!${section}.querySelector('[data-cleanup-error]')`, 30_000))) return 'See what would go now showed nothing';
+    const would = (await js(`[...(${section}.querySelectorAll('[data-cleanup-result="would"]'))].map((el) => el.dataset.cleanupWorktree)`)) as string[];
+    const foreign = would.filter((path) => !path.startsWith(repo));
+    if (foreign.length) return `the demo home has other worktrees that would go, so nothing was removed: ${foreign.join(', ')}`;
+    if (would.length !== 2 || !would.includes(tree('checkout-total')) || !would.includes(tree('search-filters'))) return `the preview would remove ${JSON.stringify(would)}: ${String(await js(`${section}.innerText`))}`;
+    await js(`${section}.querySelector('[data-cleanup-stay]').click()`);
+    const code = (name: string) => js(`${item(name)}?.dataset.cleanupCode ?? null`);
+    if (!(await waitInPage(win, `!!${item('payment-keys')}`, 2_000))) return 'the preview does not list what stays';
+    const kept = [await code('invoice-dates'), await code('payment-keys')];
+    if (kept[0] !== 'UNCOMMITTED' || kept[1] !== 'IGNORED_FILES') return `the two that stay say ${JSON.stringify(kept)}`;
+    if (!(await waitInPage(win, `/free [\\d.]+ MB\\./.test(${section}.querySelector('[data-cleanup-preview-line]').innerText)`, 10_000))) return `the preview does not say how much space it frees: ${String(await js(`${section}.querySelector('[data-cleanup-preview-line]').innerText`))}`;
+    if (!existsSync(tree('checkout-total'))) return 'looking at what would go removed a worktree';
+
+    // 2. On: the next run, in Settings and in Upcoming, skipped and put back.
+    await js(`${enabled}.click()`);
+    if (!(await waitInPage(win, `${enabled}.dataset.on === 'true' && /Next run: /.test(${section}.innerText)`, 5_000))) return 'turning it on did not show the next run';
+    await js(`${section}.querySelector('[data-cleanup-look]').click()`);
+    await waitInPage(win, `!!${preview}`, 30_000);
+    await js(`${section}.querySelector('[data-cleanup-stay]')?.click()`);
+    await inView();
+    await shot(win, 'worktree-cleanup-settings.png');
+    await js("document.querySelector('[data-close-settings]')?.click()");
+    await js("document.querySelector('[data-upcoming-nav]').click()");
+    if (!(await waitInPage(win, `${row}?.dataset.upcomingRunState === 'next'`, 5_000))) return 'the next clean-up is not in Upcoming';
+    await js(`${row}.querySelector('[data-upcoming-cleanup-skip]').focus()`);
+    await shot(win, 'worktree-cleanup-upcoming.png');
+    await js(`${row}.querySelector('[data-upcoming-cleanup-skip]').click()`);
+    if (!(await waitInPage(win, `${row}?.dataset.upcomingRunState === 'skipped-by-you'`, 5_000))) return 'Skip this run did not skip the clean-up';
+    await js(`${row}.querySelector('[data-upcoming-cleanup-unskip]').click()`);
+    if (!(await waitInPage(win, `${row}?.dataset.upcomingRunState === 'next'`, 5_000))) return 'Undo did not bring the clean-up back';
+
+    // 3. Now, from the palette: it asks first, then removes the two and nothing else.
+    if (!(await runPaletteCommand(win, 'Clean up worktrees now', 'clean-up-worktrees-now'))) return 'the palette has no Clean up worktrees now';
+    const dialog = "document.querySelector('[data-clean-up-now-dialog]')";
+    if (!(await waitInPage(win, `!!${dialog}`, 3_000))) return 'Clean up worktrees now did not ask first';
+    if (!existsSync(tree('checkout-total'))) return 'a worktree went before the question was answered';
+    await js(`[...${dialog}.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Clean up').click()`);
+    if (!(await waitInPage(win, "/^Removed 2 worktrees, freed /.test(document.querySelector('[data-worktrees-cleaned-toast]')?.innerText ?? '')", 30_000))) return `the clean-up did not say it removed 2 worktrees: ${String(await js("document.querySelector('[data-worktrees-cleaned-toast]')?.innerText ?? 'no toast'"))}`;
+    const left = ['checkout-total', 'search-filters', 'invoice-dates', 'payment-keys'].filter((name) => existsSync(tree(name)));
+    if (left.join() !== 'invoice-dates,payment-keys') return `after the clean-up these worktrees are left: ${left.join(', ')}`;
+
+    // Run by hand, it only notifies while you are looking elsewhere: in a run in the background, once.
+    const told = recordedNotifications.filter((n) => n.kind === 'worktrees-cleaned');
+    if (told.length !== (BrowserWindow.getFocusedWindow() ? 0 : 1)) return `the clean-up sent ${told.length} notifications: ${JSON.stringify(told.map((n) => n.title))}`;
+
+    // 4. The history says what went and why the rest stayed.
+    if (!(await toSettings())) return 'Settings did not open again';
+    const run = `${section}.querySelector('[data-cleanup-run]')`;
+    if (!(await waitInPage(win, `!!${run} && /Removed 2 worktrees/.test(${run}.innerText)`, 5_000))) return 'the history does not list the run';
+    await js(`${run}.querySelector('[data-cleanup-run-open]').click()`);
+    await waitInPage(win, `!!${run}.querySelector('[data-cleanup-stayed]')`, 2_000);
+    await js(`${run}.querySelector('[data-cleanup-stayed]').click()`);
+    if (!(await waitInPage(win, `!!${item('checkout-total')} && ${item('payment-keys')}?.innerText.includes('.env')`, 2_000))) return 'the run in the history does not say what went, or which file kept a worktree';
+    await js(`${section}.querySelector('[data-cleanup-history]').scrollIntoView({ block: 'center' })`);
+    await shot(win, 'worktree-cleanup-history.png');
+    await js("document.querySelector('[data-close-settings]')?.click()");
+
+    // 5. The session of one that went: it says so, and makes it again on its branch.
+    openDeepLink(`seshboard://session/${id}`);
+    const notice = `document.querySelector('[data-current-session="${id}"] [data-worktree-gone]')`;
+    if (!(await waitInPage(win, `${notice}?.dataset.worktreeGone === 'branch'`, 10_000))) return 'the session does not say its worktree was removed';
+    await shot(win, 'worktree-cleanup-gone.png');
+    await js(`${notice}.querySelector('[data-worktree-make-again]').click()`);
+    if (!(await waitInPage(win, `!${notice} && !!document.querySelector('[data-worktree-again-toast]')`, 15_000))) return `Make the worktree again did not: ${String(await js(`${notice}?.innerText ?? ''`))}`;
+    if (!existsSync(join(tree('checkout-total'), 'README.md'))) return 'the worktree was not made again';
+    const branch = execFileSync('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: tree('checkout-total'), encoding: 'utf8' }).trim();
+    if (branch !== 'worktree-checkout-total') return `the worktree made again is on ${branch}`;
+    return 'ok: off by default; the preview named the two that go and why two stay, and removed nothing; the next run in Upcoming, skipped and put back; Clean up worktrees now asked, removed the two and listed them in the history; a session whose worktree went made it again on its branch';
+  } finally {
+    // Off again as it was, the project off the lists, the session and the repository gone, the session later steps use.
+    pressKey(win, 'Escape');
+    if ((await toSettings()) && (await js(`${enabled}.dataset.on === 'true'`))) {
+      await js(`${enabled}.click()`);
+      await waitInPage(win, `${enabled}.dataset.on === 'false'`, 3_000);
+    }
+    await js("document.querySelector('[data-close-settings]')?.click()");
+    if (added) await removeProjectInProjects(win, repo);
+    rmSync(folder, { recursive: true, force: true });
+    try {
+      rmSync(parent, { recursive: true, force: true });
+    } catch {
+      // Electron can't delete git's read-only files on Windows. A temp folder left behind is harmless.
+    }
+    if (smokeSessionId) {
+      openDeepLink(`seshboard://session/${smokeSessionId}`);
+      await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    }
+  }
+}
+
+/**
  * Merged to Done: a session on a branch whose pull request merged moves to Done by itself, with "Merged #N", and Reopen
  * takes it out of Done. The session is a transcript written into the demo home, in a throwaway repository whose remote is
  * the fake gh's smoke-owner/smoke-repo; the fake lists a merged pull request on its branch while the step runs
@@ -21952,6 +22110,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step("session note: N, shown under the title, found by search, in the header and its panel, cleared", () => runSessionNoteStep(win));
   await step('loose ends: the marker on a session with uncommitted files', () => runLooseEndsStep(win));
   await step('merged to Done: a merged pull request (fake gh) moves its session to Done with Merged #N, and Reopen takes it out of Done', () => runMergedDoneStep(win), { timeoutMs: 60_000 });
+  await step('clean up worktrees: what would go, the next run in Upcoming, run now with its history, and a removed worktree made again from its session', () => runWorktreeCleanupStep(win), { timeoutMs: 120_000 });
   await step('remind me later: L, gone from the list, Upcoming, Remind now, back under Reminders, cleared on open', () => runRemindStep(win));
   await step('star on GitHub', () => runStarStep(win));
   await step('quick question', () => runQuickQuestionStep(win));
@@ -22242,6 +22401,7 @@ app.whenReady().then(() => {
     openSession,
     openUpcoming: (scheduleId) => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'upcoming', filter: null, scheduleId } satisfies MainWindowRequest),
     openSyncSettings: () => openSettings('sync'),
+    openWorktreeCleanup: () => openSettings('worktree-cleanup'),
     // Which sync issues were notified, so a restart doesn't notify them again (a scripted run keeps them in memory).
     syncNotified: {
       load: () => {
