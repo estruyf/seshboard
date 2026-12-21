@@ -346,7 +346,8 @@ export interface RemoteHubOptions {
   markRead(sessionId: string): void;
   /** Unread again, as before it was read: Undo after Mark as read. */
   markUnread(sessionId: string): void;
-  setFlags(sessionId: string, flags: { pinned?: boolean; archived?: boolean }): void;
+  /** Done stops a turn that still goes on first, so it may take a moment. */
+  setFlags(sessionId: string, flags: { pinned?: boolean; archived?: boolean }): void | Promise<void>;
   setModel(sessionId: string, model: string | null): Promise<void>;
   setEffort(sessionId: string, effort: Effort | null): Promise<void>;
   setPermissionMode(sessionId: string, mode: PermissionMode): Promise<void>;
@@ -1211,7 +1212,7 @@ export class RemoteHub {
   private async reopen(sessionId: string): Promise<void> {
     const run = this.options.pipelines?.runs().find((r) => r.run.parentSessionId === sessionId);
     if (run) await this.requirePipelines().archive(run.run.id, false);
-    else this.options.setFlags(sessionId, { archived: false });
+    else await this.options.setFlags(sessionId, { archived: false });
   }
 
   private projectName(root: string): string {
@@ -1505,8 +1506,13 @@ export class RemoteHub {
         throw new RpcError('NOT_FOUND', 'That visual is no longer in the conversation');
       },
       'session.send': async ({ sessionId, text, mode, images, files }) => {
-        this.checkSession(sessionId);
         checkAttachments(images, files);
+        // A session in Done takes a message too, as on the computer: the send wakes it, so one that fails leaves it in
+        // Done. A phone may reopen it anyway (`sessions.archived`).
+        if (!this.list().sessions.some((s) => s.id === sessionId)) {
+          if (!this.archived().some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
+          this.archivedFromPhone.delete(sessionId);
+        }
         const prompt = promptWithFiles(text, saveRemoteFiles(this.options.filesDir, files));
         // A run's parent: what you write links the run, so Claude gets its brief first, as on the computer. After the
         // stubs the phone typed were defused: this one is the computer's own.
@@ -1708,9 +1714,10 @@ export class RemoteHub {
           return {};
         }
         if (!undo) this.checkSession(sessionId);
+        if (archived === false) this.archivedFromPhone.delete(sessionId);
+        await this.options.setFlags(sessionId, { ...(pinned !== undefined ? { pinned } : {}), ...(archived !== undefined ? { archived } : {}) });
+        // Only once Done went through: stopping the session first can fail.
         if (archived === true) this.archivedFromPhone.set(sessionId, { deviceId: device.id, at: Date.now() });
-        else if (archived === false) this.archivedFromPhone.delete(sessionId);
-        this.options.setFlags(sessionId, { ...(pinned !== undefined ? { pinned } : {}), ...(archived !== undefined ? { archived } : {}) });
         this.sessionsChanged();
         return {};
       },

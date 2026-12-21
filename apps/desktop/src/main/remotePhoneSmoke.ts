@@ -155,18 +155,36 @@ export function runPhoneMoreStep(): Promise<string> {
 }
 
 /**
- * Done from a row's menu takes a session out of the list ("Upgrade to Node 24", which no other step uses); ⋯ › Done
- * sessions lists it, and Reopen puts it back in the list and off the page.
+ * Done on a working session asks first, and Cancel leaves it in the list (the question is the page's own confirm, stubbed
+ * here). Done from a row's menu takes a session out of the list ("Upgrade to Node 24", which no other step uses); ⋯ ›
+ * Done sessions lists it, and Reopen puts it back in the list and off the page.
  */
 export function runPhoneDoneStep(): Promise<string> {
   return onPhone(async (js, win) => {
+    const doneItem = "[...document.querySelectorAll('[role=menu] [role=menuitem]')].find((item) => item.innerText.trim() === 'Done')";
+    const busy = "document.querySelector('[data-remote-list] [data-remote-session-status=\"working\"]')";
+    if (!(await waitInPage(win, `Boolean(${busy})`, 5_000))) return 'the list has no working session';
+    const busyId = (await js(`${busy}.dataset.remoteSession`)) as string;
+    const busyRow = `document.querySelector('[data-remote-list] [data-remote-session=${JSON.stringify(busyId)}]')`;
+    await js("window.__asked = []; window.__confirm = window.confirm; window.confirm = (q) => (window.__asked.push(q), false); true");
+    let asked: string[] = [];
+    try {
+      await js(`${busyRow}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 300 }))`);
+      if (!(await waitInPage(win, `Boolean(${doneItem})`, 3_000))) return "the working row's menu has no Done";
+      await js(`${doneItem}.click()`);
+    } finally {
+      // The next steps get the page's own confirm back, also after a failure.
+      asked = (await js('(window.confirm = window.__confirm, window.__asked)')) as string[];
+    }
+    if (!asked[0]?.startsWith('Stop it and mark it done?')) return `Done on a working session asked ${JSON.stringify(asked)}`;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (!(await js(`Boolean(${busyRow})`))) return 'Cancel took the working session out of the list anyway';
     const title = 'Upgrade to Node 24';
     const row = `[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].find((r) => r.innerText.includes(${JSON.stringify(title)}))`;
     if (!(await waitInPage(win, `Boolean(${row})`, 5_000))) return `"${title}" is not in the list`;
     await js(`${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 300 }))`);
-    const done = "[...document.querySelectorAll('[role=menu] [role=menuitem]')].find((item) => item.innerText.trim() === 'Done')";
-    if (!(await waitInPage(win, `Boolean(${done})`, 3_000))) return "the row's menu has no Done";
-    await js(`${done}.click()`);
+    if (!(await waitInPage(win, `Boolean(${doneItem})`, 3_000))) return "the row's menu has no Done";
+    await js(`${doneItem}.click()`);
     if (!(await waitInPage(win, `!${row}`, 5_000))) return `Done did not take "${title}" out of the list`;
     await js("document.querySelector('[data-remote-more]').click()");
     if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-remote-menu-item=\"done\"]')", 3_000))) return '⋯ has no Done sessions';
@@ -179,7 +197,7 @@ export function runPhoneDoneStep(): Promise<string> {
     if (!(await waitInPage(win, `!${listed}`, 5_000))) return 'Reopen left it on the Done page';
     await js('history.back()');
     if (!(await waitInPage(win, `Boolean(${row})`, 5_000))) return `Reopen did not put "${title}" back in the list`;
-    return `ok: Done took "${title}" out of the list, the Done page listed it ("${line}"), Reopen put it back`;
+    return `ok: Done on a working session asked first and Cancel kept it; Done took "${title}" out of the list, the Done page listed it ("${line}"), Reopen put it back`;
   });
 }
 

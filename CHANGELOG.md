@@ -7,6 +7,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 ### Added
 
 - **Simple chat for companions.** A coach, a diary or a reading buddy can now look like a messaging app: bubbles, one plain line for what it did, and choices you tap. Tools, models and tokens stay out of sight, with **Details** one click away. Sessions it starts run in the background, as one line under the message that started them. Pick **Simple chat** or **Detailed** under **Settings › Companions › Chat style**, or choose **Personal** in **New companion…**. A companion can also have **its canvas** beside its chat, such as a training week, a diary calendar or a reading list. It keeps that canvas up to date, and each change shows as a card with **Show** and **Undo**. It works on your phone and paired computers too, without Show and Undo. Any session can use it with **⋯ › Simple chat**.
+- **↑ in New session brings back an earlier message.** At the start of the box, ↑ goes through the first message of each session you started, newest first. ↓ goes forward again, and Esc puts back what you were typing.
 
 - **Open the files of a project from a session on another computer, or on your phone.** When Claude names a file there, such as `src/app.ts:12` or `plans/week.zwo`, click or tap the path to see it, as in a session here. Only paths that computer opens are links. It shows files in the session's project folder or worktree, and never files that git ignores or that usually hold secrets, such as `.env` and private keys. Both computers need this version.
 
@@ -25,6 +26,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **Writing to a session in Done from your phone brings it back**, as it does on your computer. Before, the phone said "No such session" until you reopened it by hand.
 - **Type to search as soon as Settings opens.** The Overview now starts with a big **Search settings** field, and the keyboard is already in it, so you can type right away. The results and keys are the same as before: ↑ ↓ to move, Enter to open, Esc to clear or close. On every other page, the search field stays at the top of the menu.
 - **A companion's chat shows only what matters.** When a job reports back, its card updates in place with **NEW**, and no extra line appears at the bottom of the chat. The job tray shows the progress: a state with something new has a dot, and the job's card there shows **NEW** until you open its thread, read it or mark it Done. Reading a session or marking it Done anywhere counts too, so a new message no longer brings back old jobs. Only a job's own reports count as new. The same goes for your phone.
 - **More room for a companion's messages on your phone.** The bars around a companion's chat are fewer: Activity is now in the ⋯ menu, the catch-up line only shows when there is something to review, and the job counts are one line with only the states that have a job (jobs from earlier days are in ⋯ › Earlier jobs). Its suggestions and cards fold into one line too; tap it to open them. Copy, Read, Listen and Reply under a message are icons on one line with its time.
@@ -35,6 +37,10 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A session you just used stays on your phone.** With more than 100 unread sessions, one you had read could drop off the phone's list. The list now keeps what works or needs you, then the newest.
+- **Pair a device after the tunnel's address changed.** Settings › Remote showed only Reconnect a paired device then. Pair a device is next to it now.
+- **Mark as done inside a session works like the sidebar's Done.** A session that still works, waits for you or runs background tasks asks to stop first. Before, it went to Done, kept working and came back to the list when its turn ended. This goes for the palette, the catch-up card and the ⋯ menu of a Copilot or Codex session. A session that failed now goes to Done too.
+- **Done on your phone or for another computer's session asks first too.** A session that still works there asks to stop first. The computer then stops it before it moves it to Done, so it no longer comes back when its turn ends. The computer needs this version too.
 - **Closing a terminal on Windows no longer ends another program.** When its shell had already stopped, Seshboard could end a program that had just started, such as one of its own windows or a Git command, 5 seconds later.
 - **Steps stay folded on your phone while the agent works.** A run of steps opened by itself until it was done. It is now one line with the step the agent is on, and a tap shows them all.
 - **Recent on your phone lists the session that changed last first.** Pinned sessions, and ones that need you or work, came before newer ones in the menu. **All sessions** still shows them in their groups.

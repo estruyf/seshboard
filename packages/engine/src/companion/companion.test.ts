@@ -390,6 +390,34 @@ describe('session matching', () => {
     );
     expect(list.map((s) => s.id)).toEqual(['ask', 'busy', 'old', 'new']);
   });
+
+  it('past the limit keeps what needs you, works or failed, then the newest, not old unread ones', () => {
+    const base = { title: '', cwd: '/repo', projectRoot: '/repo', branch: null, inApp: true };
+    const list = sessionsFor(
+      [
+        { ...base, id: 'unread-old', status: 'unread', updatedAt: 1 },
+        { ...base, id: 'unread-older', status: 'unread', updatedAt: 0 },
+        { ...base, id: 'just-used', status: 'idle', updatedAt: 9 },
+        { ...base, id: 'busy-old', status: 'working', updatedAt: -5 },
+      ],
+      [],
+      2,
+    );
+    expect(list.map((s) => s.id)).toEqual(['busy-old', 'just-used']);
+    // What needs you beats a newer working one, and a failed one stays however old.
+    const tight = sessionsFor(
+      [
+        { ...base, id: 'busy', status: 'working', updatedAt: 9 },
+        { ...base, id: 'ask', status: 'needs-you', updatedAt: 1 },
+        { ...base, id: 'failed', status: 'error', updatedAt: -9 },
+        { ...base, id: 'new', status: 'idle', updatedAt: 99 },
+      ],
+      [],
+      1,
+    );
+    expect(tight.map((s) => s.id)).toEqual(['ask']);
+    expect(sessionsFor([{ ...base, id: 'failed', status: 'error', updatedAt: -9 }, { ...base, id: 'new', status: 'idle', updatedAt: 99 }], [], 1).map((s) => s.id)).toEqual(['failed']);
+  });
 });
 
 describe('which sessions are listed', () => {

@@ -13,6 +13,7 @@ import { agentNameOf } from './rowLabel.ts';
 import { archivesOnMiddleClick, isActive, rowStatus } from '../../state/sidebarRows.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { archiveSessions } from '../drafts/ArchiveDraftDialog.tsx';
+import { askStopArchive, needsStop, stopSession } from './StopAndArchive.tsx';
 import { keepUnread } from '../../state/keptUnread.ts';
 import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { startedBy } from '@seshboard/protocol/client';
@@ -29,10 +30,10 @@ import { reminderWhen } from '../../state/reminders.ts';
 import { useProjectIconEntries } from './ProjectMenu.tsx';
 import { sessionMemorySubmenu } from '../memory/sessionMemories.tsx';
 import { useProjects } from '../../state/projectsStore.ts';
-import { archiveRemote, remoteSessionEntries, reopenRemote, setRemoteFlags, stopRemote } from '../computers/remoteActions.ts';
+import { archiveRemote, remoteSessionEntries, reopenRemote, setRemoteFlags } from '../computers/remoteActions.ts';
 import { stopRun, usePipelines } from '../../state/pipelinesStore.ts';
 import { isRunRowId } from '../../state/runSelection.ts';
-import { archiveTreeLabel, runGoesOn, runRowMenu, treeRunsOf, unarchiveTreeLabel } from '../../state/runTree.ts';
+import { archiveTreeLabel, runRowMenu, unarchiveTreeLabel } from '../../state/runTree.ts';
 import { toast } from '../../state/toastStore.ts';
 import { runPipelineSubmenu } from '../pipelines/pipelineMenu.tsx';
 import { archiveTree, askDeleteTree, isTreeParent, treeSize } from '../pipelines/RunTreeDialogs.tsx';
@@ -102,8 +103,6 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
   };
   /** Renames one that can be renamed (another provider's when it can). */
   const setRenaming = (target: SessionRowData | null) => setRenamingRow(target && sessionCan(target.summary, 'rename', providers) ? target : null);
-  /** Archive on a session that works or waits for you: asks to stop it first. */
-  const [stopping, setStopping] = useState<{ data: SessionRowData; then?: () => void } | null>(null);
 
   // Only indexed sessions have flags; a session still starting has nothing to keep them against.
   // Archiving a session with an unsent message asks first (and discards the message). The parent of a pipeline run
@@ -162,15 +161,7 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
     then?.();
   };
 
-  /**
-   * Stop, as the session's own Stop does: Claude's turn, or a pipeline's run that goes on. Its background tasks keep
-   * running, unless `tasks` (Stop and archive: nothing may go on in a session that is put away).
-   */
-  const stop = async (data: SessionRowData, tasks = false) => {
-    if (data.remote) return stopRemote(client, data.remote, tasks);
-    for (const state of treeRunsOf(usePipelines.getState().runs.values(), data.id).filter(runGoesOn)) await stopRun(state.run.id);
-    if (!isRunRowId(data.id) && isActiveHost(useHosts.getState().hosts.get(data.id))) await client?.call('session.interrupt', { sessionId: data.id, ...(tasks ? { stopTasks: true } : {}) });
-  };
+  const stop = (data: SessionRowData, tasks = false) => stopSession(client, data, tasks);
 
   /**
    * Archive, from the menu or a quick action. A run row or a pipeline's parent goes as one tree (which asks itself when
@@ -178,14 +169,10 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
    * archive), so nothing keeps running out of sight.
    */
   const archive = (data: SessionRowData, then?: () => void) => {
-    const status = rowStatus(data);
     if (!data.remote && archiveTree(data.id, true, data.title, then)) return;
-    if (status === 'running' || status === 'needs-you' || backgroundTasksOf(data)) return setStopping({ data, then });
+    if (needsStop(data)) return askStopArchive(data, () => archiveNow(data, then));
     archiveNow(data, then);
   };
-
-  /** How many background tasks (agents, commands) a session of this computer still runs after its turn. */
-  const backgroundTasksOf = (data: SessionRowData) => (data.remote ? 0 : useHosts.getState().hosts.get(data.id)?.backgroundTasks.length ?? 0);
 
   /** Archives without asking: a finished session, or one Stop and archive has stopped. */
   const archiveNow = (data: SessionRowData, then?: () => void) => {
@@ -396,7 +383,6 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
           onClose={() => setDeleting(null)}
         />
       )}
-      {stopping && <StopAndArchive data={stopping.data} hosted={isActiveHost(hosts.get(stopping.data.id))} stop={() => stop(stopping.data, true)} archive={() => archiveNow(stopping.data, stopping.then)} onClose={() => setStopping(null)} />}
       {renaming && <RenameSessionDialog sessionId={renaming.id} title={renaming.title} onClose={() => setRenaming(null)} />}
       {projectIcons.overlays}
     </>
@@ -427,52 +413,3 @@ const changedBy = (targets: readonly SessionRowData[]) => {
   const agent = oneAgent(targets);
   return agent ? `Files ${agent} changed` : 'Files changed';
 };
-
-/** Waits until a session in Seshboard has stopped working (or a few seconds pass), so archiving comes after its last activity. */
-function untilStopped(sessionId: string, timeoutMs = 5_000): Promise<void> {
-  const busy = () => {
-    const state = useHosts.getState().hosts.get(sessionId)?.state;
-    return state === 'running' || state === 'starting' || state === 'needs-you';
-  };
-  if (!busy()) return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      unsubscribe();
-      resolve();
-    };
-    const timer = setTimeout(done, timeoutMs);
-    const unsubscribe = useHosts.subscribe(() => {
-      if (!busy()) done();
-    });
-  });
-}
-
-/**
- * Archive on a session that works or waits for you asks first. Running in Seshboard (or on another computer), it is
- * stopped, then archived. Running in another app, nothing here can stop it: archiving says it keeps running there.
- */
-function StopAndArchive({ data, hosted, stop, archive, onClose }: { data: SessionRowData; hosted: boolean; stop(): Promise<void>; archive(): void; onClose(): void }) {
-  const title = data.title.length > 60 ? `${data.title.slice(0, 59)}…` : data.title;
-  const status = rowStatus(data);
-  // Idle with background tasks: there is no turn to stop, and archiving ends the tasks itself (the engine does).
-  const working = status === 'running' || status === 'needs-you';
-  const state = status === 'needs-you' ? 'waiting for you' : working ? 'still working' : 'still running tasks in the background';
-  const stoppable = hosted || !!data.remote;
-  return (
-    <ConfirmDialog
-      title={stoppable ? 'Stop it and mark it done?' : 'Mark it done while it works?'}
-      body={stoppable ? `“${title}” is ${state}. ${working ? 'It is stopped first, then moved to Done.' : 'They are stopped, then it is moved to Done.'}` : `“${title}” is ${state} in another app. It keeps running there after you mark it done.`}
-      confirmLabel={stoppable ? 'Stop and mark done' : 'Mark done'}
-      data={{ 'data-stop-archive-confirm': stoppable ? 'stop' : 'archive' }}
-      onConfirm={async () => {
-        if (stoppable && (working || data.remote)) {
-          await stop();
-          if (!data.remote) await untilStopped(data.id);
-        }
-        archive();
-      }}
-      onClose={onClose}
-    />
-  );
-}

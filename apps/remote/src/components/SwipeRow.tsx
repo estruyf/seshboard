@@ -20,7 +20,7 @@ const LOOK: Record<SwipeAction, { label: string; className: string; icon: ReactN
  * Only with a finger: a mouse or the keyboard use the row's menu, which has the same actions. A drag that goes up or
  * down is a scroll and leaves the row alone. `onClickCapture` swallows the click a swipe ends with.
  */
-export function SwipeRow({ allowed, unread = true, onAction, children, actions }: { allowed: Record<SwipeAction, boolean>; unread?: boolean; onAction: (action: SwipeAction) => void; children: ReactNode; /** Other words and icons for the two sides (a suggestion's Start and Not now). */ actions?: Record<SwipeAction, { label: string; icon: ReactNode }> }) {
+export function SwipeRow({ allowed, unread = true, onAction, children, actions }: { allowed: Record<SwipeAction, boolean>; unread?: boolean; /** False when the action did not happen (Done was cancelled): the row comes back. */ onAction: (action: SwipeAction) => boolean | void; children: ReactNode; /** Other words and icons for the two sides (a suggestion's Start and Not now). */ actions?: Record<SwipeAction, { label: string; icon: ReactNode }> }) {
   const [offset, setOffset] = useState(0);
   const [dragging, setDragging] = useState(false);
   const row = useRef<HTMLDivElement>(null);
@@ -77,7 +77,7 @@ export function SwipeRow({ allowed, unread = true, onAction, children, actions }
     if (outcome.kind === 'commit') {
       // Archive slides the row away; Mark as read (or unread) comes back, marked.
       setOffset(outcome.action === 'archive' ? -width : 0);
-      onAction(outcome.action);
+      if (onAction(outcome.action) === false) setOffset(0);
     } else setOffset(restingOffset(outcome));
   };
 
@@ -92,7 +92,7 @@ export function SwipeRow({ allowed, unread = true, onAction, children, actions }
   const side: SwipeAction | null = offset > 0 ? 'read' : offset < 0 ? 'archive' : null;
   const act = (action: SwipeAction) => {
     setOffset(action === 'archive' ? -(row.current?.offsetWidth ?? 0) : 0);
-    onAction(action);
+    if (onAction(action) === false) setOffset(0);
   };
   return (
     <div ref={row} className="relative overflow-hidden" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={(event) => finish(event, false)} onPointerCancel={(event) => finish(event, true)} data-remote-swipe-row>

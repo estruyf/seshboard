@@ -2,6 +2,7 @@ import { ViewHeader } from '../ViewHeader.tsx';
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { CalendarClock, ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { newSessionHistory } from '../composer/promptHistory.ts';
 import { AUTO_MODEL, menuChoices, describe as describeRule, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
 import { useProvider, useProviderReadiness, useProviders } from '../../state/providersStore.ts';
 import { ProviderUsage } from '../providers/ProviderUsage.tsx';
@@ -128,6 +129,8 @@ function LocalNewSession() {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const sessions = useSessions((s) => s.sessions);
+  const companionFolders = useProjects((s) => s.companionFolders);
+  const promptHistory = useMemo(() => newSessionHistory(sessions.values(), companionFolders), [sessions, companionFolders]);
   const baseRows = useRows((s) => s.rows);
   const select = useSessions((s) => s.select);
   const models = useHosts((s) => s.models);
@@ -1996,6 +1999,9 @@ function LocalNewSession() {
               ultrathink={!runWith}
               savedPrompts={{ root: cwd && !question ? cwd : null, projectName: projectName ?? 'This project' }}
               links={{ sessionId: null, root: cwd }}
+              // ↑ brings back the first message of a session you started earlier.
+              // Not while editing a queued or scheduled prompt: that box holds one message already.
+              history={fromLater || fromSchedule ? undefined : promptHistory}
               projectTags={
                 tagging
                   ? {

@@ -5828,6 +5828,7 @@ async function runProjectsStep(win: BrowserWindow): Promise<string> {
   // The command palette's New session needs a project: this is the one moment the throwaway profile has one.
   await smokeRun.step('command palette, new session', () => runPaletteNewSessionStep(win), { cleanup: false });
   await smokeRun.step('unsent New session prompt', () => runUnsentNewSessionStep(win), { cleanup: false });
+  await smokeRun.step('New session prompt history', () => runNewSessionHistoryStep(win), { cleanup: false });
   await smokeRun.step('link a session with @', () => runLinkSessionStep(win), { cleanup: false });
   await smokeRun.step('pick a project with @', () => runProjectTagStep(win), { cleanup: false });
   // Here New session has a folder (the project just added), so starting while Auto chooses can be checked too.
@@ -7237,6 +7238,16 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "document.querySelector('[data-computer-scope-menu] [data-computer-scope-option=\"all\"]')", 3_000))) return 'the chip’s menu has no All';
     await click('[data-computer-scope-menu] [data-computer-scope-option="all"]');
     pressKey(win, 'Escape');
+    // A session that works there asks first, as one here does, and Cancel keeps it.
+    await filterSessions(win, 'Move the login form to the new API');
+    const busy = `[...document.querySelectorAll('[data-session-list] [data-remote-row=${JSON.stringify(computerId)}]')].find((r) => r.innerText.includes('Move the login form to the new API'))`;
+    if (!(await waitInPage(win, `Boolean(${busy})`, 10_000))) return 'the search did not find the working session on the other computer';
+    await js(`(() => { const row = ${busy}; const r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 })); })()`);
+    if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-remote-archive]')", 3_000))) return 'the working remote row’s menu has no Done';
+    await click('[role=menu] [data-remote-archive]');
+    if (!(await waitInPage(win, "document.querySelector('[data-stop-archive-confirm=\"stop\"]')", 3_000))) return 'Done on a working session on the other computer did not ask first';
+    await js("[...document.querySelectorAll('[data-stop-archive-confirm] button')].find((b) => b.innerText === 'Cancel').click()");
+    if (!(await waitInPage(win, `!document.querySelector('[data-stop-archive-confirm]') && ${busy}?.dataset.archived !== 'true'`, 3_000))) return 'Cancel marked the working session on the other computer done anyway';
     // The search narrows the list to the one session, Done included, so the virtualised list has it on screen.
     await filterSessions(win, 'Upgrade to Node 24');
     const row = `[...document.querySelectorAll('[data-session-list] [data-remote-row=${JSON.stringify(computerId)}]')].find((r) => r.innerText.includes('Upgrade to Node 24'))`;
@@ -7258,7 +7269,7 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
     await js(`${row}.click()`);
     if (!(await waitInPage(win, `${row}?.dataset.archived !== 'true' && document.querySelector('[data-remote-reopened-toast]')`, 10_000))) return 'a click did not reopen it';
     if (!(await waitInPage(win, `${row}?.getAttribute('aria-current') === 'true'`, 5_000))) return 'the click reopened it but did not open it';
-    return `ok: Done took "Upgrade to Node 24" to this sidebar’s Done; its menu has ${items}; a click reopened and opened it`;
+    return `ok: Done on a working session there asked first; Done took "Upgrade to Node 24" to this sidebar’s Done; its menu has ${items}; a click reopened and opened it`;
   })();
   // Clean up: the search cleared, the computer removed through ⋯ › Remove….
   await filterSessions(win, '');
@@ -12013,6 +12024,24 @@ async function runUnsentStep(win: BrowserWindow): Promise<string> {
 
   await waitInPage(win, "document.querySelector('[data-transcript-item]')", 5_000);
   return 'ok: pen, Draft line and "1 unsent" for a left message; the list jumped back with the caret at the end; Discard cleared the text, the pen and the chip';
+}
+
+/**
+ * ↑ in New session's empty box brings back the first message of a session started earlier, ↓ empties it again. Needs a
+ * folder (run while the projects step has one added); nothing is sent.
+ */
+async function runNewSessionHistoryStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const box = "document.querySelector('[data-new-session-view] [data-composer]')";
+  if (!(await waitInPage(win, `${box} && !${box}.disabled && ${box}.value === '' && Number(${box}.dataset.history) > 0`, 5_000))) return `New session's box is not ready: ${JSON.stringify(await js(`({ history: ${box}?.dataset.history, disabled: ${box}?.disabled, value: ${box}?.value.slice(0, 60) })`))}`;
+  const total = Number(await js(`${box}.dataset.history`));
+  await js(`${box}.focus()`);
+  pressKey(win, 'Up');
+  if (!(await waitInPage(win, `${box}.value !== ''`, 2_000))) return '↑ did not bring back an earlier message';
+  await settle(win);
+  pressKey(win, 'Down');
+  if (!(await waitInPage(win, `${box}.value === ''`, 2_000))) return '↓ did not empty the box again';
+  return `ok: ↑ brought back the newest of ${total} earlier first messages, ↓ emptied the box`;
 }
 
 /**
@@ -20507,7 +20536,14 @@ async function runQuickActionsStep(win: BrowserWindow): Promise<string> {
     await js("[...document.querySelectorAll('[data-stop-archive-confirm] button')].find((b) => b.innerText === 'Cancel').click()");
     if (!(await waitInPage(win, "!document.querySelector('[data-stop-archive-confirm]')", 2_000))) return 'Cancel did not close the question';
     if (!(await waitInPage(win, `(${list}.scrollTop = 0, ${inMainList(busy)})`, 1_000))) return 'Cancel archived the working session anyway';
-    working = 'a working session asked first';
+    // The same from inside the session: the palette's Mark as done asks first too.
+    await js(`${row(busy)}.click()`);
+    if (!(await runPaletteCommand(win, 'Mark as done', 'archive'))) return 'the palette has no Mark as done for the working session';
+    if (!(await waitInPage(win, "!!document.querySelector('[data-stop-archive-confirm]')", 2_000))) return 'Mark as done in a working session did not ask first';
+    await js("[...document.querySelectorAll('[data-stop-archive-confirm] button')].find((b) => b.innerText === 'Cancel').click()");
+    if (!(await waitInPage(win, `(${list}.scrollTop = 0, ${inMainList(busy)})`, 1_000))) return 'Cancel in the session archived the working session anyway';
+    await js(`${row(id)}.click()`);
+    working = 'a working session asked first, in the sidebar and in the session';
   } finally {
     unbusy();
   }

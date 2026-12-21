@@ -263,7 +263,10 @@ export function sessionAttentions(input: AttentionInput): Map<string, SessionAtt
     const summary = input.sessions.get(id);
     const since = Math.max(summary?.updatedAt ?? 0, at);
     if (status === "needs-you" || requests.has(id)) out.set(id, waitingAttention(requests.get(id) ?? [], since));
-    else if (status === "error") out.set(id, { state: "error", since });
+    // Marked done after it failed: off your mind, as a review is.
+    else if (status === "error") {
+      if (!settled(summary)) out.set(id, { state: "error", since });
+    }
     // A companion's card (its brief, say) marks the companion, not a turn that waits for a review.
     else if (status === "idle" && summary?.unread && !summary.unreadCardOnly && !settled(summary)) out.set(id, { state: "review", since });
   };
