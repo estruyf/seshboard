@@ -166,6 +166,8 @@ export async function runSimpleChatStep(win: BrowserWindow, deps: CompanionsSmok
     from(0);
     deps.live(ownId, call('mcp__seshboard__canvas_action', { canvas: 'reading-list', action: 'rename_item', input: rename }, again?.text ?? ''));
     if (!(await waitInPage(win, `!!${chat}?.querySelector('[data-its-canvas-news]') && !${panel}`, 5_000))) return 'a change while its canvas was closed put no dot on its button';
+    // The click on a reply's quote (replyCheck) left the chat further up, where its newest rows aren't in the page.
+    await js(win, `${chat}.querySelector('[data-jump-to-latest]')?.click()`);
     if (!(await waitInPage(win, `[...${chat}.querySelectorAll('[data-canvas-change-card]')].at(-1)?.querySelector('[data-canvas-change-before]')?.innerText.endsWith('Emma') === true`, 3_000))) return 'an edit’s card does not show the old value';
     await deps.shotBoth('simple-chat-narrow');
     await js(win, `${button}.click()`);
