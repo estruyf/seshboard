@@ -410,6 +410,14 @@ export function sessionPusher(list: SidebarListRow[], children: ReadonlyMap<stri
   return push;
 }
 
+/** Whether `id` is this row's session or one of its sub-sessions in the pipelines tree, at any depth. */
+function holdsSession(rowId: string, id: string, children: ReadonlyMap<string, readonly SessionRowData[]>, seen: Set<string> = new Set()): boolean {
+  if (rowId === id) return true;
+  if (seen.has(rowId)) return false;
+  seen.add(rowId);
+  return (children.get(rowId) ?? []).some((child) => holdsSession(child.id, id, children, seen));
+}
+
 /**
  * The flat row list the sidebar virtualises: each non-empty section under its header, the Queue right under
  * Working (when it has items), then Archived while it's open. A closed section keeps its header and, when the open
@@ -443,8 +451,8 @@ export function buildListRows(active: readonly SessionRowData[], archived: reado
     if (open) {
       for (const data of rows) pushSession(data, false, false);
     } else {
-      // The open session, or the parent of the open sub-session.
-      const kept = rows.find((row) => row.id === options.selectedId || children.get(row.id)?.some((child) => child.id === options.selectedId));
+      // The open session, or the top of the tree the open sub-session is in, at any depth.
+      const kept = options.selectedId ? rows.find((row) => holdsSession(row.id, options.selectedId!, children)) : undefined;
       if (kept) {
         pushSession(kept, false, true);
         if (rows.length > 1) list.push({ kind: 'hidden', group, count: rows.length - 1 });
@@ -490,17 +498,6 @@ export function headerSummary(row: Extract<SidebarListRow, { kind: 'group' | 'qu
   if (row.kind === 'queue-header') return row.ready > 0 ? { text: `${row.ready} ready`, tone: 'ok' } : null;
   if (row.open || row.group === 'working' || row.group === 'still-working' || row.group === 'needs-you' || row.group === 'review' || row.group === 'reminders' || row.group === 'snoozed' || row.unread === 0) return null;
   return { text: `${row.unread} unread`, tone: 'unread' };
-}
-
-/**
- * The section a session sits in (its group), so opening it can open a closed section. Null for an archived one. A
- * pipeline's sub-session sits in its parent's section.
- */
-export function sectionOfSession(rows: readonly SessionRowData[], id: string, now: number, archiveAfterDays: number): SessionGroup | null {
-  const own = rows.find((r) => r.id === id);
-  const parentId = own?.summary?.parentId;
-  const row = (parentId && rows.find((r) => r.id === parentId)) || own;
-  return row && isActive(row, now, archiveAfterDays) ? sessionGroup(row) : null;
 }
 
 /** What a waiting session asks for, in a few words for its row: the question, a plan, or the tool it wants to run. */

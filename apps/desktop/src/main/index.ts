@@ -38,6 +38,7 @@ import { runWorkflowFromDiskStep, runWorkflowViewStep } from './workflowSmoke.ts
 import { runAgentCommandStep } from './backgroundTasksSmoke.ts';
 import { edgesOf, finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, runPersonasStep, type CompanionsSmoke } from './companionsSmoke.ts';
 import { runCompanionOrderStep, type CompanionOrderSmoke } from './companionOrderSmoke.ts';
+import { runSectionsCompanionStep } from './sectionsCompanionSmoke.ts';
 import { hoverStaysClear, transcriptWriter } from './companionSmokeParts.ts';
 import { remoteSimpleChatCheck, runSimpleChatStep } from './simpleChatSmoke.ts';
 import { runThreadsStep } from './threadsSmoke.ts';
@@ -22130,6 +22131,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     clearOrder: () => updatePreferences({ companionOrder: [] }),
   };
   await step('companions: your own order in the sidebar, by drag, Move up and ⌥↑, in a second window and after a reload', () => runCompanionOrderStep(win, companionOrderDeps), { timeoutMs: 120_000 });
+  await step('collapsible sections stay closed: a companion, Back, Forward and a notification open none, a session in closed Open shows under it', () => runSectionsCompanionStep(win, { ...companionsDeps, openSession }), { timeoutMs: 90_000 });
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
   await step('compacting: the status stays after switching to another session and back', () => runCompactingStep(win));

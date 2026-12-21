@@ -1,15 +1,10 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { useEngineConnection } from '../engine/useEngine.ts';
-import { useHosts } from './hostsStore.ts';
-import { keptSessionsNow } from './keptSessions.ts';
-import { usePipelineTree } from './pipelineTreeStore.ts';
-import { usePreferences } from './preferencesStore.ts';
-import { currentRows } from './rowsStore.ts';
-import { markKept, useSessions } from './sessionsStore.ts';
+import { useSessions } from './sessionsStore.ts';
+import { followSelection } from './sidebarSelection.ts';
 import { useSidebar } from './sidebarStore.ts';
-import { sectionOfSession } from './sidebarRows.ts';
-import { DEFAULT_SECTIONS, isSectionKey, parseSections, toggleAllSections, type SectionKey, type SectionsOpen } from './sidebarSections.ts';
+import { DEFAULT_SECTIONS, parseSections, toggleAllSections, type SectionKey, type SectionsOpen } from './sidebarSections.ts';
 
 const SECTIONS_KEY = 'ui.sidebarSections';
 
@@ -44,11 +39,7 @@ export const useSidebarSections = create<SectionsStore>()((set) => ({
   load: (open) => set({ open, loaded: true }),
 }));
 
-/**
- * Restores which sections are open and saves changes. Opening a session in a closed section (⌘P, ⌃⇥, a
- * notification, Home, the needs-you pill) opens that section, and opening a pipeline's sub-session opens its parent:
- * every way in goes through `select`, so this follows the selection rather than each of them.
- */
+/** Restores which sections are open and saves changes, and follows the selection (`followSelection`). */
 export function useSidebarSectionsSync(): void {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
@@ -67,18 +58,5 @@ export function useSidebarSectionsSync(): void {
     if (client && loaded) void client.call('appState.set', { key: SECTIONS_KEY, value: { open } });
   }, [client, loaded, open]);
 
-  useEffect(
-    () =>
-      useSessions.subscribe((state, previous) => {
-        const id = state.selectedId;
-        if (!id || id === previous.selectedId) return;
-        const rows = markKept(currentRows(), keptSessionsNow());
-        const section = sectionOfSession(rows, id, Date.now(), usePreferences.getState().prefs.archiveAfterDays);
-        if (isSectionKey(section)) useSidebarSections.getState().setOpen(section, true);
-        // A pipeline's sub-session opens its parent in the tree, so its row is in sight.
-        const parentId = state.sessions.get(id)?.parentId;
-        if (parentId) usePipelineTree.getState().setOpen(parentId, true);
-      }),
-    [],
-  );
+  useEffect(() => useSessions.subscribe(followSelection), []);
 }

@@ -38,7 +38,7 @@ function apply(s: { layout: Tile | null; selectedId: string | null; paneIds: rea
   return { layout: next.layout, paneIds: same ? s.paneIds : ids, selectedId: next.active };
 }
 
-interface SessionsState {
+export interface SessionsState {
   sessions: Map<string, SessionSummary>;
   /** Live registry entries keyed by session id. */
   live: Map<string, LiveSession>;

@@ -198,6 +198,16 @@ describe('the tree in the list', () => {
     expect(list.flatMap((r) => (r.kind === 'session' ? [r.data.id] : []))).toEqual(['parent']);
   });
 
+  it('keeps the top of the tree when the open session is deeper in it, in a closed section', () => {
+    const deep = sidebarForest([row('top'), row('mid', {}, 'top'), row('pr-1', {}, 'mid'), row('solo')], [], NOW);
+    const kept = (selectedId: string) => buildListRows(deep.roots, [], { now: NOW, archivedOpen: false, children: deep.children, closed: new Set(['open']), selectedId }).flatMap((r) => (r.kind === 'session' ? [`${r.data.id}${r.kept ? ' (kept)' : ''}`] : []));
+    expect(kept('pr-1')).toEqual(['top (kept)']);
+    expect(kept('mid')).toEqual(['top (kept)']);
+    expect(kept('solo')).toEqual(['solo (kept)']);
+    // A session that is not in the list (a companion's chat, in Companions) keeps nothing.
+    expect(kept('companion-chat')).toEqual([]);
+  });
+
   it('orders ⌃⇥ and ⌘P like the open sidebar: children only under an open parent, none in the rail', () => {
     const rows = [row('parent'), row('plan', {}, 'parent'), row('solo')];
     const flat = (open: ReadonlySet<string>) => sidebarGroups(rows, { now: NOW, archiveAfterDays: 2, runs: [], openParents: open }).flatMap((g) => ids(g.rows));

@@ -4,7 +4,7 @@ import { toRows, useSessions, type SessionRowData } from './sessionsStore.ts';
 import { useTilingArea } from './tilingArea.ts';
 import type { QueueEntry } from './queue.ts';
 import { holdRead, releaseRead } from './heldRead.ts';
-import { archivedPlacement, archivedRevealTop, archivesOnMiddleClick, buildListRows, buildSessionList, doneReason, doneReasonLabel, markedDoneAt, groupLabel, groupSessions, headerSummary, inScope, isActive, quickestGroups, rowStatus, sectionOfSession, sessionGroup, sessionsByHeader, startupSession, triageOrder, waitingLabel } from './sidebarRows.ts';
+import { archivedPlacement, archivedRevealTop, archivesOnMiddleClick, buildListRows, buildSessionList, doneReason, doneReasonLabel, markedDoneAt, groupLabel, groupSessions, headerSummary, inScope, isActive, quickestGroups, rowStatus, sessionGroup, sessionsByHeader, startupSession, triageOrder, waitingLabel } from './sidebarRows.ts';
 import { closedSections, DEFAULT_SECTIONS, parseSections, toggleAllSections } from './sidebarSections.ts';
 
 const NOW = Date.UTC(2026, 9, 5, 12);
@@ -586,14 +586,6 @@ describe('buildListRows', () => {
     // Open, a section says nothing more than its count; the Queue says nothing with none ready.
     const open = buildListRows(unread, [], { now: NOW, archivedOpen: false, queue: queueOf('Idea') });
     expect(open.filter((r) => r.kind === 'group' || r.kind === 'queue-header').map((h) => headerSummary(h))).toEqual([null, null]);
-  });
-
-  it('finds the section a session sits in', () => {
-    const all = [...active, ...archived];
-    expect(sectionOfSession(all, 'busy', NOW, DAYS)).toBe('working');
-    expect(sectionOfSession(all, 'a', NOW, DAYS)).toBe('open');
-    expect(sectionOfSession(all, 'old', NOW, DAYS)).toBeNull();
-    expect(sectionOfSession(all, 'missing', NOW, DAYS)).toBeNull();
   });
 
   it('lists the sessions under each header, for Select all', () => {
