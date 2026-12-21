@@ -66,8 +66,20 @@ async function onPhone(run: (js: (code: string) => Promise<unknown>, win: Browse
   return run(js, win);
 }
 
+/**
+ * On Linux and Windows a window that isn't on screen draws no frames, and Chromium waits for one before it sends a touch:
+ * the call never returns. So there the phone comes on screen for its first touch, over the app's window (a covered window
+ * draws nothing either) and without its focus, and stays until the phone steps are done. A Mac draws a hidden window.
+ */
+function drawnForTouch(win: BrowserWindow): void {
+  if (process.platform === 'darwin' || win.isVisible()) return;
+  win.setAlwaysOnTop(true);
+  win.showInactive();
+}
+
 /** A finger on the phone, through Chromium's touch input: its own long press selects and its own tap clicks. */
 async function touchOn(win: BrowserWindow) {
+  drawnForTouch(win);
   const { debugger: devtools } = win.webContents;
   const attached = !devtools.isAttached();
   if (attached) devtools.attach('1.3');
@@ -312,6 +324,7 @@ export function runPhoneOrchestratorStep(shot?: (win: BrowserWindow, name: strin
 
 /** Real touches in the window, as the browser itself sees them: a tap, or a long press where `ms` is long. */
 async function withFinger<T>(win: BrowserWindow, run: (press: (at: { x: number; y: number }, ms: number) => Promise<void>) => Promise<T>): Promise<T> {
+  drawnForTouch(win);
   const { debugger: page } = win.webContents;
   const attached = page.isAttached();
   if (!attached) page.attach('1.3');
