@@ -37,6 +37,9 @@ export const REMOTE_FEATURE_BRANCHES = 'branches';
  */
 export const REMOTE_FEATURE_WORKTREE_BASE = 'worktree.base';
 
+/** In `hello`'s `features`: `session.setFlags` with `archived` stops a turn that still goes on first, with its background tasks, so Done asks first. */
+export const REMOTE_FEATURE_STOP_ON_DONE = 'session.setFlags.stop';
+
 /** In `hello`'s `features`: `session.markUnread` answers, so Mark as read can be undone. */
 export const REMOTE_FEATURE_MARK_UNREAD = 'session.markUnread';
 

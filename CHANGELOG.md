@@ -34,6 +34,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 ### Fixed
 
 - **Mark as done inside a session works like the sidebar's Done.** A session that still works, waits for you or runs background tasks asks to stop first. Before, it went to Done, kept working and came back to the list when its turn ended. This goes for the palette, the catch-up card and the ⋯ menu of a Copilot or Codex session. A session that failed now goes to Done too.
+- **Done on your phone or for another computer's session asks first too.** A session that still works there asks to stop first. The computer then stops it before it moves it to Done, so it no longer comes back when its turn ends. The computer needs this version too.
 - **Closing a terminal on Windows no longer ends another program.** When its shell had already stopped, Seshboard could end a program that had just started, such as one of its own windows or a Git command, 5 seconds later.
 - **Steps stay folded on your phone while the agent works.** A run of steps opened by itself until it was done. It is now one line with the step the agent is on, and a tap shows them all.
 - **Recent on your phone lists the session that changed last first.** Pinned sessions, and ones that need you or work, came before newer ones in the menu. **All sessions** still shows them in their groups.
