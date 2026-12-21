@@ -171,6 +171,79 @@ export function plainText(fragment: ClipNode): string {
   return out.replace(/\t\n/g, '\n').replace(/\n+$/, '');
 }
 
+/** Whether a selection is in a quote or holds one (`isQuote`): its text is then `draftText`, not the browser's. */
+export function holdsQuote(fragment: ClipNode, ancestors: readonly ClipNode[] = []): boolean {
+  const holds = (node: ClipNode): boolean => isQuote(node) || Array.from(node.childNodes).some(holds);
+  return ancestors.some(isQuote) || holds(fragment);
+}
+
+/** Blocks that end the line of text before them; anything else is inline. */
+const DRAFT_BLOCKS = new Set([...BLOCK_TEXT, 'details', 'summary']);
+
+/**
+ * A selection's text as a draft reads when pasted as plain text: paragraphs apart by a blank line, list items with `- ` or
+ * their number and nested ones indented, a code block or table as `plainText` gives it, and no `> ` around a quote. The
+ * browser's own text runs a list into the paragraph after it and drops the bullets.
+ */
+export function draftText(fragment: ClipNode, ancestors: readonly ClipNode[] = []): string {
+  const blocks = (node: ClipNode, pre: boolean): string[] => {
+    const parts: string[] = [];
+    let line = '';
+    /** Where the last diff or output row went: the next one joins it, a line each, as the HTML's one code block. */
+    let rowAt = -1;
+    const flush = () => {
+      // Outside `pre` only a `<br>` is a line break: text's own breaks collapsed to spaces as it came in.
+      const text = pre ? line.replace(/^\n+|\n+$/g, '') : line.split('\n').map((part) => part.replace(/ +/g, ' ').trim()).join('\n').trim();
+      if (text) parts.push(text);
+      line = '';
+    };
+    // An inline element (a bold run, a link) writes into the same line, with the spaces at its edges.
+    const walk = (parent: ClipNode, inPre: boolean) => {
+      for (const child of Array.from(parent.childNodes)) {
+        if (child.nodeType === 3) line += inPre ? (child.textContent ?? '') : (child.textContent ?? '').replace(/\s+/g, ' ');
+        if (child.nodeType !== 1) continue;
+        const tag = tagOf(child);
+        if (DROPPED.has(tag)) continue;
+        if (tag === 'br') line += '\n';
+        else if (tag === 'ul' || tag === 'ol') {
+          flush();
+          parts.push(list(child));
+        } else if (tag === 'pre' || tag === 'table') {
+          flush();
+          parts.push(plainText(child));
+        } else if (DRAFT_BLOCKS.has(tag) && child.preformatted && child.monospace) {
+          flush();
+          const row = plainText(child);
+          if (rowAt >= 0 && rowAt === parts.length - 1) parts[rowAt] += `\n${row}`;
+          else rowAt = parts.push(row) - 1;
+        } else if (DRAFT_BLOCKS.has(tag)) {
+          flush();
+          parts.push(...blocks(child, inPre || !!child.preformatted));
+        } else walk(child, inPre || !!child.preformatted);
+      }
+    };
+    walk(node, pre);
+    flush();
+    return parts;
+  };
+  const list = (node: ClipNode): string => {
+    const start = Number.parseInt(node.getAttribute?.('start') ?? '', 10);
+    const items = Array.from(node.childNodes).filter((child) => child.nodeType === 1 && tagOf(child) === 'li');
+    return items
+      .map((item, i) => {
+        const marker = tagOf(node) === 'ol' ? `${(Number.isNaN(start) ? 1 : start) + i}. ` : '- ';
+        // A tight item's paragraph and the list under it are one block of lines; a second paragraph goes under the first.
+        const body = blocks(item, !!item.preformatted).join('\n');
+        return marker + body.replace(/\n(?!\n|$)/g, `\n${' '.repeat(marker.length)}`);
+      })
+      .join('\n');
+  };
+  // Items of one list, selected from one to another: the list is the common ancestor, so its bullets come from there.
+  const around = ancestors[0];
+  if (around && (tagOf(around) === 'ul' || tagOf(around) === 'ol')) return list({ ...around, childNodes: fragment.childNodes });
+  return blocks(fragment, !!fragment.preformatted).join('\n\n');
+}
+
 /**
  * What a selection in the page looks like on the clipboard: its content as HTML with its structure (headings, bold,
  * lists, links, code, tables) and nothing else, so the app it is pasted into styles it as its own text. Chromium copies

@@ -40,6 +40,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Copying a quoted draft as plain text** keeps its paragraphs apart and its list items as `- ` bullets, where a paste used to run the list into the next paragraph and lose the bullets.
 - **A session you just used stays on your phone.** With more than 100 unread sessions, one you had read could drop off the phone's list. The list now keeps what works or needs you, then the newest.
 - **Pair a device after the tunnel's address changed.** Settings › Remote showed only Reconnect a paired device then. Pair a device is next to it now.
 - **Mark as done inside a session works like the sidebar's Done.** A session that still works, waits for you or runs background tasks asks to stop first. Before, it went to Done, kept working and came back to the list when its turn ended. This goes for the palette, the catch-up card and the ⋯ menu of a Copilot or Codex session. A session that failed now goes to Done too.

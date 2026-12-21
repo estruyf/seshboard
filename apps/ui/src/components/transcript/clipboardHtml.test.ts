@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanSelectionHtml, plainText, type ClipNode } from './clipboardHtml.ts';
+import { cleanSelectionHtml, draftText, holdsQuote, plainText, type ClipNode } from './clipboardHtml.ts';
 import { replyHtml } from './richText.tsx';
 
 /** A node as the cleaner reads it, written the way the transcript's DOM looks: with the classes and styles Chromium would copy. */
@@ -143,6 +143,30 @@ describe('cleanSelectionHtml', () => {
       expect(cleanSelectionHtml(fragment([el('blockquote', el('p', 'outer'), el('blockquote', el('p', 'inner')))]))).toBe('<div><p>outer</p><blockquote><p>inner</p></blockquote></div>');
       expect(cleanSelectionHtml(fragment([el('p', 'a'), el('blockquote', el('p', 'b'))]), [shell('blockquote')])).toBe('<p>a</p><blockquote><p>b</p></blockquote>');
       expect(cleanSelectionHtml(fragment([node('blockquote', { 'data-alert': 'note' }, el('p', 'Note'), el('p', 'Read this.'))]))).toBe('<blockquote><p>Note</p><p>Read this.</p></blockquote>');
+    });
+    it('writes a quoted draft as text with its paragraphs, bullets and nested items, without the quote', () => {
+      // As react-markdown renders it: a line break between blocks, and a soft break inside a paragraph.
+      const quote = draft();
+      (quote.childNodes as ClipNode[]).splice(1, 0, text('\n'));
+      expect(draftText(fragment([quote]))).toBe(
+        'Hi team,\n\nThe release is ready. Run npm test first.\n\n- Step one\n  - nested a\n  - nested b\n- Step two\n  Indented under step two.\n\nThanks!',
+      );
+      expect(draftText(fragment([el('ol', { nodeType: 1, nodeName: 'LI', textContent: null, childNodes: [text('a')] }, el('li', 'b'))]))).toBe('1. a\n2. b');
+      expect(draftText(fragment([node('ol', { start: '3' }, el('li', 'c'))]))).toBe('3. c');
+      expect(draftText(fragment([el('p', 'line\none', el('br'), 'two'), el('pre', el('code', '  a\n  b'))]))).toBe('line one\ntwo\n\n  a\n  b');
+      expect(draftText(fragment([el('p', el('em', 'hello '), 'world and ', el('a', 'a ', el('strong', 'link')))]))).toBe('hello world and a link');
+      // Items 3 and 4 of a quoted list, selected from one to the other: the list is the common ancestor.
+      expect(draftText(fragment([el('li', 'three'), '\n', el('li', 'four')]), [node('ol', { start: '3' }), shell('blockquote')])).toBe('3. three\n4. four');
+      const row = (line: string) => flagged(el('div', line), { preformatted: true, monospace: true });
+      expect(draftText(fragment([el('p', 'Diff:'), row('+ a'), row('- b')]))).toBe('Diff:\n\n+ a\n- b');
+      expect(draftText(fragment([el('ul', el('li', el('pre', el('code', 'l1\n\nl3'))))]))).toBe('- l1\n\n  l3');
+    });
+
+    it('knows a selection in a quote or holding one, and not an alert', () => {
+      expect(holdsQuote(fragment([draft()]))).toBe(true);
+      expect(holdsQuote(fragment(['words']), [shell('p'), shell('blockquote')])).toBe(true);
+      expect(holdsQuote(fragment([node('blockquote', { 'data-alert': 'note' }, el('p', 'Note'))]))).toBe(false);
+      expect(holdsQuote(fragment([el('ul', el('li', 'a'))]))).toBe(false);
     });
   });
 

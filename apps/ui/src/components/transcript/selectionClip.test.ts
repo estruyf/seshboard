@@ -192,6 +192,18 @@ describe('clipFromRange', () => {
     expect(clipFromRange(prose, rangeOf(text(body.childNodes[0]!), 0, text(p), 3), styleOf, () => 'x')).toBeNull();
   });
 
+  it('writes the text of a quoted draft from the clip, with its bullets, and leaves a list outside a quote to the browser', () => {
+    const first = el('p', {}, {}, 'Hi team,');
+    const last = el('p', {}, {}, 'Thanks!');
+    const quote = el('blockquote', {}, {}, '\n', first, '\n', el('ul', {}, {}, el('li', {}, {}, 'one'), el('li', {}, {}, 'two')), '\n', last, '\n');
+    const list = el('ul', {}, {}, el('li', {}, {}, 'a'), el('li', {}, {}, 'b'));
+    const page = root(quote, list);
+    const quoted = clip(page, rangeOf(text(first), 0, text(last), 7));
+    expect(quoted?.html).toBe('<p>Hi team,</p>\n<ul><li>one</li><li>two</li></ul>\n<p>Thanks!</p>');
+    expect(quoted?.text).toBe('Hi team,\n\n- one\n- two\n\nThanks!');
+    expect(clip(page, rangeOf(list, 0, list, 2))?.text).toBe('browser text');
+  });
+
   it('keeps the indent of lines in a monospace block that keeps its breaks, as one code block, when the rows inherit the font from the container', () => {
     const rows: Partial<LiveStyle> = { whiteSpace: 'pre' };
     const first = el('div', {}, rows, '    return x;');
