@@ -54,7 +54,8 @@ interface Listing {
 export function listedInSidebar(s: Listing, now: number, archiveAfterDays: number): boolean {
   return listedInMainList(
     {
-      attention: s.status === 'needs-you' || s.status === 'error',
+      attention: s.status === 'needs-you',
+      failed: s.status === 'error',
       working: s.status === 'working',
       pinned: s.pinned,
       archivedAt: s.archivedAt,
@@ -108,7 +109,8 @@ export function doneSessions(sources: SessionSources, { now = Date.now(), scope 
     const updatedAt = Math.max(summary.updatedAt, l && l.status !== 'idle' ? (l.updatedAt ?? 0) : 0);
     const archivedAt = archivedSince(
       {
-        attention: status === 'needs-you' || status === 'error',
+        attention: status === 'needs-you',
+        failed: status === 'error',
         working: status === 'working',
         pinned: summary.pinned,
         archivedAt: summary.archivedAt,

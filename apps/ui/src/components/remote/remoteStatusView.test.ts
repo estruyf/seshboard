@@ -91,10 +91,10 @@ describe('Settings › Remote status card', () => {
     expect(custom?.actions[0]?.action).toEqual({ kind: 'change-connection' });
   });
 
-  it('offers Reconnect a paired device when the address changed', () => {
+  it('offers Reconnect a paired device when the address changed, and still Pair a device', () => {
     const view = remoteStatusView(status({ addressChanged: true, devices: [device('a', 'A', NOW - HOUR)] }), NOW);
     expect(view).toMatchObject({ tone: 'caution', title: 'Address changed', detail: "The quick tunnel restarted with a new address. Paired devices can't find it yet." });
-    expect(view?.actions.map((a) => a.action)).toEqual([{ kind: 'reconnect' }]);
+    expect(view?.actions.map((a) => a.action)).toEqual([{ kind: 'reconnect' }, { kind: 'pair' }]);
   });
 });
 
