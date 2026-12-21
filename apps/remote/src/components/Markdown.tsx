@@ -2,8 +2,9 @@ import { memo, useContext, useMemo, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { parseMarkdown, type Block, type Inline } from '../lib/markdown.ts';
 import { healMarkdown, splitBlocks } from '../lib/streamingMarkdown.ts';
-import { isAbsolutePath, withoutSkimMarks } from '@seshboard/protocol/remote-client';
-import { FileOpenerContext, useOpens } from './fileOpener.ts';
+import { withoutSkimMarks } from '@seshboard/protocol/remote-client';
+import { FileOpenerContext, pathFrom, useOpens } from './fileOpener.ts';
+import { ReplyImage } from './ReplyImage.tsx';
 import { toast } from './Toasts.tsx';
 
 const PROSE = 'markdown flex min-w-0 flex-col gap-2 text-body break-words';
@@ -122,6 +123,8 @@ function InlineView({ node }: { node: Inline }) {
       return <br />;
     case 'file':
       return <FileLink node={node} />;
+    case 'image':
+      return <ReplyImage path={node.path} alt={node.alt} />;
     case 'link':
       return node.href ? (
         <a href={node.href} target="_blank" rel="noopener noreferrer" className="text-link underline decoration-link/40 underline-offset-2 hover:decoration-link">
@@ -137,7 +140,7 @@ function InlineView({ node }: { node: Inline }) {
 function FileLink({ node }: { node: Extract<Inline, { type: 'file' }> }) {
   const opener = useContext(FileOpenerContext);
   // A link in an open file starts at that file's folder; a path in Claude's text at the session's.
-  const path = node.link && opener?.baseDir && !isAbsolutePath(node.path) && !node.path.startsWith('~') ? `${opener.baseDir}/${node.path}` : node.path;
+  const path = node.link ? pathFrom(opener?.baseDir, node.path) : node.path;
   const opens = useOpens(path);
   const written = node.text ?? node.path;
   const text = node.link ? inlines(node.link) : node.code ? <code className="rounded bg-code px-1 py-px font-mono text-[0.88em] break-all">{written}</code> : <span className="break-all">{written}</span>;

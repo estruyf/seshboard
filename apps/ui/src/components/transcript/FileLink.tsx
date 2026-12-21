@@ -16,6 +16,12 @@ interface FileLinks {
 
 const FileLinkContext = createContext<FileLinks | null>(null);
 
+/** The session's folder, which a relative image in a reply (`ReplyImage`) is read from; null without one. */
+export const SessionFolderContext = createContext<string | null>(null);
+
+/** The paired computer a session runs on, which reads the images in its replies (never this one); null for a session here. */
+export const ImageComputerContext = createContext<RemoteFileSession | null>(null);
+
 /**
  * Lets the Markdown inside turn file paths into links that show in the file manager or open in the editor. Relative paths are
  * looked up from `cwd`, the session's folder. Without it (or without the engine) paths stay text.
@@ -24,7 +30,11 @@ export function FileLinksProvider({ cwd, children }: { cwd: string | null; child
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const links = useMemo<FileLinks | null>(() => (client ? { resolver: createPathResolver((paths) => client.call('files.resolve', { cwd, paths }).then((r) => r.paths)), remote: null } : null), [client, cwd]);
-  return <FileLinkContext.Provider value={links}>{children}</FileLinkContext.Provider>;
+  return (
+    <SessionFolderContext.Provider value={cwd}>
+      <FileLinkContext.Provider value={links}>{children}</FileLinkContext.Provider>
+    </SessionFolderContext.Provider>
+  );
 }
 
 /**
@@ -46,7 +56,12 @@ export function RemoteFileLinksProvider({ computerId, sessionId, children }: Rem
         : null,
     [client, answers, computerId, sessionId],
   );
-  return <FileLinkContext.Provider value={links}>{children}</FileLinkContext.Provider>;
+  const computer = useMemo<RemoteFileSession>(() => ({ computerId, sessionId }), [computerId, sessionId]);
+  return (
+    <ImageComputerContext.Provider value={computer}>
+      <FileLinkContext.Provider value={links}>{children}</FileLinkContext.Provider>
+    </ImageComputerContext.Provider>
+  );
 }
 
 /** Whether a paired computer says which paths open here (`RemoteFileLinksProvider`). */

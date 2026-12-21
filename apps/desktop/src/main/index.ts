@@ -7919,6 +7919,20 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   pressKey(win, 'Escape');
   if (!(await waitInPage(win, "!document.querySelector('[data-file-preview]')", 3_000))) return 'Esc did not close the preview of the other computer’s project file';
 
+  // 3a''. The image in the reply, from the session's scratchpad there, shows in the text and opens full size.
+  const image = "document.querySelector('[data-remote-session] [data-transcript] [data-reply-image=\"loaded\"] img')";
+  if (!(await waitInPage(win, `${image}?.naturalWidth === 960`, 10_000))) return `the image in the other computer's reply did not load: ${await js("document.querySelector('[data-remote-session] [data-reply-image]')?.outerHTML.slice(0, 300) ?? 'no image'")}`;
+  await js(`${image}.scrollIntoView({ block: 'center' })`);
+  // And one of the session's project, by its path from there.
+  const projectImage = "document.querySelector('[data-remote-session] [data-transcript] [data-reply-image=\"loaded\"] img[alt=\"The load test\"]')";
+  if (!(await waitInPage(win, `${projectImage}?.naturalWidth === 960`, 10_000))) return 'the image of the other computer’s project did not load';
+  await settle(win);
+  await shot(win, 'computers-reply-image.png');
+  await js(`${image}.closest('button').click()`);
+  if (!(await waitInPage(win, "document.querySelector('[data-lightbox] [data-lightbox-image]')", 3_000))) return 'the image in the other computer’s reply did not open full size';
+  pressKey(win, 'Escape');
+  if (!(await waitInPage(win, "!document.querySelector('[data-lightbox]')", 3_000))) return 'Esc did not close the other computer’s image';
+
   // 3a'. With the browser on, a web link in the reply opens in the session's browser, on this computer, beside the
   // conversation; its × closes it again. The page itself may not load (no network needed): the address bar shows where
   // it goes. The smoke's profile has the browser off, so it is on for this check only.
@@ -11421,7 +11435,21 @@ async function runImageViewerStep(win: BrowserWindow): Promise<string> {
     if (await js("!!document.querySelector('[data-lightbox-next]')")) return "the next reply's only image has arrows: its gallery runs past your prompt";
     key('Escape');
     if (!(await waitInPage(win, "!document.querySelector('[data-lightbox]')", 3_000))) return 'Esc did not close the second lightbox';
-    return 'ok: arrows and the filmstrip go through the reply and stop at your next prompt; right-click copies the image as PNG';
+
+    // The image Claude shows in its answer (`![…](…)`), read from its file: drawn in the text, and full size with a click.
+    const shown = `document.querySelector('${view} [data-reply-image="loaded"] img')`;
+    if (!(await waitInPage(win, `${shown}?.naturalWidth === 960`, 5_000))) return `the image in the answer did not load: ${await js(`document.querySelector('${view} [data-reply-image]')?.outerHTML.slice(0, 300) ?? 'no image'`)}`;
+    if ((await js(`${shown}.alt`)) !== 'Banner sizes in KB') return 'the image in the answer does not have its alt text';
+    await js(`${shown}.scrollIntoView({ block: 'center' })`);
+    await settle(win);
+    await shot(win, 'reply-image.png');
+    await js(`${shown}.closest('button').click()`);
+    if (!(await waitInPage(win, "document.querySelector('[data-lightbox] [data-lightbox-image]')?.naturalWidth === 960", 3_000))) return 'the image in the answer did not open full size';
+    key('Escape');
+    if (!(await waitInPage(win, "!document.querySelector('[data-lightbox]')", 3_000))) return 'Esc did not close the image of the answer';
+    if (!(await waitInPage(win, `document.querySelector('${view} [data-reply-image="failed"]')?.innerText.includes('the old chart')`, 3_000))) return 'an image that is gone does not show its alt text';
+    if (!(await js(`document.querySelector('${view} a[data-reply-image-web]')?.href === 'https://example.com/badge.svg'`))) return 'an image on the web is not a link';
+    return 'ok: arrows and the filmstrip go through the reply and stop at your next prompt; right-click copies the image as PNG; an image in the answer shows and opens full size';
   } finally {
     await js("if (window.__smokeWrite) { navigator.clipboard.write = window.__smokeWrite; delete window.__smokeWrite; } document.querySelector('[data-lightbox] [aria-label=\"Close\"]')?.click(); true");
     if (back) await js(`document.querySelector('[data-session-id="${back}"]')?.click()`);
@@ -22314,7 +22342,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: New session over a selection opens New session with the quote', runPhoneNewFromSelectionStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: a call Seshboard stopped has a card that says what to do on the computer', () => runPhoneBlockedStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a chart Claude drew shows in the conversation, cut off from the app', () => runPhoneVisualStep(shot), { timeoutMs: 75_000 });
-  await step('remote app on a phone: a path to a file Claude wrote and one of the project open in a sheet', () => runPhoneFileStep(shot), { timeoutMs: 75_000 });
+  await step('remote app on a phone: a path to a file Claude wrote and one of the project open in a sheet, and the images in the reply show', () => runPhoneFileStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, a model picked in Options shows in the accent colour', runPhoneOptionsStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, Start is dim while empty and ready with a task', runPhoneStartStep, { timeoutMs: 75_000 });

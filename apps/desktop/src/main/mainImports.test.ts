@@ -120,6 +120,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'contextBlocks.ts',
   'contextCache.ts',
   'costEstimate.ts',
+  'fileImageCache.ts',
   'filePreview.ts',
   'fileRefs.ts',
   'focus.ts',

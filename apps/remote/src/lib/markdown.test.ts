@@ -98,6 +98,22 @@ describe('parseMarkdown', () => {
     expect(hrefs).toEqual(['https://example.com/a', null, null, null]);
   });
 
+  it('shows an image on the computer, links one on the web, and has the alt text of any other', () => {
+    const nodes = (text: string) => (parseMarkdown(text)[0] as { children: unknown[] }).children;
+    expect(nodes('![The menu](/tmp/claude-501/p/s/scratchpad/menu.png)')).toEqual([{ type: 'image', path: '/tmp/claude-501/p/s/scratchpad/menu.png', alt: 'The menu' }]);
+    expect(nodes('See ![](<C:\\a b\\shot.png>)')).toEqual([{ type: 'text', text: 'See ' }, { type: 'image', path: 'C:\\a b\\shot.png', alt: '' }]);
+    expect(nodes('![badge](https://example.com/a.png)')).toEqual([{ type: 'link', href: 'https://example.com/a.png', children: [{ type: 'text', text: 'badge' }] }]);
+    expect(nodes('![a](docs/a.png) ![b](//host/b.png) ![c](/etc/passwd)')).toEqual([{ type: 'text', text: 'a b c' }]);
+    // A backslash before punctuation is part of a Windows path, not an escape.
+    expect(nodes('![x](C:\\repo\\.out\\_a.png)')).toEqual([{ type: 'image', path: 'C:\\repo\\.out\\_a.png', alt: 'x' }]);
+    // A computer that gives the project's files takes a path from there; a share or another file is still none.
+    const asked = (text: string) => (parseMarkdown(text, { asks: true })[0] as { children: unknown[] }).children;
+    expect(asked('![a](docs/a.png)')).toEqual([{ type: 'image', path: 'docs/a.png', alt: 'a' }]);
+    expect(asked('![b](//host/b.png) ![c](.env)')).toEqual([{ type: 'text', text: 'b c' }]);
+    // Inside a link it is the link's text.
+    expect(nodes('[![badge](/a/b.png)](https://example.com/)')).toEqual([{ type: 'link', href: 'https://example.com/', children: [{ type: 'text', text: 'badge' }] }]);
+  });
+
   it('reads entities as the character they stand for', () => {
     expect(parseMarkdown('a &amp; b &lt;c&gt; &#x1F600;')).toEqual([{ type: 'paragraph', children: [{ type: 'text', text: 'a & b <c> 😀' }] }]);
     expect(decodeEntities('&bogus; &#0;')).toBe('&bogus; &#0;');

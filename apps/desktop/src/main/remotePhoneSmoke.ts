@@ -628,7 +628,8 @@ export function runPhoneBlockedStep(shot?: (win: BrowserWindow, name: string) =>
 /**
  * A path in a finished reply to a file Claude wrote on the computer (scripts/remote-demo.ts writes `review.md`) is a
  * link: a tap opens the file in a sheet, read by the computer (`files.read`), and the back gesture closes it. So is a
- * relative path to a file of the session's project, and not one to its `.env`.
+ * relative path to a file of the session's project, and not one to its `.env`. The images in the reply (one in the
+ * session's scratchpad there, one of its project) show in the text, and a tap opens them the same way.
  */
 export function runPhoneFileStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
   return onPhone(async (js, win) => {
@@ -645,6 +646,26 @@ export function runPhoneFileStep(shot?: (win: BrowserWindow, name: string) => Pr
     }
     await js('history.back()');
     if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'the back gesture did not close the file';
+    const image = `document.querySelector('${view} [data-remote-reply-image="loaded"] img')`;
+    await js(`document.querySelector('${view} [data-remote-reply-image]')?.scrollIntoView({ block: 'center' })`);
+    if (!(await waitInPage(win, `${image}?.naturalWidth === 960`, 10_000))) return `the image in the reply did not load: ${await js(`document.querySelector('${view} [data-remote-reply-image]')?.outerHTML.slice(0, 300) ?? 'no image'`)}`;
+    const fits = (await js(`(() => { const r = ${image}.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.height > 40; })()`)) as boolean;
+    if (!fits) return 'the image in the reply does not fit the screen';
+    await shot?.(win, 'phone-reply-image.png');
+    await js(`${image}.closest('button').click()`);
+    if (!(await waitInPage(win, `document.querySelector('${sheet} [data-remote-file="image"] img')`, 10_000))) return 'a tap on the image did not open it in a sheet';
+    await js('history.back()');
+    if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'the back gesture did not close the image';
+    // And one of the session's project, by its path from there.
+    const ofProject = `document.querySelector('${view} [data-remote-reply-image="loaded"] img[alt="The load test"]')`;
+    await js(`document.querySelectorAll('${view} [data-remote-reply-image]')[1]?.scrollIntoView({ block: 'center' })`);
+    if (!(await waitInPage(win, `${ofProject}?.naturalWidth === 960`, 10_000))) return 'the image of the project did not load';
+    // Scrolling up from the end just as an image loads keeps your place: the scroll's own event comes a frame later.
+    const scroller = `${ofProject}.closest('.overflow-y-auto')`;
+    await js(`${scroller}.scrollTop = ${scroller}.scrollHeight; true`);
+    await settle(win);
+    const place = await js(`(() => { const s = ${scroller}, img = ${ofProject}; s.scrollTop = 0; img.dispatchEvent(new Event('load')); return s.scrollTop; })()`);
+    if (place !== 0) return `an image that loads pulls the conversation back to the end (${String(place)}px)`;
     // A file of the project by its relative path, of a type the app doesn't know; the .env beside it stays text.
     const inProject = `document.querySelector('${view} [data-remote-file-link="load/peak.scn"]')`;
     if (!(await waitInPage(win, `Boolean(${inProject})`, 5_000))) return 'a relative path to a file in the project is not a link';
@@ -664,7 +685,7 @@ export function runPhoneFileStep(shot?: (win: BrowserWindow, name: string) => Pr
     if (!(await waitInPage(win, `${issue}?.getAttribute('href') === 'https://github.com/acme/webhooks/issues/42' && ${issue}.target === '_blank'`, 3_000))) {
       return `the address in your prompt is not a link: ${await js(`document.querySelector('${view} [data-quote-source]')?.innerHTML.slice(0, 300) ?? 'no prompt'`)}`;
     }
-    return 'ok: the path in the reply opened review.md in a sheet, read by the computer, a relative path opened a file of the project, the .env stayed text, and Back closed them; the address in the prompt is a link';
+    return 'ok: the path in the reply opened review.md in a sheet, read by the computer, a relative path opened a file of the project, the .env stayed text, and Back closed them; the images in the reply show, and one opened; the address in the prompt is a link';
   });
 }
 
