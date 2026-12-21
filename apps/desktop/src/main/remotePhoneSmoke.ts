@@ -84,7 +84,8 @@ export function runPhoneDrawerStep(): Promise<string> {
       const computer = panel.querySelector('[data-remote-drawer-computer]');
       return {
         label: panel.getAttribute('aria-label'),
-        icon: Boolean(panel.querySelector('img')),
+        // The companions' faces are images too, and are there once the computer has sent them.
+        icon: Boolean(panel.querySelector('img:not([data-remote-companion-face])')),
         search: Boolean(panel.querySelector('[data-remote-search]')),
         settings: settings ? Math.round(bottom - settings.getBoundingClientRect().bottom) : null,
         computer: computer ? computer.innerText.replace(/\\s+/g, ' ') : null,
