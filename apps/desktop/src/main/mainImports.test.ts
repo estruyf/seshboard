@@ -107,6 +107,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'companionCards.ts',
   'companionDuties.ts',
   'companionLook.ts',
+  'companionNews.ts',
   'companionNotes.ts',
   'companionOrder.ts',
   'companionSources.ts',

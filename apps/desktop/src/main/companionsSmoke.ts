@@ -1292,10 +1292,10 @@ async function jobReviewChecks(
     await deps.shotBoth('companion-overview');
     // Read, it is out of the sidebar's Waiting for you, though it has work to follow up.
     if ((await js(win, `document.querySelector('[data-session-list] [data-session-id="${followUp}"]')?.dataset.attention ?? null`)) === 'review') return 'the read follow-up session is still in Waiting for you';
-    // All three want a look, and none of them counts as waiting for your call.
+    // All three want a look: they count on the tab, quietly, since none of them waits for your call.
     if (!(await companionTab(win, ownId, 'waiting'))) return 'Waiting on you did not open for the reviews';
     const looks = `[...${chat}.querySelectorAll('[data-waiting-section="look"] [data-waiting-kind="look"] [data-lane]')].length`;
-    if (!(await waitInPage(win, `${looks} === 3 && !${chat}.querySelector('[data-companion-tab="waiting"] [data-waiting-count]')`, 5_000))) return `Needs your look does not list the three finished sessions without a count (${String(await js(win, `${chat}.querySelector('[data-waiting-view]')?.innerText.slice(0, 500)`))})`;
+    if (!(await waitInPage(win, `${looks} === 3 && ${chat}.querySelector('[data-companion-tab="waiting"] [data-waiting-count][data-waiting-needs="0"]')?.dataset.waitingCount === '3'`, 5_000))) return `Needs your look does not list the three finished sessions with a quiet count (${String(await js(win, `${chat}.querySelector('[data-waiting-view]')?.innerText.slice(0, 500)`))})`;
     // E resolves one, and Undo takes that back before it is sent.
     const lookRow = `[...${chat}.querySelectorAll('[data-waiting-section="look"] [data-waiting-item]')].find((e) => e.innerText.includes('Fix the smoke redirect'))`;
     await js(win, `${lookRow}.querySelector('[data-waiting-row]').focus()`);

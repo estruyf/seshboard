@@ -41,6 +41,7 @@ import { runCompanionOrderStep, type CompanionOrderSmoke } from './companionOrde
 import { hoverStaysClear, transcriptWriter } from './companionSmokeParts.ts';
 import { remoteSimpleChatCheck, runSimpleChatStep } from './simpleChatSmoke.ts';
 import { runThreadsStep } from './threadsSmoke.ts';
+import { runCompanionNewsStep } from './companionNewsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
@@ -7495,6 +7496,27 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string,
   // The session that asked first is open; this one opens from its row.
   const questionRow = `${waiting}?.querySelector('[data-waiting-kind="question"] [data-waiting-row]')`;
   if (!(await waitInPage(win, `${waiting}?.querySelectorAll('[data-waiting-section="call"] [data-waiting-item]').length === 2 && !!${questionRow}`, 5_000))) return `Nova on Smoke Mac does not list what waits there (${String(await js(`${waiting}?.innerText.slice(0, 400)`))})`;
+  // Its button goes to the message it came from, with its thread open; and Messages has a pill for it while that is out of sight.
+  await js(`${questionRow.replace('[data-waiting-row]', '[data-waiting-jump]')}.click()`);
+  const itsThread = `${chat}?.querySelector('[data-companion-thread="${root}"]')`;
+  if (!(await waitInPage(win, `${chat}?.querySelector('[data-companion-tab="messages"]')?.getAttribute('aria-selected') === 'true' && ${itsThread}?.innerText.includes('Friday')`, 5_000))) return `Go to thread did not open the thread of Nova’s question on Smoke Mac (${String(await js(`${chat}?.innerText.slice(0, 400)`))})`;
+  await js(`${itsThread}.querySelector('[data-companion-thread-close], [data-companion-thread-back]').click()`);
+  await waitInPage(win, `!${itsThread}`, 3_000);
+  const scroller = `${chat}.querySelector('[data-transcript]')`;
+  const pill = `${chat}?.querySelector('[data-news-pill="above"]')`;
+  await js(`${scroller}.style.maxHeight = '96px'`);
+  try {
+    if (!(await waitInPage(win, `(${scroller}.scrollTop = ${scroller}.scrollHeight, ${pill}?.dataset.newsNeeds === '2')`, 5_000))) return `with what needs you out of sight, Nova’s pill on Smoke Mac reads ${String(await js(`${pill}?.innerText`))}`;
+    await shotBoth('remote-companion-news');
+    await js(`${pill}.querySelector('[data-news-go]').click()`);
+    if (!(await waitInPage(win, `!!${itsThread} && !${pill}`, 5_000))) return 'the pill did not open the thread of Nova’s request on Smoke Mac';
+    // Without room beside Messages the thread takes its place: back there, you are at its message.
+    await js(`${itsThread}.querySelector('[data-companion-thread-close], [data-companion-thread-back]').click()`);
+    if (!(await waitInPage(win, `!${itsThread} && (() => { const r = ${foot}.getBoundingClientRect(); const v = ${scroller}.getBoundingClientRect(); return v.height > 0 && r.bottom > v.top && r.top < v.bottom; })()`, 3_000))) return 'the pill did not scroll to Nova’s request on Smoke Mac';
+  } finally {
+    await js(`${scroller}.style.removeProperty('max-height')`);
+  }
+  if (!(await tab('waiting'))) return 'Waiting on you did not open again for Nova on Smoke Mac';
   await js(`${questionRow}.click()`);
   if (!(await waitInPage(win, `(${question}?.innerText ?? '').includes('Friday') && !!${question}.querySelector('[data-question-job]')`, 5_000))) return `Nova’s question on Smoke Mac is not open under Waiting on you with its context and session (${String(await js(`${waiting}?.innerText.slice(0, 400)`))})`;
   await shotBoth('remote-companion-waiting');
@@ -22089,6 +22111,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await finishCompanionsSteps(win, companionsDeps);
   await step('companions: Simple chat from Personal and Settings, bubbles, one plain line for its tools, its job on one line, chips answer its question', () => runSimpleChatStep(win, companionsDeps), { timeoutMs: 120_000 });
   await step('companions: Detailed, one request with two sessions is one thread under its message, Waiting on you, Later and Overview', () => runThreadsStep(win, companionsDeps), { timeoutMs: 120_000 });
+  await step('companions: a pill over Messages goes to what is new or needs you, Waiting on you goes to the thread, ⌥⇧↓', () => runCompanionNewsStep(win, companionsDeps), { timeoutMs: 120_000 });
   const companionOrderDeps: CompanionOrderSmoke = {
     ...companionsDeps,
     pair: () => pairSmokeComputer(win),

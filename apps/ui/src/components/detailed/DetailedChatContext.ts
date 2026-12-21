@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import type { CatchUp, CompanionSuggestion, HandledQuestion, QuestionAction, QuestionReply, ThreadJob, WaitingItem, WaitingList } from '@seshboard/protocol/client';
+import type { CatchUp, ChatNews, CompanionSuggestion, HandledQuestion, QuestionAction, QuestionReply, ThreadJob, WaitingItem, WaitingList } from '@seshboard/protocol/client';
 import type { FollowUpAction } from '../../state/jobReview.ts';
 import type { AvatarCompanion } from '../companions/CompanionAvatarView.tsx';
 import type { ChatJob } from '../companions/companionReplyState.ts';
@@ -49,6 +49,18 @@ export interface DetailedChatValue {
   setFollow: ((root: string, follow: boolean) => void) | null;
   /** Up to when you have seen a thread. */
   seenAt(root: string): number;
+  /** How many replies you haven't seen in a thread you follow: its own "3 new", and what `news` counts. */
+  freshOf(root: string): number;
+  /** What Messages has for you, in the order `goToNews` goes through it. */
+  news: readonly ChatNews[];
+  /** Goes to the next of them: its message, with its thread open at the first new reply. `among`: only these. */
+  goToNews(among?: readonly ChatNews[]): void;
+  /** Goes to the message an item of Waiting on you came from, with its thread open; its session when this conversation has no message about it. */
+  goTo(item: WaitingItem): void;
+  /** Whether `goTo` has a message to go to, and whether that has a thread. */
+  placeOf(item: WaitingItem): 'thread' | 'message' | null;
+  /** The message `goTo` looks for is in the part that isn't loaded yet, which loads now. */
+  finding: boolean;
   /** A session's note, or what it was asked: its line before it has a summary. */
   nowLine(job: string): string | null;
   cardOf(job: string): CatchUp | null;

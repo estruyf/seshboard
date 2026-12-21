@@ -20,6 +20,7 @@ import { PhoneVisualContext, VisualResizedContext, type PhoneVisualHost } from '
 import { MessageRows, useShowFlash } from './PhoneRows.tsx';
 import { PhoneOverview } from './PhoneOverview.tsx';
 import { PhoneWriting } from './PhoneMessageRow.tsx';
+import { PhoneNews } from './PhoneNews.tsx';
 import { PhoneTabs, PhoneWorkingLine } from './PhoneTabs.tsx';
 import { PhoneThread, type ThreadTarget } from './PhoneThread.tsx';
 import { PhoneWaiting } from './PhoneWaiting.tsx';
@@ -388,7 +389,7 @@ export function SessionView({
   // What it asked companions, its messages to its sessions and its cards, put in by time.
   const rows = useMemo(() => (ownCompanion ? phoneRows(withCompanionAsks(items, companionAsks, new Map(messages.map((m) => [m.uuid, m.timestamp]))), relays, companionCards, timeOf, !hasMore) : []), [ownCompanion === null, items, companionAsks, messages, relays, companionCards, timeOf, hasMore]);
   // A companion's chat as its threads (boards 22 to 24); Simple chat reads its sessions from the same model.
-  const chat = usePhoneDetailed({ client, features, companion: takesAsks ? ownCompanion : null, sessions, rows, results, timeOf, loaded: messages.length > 0, working, cards: companionCards, now, simple, onOpenSession });
+  const chat = usePhoneDetailed({ client, features, companion: takesAsks ? ownCompanion : null, sessions, rows, results, timeOf, loaded: messages.length > 0, working, cards: companionCards, now, simple, onOpenSession, hasMore, onOlder: loadOlder });
   const detail = simple ? null : chat;
   const root = chat?.root ?? null;
   openThread.current = root;
@@ -1194,6 +1195,21 @@ function Transcript({
   }, [toEndOn]);
   // Its end on screen for a moment: read.
   useShowFlash(scroller, folded ? null : (detailed?.flash ?? null), shows);
+  // Behind the thread it opened, the message is in view already, so going back lands on it.
+  const landed = detailed?.landed ?? null;
+  useEffect(() => {
+    if (landed === null) return;
+    if (folded) return onUnfold();
+    const frame = requestAnimationFrame(() => {
+      const el = scroller.current;
+      const row = el?.querySelector<HTMLElement>(`[data-remote-item="${CSS.escape(landed)}"]`);
+      if (!el || !row) return;
+      atEnd.current = false;
+      // One longer than the view shows its end, where its thread's line is.
+      row.scrollIntoView({ block: row.offsetHeight > el.clientHeight ? 'end' : 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [landed, folded]);
   const wantsFlash = folded && shows && detailed?.flash != null;
   useEffect(() => {
     if (wantsFlash) onUnfold();
@@ -1276,6 +1292,7 @@ function Transcript({
             {missed ? 'New messages' : 'Jump to latest'}
           </Button>
         )}
+        {detailed && !folded && <PhoneNews scroller={scroller} />}
       </div>
     </VisualResizedContext.Provider>
   );

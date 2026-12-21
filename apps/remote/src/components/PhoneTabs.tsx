@@ -1,5 +1,5 @@
 import { useRef, type KeyboardEvent } from 'react';
-import { COMPANION_TABS, phoneCardLine, waitingCount, type CompanionTab } from '@seshboard/protocol/remote-client';
+import { COMPANION_TABS, needsYouLabel, phoneCardLine, waitingCount, waitingRows, type CompanionTab } from '@seshboard/protocol/remote-client';
 import { BoxFace } from './CompanionParts.tsx';
 import { useDetailedChat } from './usePhoneDetailed.ts';
 
@@ -10,7 +10,9 @@ const LABEL: Record<CompanionTab, string> = { messages: 'Messages', waiting: 'Wa
 export function PhoneTabs() {
   const { tab, setTab, waiting } = useDetailedChat();
   const list = useRef<HTMLDivElement>(null);
-  const count = waitingCount(waiting);
+  // How many rows it has, in the attention colour while one of them needs your answer.
+  const count = waitingRows(waiting);
+  const needs = waitingCount(waiting);
   const onKeyDown = (event: KeyboardEvent) => {
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
     if (!step) return;
@@ -29,14 +31,14 @@ export function PhoneTabs() {
             role="tab"
             aria-selected={tab === value}
             tabIndex={tab === value ? 0 : -1}
-            aria-label={value === 'waiting' ? `Waiting on you${count ? `, ${count}` : ''}` : undefined}
+            aria-label={value === 'waiting' ? ['Waiting on you', count > 0 && count, needs > 0 && needsYouLabel(needs)].filter(Boolean).join(', ') : undefined}
             onClick={() => setTab(value)}
             className={`flex min-h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md text-ui pointer-fine:min-h-7 ${tab === value ? 'bg-card font-semibold text-text shadow-sm' : 'text-muted'}`}
             data-remote-companion-tab={value}
           >
             {LABEL[value]}
             {value === 'waiting' && count > 0 && (
-              <span className="font-semibold text-warn tabular-nums" data-remote-waiting-count={count}>
+              <span className={`tabular-nums ${needs > 0 ? 'font-semibold text-warn' : 'font-normal text-muted'}`} data-remote-waiting-count={count} data-remote-waiting-needs={needs}>
                 {count}
               </span>
             )}
@@ -47,7 +49,7 @@ export function PhoneTabs() {
   );
 }
 
-/** Above the message box while one of its sessions works, or something waits on you: who does what, and how much waits. */
+/** Above the message box while one of its sessions works, or something needs you: who does what, and how much waits for your answer. */
 export function PhoneWorkingLine({ working }: { /** The companion itself, in a thread. */ working: boolean }) {
   const chat = useDetailedChat();
   const job = [...chat.jobs.values()].filter((one) => one.state === 'running').sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1))[0];
@@ -74,7 +76,7 @@ export function PhoneWorkingLine({ working }: { /** The companion itself, in a t
         )}
         {waiting > 0 && (
           <button type="button" onClick={() => chat.openWaiting()} className={`${button} ml-auto shrink-0 px-1.5 font-semibold text-warn`} data-remote-working-waiting={waiting}>
-            {waiting} waiting on you
+            {needsYouLabel(waiting)}
           </button>
         )}
       </div>

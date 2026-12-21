@@ -1601,6 +1601,16 @@ export const SHORTCUTS = [
     when: inSession,
     where: "view",
   },
+  {
+    id: "companion.news-next",
+    keys: ["alt+shift+arrowdown"],
+    action: "Next thread with something new",
+    section: "composer",
+    context: "In a companion's chat, with the message box empty",
+    note: "What needs your answer first, then new replies, each from the newest message up",
+    when: inSession,
+    where: "view",
+  },
 
   // Permissions and questions
   {

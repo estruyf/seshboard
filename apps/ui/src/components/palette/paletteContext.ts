@@ -205,6 +205,8 @@ export interface PaletteContext {
   computers: Array<{ id: string; name: string }>;
   /** Companions (#424): "Go to <name>" and "Message <name>". */
   companions: Array<{ id: string; name: string }>;
+  /** How many messages of the companion's chat on screen have something for you (Next thread with something new). */
+  companionNews: number;
   /** Device sync on this device: `off`, `on`, or null before the engine has said (Sync now; Set up sync… while off). */
   sync: 'off' | 'on' | null;
 }

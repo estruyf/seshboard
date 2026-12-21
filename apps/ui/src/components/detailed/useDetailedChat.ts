@@ -1,17 +1,24 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { followsThread, replyingIn, waitingList, type CatchUp, type CompanionQuestion, type CompanionSuggestion, type CompanionTab, type DecisionCard, type HandledQuestion, type QuestionAction, type QuestionReply, type ThreadJob, type WaitingInput, type WaitingItem, type WaitingLater, type WaitingList } from '@seshboard/protocol/client';
+import { chatNews, chatRowOf, followsThread, freshReplies, nextNews, placeOfWaiting, replyingIn, waitingList, type ChatNews, type CatchUp, type CompanionQuestion, type CompanionSuggestion, type CompanionTab, type DecisionCard, type HandledQuestion, type QuestionAction, type QuestionReply, type ThreadJob, type WaitingInput, type WaitingItem, type WaitingLater, type WaitingList } from '@seshboard/protocol/client';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
+import { matches } from '../../lib/shortcuts.ts';
+import { escapeTarget } from '../../state/companionNavigation.ts';
+import { useCompanionNews } from '../../state/companionNewsStore.ts';
 import { SEEN_DWELL_MS, type SeenMap } from '../../state/companionSeen.ts';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { useDismissals } from '../../state/dismissals.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
+import { useSessionRequests } from '../../state/paletteBus.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
+import { useSessions } from '../../state/sessionsStore.ts';
+import { toast } from '../../state/toastStore.ts';
 import type { ChatJob } from '../companions/companionReplyState.ts';
 import { useAnswerJobAsk, useJobAsks } from '../companions/JobQuestionCard.tsx';
 import { waitingJob } from '../companions/waiting.ts';
+import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import type { DetailedChatValue, DetailedCompanion, JobReviewActions } from './DetailedChatContext.ts';
-import { CHAT_SEEN, latestAbout, newInChat, THREADS_SEEN, threadReply, threadSeen, threadSeenKey, type DetailedModel } from './detailedModel.ts';
+import { CHAT_SEEN, latestAbout, newFrom, newInChat, THREADS_SEEN, threadReply, threadSeen, threadSeenKey, type DetailedModel } from './detailedModel.ts';
 import { threadOn, TO_COMPANION } from './ThreadPane.tsx';
 
 /** What whoever asked hears when you resolve something without answering it. */
@@ -52,8 +59,10 @@ export interface DetailedChatInput {
   /** How its own computer names a session, for what Later keeps; undefined when it is the id here. */
   keyOf?(job: string): string | undefined;
   openSession(job: string): void;
-  /** Shows a message of the chat itself, once Messages shows. */
-  showInChat(key: string): void;
+  /** Shows a message of the chat itself, once Messages shows. `thread`: its thread opens too, so where that takes the place of Messages, it waits there for you to come back. */
+  showInChat(key: string, thread?: boolean): void;
+  /** Loads the part of the conversation before this one; null when all of it is here. */
+  loadEarlier: (() => Promise<void>) | null;
   nowLine(job: string): string | null;
   cardOf(job: string): CatchUp | null;
   summaryOf(job: string): readonly string[] | null;
@@ -66,6 +75,7 @@ export interface DetailedChatInput {
   message(row: RenderItem): ReactNode;
 }
 
+const NO_NEWS: readonly ChatNews[] = [];
 const NOTHING: WaitingList = { call: [], look: [], later: { overdue: [], upcoming: [], aside: [] } };
 
 /** Marks what a scroll area shows as seen, once you stayed at its end for a moment with the window in front. */
@@ -181,6 +191,7 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
   // Read while drawing, so not stable callbacks: those answer from the render before, and a count would stay one behind.
   const follows = (key: string) => (model ? followsThread(threadOn(model, key), input.follows[key]) : false);
   const seenAt = (key: string) => (seen === null ? Infinity : threadSeen({ root: key }, seen));
+  const freshOf = (key: string) => (model && follows(key) ? freshReplies(threadOn(model, key), seenAt(key)) : 0);
 
   const askOf = useJobAsks();
   const answer = useAnswerJobAsk();
@@ -202,6 +213,106 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
     const left = (items: WaitingItem[]) => items.filter((item) => !pending.has(item.key));
     return { ...list, call: left(list.call), look: left(list.look) };
   }, [on, input.questions, input.decides, input.own, input.later, input.suggestions, jobs, askOf, now, pending]);
+
+  const shows = on && tab === 'messages';
+  const complete = input.loadEarlier === null;
+  const news = useMemo(
+    () => (model && on && ready && seen !== null ? chatNews({ ...model, waiting, seenAt: (key) => (follows(key) ? seenAt(key) : Infinity), complete }) : NO_NEWS),
+    [model, on, ready, seen, waiting, input.follows, complete],
+  );
+  const count = news.length;
+  useEffect(() => {
+    if (!on) return;
+    useCompanionNews.getState().setCount(chat, count);
+    return () => useCompanionNews.getState().setCount(chat, 0);
+  }, [on, chat, count]);
+
+  /** Shows a message in Messages, marked for a moment, and its thread beside it: at the first new reply, else at what waits. */
+  const show = useStableCallback((place: { key: string; thread: string | null }, waits: WaitingItem | null) => {
+    if (!model) return;
+    const { thread } = place;
+    const row = chatRowOf(model, new Map(model.main.map((one, i) => [one.key, i])), thread ?? place.key);
+    const open = shows && root === thread && session === null;
+    setTab('messages');
+    if (row !== null) input.showInChat(row, thread !== null);
+    if (thread === null) return;
+    openThread(thread);
+    if (session !== null) useCompanionThread.getState().setSession(chat, null);
+    if (waits?.kind === 'request' && waits.job) useCompanionThread.getState().focusAsk(chat, waits.job);
+    // One that opens starts at its first new reply by itself (`ThreadPane`).
+    const fresh = freshOf(thread) ? newFrom(model, threadOn(model, thread), seenAt(thread))!.key : null;
+    const to = fresh !== null ? (open ? fresh : null) : waits?.kind === 'question' ? place.key : waits?.job ? latestAbout(model, thread, waits.job) : null;
+    if (to !== null && to !== thread) requestAnimationFrame(() => setFlash(to));
+  });
+  // What you go to can be in the part that isn't loaded yet: earlier parts load until its message is here.
+  const [looking, setLooking] = useState<WaitingItem | null>(null);
+  const loading = useRef(false);
+  const [loads, setLoads] = useState(0);
+  const noMessage = useStableCallback((item: WaitingItem) => {
+    if (item.job) return openSession(item.job);
+    setTab('messages');
+    if (item.kind !== 'own') toast('That message is no longer in this chat');
+  });
+  useEffect(() => {
+    if (!looking || !model || !ready) return;
+    const place = placeOfWaiting(model, looking);
+    if (!place && input.loadEarlier) {
+      // One part at a time, also when a message comes in meanwhile.
+      if (loading.current) return;
+      loading.current = true;
+      void input
+        .loadEarlier()
+        .catch((error: Error) => {
+          setLooking(null);
+          toast(`Couldn’t load the earlier messages: ${error.message}`, { tone: 'error' });
+        })
+        .finally(() => {
+          loading.current = false;
+          setLoads((n) => n + 1);
+        });
+      return;
+    }
+    setLooking(null);
+    if (place) show(place, looking);
+    else noMessage(looking);
+  }, [looking, input.rows, ready, loads]);
+  const goTo = useStableCallback((item: WaitingItem) => {
+    const place = model && placeOfWaiting(model, item);
+    if (place) show(place, item);
+    else if (!complete && item.kind !== 'own' && item.kind !== 'suggestion') {
+      setTab('messages');
+      setLooking(item);
+    } else noMessage(item);
+  });
+  const goToNews = useStableCallback((among?: readonly ChatNews[]) => {
+    // The open thread is where you are already, unless it is all there is.
+    const others = (among ?? news).filter((one) => !shows || one.thread === null || one.thread !== root);
+    const { been, went } = useCompanionNews.getState();
+    const step = nextNews(others.length ? others : news, been[chat] ?? {});
+    if (!step) return void toast('Nothing new in this chat');
+    went(chat, step.been);
+    if (step.next.row === null) goTo(step.next.waits!);
+    else show(step.next, step.next.waits);
+  });
+  const placeOf = useStableCallback((item: WaitingItem) => {
+    const place = model && placeOfWaiting(model, item);
+    if (place) return place.thread === null ? 'message' as const : 'thread' as const;
+    return !complete && item.kind !== 'own' && item.kind !== 'suggestion' ? 'message' as const : null;
+  });
+  // ⌥⇧↓, wherever you are in the chat: not while a dialog or menu is open, and not in a box you wrote in, where it selects.
+  useEffect(() => {
+    if (!on || !active) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !matches(event, 'companion.news-next') || useSessions.getState().view !== 'session' || document.querySelector(OVERLAY_SELECTOR)) return;
+      const { target, composerEmpty } = escapeTarget();
+      if (target === 'field' || !composerEmpty) return;
+      event.preventDefault();
+      goToNews();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [on, active, goToNews]);
+  useSessionRequests(on && active, (request) => request.kind === 'companion-news' && goToNews());
 
   const dismiss = useStableCallback(async (item: WaitingItem) => {
     if (item.kind === 'question') return input.question(item.id, 'dismiss');
@@ -236,6 +347,12 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
             follows,
             setFollow: input.setFollow,
             seenAt,
+            freshOf,
+            news,
+            goToNews,
+            goTo,
+            placeOf,
+            finding: looking !== null,
             nowLine: input.nowLine,
             cardOf: input.cardOf,
             summaryOf: input.summaryOf,
@@ -255,10 +372,9 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
           }
         : null,
     // The views read what these say when they draw; a new list or a new minute is what makes them draw again.
-    [chat, companion, model, jobs, input.threadJobs, replying, root, now, waiting, input.handled, input.suggestions, input.follows, input.setFollow, input.putOff, input.rows, seen, input.nowLine, input.cardOf, input.summaryOf, input.message, input.ownRequest],
+    [chat, companion, model, jobs, input.threadJobs, replying, root, now, waiting, news, looking, input.handled, input.suggestions, input.follows, input.setFollow, input.putOff, input.rows, seen, input.nowLine, input.cardOf, input.summaryOf, input.message, input.ownRequest],
   );
 
-  const shows = on && tab === 'messages';
   // Reading it: the chat's end marks the chat, a thread's end that thread.
   const threadScroll = useRef<HTMLDivElement>(null);
   const fresh = (key: string, from: number) => {

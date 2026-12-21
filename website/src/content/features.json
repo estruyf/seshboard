@@ -307,6 +307,11 @@
       "page": "sessions/conversation"
     },
     {
+      "id": "palette:companion-news",
+      "name": "Next thread with something new",
+      "page": "companions/jobs"
+    },
+    {
       "id": "palette:create-pr",
       "name": "Create pull request…",
       "page": "terminal-changes-git/git"
@@ -1534,6 +1539,11 @@
     {
       "id": "shortcut:companion.thread-next",
       "name": "companion.thread-next",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "shortcut:companion.news-next",
+      "name": "companion.news-next",
       "page": "companions/jobs"
     },
     {
@@ -6284,6 +6294,11 @@
     {
       "id": "feature:companion-header",
       "name": "The rail and Sessions open the same companion chat, here or on another computer. Its header shows its face, state and reach, Notes and options. The sessions sidebar stays in place and notifications continue. A session it started links back to its thread. A paired companion shows its computer and keeps its conversation visible offline.",
+      "page": "companions/jobs"
+    },
+    {
+      "id": "feature:companion-news",
+      "name": "Jump to what is new or needs you in a companion's Detailed chat, here, on paired computers and on your phone: a pill over Messages counts the threads with new replies and what needs your answer that are out of sight (above or below); a click shows the message and opens its thread at the first new reply, the next click goes to the next one (what needs your answer first, then new replies, each from the newest message up), and × hides it until something newer; the Waiting on you tab counts its rows, in the attention colour while one needs an answer, with Go to thread on each row; ⌥⇧↓ and Next thread with something new in the palette do the same",
       "page": "companions/jobs"
     },
     {

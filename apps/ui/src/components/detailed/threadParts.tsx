@@ -1,6 +1,6 @@
 import { Fragment, useContext, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { ArrowUpRight, Check, ChevronRight, CornerDownRight, GitPullRequest, MessageSquareReply, Undo2 } from 'lucide-react';
-import { freshReplies, isQueuedJob, jobPrLabel, JOB_LANES, liveLine, repliesLabel, startedLine, threadLine, threadLineName, threadState, THREAD_STATE_WORD, type CatchUp, type ChatThread, type ThreadState } from '@seshboard/protocol/client';
+import { isQueuedJob, jobPrLabel, JOB_LANES, liveLine, repliesLabel, startedLine, threadLine, threadLineName, threadState, THREAD_STATE_WORD, type CatchUp, type ChatThread, type ThreadState } from '@seshboard/protocol/client';
 import { useSteadyValue } from '../../lib/useSteadyValue.ts';
 import { agoText, shortAge } from '../../lib/format.ts';
 import { openWebLink } from '../../state/browserActions.ts';
@@ -333,7 +333,7 @@ function useWorkingIn(thread: ChatThread): ChatJob | undefined {
 export function ThreadFoot({ thread, state = null }: { thread: ChatThread; state?: ReactNode }) {
   const chat = useDetailed();
   const count = chat.model.replies.get(thread.root) ?? 0;
-  const fresh = chat.follows(thread.root) ? freshReplies(thread, chat.seenAt(thread.root)) : 0;
+  const fresh = chat.freshOf(thread.root);
   const working = useWorkingIn(thread);
   const does = useJobLine(working, chat);
   // Its first answer is on its way: say so here, since the thread doesn't open by itself.

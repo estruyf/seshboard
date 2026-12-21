@@ -134,6 +134,7 @@ import { tabPanelId } from '../detailed/CompanionTabs.tsx';
 import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
 import { saidOf } from '../detailed/detailedModel.ts';
 import { MessageFrame } from '../detailed/MessageFrame.tsx';
+import { FIND_ROOM, NewsPill } from '../detailed/NewsPill.tsx';
 import { WritingRow } from '../detailed/MessageRow.tsx';
 import { ShowWork } from '../transcript/ActivityGroup.tsx';
 import { REPLY_ROW, useFlatMessage, YOUR_BUBBLE } from '../transcript/flatMessage.ts';
@@ -768,6 +769,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     items: display.items,
     loaded,
     complete: !hasMore,
+    loadEarlier,
     cards: companionCards,
     prompts,
     working,
@@ -797,6 +799,12 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     prompt: promptCard,
   });
   const inDetailed = !!detailed?.value;
+  // Where a message is in the view now, for the pill that says what is out of sight.
+  const rowPlace = useStableCallback((key: string) => {
+    const row = scroller.current?.querySelector(`[data-chat-row="${CSS.escape(key)}"]`)?.getBoundingClientRect();
+    const top = row ? scroller.current!.getBoundingClientRect().top : 0;
+    return row ? { top: row.top - top, end: row.bottom - top } : null;
+  });
   const sendSimple = useStableCallback((text: string) => {
     atBottom.current = true;
     void callComputer(client, id, 'session.send', { sessionId: session.id, text, mode: 'queue', images: [] }).catch((e: Error) => toast(e.message));
@@ -1008,6 +1016,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           {/* Room for the fade over the composer, so the Working line and a reply's end aren't under it. */}
           <div className="composer-fade-room" aria-hidden />
         </div>
+        {inDetailed && loaded && detailed!.showChat && <NewsPill scroller={scroller} rowPlace={rowPlace} room={find.query === null ? 0 : FIND_ROOM} />}
         </div>
         {remember.overlay}
         {readingReply && createPortal(<ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected ? askBackend : null, newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }) }} />, document.body)}

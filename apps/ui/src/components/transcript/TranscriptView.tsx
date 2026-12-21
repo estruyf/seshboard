@@ -152,6 +152,7 @@ import { CompanionTabs, tabPanelId } from '../detailed/CompanionTabs.tsx';
 import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
 import { detailedModel, saidOf } from '../detailed/detailedModel.ts';
 import { MessageFrame } from '../detailed/MessageFrame.tsx';
+import { FIND_ROOM, NewsPill } from '../detailed/NewsPill.tsx';
 import { WritingRow } from '../detailed/MessageRow.tsx';
 import { OverviewTab, type CanvasOverview } from '../detailed/OverviewTab.tsx';
 import { SessionNames } from '../detailed/SessionNamesProvider.tsx';
@@ -165,7 +166,7 @@ import { JobSessionThread } from '../companions/JobSessionThread.tsx';
 import { sessionReply } from '../companions/jobThread.ts';
 import { threadSource } from '../companions/jobThreadSource.ts';
 import { remoteRowId } from '../../state/remoteSelection.ts';
-import { isQueuedJob, jobTouchedAt, waitingCount, type CompanionQuestion, type DecisionCard, type HandledQuestion, type WaitingLater } from '@seshboard/protocol/client';
+import { isQueuedJob, jobTouchedAt, type CompanionQuestion, type DecisionCard, type HandledQuestion, type WaitingLater } from '@seshboard/protocol/client';
 
 /** What a chat without a companion has of each: the same objects every time, so nothing draws for them. */
 const NO_QUESTIONS: readonly CompanionQuestion[] = [];
@@ -1484,32 +1485,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const timer = setTimeout(() => setFlashKey(null), 1_200);
     return () => clearTimeout(timer);
   }, [flashKey]);
-  const jumpRequest = useCompanionReplies((s) => (s.jump?.sessionId === sessionId ? s.jump : null));
-  useEffect(() => {
-    if (!jumpRequest) return;
-    const target = jumpTarget(renderItems, allRenderItems, jumpRequest.key);
-    if ('filtered' in target) {
-      // It lives in a thread: that thread opens, and it flashes there.
-      const { key } = jumpRequest;
-      useCompanionReplies.getState().jumped();
-      detailed.jump(key);
-      return;
-    }
-    if ('missing' in target) {
-      if (status === 'loading') return;
-      useCompanionReplies.getState().jumped();
-      toast('That message is no longer in this chat');
-      return;
-    }
-    useCompanionReplies.getState().jumped();
-    follow(false);
-    virtualizer.scrollToIndex(target.index, { align: 'center' });
-    requestAnimationFrame(() => virtualizer.scrollToIndex(target.index, { align: 'center' }));
-    // The same message again flashes again: the class goes, then comes back.
-    setFlashKey(null);
-    const key = renderItems[target.index]!.key;
-    requestAnimationFrame(() => setFlashKey(key));
-  }, [jumpRequest, renderItems, allRenderItems, status, chatCompanion]);
   const replyHighlight = useCompanionReplies((s) => s.highlights.get(sessionId) ?? null);
   // The highlight the keys move stays in view.
   useEffect(() => {
@@ -1584,7 +1559,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       later: chatCompanion?.later ?? NO_LATER,
       own: ownAsks,
       openSession: openJobSession,
-      showInChat: (key) => useCompanionReplies.getState().jumpTo(sessionId, key),
+      showInChat: (key, thread) => useCompanionReplies.getState().jumpTo(sessionId, key, thread),
+      loadEarlier: null,
       nowLine: nowLineOf,
       cardOf: cardOfJob,
       summaryOf: summaryOfJob,
@@ -1597,6 +1573,51 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const inDetailed = detailed.value !== null;
   const showMessages = !inDetailed || detailed.tab === 'messages';
   const threadRoot = showMessages ? detailed.root : null;
+  /** Something else shows where the conversation does: a panel that fills the view, another tab, or a thread without room beside it. */
+  const chatHidden = narrowPanel || (right.tab === 'changes' && !whyRequest && changesExpanded && !terminalMaximized) || (right.tab === 'web' && !whyRequest && browserPreview && web?.full && !terminalMaximized) || (right.tab === 'files' && !whyRequest && showFiles && filesState.full && !terminalMaximized) || (terminalMaximized && terminalDock === 'right') || sharedFullShows || !showMessages || (threadRoot !== null && (!room.beside || detailed.full));
+  const jumpRequest = useCompanionReplies((s) => (s.jump?.sessionId === sessionId ? s.jump : null));
+  useEffect(() => {
+    if (!jumpRequest) return;
+    const target = jumpTarget(renderItems, allRenderItems, jumpRequest.key);
+    if ('filtered' in target) {
+      // It lives in a thread: that thread opens, and it flashes there.
+      const { key } = jumpRequest;
+      useCompanionReplies.getState().jumped();
+      detailed.jump(key);
+      return;
+    }
+    if ('missing' in target) {
+      if (status === 'loading') return;
+      useCompanionReplies.getState().jumped();
+      toast('That message is no longer in this chat');
+      return;
+    }
+    // A hidden list has no height to scroll in. Behind the thread that opened with it, the message waits for you to come
+    // back; an open thread that covers a message of the chat itself closes.
+    if (chatHidden || terminalMaximized) {
+      if (!jumpRequest.thread && threadRoot !== null) detailed.openThread(null);
+      return;
+    }
+    useCompanionReplies.getState().jumped();
+    follow(false);
+    // One longer than the view shows its end, where its thread's line is.
+    const row = virtualizer.measurementsCache[target.index];
+    const align = jumpRequest.thread && row && row.size > (scrollRef.current?.clientHeight ?? Infinity) ? 'end' : 'center';
+    virtualizer.scrollToIndex(target.index, { align });
+    requestAnimationFrame(() => virtualizer.scrollToIndex(target.index, { align }));
+    // The same message again flashes again: the class goes, then comes back.
+    setFlashKey(null);
+    const key = renderItems[target.index]!.key;
+    requestAnimationFrame(() => setFlashKey(key));
+  }, [jumpRequest, renderItems, allRenderItems, status, chatCompanion, chatHidden, terminalMaximized]);
+  // Where a message is in the view now, for the pill that says what is out of sight.
+  const rowIndexes = useMemo(() => new Map(renderItems.map((item, i) => [item.key, i])), [renderItems]);
+  const rowPlace = useStableCallback((key: string) => {
+    virtualizer.getTotalSize(); // brings the measurements up to date
+    const row = virtualizer.measurementsCache[rowIndexes.get(key) ?? -1];
+    const from = scrollRef.current?.scrollTop ?? 0;
+    return row ? { top: row.start - from, end: row.end - from } : null;
+  });
   // Simple chat's one stream has everything in it, so reading its end reads every thread.
   const simpleFresh = simple && chatCompanion && model && seenLoaded ? Math.max(0, ...model.lastAt.values()) : 0;
   useReadAtEnd(scrollRef, simpleFresh > (seen['thread:*'] ?? 0) && active, simpleFresh, () => localCompanion.markSeen({ general: simpleFresh, 'thread:*': simpleFresh }));
@@ -3208,7 +3229,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       <RemoteStarterBar sessionId={sessionId} />
 
       {/* In a narrow pop-out a panel on the right fills the view (the rule in styles.css), as an expanded Changes does. */}
-      {inDetailed && <CompanionTabs chat={sessionId} tab={detailed.tab} waiting={waitingCount(detailed.value!.waiting)} onTab={detailed.setTab} />}
+      {inDetailed && <CompanionTabs chat={sessionId} tab={detailed.tab} waiting={detailed.value!.waiting} onTab={detailed.setTab} />}
       <div ref={bodyRef} id={inDetailed ? tabPanelId(sessionId) : undefined} role={inDetailed ? 'tabpanel' : undefined} className={`flex min-h-0 flex-1 ${chatCompanion ? COMPANION_CHAT_INSET : ''}`} data-narrow-panel={narrowPanel || undefined}>
       <NarrowSheet.Provider value={narrowPanel ? hidePanels : null}>
           <DetailedChatContext.Provider value={detailed.value}>
@@ -3226,7 +3247,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         {/* So does the browser in Full: its page is drawn over the panel's slot, which then takes the conversation's room. */}
         <CanvasChangeContext.Provider value={changeCard}>
         <SimpleChatContext.Provider value={simpleValue}>
-        <div data-chat-column className={`relative min-w-0 flex-1 flex-col ${narrowPanel || (right.tab === 'changes' && !whyRequest && changesExpanded && !terminalMaximized) || (right.tab === 'web' && !whyRequest && browserPreview && web?.full && !terminalMaximized) || (right.tab === 'files' && !whyRequest && showFiles && filesState.full && !terminalMaximized) || (terminalMaximized && terminalDock === 'right') || sharedFullShows || !showMessages || (threadRoot !== null && (!room.beside || detailed.full)) ? 'hidden' : 'flex'}`}>
+        <div data-chat-column className={`relative min-w-0 flex-1 flex-col ${chatHidden ? 'hidden' : 'flex'}`}>
           {findQuery !== null && !terminalMaximized && (
             <FindBar
               query={findQuery}
@@ -3366,6 +3387,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             {showOutline && (
               <PromptOutline prompts={prompts} starts={outlineMeasure.starts} total={outlineMeasure.total} current={currentMark} right={outlineMeasure.gutter} onJump={onOutlineJump} />
             )}
+            {inDetailed && showMessages && status === 'ready' && !terminalMaximized && <NewsPill scroller={scrollRef} rowPlace={rowPlace} room={findQuery === null ? 0 : FIND_ROOM} />}
             </div>
             {readReplyNow && createPortal(<ReadMode sessionId={sessionId} title={title} live={live} cwd={cwd} reply={readReplyNow} />, document.body)}
           {remember.overlay}

@@ -152,7 +152,7 @@ import type { PaletteContext } from './paletteContext.ts';
 import { NEW_SESSION_STEP, type PaletteMode, type PaletteStep } from './paletteState.ts';
 
 /** Requests the session view answers, because the dialog or menu they open lives there. */
-export type SessionRequest = 'commit' | 'create-pr' | 'fix-checks' | 'branch-menu' | 'edit-actions' | 'new-action' | 'ask' | 'prompt-previous' | 'prompt-next' | 'retry';
+export type SessionRequest = 'commit' | 'create-pr' | 'fix-checks' | 'branch-menu' | 'edit-actions' | 'new-action' | 'ask' | 'prompt-previous' | 'prompt-next' | 'retry' | 'companion-news';
 /** Requests the New session view answers: they change its own choices. */
 export type NewSessionRequest = 'toggle-worktree' | 'save-defaults' | 'add-to-queue' | 'schedule' | 'catch-up' | 'add-project';
 
@@ -1076,6 +1076,7 @@ export const COMMANDS: PaletteCommand[] = [
   },
   { id: 'prompt-previous', title: 'Previous prompt', group: 'session', shortcut: keysFor('transcript.prompt-previous'), icon: ArrowUp, keywords: 'outline rail jump back earlier message scroll', when: hasSession, run: (api) => api.sessionRequest('prompt-previous') },
   { id: 'prompt-next', title: 'Next prompt', group: 'session', shortcut: keysFor('transcript.prompt-next'), icon: ArrowDown, keywords: 'outline rail jump forward later message scroll', when: hasSession, run: (api) => api.sessionRequest('prompt-next') },
+  { id: 'companion-news', title: 'Next thread with something new', group: 'session', shortcut: keysFor('companion.news-next'), icon: MessagesSquare, keywords: 'companion chat unread new replies waiting on you needs you review jump scroll', when: (ctx) => ctx.view === 'session' && ctx.companionNews > 0, run: (api) => api.sessionRequest('companion-news') },
   { id: 'remember-this', title: 'Remember this…', group: 'session', icon: Brain, keywords: 'memory save note selection reply', when: (ctx) => !!session(ctx)?.hasReply && ctx.connected, run: (api) => api.rememberThis() },
   { id: 'use-saved-prompt', title: 'Use saved prompt…', group: 'general', icon: Bookmark, keywords: 'template snippet blanks fill prompts', when: (ctx) => ctx.composer !== null && ctx.prompts.length > 0, next: () => ({ kind: 'pick', list: 'prompt', chip: 'Saved prompt' }) },
   { id: 'new-companion', title: 'New companion…', group: 'general', icon: Bot, keywords: 'companion agent assistant named create add always across projects', when: (ctx) => ctx.connected, run: (api) => api.newCompanion() },

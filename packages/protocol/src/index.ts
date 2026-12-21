@@ -19,6 +19,7 @@ export * from './simpleReply.ts';
 export * from './companionAsks.ts';
 export * from './threadLine.ts';
 export * from './companionWaiting.ts';
+export * from './companionNews.ts';
 export * from './canvasIcon.ts';
 export * from './git.ts';
 export * from './worktrees.ts';

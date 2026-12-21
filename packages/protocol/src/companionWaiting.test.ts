@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { laterChoices, laterCount, laterTime, waitingCount, waitingList, type WaitingInput } from './companionWaiting.ts';
+import { laterChoices, laterCount, laterTime, waitingCount, waitingList, waitingRows, type WaitingInput } from './companionWaiting.ts';
 
 const NOW = new Date(2026, 11, 21, 10, 0).getTime();
 const HOUR = 3_600_000;
@@ -21,6 +21,8 @@ describe('waitingList', () => {
     expect(titles(list.call)).toEqual(['npm test', 'Ship it?', 'A new duty']);
     expect(list.look.map((item) => [item.title, item.want])).toEqual([['Write the notes', 'Done · unread'], ['Fix the login', 'Not pushed']]);
     expect(waitingCount(list)).toBe(3);
+    // The tab counts every row it lists; the badges only what needs an answer.
+    expect(waitingRows(list)).toBe(5);
   });
 
   it('keeps what you put off out of the count until its time, then on top', () => {

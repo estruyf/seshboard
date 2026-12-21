@@ -140,7 +140,14 @@ export function ThreadRows({ root, parts, onRead }: { root: string; parts: RowPa
 export function useShowFlash(scroller: RefObject<HTMLElement | null>, flash: string | null, shows: boolean): void {
   useEffect(() => {
     if (!flash || !shows) return;
-    const frame = requestAnimationFrame(() => scroller.current?.querySelector(`[data-remote-item="${CSS.escape(flash)}"]`)?.scrollIntoView({ block: 'center' }));
+    const frame = requestAnimationFrame(() => {
+      const row = scroller.current?.querySelector<HTMLElement>(`[data-remote-item="${CSS.escape(flash)}"]`);
+      if (!row) return;
+      // One longer than the view that is on screen already stays where it is.
+      const [at, view] = [row.getBoundingClientRect(), scroller.current!.getBoundingClientRect()];
+      if (at.height > view.height && at.top < view.bottom && at.bottom > view.top) return;
+      row.scrollIntoView({ block: 'center' });
+    });
     return () => cancelAnimationFrame(frame);
   }, [flash, shows]);
 }

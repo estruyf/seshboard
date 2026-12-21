@@ -438,7 +438,7 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     // Detailed: Messages, Waiting and Overview under the header, and no card or bar over the messages.
     const view = "document.querySelector('[data-remote-session-view]')";
     const tab = (name: string) => `${view}.querySelector('[data-remote-companion-tab="${name}"]')`;
-    if (!(await waitInPage(win, `${view}.querySelector('[data-remote-companion-tabs="messages"]') && [...${view}.querySelectorAll('[data-remote-companion-tab]')].map((t) => t.innerText.replace(/\\s+/g, ' ').trim()).join('|') === 'Messages|Waiting 2|Overview'`, 5_000))) return `Nova’s tabs read ${JSON.stringify(await js(`[...${view}.querySelectorAll('[data-remote-companion-tab]')].map((t) => t.innerText)`))}`;
+    if (!(await waitInPage(win, `${view}.querySelector('[data-remote-companion-tabs="messages"]') && [...${view}.querySelectorAll('[data-remote-companion-tab]')].map((t) => t.innerText.replace(/\\s+/g, ' ').trim()).join('|').replace(/ \\d+/, ' N') === 'Messages|Waiting N|Overview'`, 5_000))) return `Nova’s tabs read ${JSON.stringify(await js(`[...${view}.querySelectorAll('[data-remote-companion-tab]')].map((t) => t.innerText)`))}`;
     if (await js(`!!${view}.querySelector('[data-remote-companion-fold], [data-remote-suggestion], [data-remote-companion-bar]')`)) return 'Nova’s Messages still has its suggestions or a bar over them';
     // The request's own row: where it stands, a chip for each session it started, its reports only as replies.
     const root = 'nova-request';
@@ -547,6 +547,9 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     const question = `${waiting}?.querySelector('[data-remote-question="demo-question-1"]')`;
     await js(`${tab('waiting')}.click()`);
     if (!(await waitInPage(win, `${count('call')} === 2 && ${count('look')} >= 1`, 3_000))) return `Waiting does not list what needs your call and your look (${JSON.stringify(await js(`${waiting}?.innerText ?? 'nothing'`))})`;
+    // The tab counts the rows it lists, and says how many of them need an answer.
+    const counts = `(() => { const e = ${tab('waiting')}.querySelector('[data-remote-waiting-count]'); return Number(e?.dataset.remoteWaitingCount) === ${count('call')} + ${count('look')} && Number(e.dataset.remoteWaitingNeeds) === ${count('call')}; })()`;
+    if (!(await waitInPage(win, counts, 2_000))) return `the Waiting tab does not count its rows: ${String(await js(`${tab('waiting')}.outerHTML`))}`;
     const waitingRow = (key: string) => `${waiting}.querySelector('[data-remote-waiting-row="${key}"]')`;
     if (!(await js(`!!${question}`))) {
       await js(`${waitingRow('question:demo-question-1')}.click()`);
@@ -558,7 +561,7 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     if (!(await waitInPage(win, `document.querySelectorAll('[data-remote-sheet="companion-later"] [data-remote-later-choice]').length >= 4`, 3_000))) return 'Later did not open its times';
     await shotBoth('phone-detailed-later');
     await js(`document.querySelector('[data-remote-sheet="companion-later"] [data-remote-later-choice]').click()`);
-    if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet]') && ${count('call')} === 1 && ${tab('waiting')}.innerText.includes('1') && !!${waiting}.querySelector('[data-remote-later-list="1"]')`, 5_000))) return 'Later did not put the question off';
+    if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet]') && ${count('call')} === 1 && ${counts} && !!${waiting}.querySelector('[data-remote-later-list="1"]')`, 5_000))) return 'Later did not put the question off';
     await js(`${waiting}.querySelector('[data-remote-later-list]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-remote-sheet="companion-later-list"] [data-remote-later-remove="question:demo-question-1"]')`, 3_000))) return 'the Later list does not have the question';
     await js(`document.querySelector('[data-remote-later-remove="question:demo-question-1"]').click()`);
@@ -576,7 +579,33 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     const cards = `[...${view}.querySelectorAll('[data-remote-overview] [data-remote-overview-card]')]`;
     if (!(await waitInPage(win, `['waiting', 'sessions', 'pull-requests', 'done'].every((name) => ${cards}.some((c) => c.dataset.remoteOverviewCard === name)) && new Set(${cards}.map((c) => Math.round(c.getBoundingClientRect().left))).size === 1 && ${cards}.find((c) => c.dataset.remoteOverviewCard === 'sessions').querySelectorAll('[data-remote-session-row]').length === 2`, 3_000))) return `Overview reads ${JSON.stringify(await js(`${view}.querySelector('[data-remote-overview]')?.innerText ?? 'nothing'`))}`;
     await shotBoth('phone-detailed-overview');
-    await js(`${tab('messages')}.click()`);
+    // From Waiting to the message a question came from, with its thread open; ← is back at the message.
+    await js(`${tab('waiting')}.click()`);
+    const goTo = `${waiting}?.querySelector('[data-remote-waiting-jump="question:demo-question-1"]')`;
+    if (!(await waitInPage(win, `!!${goTo}`, 2_000))) return 'the question in Waiting has no Go to thread';
+    await js(`${goTo}.click()`);
+    if (!(await waitInPage(win, `${thread}?.innerText.includes('Friday') && ${tab('messages')}.getAttribute('aria-selected') === 'true'`, 3_000))) return 'Go to thread in Waiting did not open the thread of the question';
+    await js(`${thread}.querySelector('[data-remote-thread-back]').click()`);
+    if (!(await waitInPage(win, `!${thread} && !history.state?.sheet`, 3_000))) return '← did not close the thread of the question';
+    // What needs you, out of sight: a pill at the top, tall enough for a thumb and clear of the message box, opens its thread.
+    const messages = `(() => { let el = ${foot}; while (getComputedStyle(el).overflowY !== 'auto') el = el.parentElement; return el; })()`;
+    const news = `${view}.querySelector('[data-remote-news-pill="above"]')`;
+    const finger = await touchOn(win);
+    try {
+      await waitInPage(win, "matchMedia('(pointer: coarse)').matches", 2_000);
+      await js(`${messages}.style.height = '96px'`);
+      if (!(await waitInPage(win, `(((el) => { el.scrollTop = el.scrollHeight; })(${messages}), ${news}?.dataset.remoteNewsNeeds === '2' && ${news}.innerText.includes('2 need you'))`, 5_000))) return `with what needs you out of sight, the pill reads ${JSON.stringify(await js(`${news}?.innerText ?? 'nothing'`))}`;
+      const fits = (await js(`(() => { const go = ${news}.querySelector('[data-remote-news-go]').getBoundingClientRect(); const box = ${view}.querySelector('textarea[data-remote-message]').getBoundingClientRect(); return go.height >= 44 && go.left >= 0 && ${news}.getBoundingClientRect().right <= innerWidth && go.bottom < box.top; })()`)) as boolean;
+      if (!fits) return 'the pill is too small for a thumb, or over the message box';
+      await shotBoth('phone-detailed-news');
+      await js(`${news}.querySelector('[data-remote-news-go]').click()`);
+      if (!(await waitInPage(win, `!!${thread}`, 3_000))) return 'the pill did not open the thread that needs you';
+      await js(`${thread}.querySelector('[data-remote-thread-back]').click()`);
+      if (!(await waitInPage(win, `!${thread} && !history.state?.sheet && (() => { const r = ${foot}.closest('[data-remote-message-row]').getBoundingClientRect(); const v = ${messages}.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; })()`, 3_000))) return '← from the pill’s thread did not come back at its message';
+    } finally {
+      await js(`${messages}.style.removeProperty('height')`);
+      await finger.off();
+    }
     // The answer, in the thread: a choice and Send, folded to one line, and Edit for another.
     // By a swipe to the right on your message this time, slanted as a thumb makes it: the list stays put under it.
     const message = `${view}.querySelector('[data-remote-item="${root}"] [data-swipe-reply]')`;

@@ -82,6 +82,7 @@ function context(over: Partial<PaletteContext> = {}): PaletteContext {
     canContinueInVSCode: false,
     computers: [],
     companions: [],
+    companionNews: 0,
     sync: null,
     ...over,
   };
@@ -93,6 +94,15 @@ const inSession = (session: Partial<PaletteSession> = {}, over: Partial<PaletteC
   context({ view: 'session', session: { ...SESSION, ...session }, terminal: { ...context().terminal, owner: 's1', cwd: '/work/app' }, ...over });
 const ids = (ctx: PaletteContext) => visibleCommands(ctx).map((c) => c.id);
 const groupIds = (ctx: PaletteContext, group: string) => visibleCommands(ctx).filter((c) => c.group === group).map((c) => c.id);
+
+describe('Next thread with something new', () => {
+  it('shows only while the companion’s chat on screen has something, also one on another computer', () => {
+    expect(ids(inSession())).not.toContain('companion-news');
+    expect(ids(inSession({}, { companionNews: 2 }))).toContain('companion-news');
+    expect(ids(context({ view: 'session', companionNews: 1 }))).toContain('companion-news');
+    expect(ids(context({ companionNews: 1 }))).not.toContain('companion-news');
+  });
+});
 
 describe('when(): always', () => {
   it('shows the commands that need nothing open, and never the ones for a session', () => {

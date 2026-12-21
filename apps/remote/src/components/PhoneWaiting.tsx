@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronRight, Clock } from 'lucide-react';
+import { ChevronRight, Clock, MessagesSquare } from 'lucide-react';
 import { laneColor, laterCount, laterTime, type AskedHere, type WaitingItem } from '@seshboard/protocol/remote-client';
-import { cardRowKey } from '../lib/detailedChat.ts';
 import { age } from '../lib/groups.ts';
 import { PhoneCompanionCard } from './CompanionCards.tsx';
 import { BoxFace, useDark } from './CompanionParts.tsx';
@@ -110,19 +109,13 @@ export function PhoneWaiting({ parts, onRefresh, computer }: { parts: RowParts; 
   );
 }
 
-/** One thing that waits: the round box resolves it, its line opens it, and what it wants is under its title. */
+/** One thing that waits: the round box resolves it, its line opens it here, what it wants is under its title, and at its end is the way to the message it came from. */
 function WaitingRow({ item, open, onToggle, children }: { item: WaitingItem; open: boolean; onToggle(): void; children: ReactNode }) {
   const chat = useDetailedChat();
   const dark = useDark();
   const job = item.job ? chat.jobs.get(item.job) : undefined;
   const source = job?.title ?? chat.companion.name;
-  const jump = () => {
-    if (item.kind === 'question') return chat.jump(askedOf(chat, item.id)?.key ?? item.id);
-    if (item.job) return chat.openJobThread(item.job);
-    chat.jump(cardRowKey(item.id));
-  };
-  // A suggestion and a request of the chat itself have no message to go to.
-  const message = item.kind === 'question' ? Boolean(askedOf(chat, item.id)?.key) : item.kind === 'card' || (item.job !== null && chat.chat.asks.rootOf.has(item.job));
+  const place = chat.placeOf(item);
   return (
     <li className="min-w-0 rounded-xl border border-border bg-card" data-remote-waiting-item={item.key} data-remote-waiting-kind={item.kind} data-remote-waiting-open={open || undefined}>
       <div className="flex min-w-0 items-center">
@@ -144,16 +137,16 @@ function WaitingRow({ item, open, onToggle, children }: { item: WaitingItem; ope
           </span>
           <ChevronRight className={`size-4 shrink-0 text-faint transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} aria-hidden />
         </button>
+        {place && (
+          <button type="button" aria-label={`Go to ${place}: ${item.title}`} title={`Go to ${place}`} onClick={() => chat.goTo(item)} className="-ml-2 flex size-12 shrink-0 items-center justify-center rounded-lg text-muted active:bg-selected" data-remote-waiting-jump={item.key}>
+            <MessagesSquare className="size-4.5" aria-hidden />
+          </button>
+        )}
       </div>
       {open && (
         <div className="flex min-w-0 flex-col gap-2 px-3 pb-2" data-remote-waiting-body={item.key}>
           {children}
           <div className="flex items-center">
-            {message && (
-              <Button variant="quiet" size="md" className="px-3!" onClick={jump} data-remote-waiting-jump={item.key}>
-                {item.job && item.kind !== 'question' ? 'Show in thread' : 'Show message'}
-              </Button>
-            )}
             {item.kind !== 'question' && chat.putOff && <LaterButton title={item.title} timed disabled={!chat.client} hook={item.key} onPick={(until) => void chat.putOff!(item, until)} />}
           </div>
         </div>

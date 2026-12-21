@@ -2,7 +2,7 @@ import type { JobFilterState } from './companionJobFilter.ts';
 import { isLater, type CompanionQuestion, type WaitingLater } from './companionQuestion.ts';
 
 /*
- * What a companion's work waits on you for: its Waiting on you tab, the count on its tab, its rail badge and its face,
+ * What a companion's work waits on you for: its Waiting on you tab and the count on it, its rail badge and its face,
  * and Later. One list, here, on a paired computer and on the phone, so every count is the same. Pure, plain TypeScript,
  * no zod.
  */
@@ -117,8 +117,11 @@ export function waitingList(input: WaitingInput, now: number): WaitingList {
   return list;
 }
 
-/** How many wait for your call: the number on its tab, on its rail badge and above its message box. */
+/** How many wait for your call: the number on its rail badge, on its row and above its message box. */
 export const waitingCount = (list: Pick<WaitingList, 'call'>): number => list.call.length;
+
+/** How many rows Waiting on you has, for your call and for your look: the number on its tab. */
+export const waitingRows = (list: Pick<WaitingList, 'call' | 'look'>): number => list.call.length + list.look.length;
 
 /** How many you put off, as Later's button counts them. */
 export const laterCount = (list: Pick<WaitingList, 'later'>): number => list.later.overdue.length + list.later.upcoming.length + list.later.aside.length;

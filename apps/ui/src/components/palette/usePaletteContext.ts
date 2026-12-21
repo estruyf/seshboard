@@ -47,6 +47,7 @@ import { useReadOnlyFork } from '../../state/githubOriginStore.ts';
 import { inWorktree } from '../worktree/branchMenu.ts';
 import type { PaletteContext, PaletteGit, PaletteSession, PaletteView } from './paletteContext.ts';
 import { useComputers } from '../../state/computersStore.ts';
+import { useCompanionNews } from '../../state/companionNewsStore.ts';
 import { useOrderedCompanions } from '../../state/companionOrder.ts';
 import { companionTerminalFolder } from '../../state/companionTools.ts';
 import { useCompanionTools } from '../../state/companionToolsStore.ts';
@@ -149,6 +150,8 @@ export function usePaletteContext(): PaletteContext {
   const editors = useHosts((s) => s.editors);
   const computers = useComputers((s) => s.status?.computers);
   const companions = useOrderedCompanions();
+  // Of a companion on another computer too.
+  const companionNews = useCompanionNews((s) => (selectedId ? (s.count[selectedId] ?? 0) : 0));
   const listedProjects = useProjects((s) => s.listed);
   const toolPicks = useCompanionTools((s) => s.picks);
   const lastWritten = useLastWritten((s) => s.paths);
@@ -298,6 +301,7 @@ export function usePaletteContext(): PaletteContext {
     lastPreviewableFile: id ? (lastWritten.get(id) ?? null) : null,
     computers: (computers ?? []).filter((c) => c.state === 'connected').map((c) => ({ id: c.id, name: c.name })),
     companions: companions.map((c) => ({ id: c.id, name: c.name })),
+    companionNews,
     sync: syncState,
   };
 }

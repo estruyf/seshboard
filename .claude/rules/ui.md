@@ -107,6 +107,7 @@ Focus rings and lines that show selection stay. In Windows high contrast (`force
 - [Home](../../docs/ui-patterns.md#home): the width, the lanes and their breakpoints, the usage column.
 - [New session's layout](../../docs/ui-patterns.md#new-sessions-layout): three columns, two or stacked by the view's width, the focus line, the context.
 - [Project rows](../../docs/ui-patterns.md#project-rows): the rows, the columns that follow the list's width, names cut in the middle.
+- [What is new in a companion's chat](../../docs/ui-patterns.md#what-is-new-in-a-companions-chat): the pill over Messages, its order, the count on Waiting on you.
 - [Other computers](../../docs/ui-patterns.md#other-computers): a paired computer's sessions in the sidebar, the violet `remote` token.
 - [Back and forward](../../docs/ui-patterns.md#back-and-forward): the mouse's back and forward buttons, `navHistoryStore`.
 - [Settings search](../../docs/ui-patterns.md#settings-search): `settingsIndex.ts`, what search finds and how a result opens.

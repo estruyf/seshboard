@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
 import { blockedNotices } from '@seshboard/protocol/bridge';
-import { doneKey, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_THREADS, REMOTE_FEATURE_THREAD_RELAY, waitingCount, type CompanionCard, type CompanionQuestion, type Computer, type Contract, type DecisionCard, type HandledQuestion, type QuestionAction, type QuestionReply, type QueuedMessage, type RemoteCompanion, type RemoteCompanionRelay, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type ThreadJob, type WaitingItem, type WaitingLater } from '@seshboard/protocol/client';
+import { doneKey, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_THREADS, REMOTE_FEATURE_THREAD_RELAY, type CompanionCard, type CompanionQuestion, type Computer, type Contract, type DecisionCard, type HandledQuestion, type QuestionAction, type QuestionReply, type QueuedMessage, type RemoteCompanion, type RemoteCompanionRelay, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type ThreadJob, type WaitingItem, type WaitingLater } from '@seshboard/protocol/client';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { useComputers } from '../../state/computersStore.ts';
@@ -63,7 +63,7 @@ const NO_PROMPTS: readonly RemotePrompt[] = [];
  * Overview as here, on the same model. Its answers go to that computer. One from before `companion.later` keeps no
  * times and no Following. Null for a session that isn't a companion's chat.
  */
-export function useRemoteDetailed({ client, computer, companion, chat, session, messages, items, loaded, complete, cards, prompts, working, active, room, scroller, simple, streaming, composer, message, prompt }: {
+export function useRemoteDetailed({ client, computer, companion, chat, session, messages, items, loaded, complete, cards, prompts, working, active, room, scroller, simple, streaming, composer, message, prompt, loadEarlier }: {
   client: RpcClient<Contract>;
   computer: Computer;
   companion: RemoteCompanion | null;
@@ -90,6 +90,8 @@ export function useRemoteDetailed({ client, computer, companion, chat, session, 
   composer(sent: () => void, draft: RemoteThreadDraft, destination: RemoteSession, hint: string): ReactNode;
   message(row: RenderItem): ReactNode;
   prompt(prompt: RemotePrompt): ReactNode;
+  /** Loads the part of the conversation before this one. */
+  loadEarlier(): Promise<void>;
 }) {
   const id = computer.id;
   const owner = companion?.id ?? null;
@@ -176,8 +178,8 @@ export function useRemoteDetailed({ client, computer, companion, chat, session, 
     const one = mine.find((p) => p.requestId === requestId);
     return one ? prompt(one) : null;
   });
-  const showInChat = useStableCallback((key: string) => setShown(key));
-  const [shown, setShown] = useState<string | null>(null);
+  const [shown, setShown] = useState<{ key: string; thread: boolean } | null>(null);
+  const showInChat = useStableCallback((key: string, thread: boolean = false) => setShown({ key, thread }));
 
   const detailed = useDetailedChat(
     {
@@ -205,6 +207,7 @@ export function useRemoteDetailed({ client, computer, companion, chat, session, 
       keyOf: (job) => jobKeyThere(job, id),
       openSession,
       showInChat,
+      loadEarlier: complete ? null : loadEarlier,
       nowLine,
       cardOf: noCard,
       summaryOf,
@@ -218,13 +221,6 @@ export function useRemoteDetailed({ client, computer, companion, chat, session, 
     scroller,
   );
   const shows = detailed.tab === 'messages';
-  // A message to show in the chat itself: once Messages is in front, and only for a moment.
-  useEffect(() => {
-    if (!shown || !shows) return;
-    const frame = requestAnimationFrame(() => scroller.current?.querySelector(`[data-chat-row="${CSS.escape(shown)}"]`)?.scrollIntoView({ block: 'center' }));
-    const timer = setTimeout(() => setShown(null), 1_500);
-    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
-  }, [shown, shows, scroller]);
   // Simple chat's one stream has everything in it, so reading its end reads every thread.
   const simpleFresh = simple && model ? Math.max(0, ...model.lastAt.values()) : 0;
   useReadAtEnd(scroller, active && connected && seen !== null && simpleFresh > (seen['thread:*'] ?? 0), simpleFresh, () => markSeen({ general: simpleFresh, 'thread:*': simpleFresh }));
@@ -232,6 +228,29 @@ export function useRemoteDetailed({ client, computer, companion, chat, session, 
   const root = shows ? detailed.root : null;
   const closeThread = useStableCallback(() => detailed.openThread(null));
   useThreadEscape(root !== null && active, closeThread);
+  const wide = usePreferences((s) => s.prefs.companionThreadWidth);
+  const fits = chatRoom({ room, thread: root === null ? null : wide, canvas: null });
+  /** Messages shows: not another tab, nor a thread in its place. */
+  const showChat = !detailed.value || (shows && (root === null || (fits.beside && !detailed.full)));
+  // A message to show in the chat itself: once Messages is in front, and only for a moment. Behind the thread that opened
+  // with it, it waits for you to come back; an open thread that covers a message of the chat itself closes.
+  useEffect(() => {
+    if (!shown || !shows) return;
+    if (!showChat) {
+      if (!shown.thread) closeThread();
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const view = scroller.current;
+      const row = view?.querySelector<HTMLElement>(`[data-chat-row="${CSS.escape(shown.key)}"]`);
+      if (!view || !row) return;
+      row.scrollIntoView({ block: 'center' });
+      // One longer than the view shows its end, where its thread's line is.
+      if (shown.thread && row.offsetHeight > view.clientHeight) view.scrollTop += row.getBoundingClientRect().bottom - view.getBoundingClientRect().bottom + 28;
+    });
+    const timer = setTimeout(() => setShown(null), 1_500);
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
+  }, [shown, shows, showChat, scroller, closeThread]);
   const to = detailed.to === TO_COMPANION ? null : detailed.to;
   const toRaw = to === null ? null : (known?.raw.get(to) ?? null);
   const destination = toRaw === null ? undefined : list?.sessions.find((one) => one.id === toRaw);
@@ -251,7 +270,6 @@ export function useRemoteDetailed({ client, computer, companion, chat, session, 
     };
   }, [client, id, queueId, session.id]);
   const askOf = useJobAsks();
-  const wide = usePreferences((s) => s.prefs.companionThreadWidth);
 
   if (!companion || !known || !model || !owner) return null;
   const canvasName = companion.canvasName;
@@ -260,7 +278,6 @@ export function useRemoteDetailed({ client, computer, companion, chat, session, 
     ? { icon: <CanvasIcon name={canvasName} icon={null} size={16} />, name: canvasName, changes: canvasChangesOf(items, { id: canvasName, name: canvasName }), onOpen: null, onShow: null }
     : null;
   const simpleJobs: RemoteSimpleJobs = { model: known, queued: model.asks.queued, openSession };
-  const fits = chatRoom({ room, thread: root === null ? null : wide, canvas: null });
   const out = {
     /** Null in Simple chat, which draws the same conversation as one stream. */
     value: detailed.value,
@@ -268,16 +285,15 @@ export function useRemoteDetailed({ client, computer, companion, chat, session, 
     model,
     threadJobs: known.threadJobs,
     rows: model.main,
-    /** Messages shows: not another tab, nor a thread in its place. */
-    showChat: !detailed.value || (shows && (root === null || (fits.beside && !detailed.full))),
+    showChat,
     divider: detailed.divider,
-    flash: shown,
+    flash: showChat ? (shown?.key ?? null) : null,
     /** The chat's reply streams in a thread, not here. */
     elsewhere: detailed.value !== null && model.live !== null,
     roots: detailed.roots,
     root,
     openThread: detailed.openThread,
-    tabs: detailed.value && <CompanionTabs chat={chat} tab={detailed.tab} waiting={waitingCount(detailed.value.waiting)} onTab={detailed.setTab} />,
+    tabs: detailed.value && <CompanionTabs chat={chat} tab={detailed.tab} waiting={detailed.value.waiting} onTab={detailed.setTab} />,
     view: detailed.value && !shows && (
       <div className="@container flex min-h-0 min-w-0 flex-1 flex-col" data-companion-view={detailed.tab}>
         <WaitingView hidden={detailed.tab !== 'waiting'} />

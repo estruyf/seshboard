@@ -1,4 +1,4 @@
-import { waitingCount } from '@seshboard/protocol/client';
+import { needsYouLabel, waitingCount } from '@seshboard/protocol/client';
 import { SmallFace, useJobLine } from './threadParts.tsx';
 import { useDetailed } from './DetailedChatContext.ts';
 
@@ -8,7 +8,7 @@ function useWorkingJob() {
   return [...jobs.values()].filter((job) => job.state === 'running').sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1))[0];
 }
 
-/** Above the message box while it or one of its sessions works, or something waits on you: who does what, and how much waits. */
+/** Above the message box while it or one of its sessions works, or something needs you: who does what, and how much waits for your answer. */
 export function WorkingLine({ working }: { working: boolean }) {
   const chat = useDetailed();
   const job = useWorkingJob();
@@ -35,7 +35,7 @@ export function WorkingLine({ working }: { working: boolean }) {
       )}
       {waiting > 0 && (
         <button type="button" onClick={() => chat.openWaiting()} className="ml-auto shrink-0 rounded-md px-1.5 font-semibold text-warn hover:bg-border/45" data-working-waiting={waiting}>
-          {waiting} waiting on you
+          {needsYouLabel(waiting)}
         </button>
       )}
     </div>

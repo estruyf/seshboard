@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { COMPANION_TABS, doneKey, followsThread, freshReplies, isQueuedJob, replyingIn, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_THREADS, REMOTE_FEATURE_MARK_UNREAD, type CompanionTab, type PermissionDecision, type QuestionAction, type QuestionReply, type RemoteCompanionCard, type RemotePrompt, type RemoteSessions, type ThreadJob, type WaitingItem, type WaitingList } from '@seshboard/protocol/remote-client';
+import { chatNews, chatRowOf, COMPANION_TABS, doneKey, followsThread, freshReplies, isQueuedJob, newsMarks, nextNews, placeOfWaiting, replyingIn, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_THREADS, REMOTE_FEATURE_MARK_UNREAD, type ChatNews, type CompanionTab, type NewsMarks, type PermissionDecision, type QuestionAction, type QuestionReply, type RemoteCompanionCard, type RemotePrompt, type RemoteSessions, type ThreadJob, type WaitingItem, type WaitingList } from '@seshboard/protocol/remote-client';
 import { threadJobs, type Results } from '../lib/chatItems.ts';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { companionJobs, companionWaiting, type CompanionJob } from '../lib/companionWork.ts';
@@ -12,6 +12,10 @@ import { useCompanionSeen } from './useCompanionSeen.ts';
 
 /** The thread each companion's chat had open when you went on to one of its sessions, so going back lands in it. */
 const OPEN_THREADS = new Map<string, string>();
+
+/** What you hid of the pill over Messages, and where you have been with it, by companion: for as long as the app is open. */
+const NEWS_MARKS = new Map<string, { hidden: NewsMarks; been: NewsMarks }>();
+const NO_MARKS: { hidden: NewsMarks; been: NewsMarks } = { hidden: {}, been: {} };
 
 /** A companion's chat in Detailed on the phone: what its tabs, its threads and its cards read and do. */
 export interface PhoneDetailed {
@@ -58,6 +62,22 @@ export interface PhoneDetailed {
   readEnd(): void;
   /** Goes to a message, in its thread or in the chat. */
   jump(key: string): void;
+  /** What Messages has for you, in the order `goToNews` goes through it. */
+  news: readonly ChatNews[];
+  /** What you hid of it. */
+  hidden: NewsMarks;
+  /** Hides it until something newer comes in. */
+  hideNews(): void;
+  /** Goes to the next of `among`: Messages at its message, with its thread open at the first new reply. */
+  goToNews(among: readonly ChatNews[]): void;
+  /** Goes to the message an item of Waiting came from, with its thread open. */
+  goTo(item: WaitingItem): void;
+  /** Whether `goTo` has a message to go to, and whether that has a thread. */
+  placeOf(item: WaitingItem): 'thread' | 'message' | null;
+  /** The message `goTo` looks for is in the part that isn't loaded yet, which loads now. */
+  finding: boolean;
+  /** The message a thread was opened from that way: Messages shows it behind the thread, and marks it once you are back. */
+  landed: string | null;
   /** The first line of what a message says, for a link to it. */
   lineOf(key: string): string;
   /** The row a jump went to, for a moment. */
@@ -101,7 +121,7 @@ const PUT_OFF = 'The user dismissed this. Go on without an answer, or ask again 
  * before `REMOTE_FEATURE_COMPANION_THREADS` has the same view, without a time in Later, Edit and Following. Null for a
  * session that isn't a companion's chat. `simple`: it shows as one stream, so reading its end reads every thread.
  */
-export function usePhoneDetailed({ client, features, companion, sessions, rows, results, timeOf, loaded, working, cards, now, simple, onOpenSession }: {
+export function usePhoneDetailed({ client, features, companion, sessions, rows, results, timeOf, loaded, working, cards, now, simple, onOpenSession, hasMore, onOlder }: {
   client: Client;
   features: readonly string[];
   companion: ListedCompanion | null;
@@ -117,6 +137,9 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
   now: number;
   simple: boolean;
   onOpenSession: ((sessionId: string) => void) | undefined;
+  /** The conversation has a part before this one, and what loads it. */
+  hasMore: boolean;
+  onOlder(): Promise<void>;
 }): PhoneDetailed | null {
   const has = (feature: string) => features.includes(feature);
   const { seen, markSeen } = useCompanionSeen(client, features, companion);
@@ -163,6 +186,37 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
     const timer = setTimeout(() => setFlash(null), 1_500);
     return () => clearTimeout(timer);
   }, [flash]);
+
+  const [marks, setMarksState] = useState(() => (companion && NEWS_MARKS.get(companion.key)) || NO_MARKS);
+  const [landed, setLanded] = useState<string | null>(null);
+  useEffect(() => {
+    if (landed === null || root !== null || tab !== 'messages') return;
+    setLanded(null);
+    setFlash(landed);
+  }, [landed, root, tab]);
+  // What you go to can be in the part that isn't loaded yet: earlier parts load until its message is here.
+  const [looking, setLooking] = useState<WaitingItem | null>(null);
+  const loadingOlder = useRef(false);
+  const [loads, setLoads] = useState(0);
+  const arrive = useRef<(item: WaitingItem) => void>(() => {});
+  useEffect(() => {
+    if (!looking || !model || !loaded) return;
+    if (hasMore && !placeOfWaiting(model, looking)) {
+      if (!client) return void (setLooking(null), toast('Not connected', { tone: 'error' }));
+      // One part at a time, also when a message comes in meanwhile.
+      if (loadingOlder.current) return;
+      loadingOlder.current = true;
+      onOlder()
+        .catch((error: Error) => (setLooking(null), toast(error.message, { tone: 'error' })))
+        .finally(() => {
+          loadingOlder.current = false;
+          setLoads((n) => n + 1);
+        });
+      return;
+    }
+    setLooking(null);
+    arrive.current(looking);
+  }, [looking, model, loaded, hasMore, loads]);
 
   if (!companion || !model || !waiting) return null;
   const threads = has(REMOTE_FEATURE_COMPANION_THREADS);
@@ -229,6 +283,36 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
     const thread = model.asks.threads.get(key);
     return thread ? followsThread(thread, companion.follows?.[key]) : true;
   };
+  const freshOf = (key: string) => {
+    const thread = model.asks.threads.get(key);
+    return thread && seen && THREADS_SEEN in seen && follows(key) ? freshReplies(thread, threadSeen(key, seen)) : 0;
+  };
+  const news = simple || !known ? [] : chatNews({ ...model, waiting, seenAt: (key) => (THREADS_SEEN in seen! && follows(key) ? threadSeen(key, seen!) : Infinity), complete: !hasMore });
+  const setMarks = (next: typeof marks) => {
+    NEWS_MARKS.set(companion.key, next);
+    setMarksState(next);
+  };
+  /** Shows a message in Messages, and its thread over it: at the first new reply, else at what waits. */
+  const show = (place: { key: string; thread: string | null }, waits: WaitingItem | null) => {
+    if (place.thread === null) return jump(place.key);
+    setTab('messages');
+    setLanded(chatRowOf(model, new Map(model.main.map((one, i) => [one.key, i])), place.thread));
+    openThread(place.thread);
+    // At a question nothing newer follows; anything else that waits is at the thread's end, where it opens.
+    if (waits?.kind === 'question' && place.key !== place.thread && !freshOf(place.thread)) setFlash(place.key);
+  };
+  const hasMessage = (item: WaitingItem) => item.kind !== 'own' && item.kind !== 'suggestion';
+  const goTo = (item: WaitingItem) => {
+    const place = placeOfWaiting(model, item);
+    if (place) return show(place, item);
+    if (hasMore && hasMessage(item)) {
+      setTab('messages');
+      return setLooking(item);
+    }
+    if (item.job) return openSession(item.job);
+    toast('That message is no longer in this chat');
+  };
+  arrive.current = goTo;
   return {
     companion,
     client,
@@ -262,10 +346,7 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
     openSession,
     follows,
     setFollow: threads ? (key, follow) => void ask((c) => c.call('companion.follow', { id: companion.id, root: key, follow })) : null,
-    freshOf: (key) => {
-      const thread = model.asks.threads.get(key);
-      return thread && seen && THREADS_SEEN in seen && follows(key) ? freshReplies(thread, threadSeen(key, seen)) : 0;
-    },
+    freshOf,
     divider: divider?.place === place ? divider : null,
     readEnd: () => {
       if (!known || document.visibilityState !== 'visible') return;
@@ -276,6 +357,23 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
       else if (tab === 'messages') markSeen({ [CHAT_SEEN]: model.lastAt.get(CHAT_SEEN) ?? 0 });
     },
     jump,
+    news,
+    hidden: marks.hidden,
+    hideNews: () => setMarks({ ...marks, hidden: newsMarks(news) }),
+    goToNews: (among) => {
+      const step = nextNews(among, marks.been);
+      if (!step) return;
+      setMarks({ ...marks, been: step.been });
+      if (step.next.row === null) goTo(step.next.waits!);
+      else show(step.next, step.next.waits);
+    },
+    goTo,
+    placeOf: (item) => {
+      const place = placeOfWaiting(model, item);
+      return place ? (place.thread === null ? 'message' : 'thread') : hasMore && hasMessage(item) ? 'message' : null;
+    },
+    finding: looking !== null,
+    landed,
     lineOf: (key) => firstLineOf(model.rootRow(key)),
     flash,
     question,

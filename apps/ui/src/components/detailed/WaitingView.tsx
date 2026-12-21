@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Clock } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, MessagesSquare } from 'lucide-react';
 import { laterCount, laterTime, type AskedHere, type HandledQuestion, type WaitingItem } from '@seshboard/protocol/client';
 import { shortAge } from '../../lib/format.ts';
 import { matches } from '../../lib/shortcuts.ts';
@@ -73,13 +73,6 @@ export function WaitingView({ hidden }: { hidden: boolean }) {
     if (opened === item.key) setPicked(undefined);
     go(next);
   };
-  const jump = (item: WaitingItem) => {
-    const row = askedOf(chat.model.asked, item)?.key;
-    if (item.kind === 'question' && row) chat.jump(row);
-    else if (item.job) chat.openJobThread(item.job);
-    else chat.jump(item.kind === 'card' ? `companion-card:${item.id}` : item.id);
-  };
-
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || inField(event.target)) return;
     if (matches(event.nativeEvent, 'sidebar.undo')) {
@@ -113,7 +106,7 @@ export function WaitingView({ hidden }: { hidden: boolean }) {
       // Picked.
     } else if (event.key === 'Enter' && isOpen && target.matches('[data-waiting-row], [data-question-ask]')) {
       // ⏎ sends what you picked; with nothing picked it takes you to where it was asked.
-      if (!(item.kind === 'question' && handle.current?.send())) jump(item);
+      if (!(item.kind === 'question' && handle.current?.send())) chat.goTo(item);
     } else return;
     event.preventDefault();
   };
@@ -128,7 +121,7 @@ export function WaitingView({ hidden }: { hidden: boolean }) {
       onToggle={() => mode === 'feed' && setPicked(opened === item.key ? null : item.key)}
       onResolve={() => resolve(item)}
       onLater={chat.putOff ? (at) => setLaterFor({ item, ...at }) : null}
-      onJump={() => jump(item)}
+      onJump={() => chat.goTo(item)}
     >
       {(mode === 'focus' || opened === item.key) && <WaitingBody item={item} handle={handle} />}
     </WaitingRow>
@@ -223,11 +216,12 @@ function askedOf(asked: ReadonlyMap<string, readonly AskedHere[]>, item: Waiting
   return null;
 }
 
-/** One thing that waits: the round box resolves it, its line opens it, and what it wants is at the end. */
+/** One thing that waits: the round box resolves it, its line opens it here, what it wants is at the end, and beside it the way to the message it came from. */
 function WaitingRow({ item, open, tabbable, onFocus, onToggle, onResolve, onLater, onJump, children }: { item: WaitingItem; open: boolean; tabbable: boolean; onFocus(): void; onToggle(): void; onResolve(): void; onLater: ((at: { x: number; y: number }) => void) | null; onJump(): void; children: ReactNode }) {
   const chat = useDetailed();
   const job = item.job ? chat.jobs.get(item.job) : undefined;
   const source = job?.title ?? chat.companion.name;
+  const place = chat.placeOf(item);
   return (
     <li className={`min-w-0 rounded-xl border border-border bg-card ${open ? '' : 'has-[[data-waiting-row]:hover]:bg-border/45'}`} data-waiting-item={item.key} data-waiting-kind={item.kind} data-waiting-open={open || undefined}>
       <div className="flex min-w-0 items-center gap-2 pr-2 pl-3">
@@ -251,14 +245,16 @@ function WaitingRow({ item, open, tabbable, onFocus, onToggle, onResolve, onLate
             <ChevronRight size={13} aria-hidden className={`text-faint transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
           </span>
         </button>
+        {place && (
+          <Button variant="quiet" size="sm" icon={<MessagesSquare size={13} aria-hidden />} onClick={onJump} kbd={open ? '↵' : undefined} aria-label={`Go to ${place}: ${item.title}`} data-tooltip={place === 'thread' ? 'Its message in Messages, with its thread open' : 'Its message in Messages'} className="shrink-0" data-waiting-jump={item.key}>
+            <span className="@max-[560px]:hidden">Go to {place}</span>
+          </Button>
+        )}
       </div>
       {open && (
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 px-3 pb-3 @min-[560px]:pl-9" data-waiting-body={item.key}>
           {children}
           <div className="flex items-center gap-1.5 text-meta text-faint">
-            <Button variant="quiet" size="sm" onClick={onJump} kbd="↵" data-waiting-jump={item.key}>
-              {item.job && item.kind !== 'question' ? 'Show in thread' : 'Show message'}
-            </Button>
             {onLater && item.kind !== 'question' && (
               <Button
                 variant="quiet"

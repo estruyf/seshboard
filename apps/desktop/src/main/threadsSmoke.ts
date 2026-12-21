@@ -238,7 +238,7 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     const asked = `${chat}?.querySelector('[data-message-frame="chat"] [data-question-ask]')`;
     if (!(await waitInPage(win, `[...(${asked}?.querySelectorAll('[data-question-choice]') ?? [])].map((c) => c.dataset.questionChoice).join() === 'Tuesday,Thursday' && ${asked}.innerText.includes('Recommended') && ${asked}.innerText.includes('The library is open late')`, 8_000))) return `its question shows no card in Messages (${await text(asked)})`;
     const count = `${chat}?.querySelector('[data-companion-tab="waiting"] [data-waiting-count]')?.dataset.waitingCount ?? '0'`;
-    if (!(await waitInPage(win, `(${count}) === '1'`, 3_000))) return `Waiting on you counts ${String(await js(win, count))}, not its one question`;
+    if (!(await waitInPage(win, `(${count}) === '2'`, 3_000))) return `Waiting on you counts ${String(await js(win, count))}, not its question and its session to look at`;
     await deps.shotBoth('detailed-question');
     if (!(await tab('waiting'))) return 'Waiting on you did not open';
     const waiting = `${chat}?.querySelector('[data-waiting-view]')`;
@@ -262,7 +262,7 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     if (!(await waitInPage(win, `!!document.querySelector('[data-later-menu] [data-later-choice="hour"]')`, 3_000))) return 'H did not offer the times of Later';
     await deps.shot('detailed-later-menu.png');
     await js(win, `document.querySelector('[data-later-menu] [data-later-choice="hour"]').click()`);
-    if (!(await waitInPage(win, `(${count}) === '0'`, 5_000))) return 'a question put off still counts under Waiting on you';
+    if (!(await waitInPage(win, `(${count}) === '1'`, 5_000))) return 'a question put off still counts under Waiting on you';
     if (!(await tab('waiting'))) return 'Waiting on you did not open again';
     if (!(await waitInPage(win, `!${waiting}.querySelector('[data-waiting-kind="question"]') && ${waiting}.querySelector('[data-waiting-later-list]')?.dataset.waitingLaterList === '1'`, 3_000))) return `a question put off still waits (${await text(waiting)})`;
     await js(win, `${waiting}.querySelector('[data-waiting-later-list]').click()`);
@@ -274,7 +274,7 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     try {
       await deps.home();
       await js(win, `${row}.click()`);
-      if (!(await waitInPage(win, `(${count}) === '1' && !!${waiting}?.querySelector('[data-waiting-section="call"] [data-waiting-kind="question"] [data-waiting-back]')`, 8_000))) return `once its time has passed, it does not wait again (${await text(waiting)})`;
+      if (!(await waitInPage(win, `(${count}) === '2' && !!${waiting}?.querySelector('[data-waiting-section="call"] [data-waiting-kind="question"] [data-waiting-back]')`, 8_000))) return `once its time has passed, it does not wait again (${await text(waiting)})`;
     } finally {
       await js(win, `(() => { Date.now = window.__smokeNow; delete window.__smokeNow; })()`);
     }

@@ -9,14 +9,14 @@ import { useEngineConnection } from '../engine/useEngine.ts';
 interface CompanionReplyState {
   /** By chat: the message the keys highlight. */
   highlights: ReadonlyMap<string, string>;
-  /** A quote was clicked: scroll that chat to the item and flash it. */
-  jump: { sessionId: string; key: string; nonce: number } | null;
+  /** A quote was clicked: scroll that chat to the item and flash it. `thread`: its thread opens too, which can take the chat's place until you go back. */
+  jump: { sessionId: string; key: string; nonce: number; thread: boolean } | null;
   /** By chat: its replies sent straight to a session, oldest first. */
   relays: ReadonlyMap<string, readonly CompanionRelay[]>;
   /** By chat: the message you reply to, over its box until you send or cancel it. */
   replyTo: ReadonlyMap<string, ReplyTarget>;
   setHighlight(sessionId: string, key: string | null): void;
-  jumpTo(sessionId: string, key: string): void;
+  jumpTo(sessionId: string, key: string, thread?: boolean): void;
   jumped(): void;
   setRelays(sessionId: string, relays: readonly CompanionRelay[]): void;
   setReplyTo(sessionId: string, to: ReplyTarget | null): void;
@@ -36,7 +36,7 @@ export const useCompanionReplies = create<CompanionReplyState>()((set) => ({
   relays: new Map(),
   replyTo: new Map(),
   setHighlight: (sessionId, key) => set((s) => ({ highlights: key ? new Map(s.highlights).set(sessionId, key) : without(s.highlights, sessionId) })),
-  jumpTo: (sessionId, key) => set({ jump: { sessionId, key, nonce: ++jumps } }),
+  jumpTo: (sessionId, key, thread = false) => set({ jump: { sessionId, key, nonce: ++jumps, thread } }),
   jumped: () => set({ jump: null }),
   setRelays: (sessionId, relays) => set((s) => ({ relays: new Map(s.relays).set(sessionId, relays) })),
   setReplyTo: (sessionId, to) => set((s) => ({ replyTo: to ? new Map(s.replyTo).set(sessionId, to) : without(s.replyTo, sessionId) })),

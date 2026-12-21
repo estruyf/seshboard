@@ -44,7 +44,7 @@ describe('companionIndicator', () => {
     expect(indicatorTip('Juno', own)).toBe('Juno · Has a question · 1 session running');
     const started = companionIndicator({ own: 'idle', started: ['needs-you', 'needs-you'] }, 'lively');
     expect(started.ring).toBe('needs-you');
-    expect(indicatorLabel('Juno', started)).toBe('Juno, Has a question, 2 waiting on you');
+    expect(indicatorLabel('Juno', started)).toBe('Juno, Has a question, 2 need you');
     const html = draw({ own: 'needs-you', started: [] });
     expect(html).toContain('border-warn');
     expect(html).toContain('data-companion-ring-pulse');
@@ -52,7 +52,7 @@ describe('companionIndicator', () => {
 
   it('counts what waits on you as its tab does, over the sessions it runs, in the attention colour', () => {
     const i = companionIndicator({ own: 'unread', started: ['running', 'running'], waits: 3 }, 'lively');
-    expect(i).toMatchObject({ ring: 'needs-you', count: 3, unread: true, words: ['Has a question', '3 waiting on you', '2 sessions running', 'new reply'] });
+    expect(i).toMatchObject({ ring: 'needs-you', count: 3, unread: true, words: ['Has a question', '3 need you', '2 sessions running', 'new reply'] });
     const html = draw({ own: 'unread', started: [], waits: 1 });
     expect(html).toContain('data-companion-count="1"');
     expect(html).toContain('bg-warn');

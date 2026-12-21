@@ -1,4 +1,4 @@
-import { panelStateLine, type CompanionAnimations, type NamedCompanion } from '@seshboard/protocol/client';
+import { needsYouLabel, panelStateLine, type CompanionAnimations, type NamedCompanion } from '@seshboard/protocol/client';
 import type { RowStatus } from '../../state/sidebarRows.ts';
 
 /*
@@ -33,7 +33,7 @@ export interface IndicatorSignals {
   own: RowStatus | undefined;
   /** The statuses of the sessions it started. */
   started: ReadonlyArray<RowStatus | undefined>;
-  /** How many things wait on you (`waitingCount`), as its Waiting on you tab counts them; missing: only what the statuses say. */
+  /** How many things wait on you (`waitingCount`), as Needs your call lists them; missing: only what the statuses say. */
   waits?: number;
   /** Its session is starting. */
   starting?: boolean;
@@ -70,7 +70,7 @@ export function companionIndicator(signals: IndicatorSignals, mode: CompanionAni
   const words: string[] = [];
   if (needsYou) {
     words.push(panelStateLine('question', 0, false));
-    if (waits > 1) words.push(`${waits} waiting on you`);
+    if (waits > 1) words.push(needsYouLabel(waits));
   } else if (signals.own === 'error' || signals.failed) words.push(panelStateLine('error', 0, false));
   else if (working) words.push(panelStateLine(signals.looking && !signals.starting && signals.own !== 'running' && !running ? 'looking' : 'working', 0, false));
   if (running > 0) words.push(`${plural(running, 'session', 'sessions')} running`);

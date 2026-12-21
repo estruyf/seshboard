@@ -168,6 +168,7 @@ const PLANS: Record<string, Plan> = {
   'ask-session': 'here',
   'prompt-previous': 'here',
   'prompt-next': 'here',
+  'companion-news': 'here',
   'remember-this': 'here',
   'quote-in-reply': 'here',
   'read-last-reply': 'here',

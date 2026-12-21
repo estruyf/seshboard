@@ -380,6 +380,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | R | Reply in thread (in a companion's chat, with a message highlighted and the message box empty; Opens the message's thread, with the text cursor in its box) |
 | ⌥↑ or K | Previous thread (in a companion's chat, in the order of its messages; K outside a text field; ⌥↑ in the thread's message box while it is empty) |
 | ⌥↓ or J | Next thread (in a companion's chat, in the order of its messages; J outside a text field; ⌥↓ in the thread's message box while it is empty) |
+| ⌥⇧↓ | Next thread with something new (in a companion's chat, with the message box empty; What needs your answer first, then new replies, each from the newest message up) |
 
 **Permissions and questions**
 
