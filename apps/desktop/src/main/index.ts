@@ -18577,6 +18577,8 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     }
     await js("document.querySelector('[data-close-settings]')?.click()");
     if (added) await removeProjectInProjects(win, repo);
+    // New session forgets the folder too: it reopens on the last one picked, and later steps would find it on one that is gone.
+    engine.send({ type: 'smokeProject', path: repo, add: false });
     rmSync(folder, { recursive: true, force: true });
     try {
       rmSync(parent, { recursive: true, force: true });
