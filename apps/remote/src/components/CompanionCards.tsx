@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Moon } from 'lucide-react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { ChevronDown, Lightbulb, Moon } from 'lucide-react';
 import type { RemoteCardAction, RemoteCompanionCard, RemoteDuty, RemoteDutyRun } from '@seshboard/protocol/remote-client';
 import { phoneButtons, phoneCards, proposalOf, tryHeader, tryLine, type PhoneProposal } from '../lib/companionCards.ts';
 import type { Client as MaybeClient } from './Connected.tsx';
@@ -32,6 +32,29 @@ export function usePhoneCards(client: MaybeClient, companionId: string | null, o
     };
   }, [client, companionId, on]);
   return cards;
+}
+
+/**
+ * On a phone, a companion's suggestions and cards folded into one line over its messages (`phoneWaitingLine`). A tap
+ * opens them under it, in a part that scrolls by itself, and another folds them again.
+ */
+export function PhoneWaitingFold({ name, line, children }: { name: string; line: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className="border-b border-border px-3" data-remote-companion-fold={open ? 'open' : 'folded'}>
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls={open ? id : undefined} aria-label={`From ${name}: ${line}`} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-left text-ui active:bg-selected" data-remote-companion-fold-toggle>
+        <Lightbulb className="size-4 shrink-0 text-link" aria-hidden />
+        <span className="min-w-0 flex-1 truncate text-text">{line}</span>
+        <ChevronDown className={`size-4 shrink-0 text-faint transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
+      </button>
+      {open && (
+        <div id={id} className="flex max-h-[55vh] flex-col gap-2 overflow-y-auto overscroll-contain pb-3">
+          {children}
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** The cards in a companion's chat, newest first: its brief from today, and what waits for you. */

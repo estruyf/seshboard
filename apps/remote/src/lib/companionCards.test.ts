@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RemoteCompanionCard } from '@seshboard/protocol/remote-client';
-import { phoneButtons, phoneCards, proposalOf, STRIP_CARDS, tryHeader, tryLine } from './companionCards.ts';
+import { phoneButtons, phoneCards, phoneWaitingLine, proposalOf, STRIP_CARDS, tryHeader, tryLine } from './companionCards.ts';
 
 const H = 3_600_000;
 const NOW = 100 * H;
@@ -40,5 +40,17 @@ describe('proposals and buttons', () => {
     expect(tryHeader({ tokens: 9_000, ms: 14_200 })).toBe('Try run · just now · 9k tokens · 14s');
     expect(tryLine({ result: 'found', card: { title: 'Two invoices', line: 'Acme replied.' }, summary: '' })).toEqual({ title: 'Two invoices', line: 'Acme replied.' });
     expect(tryLine({ result: 'nothing', summary: '' }).line).toBe('Nothing new. You would get no message.');
+  });
+});
+
+describe('phoneWaitingLine', () => {
+  it('says what the only one says, on one line', () => {
+    expect(phoneWaitingLine([{ text: 'Update the packages?\nThree are behind.' }], [])).toBe('Update the packages?');
+    expect(phoneWaitingLine([], [{ title: 'Your brief' }])).toBe('Your brief');
+  });
+  it('counts several, and is null with none', () => {
+    expect(phoneWaitingLine([{ text: 'a' }, { text: 'b' }], [{ title: 'c' }])).toBe('2 suggestions · 1 card');
+    expect(phoneWaitingLine([], [{ title: 'c' }, { title: 'd' }])).toBe('2 cards');
+    expect(phoneWaitingLine([], [])).toBeNull();
   });
 });

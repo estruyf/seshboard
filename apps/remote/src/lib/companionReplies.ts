@@ -40,6 +40,7 @@ export {
   phoneMessageHeaders,
   phoneHeaderChips,
   phoneTrayNews,
+  phoneTrayStates,
 } from '@seshboard/protocol/remote-client';
 
 /** A chip's state dot, in the state colours. */

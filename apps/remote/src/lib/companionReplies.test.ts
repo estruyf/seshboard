@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { companionPhoneJobs, phoneJobSteps, phoneMoveOn, phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneSeenThrough, phoneTrayNews, phoneMessageHeaders, phoneHeaderChips, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, questionJob, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { companionPhoneJobs, phoneJobSteps, phoneMoveOn, phoneKeyOf, phoneStartedLine, phoneCardLine, phoneJobsMentioned, phoneThreadSend, phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneSeenThrough, phoneTrayNews, phoneTrayStates, phoneMessageHeaders, phoneHeaderChips, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, questionJob, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -410,5 +410,13 @@ describe('the job in a message’s header and the tray’s dots on the phone (bo
     const news = phoneTrayNews(jobs, new Map([['a', 10], ['b', 30]]), { a: 10 });
     expect([...news.jobs]).toEqual(['b']);
     expect([...news.states]).toEqual(['review']);
+  });
+});
+
+describe('phoneTrayStates', () => {
+  const none = { 'needs-you': 0, running: 0, review: 0, 'follow-up': 0, done: 0 };
+  it('shows only the states with something in them, in the tray’s order', () => {
+    expect(phoneTrayStates({ ...none, done: 2, review: 9, 'needs-you': 1 })).toEqual(['needs-you', 'review', 'done']);
+    expect(phoneTrayStates(none)).toEqual([]);
   });
 });

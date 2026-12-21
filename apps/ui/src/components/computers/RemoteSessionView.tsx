@@ -11,6 +11,7 @@ import { useDrafts } from '../../state/draftsStore.ts';
 import { askThrough, closeAsk, newAskThread, openAskThrough, pickAskThread, retryAskThrough, useAsk, useSessionAsk, type AskBackend } from '../../state/askStore.ts';
 import { useRightPanel, useRightTab, useSidePanelFull } from '../../state/rightPanelStore.ts';
 import { panelWidthFor, rightPanel } from '../ask/askWidth.ts';
+import { CHAT_COLUMN, COMPANION_CHAT_INSET, COMPANION_SCROLL } from '../transcript/chatColumn.ts';
 import { ToolRail, useRailItems, type RailButton, type RailItem } from '../transcript/ToolRail.tsx';
 import { railEntries, railLabel, railStep, railToolState, type RailAvailable, type RailToolId } from '../transcript/toolRail.ts';
 import { RAIL_ICONS } from '../transcript/railIcons.tsx';
@@ -102,6 +103,7 @@ import { MessageToolbar, REVEAL_IN_REPLY_ROW } from '../transcript/messageAction
 import { unquoteMarkdown } from '../transcript/unquote.ts';
 import { readableTurns, readReply } from '../transcript/readReply.ts';
 import { ReadMode } from '../readMode/ReadMode.tsx';
+import { RemoteFileLinksProvider } from '../transcript/FileLink.tsx';
 import { RemoteFileContext, type RemoteFileSession } from '../filePreview/remotePreview.ts';
 import { useRememberLayer } from '../memory/RememberLayer.tsx';
 import { appendQuote, appendText, applyEdit, editKey } from '../composer/editing.ts';
@@ -276,7 +278,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const runState = ownRun ?? stepOf?.state ?? null;
   const runNow = useNow(!!runState && runIsActive(runState));
   const takesPipelines = computer.features.includes(REMOTE_FEATURE_PIPELINES);
-  // Paths in the conversation preview the file through that computer, which gives only files the session made.
+  // Paths in the conversation preview the file through that computer, which gives only files of its project and files it made.
   const readsFiles = computer.features.includes(REMOTE_FEATURE_FILES);
   const fileSession = useMemo<RemoteFileSession | null>(() => (readsFiles ? { computerId: id, sessionId: session.id } : null), [readsFiles, id, session.id]);
   const [pipelines, setPipelines] = useState<RemotePipeline[]>([]);
@@ -632,6 +634,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   return (
     <VisualHostContext.Provider value={visualHost}>
     <RemoteFileContext.Provider value={fileSession}>
+    <RemoteFileLinksProvider computerId={id} sessionId={session.id}>
       <div className="flex h-full min-h-0" style={computerTint(computer.color)} data-current-session={rowId} data-remote-session={session.id} data-remote-computer={id} data-remote-unread={session.unread || undefined} data-drop-zone>
       {/* `@container`: the header compacts itself when the pane is narrow. The rail of tools sits beside it, as in a session here. */}
       <div className="@container flex min-w-0 flex-1 flex-col">
@@ -694,7 +697,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         <RemoteTriggerOriginBar origin={triggerOriginOf(session.trigger)} />
 
         {/* The conversation and the message box, with the side panel (Changes, Browser, Ask) on the right. */}
-        <div ref={bodyRef} className="flex min-h-0 flex-1">
+        <div ref={bodyRef} className={`flex min-h-0 flex-1 ${inbox ? COMPANION_CHAT_INSET : ''}`}>
         {!conversationHidden && inbox?.panes}
         <div className={`min-w-0 flex-1 flex-col ${conversationHidden || (inbox && !inbox.showChat) ? 'hidden' : 'flex'}`}>
         {inbox?.header}
@@ -717,11 +720,11 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           onClick={openLink}
           role="region"
           aria-label="Conversation"
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+          className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto ${inbox ? COMPANION_SCROLL : ''}`}
           data-transcript
         >
           <TurnMetaContext.Provider value={turnMeta}>
-          <div className="mx-auto grid max-w-3xl grid-cols-[minmax(0,1fr)] gap-3 px-6 pt-3 pb-6">
+          <div className={`grid ${CHAT_COLUMN} grid-cols-[minmax(0,1fr)] gap-3 pt-3 pb-6`} data-chat-list>
             {error && <Notice tone="error">{error}</Notice>}
             {!loaded && !error && (
               <p className="p-8 text-center text-ui text-muted" role="status">
@@ -953,6 +956,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       </div>
       <ToolRail items={railItems} />
       </div>
+    </RemoteFileLinksProvider>
     </RemoteFileContext.Provider>
     </VisualHostContext.Provider>
   );

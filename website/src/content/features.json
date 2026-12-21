@@ -2348,7 +2348,7 @@
     },
     {
       "id": "feature:computer-session-files",
-      "name": "Preview a file a session on another computer wrote, from its path in the conversation",
+      "name": "Preview a file of a session on another computer, here or on your phone, from its path in the conversation: a file in its project (also by a relative path, with a line, and other text files) or one the session wrote, never one git ignores or that usually holds secrets",
       "page": "other-computers"
     },
     {
@@ -6333,7 +6333,7 @@
     },
     {
       "id": "feature:remote-companions",
-      "name": "Remote: companions in a strip on the phone's Home and a group in the drawer, with what needs you counted; a tap opens its chat, whose menu has Rename, Pause and Notes; Needs you cards and sessions it started name it; Message and Go to in the palette",
+      "name": "Remote: companions in a strip on the phone's Home and a group in the drawer, with what needs you counted; a tap opens its chat, whose menu has Activity, Rename, Pause and Notes and whose messages have the room (its suggestions and cards folded into one line that opens them, the job counts on one line, each message's actions as icons beside its time); Needs you cards and sessions it started name it; Message and Go to in the palette",
       "page": "remote-access"
     },
     {
@@ -6368,7 +6368,7 @@
     },
     {
       "id": "feature:companion-activity",
-      "name": "A companion's Activity above its chat: the sessions and orchestrators it started and how each is doing, the questions waiting for you, and its tokens today and this week; on the phone in a bar that opens a sheet",
+      "name": "A companion's Activity above its chat: the sessions and orchestrators it started and how each is doing, the questions waiting for you, and its tokens today and this week; on the phone in the chat's ⋯ menu",
       "page": "companions/jobs"
     },
     {

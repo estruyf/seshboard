@@ -55,6 +55,38 @@ describe('parseMarkdown', () => {
     });
   });
 
+  it('takes everything with the shape of a path when the computer says which ones open', () => {
+    const asks = (text: string) => parseMarkdown(text, { asks: true });
+    expect(asks('Klaar: `coach/ride.zwo`, `src/a.ts:12` in /a/b.zwo:3.')).toEqual([
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', text: 'Klaar: ' },
+          { type: 'file', path: 'coach/ride.zwo', code: true },
+          { type: 'text', text: ', ' },
+          { type: 'file', path: 'src/a.ts', code: true, text: 'src/a.ts:12' },
+          { type: 'text', text: ' in ' },
+          { type: 'file', path: '/a/b.zwo', code: false, text: '/a/b.zwo:3' },
+          { type: 'text', text: '.' },
+        ],
+      },
+    ]);
+    expect(asks('[the plan](docs/plan.md) [site](https://x.dev/a.md) [js](javascript:alert(1)) `npm test`')[0]).toEqual({
+      type: 'paragraph',
+      children: [
+        { type: 'file', path: 'docs/plan.md', code: false, link: [{ type: 'text', text: 'the plan' }] },
+        { type: 'text', text: ' ' },
+        { type: 'link', href: 'https://x.dev/a.md', children: [{ type: 'text', text: 'site' }] },
+        { type: 'text', text: ' ' },
+        { type: 'link', href: null, children: [{ type: 'text', text: 'js' }] },
+        { type: 'text', text: ' ' },
+        { type: 'code', text: 'npm test' },
+      ],
+    });
+    // An older computer isn't asked: a relative path stays the code it was.
+    expect(parseMarkdown('`coach/ride.zwo`')).toEqual([{ type: 'paragraph', children: [{ type: 'code', text: 'coach/ride.zwo' }] }]);
+  });
+
   it('keeps raw HTML as text, inline and as a block', () => {
     expect(parseMarkdown('Hi <b>there</b> <script>alert(1)</script>')).toEqual([{ type: 'paragraph', children: [{ type: 'text', text: 'Hi <b>there</b> <script>alert(1)</script>' }] }]);
     expect(parseMarkdown('<div onclick="x()">block</div>')).toEqual([{ type: 'paragraph', children: [{ type: 'text', text: '<div onclick="x()">block</div>' }] }]);

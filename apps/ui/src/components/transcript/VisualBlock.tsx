@@ -78,7 +78,9 @@ function VisualFrame({ id, visual, title, sessionId }: { id: string; visual: Vis
   const latest = useRef({ themeNow, post, code: visual.code, sessionId, host });
   latest.current = { themeNow, post, code: visual.code, sessionId, host };
 
-  useEffect(() => {
+  // In the commit that puts the frame in the page: a frame whose process already runs says it is ready within a few
+  // milliseconds, and on a slow machine a passive effect came after that, so the visual was never sent its code.
+  useLayoutEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (!ref.current || event.source !== ref.current.contentWindow) return;
       const message = frameMessage(event.data);

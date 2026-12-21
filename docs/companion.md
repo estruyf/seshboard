@@ -192,7 +192,7 @@ The phone shows the same feed in the companion's chat.
 Companions are the first thing on the phone, because a companion is what you talk to when you are away from the computer.
 
 - **Home:** a Companions strip above the sessions (`Home.tsx`), one chip per companion with its state (idle, working, a question waiting). A badge counts its questions and new suggestions.
-- **The companion's chat:** tapping a chip opens its conversation, as a session opens today (`SessionView.tsx`), with the Activity feed above it in a bar that opens a sheet (as the orchestrator's overview does in `OrchestratorParts.tsx`).
+- **The companion's chat:** tapping a chip opens its conversation, as a session opens today (`SessionView.tsx`), with the Activity feed in its ⋯ menu, as a sheet (a wide screen has it in a bar above the conversation).
 - **Voice and photos:** the message box takes dictation, photos and files, as `session.send` already does.
 - **Suggestions:** each one is a card with Start, Not now and Never for this. Swipe right starts it, swipe left is Not now (`SwipeRow.tsx`).
 - **Questions:** a question from the companion or a session it started shows in Needs you (`NeedsYouCard.tsx`), with the companion's name.

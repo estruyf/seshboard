@@ -90,6 +90,7 @@ export const COMPUTER_METHODS = [
   'files.read',
   'session.commands',
   'files.image',
+  'files.resolve',
   'projects.clonePlan',
   'projects.clone',
   'projects.cancelClone',

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowLeft, Check, ChevronDown, ChevronUp, ArrowUpRight, Undo2 } from 'lucide-react';
 import { JOB_LANES, type CatchUp, type CompanionQuestion, type NamedCompanion } from '@seshboard/protocol/client';
 import { trayJobActions } from './companionTrayCards.ts';
@@ -15,8 +15,11 @@ import { SmallHead } from './CompanionReplyParts.tsx';
 import { jobCardLine, jobCardWord, startedLine, type StartedFrom } from './jobThread.ts';
 import { liveLine } from '@seshboard/protocol/client';
 import { useHosts } from '../../state/hostsStore.ts';
-import { chatSide, itemAt } from './companionChatLayout.ts';
+import { chatSide, COMPANION_COMPOSER_FOOT, itemAt } from './companionChatLayout.ts';
+import { ComposerTray } from '../composer/ComposerTray.tsx';
+import { useMinimal } from '../../state/preferencesStore.ts';
 import { threadBoundary } from './companionThreads.ts';
+import { CHAT_COLUMN, COMPANION_SCROLL } from '../transcript/chatColumn.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import { ClaudeIcon } from '../providers/ClaudeIcon.tsx';
 export { threadBeside, THREAD_SIDE_BY_SIDE } from './companionChatLayout.ts';
@@ -261,7 +264,7 @@ export function threadStepKey(event: KeyboardEvent<HTMLElement>, nav: CompanionO
  */
 function StartedByLine({ companion, from, onSee }: { companion: ThreadCompanion; from: StartedFrom | null; onSee(key: string): void }) {
   return (
-    <div className="mx-3 mb-1 flex min-w-0 shrink-0 items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--companion)_12%,transparent)] py-1 pr-1 pl-2 text-meta" style={companionColorVars(companion.color)} data-companion-tint data-job-thread-started={from?.key ?? ''}>
+    <div className="mb-1 flex min-w-0 items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--companion)_12%,transparent)] py-1 pr-1 pl-2 text-meta" style={companionColorVars(companion.color)} data-companion-tint data-job-thread-started={from?.key ?? ''}>
       <span className="relative size-4 shrink-0" aria-hidden>
         <CompanionAvatar companion={companion} state="default" size={16} labelled={false} />
       </span>
@@ -396,39 +399,63 @@ export function ThreadPane({
 }) {
   const nav = useContext(CompanionOverviewContext)?.nav;
   const summary = companion.started.find((s) => s.sessionId === job.id)?.summary;
+  const minimal = useMinimal();
+  // What sits above and below the messages doesn't scroll: it leaves the room their scrollbar takes, so all of it is one column.
+  const [gutter, setGutter] = useState(0);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el) setGutter(el.offsetWidth - el.clientWidth);
+  }, [scrollRef]);
+  const sees = (
+    <span className="truncate px-1.5 text-meta" data-job-thread-sees>
+      {companion.name} sees what you send here
+    </span>
+  );
   return (
     <aside
       aria-label={`Thread: ${job.title}`}
       onKeyDown={(event) => threadStepKey(event, nav)}
       className="relative flex min-w-0 flex-1 flex-col bg-bg"
+      style={{ '--thread-gutter': `${gutter}px` } as CSSProperties}
       data-companion-thread={job.id}
       data-companion-thread-mode={back ? 'replace' : 'beside'}
     >
       <ThreadHeader job={job} onOpenSession={onOpenSession} onClose={onClose} back={back} />
-      {summary && (
-        <section className="mx-3 mb-2 rounded-xl bg-profile-purple/10 p-3 text-ui" data-thread-summary>
-          <h3 className="flex items-center gap-1.5 text-meta font-semibold text-profile-purple uppercase">
-            <CompanionAvatar companion={companion} state="default" size={16} className="scale-[.875]" labelled={false} />
-            Where it stands · kept up to date by {companion.name}
-          </h3>
-          <ul className="mt-1 list-disc pl-5 break-words">{summary.lines.map((line, i) => <li key={i}>{line}</li>)}</ul>
-        </section>
-      )}
-      <StartedByLine companion={companion} from={from} onSee={onSee} />
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 pb-3" data-thread-history>{children}</div>
+      <div className="shrink-0 pr-[var(--thread-gutter)]">
+        <div className={CHAT_COLUMN} data-companion-thread-top>
+          {summary && (
+            <section className="mb-2 rounded-xl bg-profile-purple/10 p-3 text-ui" data-thread-summary>
+              <h3 className="flex items-center gap-1.5 text-meta font-semibold text-profile-purple uppercase">
+                <CompanionAvatar companion={companion} state="default" size={16} className="scale-[.875]" labelled={false} />
+                Where it stands · kept up to date by {companion.name}
+              </h3>
+              <ul className="mt-1 list-disc pl-5 break-words">{summary.lines.map((line, i) => <li key={i}>{line}</li>)}</ul>
+            </section>
+          )}
+          <StartedByLine companion={companion} from={from} onSee={onSee} />
+        </div>
+      </div>
+      <div ref={scrollRef} className={`min-h-0 flex-1 overflow-y-auto pb-3 ${COMPANION_SCROLL}`} data-thread-history>
+        <div className={CHAT_COLUMN} data-thread-column>{children}</div>
+      </div>
       {question && (
         // The foot of the thread, always in sight: a long plan scrolls in its own box.
-        <div className="-mb-1 max-h-[55%] shrink-0 overflow-y-auto px-3 pt-2 pb-1" data-companion-thread-question>
-          {question}
+        <div className={`-mb-1 max-h-[55%] shrink-0 overflow-y-auto pt-2 pb-1 ${COMPANION_SCROLL}`} data-companion-thread-question>
+          <div className={CHAT_COLUMN}>{question}</div>
         </div>
       )}
-      {upNext && <div className="shrink-0 px-3 pt-1">{upNext}</div>}
-      <div className="shrink-0 px-3 pt-1 pb-3" data-companion-thread-composer>
-        <SendToSwitch companion={companion} value={target} onChange={onTarget} />
-        {composer}
-        <p className="mt-1.5 px-1 text-meta text-muted" data-job-thread-sees>
-          {companion.name} sees what you send here
-        </p>
+      <div className="shrink-0 pr-[var(--thread-gutter)]">
+        {upNext && <div className={`${CHAT_COLUMN} pt-1`}>{upNext}</div>}
+        {/* The box sits on a tray, as the chat's does beside it, so the two line up: the same tray, the same room under it.
+            In Minimal mode neither has a tray under it, and the line goes above the box. */}
+        <div className={`${CHAT_COLUMN} pt-1 ${COMPANION_COMPOSER_FOOT}`} data-companion-thread-composer>
+          <div className="flex min-w-0 items-center gap-2">
+            <SendToSwitch companion={companion} value={target} onChange={onTarget} />
+            {minimal && <span className="ml-auto flex min-w-0 text-muted">{sees}</span>}
+          </div>
+          {composer}
+          {!minimal && <ComposerTray controls={sees} />}
+        </div>
       </div>
     </aside>
   );

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { doneQuestion } from '../lib/background.ts';
 import { CalendarClock, ChevronRight, CircleDashed, House, ListTree, MoreHorizontal, NotebookPen, Plus, Search, X } from 'lucide-react';
-import { REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PIPELINES } from '@seshboard/protocol/remote-client';
+import { REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_STOP_ON_DONE } from '@seshboard/protocol/remote-client';
 import type { ConnectionState } from '../lib/connection.ts';
 import type { ListedPrompt, ListedRun, ListedSession, ListedSessions } from '../lib/everywhere.ts';
 import { childLine, keepOpenTrees, listTree, openTrees, runOfRow, treeLine, type ChildTone } from '../lib/runs.ts';
@@ -196,6 +197,8 @@ export function SessionList({
   // session on its own, so a step is found by its name too.
   const tree = useMemo(() => listTree(sessions.sessions, sessions.runs), [sessions.sessions, sessions.runs]);
   const [open, setOpen] = useState(openTrees);
+  // Rows whose Done is still on its way (the computer stops a working one first): a second tap sends nothing.
+  const archiving = useRef(new Set<string>());
   const toggleTree = (id: string) =>
     setOpen((current) => {
       const next = new Set(current);
@@ -218,6 +221,7 @@ export function SessionList({
   const listEl = useRef<HTMLElement>(null);
   const touch = useTouchHold(listEl);
   const onScreen = useRef<ReturnType<typeof groupSessions<ListedSession>>>([]);
+  const recentOnScreen = useRef<string[]>([]);
   const cards = leaving.merge(shown.prompts);
   const promptOf = useMemo(() => {
     const first = new Map<string, ListedPrompt>();
@@ -256,9 +260,14 @@ export function SessionList({
   /** Archive, with Undo. A run's parent or run row goes with its sub-sessions, as on the computer. */
   const archive = (session: ListedSession) => {
     const client = clientOf(session);
-    if (!client) return;
+    if (!client || archiving.current.has(session.id)) return false;
     const run = treeRun(session);
+    // One that still works asks first: the computer stops it, then moves it to Done. A run's tree says so itself.
+    const question = run || !computerOf(session.computer).features.includes(REMOTE_FEATURE_STOP_ON_DONE) ? null : doneQuestion(session);
+    if (question && !confirm(question)) return false;
+    if (question && session.permissionMode !== null) toast(`Stopping ${session.title}…`);
     const sessionId = session.sessionId;
+    archiving.current.add(session.id);
     const flags = (archived: boolean) => (run ? client.call('runs.archive', { runId: run.run.id, archived }) : client.call('session.setFlags', { sessionId, archived }));
     void flags(true)
       .then(() => {
@@ -266,7 +275,8 @@ export function SessionList({
         onArchived(session.id);
       })
       // A run that still goes on can't be archived: its own words say so ("Stop it first").
-      .catch((error: Error) => (run && (error as { code?: string }).code !== 'DISCONNECTED' ? toast(error.message, { tone: 'error' }) : failed()));
+      .catch((error: Error) => (run && (error as { code?: string }).code !== 'DISCONNECTED' ? toast(error.message, { tone: 'error' }) : failed()))
+      .finally(() => archiving.current.delete(session.id));
   };
   const archiveLabel = (session: ListedSession) => {
     const steps = tree.children.get(session.id)?.length ?? 0;
@@ -379,7 +389,8 @@ export function SessionList({
   const fresh = groupSessions(shown.sessions);
   const groups = touch.held ? holdGroups(onScreen.current, fresh) : fresh;
   onScreen.current = groups;
-  const recent = recentOf(groups);
+  const recent = recentOf(shown.sessions, touch.held ? recentOnScreen.current : null);
+  recentOnScreen.current = recent.sessions.map((s) => s.id);
   const needsYouRows = groups.find((g) => g.group === 'needs-you')?.sessions.length ?? 0;
   const empty = sessions.sessions.length === 0;
   const nothingMatches = !empty && cards.length === 0 && groups.length === 0;
@@ -696,6 +707,7 @@ function SessionRow({
         aria-current={selected ? 'page' : undefined}
         data-remote-session={session.sessionId}
         data-remote-session-computer={session.computer}
+        data-remote-session-status={session.status}
         data-remote-run-row={session.runRow || undefined}
         data-remote-nav="row"
         data-remote-profile={profile?.id}

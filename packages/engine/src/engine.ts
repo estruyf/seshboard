@@ -1,3 +1,4 @@
+import { stopBeforeDone } from './host/stopBeforeDone.ts';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -3370,8 +3371,11 @@ export function createEngine(options: EngineOptions): Engine {
     // A stand-in an orchestrator started tells it how the turn ended, as a real session's does.
     if (state === 'idle' && outcome) orchestrator.turnEnded(sessionId, outcome, null);
     if (state === 'idle' && outcome) companions.turnEnded(sessionId, outcome, null);
-    if (state === 'closed') smokeHosts.delete(sessionId);
-    else smokeHosts.set(sessionId, info);
+    if (state === 'closed') {
+      smokeHosts.delete(sessionId);
+      // The cards its tools raised (`smokeSessionTool`) go with it, as a real session's do: nobody can answer them any more.
+      hosts.close(sessionId);
+    } else smokeHosts.set(sessionId, info);
     if (fast || before?.model === SMOKE_FAST_MODEL.value) broadcast('models.changed', { models: withStandInModel(hosts.listModels()) });
     awakeForLink(info);
     awake.update(sessionId, info);
@@ -4835,6 +4839,7 @@ export function createEngine(options: EngineOptions): Engine {
       },
       readOnlyProviders: () => new Map(providerCatalog(providerOptions).filter((p) => !p.canStart).map((p) => [p.id, p.resumeCommand])),
       readTranscript: (sessionId) => transcripts.readWithHeld(sessionId),
+      sessionFolder: sessionCwd,
       watchTranscript: (sessionId, listener) => transcripts.watch(sessionId, listener),
       send: async (sessionId, text, mode, images) => {
         // Send now stops the turn first: its end is yours, not news (as on this computer).
@@ -4917,10 +4922,17 @@ export function createEngine(options: EngineOptions): Engine {
       },
       markRead: (sessionId) => sessions.markViewed(sessionId),
       markUnread: (sessionId) => sessions.markUnviewed(sessionId),
-      setFlags: (sessionId, flags) => {
+      setFlags: async (sessionId, flags) => {
+        // The phone asked before: a stop that fails still marks it done.
+        if (flags.archived === true) await stopBeforeDone(sessionId, hosts, () => catchUp.interrupt(sessionId)).catch((e: Error) => log('warn', `Done from another device: stopping ${sessionId} failed: ${e.message}`));
         sessions.setFlags(sessionId, flags);
-        // Archived: a trigger's issue loses its working or needs input label.
-        if (flags.archived === true) triggerWatcher?.released(sessionId);
+        // Archived, as on this computer: background tasks end, a trigger's issue loses its working or needs input label,
+        // and its checks stop being followed.
+        if (flags.archived === true) {
+          endBackgroundWork(sessionId);
+          triggerWatcher?.released(sessionId);
+          checksWatcher.release(sessionId);
+        }
       },
       setModel: (sessionId, model) => hosts.setModel(sessionId, model),
       setEffort: (sessionId, effort) => hosts.setEffort(sessionId, effort),

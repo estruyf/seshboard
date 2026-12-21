@@ -108,7 +108,7 @@ import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
 import { DeviceStore, type RemoteDevice } from './devices.ts';
 import { checkAttachments, promptWithFiles, pruneRemoteFiles, saveRemoteFiles } from './remoteFiles.ts';
-import { scratchpadRoots, sessionFile } from './sessionFiles.ts';
+import { notShared, opensThere, scratchpadRoots, sessionFiles, sharesText, type SessionOfFiles, type SharedFile } from './sessionFiles.ts';
 import { readPreview, readPreviewImage } from '../system/filePreview.ts';
 import { Pairing } from './pairing.ts';
 import { RemoteServer } from './remoteServer.ts';
@@ -299,6 +299,8 @@ export interface RemoteHubOptions {
   profiles(): { profiles: RemoteHubProfile[]; defaultId: string };
   /** The transcript with the messages a session still holds back, as the first `watchTranscript` update has it. */
   readTranscript(sessionId: string): Promise<TranscriptMessage[]>;
+  /** Where a session works (its project's folder, or its worktree), whose files a device may preview; null without one. */
+  sessionFolder(sessionId: string): string | null;
   watchTranscript(sessionId: string, listener: (update: TranscriptUpdate) => void): () => void;
   send(sessionId: string, text: string, mode: SendMode, images: RemoteImage[]): Promise<{ messageUuid: string; queued: boolean }>;
   dequeue(sessionId: string, id: string): void;
@@ -344,7 +346,8 @@ export interface RemoteHubOptions {
   markRead(sessionId: string): void;
   /** Unread again, as before it was read: Undo after Mark as read. */
   markUnread(sessionId: string): void;
-  setFlags(sessionId: string, flags: { pinned?: boolean; archived?: boolean }): void;
+  /** Done stops a turn that still goes on first, so it may take a moment. */
+  setFlags(sessionId: string, flags: { pinned?: boolean; archived?: boolean }): void | Promise<void>;
   setModel(sessionId: string, model: string | null): Promise<void>;
   setEffort(sessionId: string, effort: Effort | null): Promise<void>;
   setPermissionMode(sessionId: string, mode: PermissionMode): Promise<void>;
@@ -1209,7 +1212,7 @@ export class RemoteHub {
   private async reopen(sessionId: string): Promise<void> {
     const run = this.options.pipelines?.runs().find((r) => r.run.parentSessionId === sessionId);
     if (run) await this.requirePipelines().archive(run.run.id, false);
-    else this.options.setFlags(sessionId, { archived: false });
+    else await this.options.setFlags(sessionId, { archived: false });
   }
 
   private projectName(root: string): string {
@@ -1411,10 +1414,31 @@ export class RemoteHub {
     if (!this.list().sessions.some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
   }
 
-  /** `path` if the session made it (`sessionFiles.ts`), else NOT_FOUND. */
-  private async sharedFile(sessionId: string, path: string): Promise<string> {
-    const roots = await (this.options.scratchpadRoots ?? scratchpadRoots)();
-    return sessionFile(path, sessionId, await this.options.readTranscript(sessionId), roots);
+  /** The session whose files a device asks for (`sessionFiles.ts`). */
+  private filesOf(sessionId: string): SessionOfFiles {
+    return {
+      id: sessionId,
+      folder: this.options.sessionFolder(sessionId),
+      transcript: () => this.options.readTranscript(sessionId),
+      scratchpadRoots: this.options.scratchpadRoots ?? scratchpadRoots,
+    };
+  }
+
+  /**
+   * Reads `path` if the device may have it (`sessionFiles.ts`), else NOT_FOUND. A file it may have can still fail (too
+   * large, not text): the error names it as the device did, never by its place on this disk.
+   */
+  private async readShared<T>(sessionId: string, path: string, read: (shared: SharedFile) => Promise<T>): Promise<T> {
+    const [shared] = await sessionFiles([path], this.filesOf(sessionId));
+    if (!shared) throw notShared();
+    try {
+      return await read(shared);
+    } catch (error) {
+      const { code, message } = error instanceof RpcError ? error : new RpcError('INTERNAL', 'That file couldn’t be read');
+      // Gone since it was found: what every missing file gets.
+      if (code === 'NOT_FOUND') throw notShared();
+      throw new RpcError(code, message.replaceAll(shared.file, path));
+    }
   }
 
   /** The `app.update.*` methods are for Seshboard on another computer only: a phone or a browser is refused. */
@@ -1685,9 +1709,10 @@ export class RemoteHub {
           return {};
         }
         if (!undo) this.checkSession(sessionId);
+        if (archived === false) this.archivedFromPhone.delete(sessionId);
+        await this.options.setFlags(sessionId, { ...(pinned !== undefined ? { pinned } : {}), ...(archived !== undefined ? { archived } : {}) });
+        // Only once Done went through: stopping the session first can fail.
         if (archived === true) this.archivedFromPhone.set(sessionId, { deviceId: device.id, at: Date.now() });
-        else if (archived === false) this.archivedFromPhone.delete(sessionId);
-        this.options.setFlags(sessionId, { ...(pinned !== undefined ? { pinned } : {}), ...(archived !== undefined ? { archived } : {}) });
         this.sessionsChanged();
         return {};
       },
@@ -1904,16 +1929,22 @@ export class RemoteHub {
       },
       'files.read': async ({ sessionId, path }) => {
         this.checkSession(sessionId);
-        // Only a file the session made: the path comes from the device, so it may not name anything else.
-        const file = await this.sharedFile(sessionId, path);
-        const preview = await readPreview(file, { maxBytes: REMOTE_FILE_TEXT_BYTES, inlineImages: false });
-        // The phone shows Markdown, HTML and code; other text files are for the desktop's Files panel for now.
-        if (preview.kind === 'text') throw new RpcError('UNSUPPORTED', `Seshboard can't show this file: ${path}`);
-        return { ...preview, kind: preview.kind };
+        // Only a file of the session: the path comes from the device, so it may not name anything else.
+        return this.readShared(sessionId, path, async (shared) => {
+          const preview = await readPreview(shared.file, { maxBytes: REMOTE_FILE_TEXT_BYTES, inlineImages: false });
+          if (preview.kind === 'text' && !sharesText(shared)) throw new RpcError('UNSUPPORTED', `Seshboard can't show this file: ${path}`);
+          return preview;
+        });
       },
       'files.image': async ({ sessionId, path }) => {
         this.checkSession(sessionId);
-        return readPreviewImage(await this.sharedFile(sessionId, path), REMOTE_FILE_IMAGE_BYTES);
+        return this.readShared(sessionId, path, ({ file }) => readPreviewImage(file, REMOTE_FILE_IMAGE_BYTES));
+      },
+      'files.resolve': async ({ sessionId, paths }) => {
+        this.checkSession(sessionId);
+        // A yes or no for each, decided as `files.read` decides: a device never learns more from this than from asking it.
+        const shared = await sessionFiles(paths, this.filesOf(sessionId));
+        return { opens: await Promise.all(shared.map((file) => (file ? opensThere(file) : false))) };
       },
       'push.key': () => ({ publicKey: this.vapid().publicKey }),
       'push.subscribe': ({ subscription, needsYou, finished, reminders, onlyWhenAway, vapid, label, mutedCompanions }) => {
