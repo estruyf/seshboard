@@ -1031,6 +1031,13 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await companionTab(win, ownId, 'messages'))) return 'its chat has no Messages tab';
     // More than three when the step before it left one that no call in this conversation started: it joins the thread of the last answer.
     if (!(await waitInPage(win, atTop(column, `Number(${foot}?.querySelector('[data-thread-started]')?.dataset.threadStarted) >= 3`), 8_000))) return `the request that started three sessions does not say so (${String(await js(win, `${column}?.innerText.slice(0, 400)`))})`;
+    // Two are named; the rest are behind "+N", which lists them all.
+    const more = `${foot}?.querySelector('[data-thread-more]')`;
+    if (!(await js(win, `${foot}.querySelectorAll('[data-session-chip]').length === 2 && ${more}?.innerText === '+' + (Number(${foot}.querySelector('[data-thread-started]').dataset.threadStarted) - 2)`))) return `the request that started three sessions does not name two and the count of the rest (${String(await js(win, `${foot}.innerText`))})`;
+    await js(win, `${more}.click()`);
+    if (!(await waitInPage(win, `${foot}?.querySelectorAll('[data-started-list] [data-session-row]').length >= 3`, 3_000))) return '+N did not list all of its sessions';
+    await js(win, `${more}.click()`);
+    if (!(await waitInPage(win, `!${foot}?.querySelector('[data-started-list]')`, 3_000))) return '+N did not fold the list again';
     if (await js(win, `!!${column}.querySelector('[data-session-update]') || ${column}.innerText.includes(${JSON.stringify(doneReply)})`)) return 'a report, or what the companion said about it, shows in Messages and not in its thread';
     await deps.shotBoth('companion-messages');
     if (!(await openThread())) return 'the replies button did not open the thread';

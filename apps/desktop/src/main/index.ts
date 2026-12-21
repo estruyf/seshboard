@@ -7468,7 +7468,10 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string,
   // One request that started two sessions there is one thread, under that message.
   const root = 'nova-request';
   const foot = `${chat}?.querySelector('[data-message-of="${root}"] [data-thread-foot]')`;
-  if (!(await waitInPage(win, `(${foot}?.innerText ?? '').includes('Started 2 sessions') && !!${foot}.querySelector('[data-thread-replies]')`, 5_000))) return `Nova’s request on Smoke Mac has no thread with its two sessions (${String(await js(`${chat}?.querySelector('[data-chat-list]')?.innerText.slice(0, 400)`))})`;
+  if (!(await waitInPage(win, `${foot}?.querySelectorAll('[data-thread-started="2"] [data-session-chip]').length === 2 && !!${foot}.querySelector('[data-thread-replies]')`, 5_000))) return `Nova’s request on Smoke Mac has no thread with its two sessions (${String(await js(`${chat}?.querySelector('[data-chat-list]')?.innerText.slice(0, 400)`))})`;
+  // One of them waits on you, so the request does; the other works, so its line says what it does.
+  const stands = `[${chat}?.querySelector('[data-message-of="${root}"] [data-message-byline] [data-thread-state]')?.innerText.trim(), ${foot}?.querySelector('[data-thread-preview]')?.dataset.threadPreview].join()`;
+  if (!(await waitInPage(win, `${stands} === 'Needs you,live'`, 3_000))) return `Nova’s request on Smoke Mac does not say that it needs you and what its session does: ${String(await js(stands))}`;
   if (await js(`${chat}.querySelector('[data-chat-list]').innerText.includes('is ready on its branch, and its tests pass')`)) return 'a report about a session shows in Nova’s Messages, not only in its thread';
   // All Messages keeps of the request is your message; a plain question is answered there. Each is a row with who wrote it.
   const said = (await js(`(() => { const list = ${chat}.querySelector('[data-chat-list]'); return { onIt: list.innerText.includes('Both are on their way'), plain: list.innerText.includes('The login form is nearly there'), by: [...list.querySelectorAll('[data-message-row]')].map((r) => r.dataset.messageRow).join() }; })()`)) as { onIt: boolean; plain: boolean; by: string };
@@ -7606,7 +7609,7 @@ async function remoteJobThreadCheck(win: BrowserWindow, computerId: string): Pro
     const { record, call, say } = transcriptWriter();
     const starts = [{ id: job, title: 'Smoke job on Smoke Mac' }, { id: gone, title: 'Smoke job on a gone computer' }].flatMap((one) => call('mcp__seshboard__start_session', { title: one.title, prompt: '…' }, `The user allowed it. Started "${one.title}" as session ${one.id}.`));
     engine.send({ type: 'smokeLive', sessionId: ownId, messages: [record('user', 'Run both jobs.'), ...starts, say('Both are started.')] });
-    if (!(await waitInPage(win, `(${chat}?.querySelector('[data-thread-foot]')?.innerText ?? '').includes('Started 2 sessions')`, 5_000))) return `${name}’s request has no thread with its two jobs (${String(await js(`${chat}?.innerText.slice(0, 400)`))})`;
+    if (!(await waitInPage(win, `!!${chat}?.querySelector('[data-thread-foot] [data-thread-started="2"]')`, 5_000))) return `${name}’s request has no thread with its two jobs (${String(await js(`${chat}?.innerText.slice(0, 400)`))})`;
     if (!(await openJob(job))) return `${name}’s job on Smoke Mac did not open in its thread (${String(await js(`${chat}?.innerText.slice(0, 400)`))})`;
     const body = `${thread}?.querySelector('[data-companion-thread-body]')`;
     if (!(await waitInPage(win, `${body}?.dataset.jobThreadSource === 'remote' && ${body}.querySelectorAll('[data-job-thread-item]').length > 0`, 10_000))) {

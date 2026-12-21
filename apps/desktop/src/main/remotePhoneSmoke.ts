@@ -382,10 +382,10 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     const tab = (name: string) => `${view}.querySelector('[data-remote-companion-tab="${name}"]')`;
     if (!(await waitInPage(win, `${view}.querySelector('[data-remote-companion-tabs="messages"]') && [...${view}.querySelectorAll('[data-remote-companion-tab]')].map((t) => t.innerText.replace(/\\s+/g, ' ').trim()).join('|') === 'Messages|Waiting 2|Overview'`, 5_000))) return `Nova’s tabs read ${JSON.stringify(await js(`[...${view}.querySelectorAll('[data-remote-companion-tab]')].map((t) => t.innerText)`))}`;
     if (await js(`!!${view}.querySelector('[data-remote-companion-fold], [data-remote-suggestion], [data-remote-companion-bar]')`)) return 'Nova’s Messages still has its suggestions or a bar over them';
-    // The request's own row: what it started folded to a line, its reports only as replies.
+    // The request's own row: where it stands, a chip for each session it started, its reports only as replies.
     const root = 'nova-request';
     const foot = `${view}.querySelector('[data-remote-thread-foot="${root}"]')`;
-    if (!(await waitInPage(win, `${foot}?.innerText.includes('Started 2 sessions') && !!${foot}.querySelector('[data-remote-thread-replies]')`, 5_000))) return `the request that started two sessions says ${JSON.stringify(await js(`${foot}?.innerText ?? 'nothing under it'`))}`;
+    if (!(await waitInPage(win, `${foot}?.querySelectorAll('[data-remote-thread-started="2"] [data-remote-session-chip]').length === 2 && !!${foot}.querySelector('[data-remote-thread-replies]')`, 5_000))) return `the request that started two sessions says ${JSON.stringify(await js(`${foot}?.innerText ?? 'nothing under it'`))}`;
     const fresh = await waitInPage(win, `!!${foot}.querySelector('[data-remote-thread-new]')`, 5_000);
     await js('Date.now = window.__clock; undefined');
     if (!fresh) return 'the replies since you last looked are not new under the request';
@@ -393,8 +393,9 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     // What answers the request is in its thread; a plain question is answered in the chat. Each message says who wrote it.
     const said = (await js(`(() => ({ onIt: ${view}.innerText.includes('Both are on their way'), plain: ${view}.innerText.includes('The login form is nearly there'), by: [...${view}.querySelectorAll('[data-remote-message-row]')].map((r) => r.dataset.remoteMessageRow).join() }))()`)) as { onIt: boolean; plain: boolean; by: string };
     if (said.onIt || !said.plain || !said.by.includes('you,you,companion')) return `Messages does not keep the answer to the request in its thread, or a plain answer in the chat: ${JSON.stringify(said)}`;
-    await js(`${foot}.querySelector('[data-remote-thread-started]').click()`);
-    if (!(await waitInPage(win, `${foot}.querySelectorAll('[data-remote-started-list="2"] [data-remote-session-row]').length === 2`, 2_000))) return 'Started 2 sessions did not list them';
+    // One of its sessions waits on you, so the request does; the other works, so the line under them says what it does.
+    const stands = (await js(`(() => { const line = ${foot}.querySelector('[data-remote-thread-replies]'); return { states: [...${view}.querySelectorAll('[data-remote-byline] [data-remote-thread-state]')].map((s) => s.innerText.trim()).join(), preview: line.querySelector('[data-remote-thread-preview]')?.dataset.remoteThreadPreview ?? null, border: getComputedStyle(line).borderTopWidth, named: /^\\d+ repl.*, \\d+ new, ./.test(line.getAttribute('aria-label')), wide: ${view}.querySelector('[data-remote-byline]').scrollWidth <= innerWidth }; })()`)) as { states: string; preview: string | null; border: string; named: boolean; wide: boolean };
+    if (stands.states !== 'Needs you' || stands.preview !== 'live' || stands.border !== '0px' || !stands.named || !stands.wide) return `the request does not say where it stands, and in one line what its session does: ${JSON.stringify(stands)}`;
     await shotBoth('phone-detailed-messages');
     // Its thread, full screen: the request, the sessions, the replies, the question, and a box with To and Also send to chat.
     const thread = `document.querySelector('[data-remote-thread="${root}"]')`;
@@ -484,17 +485,16 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await shot?.(win, 'phone-companion-activity.png');
     await js(`document.querySelector('[data-remote-sheet="companion-activity"] button[aria-label="Close"]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-activity"]')`, 3_000);
-    // A session it started opens from its row, as its own chat.
-    await js(`${foot}.querySelector('[data-remote-started-list]') || ${foot}.querySelector('[data-remote-thread-started]').click()`);
-    const login = `${foot}.querySelector('[data-remote-session-open="a0000000-0000-4000-8000-000000000004"]')`;
-    if (!(await waitInPage(win, `!!${login}`, 2_000))) return 'the login session has no row under the request';
+    // A session it started opens from its chip, as its own chat.
+    const login = `${foot}.querySelector('[data-remote-session-chip="a0000000-0000-4000-8000-000000000004"]')`;
+    if (!(await waitInPage(win, `!!${login}`, 2_000))) return 'the login session has no chip under the request';
     await js(`${login}.click()`);
     // Its thread is the job's own chat, full screen (board 16): Started by Nova over it, and its box sends to the session
     // or, with the switch, to Nova.
     const box = `document.querySelector('[data-remote-session-view] textarea[data-remote-message]')`;
     const target = (which: string) => `document.querySelector('[data-remote-session-view] [data-job-thread-target="${which}"]')`;
     if (!(await waitInPage(win, `!!document.querySelector('[data-remote-started-by-companion="Nova"]') && ${target('session')}?.getAttribute('aria-checked') === 'true' && ['Message the session', 'Add to Up next'].includes(${box}?.placeholder) && (document.querySelector('[data-remote-session-view] [data-job-thread-sees]')?.innerText ?? '') === 'Nova sees what you send here'`, 5_000)))
-      return `a tap on the session's row did not open its own chat with Started by Nova and the switch on The session (${await js(`JSON.stringify({ title: document.querySelector('[data-remote-session-view] h1')?.innerText ?? null, placeholder: ${box}?.placeholder ?? null, switch: !!${target('session')} })`)})`;
+      return `a tap on the session's chip did not open its own chat with Started by Nova and the switch on The session (${await js(`JSON.stringify({ title: document.querySelector('[data-remote-session-view] h1')?.innerText ?? null, placeholder: ${box}?.placeholder ?? null, switch: !!${target('session')} })`)})`;
     await js(`${target('companion')}.click()`);
     if (!(await waitInPage(win, `${target('companion')}?.getAttribute('aria-checked') === 'true' && ${box}?.placeholder === 'Ask Nova about this job'`, 3_000))) return 'Ask Nova instead did not switch the box to Nova';
     await shot?.(win, 'phone-companion-thread.png');
@@ -589,6 +589,9 @@ export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: stri
       await js(`${menuItem}.click()`);
       const feet = `${view}.querySelectorAll('[data-remote-thread-foot]')`;
       if (!(await waitInPage(win, `!${chat} && !!${view}.querySelector('[data-remote-run]') && ${feet}.length === 2`, 3_000))) return 'Show details did not show its steps, and a thread under each request that started a session';
+      // Each request says where it stands (the second's card is answered above) and what was said last, with a line between the two.
+      const requests = `[...${feet}].map((f) => [f.closest('[data-remote-message-row]').querySelector('[data-remote-byline] [data-remote-thread-state]')?.innerText.trim(), f.querySelector('[data-remote-thread-preview]')?.dataset.remoteThreadPreview].join()).join('|') + '|' + ${view}.querySelectorAll('[data-remote-request-line]').length`;
+      if (!(await waitInPage(win, `${requests} === 'Done,said|Done,said|1'`, 3_000))) return `its two requests stand at ${String(await js(requests))}`;
       // What it did for a request is in the request's thread.
       if (await js(`!!${view}.querySelector('[data-canvas-change-card]')`)) return 'the canvas’s change for a request shows in Messages, not in its thread';
       const thread = "document.querySelector('[data-remote-thread]')";
