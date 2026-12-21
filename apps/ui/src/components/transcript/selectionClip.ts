@@ -1,4 +1,4 @@
-import { cleanSelectionHtml, plainText, type ClipNode } from './clipboardHtml.ts';
+import { cleanSelectionHtml, draftText, holdsQuote, plainText, type ClipNode } from './clipboardHtml.ts';
 
 /** Marks a container whose selections copy as clean HTML (`useCleanCopy`); the menus' Copy finds the root of a selection by it. */
 export const CLEAN_COPY = 'data-clean-copy';
@@ -164,6 +164,8 @@ export function clipFromRange(root: LiveNode, range: LiveRange, style: (el: Live
   }
   const html = cleanSelectionHtml(fragment, ancestors);
   if (!html) return null;
+  // A quoted draft's text keeps its paragraphs and bullets, which the browser's text loses.
+  if (holdsQuote(fragment, ancestors)) return { html, text: draftText(fragment) };
   const selected = selectedText();
   return { html, text: walk.formulas.every((tex) => selected.includes(tex)) ? selected : plainText(fragment) };
 }
