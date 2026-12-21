@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowUpRight, Check, ChevronRight, CornerDownRight, MessageSquareReply, Undo2 } from 'lucide-react';
-import { isQueuedJob, jobPrLabel, laneColor, phoneCardLine, repliesLabel, startedLine, type ChatThread, type PermissionDecision, type RemotePrompt } from '@seshboard/protocol/remote-client';
+import { ArrowUpRight, Check, ChevronRight, CornerDownRight, GitPullRequest, MessageSquareReply, Undo2 } from 'lucide-react';
+import { isQueuedJob, jobPrLabel, laneColor, liveLine, phoneCardLine, repliesLabel, startedLine, threadLine, threadLineName, threadState, THREAD_STATE_WORD, type ChatThread, type PermissionDecision, type RemotePrompt, type ThreadState } from '@seshboard/protocol/remote-client';
 import type { CompanionJob } from '../lib/companionWork.ts';
 import { age } from '../lib/groups.ts';
 import { answer } from './answer.ts';
@@ -40,11 +40,27 @@ export function JobState({ job }: { job: CompanionJob }) {
   );
 }
 
+const STATE_DOT: Record<ThreadState, string> = { ...DOT, queued: 'bg-faint' };
+const STATE_TEXT: Record<ThreadState, string> = { 'needs-you': 'text-warn', running: 'text-accent-ink', review: 'text-unread', 'follow-up': 'text-unread', done: 'text-ok', queued: 'text-muted' };
+
+/** Where a request stands, at the end of the line with who wrote it: a dot and a word. Nothing for one that started no session. */
+export function RequestState({ thread }: { thread: Pick<ChatThread, 'jobs'> | null }) {
+  const chat = useDetailedChat();
+  const state = thread ? threadState(thread.jobs, (job) => chat.jobs.get(job)?.state) : null;
+  if (!state) return null;
+  return (
+    <span className={`ml-auto flex shrink-0 items-center gap-1.5 self-center text-meta font-medium ${STATE_TEXT[state]}`} data-remote-thread-state={state}>
+      <span aria-hidden className={`size-1.5 rounded-full ${STATE_DOT[state]}`} />
+      {THREAD_STATE_WORD[state]}
+    </span>
+  );
+}
+
 /** What it does now, else what the companion said it did. */
 export const jobLine = (job: CompanionJob): string | null => phoneCardLine(job, null);
 
-/** A session's name in a text: a tint of its lane with the lane at its left, and how it stands now. A tap opens it. */
-function SessionChip({ job, children }: { job: string; children: ReactNode }) {
+/** A session's name in a text: a tint of its lane with the lane at its left, and how it stands now. A tap opens it. `roomy`: on a line of its own, with more room for a thumb. */
+function SessionChip({ job, roomy = false, children }: { job: string; roomy?: boolean; children: ReactNode }) {
   const chat = useDetailedChat();
   const lane = useLane();
   const known = chat.jobs.get(job);
@@ -53,7 +69,7 @@ function SessionChip({ job, children }: { job: string; children: ReactNode }) {
     <button
       type="button"
       onClick={() => (known.listed ? chat.openSession(job) : chat.openJobThread(job))}
-      className="inline-flex max-w-full items-baseline gap-1.5 rounded-r-md rounded-l-[3px] border-l-2 border-[var(--lane)] bg-[color-mix(in_srgb,var(--lane)_13%,transparent)] px-1.5 text-left align-baseline font-medium text-text active:bg-[color-mix(in_srgb,var(--lane)_22%,transparent)]"
+      className={`inline-flex max-w-full items-baseline gap-1.5 rounded-r-md rounded-l-[3px] border-l-2 border-[var(--lane)] bg-[color-mix(in_srgb,var(--lane)_13%,transparent)] px-1.5 text-left align-baseline font-medium text-text active:bg-[color-mix(in_srgb,var(--lane)_22%,transparent)] ${roomy ? THUMB : ''}`}
       style={lane(known.lane)}
       aria-label={`${known.title}, ${wordOf(known)}`}
       data-remote-session-chip={job}
@@ -63,6 +79,9 @@ function SessionChip({ job, children }: { job: string; children: ReactNode }) {
     </button>
   );
 }
+
+/** Room for a thumb around something small, without room on screen. */
+const THUMB = "relative min-w-0 before:absolute before:-inset-x-1 before:-inset-y-2 before:content-['']";
 
 const chip = (job: string, words: string) => <SessionChip job={job}>{words}</SessionChip>;
 
@@ -79,6 +98,17 @@ export function PrChip({ pr }: { pr: NonNullable<CompanionJob['pr']> }) {
   return (
     <a href={pr.url} target="_blank" rel="noreferrer" className={`relative inline-flex h-7 shrink-0 items-center rounded-full border px-2.5 text-meta tabular-nums before:absolute before:-inset-2 active:bg-selected ${PR_TONE[pr.state]}`} data-remote-job-pr={pr.number}>
       {jobPrLabel(pr)}
+    </a>
+  );
+}
+
+const PR_TEXT = { open: 'text-link', merged: 'text-ok', closed: 'text-muted' } as const;
+
+/** The same in a line of text, after its session's chip: "#212 merged". */
+function PrText({ pr }: { pr: NonNullable<CompanionJob['pr']> }) {
+  return (
+    <a href={pr.url} target="_blank" rel="noreferrer" className={`inline-flex shrink-0 items-center gap-1 rounded-sm text-ui tabular-nums active:bg-selected ${THUMB} ${PR_TEXT[pr.state]}`} aria-label={jobPrLabel(pr)!} data-remote-job-pr={pr.number}>
+      <GitPullRequest className="size-3 shrink-0" aria-hidden />#{pr.number} {pr.state}
     </a>
   );
 }
@@ -153,7 +183,7 @@ export function StartedList({ jobs, stands = false }: { jobs: readonly string[];
   );
 }
 
-/** "↳ Started 2 sessions ›", which folds the list under it. */
+/** "↳ Started 2 sessions ›", which folds the list under it, at the top of a thread. */
 export function StartedLine({ count, open, onToggle }: { count: number; open: boolean; onToggle(): void }) {
   return (
     <button type="button" onClick={onToggle} aria-expanded={open} className="-ml-1.5 flex min-h-10 items-center gap-1.5 self-start rounded-lg px-1.5 text-ui text-muted active:bg-selected pointer-fine:min-h-7 pointer-fine:hover:bg-border/45" data-remote-thread-started={count}>
@@ -164,36 +194,94 @@ export function StartedLine({ count, open, onToggle }: { count: number; open: bo
   );
 }
 
-/** Under the message a thread hangs off: what its turn started, and how much was said since. */
-export function ThreadFoot({ thread }: { thread: ChatThread }) {
+/** How many sessions a request names before "+N". */
+const NAMED = 2;
+
+/** "↳", then the sessions a request started as their chips, each with its pull request; more than two fold behind "+N". */
+function StartedChips({ thread, state }: { thread: ChatThread; state: ReactNode }) {
   const chat = useDetailedChat();
   const [open, setOpen] = useState(false);
+  const { queued } = chat.chat.asks;
+  // A session that is gone has nothing to say.
+  const jobs = thread.jobs.filter((job) => chat.jobs.has(job) || queued.has(job));
+  const more = jobs.length - NAMED;
+  if (!jobs.length) return null;
+  return (
+    <>
+      <div className="flex w-full min-w-0 items-baseline gap-1.5 py-1 text-ui" role="group" aria-label="Sessions it started" data-remote-thread-started={jobs.length}>
+        <CornerDownRight className="size-3.5 shrink-0 translate-y-0.5 text-muted" aria-hidden />
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-3">
+          {jobs.slice(0, NAMED).map((job) => {
+            const known = chat.jobs.get(job);
+            return (
+              <span key={job} className="inline-flex max-w-full min-w-0 items-baseline gap-2">
+                {known ? (
+                  <SessionChip job={job} roomy>{known.title}</SessionChip>
+                ) : (
+                  <span className="inline-flex min-w-0 items-baseline gap-1.5 rounded-r-md rounded-l-[3px] border-l-2 border-faint/50 bg-text/6 px-1.5 font-medium text-muted" data-remote-session-queued>
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{queued.get(job)!.title}</span>
+                    <span className="shrink-0 text-meta font-normal">Queued</span>
+                  </span>
+                )}
+                {known?.pr && <PrText pr={known.pr} />}
+              </span>
+            );
+          })}
+          {more > 0 && (
+            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={`${more} more ${more === 1 ? 'session' : 'sessions'}`} className={`shrink-0 rounded-sm px-1 text-muted tabular-nums active:bg-selected ${THUMB}`} data-remote-thread-more={more}>
+              +{more}
+            </button>
+          )}
+        </div>
+        {state}
+      </div>
+      {open && more > 0 && (
+        <div className="w-full min-w-0 pb-1 pl-5">
+          <StartedList jobs={jobs} />
+        </div>
+      )}
+    </>
+  );
+}
+
+const ago = (at: number, now: number): string => {
+  const said = age(at, now);
+  return /^\d/.test(said) ? `${said} ago` : said;
+};
+
+/** Under the message a thread hangs off: the sessions its turns started, and in one line how much was said since and what was said last. `state`: where it stands, when no line with a name has it. */
+export function ThreadFoot({ thread, state = null }: { thread: ChatThread; state?: ReactNode }) {
+  const chat = useDetailedChat();
   const count = chat.chat.replies.get(thread.root) ?? 0;
   const fresh = chat.freshOf(thread.root);
-  const last = chat.chat.lastAt.get(thread.root);
+  // The one that did something last, of those that work now.
+  const working = thread.jobs
+    .flatMap((id) => chat.jobs.get(id) ?? [])
+    .filter((job) => job.state === 'running')
+    .sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1))[0];
   // Its first answer is on its way: say so here, since the thread doesn't open by itself.
   const replying = chat.replying === thread.root;
+  const line = replying ? null : threadLine(chat.chat.previews.get(thread.root) ?? null, working ? (working.hiccup ?? liveLine({ step: working.step ?? null })) : null);
+  const when = !line ? null : line.live ? 'now' : line.at === null ? null : ago(line.at, chat.now);
+  const label = replying ? `${chat.companion.name} is replying…` : repliesLabel(count);
   return (
     <div className="-mt-3 flex min-w-0 flex-col items-start" data-remote-thread-foot={thread.root}>
-      {thread.jobs.length > 0 && (
-        <>
-          <StartedLine count={thread.jobs.length} open={open} onToggle={() => setOpen(!open)} />
-          {open && (
-            <div className="w-full min-w-0 pb-1 pl-5">
-              <StartedList jobs={thread.jobs} />
-            </div>
-          )}
-        </>
-      )}
-      <button type="button" onClick={() => chat.openThread(thread.root, count === 0)} className={`flex min-h-10 max-w-full min-w-0 items-center gap-1.5 rounded-lg text-ui active:bg-selected pointer-fine:min-h-7 ${count > 0 || replying ? 'border border-border bg-card px-2.5' : '-ml-1.5 px-1.5 pointer-fine:hover:bg-border/45'}`} data-remote-thread-replies={count} data-remote-thread-replying={replying || undefined}>
-        {count > 0 || replying ? <BoxFace companion={chat.companion} state={replying ? 'working' : 'done'} size={16} /> : <MessageSquareReply className="size-3.5 text-muted" aria-hidden />}
-        {replying ? <span className="truncate text-muted" role="status">{chat.companion.name} is replying…</span> : <span className={count > 0 ? 'font-semibold text-accent-ink' : 'text-muted'}>{repliesLabel(count)}</span>}
+      <StartedChips thread={thread} state={state} />
+      <button type="button" onClick={() => chat.openThread(thread.root, count === 0)} aria-label={threadLineName(label, fresh, line, when)} className={`-ml-1.5 flex min-h-10 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-ui active:bg-selected pointer-fine:min-h-7 pointer-fine:hover:bg-border/45 ${line ? 'w-[calc(100%+0.75rem)]' : 'max-w-full'}`} data-remote-thread-replies={count} data-remote-thread-replying={replying || undefined}>
+        {count > 0 || replying ? <BoxFace companion={chat.companion} state={replying ? 'working' : 'done'} size={16} /> : <MessageSquareReply className="size-3.5 shrink-0 text-muted" aria-hidden />}
+        {replying ? <span className="truncate text-muted" role="status">{label}</span> : <span className={`shrink-0 ${count > 0 ? 'font-semibold text-accent-ink' : 'text-muted'}`}>{label}</span>}
         {fresh > 0 && (
-          <span className="rounded-full bg-profile-purple px-1.5 text-meta font-semibold text-bg tabular-nums" data-remote-thread-new={fresh}>
+          <span className="shrink-0 rounded-full bg-profile-purple px-1.5 text-meta font-semibold text-bg tabular-nums" data-remote-thread-new={fresh}>
             {fresh} new
           </span>
         )}
-        {count > 0 && !replying && last !== undefined && <span className="truncate text-meta text-faint">last {age(last, chat.now)}</span>}
+        {line && (
+          <span className={`flex min-w-0 flex-1 items-center gap-1.5 text-left ${line.live ? 'text-accent-ink' : 'text-muted'}`} data-remote-thread-preview={line.live ? 'live' : 'said'}>
+            {line.live && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent-ink" />}
+            <span className="truncate">{line.text}</span>
+          </span>
+        )}
+        {when && <span className="shrink-0 pl-1 text-meta text-faint tabular-nums">{when}</span>}
       </button>
     </div>
   );

@@ -1,4 +1,4 @@
-import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parsePeerMessage, parseSessionUpdate, readThreads, stepsUnderWords, writeCompanionReply, type AskedHere, type ChatItem, type ChatThread, type ChatThreads, type RemoteCompanion, type RemoteCompanionAsk, type RemoteCompanionCard, type RemoteCompanionRelay, type RemoteMessage, type ThreadLink } from '@seshboard/protocol/remote-client';
+import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parsePeerMessage, parseSessionUpdate, readThreads, replyPreviews, requestLines, stepsUnderWords, writeCompanionReply, type AskedHere, type ChatItem, type ChatThread, type ChatThreads, type RemoteCompanion, type RemoteCompanionAsk, type RemoteCompanionCard, type RemoteCompanionRelay, type RemoteMessage, type ReplyPreview, type ThreadLink } from '@seshboard/protocol/remote-client';
 import { chatItems, stepKey, threadJobs, threadKey, type Results } from './chatItems.ts';
 import type { TranscriptItem } from './steps.ts';
 
@@ -71,6 +71,10 @@ export interface DetailedChat {
   lastAt: ReadonlyMap<string, number>;
   /** How many replies each thread shows, by its root. */
   replies: ReadonlyMap<string, number>;
+  /** The last thing said in each thread, by its root. */
+  previews: ReadonlyMap<string, ReplyPreview>;
+  /** The rows of the chat with a line over them: each request that started sessions, after the first. */
+  lines: ReadonlySet<string>;
   timeOf(row: PhoneRow): number | null;
 }
 
@@ -80,7 +84,7 @@ export function detailedChat(input: { rows: readonly PhoneRow[]; results: Result
   const items = rows.flatMap((row): ChatItem[] => {
     if (row.kind === 'item') return chatItems([row.item], input.results, timeOf);
     const at = rowAt(row, timeOf);
-    return [row.kind === 'relay' ? { key: row.key, at, as: 'relay', job: row.relay.sessionId } : { key: row.key, at, as: row.kind === 'card' ? 'card' : 'other' }];
+    return [row.kind === 'relay' ? { key: row.key, at, as: 'relay', text: row.relay.text, job: row.relay.sessionId } : { key: row.key, at, as: row.kind === 'card' ? 'card' : 'other' }];
   });
   const asks = readThreads(items, jobs);
   const keyOf = (row: PhoneRow) => (row.kind === 'item' ? threadKey(row.item) : row.key);
@@ -146,6 +150,8 @@ export function detailedChat(input: { rows: readonly PhoneRow[]; results: Result
     rowOf,
     lastAt,
     replies,
+    previews: replyPreviews(items, asks.threads.values(), (key) => !hidden.has(rowOf.get(key) ?? key)),
+    lines: requestLines(main, (row) => threadUnder({ asks }, row)),
     timeOf: (row) => rowAt(row, timeOf),
   };
 }

@@ -10,9 +10,10 @@ export const TEXT_COLUMN = 'pl-10';
 
 /**
  * A row of a team chat (board 22): the avatar, the name and the time on one line, and what was said under it, yours
- * too. The computer never tells a phone what your account is called, so you are "You" here.
+ * too. The computer never tells a phone what your account is called, so you are "You" here. `state`: at the end of that
+ * line, where a request stands.
  */
-export function PhoneMessageRow({ by, at, children }: { by: RowAuthor; at: number | null; children: ReactNode }) {
+export function PhoneMessageRow({ by, at, state, children }: { by: RowAuthor; at: number | null; state?: ReactNode; children: ReactNode }) {
   const { companion, now } = useDetailedChat();
   return (
     <div className="grid grid-cols-[1.875rem_minmax(0,1fr)] gap-x-2.5" data-remote-message-row={by}>
@@ -31,6 +32,7 @@ export function PhoneMessageRow({ by, at, children }: { by: RowAuthor; at: numbe
         <p className="flex min-w-0 items-baseline gap-2" data-remote-byline={by}>
           <span className="truncate text-ui font-semibold">{by === 'you' ? 'You' : by === 'update' ? 'A session' : companion.name}</span>
           {at !== null && <span className="shrink-0 text-meta text-faint tabular-nums">{chatTime(at, now)}</span>}
+          {state}
         </p>
         {children}
       </div>

@@ -5,15 +5,15 @@ import { PhoneCompanionCard } from './CompanionCards.tsx';
 import { PhoneRelayRow } from './CompanionReplyParts.tsx';
 import { DayLine, PhoneMessageRow, TEXT_COLUMN } from './PhoneMessageRow.tsx';
 import { PhoneQuestion } from './PhoneQuestion.tsx';
-import { awaitsYou, JobReview, NewDivider, SessionNames, ThreadFoot } from './PhoneSessions.tsx';
+import { awaitsYou, JobReview, NewDivider, RequestState, SessionNames, ThreadFoot } from './PhoneSessions.tsx';
 import { AskRow, TranscriptRow, type RowParts } from './TranscriptRow.tsx';
 import { useDetailedChat } from './usePhoneDetailed.ts';
 
 /**
  * One row of a companion's chat: in Messages, in a thread, and in Waiting. A message has who wrote it and when, then its
- * work; anything else sits where the messages' text does. `children`: what hangs under it.
+ * work; anything else sits where the messages' text does. `children`: what hangs under it. `state`: where a request stands.
  */
-export function PhoneRowView({ row, parts, compact, onRead, reply = false, children }: { row: PhoneRow; parts: RowParts; compact: boolean; onRead(key: string): void; /** Reply and a swipe open its thread. */ reply?: boolean; children?: ReactNode }) {
+export function PhoneRowView({ row, parts, compact, onRead, reply = false, state, children }: { row: PhoneRow; parts: RowParts; compact: boolean; onRead(key: string): void; /** Reply and a swipe open its thread. */ reply?: boolean; state?: ReactNode; children?: ReactNode }) {
   const chat = useDetailedChat();
   const by = rowAuthor(row);
   const draw = (one: PhoneRow) => {
@@ -33,34 +33,49 @@ export function PhoneRowView({ row, parts, compact, onRead, reply = false, child
       {children}
     </div>
   );
-  if (by) return <PhoneMessageRow by={by} at={chat.chat.timeOf(row)}>{body}</PhoneMessageRow>;
+  if (by) return <PhoneMessageRow by={by} at={chat.chat.timeOf(row)} state={state}>{body}</PhoneMessageRow>;
   return row.kind === 'item' && row.item.kind === 'notice' ? body : <div className={TEXT_COLUMN}>{body}</div>;
 }
 
 /** Messages: the chat, with each thread's line under the message it hangs off. */
 export function MessageRows({ parts, compact, onRead }: { parts: RowParts; compact: boolean; onRead(key: string): void }) {
   const chat = useDetailedChat();
-  const { main, asks, asked, days } = chat.chat;
+  const { main, asks, asked, days, lines } = chat.chat;
   return (
     <SessionNames>
       {main.map((row) => {
         const thread = threadUnder(chat.chat, row);
         const from = asks.inChat.has(row.key) ? asks.threadOf.get(row.key) : undefined;
         const day = days.get(row.key);
+        // A request that started sessions has room around it, and a line between it and the request before it.
+        const request = thread !== null && thread.jobs.length > 0;
+        const state = request ? <RequestState thread={thread} /> : null;
+        const named = rowAuthor(row) !== null;
+        const view = (
+          <PhoneRowView row={row} parts={parts} compact={compact} onRead={onRead} reply state={state}>
+            {from !== undefined && (
+              <button type="button" onClick={() => chat.openThread(from)} className="-mt-3 -ml-1.5 flex min-h-9 items-center gap-1.5 self-start rounded-lg px-1.5 text-meta text-muted active:bg-selected" data-remote-in-thread={from}>
+                <CornerDownRight className="size-3.5" aria-hidden />
+                Also in a thread
+              </button>
+            )}
+            {asked.get(row.key)?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
+            {thread && <ThreadFoot thread={thread} state={named ? null : state} />}
+          </PhoneRowView>
+        );
         return (
           <Fragment key={row.key}>
             {day !== undefined && <DayLine at={day} />}
             {chat.divider?.key === row.key && <NewDivider count={chat.divider.count} />}
-            <PhoneRowView row={row} parts={parts} compact={compact} onRead={onRead} reply>
-              {from !== undefined && (
-                <button type="button" onClick={() => chat.openThread(from)} className="-mt-3 -ml-1.5 flex min-h-9 items-center gap-1.5 self-start rounded-lg px-1.5 text-meta text-muted active:bg-selected" data-remote-in-thread={from}>
-                  <CornerDownRight className="size-3.5" aria-hidden />
-                  Also in a thread
-                </button>
-              )}
-              {asked.get(row.key)?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
-              {thread && <ThreadFoot thread={thread} />}
-            </PhoneRowView>
+            {request ? (
+              // Half of the list's gap off each side, so two requests in a row meet at their line.
+              <div className="-my-2">
+                {day === undefined && lines.has(row.key) && <div className="h-px bg-border" data-remote-request-line={row.key} />}
+                <div className="py-3.5">{view}</div>
+              </div>
+            ) : (
+              view
+            )}
           </Fragment>
         );
       })}

@@ -5,7 +5,7 @@ import { threadReply } from '../lib/detailedChat.ts';
 import { useOverlayHistory } from './overlayHistory.ts';
 import { PhoneQuestion } from './PhoneQuestion.tsx';
 import { PhoneRowView, ThreadRows, useShowFlash } from './PhoneRows.tsx';
-import { PromptCard, SessionNames, StartedLine, StartedList } from './PhoneSessions.tsx';
+import { PromptCard, RequestState, SessionNames, StartedLine, StartedList } from './PhoneSessions.tsx';
 import { useReading, type RowParts } from './TranscriptRow.tsx';
 import { Button, RoundButton } from './ui.tsx';
 import { useDetailedChat } from './usePhoneDetailed.ts';
@@ -148,7 +148,7 @@ export function PhoneThread({ root, parts, compact, tail, foot, box, onRefresh, 
         <SessionNames>
           <div ref={content} className="mx-auto flex w-full max-w-3xl flex-col gap-4">
             {row ? (
-              <PhoneRowView row={row} parts={parts} compact={compact} onRead={reading.read}>
+              <PhoneRowView row={row} parts={parts} compact={compact} onRead={reading.read} state={<RequestState thread={thread} />}>
                 {chat.chat.asked.get(row.key)?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
                 {list}
               </PhoneRowView>
