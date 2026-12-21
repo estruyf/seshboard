@@ -180,6 +180,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'textLinks.ts',
   'theme.ts',
   'themeFormat.ts',
+  'threadLine.ts',
   'toolSteps.ts',
   'triggerOrigin.ts',
   'triggers.ts',
