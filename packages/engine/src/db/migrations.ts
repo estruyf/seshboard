@@ -1674,4 +1674,17 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (companion_id, root)
   );
   `,
+  // v119: Claude's answers to messages you sent while it worked (Answer while working), by the message's uuid. The
+  // transcript only has them in a note for the model: kept. And which messages in Up next you wrote yourself: only those
+  // get an answer (one from before counts as not yours, so it gets none).
+  `
+  CREATE TABLE mid_turn_replies (
+    session_id   TEXT NOT NULL,
+    message_uuid TEXT NOT NULL,
+    text         TEXT NOT NULL,
+    at           INTEGER NOT NULL,
+    PRIMARY KEY (session_id, message_uuid)
+  );
+  ALTER TABLE up_next ADD COLUMN person INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

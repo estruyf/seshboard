@@ -6,6 +6,8 @@ import { toast } from '../../state/toastStore.ts';
 import { companionColorVars } from '../companions/companionAsk.ts';
 import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
 import { quickReplyLabel } from '../composer/quickReply.ts';
+import { messageUuid } from '../transcript/messageActions.tsx';
+import { MidTurnReplyNote } from '../transcript/MidTurnReplyNote.tsx';
 import { sentLine } from '../transcript/turnFormat.ts';
 import { Button } from '../ui/Button.tsx';
 import { useFlash } from '../ui/useFlash.ts';
@@ -75,12 +77,15 @@ export function SimpleBubble({ row, text, children }: { row: Extract<SimpleRow<u
   const time = row.at !== null ? sentLine(row.at, null) : undefined;
   if (row.side === 'you') {
     return (
-      <div className="group/bubble flex items-center justify-end gap-1.5" data-simple-row="you">
-        <div className={`flex shrink-0 items-center ${REVEAL}`}>{text && <CopyText text={text} />}</div>
-        <div className="min-w-0 max-w-[80%] rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-body text-on-accent [overflow-wrap:anywhere]" data-simple-bubble="you" data-message-key={row.key} data-remember-from="user" data-prompt-bubble data-tooltip={time}>
-          <h2 className="sr-only">You</h2>
-          {children}
+      <div className="flex flex-col items-end">
+        <div className="group/bubble flex w-full items-center justify-end gap-1.5" data-simple-row="you">
+          <div className={`flex shrink-0 items-center ${REVEAL}`}>{text && <CopyText text={text} />}</div>
+          <div className="min-w-0 max-w-[80%] rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-body text-on-accent [overflow-wrap:anywhere]" data-simple-bubble="you" data-message-key={row.key} data-remember-from="user" data-prompt-bubble data-tooltip={time}>
+            <h2 className="sr-only">You</h2>
+            {children}
+          </div>
         </div>
+        <MidTurnReplyNote messageUuid={messageUuid(row.key)} />
       </div>
     );
   }

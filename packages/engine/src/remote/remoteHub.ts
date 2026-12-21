@@ -58,6 +58,7 @@ import {
   type TranscriptMessage,
   type TranscriptUpdate,
   type StreamDelta,
+  type MidTurnReply,
   type QueuedMessage,
   type CatchUp,
   type GitChanges,
@@ -317,6 +318,8 @@ export interface RemoteHubOptions {
   moveQueued(sessionId: string, id: string, toIndex: number): void;
   /** A session's Up next as it is now, for a phone that starts watching it (it may have missed changes while away). */
   upNext(sessionId: string): QueuedMessage[];
+  /** Claude's answers to messages sent while it worked, as they are now (Answer while working). */
+  midTurnReplies?(sessionId: string): MidTurnReply[];
   /** How a session stands with its profile's usage limit; null when its profile isn't at one. */
   limit(sessionId: string): RemoteLimitStanding | null;
   /** Resume now, and Resume when it resets on or off, as on the computer. */
@@ -775,6 +778,10 @@ export class RemoteHub {
 
   upNextChanged(sessionId: string, queue: QueuedMessage[]): void {
     for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId || watch.job === sessionId) phone.emit('upNext.changed', { sessionId, queue });
+  }
+
+  midTurnRepliesChanged(sessionId: string, replies: MidTurnReply[]): void {
+    for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId || watch.job === sessionId) phone.emit('midTurnReplies.changed', { sessionId, replies });
   }
 
   /**
@@ -1506,6 +1513,7 @@ export class RemoteHub {
         });
         this.watches.set(phone, { sessionId, stop });
         phone.emit('upNext.changed', { sessionId, queue: this.options.upNext(sessionId) });
+        phone.emit('midTurnReplies.changed', { sessionId, replies: this.options.midTurnReplies?.(sessionId) ?? [] });
         phone.emit('limits.changed', { sessionId, limit: this.options.limit(sessionId) });
         return {};
       },
@@ -2066,6 +2074,7 @@ export class RemoteHub {
         if (sessionId) {
           this.checkSession(sessionId);
           phone.emit('upNext.changed', { sessionId, queue: this.options.upNext(sessionId) });
+          phone.emit('midTurnReplies.changed', { sessionId, replies: this.options.midTurnReplies?.(sessionId) ?? [] });
         }
         watch.job = sessionId;
         return {};

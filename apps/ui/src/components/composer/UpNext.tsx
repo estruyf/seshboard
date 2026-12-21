@@ -1,8 +1,10 @@
 import { GripVertical, Pencil, Play, X, Zap } from 'lucide-react';
-import { memo, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, memo, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { withoutContext, type QueuedMessage, type SessionHostInfo } from '@seshboard/protocol/client';
 import { matches } from '../../lib/shortcuts.ts';
 import { moveTarget } from '../../state/queue.ts';
+import { useMidTurnReply } from '../../state/midTurnReplies.ts';
+import { MidTurnReplyNote } from '../transcript/MidTurnReplyNote.tsx';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { Button } from '../ui/Button.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
@@ -20,6 +22,16 @@ export interface UpNextActions {
 }
 
 const DRAG_TYPE = 'application/x-seshboard-up-next';
+
+/** Claude's answer to a message that still waits, as a line of its own under the message's row. */
+export function QueuedReply({ messageUuid }: { messageUuid: string }) {
+  const reply = useMidTurnReply(messageUuid);
+  return reply ? (
+    <li className="min-w-0">
+      <MidTurnReplyNote messageUuid={messageUuid} row />
+    </li>
+  ) : null;
+}
 
 /**
  * The list's mask while rows wait out of view above or below it: that edge fades out, so a cut-off list reads as one
@@ -150,8 +162,8 @@ export const UpNext = memo(function UpNext({
           const attachments = attachmentLabel(message.attachments);
           const mark = drag.markFor(message.id);
           return (
+            <Fragment key={message.id}>
             <li
-              key={message.id}
               className={`group/up relative flex h-7 min-w-0 snap-start items-center gap-1.5 rounded-lg pr-1 pl-3 hover:bg-border/45 focus-within:bg-border/45 ${drag.dragging === message.id ? 'opacity-50' : ''}`}
               data-queue-item-row={message.id}
               {...drag.props(message.id)}
@@ -187,6 +199,8 @@ export const UpNext = memo(function UpNext({
                 <Button variant="quiet" size="sm" iconOnly icon={<X size={12} aria-hidden />} aria-label="Remove" onClick={() => leave(message, actions.remove)} tabIndex={-1} className="opacity-0 group-hover/up:opacity-100 group-focus-within/up:opacity-100" data-queue-remove={message.id} />
               </div>
             </li>
+            <QueuedReply messageUuid={message.id} />
+            </Fragment>
           );
         })}
       </ul>

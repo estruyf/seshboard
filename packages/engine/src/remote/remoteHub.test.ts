@@ -220,6 +220,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     limit: (sessionId) => limitOf[sessionId] ?? null,
     resumeLimit: async (sessionId) => void calls.push(`resume ${sessionId}`),
     armLimit: (sessionId, armed) => void calls.push(`arm ${sessionId} ${armed}`),
+    midTurnReplies: (sessionId) => (sessionId === SESSION ? [{ messageUuid: 'q1', text: 'After this command.', at: 1 }] : []),
     upNext: (sessionId) => (sessionId === SESSION ? [{ id: 'q1', text: 'Then the tests', attachments: [], createdAt: 1 }] : []),
     interrupt: async () => {},
     stopTask: async (sessionId, taskId) => void calls.push(`stop ${sessionId} ${taskId}`),
@@ -1692,6 +1693,21 @@ describe('Remote hub', () => {
     await until(() => heard.length >= 2);
     expect(heard).toEqual([`${SESSION}:Then the tests`, `${SESSION}:Then the tests`]);
     expect(calls).toContain(`dequeue ${SESSION} gone`);
+  });
+
+  it('sends a phone Claude’s answers to messages sent while it worked: when it starts watching, and on each change', async () => {
+    const { hub, port, on } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const heard: string[] = [];
+    remote.on('midTurnReplies.changed', (event) => heard.push(`${event.sessionId}:${event.replies.map((r) => r.text ?? '…').join()}`));
+    hub.midTurnRepliesChanged(SESSION, [{ messageUuid: 'q1', text: 'Nobody watches yet', at: 1 }]);
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    await until(() => heard.length >= 1);
+    hub.midTurnRepliesChanged('another', [{ messageUuid: 'x', text: 'Not watched', at: 1 }]);
+    hub.midTurnRepliesChanged(SESSION, [{ messageUuid: 'q1', text: null, at: 2 }]);
+    await until(() => heard.length >= 2);
+    expect(heard).toEqual([`${SESSION}:After this command.`, `${SESSION}:…`]);
   });
 
   it('sends an agent elsewhere\'s message for a session that /clear left to the session it went on as', async () => {

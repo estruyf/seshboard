@@ -1,0 +1,2 @@
+/** Settings › Conversation's "Answer while working", in the settings and in their search. */
+export const MID_TURN_REPLY_DETAIL = 'When you send or queue a message while Claude works, Claude gives a short answer under it and goes on with its turn. It still reads your message and acts on it. The answers use some of your plan’s usage. Only for Claude Code sessions, and not while a UserPromptSubmit hook is set up: Claude Code then gives no answers.';

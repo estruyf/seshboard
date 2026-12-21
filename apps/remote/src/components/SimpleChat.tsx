@@ -15,6 +15,7 @@ import type { Client } from './Connected.tsx';
 import { LinkedText } from './LinkedText.tsx';
 import { Markdown, StreamingMarkdown } from './Markdown.tsx';
 import { ItemView } from './MessageView.tsx';
+import { MidTurnReplyNote } from './MidTurnReplyNote.tsx';
 import { approvalTextFrom, PromptBody } from './PermissionCard.tsx';
 import { PhoneVisual } from './PhoneVisual.tsx';
 import { toast } from './Toasts.tsx';
@@ -167,6 +168,7 @@ function BubbleRow({ chat, row, results, held, onHold, opened, onToggle }: { cha
             {mine.attached.map((title) => <p key={title} className="flex min-w-0 items-center gap-1.5 text-ui"><Paperclip className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{title}</span></p>)}
           </div>
         </div>
+        {item.kind === 'message' && <MidTurnReplyNote messageUuid={item.message.uuid} className="mt-1 max-w-[82vw] px-1 sm:max-w-xl" />}
         {actions}
       </div>
     );

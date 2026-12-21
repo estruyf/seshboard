@@ -32,6 +32,15 @@ describe('Up next store', () => {
     cache.close();
   });
 
+  it('remembers which messages you wrote yourself, and keeps that from the windows', () => {
+    const cache = openCacheDatabase(cachePath());
+    const store = new UpNextStore(cache.db);
+    store.save('s1', [message('a', { person: true }), message('b')]);
+    expect(store.list('s1')).toEqual([message('a', { person: true }), message('b')]);
+    expect(store.all()[0]!.queue.some((m) => 'person' in m)).toBe(false);
+    cache.close();
+  });
+
   it('replaces a session’s list, and an empty list removes it', () => {
     const cache = openCacheDatabase(cachePath());
     const store = new UpNextStore(cache.db);

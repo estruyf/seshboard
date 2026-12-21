@@ -12,6 +12,7 @@ import { GLOBAL_EFFORT_DETAIL, GLOBAL_FALLBACK_DETAIL, GLOBAL_MODE_DETAIL, GLOBA
 import { SIDE_PANEL_DETAIL, SIDE_PANEL_HALF_DETAIL } from '../transcript/sidePanelCopy.ts';
 import { ESCAPE_TWICE_DETAIL } from '../composer/escapeStop.ts';
 import { QUICK_REPLY_DETAIL } from '../composer/quickReply.ts';
+import { MID_TURN_REPLY_DETAIL } from '../transcript/midTurnReply.ts';
 import { BROWSER_CONTROL_DETAIL, BROWSER_SCRIPTS_DETAIL } from '@seshboard/protocol/bridge';
 import { BROWSER_SEARCH_DETAIL, BROWSER_DETAIL, SITE_ACTIONS_DETAIL, VISUALS_DETAIL, WEB_PREVIEW_DETAIL } from '../general/visualsCopy.ts';
 import type { SettingEntry } from './searchSettings.ts';
@@ -395,6 +396,14 @@ export function settingsIndex(): SettingEntry[] {
       detail: `Queue holds your message in Up next until Claude finishes the turn. Steer gives it to Claude now, and Claude reads it at its next step. ${formatKeys(keysFor('composer.send-now'))} always stops Claude and sends at once.`,
       keywords: 'while working queue steer message send busy up next',
       target: '[data-while-working]',
+    },
+    {
+      id: 'answer-while-working',
+      page: 'conversation',
+      label: 'Answer while working',
+      detail: MID_TURN_REPLY_DETAIL,
+      keywords: 'answer reply respond while working busy steer queue up next message turn short',
+      target: '[data-mid-turn-replies-setting]',
     },
     {
       id: 'escape-twice',

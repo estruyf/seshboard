@@ -823,6 +823,36 @@ export function runPhoneFileStep(shot?: (win: BrowserWindow, name: string) => Pr
 }
 
 /**
+ * Answer while working (#566, `SESHBOARD_DEMO_VISUAL`): the made-up computer gives its first prompt an answer, which is
+ * under that prompt as text, and one to a message queued here, under its row in Up next until it is removed.
+ */
+export function runPhoneMidTurnReplyStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  return onPhone(async (js, win) => {
+    const failed = await openFinished(js, win);
+    if (failed) return failed;
+    const view = '[data-remote-session-view]';
+    const note = `document.querySelector('${view} [data-remote-mid-turn-reply][data-mid-turn-state="answered"]')`;
+    if (!(await waitInPage(win, `${note}?.innerText.includes('<b>router.ts</b>')`, 5_000))) return 'the prompt has no answer under it, as text';
+    await js(`${note}.scrollIntoView({ block: 'center' })`);
+    await shot?.(win, 'phone-mid-turn.png');
+    await js('history.back()');
+    const row = "[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].find((r) => r.dataset.remoteSession === 'a0000000-0000-4000-8000-000000000004')";
+    if (!(await waitInPage(win, `Boolean(${row})`, 5_000))) return 'the working session is not in the list';
+    await js(`${row}.click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${view} textarea')`, 5_000))) return 'the working session did not open';
+    await setFieldValue(win, `${view} textarea`, 'How far are you?');
+    if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-send]')?.dataset.remoteSend === 'ready'`, 2_000))) return 'Queue is not ready with a message';
+    await js(`document.querySelector('${view} [data-remote-send]').click()`);
+    const queued = `document.querySelector('${view} section[aria-label="Up next"] [data-remote-mid-turn-reply]')`;
+    if (!(await waitInPage(win, `${queued}?.innerText.includes('Halfway.')`, 5_000))) return 'the queued message has no answer under it in Up next';
+    await shot?.(win, 'phone-mid-turn-queued.png');
+    await js(`document.querySelector('${view} section[aria-label="Up next"] button[aria-label="Remove from Up next"]').click()`);
+    if (!(await waitInPage(win, `!${queued}`, 5_000))) return 'the answer stayed after its message was removed';
+    return 'ok: the answer is under its prompt as text, and one to a queued message is in Up next until the message is removed';
+  });
+}
+
+/**
  * The chart Claude drew on the made-up computer (`SESHBOARD_DEMO_VISUAL`) draws in the phone's conversation, in a frame
  * of its own that can't reach the app's storage; it is wider than the phone and scrolls inside that frame. Its button
  * writes in the message box, and Source shows its code.

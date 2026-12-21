@@ -164,6 +164,7 @@ export const SETTINGS: readonly Setting[] = [
   toggle('side-panel-on-new', 'sidePanelOnNewSession'),
   whole('file-link-click', 'fileLinkClick', (click) => (click === 'switchboard' ? 'Open in Seshboard' : click === 'editor' ? 'Open in editor' : `Show in ${fileManagerName()}`)),
   choice('while-working', 'whileWorking', { queue: 'Queue', steer: 'Steer' }),
+  toggle('answer-while-working', 'midTurnReplies'),
   toggle('escape-twice', 'escapeTwiceToStop'),
   toggle('quick-replies', 'quickReplies'),
   choice('resume-at-limit', 'resumeAtLimit', { ask: 'Ask each time', always: 'Always' }),

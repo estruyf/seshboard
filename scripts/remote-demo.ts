@@ -21,7 +21,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
+import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
 import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
@@ -727,9 +727,18 @@ const demoPipelines: RemotePipelines = {
 
 /** Each session's Up next: a message queued while Claude works waits here until Send now or Remove. */
 const upNextOf = new Map<string, QueuedMessage[]>();
+/** What Claude answered while it worked (smoke runs only, as the chart): to the first prompt, and to what waits in Up next. */
+const midTurnReplies = (sessionId: string): MidTurnReply[] =>
+  DRAWN
+    ? [
+        { messageUuid: `${sessionId.slice(-2)}-1`, text: 'Two files so far: limit.ts and <b>router.ts</b>. The tests run next.', at: now },
+        ...(upNextOf.get(sessionId) ?? []).map((m) => ({ messageUuid: m.id, text: 'Halfway. The tests still run.', at: m.createdAt })),
+      ]
+    : [];
 const setUpNext = (sessionId: string, queue: QueuedMessage[]) => {
   upNextOf.set(sessionId, queue);
   hub.upNextChanged(sessionId, queue);
+  hub.midTurnRepliesChanged(sessionId, midTurnReplies(sessionId));
 };
 /** A message reaches the conversation, and Claude answers it. */
 const deliver = (sessionId: string, message: string): string => {
@@ -826,6 +835,7 @@ const hub: RemoteHub = new RemoteHub({
   },
   dequeue: (sessionId, id) => setUpNext(sessionId, (upNextOf.get(sessionId) ?? []).filter((m) => m.id !== id)),
   upNext: (sessionId) => upNextOf.get(sessionId) ?? [],
+  midTurnReplies,
   sendQueuedNow: async (sessionId, id) => {
     const message = upNextOf.get(sessionId)?.find((m) => m.id === id);
     if (!message) return;

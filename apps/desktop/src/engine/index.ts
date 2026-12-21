@@ -337,6 +337,17 @@ process.parentPort.on('message', (event) => {
     engine.setShowThinking((data as { enabled?: unknown }).enabled === true);
     return;
   }
+  // Settings › Conversation › Answer while working.
+  if (data?.type === 'midTurnReplies') {
+    engine.setMidTurnReplies((data as { enabled?: unknown }).enabled === true);
+    return;
+  }
+  // Only the smoke test sends it: a message Claude is answering, its answer (`text`), or no answer after all (`text: null`).
+  if (data?.type === 'smokeMidTurn') {
+    const { sessionId, messageUuid, text } = data as { sessionId?: unknown; messageUuid?: unknown; text?: unknown };
+    if (typeof sessionId === 'string' && typeof messageUuid === 'string') engine.smokeMidTurn(sessionId, typeof text === 'string' ? { kind: 'answered', messageUuid, text } : { kind: text === null ? 'dropped' : 'asked', messageUuid });
+    return;
+  }
   // Settings › Conversation › Helper model.
   if (data?.type === 'helperModel') {
     engine.setHelperModel(sanitizeHelperModel((data as { choice?: unknown }).choice));

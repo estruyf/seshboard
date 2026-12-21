@@ -7,6 +7,7 @@ import { createAppStateStore } from './appState.ts';
 import { isCorruptionError, openCacheDatabase, schemaVersion } from './database.ts';
 import { migrations } from './migrations.ts';
 import { CompanionStore } from '../companions/companionStore.ts';
+import { UpNextStore } from '../host/upNextStore.ts';
 import { CleanupStore } from '../worktreeCleanup/cleanupStore.ts';
 
 const dirs: string[] = [];
@@ -307,6 +308,24 @@ describe('cache database', () => {
     expect(kept.saved()).toEqual({ enabled: true, repeat: 'weekly', day: 1, time: '09:00', afterDays: 30, deleteBranches: false });
     expect(kept.runs()).toMatchObject([{ how: 'hand', finishedAt: 5 }]);
     again.close();
+  });
+
+  it('upgrades a cache at v116 through every version since: companions in Detailed, a waiting message not counted as yours, no answers yet', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 116);
+    old.exec("INSERT INTO companions (id, name, instructions, created_at, persona) VALUES ('c1', 'Nova', '', 1, 'A patient senior engineer.')");
+    old.exec("INSERT INTO companion_questions (id, companion_id, question, choices_json, state, asked_at) VALUES ('q1', 'c1', 'Which one?', '[\"A\",\"B\"]', 'open', 1)");
+    old.exec("INSERT INTO up_next (id, session_id, position, text, attachments_json, created_at) VALUES ('u1', 's', 0, 'Then the tests', '[]', 1)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.fallback).toBeNull();
+    expect(schemaVersion(cache.db)).toBe(migrations.length);
+    const store = new CompanionStore(cache.db);
+    expect(store.list()).toMatchObject([{ id: 'c1', persona: 'A patient senior engineer.', projects: null, chat: { chatStyle: 'detailed', canvas: null } }]);
+    expect(store.questionsOf('c1')).toMatchObject([{ id: 'q1', choices: ['A', 'B'], state: 'open' }]);
+    expect(new UpNextStore(cache.db).list('s')).toEqual([{ id: 'u1', text: 'Then the tests', attachments: [], createdAt: 1 }]);
+    expect(cache.db.prepare('SELECT count(*) AS n FROM mid_turn_replies').get()).toEqual({ n: 0 });
+    cache.close();
   });
 
   it('supports full-text search', () => {

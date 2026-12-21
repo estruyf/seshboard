@@ -45,7 +45,7 @@ import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
 import { runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
-import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
+import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
@@ -422,6 +422,8 @@ function sendEngineSettings(prefs: Preferences): void {
   engine?.sendStanding({ type: 'skimMarks', enabled: asksSkimMarks(prefs) });
   // Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text.
   engine?.sendStanding({ type: 'showThinking', enabled: prefs.showThinking });
+  // Settings › Conversation › Answer while working: Claude Code answers a message you send while it works, at once in every session.
+  engine?.sendStanding({ type: 'midTurnReplies', enabled: prefs.midTurnReplies });
   // Settings › Conversation › Helper model: the provider model the helpers ask in place of Haiku (null: Haiku).
   engine?.sendStanding({ type: 'helperModel', choice: prefs.helperModel });
   // Settings › New sessions › Visuals in replies: sessions started or resumed from now on get the visualize server.
@@ -7768,6 +7770,8 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (chip !== 'on Smoke Mac') return `the header chip says "${chip}", not "on Smoke Mac"`;
   if (!(await js(`[...document.querySelectorAll(${JSON.stringify(row)})].some((r) => r.getAttribute('aria-current') === 'true')`))) return 'the opened remote session is not selected in the sidebar';
   if (!(await waitInPage(win, "document.querySelector('[data-transcript] [data-prompt-bubble], [data-transcript] [data-remote-tools]')", 10_000))) return 'the remote conversation did not load';
+  // What Claude answered there while it worked, under the prompt and as text (#566).
+  if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-transcript] [data-mid-turn-state=\"answered\"]')?.innerText.includes('<b>router.ts</b>')", 5_000))) return 'the remote conversation does not show what Claude answered while it worked';
   // Its message box is a local one's: the box, and the tray under it with the computer's chip and, as that computer
   // counts it, the cost (while the estimate is on).
   if (!(await js("Boolean(document.querySelector('[data-remote-composer] [data-composer-card] [data-computer-composer]') && document.querySelector('[data-remote-composer] [data-composer-tray] [data-computer-chip]'))"))) return 'the remote message box has no box and tray, or no computer chip on the tray';
@@ -15475,6 +15479,79 @@ async function runAgentLinksStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * Answer while working (#566): a message queued while a stand-in session works says "Claude is answering…" under its row
+ * in Up next, then the answer as text, and loses it when you remove the message. The same under a prompt in the
+ * conversation of the smoke session. The engine makes up the answers (`smokeMidTurn`): no model is asked.
+ */
+async function runMidTurnReplyStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-midturn-')));
+  const standIn = `smoke-midturn-${randomUUID()}`;
+  const host = (state: 'running' | 'closed') => engine.send({ type: 'smokeQueueHost', sessionId: standIn, cwd: folder, state });
+  const answer = (sessionId: string, messageUuid: string, text?: string | null) => engine.send({ type: 'smokeMidTurn', sessionId, messageUuid, ...(text !== undefined ? { text } : {}) });
+  const view = `[data-current-session="${standIn}"]`;
+  const note = (root: string, id: string, state: 'waiting' | 'answered') => `document.querySelector('${root} [data-mid-turn-reply="${id}"][data-mid-turn-state="${state}"]')`;
+  const scheme = nativeTheme.themeSource;
+  let prompt: string | null = null;
+  try {
+    if (!smokeSessionId) return 'no session to switch back to';
+    host('running');
+    if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${standIn}"]')`, 5_000))) return 'the stand-in session did not show as working';
+    await js(`document.querySelector('[data-session-list] [data-session-id="${standIn}"]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${view} [data-send-menu]')`, 5_000))) return 'the working stand-in has no Queue button';
+    await setFieldValue(win, `${view} [data-composer]`, 'Smoke: which files changed so far?');
+    await js(`document.querySelector('${view} [data-composer-submit]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${view} [data-queue-item]')`, 5_000))) return 'the message did not go to Up next';
+    const queued = (await js(`document.querySelector('${view} [data-queue-item]').dataset.queueItem`)) as string;
+    if (await js(`!!document.querySelector('${view} [data-mid-turn-reply]')`)) return 'Up next shows an answer nobody gave';
+    answer(standIn, queued);
+    if (!(await waitInPage(win, `${note(`${view} [data-queue]`, queued, 'waiting')}?.innerText.includes('Claude is answering…')`, 3_000))) return 'Up next does not say Claude is answering';
+    await shot(win, 'mid-turn-waiting.png');
+    answer(standIn, queued, 'Two so far: limit.ts and <b>router.ts</b>. The tests run next.');
+    if (!(await waitInPage(win, `${note(`${view} [data-queue]`, queued, 'answered')}?.innerText.includes('Two so far: limit.ts and <b>router.ts</b>.')`, 3_000))) return 'the answer is not under the queued message, as text';
+    await shot(win, 'mid-turn-queued.png');
+    await js(`document.querySelector('${view} [data-queue-remove="${queued}"]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${view} [data-queue-item]') && !document.querySelector('${view} [data-mid-turn-reply]')`, 3_000))) return 'the answer stayed after its message was removed';
+
+    // In the conversation: under the prompt it answers, outside its bubble, and not part of the messages.
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    const here = `[data-current-session="${smokeSessionId}"]`;
+    if (!(await waitInPage(win, `!!document.querySelector('${here} [data-prompt-bubble]')`, 10_000))) return 'the smoke session shows no prompt';
+    prompt = ((await js(`[...document.querySelectorAll('${here} [data-prompt-bubble]')].at(-1).dataset.messageKey`)) as string).split(':')[0]!;
+    answer(smokeSessionId, prompt);
+    if (!(await waitInPage(win, `!!${note(here, prompt, 'waiting')}`, 3_000))) return 'the conversation does not say Claude is answering';
+    answer(smokeSessionId, prompt, 'The build still runs. I will look at this right after it.');
+    if (!(await waitInPage(win, `${note(here, prompt, 'answered')}?.innerText.includes('The build still runs.') && !${note(here, prompt, 'answered')}.closest('[data-prompt-bubble]')`, 3_000))) return 'the answer is not under its prompt in the conversation';
+    await js(`${note(here, prompt, 'answered')}.scrollIntoView({ block: 'center' })`);
+    await settle(win, 300);
+    for (const mode of ['light', 'dark'] as const) {
+      nativeTheme.themeSource = mode;
+      if (!(await waitInPage(win, `matchMedia('(prefers-color-scheme: dark)').matches === ${mode === 'dark'}`, 3_000))) return `the window did not switch to ${mode}`;
+      await settle(win, 300);
+      await shot(win, `mid-turn-conversation-${mode}.png`);
+    }
+    nativeTheme.themeSource = scheme;
+    // Kept: it is there again when you come back to the session.
+    await js(`document.querySelector('[data-session-list] [data-session-id="${standIn}"]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${view}')`, 5_000))) return 'the stand-in session did not open again';
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]').click()`);
+    if (!(await waitInPage(win, `!!${note(here, prompt, 'answered')}`, 5_000))) return 'the answer was gone after switching sessions';
+    return 'ok: Up next said Claude is answering, then showed the answer as text and dropped it with the message; the conversation shows one under its prompt, also after switching sessions';
+  } finally {
+    nativeTheme.themeSource = scheme;
+    if (smokeSessionId && prompt) answer(smokeSessionId, prompt, null);
+    host('closed');
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A temp folder left behind is harmless.
+    }
+  }
+}
+
+/**
  * Keep awake until done (#241), on a stand-in session: the ⋯ menu turns it on and the pill above the message box
  * shows it, main holds sleep off while the session works, the pill turns it off, and once the session is done the flag
  * goes by itself (after the engine's short grace period with `SESHBOARD_STUB_QUEUE`).
@@ -21896,6 +21973,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('VS Code companion', () => runCompanionStep(win));
   await step('browser extension', () => runBrowserExtensionStep(win));
   await step('queue', () => runQueueStep(win));
+  await step('answer while working: under a message in Up next and in the conversation, waiting, then as text, gone with a removed message', () => runMidTurnReplyStep(win), { timeoutMs: 45_000 });
   await step('pipelines: run, @ links, a round 2, another round, done', () => runPipelineStep(win));
   await step('run as: a pipeline picked in New session, Run pipeline with its steps, ⌘↵ runs it, back to One session', () => runRunAsStep(win));
   await step('pipelines: Stop the run, archive the run with its steps, then delete it', () => runArchiveRunStep(win));
@@ -22246,6 +22324,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: Quote under a reply, over a selection and in Read', runPhoneQuoteStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session over a selection opens New session with the quote', runPhoneNewFromSelectionStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: a call Seshboard stopped has a card that says what to do on the computer', () => runPhoneBlockedStep(shot), { timeoutMs: 75_000 });
+  await step('remote app on a phone: what Claude answered while it worked is under your message, as text, and in Up next', () => runPhoneMidTurnReplyStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a chart Claude drew shows in the conversation, cut off from the app', () => runPhoneVisualStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a path to a file Claude wrote and one of the project open in a sheet, and the images in the reply show', () => runPhoneFileStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });

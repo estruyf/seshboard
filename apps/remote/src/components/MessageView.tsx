@@ -11,6 +11,7 @@ import { CompanionBox, type BoxCompanion } from './CompanionParts.tsx';
 import { ReadAloudButton } from './ReadAloud.tsx';
 import { PhoneVisual } from './PhoneVisual.tsx';
 import { actionClass } from './messageActions.ts';
+import { MidTurnReplyNote } from './MidTurnReplyNote.tsx';
 import { toast } from './Toasts.tsx';
 
 /** What an item needs to show a reply's quote and offer Reply. */
@@ -184,6 +185,7 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
         {message.blocks.some((b) => b.type === 'image') && <p className="text-meta text-faint">Image (on your computer)</p>}
         {message.device && <p className="pt-1 text-meta text-faint">From {message.device}</p>}
       </div>
+      <MidTurnReplyNote messageUuid={message.uuid} className={reply ? '' : 'ml-8 px-1 sm:ml-16'} />
       {(text || reply?.onReply) && (
         <div className="flex justify-end">
           {reply?.onReply && <ReplyButton onClick={reply.onReply} compact={reply.compact} />}

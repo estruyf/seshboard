@@ -1,9 +1,10 @@
 import { GripVertical, X, Zap } from 'lucide-react';
-import { useEffect, useRef, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useRef, type KeyboardEvent } from 'react';
 import { REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, withoutContext, type Computer, type Contract, type QueuedMessage, type RpcClient } from '@seshboard/protocol/client';
 import { matches } from '../../lib/shortcuts.ts';
 import { moveTarget } from '../../state/queue.ts';
 import { toast } from '../../state/toastStore.ts';
+import { QueuedReply } from '../composer/UpNext.tsx';
 import { attachmentLabel, firstLine, holdNote, upNextTitle } from '../composer/upNext.ts';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { Button } from '../ui/Button.tsx';
@@ -83,8 +84,8 @@ export function RemoteUpNext({ client, computer, sessionId, queue, limited }: {
             </>
           );
           return (
+            <Fragment key={message.id}>
             <li
-              key={message.id}
               className={`group/up relative flex h-7 min-w-0 items-center gap-1.5 rounded-lg pr-1 pl-3 hover:bg-border/45 focus-within:bg-border/45 ${canMove && drag.dragging === message.id ? 'opacity-50' : ''}`}
               data-queue-item-row={message.id}
               {...(canMove ? drag.props(message.id) : {})}
@@ -119,6 +120,8 @@ export function RemoteUpNext({ client, computer, sessionId, queue, limited }: {
                 <Button variant="quiet" size="sm" iconOnly icon={<X size={12} aria-hidden />} aria-label={`Remove from Up next: ${text || 'message'}`} onClick={() => remove(message)} className="opacity-0 group-hover/up:opacity-100 focus-visible:opacity-100" />
               </div>
             </li>
+            <QueuedReply messageUuid={message.id} />
+            </Fragment>
           );
         })}
       </ul>

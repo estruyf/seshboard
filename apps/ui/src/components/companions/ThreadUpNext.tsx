@@ -6,6 +6,7 @@ import { passFocusGate } from '../../state/focusGate.ts';
 import { isActiveHost, useHosts } from '../../state/hostsStore.ts';
 import { useLimits } from '../../state/limitsStore.ts';
 import { toast } from '../../state/toastStore.ts';
+import { useMidTurnRepliesSync } from '../../state/midTurnReplies.ts';
 import { useUpNext } from '../../state/upNextStore.ts';
 import { UpNext, type UpNextActions } from '../composer/UpNext.tsx';
 import { sessionUpNext } from '../composer/upNext.ts';
@@ -33,6 +34,7 @@ export function ThreadUpNext({
   const host = useHosts((s) => s.hosts.get(job));
   const activeHost = isActiveHost(host) ? host : null;
   const kept = useUpNext((s) => s.queues.get(job));
+  useMidTurnRepliesSync(job);
   const { queue, hold } = sessionUpNext(activeHost, kept);
   const profileId = activeHost?.profileId ?? null;
   const limited = useLimits((s) => profileId !== null && s.state.limits.some((l) => l.profileId === profileId));
