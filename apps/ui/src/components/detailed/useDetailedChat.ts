@@ -178,8 +178,9 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
     if (first) markSeen({ [THREADS_SEEN]: Date.now(), [CHAT_SEEN]: model!.lastAt.get(CHAT_SEEN) ?? 0 });
   }, [first, markSeen]);
 
-  const follows = useStableCallback((key: string) => (model ? followsThread(threadOn(model, key), input.follows[key]) : false));
-  const seenAt = useStableCallback((key: string) => (seen === null ? Infinity : threadSeen({ root: key }, seen)));
+  // Read while drawing, so not stable callbacks: those answer from the render before, and a count would stay one behind.
+  const follows = (key: string) => (model ? followsThread(threadOn(model, key), input.follows[key]) : false);
+  const seenAt = (key: string) => (seen === null ? Infinity : threadSeen({ root: key }, seen));
 
   const askOf = useJobAsks();
   const answer = useAnswerJobAsk();
