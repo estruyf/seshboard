@@ -83,10 +83,13 @@ async function touchOn(win: BrowserWindow) {
     longPress: async (of: string) => {
       await devtools.sendCommand('Input.synthesizeTapGesture', { ...(await middle(of)), duration: 900, gestureSourceType: 'touch' });
     },
-    swipe: async (of: string, dx: number) => {
+    /** To the right, and `dy` down on the way. `held` runs before the finger lifts. */
+    swipe: async (of: string, dx: number, { dy = 0, held }: { dy?: number; held?: () => Promise<void> } = {}) => {
       const at = await middle(of);
       await send('touchStart', at);
-      for (let x = 15; x <= dx; x += 15) await send('touchMove', { x: at.x + x, y: at.y });
+      const steps = Math.ceil(dx / 15);
+      for (let i = 1; i <= steps; i++) await send('touchMove', { x: Math.round(at.x + (dx * i) / steps), y: Math.round(at.y + (dy * i) / steps) });
+      await held?.();
       await send('touchEnd');
     },
     off: async () => {
@@ -538,7 +541,25 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await shotBoth('phone-detailed-overview');
     await js(`${tab('messages')}.click()`);
     // The answer, in the thread: a choice and Send, folded to one line, and Edit for another.
-    if (!(await openThread())) return 'the thread did not open again';
+    // By a swipe to the right on your message this time, slanted as a thumb makes it: the list stays put under it.
+    const message = `${view}.querySelector('[data-remote-item="${root}"] [data-swipe-reply]')`;
+    if (!(await js(`!!${message}`))) return 'your message in Detailed takes no swipe';
+    const list = `(() => { let el = ${message}; while (getComputedStyle(el).overflowY !== 'auto') el = el.parentElement; return [el.scrollTop, el.scrollWidth - el.clientWidth].join(); })()`;
+    const touch = await touchOn(win);
+    // A finger's window has the phone's larger type: what is on screen moves first.
+    await waitInPage(win, "matchMedia('(pointer: coarse)').matches", 2_000);
+    await settle(win);
+    await js(`${message}.scrollIntoView({ block: 'center' })`);
+    await settle(win);
+    const before = await js(list);
+    let during: unknown = null;
+    try {
+      await touch.swipe(message, 90, { dy: 35, held: async () => void ((await waitInPage(win, `${message}.dataset.swipeReply === 'ready'`, 1_000)) && (during = await js(list))) });
+    } finally {
+      await touch.off();
+    }
+    if (during !== before || !String(before).endsWith(',0')) return `the list in Detailed moved with a swiped message (${JSON.stringify({ before, during })})`;
+    if (!(await waitInPage(win, `!!${thread}`, 3_000))) return 'a slanted swipe on your message did not open its thread';
     const ask = `${thread}?.querySelector('[data-remote-question="demo-question-1"]')`;
     const choose = async (choice: string) => {
       await js(`[...${ask}.querySelectorAll('[data-remote-question-choice], [role="radio"]')].find((c) => c.innerText.includes(${JSON.stringify(choice)})).click()`);
@@ -687,21 +708,38 @@ export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: stri
       // A swipe to the right replies: the bubble follows the finger, and its message is over the box, which has the focus.
       const strip = `${view}?.querySelector('[data-reply-strip]')`;
       const box = '[data-remote-session-view] [data-remote-message]';
-      const finger = (type: string, x: number, y = 0, from = 'left + 20') => `b.dispatchEvent(new PointerEvent('${type}', { bubbles: true, isPrimary: true, pointerId: 7, pointerType: 'touch', clientX: r.${from} + ${x}, clientY: r.top + 10 + ${y} }))`;
-      const onBubble = (of: string, ...events: string[]) => js(`(() => { const b = ${of}; const r = b.getBoundingClientRect(); ${events.join('; ')}; })()`);
       const swiped = (of: string) => js(`${of}.closest('[data-swipe-reply]').lastElementChild.style.transform`);
+      const list = `(() => { let el = ${bubble}; while (!(el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto')) el = el.parentElement; return el; })()`;
+      const place = async () => (await js(`(() => { const l = ${list}; return { top: l.scrollTop, over: l.scrollWidth - l.clientWidth, left: l.scrollLeft }; })()`)) as { top: number; over: number; left: number };
       await js(`${bubble}.scrollIntoView({ block: 'center' })`);
       await setFieldValue(win, box, 'Same again');
-      await onBubble(bubble, finger('pointerdown', 0), finger('pointermove', 4, 30), finger('pointermove', 80, 60), finger('pointerup', 80, 60));
-      await onBubble(bubble, finger('pointerdown', 0), finger('pointermove', 20), finger('pointermove', 30), finger('pointerup', 30));
-      await onBubble(bubble, finger('pointerdown', 0), finger('pointermove', 20), finger('pointermove', 80), finger('pointercancel', 80));
-      await js(`(() => { const b = ${bubble}; const at = (type, x) => b.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerId: 7, pointerType: 'touch', clientX: x, clientY: b.getBoundingClientRect().top + 10 })); at('pointerdown', 5); at('pointermove', 40); at('pointermove', 100); at('pointerup', 100); })()`);
-      if (await js(`!!${strip}`)) return 'a scroll, a short swipe, one the browser took over or one from the edge replied';
-      await onBubble(bubble, finger('pointerdown', 0), finger('pointermove', 20), finger('pointermove', 70));
-      if (!(await waitInPage(win, `${bubble}.closest('[data-swipe-reply]').lastElementChild.style.transform === 'translateX(70px)'`, 1_000))) return `the bubble does not follow the finger (${String(await swiped(bubble))})`;
-      await shotBoth(win, 'phone-simple-chat-swipe');
-      await js(`${bubble}.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, isPrimary: true, pointerId: 7, pointerType: 'touch', clientX: ${bubble}.getBoundingClientRect().left + 20, clientY: ${bubble}.getBoundingClientRect().top + 10 }))`);
-      if (!(await waitInPage(win, `${strip}?.innerText.includes('Coach') && ${strip}.innerText.includes('A good one.') && document.activeElement?.matches('${box}')`, 2_000))) return 'a swipe on its bubble did not reply to it';
+      await touch.swipe(bubble, 30);
+      // One that starts down is the list's, however far right it goes. The browser scrolls with it, so back to the middle.
+      await touch.swipe(bubble, 40, { dy: 90 });
+      // Let go of while it moved, the list glides on, and Chromium doesn't let a page hold a finger that comes down on it then.
+      if (!(await js(`(async () => { const l = ${list}; let last = -1; let same = 0; for (let i = 0; i < 100 && same < 10; i++) { same = l.scrollTop === last ? same + 1 : 0; last = l.scrollTop; await new Promise((r) => setTimeout(r, 30)); } return same >= 10; })()`))) return 'the list did not stop after a scroll';
+      await js(`${bubble}.scrollIntoView({ block: 'center' })`);
+      // From the edge it is the drawer's: a touch there, on the bubble, so nothing but the message could take it.
+      await js(`(() => { const b = ${bubble}; const y = b.getBoundingClientRect().top + 10; const at = (type, x) => { const t = x === null ? [] : [new Touch({ identifier: 7, target: b, clientX: x, clientY: y })]; b.dispatchEvent(new TouchEvent(type, { cancelable: true, touches: t })); }; at('touchstart', 5); at('touchmove', 40); at('touchmove', 100); at('touchend', null); })()`);
+      if (await js(`!!${strip}`)) return 'a short swipe, a scroll or one from the edge replied';
+      // A slanted one, as a thumb makes it: the list stays put in both directions, and iOS taking the finger over
+      // (pointercancel, which Chromium doesn't send here) changes nothing.
+      const before = await place();
+      let during: Awaited<ReturnType<typeof place>> | null = null;
+      let follows = '';
+      await touch.swipe(bubble, 90, {
+        dy: 35,
+        held: async () => {
+          await js(`${bubble}.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, isPrimary: true, pointerId: 7, pointerType: 'touch' }))`);
+          await waitInPage(win, `${bubble}.closest('[data-swipe-reply="ready"]')`, 1_000);
+          follows = String(await swiped(bubble));
+          during = await place();
+          await shotBoth(win, 'phone-simple-chat-swipe');
+        },
+      });
+      if (follows !== 'translateX(80px)') return `the bubble does not follow the finger (${follows || 'it stays'}; ${JSON.stringify({ before, during })})`;
+      if (JSON.stringify(during) !== JSON.stringify({ top: before.top, over: 0, left: 0 })) return `the list moved with the bubble (${JSON.stringify({ before, during })})`;
+      if (!(await waitInPage(win, `${strip}?.innerText.includes('Coach') && ${strip}.innerText.includes('A good one.') && document.activeElement?.matches('${box}')`, 2_000))) return 'a slanted swipe on its bubble did not reply to it';
       if (await swiped(bubble)) return 'the bubble did not go back after the swipe';
       await js(`${strip}.querySelector('[data-reply-cancel]').click()`);
       if (!(await waitInPage(win, `!${strip} && document.querySelector('${box}').value === 'Same again'`, 2_000))) return '× did not put the reply away, or changed what was typed';

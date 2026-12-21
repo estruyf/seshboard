@@ -3,11 +3,10 @@ import { parseCompanionReply } from '@seshboard/protocol/remote-client';
 import { companionPhoneJobs, phoneCardLine, phoneJobs, phoneJobSteps, phoneKeyOf, phoneMoveOn, phoneStartedLine, phoneThreadMessage, phoneThreadSend, isTap, swipeAxis, swipeReplies } from './companionReplies.ts';
 
 describe('replying on the phone', () => {
-  it('replies on a swipe to the right that goes far enough, not on a scroll', () => {
-    expect(swipeReplies(70, 10)).toBe(true);
-    expect(swipeReplies(40, 0)).toBe(false);
-    expect(swipeReplies(70, 60)).toBe(false);
-    expect(swipeReplies(-80, 0)).toBe(false);
+  it('replies on a swipe to the right that goes far enough', () => {
+    expect(swipeReplies(70)).toBe(true);
+    expect(swipeReplies(40)).toBe(false);
+    expect(swipeReplies(-80)).toBe(false);
   });
 
   it('follows a finger that goes right, and leaves a scroll and a long press alone', () => {

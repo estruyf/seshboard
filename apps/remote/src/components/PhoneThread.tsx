@@ -143,28 +143,31 @@ export function PhoneThread({ root, parts, tail, foot, box, onRefresh, computer 
           atEnd.current = left < 8;
           setEnd(left < 80);
         }}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain py-3"
       >
         <SessionNames>
-          <div ref={content} className="mx-auto flex w-full max-w-3xl flex-col gap-4">
-            {row ? (
-              <PhoneRowView row={row} parts={parts} onRead={reading.read} state={<RequestState thread={thread} />}>
-                {chat.chat.asked.get(row.key)?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
-                {list}
-              </PhoneRowView>
-            ) : (
-              <>
-                <p className="text-ui text-muted">The message it started from is not in this conversation.</p>
-                {list}
-              </>
-            )}
-            <p className="flex items-center gap-2 text-meta text-faint" data-remote-thread-count={count}>
-              {count === 0 ? 'No replies yet' : count === 1 ? '1 reply' : `${count} replies`}
-              <span aria-hidden className="h-px flex-1 bg-border" />
-            </p>
-            <ThreadRows root={root} parts={parts} onRead={reading.read} />
-            {tail}
-            {asks.map(({ job, prompt }) => <PromptCard key={prompt.requestId} prompt={prompt} title={job.title} job={job} onGone={onRefresh} computer={computer} />)}
+          {/* A message you swipe goes past the edge here, and doesn't make the list scroll sideways. */}
+          <div className="overflow-x-clip px-4 sm:px-6">
+            <div ref={content} className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+              {row ? (
+                <PhoneRowView row={row} parts={parts} onRead={reading.read} state={<RequestState thread={thread} />}>
+                  {chat.chat.asked.get(row.key)?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
+                  {list}
+                </PhoneRowView>
+              ) : (
+                <>
+                  <p className="text-ui text-muted">The message it started from is not in this conversation.</p>
+                  {list}
+                </>
+              )}
+              <p className="flex items-center gap-2 text-meta text-faint" data-remote-thread-count={count}>
+                {count === 0 ? 'No replies yet' : count === 1 ? '1 reply' : `${count} replies`}
+                <span aria-hidden className="h-px flex-1 bg-border" />
+              </p>
+              <ThreadRows root={root} parts={parts} onRead={reading.read} />
+              {tail}
+              {asks.map(({ job, prompt }) => <PromptCard key={prompt.requestId} prompt={prompt} title={job.title} job={job} onGone={onRefresh} computer={computer} />)}
+            </div>
           </div>
         </SessionNames>
       </div>

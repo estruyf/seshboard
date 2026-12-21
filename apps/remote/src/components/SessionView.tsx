@@ -1233,36 +1233,39 @@ function Transcript({
             setAway(!atEnd.current);
             if (atEnd.current) setMissed(false);
           }}
-          className="h-full overflow-y-auto overscroll-contain px-4 py-3 sm:px-6"
+          className="h-full overflow-x-hidden overflow-y-auto overscroll-contain py-3"
         >
-          <div ref={content} className="mx-auto w-full max-w-3xl">
-            {header && <div className="pb-4">{header}</div>}
-            {folded ? (
-              <div className="flex justify-center">
-                <button type="button" onClick={onUnfold} aria-label={`Show the conversation, ${items.length} ${items.length === 1 ? 'message' : 'messages'}`} className="flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-ui text-text hover:bg-border/45 active:bg-selected pointer-fine:min-h-8" data-remote-unfold>
-                  <ChevronDown className="size-4 text-muted" aria-hidden />
-                  Show the conversation · <span className="tabular-nums">{items.length}</span>
-                </button>
-              </div>
-            ) : (
-              <>
-                {hasMore && (
-                  <div className="pb-3 text-center">
-                    <Button variant="quiet" size="md" onClick={onOlder}>
-                      Show earlier messages
-                    </Button>
-                  </div>
-                )}
-                {simple ? (
-                  <SimpleConversation chat={simple} items={items} results={results} blocked={blocked} streaming={streaming} working={working} slow={slow} flash={flash} onJump={jump} hasMore={hasMore} now={now} />
-                ) : (
-                  <div className="flex flex-col gap-4">
-                    {detailed ? <MessageRows parts={parts} onRead={reading.read} /> : rows.map((row) => (row.kind === 'ask' ? <AskRow key={row.key} ask={row.ask} companions={parts.companions} onOpenSession={parts.onOpenSession} /> : <TranscriptRow key={row.key} item={row.item} parts={parts} flash={flash === row.key} onRead={reading.read} />))}
-                    {tail}
-                  </div>
-                )}
-              </>
-            )}
+          {/* A message you swipe goes past the edge here, and doesn't make the list scroll sideways. */}
+          <div className="overflow-x-clip px-4 sm:px-6">
+            <div ref={content} className="mx-auto w-full max-w-3xl">
+              {header && <div className="pb-4">{header}</div>}
+              {folded ? (
+                <div className="flex justify-center">
+                  <button type="button" onClick={onUnfold} aria-label={`Show the conversation, ${items.length} ${items.length === 1 ? 'message' : 'messages'}`} className="flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-ui text-text hover:bg-border/45 active:bg-selected pointer-fine:min-h-8" data-remote-unfold>
+                    <ChevronDown className="size-4 text-muted" aria-hidden />
+                    Show the conversation · <span className="tabular-nums">{items.length}</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {hasMore && (
+                    <div className="pb-3 text-center">
+                      <Button variant="quiet" size="md" onClick={onOlder}>
+                        Show earlier messages
+                      </Button>
+                    </div>
+                  )}
+                  {simple ? (
+                    <SimpleConversation chat={simple} items={items} results={results} blocked={blocked} streaming={streaming} working={working} slow={slow} flash={flash} onJump={jump} hasMore={hasMore} now={now} />
+                  ) : (
+                    <div className="flex flex-col gap-4">
+                      {detailed ? <MessageRows parts={parts} onRead={reading.read} /> : rows.map((row) => (row.kind === 'ask' ? <AskRow key={row.key} ask={row.ask} companions={parts.companions} onOpenSession={parts.onOpenSession} /> : <TranscriptRow key={row.key} item={row.item} parts={parts} flash={flash === row.key} onRead={reading.read} />))}
+                      {tail}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
         <SelectionQuote root={scroller} onQuote={quoteSelection} onNewSession={onNewSession} />

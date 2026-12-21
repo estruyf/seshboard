@@ -1,9 +1,9 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CornerUpLeft, X } from 'lucide-react';
 import { COMPANION_COLORS, isCompanionColor, type RemoteCompanionRelay, type ReplyTarget } from '@seshboard/protocol/remote-client';
-import { REPLY_SWIPE, swipeAxis, swipeReplies } from '../lib/companionReplies.ts';
-import { startsEdgeSwipe } from '../lib/drawer.ts';
+import { swipeReplies } from '../lib/companionReplies.ts';
 import { useReducedMotion } from '../lib/media.ts';
+import { followReplySwipe } from '../lib/replySwipe.ts';
 import { actionClass } from './messageActions.ts';
 import { BoxFace, useDark, type BoxCompanion } from './CompanionParts.tsx';
 import { LinkedText } from './LinkedText.tsx';
@@ -78,7 +78,7 @@ export function PhoneReplyStrip({ to, companion, onCancel, className = '' }: { t
 export const textSelected = (): boolean => window.getSelection()?.isCollapsed === false;
 
 /** Whether a finger there moves something else: what scrolls sideways under it (code, a table), or the text you selected. */
-function movesSomethingElse(target: EventTarget, inside: Element): boolean {
+function movesSomethingElse(target: EventTarget | null, inside: Element): boolean {
   if (textSelected()) return true;
   for (let el = target instanceof Element ? target : null; el && el !== inside; el = el.parentElement) {
     if (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
@@ -87,43 +87,31 @@ function movesSomethingElse(target: EventTarget, inside: Element): boolean {
 }
 
 /**
- * A message you can swipe to the right to reply to it: it follows the finger up to `REPLY_SWIPE`, with the reply arrow
- * showing behind it, and letting go past it replies. Only with a finger; a drag that goes up or down is a scroll.
- * `bubble`: in Simple chat, where a finger that rests first selects text, and wide content in the bubble scrolls.
+ * A message you can swipe to the right to reply to it (`lib/replySwipe.ts`): it follows the finger, with the reply arrow
+ * showing behind it, which fills and grows once letting go replies. Only with a finger; a drag that goes up or down is a
+ * scroll, a finger that rests first selects text, and code that is wider than the message scrolls.
  */
-export function SwipeToReply({ onReply, bubble = false, children }: { /** Null: it can't be replied to. */ onReply: (() => void) | null; bubble?: boolean; children: ReactNode }) {
+export function SwipeToReply({ onReply, children }: { /** Null: it can't be replied to. */ onReply: (() => void) | null; children: ReactNode }) {
   const [dx, setDx] = useState(0);
-  const drag = useRef<{ x: number; y: number; axis: 'x' | 'y' | null; id: number; at: number } | null>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const latest = useRef(onReply);
+  latest.current = onReply;
   const reduced = useReducedMotion();
-  const onPointerDown = (event: ReactPointerEvent) => {
-    if (!onReply || event.pointerType === 'mouse' || !event.isPrimary || startsEdgeSwipe(event.clientX)) return;
-    if (bubble && movesSomethingElse(event.target, event.currentTarget)) return;
-    drag.current = { x: event.clientX, y: event.clientY, axis: null, id: event.pointerId, at: event.timeStamp };
-  };
-  const onPointerMove = (event: ReactPointerEvent) => {
-    const d = drag.current;
-    if (!d || d.id !== event.pointerId) return;
-    const x = event.clientX - d.x;
-    const y = event.clientY - d.y;
-    d.axis ??= bubble && textSelected() ? 'y' : swipeAxis(x, y, bubble ? event.timeStamp - d.at : 0);
-    if (d.axis === 'x') setDx(Math.max(0, Math.min(REPLY_SWIPE + 16, x)));
-  };
-  const end = (event: ReactPointerEvent) => {
-    const d = drag.current;
-    drag.current = null;
-    if (d && d.axis === 'x' && swipeReplies(event.clientX - d.x, event.clientY - d.y)) onReply?.();
-    setDx(0);
-  };
-  /** The browser took the finger over (a scroll, a system gesture): nothing was let go of. */
-  const cancel = (event: ReactPointerEvent) => {
-    if (!bubble) return end(event);
-    drag.current = null;
-    setDx(0);
-  };
+  const enabled = onReply !== null;
+  useEffect(() => {
+    const el = row.current;
+    if (!enabled || !el) return;
+    const off = followReplySwipe(el, { busy: (target) => movesSomethingElse(target, el), selecting: textSelected, onDrag: setDx, onReply: () => latest.current?.() });
+    return () => {
+      off();
+      setDx(0);
+    };
+  }, [enabled]);
+  const ready = swipeReplies(dx);
   return (
-    <div className="relative touch-pan-y" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={end} onPointerCancel={cancel} data-swipe-reply>
+    <div ref={row} className="relative touch-pan-y" data-swipe-reply={dx > 0 ? (ready ? 'ready' : 'dragging') : ''}>
       {dx > 0 && (
-        <span aria-hidden className={`absolute top-1/2 left-0 flex size-7 -translate-y-1/2 items-center justify-center rounded-full ${dx >= REPLY_SWIPE ? 'bg-accent text-on-accent' : 'bg-text/6 text-muted'}`}>
+        <span aria-hidden className={`absolute top-1/2 left-0 flex size-7 -translate-y-1/2 items-center justify-center rounded-full transition-transform duration-100 motion-reduce:transition-none ${ready ? 'scale-125 bg-accent text-on-accent' : 'scale-90 bg-text/6 text-muted'}`}>
           <CornerUpLeft className="size-4" />
         </span>
       )}

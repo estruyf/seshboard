@@ -151,7 +151,7 @@ function BubbleRow({ chat, row, jumpTo, held, onHold, opened, onToggle }: { chat
       <div className="flex flex-col items-end">
         <h2 className="sr-only">You</h2>
         <div className="w-full">
-          <SwipeToReply bubble onReply={reply}>
+          <SwipeToReply onReply={reply}>
             <div className="group/bubble flex max-w-full min-w-0 justify-end gap-1">
               {more}
               <div {...press} className="max-w-[82vw] min-w-0 rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-body text-on-accent [overflow-wrap:anywhere] sm:max-w-xl" data-simple-bubble="you" data-quote-source>
@@ -171,7 +171,7 @@ function BubbleRow({ chat, row, jumpTo, held, onHold, opened, onToggle }: { chat
   return (
     <div>
       <h2 className="sr-only">{chat.companion.name}</h2>
-      <SwipeToReply bubble onReply={reply}>
+      <SwipeToReply onReply={reply}>
         <div className="group/bubble flex min-w-0 items-end gap-2">
           <Face chat={chat} shown={row.face} />
           <div className="max-w-[85%] min-w-0">
