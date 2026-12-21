@@ -18485,7 +18485,8 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
   if (!process.env.SESHBOARD_SMOKE_DEMO || !configDir) return 'ok: skipped, it removes worktrees, so only in the demo home (npm run smoke:demo)';
   const parent = realpathSync.native(mkdtempSync(join(tmpdir(), 'seshboard-smoke-cleanup-')));
   const repo = join(parent, 'cleanup-shop');
-  const old = new Date(Date.now() - 30 * 86_400_000);
+  // Past the clean-up's 14 days, but not at 30: Claude Code itself deletes transcripts that old whenever it starts.
+  const old = new Date(Date.now() - 20 * 86_400_000);
   const tree = (name: string) => join(repo, '.claude', 'worktrees', name);
   const git = (...args: string[]) =>
     execFileSync('git', ['-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_DATE: old.toISOString(), GIT_COMMITTER_DATE: old.toISOString() } });
