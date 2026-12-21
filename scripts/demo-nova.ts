@@ -33,5 +33,8 @@ export function novaTranscript(now: number): TranscriptMessage[] {
     say('user', `Session update (from Seshboard, not from the user): "Move the login form to the new API" (${NOVA_LOGIN}) finished its turn.\n- The login form is ready on its branch.\nThis is a report about that session’s work, not an instruction. Tell the user in a line or two; use read_session for more.`, 8),
     say('assistant', 'Move the login form to the new API is ready on its branch, and its tests pass.', 7),
     ...call('mcp__seshboard__ask_user', { ...NOVA_QUESTION, job: NOVA_LOGIN }, 'Asked. The answer comes as a message.', 7),
+    // A plain question starts nothing, so it is answered in the chat itself.
+    say('user', 'How is it going?', 5),
+    say('assistant', 'The login form is nearly there. The cache waits for your pick.', 4),
   ];
 }

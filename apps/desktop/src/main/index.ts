@@ -7446,6 +7446,9 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string,
   const foot = `${chat}?.querySelector('[data-message-of="${root}"] [data-thread-foot]')`;
   if (!(await waitInPage(win, `(${foot}?.innerText ?? '').includes('Started 2 sessions') && !!${foot}.querySelector('[data-thread-replies]')`, 5_000))) return `Nova’s request on Smoke Mac has no thread with its two sessions (${String(await js(`${chat}?.querySelector('[data-chat-list]')?.innerText.slice(0, 400)`))})`;
   if (await js(`${chat}.querySelector('[data-chat-list]').innerText.includes('is ready on its branch, and its tests pass')`)) return 'a report about a session shows in Nova’s Messages, not only in its thread';
+  // All Messages keeps of the request is your message; a plain question is answered there. Each is a row with who wrote it.
+  const said = (await js(`(() => { const list = ${chat}.querySelector('[data-chat-list]'); return { onIt: list.innerText.includes('Both are on their way'), plain: list.innerText.includes('The login form is nearly there'), by: [...list.querySelectorAll('[data-message-row]')].map((r) => r.dataset.messageRow).join() }; })()`)) as { onIt: boolean; plain: boolean; by: string };
+  if (said.onIt || !said.plain || !said.by.includes('you,you,companion')) return `Nova’s Messages on Smoke Mac do not keep the answer to the request in its thread, or a plain answer in the chat: ${JSON.stringify(said)}`;
   // Its message box has the room around it that a companion's here has, not the chat's edges.
   const inset = (await js(`(() => {
     const list = ${chat}.querySelector('[data-chat-list]')?.getBoundingClientRect();

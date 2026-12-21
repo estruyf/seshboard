@@ -143,3 +143,7 @@ export async function removeCompanion(win: BrowserWindow, deps: CompanionsSmoke,
     deps.host(ownId, ownFolder, 'closed');
   }
 }
+
+/** A page expression that scrolls a companion's chat to its top or its end: the list renders only what is near its view. */
+// A wheel turn first, as you would scroll: the conversation follows its end until you scroll away from it.
+export const scrollExpr = (chat: string, where: 'top' | 'end') => `(() => { const el = ${chat}?.querySelector('[data-transcript]'); if (!el) return; el.dispatchEvent(new WheelEvent('wheel', { deltaY: ${where === 'top' ? -120 : 120}, bubbles: true })); el.scrollTop = ${where === 'top' ? '0' : 'el.scrollHeight'}; })()`;

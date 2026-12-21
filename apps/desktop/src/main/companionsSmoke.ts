@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { blockedResult, toCallToolResult, writeSessionUpdate } from '@seshboard/protocol/bridge';
+import { scrollExpr } from './companionSmokeParts.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 
 // The smoke step of companions (#424). Everything runs on stand-ins: the companion's own session and the session it
@@ -1186,8 +1187,6 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     await deps.shotBoth('companion-waiting-question');
     // In your own words: the card goes, and the companion gets them as it gets a choice.
     const ownBeforeWords = toOwn();
-    await js(win, `${questionCard}.querySelector('[data-question-add-note]').click()`);
-    await waitInPage(win, `!!${questionCard}?.querySelector('[data-question-note]')`, 2_000);
     await setFieldValue(win, `[data-current-session="${ownId}"] [data-waiting-view] [data-question-note]`, 'Only after the beta');
     await js(win, `${questionCard}.querySelector('[data-question-send]').click()`);
     if (!(await until(() => toOwn() > ownBeforeWords, 5_000))) return 'an answer in your own words sent the companion nothing';
@@ -1238,10 +1237,6 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     win.setContentSize(width, height);
   }
 }
-
-/** A page expression that scrolls a companion's chat to its top or its end: the list renders only what is near its view. */
-// A wheel turn first, as you would scroll: the conversation follows its end until you scroll away from it.
-const scrollExpr = (chat: string, where: 'top' | 'end') => `(() => { const el = ${chat}?.querySelector('[data-transcript]'); if (!el) return; el.dispatchEvent(new WheelEvent('wheel', { deltaY: ${where === 'top' ? -120 : 120}, bubbles: true })); el.scrollTop = ${where === 'top' ? '0' : 'el.scrollHeight'}; })()`;
 
 /** `cond`, checked with the chat scrolled to its top first (the cards sit there, and the list may follow its end). */
 const atTop = (chat: string, cond: string) => `(${scrollExpr(chat, 'top')}, ${cond})`;

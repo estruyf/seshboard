@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import { companionRow, js, lines, makePersonal, removeCompanion, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
+import { companionRow, js, lines, makePersonal, removeCompanion, scrollExpr, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
 import type { CompanionsSmoke } from './companionsSmoke.ts';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 
@@ -7,7 +7,9 @@ import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 // on you and Overview. Everything runs on stand-ins, as the companions steps do.
 
 /**
- * companions: "Mentor" in Detailed. One request that starts two sessions is one thread under that message: what it
+ * companions: "Mentor" in Detailed. Each message is a row with who wrote it, yours too, with no bubble. One request that
+ * starts two sessions is one thread under that message, and all Messages keeps of it: "Mentor is replying…" until its
+ * first answer, which is the thread's first reply. A plain question after it is answered in Messages. What it
  * started, its replies, a reply of yours, the change of its canvas with Undo and the next step of a finished session
  * all show in it, not in Messages. What the canvas composes goes to the thread's box while one is open. A question is a
  * card in Messages; answered under Waiting on you it folds in both, and Later hides one until its time. Overview lists
@@ -68,10 +70,28 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     const [plan, invitation] = jobs as [string, string];
     const request = record('user', 'Start a reading club: plan the evenings, and write the invitation.');
     const onIt = say('On it. Plan the reading club comes first, then Write the club invitation.');
-    deps.live(ownId, [request, ...titles.flatMap((title, i) => call('mcp__seshboard__start_session', { project: root, title }, started[i]!)), onIt]);
+    deps.host(ownId, made.ownFolder, 'running');
+    deps.live(ownId, [request, ...titles.flatMap((title, i) => call('mcp__seshboard__start_session', { project: root, title }, started[i]!))]);
     const frame = (uuid: string, place = 'chat') => `${chat}?.querySelector('[data-message-frame="${place}"][data-message-of^="${uuid}"]')`;
     const foot = `${frame(request.uuid)}?.querySelector('[data-thread-foot]')`;
     if (!(await waitInPage(win, `${foot}?.querySelector('[data-thread-started="2"]')?.innerText.includes('Started 2 sessions') && !!${foot}.querySelector('[data-thread-replies]')`, 8_000))) return `the request that started two sessions reads ${await text(frame(request.uuid))}, and the chat ${await text(`${chat}.querySelector('[data-transcript]')`)}`;
+    const replies = `${foot}?.querySelector('[data-thread-replies]')`;
+    if (!(await waitInPage(win, `!!${replies}?.dataset.threadReplying && ${replies}.innerText.includes('${name} is replying')`, 5_000))) return `while it writes its first answer, the replies button reads ${await text(replies)}`;
+    await deps.shot('detailed-replying.png');
+    deps.live(ownId, [onIt]);
+    if (!(await waitInPage(win, `${replies}?.dataset.threadReplies === '1' && !${replies}.dataset.threadReplying && ${replies}.innerText.includes('1 reply')`, 5_000))) return `after its first answer, the replies button reads ${await text(replies)}`;
+    deps.host(ownId, made.ownFolder, 'idle');
+    if (await js(win, `!!${chat}?.querySelector('[data-companion-thread]')`)) return 'the thread opened by itself';
+    if (await js(win, `!!${frame(onIt.uuid)} || ${chat}.querySelector('[data-chat-list]').innerText.includes('On it.')`)) return 'its answer to the request shows in Messages, not only in the thread';
+    // A plain question after it is answered in the chat.
+    const asks = record('user', 'How is it going?');
+    const going = say('Both are at work. Nothing waits on you.');
+    deps.live(ownId, [asks, going]);
+    if (!(await waitInPage(win, `!!${frame(asks.uuid)} && !!${frame(going.uuid)}`, 5_000))) return `a question that starts nothing is not answered in Messages, which reads ${await text(`${chat}?.querySelector('[data-chat-list]')`)}`;
+    // Rows of a team chat: who wrote it over each message, all from one left edge, yours without a bubble.
+    const rows = `[...${chat}.querySelectorAll('[data-chat-list] [data-message-row]')]`;
+    const look = (await js(win, `(() => { const mine = ${frame(asks.uuid)}.querySelector('[data-prompt-bubble]'); return { by: ${rows}.map((r) => r.dataset.messageRow).join(), lefts: new Set(${rows}.map((r) => Math.round(r.getBoundingClientRect().left))).size, named: ${rows}.every((r) => /\\d/.test(r.querySelector('[data-message-byline]').innerText)), border: getComputedStyle(mine).borderTopWidth, wide: mine.getBoundingClientRect().width > 300 }; })()`)) as { by: string; lefts: number; named: boolean; border: string; wide: boolean };
+    if (look.by !== 'you,companion,you,you,companion' || look.lefts !== 1 || !look.named || look.border !== '0px' || !look.wide) return `the messages are not rows of a team chat: ${JSON.stringify(look)}`;
     await js(win, `${foot}.querySelector('[data-thread-started]').click()`);
     if (!(await waitInPage(win, `${foot}.querySelectorAll('[data-session-row]').length === 2`, 3_000))) return 'the Started line did not list the two sessions';
     await deps.shotBoth('detailed-messages');
@@ -81,6 +101,9 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     const pane = `${chat}?.querySelector('[data-companion-thread]')`;
     await js(win, `${foot}.querySelector('[data-thread-replies]').click()`);
     if (!(await waitInPage(win, `${pane}?.dataset.companionThread === ${JSON.stringify(rootKey)} && ${pane}.querySelectorAll('[data-started-list] [data-session-row]').length === 2`, 5_000))) return 'the replies button did not open its thread with both sessions';
+    // Its first answer is the first reply, with its work folded under it.
+    const answer = `${pane}?.querySelector('[data-thread-item]:not([data-thread-root])')`;
+    if (!(await waitInPage(win, `!!${answer}?.querySelector('[data-message-of^="${onIt.uuid}"]') && ${answer}.querySelector('[data-message-steps]')?.innerText.includes('Show work')`, 3_000))) return `the first reply in the thread reads ${await text(answer)}`;
     if (!(await js(win, `!!${frame(request.uuid)}?.dataset.threadOpen`))) return 'the message of the open thread has no tint';
     const box = `${pane}?.querySelector('[data-companion-thread-composer] textarea[data-composer]')`;
     if (!(await waitInPage(win, `!!${box}`, 3_000))) return 'the thread has no box';
@@ -221,10 +244,12 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     const simple = await setChatStyle(win, deps, made, 'simple');
     if (simple) return simple;
     const order = `(() => { const all = [...${chat}.querySelectorAll('[data-simple-bubble], [data-simple-job]')]; const at = (test) => all.findIndex(test); const said = (words) => at((e) => e.dataset.simpleBubble !== undefined && e.innerText.includes(words)); return [said('Start a reading club'), at((e) => e.dataset.simpleJob === '${plan}'), at((e) => e.dataset.simpleJob === '${invitation}'), said('Put a book on the list'), said('Project Hail Mary is on it')]; })()`;
-    if (!(await waitInPage(win, `(${order}).every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1]))`, 5_000))) return `in Simple chat, the request, its two jobs and the reply come at ${JSON.stringify(await js(win, order))}`;
+    // Only the rows near the view are in the page: from the first job on at its end, then your request before the job at its top.
+    if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, (${order}).slice(1).every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1])))`, 5_000))) return `in Simple chat, the request, its two jobs and the reply come at ${JSON.stringify(await js(win, order))}`;
+    if (!(await waitInPage(win, `(${scrollExpr(chat, 'top')}, (([request, job]) => request >= 0 && job > request)(${order}))`, 5_000))) return `in Simple chat, your request and its first job come at ${JSON.stringify(await js(win, order))}`;
     if (await js(win, has('[data-companion-tab], [data-thread-foot], [data-companion-thread]'))) return 'Simple chat still shows tabs or threads';
     await deps.shot('detailed-as-simple.png');
-    return 'ok: one request with two sessions is one thread under its message; a reply, a canvas change with Undo and a session’s next step stay in it; a question answered under Waiting on you folds in Messages, Later hides one until its time, Overview lists its sessions and canvas, and Simple chat shows the same as one stream';
+    return 'ok: messages are rows with who wrote them; one request with two sessions is one thread under its message, with its first answer in it and nothing else of it in Messages; a plain question is answered in Messages; a reply, a canvas change with Undo and a session’s next step stay in it; a question answered under Waiting on you folds in Messages, Later hides one until its time, Overview lists its sessions and canvas, and Simple chat shows the same as one stream';
   } finally {
     win.setContentSize(width, height);
     await js(win, 'window.__smoke.summaries.clear()');

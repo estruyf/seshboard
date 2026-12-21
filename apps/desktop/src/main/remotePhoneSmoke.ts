@@ -324,6 +324,9 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js('Date.now = window.__clock; undefined');
     if (!fresh) return 'the replies since you last looked are not new under the request';
     if (await js(`${view}.innerText.includes('Session update (from Seshboard')`)) return 'Messages shows a session’s report as a message';
+    // What answers the request is in its thread; a plain question is answered in the chat. Each message says who wrote it.
+    const said = (await js(`(() => ({ onIt: ${view}.innerText.includes('Both are on their way'), plain: ${view}.innerText.includes('The login form is nearly there'), by: [...${view}.querySelectorAll('[data-remote-message-row]')].map((r) => r.dataset.remoteMessageRow).join() }))()`)) as { onIt: boolean; plain: boolean; by: string };
+    if (said.onIt || !said.plain || !said.by.includes('you,you,companion')) return `Messages does not keep the answer to the request in its thread, or a plain answer in the chat: ${JSON.stringify(said)}`;
     await js(`${foot}.querySelector('[data-remote-thread-started]').click()`);
     if (!(await waitInPage(win, `${foot}.querySelectorAll('[data-remote-started-list="2"] [data-remote-session-row]').length === 2`, 2_000))) return 'Started 2 sessions did not list them';
     await shotBoth('phone-detailed-messages');
@@ -337,6 +340,7 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     const inThread = `(() => { const t = ${thread}; const v = t.getBoundingClientRect(); return { whole: v.top === 0 && v.width === innerWidth && Math.abs(v.bottom - innerHeight) < 2, asks: t.innerText.includes('Move the login form to the new API, and pick a cache'), sessions: t.querySelectorAll('[data-remote-session-row]').length, question: !!t.querySelector('[data-remote-question="demo-question-1"]'), prompt: !!t.querySelector('[data-remote-session-prompt]'), to: [...t.querySelectorAll('[data-remote-thread-target]')].map((b) => b.innerText.trim()), also: t.querySelector('[data-remote-thread-also]')?.getAttribute('aria-checked') ?? null, box: t.querySelector('textarea[data-remote-message]')?.placeholder ?? null }; })()`;
     const shown = (await js(inThread)) as { whole: boolean; asks: boolean; sessions: number; question: boolean; prompt: boolean; to: string[]; also: string | null; box: string | null };
     if (!shown.whole || !shown.asks || shown.sessions !== 2 || !shown.question || !shown.prompt || shown.to[0] !== 'Nova' || shown.to.length !== 3 || shown.also !== 'false' || shown.box !== 'Reply in thread') return `the thread is not whole: ${JSON.stringify(shown)}`;
+    if (!(await js(`${thread}.innerText.includes('Both are on their way')`))) return 'the first answer to the request is not in its thread';
     if (!(await waitInPage(win, `(() => { const r = ${thread}.querySelector('[data-remote-new-divider]')?.getBoundingClientRect(); return !!r && r.top >= ${thread}.querySelector('header').getBoundingClientRect().bottom - 1 && r.bottom < innerHeight; })()`, 2_000))) return 'the thread did not open at the line where the new replies start';
     await shotBoth('phone-detailed-thread');
     // At its end, they are read.
