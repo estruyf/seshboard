@@ -21,7 +21,7 @@ export function ReadSheet({ texts, onClose, onQuote }: { texts: readonly string[
           </div>
         ))}
       </div>
-      {onQuote && <SelectionQuote root={body} onQuote={onQuote} />}
+      {onQuote && <SelectionQuote root={body} onQuote={(text) => onQuote(text)} />}
     </Sheet>
   );
 }

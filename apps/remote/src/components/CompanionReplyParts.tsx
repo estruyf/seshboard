@@ -48,7 +48,7 @@ export function PhoneQuote({ to, companion, onJump, onAccent = false, className 
       </span>
     </>
   );
-  const look = `flex w-full min-w-0 gap-2 rounded-lg ${onAccent ? 'bg-on-accent/10' : 'bg-text/6'} py-1.5 pr-2.5 pl-1.5 text-left ${className}`;
+  const look = `flex w-full min-w-0 gap-2 rounded-lg ${onAccent ? 'bg-on-accent/10' : 'bg-text/6'} py-1.5 pr-2.5 pl-1.5 text-left select-none ${className}`;
   if (!onJump)
     return (
       <span className={look} data-reply-quote={to.key ?? undefined}>
@@ -74,9 +74,12 @@ export function PhoneReplyStrip({ to, companion, onCancel, className = '' }: { t
   );
 }
 
+/** Whether text is selected on the page. */
+export const textSelected = (): boolean => window.getSelection()?.isCollapsed === false;
+
 /** Whether a finger there moves something else: what scrolls sideways under it (code, a table), or the text you selected. */
 function movesSomethingElse(target: EventTarget, inside: Element): boolean {
-  if (window.getSelection()?.isCollapsed === false) return true;
+  if (textSelected()) return true;
   for (let el = target instanceof Element ? target : null; el && el !== inside; el = el.parentElement) {
     if (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
   }
@@ -86,7 +89,7 @@ function movesSomethingElse(target: EventTarget, inside: Element): boolean {
 /**
  * A message you can swipe to the right to reply to it: it follows the finger up to `REPLY_SWIPE`, with the reply arrow
  * showing behind it, and letting go past it replies. Only with a finger; a drag that goes up or down is a scroll.
- * `bubble`: in Simple chat, where a finger that rests first is a long press, and wide content in the bubble scrolls.
+ * `bubble`: in Simple chat, where a finger that rests first selects text, and wide content in the bubble scrolls.
  */
 export function SwipeToReply({ onReply, bubble = false, children }: { /** Null: it can't be replied to. */ onReply: (() => void) | null; bubble?: boolean; children: ReactNode }) {
   const [dx, setDx] = useState(0);
@@ -102,7 +105,7 @@ export function SwipeToReply({ onReply, bubble = false, children }: { /** Null: 
     if (!d || d.id !== event.pointerId) return;
     const x = event.clientX - d.x;
     const y = event.clientY - d.y;
-    d.axis ??= swipeAxis(x, y, bubble ? event.timeStamp - d.at : 0);
+    d.axis ??= bubble && textSelected() ? 'y' : swipeAxis(x, y, bubble ? event.timeStamp - d.at : 0);
     if (d.axis === 'x') setDx(Math.max(0, Math.min(REPLY_SWIPE + 16, x)));
   };
   const end = (event: ReactPointerEvent) => {

@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { companionRow, js, lines, makePersonal, removeCompanion, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
 import type { CompanionsSmoke } from './companionsSmoke.ts';
-import { setFieldValue, until, waitInPage } from './pageDriver.ts';
+import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 
 // The smoke step of a companion's Simple chat: bubbles, plain lines, questions with chips and jobs in the background.
 // Everything runs on stand-ins, as the companions steps do.
@@ -231,6 +231,26 @@ async function replyCheck(win: BrowserWindow, chat: string, box: string, say: { 
   await js(win, `${strip}.querySelector('[data-reply-cancel]').click()`);
   if (!(await waitInPage(win, `!${strip} && document.activeElement === ${field}`, 2_000))) return '× did not put the reply away, or left the box';
   if ((await js(win, `${field}.value`)) !== words) return 'replying changed what was typed already';
+  // Text selected in a bubble: Quote on its toolbar replies with only those words.
+  // The box just got smaller, and the scroll that makes hides the toolbar.
+  await settle(win);
+  const part = say.theirs.split(' ').slice(1).join(' ');
+  await js(win, `(() => {
+    const walk = document.createTreeWalker(${bubble('companion', say.theirs)}, NodeFilter.SHOW_TEXT);
+    let node = walk.nextNode();
+    while (node && !node.data.includes(${JSON.stringify(part)})) node = walk.nextNode();
+    const range = document.createRange();
+    range.setStart(node, node.data.indexOf(${JSON.stringify(part)}));
+    range.setEnd(node, node.data.indexOf(${JSON.stringify(part)}) + ${part.length});
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 0 }));
+  })()`);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-quote-selection]')`, 2_000))) return 'text selected in a bubble has no Quote';
+  await shotBoth(`${shot}-selection`);
+  await js(win, `document.querySelector('[data-quote-selection]').click()`);
+  if (!(await waitInPage(win, `${strip}?.querySelector('[data-reply-quote]')?.innerText.trim().endsWith(${JSON.stringify(part)}) && !${strip}.innerText.includes(${JSON.stringify(say.theirs)}) && document.activeElement === ${field}`, 3_000))) return `Quote on selected text left ${JSON.stringify(await js(win, `${strip}?.innerText ?? 'nothing'`))} over the box`;
+  if ((await js(win, `${field}.value`)) !== words) return 'Quote on selected text changed what was typed already';
   await js(win, `${button('companion', say.theirs)}.click()`);
   if (!(await reads(say.name, say.theirs))) return 'Reply did not come back after ×';
   await shotBoth(`${shot}-box`);

@@ -21,7 +21,7 @@ export interface ReplyTarget {
   /** Whose message it is: yours, or the companion's (its answers and the session updates it got). */
   who: 'you' | 'companion';
   job: ReplyJob | null;
-  /** Its first 200 characters, on one line, without markdown (`replyExcerpt`). */
+  /** Its first 200 characters, on one line, without markdown (`replyExcerpt`), or the part of it you selected. */
   excerpt: string;
 }
 
@@ -41,10 +41,13 @@ export const COMPANION_JOB_PREFIX = 'About the job ';
 /** How long an excerpt is at most. */
 export const REPLY_EXCERPT_LENGTH = 200;
 
+/** How long a part you selected is at most, as a reply's quote: its reader sees no more of it than the quote. */
+export const REPLY_PART_LENGTH = 1_000;
+
 const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
 
 /** A message's first 200 characters on one line, without markdown: what a quote shows. */
-export function replyExcerpt(text: string): string {
+export function replyExcerpt(text: string, length = REPLY_EXCERPT_LENGTH): string {
   const plain = text
     // Code fences and the reply's own tags go; the code in them stays.
     .replace(/^\s*(```|~~~).*$/gm, ' ')
@@ -59,7 +62,7 @@ export function replyExcerpt(text: string): string {
     .replace(/(\*\*|__|~~)(.+?)\1/g, '$2')
     .replace(/(^|[^\w*])\*([^*\s][^*]*?)\*(?!\w)/g, '$1$2')
     .replace(/(^|[^\w])_([^_\s][^_]*?)_(?!\w)/g, '$1$2');
-  return oneLine(plain).slice(0, REPLY_EXCERPT_LENGTH).trim();
+  return oneLine(plain).slice(0, length).trim();
 }
 
 /** The head the model reads: whose message, and about which job. */
@@ -91,7 +94,8 @@ export function writeCompanionReply({ to, text, overview }: CompanionReply): str
     return `${COMPANION_JOB_PREFIX}"${oneLine(to.job.title).slice(0, 200)}" (session ${to.job.sessionId}): <!-- reply-to job=${safeId(to.job.sessionId)}${overview ? ' overview' : ''} -->\n\n${text.trim()}`;
   }
   const job = to.job ? ` job=${safeId(to.job.sessionId)}` : '';
-  const excerpt = replyExcerpt(to.excerpt);
+  // Whoever made the target cut a whole message already; a part you selected goes out in full.
+  const excerpt = replyExcerpt(to.excerpt, REPLY_PART_LENGTH);
   return `${head(to)} <!-- reply-to key=${safeId(to.key)}${job}${overview ? ' overview' : ''} -->\n>${excerpt ? ` ${excerpt}` : ''}\n\n${text.trim()}`;
 }
 

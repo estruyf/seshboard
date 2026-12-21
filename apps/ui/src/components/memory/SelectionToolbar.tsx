@@ -34,13 +34,15 @@ export interface Anchor {
   bounds: Rect;
   text: string;
   from: 'user' | 'claude';
+  /** The message it is in. */
+  element: HTMLElement;
 }
 
 export function anchorIn(root: HTMLElement | null, source = REMEMBER_SOURCE): Anchor | null {
   const selected = selectionIn(root, source);
   const lines = selected && selectionLines([...selected.range.getClientRects()]);
   if (!selected || !lines || !root) return null;
-  return { ...lines, bounds: root.getBoundingClientRect(), text: selected.text, from: fromOf(selected.element) };
+  return { ...lines, bounds: root.getBoundingClientRect(), text: selected.text, from: fromOf(selected.element), element: selected.element };
 }
 
 

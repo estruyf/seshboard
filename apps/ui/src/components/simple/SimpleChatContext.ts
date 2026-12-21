@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { CanvasChangeCall, PlainJob, PlainPlaces, ReplyTarget, SimpleQuestion } from '@seshboard/protocol/client';
+import { replyToPart, type CanvasChangeCall, type PlainJob, type PlainPlaces, type ReplyTarget, type SimpleQuestion } from '@seshboard/protocol/client';
 import type { ReactNode } from 'react';
 import type { AvatarCompanion } from '../companions/CompanionAvatarView.tsx';
 
@@ -44,3 +44,10 @@ export interface SimpleChatValue {
 }
 
 export const SimpleChatContext = createContext<SimpleChatValue | null>(null);
+
+/** In Simple chat, a part of a bubble you quote is a reply to it with only those words; null elsewhere (a plain quote then). */
+export function bubblePart(part: HTMLElement | undefined, text: string): ReplyTarget | null {
+  const side = part?.dataset.simpleBubble;
+  const key = part?.dataset.messageKey;
+  return side && key ? replyToPart({ key, side: side === 'you' ? 'you' : 'companion' }, text) : null;
+}

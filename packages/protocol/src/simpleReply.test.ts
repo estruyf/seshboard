@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { writeCompanionReply } from './companionReply.ts';
 import { writeGithubStub } from './githubContext.ts';
 import { simplePrompt } from './simpleChat.ts';
-import { bubbleQuote, replyPrompt, replyToBubble, replyWords } from './simpleReply.ts';
+import { bubbleQuote, replyPrompt, replyToBubble, replyToPart, replyWords } from './simpleReply.ts';
 
 const yours = (text: string, pictures = 0) => replyToBubble({ key: 'u1', side: 'you', text, pictures });
 const theirs = (text: string) => replyToBubble({ key: 'a1:0', side: 'companion', text });
@@ -66,5 +66,15 @@ describe('a reply in its bubble', () => {
     const job = { sessionId: 'job-1', title: 'Fix login' };
     expect(bubbleQuote(writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Yes' }))).toBeNull();
     expect(bubbleQuote(writeCompanionReply({ to: { key: 'x', who: 'companion', job, excerpt: 'Done' }, text: 'Yes' }))).toEqual({ key: 'x', who: 'companion', job: null, excerpt: 'Done' });
+  });
+
+  it('quotes only the part you selected, whole, and leaves a longer one to the plain quote', () => {
+    const part = replyToPart({ key: 'a3:0', side: 'companion' }, ' Sweet spot,\n2×20 min ')!;
+    expect(part).toEqual({ key: 'a3:0', who: 'companion', job: null, excerpt: 'Sweet spot, 2×20 min' });
+    expect(bubbleQuote(replyPrompt(part, 'This one.'))).toEqual(part);
+    const long = 'word '.repeat(180).trim();
+    expect(bubbleQuote(replyPrompt(replyToPart({ key: 'm1', side: 'you' }, long), 'Why?'))?.excerpt).toBe(long);
+    expect(replyToPart({ key: 'm1', side: 'you' }, 'word '.repeat(300))).toBeNull();
+    expect(replyToPart({ key: 'm1', side: 'you' }, ' \n ')).toBeNull();
   });
 });

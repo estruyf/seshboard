@@ -66,6 +66,36 @@ async function onPhone(run: (js: (code: string) => Promise<unknown>, win: Browse
   return run(js, win);
 }
 
+/** A finger on the phone, through Chromium's touch input: its own long press selects and its own tap clicks. */
+async function touchOn(win: BrowserWindow) {
+  const { debugger: devtools } = win.webContents;
+  const attached = !devtools.isAttached();
+  if (attached) devtools.attach('1.3');
+  await devtools.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+  const middle = (of: string) => win.webContents.executeJavaScript(`(() => { const r = ${of}.getBoundingClientRect(); return { x: Math.round(r.left + Math.min(30, r.width / 2)), y: Math.round(r.top + Math.min(20, r.height / 2)) }; })()`) as Promise<{ x: number; y: number }>;
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', at?: { x: number; y: number }) => devtools.sendCommand('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] });
+  return {
+    tap: async (of: string) => {
+      await send('touchStart', await middle(of));
+      await send('touchEnd');
+    },
+    /** Chromium's own long press: touches sent one by one never become one. */
+    longPress: async (of: string) => {
+      await devtools.sendCommand('Input.synthesizeTapGesture', { ...(await middle(of)), duration: 900, gestureSourceType: 'touch' });
+    },
+    swipe: async (of: string, dx: number) => {
+      const at = await middle(of);
+      await send('touchStart', at);
+      for (let x = 15; x <= dx; x += 15) await send('touchMove', { x: at.x + x, y: at.y });
+      await send('touchEnd');
+    },
+    off: async () => {
+      await devtools.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false }).catch(() => {});
+      if (attached && devtools.isAttached()) devtools.detach();
+    },
+  };
+}
+
 /** How light the page's background is (0 black, 1 white). */
 const LIGHTNESS = "(() => { const [r, g, b] = getComputedStyle(document.body).backgroundColor.match(/\\d+/g).map(Number); return (r + g + b) / 765; })()";
 
@@ -502,13 +532,16 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
  * Simple chat on the phone (a companion's Chat style): the made-up computer gets Coach (scripts/demo-coach.ts) for this
  * step. Its chat is bubbles with one plain line for what it did, its jobs on one line each, the job that waits with its
  * card in plain words and the exact request under Details, a canvas's change as a card without Show or Undo, and its
- * question as chips. A long press has the time, Details and Reply; Show details shows the chat as Detailed until you
- * leave. A swipe to the right on a bubble replies to it: a scroll, a swipe from the edge and one on code don't.
+ * question as chips. A tap on a bubble has the time, Details and Reply; Show details shows the chat as Detailed until
+ * you leave. A swipe to the right on a bubble replies to it: a scroll, a swipe from the edge, one on code and one while
+ * text is selected don't. A long press selects text, and Quote replies with only that part. The touches go through
+ * Chromium's own touch input, so its long press and tap are the real ones; iOS Safari's aren't tried here.
  */
 export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
   const coachFile = process.env.SESHBOARD_SMOKE_PHONE_LINK ? join(dirname(process.env.SESHBOARD_SMOKE_PHONE_LINK), 'simple-chat') : null;
   return onPhone(async (js, win) => {
     if (!coachFile) return 'ok: skipped, no made-up computer';
+    const touch = await touchOn(win);
     writeFileSync(coachFile, '');
     try {
       const chip = `document.querySelector('[data-remote-companions="chips"] [data-remote-companion="Coach"]')`;
@@ -533,11 +566,12 @@ export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: stri
       if (!(await waitInPage(win, `${ask}?.querySelector('[data-remote-prompt-exact]')?.innerText.includes('https://routes.example/flat-60k')`, 2_000))) return 'Details on the job’s card do not show the exact address';
       await js(`${ask}.querySelector('[data-remote-allow]').click()`);
       if (!(await waitInPage(win, `!${ask}`, 5_000))) return 'Allow did not answer the job’s card';
-      // A long press on a bubble: its time and Details, which open the turn under it.
+      // A tap on a bubble: its time and Details, which open the turn under it.
       const bubble = `[...${chat}.querySelectorAll('[data-simple-bubble="companion"]')].find((b) => b.innerText.includes('A good one.'))`;
-      await js(`(() => { const b = ${bubble}; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'touch', clientX: r.left + 20, clientY: r.top + 10 })); })()`);
-      if (!(await waitInPage(win, `!!${chat}.querySelector('[data-simple-actions] [data-simple-time]') && !!${chat}.querySelector('[data-simple-actions] [data-simple-details-toggle]')`, 2_000))) return 'a long press on a bubble did not show its time and Details';
-      await js(`${bubble}.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, isPrimary: true, pointerType: 'touch' })); ${chat}.querySelector('[data-simple-actions] [data-simple-details-toggle]').click()`);
+      await js(`${bubble}.scrollIntoView({ block: 'center' })`);
+      await touch.tap(bubble);
+      if (!(await waitInPage(win, `!!${chat}.querySelector('[data-simple-actions] [data-simple-time]') && !!${chat}.querySelector('[data-simple-actions] [data-simple-details-toggle]')`, 2_000))) return 'a tap on a bubble did not show its time and Details';
+      await js(`${chat}.querySelector('[data-simple-actions] [data-simple-details-toggle]').click()`);
       if (!(await waitInPage(win, `!!${chat}.querySelector('[data-simple-details] [data-remote-run]') && !${chat}.querySelector('[data-simple-actions]')`, 2_000))) return 'Details did not show what the turn did';
       await shotBoth(win, 'phone-simple-chat');
       await js(`${chat}.querySelector('[data-simple-details-close]').click()`);
@@ -587,16 +621,69 @@ export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: stri
       if (await swiped(bubble)) return 'the bubble did not go back after the swipe';
       await js(`${strip}.querySelector('[data-reply-cancel]').click()`);
       if (!(await waitInPage(win, `!${strip} && document.querySelector('${box}').value === 'Same again'`, 2_000))) return '× did not put the reply away, or changed what was typed';
-      // The same from a long press, on one of yours, then the companion's takes its place.
+      // The same from a tap, on one of yours, then the companion's takes its place.
       const yours = `[...${chat}.querySelectorAll('[data-simple-bubble="you"]')].find((b) => b.innerText.includes('My knee is a bit sore'))`;
       for (const [of, who] of [[yours, 'You'], [bubble, 'Coach']] as const) {
-        await onBubble(of, finger('pointerdown', 0));
-        if (!(await waitInPage(win, `!!${chat}.querySelector('[data-simple-actions] [data-simple-reply]')`, 2_000))) return 'a long press has no Reply';
-        if (who === 'You') await shotBoth(win, 'phone-simple-chat-long-press');
-        await onBubble(of, finger('pointerup', 0));
+        await touch.tap(of);
+        if (!(await waitInPage(win, `!!${chat}.querySelector('[data-simple-actions] [data-simple-reply]')`, 2_000))) return 'a tap has no Reply';
+        if (who === 'You') {
+          await shotBoth(win, 'phone-simple-chat-tap');
+          // The same bubble again, or anywhere else, puts the row away.
+          await touch.tap(of);
+          if (!(await waitInPage(win, `!${chat}.querySelector('[data-simple-actions]')`, 2_000))) return 'a second tap did not close the row';
+          await touch.tap(of);
+          await waitInPage(win, `!!${chat}.querySelector('[data-simple-actions]')`, 2_000);
+          await touch.tap(`${view}.querySelector('h1')`);
+          if (!(await waitInPage(win, `!${chat}.querySelector('[data-simple-actions]')`, 2_000))) return 'a tap elsewhere did not close the row';
+          await touch.tap(of);
+          await waitInPage(win, `!!${chat}.querySelector('[data-simple-actions]')`, 2_000);
+        }
         await js(`${chat}.querySelector('[data-simple-actions] [data-simple-reply]').click()`);
-        if (!(await waitInPage(win, `${strip}?.innerText.includes('${who}') && !${chat}.querySelector('[data-simple-actions]')`, 2_000))) return `Reply on a long press did not quote ${who}`;
+        if (!(await waitInPage(win, `${strip}?.innerText.includes('${who}') && !${chat}.querySelector('[data-simple-actions]')`, 2_000))) return `Reply after a tap did not quote ${who}`;
       }
+      // Code scrolls sideways: a swipe on it is not a reply.
+      await js(`${strip}.querySelector('[data-reply-cancel]').click()`);
+      const code = `[...${chat}.querySelectorAll('[data-simple-bubble="companion"] pre')].find((p) => p.scrollWidth > p.clientWidth)`;
+      if (!(await js(`!!${code}`))) return 'no code in Coach’s chat that scrolls sideways';
+      await js(`${code}.scrollIntoView({ block: 'center' })`);
+      await touch.swipe(code, 90);
+      if (await js(`!!${strip}`)) return 'a swipe on code that scrolls sideways replied';
+      // A long press selects a word: no row, a pill to quote it, and no swipe or row until it is gone.
+      await js(`${bubble}.scrollIntoView({ block: 'center' })`);
+      await touch.longPress(bubble);
+      const selected = 'window.getSelection().toString().trim()';
+      if (!(await waitInPage(win, `${selected} !== '' && ${bubble}.innerText.includes(${selected})`, 2_000))) return 'a long press on a bubble selected nothing';
+      if (await js(`!!${chat}.querySelector('[data-simple-actions]')`)) return 'a long press opened the row of actions';
+      const word = (await js(selected)) as string;
+      const pill = "document.querySelector('[data-remote-quote-selection]')";
+      if (!(await waitInPage(win, `${pill} && getComputedStyle(${pill}).visibility !== 'hidden' && !!document.querySelector('[data-remote-new-session-selection]')`, 3_000))) return 'selected text in a bubble has no Quote and New session';
+      await shotBoth(win, 'phone-simple-chat-selection');
+      await touch.swipe(bubble, 90);
+      if (await js(`!!${strip}`)) return 'a swipe while text was selected replied';
+      await touch.longPress(bubble);
+      await waitInPage(win, `${selected} !== '' && !!${pill}`, 2_000);
+      await touch.tap(bubble);
+      if (await js(`!!${chat}.querySelector('[data-simple-actions]')`)) return 'the tap that ended a selection opened the row';
+      await js('window.getSelection().removeAllRanges()');
+      await touch.longPress(bubble);
+      if (!(await waitInPage(win, `${selected} === ${JSON.stringify(word)} && ${pill} && getComputedStyle(${pill}).visibility !== 'hidden'`, 3_000))) return 'the pill did not come back with a new selection';
+      await touch.tap(pill);
+      if (!(await waitInPage(win, `${strip}?.querySelector('[data-reply-quote]')?.innerText.trim().endsWith(${JSON.stringify(word)}) && !${strip}.innerText.includes('Three rides, 6h10') && document.activeElement?.matches('${box}') && !${pill}`, 2_000))) return `Quote on the selection left ${JSON.stringify(await js(`${strip}?.innerText ?? 'nothing'`))} over the box`;
+      await shotBoth(win, 'phone-simple-chat-part-box');
+      await setFieldValue(win, box, 'What about this?');
+      await js(`${view}.querySelector('[data-remote-send="ready"]').click()`);
+      const partly = `[...${chat}.querySelectorAll('[data-simple-bubble="you"]')].find((b) => b.innerText.includes('What about this?'))`;
+      if (!(await waitInPage(win, `!${strip} && ${partly}?.querySelector('[data-reply-quote]')?.innerText.trim().endsWith(${JSON.stringify(word)})`, 5_000))) return `the bubble that answers a part reads ${JSON.stringify(await js(`${partly}?.innerText ?? 'nothing'`))}`;
+      await shotBoth(win, 'phone-simple-chat-part');
+      // A tap on the quote is the quote's own: it goes to the message, and no row opens.
+      await touch.tap(`${partly}.querySelector('[data-reply-quote]')`);
+      if (!(await waitInPage(win, `!!${bubble}?.closest('.reply-flash') && !${chat}.querySelector('[data-simple-actions]')`, 3_000))) return 'a tap on a part’s quote did not go to its message, or opened the row';
+      await setFieldValue(win, box, 'Same again');
+      // The jump there scrolls smoothly: once the bubble stands still.
+      await js(`(async () => { const top = () => ${bubble}.getBoundingClientRect().top; for (let i = 0, still = 0, last = top(); i < 40 && still < 4; i++) { await new Promise((r) => setTimeout(r, 50)); still = top() === last ? still + 1 : 0; last = top(); } })()`);
+      await touch.tap(bubble);
+      if (!(await waitInPage(win, `!!${chat}.querySelector('[data-simple-actions] [data-simple-reply]')`, 2_000))) return `a tap after a jump did not open the row (${JSON.stringify(await js(`(() => { const r = ${bubble}.getBoundingClientRect(); const at = document.elementFromPoint(r.left + 30, r.top + 20); return [r.top, at?.tagName, at?.innerText?.slice(0, 40), ${selected}]; })()`))})`;
+      await js(`${chat}.querySelector('[data-simple-actions] [data-simple-reply]').click()`);
       await shotBoth(win, 'phone-simple-chat-reply-box');
       await js(`${view}.querySelector('[data-remote-send="ready"]').click()`);
       const answer = `[...${chat}.querySelectorAll('[data-simple-bubble="you"]')].find((b) => b.innerText.includes('Same again'))`;
@@ -614,8 +701,9 @@ export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: stri
       // A job's Details: its thread, full screen.
       await js(`${job('c1')}.querySelector('[data-simple-job-details]').click()`);
       if (!(await waitInPage(win, `${view}?.querySelector('h1')?.innerText === 'Tell the coach about the knee' && !!document.querySelector('[data-remote-started-by-companion="Coach"]')`, 5_000))) return 'Details of a job did not open its thread';
-      return 'ok: bubbles, one plain line for what it did, a finished job and one that waits with its card in plain words and the exact request under Details, a canvas’s change without Show or Undo, the time and Details on a long press, a chip that answered its question, its suggested reply as a chip, Show details and back, a reply by swipe and by long press with its quote over the box and in the bubble, a quote that goes to its message, also one not read yet, and a job’s thread full screen';
+      return 'ok: bubbles, one plain line for what it did, a finished job and one that waits with its card in plain words and the exact request under Details, a canvas’s change without Show or Undo, the time and Details on a tap, a chip that answered its question, its suggested reply as a chip, Show details and back, a long press that selects text and a part of it quoted, a reply by swipe and by tap with its quote over the box and in the bubble, a quote that goes to its message, also one not read yet, and a job’s thread full screen';
     } finally {
+      await touch.off();
       rmSync(coachFile, { force: true });
     }
   });

@@ -143,7 +143,7 @@ import { ThreadDivider } from '../detailed/threadParts.tsx';
 import { WorkingLine } from '../detailed/WorkingLine.tsx';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import { useRemoteSimpleChat } from './useRemoteSimpleChat.tsx';
-import { SimpleChatContext } from '../simple/SimpleChatContext.ts';
+import { bubblePart, SimpleChatContext } from '../simple/SimpleChatContext.ts';
 import { SimpleTyping } from '../simple/SimpleRows.tsx';
 import { useSimpleChat } from '../../state/simpleChatStore.ts';
 import { formatTokens } from '../usage/usageModel.ts';
@@ -634,7 +634,12 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       const item = items.find((i) => i.key === key);
       return item && (item.kind === 'user' || item.kind === 'text') ? (item.kind === 'user' ? replyWords(item.text) : item.text) : null;
     },
-    onQuote: (text) => useDrafts.getState().requestQuote(draftKey, text),
+    onQuote: (text, part) => {
+      const to = session.readOnly ? null : bubblePart(part, text);
+      if (!to) return useDrafts.getState().requestQuote(draftKey, text);
+      useCompanionReplies.getState().setReplyTo(rowId, to);
+      useDrafts.getState().requestFocus(draftKey);
+    },
     // New session for that computer, in this session's project (a companion's chat there has none to offer).
     onStartSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }),
     // The session's browser is on this computer, under the row's id, as a click on a link opens it.

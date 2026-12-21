@@ -4,7 +4,7 @@
  * in Detailed, where it is in that message's thread. Pure, without zod.
  */
 
-import { parseCompanionReply, replyExcerpt, writeCompanionReply, type ReplyTarget } from './companionReply.ts';
+import { parseCompanionReply, REPLY_PART_LENGTH, replyExcerpt, writeCompanionReply, type ReplyTarget } from './companionReply.ts';
 import { parseGithubBlocks, withoutContext } from './githubContext.ts';
 import { isAbsolutePath } from './paths.ts';
 import { simplePrompt } from './simpleChat.ts';
@@ -44,6 +44,15 @@ function quotedWords({ side, text, pictures = 0 }: RepliedBubble): string {
 
 /** The message you reply to. Which session it is about isn't said: Simple chat has no sessions to name. */
 export const replyToBubble = (bubble: RepliedBubble): ReplyTarget => ({ key: bubble.key, who: bubble.side, job: null, excerpt: quotedWords(bubble) });
+
+/**
+ * A reply to the part of a bubble you selected: the same target with only those words. Null for a selection too long to
+ * go in a reply's quote whole (the plain Quote takes it), or without words.
+ */
+export function replyToPart({ key, side }: Pick<RepliedBubble, 'key' | 'side'>, selected: string): ReplyTarget | null {
+  const excerpt = replyExcerpt(selected, REPLY_PART_LENGTH + 1);
+  return excerpt && excerpt.length <= REPLY_PART_LENGTH ? { key, who: side, job: null, excerpt } : null;
+}
 
 /** What goes out for your words in the box: a reply to `to`, or the words alone. A command goes as it is. */
 export const replyPrompt = (to: ReplyTarget | null, text: string): string => (to === null || text.trimStart().startsWith('/') ? text : writeCompanionReply({ to, text }));

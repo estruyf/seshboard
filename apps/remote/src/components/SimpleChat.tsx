@@ -4,14 +4,14 @@ import { COMPANION_COLORS, isCompanionColor, plainJobLine, replyToBubble, sugges
 import type { ListedCompanion } from '../lib/companions.ts';
 import { age } from '../lib/groups.ts';
 import { replyLabel } from '../lib/quickReply.ts';
-import { LONG_PRESS, type PhoneJob } from '../lib/companionReplies.ts';
+import { isTap, type PhoneJob } from '../lib/companionReplies.ts';
 import { simplePhoneGap, simplePhoneJob, simplePhoneRows, simpleTurnItems, simpleWords, type SimplePhoneRow } from '../lib/simpleChat.ts';
 import type { TranscriptItem } from '../lib/steps.ts';
 import type { resultsByCall, Streaming } from '../lib/transcript.ts';
 import { answer } from './answer.ts';
 import { BlockedCard } from './BlockedCard.tsx';
 import { BoxFace, useDark } from './CompanionParts.tsx';
-import { PhoneQuote, SwipeToReply } from './CompanionReplyParts.tsx';
+import { PhoneQuote, SwipeToReply, textSelected } from './CompanionReplyParts.tsx';
 import type { Client } from './Connected.tsx';
 import { LinkedText } from './LinkedText.tsx';
 import { Markdown, StreamingMarkdown } from './Markdown.tsx';
@@ -24,8 +24,8 @@ import { Button } from './ui.tsx';
 
 /*
  * Simple chat on the phone (a companion's Chat style): bubbles, one plain line for what it did, its jobs on one line
- * and its questions with chips. The rows come from `lib/simpleChat.ts`; a long press on a bubble has its time, Details,
- * Reply and Copy, and a swipe to the right replies to it.
+ * and its questions with chips. The rows come from `lib/simpleChat.ts`; a tap on a bubble has its time, Details, Reply
+ * and Copy, a swipe to the right replies to it, and a long press selects text, to quote a part of it.
  */
 
 /** What the session's view knows and does for Simple chat. */
@@ -51,43 +51,25 @@ export interface PhoneSimpleChat {
 
 type Bubble = Extract<SimplePhoneRow, { kind: 'bubble' }>;
 
-/** A long press with a finger (it moves less than a scroll does), or a right click. */
-function useLongPress(onPress: () => void) {
-  const timer = useRef<number | null>(null);
-  const from = useRef({ x: 0, y: 0 });
-  const fired = useRef(false);
-  const stop = () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    timer.current = null;
-  };
-  useEffect(() => stop, []);
+/** What a tap in a bubble does itself: a link, a file, a picture, a button. */
+const OWN_TAP = 'a, button, input, textarea, select, summary, label, img, video, [role="button"], [role="link"]';
+
+/**
+ * A tap with a finger on a bubble, for its row of actions. A long press is the phone's own: it selects text. With a
+ * mouse the ⋯ beside the bubble does it, since a click there belongs to selecting.
+ */
+function useTap(open: boolean, onTap: (open: boolean) => void) {
+  const from = useRef<{ x: number; y: number; at: number; selected: boolean; open: boolean } | null>(null);
   return {
     onPointerDown: (event: ReactPointerEvent) => {
-      fired.current = false;
-      if (event.pointerType === 'mouse' || !event.isPrimary) return;
-      from.current = { x: event.clientX, y: event.clientY };
-      stop();
-      timer.current = window.setTimeout(() => {
-        fired.current = true;
-        onPress();
-      }, LONG_PRESS);
+      // A second tap closes the row, which the finger coming down has put away already.
+      from.current = event.pointerType === 'mouse' || !event.isPrimary ? null : { x: event.clientX, y: event.clientY, at: event.timeStamp, selected: textSelected(), open };
     },
-    onPointerMove: (event: ReactPointerEvent) => Math.hypot(event.clientX - from.current.x, event.clientY - from.current.y) > 8 && stop(),
-    onPointerUp: stop,
-    onPointerCancel: stop,
-    // Android sends one at the end of its own long press; the timer has been there already.
-    onContextMenu: (event: React.MouseEvent) => {
-      event.preventDefault();
-      stop();
-      if (!fired.current) onPress();
-      fired.current = true;
-    },
-    // Letting go of a long press on a link doesn't open it.
-    onClickCapture: (event: React.MouseEvent) => {
-      if (!fired.current) return;
-      event.preventDefault();
-      event.stopPropagation();
-      fired.current = false;
+    onClick: (event: React.MouseEvent) => {
+      const down = from.current;
+      from.current = null;
+      if (!down || event.defaultPrevented || (event.target as Element).closest(OWN_TAP)) return;
+      if (isTap({ dx: event.clientX - down.x, dy: event.clientY - down.y, heldFor: event.timeStamp - down.at, selected: down.selected || textSelected() })) onTap(!down.open);
     },
   };
 }
@@ -113,7 +95,7 @@ function TheirBubble({ children, tail, ...rest }: { children: ReactNode; tail: b
   );
 }
 
-/** A long press's row under a bubble: when it was sent, Details, Reply and Copy. */
+/** A tap's row under a bubble: when it was sent, Details, Reply and Copy. */
 function BubbleActions({ at, text, details, onReply, onClose }: { at: number | null; text: string; details: { open: boolean; toggle: () => void } | null; onReply: (() => void) | null; onClose: () => void }) {
   const button = 'flex min-h-9 items-center gap-1 rounded-lg px-2 text-ui text-text active:bg-selected pointer-fine:min-h-7 pointer-fine:hover:bg-border/45';
   return (
@@ -147,7 +129,7 @@ function BubbleActions({ at, text, details, onReply, onClose }: { at: number | n
   );
 }
 
-/** The same row without a long press: for a keyboard, a screen reader and a mouse. */
+/** The same row without a tap: for a keyboard, a screen reader and a mouse. */
 function MoreButton({ open, onClick }: { open: boolean; onClick: () => void }) {
   return (
     <button type="button" aria-label="Time, details, reply and copy" aria-expanded={open} onClick={onClick} className="pointer-events-none flex size-7 shrink-0 items-center justify-center self-center rounded-md text-muted opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 pointer-fine:group-hover/bubble:pointer-events-auto pointer-fine:group-hover/bubble:opacity-100 pointer-fine:hover:bg-border/45" data-simple-more>
@@ -157,7 +139,7 @@ function MoreButton({ open, onClick }: { open: boolean; onClick: () => void }) {
 }
 
 function BubbleRow({ chat, row, jumpTo, held, onHold, opened, onToggle }: { chat: PhoneSimpleChat; row: Bubble; /** What a tap on a quote does; null for a message this chat doesn't have. */ jumpTo: (key: string) => (() => void) | null; held: boolean; onHold: (key: string | null) => void; opened: boolean; onToggle: (turn: string) => void }) {
-  const press = useLongPress(() => onHold(row.key));
+  const press = useTap(held, (open) => onHold(open ? row.key : null));
   const item = row.item;
   const mine = item.kind === 'message' ? simpleWords(item) : null;
   const text = mine ? mine.text : item.kind === 'text' ? item.text : '';

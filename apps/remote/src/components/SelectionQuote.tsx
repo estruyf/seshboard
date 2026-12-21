@@ -16,8 +16,8 @@ const SETTLE_MS = 200;
  * message in `root`. The text is kept when the pill shows, so a tap that clears the selection still quotes it. With
  * `onNewSession`, the pill has a second half, New session, which opens New session with the text quoted.
  */
-export function SelectionQuote({ root, onQuote, onNewSession }: { root: RefObject<HTMLElement | null>; onQuote: (text: string) => void; /** New session with the selection quoted, in this session's project. */ onNewSession?: (text: string) => void }) {
-  const [at, setAt] = useState<{ text: string; first: Box; last: Box } | null>(null);
+export function SelectionQuote({ root, onQuote, onNewSession }: { root: RefObject<HTMLElement | null>; onQuote: (text: string, /** The message it is in. */ source: Element) => void; /** New session with the selection quoted, in this session's project. */ onNewSession?: (text: string) => void }) {
+  const [at, setAt] = useState<{ text: string; source: Element; first: Box; last: Box } | null>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
   const pill = useRef<HTMLDivElement>(null);
   /** A finger or the mouse is on the pill: the selection it clears doesn't hide it before the tap lands. */
@@ -32,11 +32,12 @@ export function SelectionQuote({ root, onQuote, onNewSession }: { root: RefObjec
       const node = range?.commonAncestorContainer ?? null;
       const element = node instanceof Element ? node : (node?.parentElement ?? null);
       const rects = range ? [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0) : [];
-      if (!text || !element?.closest(QUOTE_SOURCE) || !root.current?.contains(element) || rects.length === 0) {
+      const source = element?.closest(QUOTE_SOURCE);
+      if (!text || !source || !root.current?.contains(element) || rects.length === 0) {
         if (!pressing.current) setAt(null);
         return;
       }
-      setAt({ text, first: rects[0]!, last: rects.at(-1)! });
+      setAt({ text, source, first: rects[0]!, last: rects.at(-1)! });
     };
     const settle = () => {
       clearTimeout(timer);
@@ -85,9 +86,9 @@ export function SelectionQuote({ root, onQuote, onNewSession }: { root: RefObjec
     onPointerUp: () => setTimeout(() => (pressing.current = false), 0),
     onPointerCancel: () => (pressing.current = false),
   };
-  const act = (run: (text: string) => void) => () => {
+  const act = (run: (text: string, source: Element) => void) => () => {
     pressing.current = false;
-    run(at.text);
+    run(at.text, at.source);
     window.getSelection()?.removeAllRanges();
     setAt(null);
   };

@@ -72,7 +72,7 @@ export function ReplyQuote({ to, companion, agent = 'The companion', onJump, onA
       </span>
     </>
   );
-  const look = `flex w-full min-w-0 gap-2 rounded-lg py-1.5 pr-2.5 pl-1.5 text-left ${onAccent ? 'bg-on-accent/10' : 'bg-text/6'} ${className}`;
+  const look = `flex w-full min-w-0 gap-2 rounded-lg py-1.5 pr-2.5 pl-1.5 text-left select-none ${onAccent ? 'bg-on-accent/10' : 'bg-text/6'} ${className}`;
   const style = companion ? companionColorVars(companion.color) : undefined;
   if (!onJump) {
     return (

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply } from '@seshboard/protocol/remote-client';
-import { companionPhoneJobs, phoneCardLine, phoneJobs, phoneJobSteps, phoneKeyOf, phoneMoveOn, phoneStartedLine, phoneThreadMessage, phoneThreadSend, swipeAxis, swipeReplies } from './companionReplies.ts';
+import { companionPhoneJobs, phoneCardLine, phoneJobs, phoneJobSteps, phoneKeyOf, phoneMoveOn, phoneStartedLine, phoneThreadMessage, phoneThreadSend, isTap, swipeAxis, swipeReplies } from './companionReplies.ts';
 
 describe('replying on the phone', () => {
   it('replies on a swipe to the right that goes far enough, not on a scroll', () => {
@@ -16,6 +16,14 @@ describe('replying on the phone', () => {
     expect(swipeAxis(12, 12)).toBe('y');
     expect(swipeAxis(-20, 0)).toBe('y');
     expect(swipeAxis(12, 0, 500)).toBe('y');
+  });
+
+  it('takes a short touch in one place for a tap, not a long press or the end of a selection', () => {
+    const tap = { dx: 2, dy: 3, heldFor: 90, selected: false };
+    expect(isTap(tap)).toBe(true);
+    expect(isTap({ ...tap, heldFor: 500 })).toBe(false);
+    expect(isTap({ ...tap, dy: 30 })).toBe(false);
+    expect(isTap({ ...tap, selected: true })).toBe(false);
   });
 });
 

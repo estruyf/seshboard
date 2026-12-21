@@ -88,7 +88,7 @@ export function coachTranscript(now: number): TranscriptMessage[] {
     undo: { action: 'set_day', input: { day: 'thu', workout: 'VO2max 5×4 min · 1h10' } },
   };
   const older = Array.from({ length: OLDER }, (_, i): TranscriptMessage => ({
-    ...say(i % 2 ? 'assistant' : 'user', i === 0 ? 'I want to ride 100 km in the spring.' : i % 2 ? `Ride ${(i + 1) / 2} is in the diary.` : `Ride ${i / 2 + 1} is done.`, 20_000 - i * 60),
+    ...say(i % 2 ? 'assistant' : 'user', i === 0 ? 'I want to ride 100 km in the spring.' : i === OLDER - 1 ? `Ride ${OLDER / 2} is in the diary.\n\n\`\`\`\n${'warm-up 15 min, '.repeat(12)}\n\`\`\`` : i % 2 ? `Ride ${(i + 1) / 2} is in the diary.` : `Ride ${i / 2 + 1} is done.`, 20_000 - i * 60),
     uuid: `c0-old-${i + 1}`,
   }));
   n = 0;

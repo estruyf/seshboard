@@ -31,7 +31,7 @@ import { phoneJobSteps, phoneKeyOf, phoneMoveOn, phoneThreadSend, companionPhone
 import { cantMessage, cantRelay, canvasChangesOf } from '../lib/companionWork.ts';
 import { itemTimes, phoneRows } from '../lib/detailedChat.ts';
 import { PhoneSendTo } from './PhoneSendTo.tsx';
-import { parseCompanionReply, replyPrompt, replyWords, type RemoteCompanionCard, type ReplyTarget } from '@seshboard/protocol/remote-client';
+import { parseCompanionReply, replyPrompt, replyToPart, replyWords, type RemoteCompanionCard, type ReplyTarget } from '@seshboard/protocol/remote-client';
 import { SimpleConversation, type PhoneSimpleChat } from './SimpleChat.tsx';
 import { PhoneReplyStrip } from './CompanionReplyParts.tsx';
 import type { BoxCompanion } from './CompanionParts.tsx';
@@ -443,7 +443,8 @@ export function SessionView({
           suggestion: session?.suggestion ?? null,
           timeOf,
           send: (text) => send(text),
-          reply: session?.readOnly ? null : (to) => (setReplyTo(to), setReplies((n) => n + 1)),
+          // With a prompt open the box answers that: no reply until then.
+          reply: session?.readOnly || prompts.length > 0 ? null : (to) => (setReplyTo(to), setReplies((n) => n + 1)),
           answerQuestion: answerQuestion,
           // One the phone's list no longer has (Done) opens as its thread in this chat.
           openJob: (job) => (chat.jobs.get(job)?.listed ? chat.openSession(job) : chat.openJobThread(job)),
@@ -1209,6 +1210,14 @@ function Transcript({
     const timer = setTimeout(() => read.current?.(), 800);
     return () => clearTimeout(timer);
   }, [away, shows, folded, rows]);
+  /** In Simple chat a part of a message you quote is a reply to it with those words; elsewhere they go in the box. */
+  const quoteSelection = (text: string, source: Element) => {
+    const key = source.closest<HTMLElement>('[data-remote-item]')?.dataset.remoteItem;
+    const side = source.closest<HTMLElement>('[data-simple-bubble]')?.dataset.simpleBubble;
+    const part = simple?.reply && key && side ? replyToPart({ key, side: side === 'you' ? 'you' : 'companion' }, text) : null;
+    if (part) simple!.reply!(part);
+    else parts.onQuote(text);
+  };
   const toEnd = () => {
     const el = scroller.current;
     if (!el) return;
@@ -1261,7 +1270,7 @@ function Transcript({
             )}
           </div>
         </div>
-        <SelectionQuote root={scroller} onQuote={parts.onQuote} onNewSession={onNewSession} />
+        <SelectionQuote root={scroller} onQuote={quoteSelection} onNewSession={onNewSession} />
         {reading.sheet}
         {away && (
           <Button size="md" onClick={toEnd} data-remote-jump className={`absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-md ${missed ? 'border-accent-ink!' : ''}`}>

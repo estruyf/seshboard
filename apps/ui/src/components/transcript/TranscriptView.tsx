@@ -190,7 +190,7 @@ import { ToolPlacePicker, ToolPlaceSwitch, useCompanionToolPlace } from '../comp
 import { useReachCanvases } from '../canvas/useReachCanvases.ts';
 import { replyImageGalleries, ReplyImagesContext } from './replyImages.ts';
 import { useSimpleChat } from '../../state/simpleChatStore.ts';
-import { SimpleChatContext, type SimpleChatValue, type SimpleJob } from '../simple/SimpleChatContext.ts';
+import { bubblePart, SimpleChatContext, type SimpleChatValue, type SimpleJob } from '../simple/SimpleChatContext.ts';
 import { simpleGap, simpleItems } from '../simple/simpleItems.ts';
 import { SimpleBubble, SimpleRowView, SimpleTyping } from '../simple/SimpleRows.tsx';
 import { CompanionSuggestions } from '../companions/CompanionSuggestions.tsx';
@@ -1808,7 +1808,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       return item && (item.kind === 'user' || item.kind === 'text') ? (item.kind === 'user' ? replyWords(item.text) : item.text) : null;
     },
     onRemember: (text, from) => usePaletteBus.getState().showDialog({ kind: 'remember', text, from, sessionId, root: projectRoot }),
-    onQuote: (text) => useDrafts.getState().requestQuote(sessionId, text),
+    onQuote: (text, part) => {
+      const to = simple && !(otherProvider && readOnly) ? bubblePart(part, text) : null;
+      if (!to) return useDrafts.getState().requestQuote(sessionId, text);
+      useCompanionReplies.getState().setReplyTo(sessionId, to);
+      useDrafts.getState().requestFocus(sessionId);
+    },
     onSavePrompt: (text) => usePaletteBus.getState().showDialog({ kind: 'prompt-editor', editing: null, text, fromMessage: true, root: options.projectActions ? projectRoot : null }),
     // A task the reply mentions: New session in this project with the text quoted, linked to and under this session (a
     // pop-out's opens in the main window).
