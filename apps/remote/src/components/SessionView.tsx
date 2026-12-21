@@ -1,8 +1,8 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
 import { BlockedCard } from './BlockedCard.tsx';
-import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
-import { backgroundLine, inBackground } from '../lib/background.ts';
+import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_STOP_ON_DONE, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type Effort, type RemoteModel, type RemotePermissionMode, type JobFilterState, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { backgroundLine, doneQuestion, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
 import { RunBar, RunPipelineSheet, RunSheet } from './RunParts.tsx';
@@ -492,6 +492,8 @@ export function SessionView({
     return key;
   });
   const [replyFocus, setReplyFocus] = useState(0);
+  // Done that stops the session first takes a few seconds: a second tap meanwhile sends nothing.
+  const archiving = useRef(false);
   /** Starts a reply to an item (a swipe, or Reply under it): the strip over the box, and the box takes focus. */
   const startReply = (key: string) => {
     if (!chat) return;
@@ -571,7 +573,12 @@ export function SessionView({
     label: treeSteps ? `Done, with ${treeSteps === 1 ? 'its step' : `its ${treeSteps} steps`}` : 'Done',
     disabled: !client,
     hook: 'archive',
-    onSelect: () =>
+    onSelect: () => {
+      // One that still works asks first: the computer stops it, then moves it to Done. A run's tree says so itself.
+      const question = treeRun || !features.includes(REMOTE_FEATURE_STOP_ON_DONE) ? null : doneQuestion(session);
+      if (archiving.current || (question && !confirm(question))) return;
+      archiving.current = true;
+      if (question && session?.permissionMode != null) toast(`Stopping ${session?.title ?? 'the session'}…`);
       void setArchived(true)
         .then(() => {
           toast(`Done: ${session?.title ?? 'the session'}`, { action: { label: 'Undo', run: () => void setArchived(false).catch(fail) } });
@@ -580,7 +587,9 @@ export function SessionView({
           if (next && onMoved) onMoved(next);
           else onLeave();
         })
-        .catch(fail),
+        .catch(fail)
+        .finally(() => (archiving.current = false));
+    },
   };
   /** The sidebar layout's `⋯`, with Ask and Changes as buttons in the header. */
   const menu: MenuItem[] = [...others, archiveItem];

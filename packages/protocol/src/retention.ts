@@ -27,8 +27,10 @@ export function clampDays(value: unknown, range: { min: number; max: number }): 
 
 /** What the sidebar knows about a session to decide whether it is listed or archived. */
 export interface ListingState {
-  /** Waits for you (a permission or a question) or failed. */
+  /** Waits for you (a permission or a question). */
   attention: boolean;
+  /** Its turn failed. Like `attention`, unless you marked it done after it failed: a failed host stays failed until it closes. */
+  failed?: boolean;
   working: boolean;
   pinned: boolean;
   /** When the user archived it by hand. */
@@ -58,6 +60,7 @@ export const isSnoozed = (s: { remindAt?: number | null; remindedAt?: number | n
 export function listedInMainList(s: ListingState, now: number, archiveAfterDays: number): boolean {
   // What needs you or works breaks through a reminder; the rest of a snoozed session waits for it.
   if (s.attention) return true;
+  if (s.failed && !(s.archivedAt !== null && s.archivedAt >= s.updatedAt)) return true;
   if (s.snoozed && !s.working) return false;
   if (s.pinned) return true;
   if (s.archivedAt !== null && (s.archivedAt >= s.updatedAt || s.working)) return false;

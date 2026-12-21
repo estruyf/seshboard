@@ -112,7 +112,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; followed?: Record<string, string>; folder?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; followed?: Record<string, string>; folder?: string; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -252,7 +252,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     markRead: (sessionId) => void calls.push(`read ${sessionId}`),
     markUnread: (sessionId) => void calls.push(`unread ${sessionId}`),
-    setFlags: (sessionId, flags) => void calls.push(`flags ${sessionId} ${JSON.stringify(flags)}`),
+    setFlags: options.setFlags ?? ((sessionId, flags) => void calls.push(`flags ${sessionId} ${JSON.stringify(flags)}`)),
     setModel: async (sessionId, model) => void calls.push(`model ${sessionId} ${model}`),
     setEffort: async (sessionId, effort) => void calls.push(`effort ${sessionId} ${effort}`),
     setPermissionMode: async (sessionId, mode) => void calls.push(`mode ${sessionId} ${mode}`),
@@ -1170,6 +1170,20 @@ describe('Remote hub', () => {
     ])
       await expect(call()).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(remote.call('session.setPermissionMode', { sessionId: SESSION, mode: 'dontAsk' as never })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+  });
+
+  it('answers Done once the computer has stopped the session and marked it done', async () => {
+    let finish!: () => void;
+    const order: string[] = [];
+    const { hub, port, on } = await setup({ setFlags: (_sessionId, flags) => (flags.archived ? new Promise<void>((resolve) => (finish = () => (order.push('flags done'), resolve()))) : undefined) });
+    await on();
+    const { remote } = await pair(hub, port);
+    const done = remote.call('session.setFlags', { sessionId: SESSION, archived: true }).then(() => void order.push('answered'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(order).toEqual([]);
+    finish();
+    await done;
+    expect(order).toEqual(['flags done', 'answered']);
   });
 
   it('lets a phone take back an archive it made (Undo), but not unarchive anything else', async () => {
