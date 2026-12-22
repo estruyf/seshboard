@@ -182,6 +182,11 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     const given = (await js(win, `document.querySelector('[data-companion-dialog] [data-companion-body]').dataset.companionBody`)) as string;
     await js(win, `${bodyTile('owl')}.click()`);
     if (!(await waitInPage(win, `${bodyTile('owl')}.getAttribute('aria-checked') === 'true' && !!document.querySelector('[data-companion-dialog] [data-companion-appearance="face"] [data-avatar-body="owl"]')`, 2_000))) return 'picking the owl did not show it as the companion’s face';
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-state-preview] summary').click()`);
+    if (!(await waitInPage(win, `document.querySelectorAll('[data-companion-dialog] [data-companion-state-preview] [data-avatar-state]').length === 7`, 2_000))) return 'the body picker did not show every state';
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-state-preview]').scrollIntoView({ block: 'center' })`);
+    await deps.shotBoth('companion-face-states');
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-state-preview] summary').click()`);
     if (await js(win, `(() => { const d = document.querySelector('[data-companion-dialog] form'); return d.scrollWidth > d.clientWidth + 1; })()`)) return 'step 3 scrolls sideways';
     await deps.shotBoth('companion-new-look');
     // Its colour: the whole list in the window, and the pick on every body at once.
@@ -239,15 +244,15 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     const folderId = ownFolder.split(/[\\/]/).filter(Boolean).at(-1)!;
     if (!(await waitInPage(win, `${header}?.innerText.includes(${JSON.stringify(name)})`, 5_000))) return `its session's header does not name it (${JSON.stringify(await js(win, `${header}?.innerText`))})`;
     if (await js(win, `!!document.querySelector('[data-current-session="${ownId}"] [data-session-header-icon]')`)) return 'its session header still shows an icon';
-    if (!(await waitInPage(win, `!!${header}?.querySelector('[data-avatar-size="64"]') && ${header}.innerText.includes('Asleep') && ${row}.innerText.includes('Asleep')`, 5_000))) return 'the companion header and row did not show Asleep';
+    if (!(await waitInPage(win, `!!${header}?.querySelector('[data-avatar-size="64"]') && ${header}.innerText.includes('Idle') && ${row}.innerText.includes('Idle')`, 5_000))) return 'the companion header and row did not show Idle';
     await deps.shot('companion-header.png');
     // Its message box names the companion.
     const ownBox = `document.querySelector('[data-current-session="${ownId}"] textarea[data-composer]')`;
     if (!(await waitInPage(win, `${ownBox}?.placeholder === 'Message ${name}'`, 3_000))) return `its message box says ${JSON.stringify(await js(win, `${ownBox}?.placeholder`))}`;
     if (await js(win, `document.querySelector('[data-current-session="${ownId}"]').innerText.includes(${JSON.stringify(folderId)})`)) return 'its session shows its folder’s id';
     await deps.shot('companion-row.png');
-    // Its face in the sidebar: a playful face by default, asleep while nothing runs.
-    if (!(await waitInPage(win, `${row}?.querySelector('[data-companion-avatar="face"]') && ${row}.dataset.companionFace === 'idle'`, 3_000))) return `its sidebar row has no face asleep (${String(await js(win, `${row}?.dataset.companionFace`))})`;
+    // Its face in the sidebar: a playful face by default, idle while nothing runs.
+    if (!(await waitInPage(win, `${row}?.querySelector('[data-companion-avatar="face"]') && ${row}.dataset.companionFace === 'idle'`, 3_000))) return `its sidebar row has no idle face (${String(await js(win, `${row}?.dataset.companionFace`))})`;
     // Lively (the default): the row's face plays the idle loop too, as on its page. With Reduce motion on (as on the
     // macOS and Windows runners) faces stay still, so there is no loop to see.
     const reduced = await js(win, "matchMedia('(prefers-reduced-motion: reduce)').matches");

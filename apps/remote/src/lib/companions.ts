@@ -173,8 +173,8 @@ export function companionPanelView(
 export const computerLabel = (computer: { name: string; offline: boolean }): string => `on ${computer.name}${computer.offline ? ', offline' : ''}`;
 
 /** The face a companion shows on the phone: its state there (`needs-you`, `working`, `idle`), or done with news you haven't read, as the desktop's priority has it. */
-export function phoneFace(c: Pick<RemoteCompanion, 'state'> & { unread?: boolean }): 'question' | 'working' | 'done' | 'idle' {
-  return c.state === 'needs-you' ? 'question' : c.state === 'working' ? 'working' : c.unread ? 'done' : 'idle';
+export function phoneFace(c: Pick<RemoteCompanion, 'state'> & { unread?: boolean; paused?: boolean }): 'question' | 'working' | 'done' | 'sleeping' | 'idle' {
+  return c.state === 'needs-you' ? 'question' : c.state === 'working' ? 'working' : c.unread ? 'done' : c.paused ? 'sleeping' : 'idle';
 }
 
 /**
@@ -182,9 +182,9 @@ export function phoneFace(c: Pick<RemoteCompanion, 'state'> & { unread?: boolean
  * and palette colour only, so it is never markup on the page. Null for one with the plain initial, or from a computer
  * before faces.
  */
-export function faceImage(c: Pick<RemoteCompanion, 'appearance' | 'body' | 'color' | 'state'> & { unread?: boolean }, dark: boolean): string | null {
+export function faceImage(c: Pick<RemoteCompanion, 'appearance' | 'body' | 'color' | 'state'> & { unread?: boolean; paused?: boolean }, dark: boolean, reducedMotion = false): string | null {
   if (c.appearance !== 'face' || !isCompanionBody(c.body) || !isCompanionColor(c.color)) return null;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(faceSvg(c.body, phoneFace(c), 32, facePaint(c.color, dark)))}`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(faceSvg(c.body, phoneFace(c), 32, facePaint(c.color, dark), reducedMotion ? 'off' : 'auto'))}`;
 }
 
 /*

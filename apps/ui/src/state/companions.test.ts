@@ -14,7 +14,7 @@ describe('companions in the UI', () => {
   });
 
   it('says what the row shows: its own state, a new reply, and what its sessions need', () => {
-    expect(companionRowState('idle', true, [])).toEqual({ status: 'idle', line: 'Asleep', unread: false, needs: [] });
+    expect(companionRowState('idle', true, [])).toEqual({ status: 'idle', line: 'Idle', unread: false, needs: [] });
     expect(companionRowState('running', true, [])).toEqual({ status: 'running', line: 'Working', unread: false, needs: [] });
     expect(companionRowState('idle', true, started('running', 'background', 'needs-you', 'idle'))).toEqual({ status: 'needs-you', line: '2 working', unread: false, needs: [{ sessionId: 'w2', title: 'Task 2' }] });
     expect(companionRowState(undefined, false, [])).toEqual({ status: null, line: 'Not started', unread: false, needs: [] });
@@ -128,6 +128,8 @@ describe('companionAvatarState', () => {
   const states = (map: Record<string, RowStatus>) => (id: string) => map[id];
   it('takes the face from its sessions and its look, by priority', () => {
     expect(companionAvatarState(nova, states({ own: 'idle' }))).toBe('idle');
+    expect(companionAvatarState({ ...(nova as object), paused: true } as never, states({ own: 'idle' }))).toBe('sleeping');
+    expect(companionAvatarState({ ...(nova as object), paused: true } as never, states({ own: 'running' }))).toBe('working');
     expect(companionAvatarState(nova, states({ own: 'unread' }))).toBe('done');
     expect(companionAvatarState({ ...(nova as object), looking: true } as never, states({ own: 'unread' }))).toBe('looking');
     expect(companionAvatarState(nova, states({ own: 'unread', w1: 'running' }))).toBe('working');

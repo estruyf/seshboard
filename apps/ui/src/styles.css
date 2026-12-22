@@ -1174,16 +1174,23 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
   }
 }
 
-/* idle: slow breathing, the zz drifting up and fading. */
-.companion-loop-idle .companion-body {
+/* Idle breathes and blinks; a paused companion sleeps. */
+.companion-loop-idle .companion-body,
+.companion-loop-sleeping .companion-body {
   animation: companion-breathe calc(3s * var(--companion-tempo)) ease-in-out infinite;
+}
+.companion-loop-idle .companion-eyes {
+  animation: companion-blink calc(5s * var(--companion-tempo)) linear infinite;
+}
+.companion-blinks.companion-loop-sleeping .companion-eyes {
+  animation: none;
 }
 @keyframes companion-breathe {
   50% {
     scale: 1.03;
   }
 }
-.companion-loop-idle .companion-z {
+.companion-loop-sleeping .companion-z {
   animation: companion-drift calc(3s * var(--companion-tempo)) ease-out infinite;
 }
 @keyframes companion-drift {
@@ -1298,7 +1305,7 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
 /*
  * At 32px (the sidebar's rows and the rail): no sign, so the body and the eyes carry the state, a little wider in the
  * drawing's units so it reads at that size. Idle breathes, working scans, a question bounces every few seconds, done
- * jumps three times, a new error shakes once, looking sweeps its eyes.
+ * jumps once, a new error shakes once, looking sweeps its eyes.
  */
 .companion-loop-small.companion-loop-idle .companion-body {
   animation-duration: calc(4s * var(--companion-tempo));
@@ -1310,6 +1317,9 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
   --companion-sweep: 6px;
 }
 .companion-loop-small.companion-loop-question .companion-body {
+  animation: companion-bounce-small calc(3.6s * var(--companion-tempo)) ease-out infinite;
+}
+.companion-loop-small.companion-loop-question .companion-question-badge {
   animation: companion-bounce-small calc(3.6s * var(--companion-tempo)) ease-out infinite;
 }
 .companion-loop-small.companion-loop-question .companion-eyes {
@@ -1329,9 +1339,9 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
   }
 }
 
-/* done: squash, jump, land, the confetti popping out; three times, then the happy eyes stay. */
+/* Done: one jump, then the happy eyes stay. */
 .companion-loop-done .companion-body {
-  animation: companion-done-jump 0.9s ease-in-out 3;
+  animation: companion-done-jump 0.9s ease-in-out 1;
 }
 @keyframes companion-done-jump {
   0%,
@@ -1353,7 +1363,7 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
   }
 }
 .companion-loop-done .companion-confetti {
-  animation: companion-confetti 0.9s ease-out 3;
+  animation: companion-confetti 0.9s ease-out 1;
 }
 @keyframes companion-confetti {
   0% {
@@ -1385,28 +1395,6 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
     translate: 3px 0;
   }
 }
-.companion-loop-error .companion-smoke {
-  animation: companion-smoke calc(2.6s * var(--companion-tempo)) ease-out infinite;
-}
-.companion-loop-error .companion-smoke:nth-child(2) {
-  animation-delay: calc(1.3s * var(--companion-tempo));
-}
-@keyframes companion-smoke {
-  0% {
-    translate: 0 6px;
-    scale: 0.7;
-    opacity: 0;
-  }
-  30% {
-    opacity: 1;
-  }
-  100% {
-    translate: 2px -10px;
-    scale: 1.15;
-    opacity: 0;
-  }
-}
-
 /* looking: the magnifier sweeping sideways, the eyes following it. */
 .companion-loop-looking .companion-magnifier,
 .companion-loop-looking .companion-eyes {
@@ -1428,7 +1416,7 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
   }
 }
 
-/* The moments (Lively): a stretch, looking away, dozing off. A hop is `companion-hop`. */
+/* The moments (Lively): a stretch or looking away. A hop is `companion-hop`. */
 .companion-stretch {
   animation: companion-stretch 600ms ease-in-out;
 }
@@ -1443,14 +1431,6 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
 .companion-away .companion-face .companion-eyes {
   transform: translateX(-5px);
 }
-.companion-doze .companion-face .companion-eyes {
-  animation: companion-doze 2.5s ease-in forwards;
-}
-@keyframes companion-doze {
-  to {
-    scale: 1 0.12;
-  }
-}
 /* The corner peek rises from below. */
 .companion-peek-rise {
   animation: companion-peek-rise 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
@@ -1464,7 +1444,7 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   :is(.companion-hop, .companion-stretch, .companion-peek-rise),
-  :is(.companion-loop, .companion-blinks, .companion-shake, .companion-doze) :is(.companion-body, .companion-eyes, .companion-sign *) {
+  :is(.companion-loop, .companion-blinks, .companion-shake) :is(.companion-body, .companion-eyes, .companion-sign *, .companion-question-badge) {
     animation: none !important;
   }
   .companion-face .companion-eyes {

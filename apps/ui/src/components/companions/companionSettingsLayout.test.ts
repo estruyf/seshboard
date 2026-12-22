@@ -22,7 +22,7 @@ describe('companionStatusLine', () => {
   });
   it('says Paused first and leaves out what it lacks', () => {
     expect(companionStatusLine({ state: 'working', paused: true, jobs: 1 })).toBe('Paused · 1 job');
-    expect(companionStatusLine({ state: 'idle', paused: false, jobs: 0, mode: 'On demand' })).toBe('Asleep · On demand');
+    expect(companionStatusLine({ state: 'idle', paused: false, jobs: 0, mode: 'On demand' })).toBe('Idle · On demand');
   });
 });
 

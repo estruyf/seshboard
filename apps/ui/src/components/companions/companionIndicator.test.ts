@@ -11,8 +11,8 @@ const draw = (signals: IndicatorSignals, mode: 'lively' | 'calm' | 'off' = 'live
 describe('companionIndicator', () => {
   it('idle: no ring, no badge, no motion', () => {
     const i = companionIndicator(idle, 'lively');
-    expect(i).toMatchObject({ ring: 'none', motion: 'still', count: null, unread: false, words: ['Asleep'] });
-    expect(indicatorTip('Nova', i)).toBe('Nova · Asleep');
+    expect(i).toMatchObject({ ring: 'none', motion: 'still', count: null, unread: false, words: ['Idle'] });
+    expect(indicatorTip('Nova', i)).toBe('Nova · Idle');
     const html = draw(idle);
     expect(html).toContain('data-companion-indicator="none"');
     expect(html).not.toContain('data-companion-ring');

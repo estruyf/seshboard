@@ -46,7 +46,7 @@ describe('companions on the phone', () => {
 
   it('says how it is, and names it on a card and a started session', () => {
     const [nova] = listCompanions([{ id: 'a', sessions: { companions: [companion({ started: ['w1', 'w2'] })] } }]);
-    expect(companionLine(companion())).toBe('Asleep');
+    expect(companionLine(companion())).toBe('Idle');
     expect(companionLine(companion({ working: 2, needsYou: 1, state: 'needs-you' }))).toBe('2 working · 1 needs you');
     expect(companionLine(companion({ paused: true, state: 'working' }))).toBe('Paused · Working');
     expect(companionLine(companion({ sessionId: null }))).toBe('Not started');
@@ -168,9 +168,16 @@ describe('faces on the phone', () => {
   it('draws a face as an image for the strip, with the state’s eyes, and nothing for the initial or an older computer', () => {
     expect(phoneFace({ state: 'needs-you' })).toBe('question');
     expect(phoneFace({ state: 'working' })).toBe('working');
+    expect(phoneFace({ state: 'idle', paused: true })).toBe('sleeping');
+    expect(phoneFace({ state: 'working', paused: true })).toBe('working');
+    expect(phoneFace({ state: 'idle', paused: true, unread: true })).toBe('done');
     const image = faceImage({ appearance: 'face', body: 'cup', color: 'amber', state: 'idle' }, false);
     expect(image).toMatch(/^data:image\/svg\+xml;utf8,%3Csvg/);
     expect(decodeURIComponent(image!)).toContain('#f7efe1');
+    expect(decodeURIComponent(image!)).toContain('prefers-reduced-motion: no-preference');
+    expect(faceImage({ appearance: 'face', body: 'cup', color: 'amber', state: 'idle' }, false)).toBe(image);
+    const reduced = faceImage({ appearance: 'face', body: 'cup', color: 'amber', state: 'idle' }, false, true);
+    expect(decodeURIComponent(reduced!)).not.toContain('<style>');
     expect(faceImage({ appearance: 'initial', body: 'cup', color: 'amber', state: 'idle' }, false)).toBeNull();
     expect(faceImage({ state: 'idle' }, false)).toBeNull();
   });

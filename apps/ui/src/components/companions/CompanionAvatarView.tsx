@@ -10,7 +10,7 @@ export interface AvatarCompanion {
 }
 
 /** The status dot on the plain initial, in the state's colour (the app's status colours). */
-const DOT: Record<AvatarState, string> = { question: 'bg-warn', working: 'bg-accent-ink', done: 'bg-unread', error: 'bg-error', looking: 'bg-link', idle: 'bg-faint' };
+const DOT: Record<AvatarState, string> = { question: 'bg-warn', working: 'bg-accent-ink', done: 'bg-unread', error: 'bg-error', looking: 'bg-link', idle: 'bg-faint', sleeping: 'bg-faint' };
 
 export interface AvatarViewProps {
   companion: AvatarCompanion;
@@ -59,7 +59,7 @@ export function CompanionAvatarView({ companion, state, size, dark, labelled = t
       {/* Built from constants and a palette colour only (companionFaces.ts): no text of anyone's goes into it. */}
       <svg viewBox="0 0 120 120" width={size} height={size} className="companion-face overflow-visible" style={shift ? ({ '--companion-look': shift } as CSSProperties) : undefined} dangerouslySetInnerHTML={{ __html: faceSvgContent(companion.body, state, size, paint) }} />
       {size === 32 && state === 'question' && (
-        <span className="absolute -top-1 -right-1 flex size-[15px] items-center justify-center rounded-full bg-[#005cc5] text-[10px] leading-none font-bold text-white ring-2 ring-sidebar" aria-hidden data-avatar-badge>
+        <span className="companion-question-badge absolute -top-1 -right-1 flex size-[15px] items-center justify-center rounded-full bg-[#005cc5] text-[10px] leading-none font-bold text-white ring-2 ring-sidebar" aria-hidden data-avatar-badge>
           ?
         </span>
       )}

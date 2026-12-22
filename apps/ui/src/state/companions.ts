@@ -148,7 +148,7 @@ export function companionAddressIn(text: string, companions: readonly LocalPickS
  * finished and unread), the sessions it started, whether its session is starting, and its background look (running, or
  * its last one failed). One state by `avatarState`'s priority. Done clears as its session's unread does, when you open it.
  */
-export function companionAvatarState(companion: Pick<NamedCompanion, 'sessionId' | 'started' | 'looking' | 'looks'>, statusOf: (sessionId: string) => RowStatus | undefined, starting = false, asks = false): AvatarState {
+export function companionAvatarState(companion: Pick<NamedCompanion, 'sessionId' | 'started' | 'looking' | 'looks' | 'paused'>, statusOf: (sessionId: string) => RowStatus | undefined, starting = false, asks = false): AvatarState {
   const own = companion.sessionId ? statusOf(companion.sessionId) : undefined;
   const started = companion.started.map((s) => statusOf(s.sessionId));
   return avatarState({
@@ -157,6 +157,7 @@ export function companionAvatarState(companion: Pick<NamedCompanion, 'sessionId'
     working: starting || own === 'running' || started.some((s) => s === 'running' || s === 'background'),
     looking: companion.looking,
     done: own === 'unread',
+    sleeping: companion.paused,
   });
 }
 

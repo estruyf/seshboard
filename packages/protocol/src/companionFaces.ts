@@ -78,8 +78,8 @@ export function voiceLine(voice: CompanionVoice): string | null {
 // --- State -----------------------------------------------------------------------------------------------------------
 
 /** What the face shows. `default` is for pickers and previews only, never a live companion. */
-export type AvatarState = 'idle' | 'working' | 'question' | 'done' | 'error' | 'looking';
-export const AVATAR_STATES: readonly AvatarState[] = ['idle', 'working', 'question', 'done', 'error', 'looking'];
+export type AvatarState = 'idle' | 'sleeping' | 'working' | 'question' | 'done' | 'error' | 'looking';
+export const AVATAR_STATES: readonly AvatarState[] = ['idle', 'sleeping', 'working', 'question', 'done', 'error', 'looking'];
 
 /** What a companion is doing, from what Seshboard already knows about it (its sessions, its look). */
 export interface AvatarSignals {
@@ -93,20 +93,23 @@ export interface AvatarSignals {
   looking: boolean;
   /** Its own session finished a turn you haven't read (clears as unread does). */
   done: boolean;
+  /** Its starts are paused. Active work and things needing attention still take precedence. */
+  sleeping?: boolean;
 }
 
-/** One state, by priority: question, error, working, looking, done, idle. */
+/** One state, by priority: question, error, working, looking, done, sleeping, idle. */
 export function avatarState(signals: AvatarSignals): AvatarState {
   if (signals.question) return 'question';
   if (signals.error) return 'error';
   if (signals.working) return 'working';
   if (signals.looking) return 'looking';
   if (signals.done) return 'done';
+  if (signals.sleeping) return 'sleeping';
   return 'idle';
 }
 
 /** The state in words, for `aria-label` ("Nova, has a question"). */
-export const AVATAR_STATE_WORDS: Record<AvatarState, string> = { idle: 'asleep', working: 'working', question: 'has a question', done: 'done', error: 'ran into a problem', looking: 'looking around' };
+export const AVATAR_STATE_WORDS: Record<AvatarState, string> = { idle: 'idle', sleeping: 'asleep', working: 'working', question: 'has a question', done: 'done', error: 'ran into a problem', looking: 'looking around' };
 
 // --- Drawing ---------------------------------------------------------------------------------------------------------
 
@@ -139,7 +142,7 @@ export function eyesSvg(state: AvatarState | 'default', cx: number, cy: number, 
   const w = 8 * scale;
   const h = 14 * scale;
   switch (state) {
-    case 'idle':
+    case 'sleeping':
       return `<path d="M${L - 6} ${cy + 3}h12M${R - 6} ${cy + 3}h12" stroke="${c}" stroke-width="4.5" stroke-linecap="round"/>`;
     case 'working':
       return `<path d="M${L - 6} ${cy}h12v5a6 6 0 0 1-12 0zM${R - 6} ${cy}h12v5a6 6 0 0 1-12 0z" fill="${c}"/>`;
@@ -163,8 +166,10 @@ export function eyesSvg(state: AvatarState | 'default', cx: number, cy: number, 
  */
 export function signSvg(state: AvatarState, main: string): string {
   switch (state) {
-    case 'idle':
+    case 'sleeping':
       return `<text class="companion-z" x="101" y="17" font-size="18" font-weight="800" font-family="system-ui, sans-serif" fill="${main}">z<tspan font-size="12">z</tspan></text>`;
+    case 'idle':
+      return '';
     case 'working':
       return `<g fill="${main}"><circle class="companion-dot" cx="91" cy="10" r="3.5"/><circle class="companion-dot" cx="102" cy="10" r="3.5" opacity=".6"/><circle class="companion-dot" cx="113" cy="10" r="3.5" opacity=".3"/></g>`;
     case 'question':
@@ -193,9 +198,25 @@ export function faceSvgContent(body: CompanionBody, state: AvatarState | 'defaul
   return size >= 64 && state !== 'default' ? `${face}<g class="companion-sign">${signSvg(state, paint.main)}</g>` : face;
 }
 
-/** The whole `<svg>` element as a string, for a place that draws markup it built itself (the phone, tests). */
-export function faceSvg(body: CompanionBody, state: AvatarState | 'default', size: AvatarSize, paint: FacePaint): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="${size}" height="${size}">${faceSvgContent(body, state, size, paint)}</svg>`;
+/** The whole SVG for the phone and tests; auto motion runs only when the system permits it. */
+export function faceSvg(body: CompanionBody, state: AvatarState | 'default', size: AvatarSize, paint: FacePaint, motion: 'auto' | 'off' = 'off'): string {
+  const animation = motion === 'auto' && size >= 32 && state !== 'default' ? `<style>
+    @media (prefers-reduced-motion: no-preference) {
+      .companion-body,.companion-eyes,.companion-sign *{transform-box:fill-box;transform-origin:center}
+      .companion-body{animation:${state === 'working' ? 'bob .8s ease-in-out infinite' : state === 'question' ? 'bounce 2.4s ease-in-out infinite' : state === 'done' ? 'bounce .9s ease-out 1' : state === 'error' ? 'shake .45s ease-in-out 1' : 'breathe 4s ease-in-out infinite'}}
+      ${state === 'working' || state === 'looking' ? '.companion-eyes{animation:scan 2.4s ease-in-out infinite}' : ''}
+      ${state === 'idle' ? '.companion-eyes{animation:blink 5s linear infinite}' : ''}
+      ${state === 'sleeping' ? '.companion-z{animation:drift 3s ease-out infinite}' : ''}
+      ${state === 'question' ? '.companion-mark{animation:bounce 2.4s ease-in-out infinite}' : ''}
+      @keyframes breathe{50%{transform:scale(1.03)}}
+      @keyframes bob{50%{transform:translateY(-3px)}}
+      @keyframes bounce{20%{transform:translateY(-5px)}}
+      @keyframes shake{25%,75%{transform:translateX(-3px)}50%{transform:translateX(3px)}}
+      @keyframes scan{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+      @keyframes blink{0%,95%,100%{transform:scaleY(1)}97.5%{transform:scaleY(.1)}}
+      @keyframes drift{0%{opacity:0;transform:translateY(4px)}30%{opacity:1}100%{opacity:0;transform:translate(3px,-8px)}}
+    }</style>` : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="${size}" height="${size}">${animation}${faceSvgContent(body, state, size, paint)}</svg>`;
 }
 
 // --- Job lanes -------------------------------------------------------------------------------------------------------

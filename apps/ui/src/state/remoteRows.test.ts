@@ -436,6 +436,8 @@ describe('companions on another computer (#424)', () => {
     const quiet = { ...innie!, started: [], waits: 0 };
     expect(remoteCompanionState(quiet, 'lively')).toMatchObject({ face: 'done', indicator: { ring: 'none', unread: true }, state: { status: 'unread', line: 'New reply', unread: true } });
     expect(remoteCompanionState({ ...quiet, asks: true, waits: 1 }, 'lively')).toMatchObject({ face: 'question', indicator: { ring: 'needs-you' }, state: { status: 'needs-you', line: 'Needs you', unread: true } });
+    expect(remoteCompanionState({ ...quiet, own: 'idle', paused: true }, 'lively').face).toBe('sleeping');
+    expect(remoteCompanionState({ ...quiet, own: 'unread', paused: true }, 'lively').face).toBe('done');
     // Not started yet: no chat to open; a computer from before faces gets the initial.
     expect(later).toMatchObject({ rowId: null, own: undefined, started: [], look: { appearance: 'initial' } });
   });

@@ -83,6 +83,10 @@ describe('companion faces: the state', () => {
   const none: AvatarSignals = { question: false, error: false, working: false, looking: false, done: false };
   it('picks one state by priority: question, error, working, looking, done, idle', () => {
     expect(avatarState(none)).toBe('idle');
+    expect(avatarState({ ...none, sleeping: true })).toBe('sleeping');
+    for (const active of ['question', 'error', 'working', 'looking', 'done'] as const) {
+      expect(avatarState({ ...none, sleeping: true, [active]: true })).toBe(active);
+    }
     expect(avatarState({ ...none, done: true })).toBe('done');
     expect(avatarState({ ...none, done: true, looking: true })).toBe('looking');
     expect(avatarState({ ...none, looking: true, working: true })).toBe('working');
@@ -138,6 +142,22 @@ describe('companion faces: the drawing', () => {
   it('draws each state of a body the same way every time', () => {
     const paint = facePaint('violet', false);
     expect(Object.fromEntries(AVATAR_STATES.map((state) => [state, faceSvg('blob', state, 96, paint)]))).toMatchSnapshot();
+  });
+
+  it('draws distinct still states and supplies motion only when requested and allowed by the system', () => {
+    for (const body of COMPANION_BODIES) {
+      const paint = facePaint('violet', false);
+      for (const state of AVATAR_STATES) {
+        const still = faceSvg(body, state, 96, paint, 'off');
+        const animated = faceSvg(body, state, 96, paint, 'auto');
+        expect(still).not.toContain('<style>');
+        expect(animated).toContain('@media (prefers-reduced-motion: no-preference)');
+        expect(animated).toContain(still.slice(still.indexOf('<g class="companion-body">'), -6));
+      }
+      expect(faceSvg(body, 'sleeping', 96, paint)).toContain('companion-z');
+      expect(faceSvg(body, 'idle', 96, paint)).not.toContain('companion-z');
+      expect(faceSvg(body, 'idle', 24, paint, 'auto')).not.toContain('<style>');
+    }
   });
 });
 

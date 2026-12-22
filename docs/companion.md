@@ -272,6 +272,8 @@ A companion is a playful face or its plain initial. A face is a **body** in the 
 - `companionBodies.ts`: the bodies, one entry each in `BODIES` (its label and its drawing). The rules for drawing one are at the top of the file.
 - `companionFaces.ts`: the colours, the states with their eyes and signs, and the size rules: at 24px and less every companion is the same visor head in its colour.
 
+Idle is awake; a paused companion sleeps unless work, an unread reply or something needing attention takes precedence. The body picker previews every state in the selected colour. Motion follows the desktop's animation setting and Reduce motion; the phone follows Reduce motion.
+
 **To add a body**, add an entry at the end of `BODIES`, look at it with `npm run companions:sheet -- <name>` (every state and colour, light and dark), then add its name to `feature:companion-faces` in `website/src/content/features.json`. Nothing else lists them: the pickers (`BodyPicker`), the contracts and the tests read `COMPANION_BODIES`, and a new companion gets the first body no other one has, in that order. A colour works the same way: one entry at the end of `COMPANION_COLORS`, with a value for light and one for dark (the tests check their contrast and that no two look alike). Don't rename or remove a key: it is what `companions.body` and `companions.color` store. A computer or a phone on an older Seshboard doesn't know a new body or colour and shows the plain initial (`keepCompanions`, `faceImage`).
 
 ### Personas

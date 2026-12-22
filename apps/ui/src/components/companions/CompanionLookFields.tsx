@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
-import { BODY_LABELS, COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_COLORS, COMPANION_VOICES, VOICE_LABELS, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice } from '@seshboard/protocol/client';
+import { AVATAR_STATES, AVATAR_STATE_WORDS, BODY_LABELS, COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_COLORS, COMPANION_VOICES, VOICE_LABELS, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice } from '@seshboard/protocol/client';
 import { useDarkMode } from '../../lib/useMedia.ts';
 import { sameBodyHint, showsBody } from '../../state/companions.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
@@ -9,6 +9,9 @@ import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Select } from '../ui/Select.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { CompanionAvatarView } from './CompanionAvatarView.tsx';
+import { useCompanionMotionMode } from './useCompanionFace.ts';
+import { motionClasses } from './companionMotion.ts';
 
 /** A select in a form, boxed like Settings' other fields (`field`), as wide as its choice. */
 export const SELECT_FIELD = `${FIELD} h-7 w-fit shrink-0 px-2.5 text-ui`;
@@ -39,6 +42,8 @@ export function ColorSelect({ value, onChange, dataAttrs }: { value: CompanionCo
  */
 export function BodyPicker({ value, color, onChange, others }: { value: CompanionBody; color: CompanionColor; onChange(body: CompanionBody): void; others: ReadonlyArray<{ name: string; body: CompanionBody }> }) {
   const hint = sameBodyHint(value, others);
+  const dark = useDarkMode();
+  const mode = useCompanionMotionMode();
   return (
     <div className="flex min-w-0 flex-col gap-1" data-companion-body={value}>
       <RadioGroup label="Body" className="-ml-1 flex max-w-95 flex-wrap gap-1">
@@ -52,6 +57,17 @@ export function BodyPicker({ value, color, onChange, others }: { value: Companio
         {BODY_LABELS[value]}
         {hint && <span data-companion-body-hint> · {hint}</span>}
       </p>
+      <details className="text-meta text-muted" data-companion-state-preview>
+        <summary className="cursor-pointer">Preview states</summary>
+        <div className="flex flex-wrap gap-3 pt-2">
+          {AVATAR_STATES.map((state) => (
+            <div key={state} className="flex w-20 flex-col items-center gap-1 text-center">
+              <CompanionAvatarView companion={{ name: BODY_LABELS[value], appearance: 'face', body: value, color }} state={state} size={64} dark={dark} labelled={false} motion={motionClasses({ mode, hopping: false, loop: state, shake: state === 'error', size: 64 })} />
+              <span>{AVATAR_STATE_WORDS[state]}</span>
+            </div>
+          ))}
+        </div>
+      </details>
     </div>
   );
 }

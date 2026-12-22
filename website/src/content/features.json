@@ -6333,7 +6333,7 @@
     },
     {
       "id": "feature:companion-faces",
-      "name": "Companion faces: a playful face with one of sixteen bodies (blob, screen, bowl, cup, mushroom, cat, fox, owl, penguin, frog, duck, octopus, ghost, robot, rocket, cactus), picked from pictures in the companion's colour, showing its state (asleep, working, has a question, done, a problem, looking around), or the plain initial with a status dot; in the sidebar, its page, Activity, Started by, its messages and the phone's strip; a question peeks from the window's corner, never under Do not disturb; a voice for how it writes and a persona, a few lines on who it is",
+      "name": "Companion faces: a playful face with one of sixteen bodies (blob, screen, bowl, cup, mushroom, cat, fox, owl, penguin, frog, duck, octopus, ghost, robot, rocket, cactus), picked from pictures in the companion's colour, showing its state (idle, asleep when paused, working, has a question, done, a problem, looking around), with animated states to preview in the body picker, or the plain initial with a status dot; in the sidebar, its page, Activity, Started by, its messages and the phone's strip; a question peeks from the window's corner, never under Do not disturb; a voice for how it writes and a persona, a few lines on who it is",
       "page": "companions/overview"
     },
     {

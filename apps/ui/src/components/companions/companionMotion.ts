@@ -13,19 +13,19 @@ export function motionMode(setting: CompanionAnimations | undefined, reduced: bo
   return reduced ? 'off' : (setting ?? 'lively');
 }
 
-/** A little moment: a hop when a session it started finishes, a stretch after a long break, looking away at Never for this, dozing off after a long idle. */
-export type MomentKind = 'stretch' | 'hop' | 'away' | 'doze';
+/** A little moment: a hop when a session finishes, a stretch after a break, or looking away at Never for this. */
+export type MomentKind = 'stretch' | 'hop' | 'away';
 
 /** A moment asked of a companion (the store keeps the last one per companion). */
 export interface Moment {
-  kind: Exclude<MomentKind, 'doze'>;
+  kind: MomentKind;
   at: number;
 }
 
 /**
  * The state whose loop an avatar plays, or null. Lively only, where the view lets it loop (`loop`: its own page, the
  * corner peek, the sidebar's rows and the rail). From 32px every state loops, at 32px with smaller motion and no sign
- * (`companion-loop-small` in styles.css); smaller, none. Done settles after its three plays.
+ * (`companion-loop-small` in styles.css); smaller, none. Done settles after one play.
  */
 export function loopState(options: { mode: CompanionAnimations; state: AvatarState | 'default'; size: AvatarSize; loop: boolean; settled?: boolean }): AvatarState | null {
   const { mode, state, size } = options;
@@ -48,10 +48,10 @@ export function motionClasses(options: { mode: CompanionAnimations; hopping: boo
   return classes.filter(Boolean).join(' ');
 }
 
-/** How often done's squash, jump and land plays before it settles into the happy eyes (styles.css plays it this often). */
-export const DONE_PLAYS = 3;
+/** How often done's squash, jump and land plays before it settles into the happy eyes. */
+export const DONE_PLAYS = 1;
 
-/** What an animation's end means: done has played its three jumps (it settles), or the error's one shake is over. */
+/** What an animation's end means: done has jumped, or the error's one shake is over. */
 export function afterAnimation(animationName: string): 'settle' | 'shaken' | null {
   if (animationName === 'companion-done-jump') return 'settle';
   if (animationName === 'companion-shake') return 'shaken';
@@ -95,20 +95,15 @@ export function mayHaveMoment(state: string, lastMomentAt: number, now: number):
   return state !== 'question' && state !== 'error' && now - lastMomentAt >= MOMENT_GAP_MS;
 }
 
-/** How long each moment's class stays on (its animation in styles.css). Dozing stays until the state changes. */
-export const MOMENT_MS: Record<Exclude<MomentKind, 'doze'>, number> = { hop: 700, stretch: 700, away: 1_200 };
-/** Idle this long on its page or the rail, its eyes slowly close. */
-export const DOZE_AFTER_MS = 10 * 60_000;
-
+/** How long each moment's class stays on (its animation in styles.css). */
+export const MOMENT_MS: Record<MomentKind, number> = { hop: 700, stretch: 700, away: 1_200 };
 /**
- * One face's moments: plays one at a time, at most one every few minutes and never during a question or an error, and
- * dozes off after a long idle. `show` gets the moment to play, or null when it is over.
+ * One face's moments: plays one at a time, at most one every few minutes and never during a question or an error.
+ * `show` gets the moment to play, or null when it is over.
  */
 export class MomentScheduler {
   private last = Number.NEGATIVE_INFINITY;
   private clearTimer: ReturnType<typeof setTimeout> | undefined;
-  private dozeTimer: ReturnType<typeof setTimeout> | undefined;
-  private current: MomentKind | null = null;
   private now: () => number;
 
   constructor(
@@ -119,12 +114,11 @@ export class MomentScheduler {
   }
 
   private set(kind: MomentKind | null): void {
-    this.current = kind;
     this.show(kind);
   }
 
   /** Asks for a moment; true when it plays. */
-  request(kind: Exclude<MomentKind, 'doze'>, state: AvatarState | 'default'): boolean {
+  request(kind: MomentKind, state: AvatarState | 'default'): boolean {
     if (state === 'default' || !mayHaveMoment(state, this.last, this.now())) return false;
     this.last = this.now();
     clearTimeout(this.clearTimer);
@@ -133,21 +127,8 @@ export class MomentScheduler {
     return true;
   }
 
-  /** The face's state now: idle, it dozes off after `DOZE_AFTER_MS`; any other state wakes it. */
-  state(state: AvatarState | 'default'): void {
-    clearTimeout(this.dozeTimer);
-    if (this.current === 'doze') this.set(null);
-    if (state !== 'idle') return;
-    this.dozeTimer = setTimeout(() => {
-      if (!mayHaveMoment('idle', this.last, this.now())) return;
-      this.last = this.now();
-      this.set('doze');
-    }, DOZE_AFTER_MS);
-  }
-
   dispose(): void {
     clearTimeout(this.clearTimer);
-    clearTimeout(this.dozeTimer);
   }
 }
 

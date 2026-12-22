@@ -5,6 +5,7 @@ import { SwipeRow } from './SwipeRow.tsx';
 import { COMPANION_COLORS, companionNameError, isCompanionColor, MAX_COMPANION_NAME, readIndex, type AvatarState, type RemoteCompanion, type RemoteCompanionAsk } from '@seshboard/protocol/remote-client';
 import { ACTIVITY_WORD, ASK_FACE, askLine, boxFaceImage, companionLine, computerLabel, faceImage, phoneFace, type ActivityState, type CompanionPanelView, type ListedCompanion, type PanelRow } from '../lib/companions.ts';
 import { orderCompanions } from '../lib/companionOrder.ts';
+import { useReducedMotion } from '../lib/media.ts';
 import { useCompanionOrder } from '../lib/companionOrderChoice.ts';
 import { Markdown } from './Markdown.tsx';
 import { LinkedText } from './LinkedText.tsx';
@@ -41,8 +42,9 @@ export function useDark(): boolean {
  */
 export function CompanionFace({ companion, row = false }: { companion: ListedCompanion; row?: boolean }) {
   const dark = useDark();
-  const image = faceImage(companion, dark);
-  if (image) return <img src={image} alt="" width={32} height={32} className="size-8 shrink-0" data-remote-companion-face={phoneFace(companion)} />;
+  const reducedMotion = useReducedMotion();
+  const image = faceImage(companion, dark, reducedMotion);
+  if (image) return <img key={phoneFace(companion)} src={image} alt="" width={32} height={32} className="companion-face-transition size-8 shrink-0" data-remote-companion-face={phoneFace(companion)} />;
   if (companion.appearance) {
     const color = isCompanionColor(companion.color) ? companion.color : 'violet';
     return (

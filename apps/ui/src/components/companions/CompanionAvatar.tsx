@@ -41,7 +41,6 @@ export function CompanionAvatar({ companion, state, size, labelled = true, alive
     scheduler.current = s;
     return () => (s.dispose(), (scheduler.current = null), setPlaying(null));
   }, [moments, mode]);
-  useEffect(() => scheduler.current?.state(state), [state, moments, mode]);
   // A moment asked just now; one asked before this face was drawn is over.
   useEffect(() => {
     if (moment && Date.now() - moment.at < 5_000) scheduler.current?.request(moment.kind, state);
@@ -49,13 +48,20 @@ export function CompanionAvatar({ companion, state, size, labelled = true, alive
 
   // A new state: one hop, the eyes swapped at its top. Without motion, at once.
   useEffect(() => {
-    if (state === shown) return;
-    if (still) return setShown(state);
+    if (state === shown) {
+      setHopping(false);
+      return;
+    }
+    if (still) {
+      setShown(state);
+      setHopping(false);
+      return;
+    }
     setHopping(true);
     const swap = setTimeout(() => setShown(state), HOP_MS / 2);
     const land = setTimeout(() => setHopping(false), HOP_MS);
     return () => (clearTimeout(swap), clearTimeout(land));
-  }, [state, shown, still]);
+  }, [state, still]);
 
   // Its own page: the pupils toward the cursor.
   useEffect(() => {

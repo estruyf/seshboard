@@ -123,7 +123,7 @@ export function pinComputers(computers: readonly RowComputer[], lists: ReadonlyM
 export function remoteCompanionState(entry: RemoteCompanionEntry, mode: CompanionAnimations): { indicator: CompanionIndicator; face: AvatarState; state: CompanionRowState } {
   const indicator = companionIndicator({ own: entry.own, started: entry.started, waits: entry.waits }, entry.offline ? 'off' : mode);
   const state = companionRowState(entry.own, entry.rowId !== null, entry.started.map((status, i) => ({ sessionId: String(i), title: '', status })), entry.asks);
-  const face = avatarState({ question: state.status === 'needs-you', error: entry.own === 'error', working: state.status === 'running' || indicator.running > 0, looking: false, done: entry.own === 'unread' });
+  const face = avatarState({ question: state.status === 'needs-you', error: entry.own === 'error', working: state.status === 'running' || indicator.running > 0, looking: false, done: entry.own === 'unread', sleeping: entry.paused });
   return { indicator, face, state };
 }
 

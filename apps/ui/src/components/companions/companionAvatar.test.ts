@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CompanionAvatarView } from './CompanionAvatarView.tsx';
-import { afterAnimation, companionPace, DOZE_AFTER_MS, loopState, mayHaveMoment, MomentScheduler, motionClasses, motionMode, MOMENT_GAP_MS, MOMENT_MS, nextBlinkMs, PlayedOnce, pupilShift, SLOW_AFTER_MS, type MomentKind } from './companionMotion.ts';
+import { afterAnimation, companionPace, loopState, mayHaveMoment, MomentScheduler, motionClasses, motionMode, MOMENT_GAP_MS, MOMENT_MS, nextBlinkMs, PlayedOnce, pupilShift, SLOW_AFTER_MS, type MomentKind } from './companionMotion.ts';
 
 const nova = { name: 'Nova', appearance: 'face' as const, body: 'blob' as const, color: 'violet' as const };
 const render = (props: Partial<Parameters<typeof CompanionAvatarView>[0]>) => renderToStaticMarkup(createElement(CompanionAvatarView, { companion: nova, state: 'idle', size: 32, dark: false, ...props }));
@@ -64,7 +64,7 @@ describe('companion motion', () => {
   });
 
   it('loops every state from 32px when Lively (the sidebar and the rail too), and none below', () => {
-    for (const state of ['idle', 'working', 'question', 'done', 'error', 'looking'] as const) {
+    for (const state of ['idle', 'sleeping', 'working', 'question', 'done', 'error', 'looking'] as const) {
       expect(loopState({ mode: 'lively', state, size: 96, loop: true })).toBe(state);
       expect(loopState({ mode: 'lively', state, size: 32, loop: true })).toBe(state);
       // Calm, Off and Reduce motion: no loop on a row either.
@@ -84,8 +84,7 @@ describe('companion motion', () => {
     expect(render({ state: 'working', size: 96, motion: motionClasses({ mode: 'lively', hopping: false, loop: 'working', size: 96 }) })).toContain('companion-loop-working');
   });
 
-  it('stops done after its three plays and shakes once per new error', () => {
-    // styles.css plays done's jump three times; its end settles the face, and it stays settled for that done.
+  it('stops done after its jump and shakes once per new error', () => {
     expect(afterAnimation('companion-done-jump')).toBe('settle');
     expect(afterAnimation('companion-shake')).toBe('shaken');
     expect(afterAnimation('companion-breathe')).toBeNull();
@@ -143,19 +142,4 @@ describe('moments', () => {
     moments.dispose();
   });
 
-  it('dozes off after a long idle and wakes on another state', () => {
-    vi.useFakeTimers({ now: 1_000_000 });
-    const shown: Array<MomentKind | null> = [];
-    const moments = new MomentScheduler((kind) => shown.push(kind));
-    moments.state('idle');
-    vi.advanceTimersByTime(DOZE_AFTER_MS - 1);
-    expect(shown).toEqual([]);
-    vi.advanceTimersByTime(1);
-    expect(shown).toEqual(['doze']);
-    moments.state('working');
-    expect(shown).toEqual(['doze', null]);
-    vi.advanceTimersByTime(DOZE_AFTER_MS * 2);
-    expect(shown).toEqual(['doze', null]);
-    moments.dispose();
-  });
 });
