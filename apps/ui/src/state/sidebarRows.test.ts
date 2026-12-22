@@ -61,6 +61,18 @@ describe('rowStatus', () => {
   });
 });
 
+describe('rowStatus with Highlights in replies', () => {
+  const summary = (highlights: { decide: boolean; deleted: number; needs: string | null }) => ({ highlights }) as unknown as SessionRowData['summary'];
+  it('is Needs you while its last reply has a block that marks it, not while it works again', () => {
+    expect(rowStatus(row('a', { summary: summary({ decide: true, deleted: 0, needs: 'Decision' }), unread: true, live: live('idle') }))).toBe('needs-you');
+    expect(rowStatus(row('a', { summary: summary({ decide: true, deleted: 0, needs: 'Decision' }), live: live('running') }))).toBe('running');
+  });
+
+  it('stays as it was with only Deleted blocks, or none', () => {
+    expect(rowStatus(row('a', { summary: summary({ decide: false, deleted: 2, needs: null }), unread: true }))).toBe('unread');
+  });
+});
+
 describe('isActive', () => {
   it('keeps recent, open, unread, pinned and failing sessions in the main list', () => {
     expect(isActive(row('a'), NOW, DAYS)).toBe(true);

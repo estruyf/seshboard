@@ -374,6 +374,14 @@ export function settingsIndex(): SettingEntry[] {
       target: '[data-reply-highlights-text]',
     },
     {
+      id: 'reply-highlights-collected',
+      page: 'conversation',
+      label: 'Collected this week',
+      detail: 'Blocks that collect into a list, such as Deleted, from the last 7 days. Restore shows only where git can bring a file back.',
+      keywords: 'highlights deleted this week restore removed files list collected',
+      target: '[data-collected-section]',
+    },
+    {
       id: 'show-thinking',
       page: 'conversation',
       label: 'Show thinking',

@@ -1,4 +1,6 @@
 import { stopBeforeDone } from './host/stopBeforeDone.ts';
+import { HighlightTracker } from './highlights/highlightTracker.ts';
+import { restorablePaths, restoreFile } from './highlights/restore.ts';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -8,6 +10,7 @@ import {
   DEFAULT_HIGHLIGHT_SETTINGS,
   highlightInstructions,
   highlightInstructionsFor,
+  highlightsOnFor,
   type HighlightSettings,
   tooOldProblem,
   capMode,
@@ -227,7 +230,7 @@ import { turnFollowed } from './companions/turnFollowed.ts';
 import { refusedCall } from './orchestrator/refusedCall.ts';
 import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffBlock, writeCompanionsThere, type CompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
 import { computerName } from './remote/computerName.ts';
-import { lastTurn } from './catchUp/turn.ts';
+import { lastTurn, turnTexts } from './catchUp/turn.ts';
 import { createSessionSettingsStore } from './host/sessionSettings.ts';
 import { folderInstead, isFolder, moveNotice, sameRepository } from './host/folderMove.ts';
 import { SessionFolders } from './host/sessionFolders.ts';
@@ -1060,8 +1063,11 @@ export function createEngine(options: EngineOptions): Engine {
   // Sessions the Claude app started from another (a spawned task, a side session, a fork) go under it, as they do
   // there. A parent Seshboard set itself (a pipeline step, start_session) wins.
   const claudeApp = new ClaudeAppLinks({ dirs: claudeAppDirs(process.platform, process.env, homedir()), log, onChange: (ids) => sessions.republishMany(ids) });
+  // Highlights in replies (#535): what each session's replies left for its row. Made once the index exists, below.
+  let highlightTracker: HighlightTracker | undefined;
   const sessions = new SessionIndex({
     baseline,
+    highlights: (id) => highlightTracker?.of(id) ?? null,
     isOwned: (id) => owned.has(id),
     isContinued: (id) => continued.has(id),
     parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
@@ -1223,6 +1229,24 @@ export function createEngine(options: EngineOptions): Engine {
       }
     }
   }
+
+  highlightTracker = new HighlightTracker({
+    db: cache.db,
+    settings: () => highlightSettings,
+    isOn: (id) => highlightsOnFor(highlightSettings, highlightProfiles, sessionProfile(id)),
+    notify: (notice) => broadcast('highlights.notice', notice),
+    changed: (id) => sessions.republish(id),
+    collectedChanged: () => broadcast('highlights.collected', {}),
+  });
+  /** A turn ended: its blocks, read from the transcript once its catch-up (which waits for the file) is done. */
+  const readTurnHighlights = async (sessionId: string): Promise<void> => {
+    if (!highlightSettings.enabled && !highlightTracker?.of(sessionId)) return;
+    const messages = await source.messages(sessionId);
+    const replyId = messages.at(-1)?.uuid;
+    const texts = turnTexts(messages);
+    if (!replyId || texts.length === 0) return;
+    highlightTracker?.turnEnded(sessionId, { replyId, texts, cwd: sessions.get(sessionId)?.cwd ?? null });
+  };
 
   /** The profile a session belongs to: where its transcript is, or the process that runs it. */
   const sessionProfile = (sessionId: string): string =>
@@ -1609,6 +1633,8 @@ export function createEngine(options: EngineOptions): Engine {
       }
       // A companion's turn ends with the turn (`onTurnEnd`), or with the session.
       if (info.state === 'closed' || info.state === 'error') companionTurns.delete(info.sessionId);
+      // A new turn closes what the last reply left open (a Decision, a block that marks it as Needs you).
+      if (info.state === 'running') highlightTracker?.turnStarted(info.sessionId);
       if (info.state === 'idle') {
         touchGit(info.sessionId);
         transcripts.settled(info.sessionId);
@@ -1665,6 +1691,8 @@ export function createEngine(options: EngineOptions): Engine {
       looseEnds?.turnEnded(sessions.get(sessionId)?.projectRoot ?? null);
       const card = catchUp.turnEnded(sessionId, outcome);
       quietly(card);
+      // Highlights in replies: the turn's blocks, for its row, notifications and the collected list.
+      void card.catch(() => null).then(() => readTurnHighlights(sessionId)).catch((error: Error) => log('warn', `Highlights: ${error.message}`));
       // A pipeline's step reads the catch-up (does Claude wait for you?) before the run goes on. Send now's turn has none.
       if (!outcome.superseded) {
         const ended = outcome.stopped ? 'stopped' : outcome.ok ? 'clean' : 'error';
@@ -5915,6 +5943,30 @@ export function createEngine(options: EngineOptions): Engine {
     'profiles.setDefaults': ({ id, defaults }) => {
       profiles.setDefaults(id, defaults);
       return {};
+    },
+    'highlights.collected': async ({ since }) => {
+      const items = highlightTracker?.collected(since) ?? [];
+      // Restore is offered only where git can bring a Deleted block's file back; the newest first, at most 100 asked.
+      return {
+        items: await Promise.all(
+          items.map(async (item, i) => ({
+            ...item,
+            title: sessions.get(item.sessionId)?.title ?? null,
+            restorable: item.token === 'DELETED' && i < 100 ? await restorablePaths(item.cwd, item.body).catch(() => []) : [],
+          })),
+        ),
+      };
+    },
+    'highlights.forget': ({ id }) => {
+      highlightTracker?.forget(id);
+      return {};
+    },
+    'highlights.restore': async ({ id, path }) => {
+      const item = highlightTracker?.collected(0).find((c) => c.id === id);
+      if (!item?.cwd) throw new RpcError('NOT_FOUND', 'That block is no longer in the list');
+      // Only a path the block names, and that git can bring back now.
+      if (!(await restorablePaths(item.cwd, item.body)).includes(path)) throw new RpcError('UNSUPPORTED', `Git has no copy of ${path} to restore, or it is there already`);
+      return { restored: await restoreFile(item.cwd, path) };
     },
     'providers.list': () => ({ providers: providerCatalog(providerOptions) }),
     'providers.status': async ({ profileId, open }) => {

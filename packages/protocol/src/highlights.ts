@@ -49,7 +49,7 @@ export const BUILT_IN_HIGHLIGHTS: readonly HighlightBlock[] = [
   { token: 'WARNING', name: 'Warning', icon: 'triangle', colour: 'warn', when: 'A risk: something might break or cost more.', actions: [], enabled: true, source: 'github' },
   { token: 'CAUTION', name: 'Caution', icon: 'octagon', colour: 'error', when: "Something already went wrong or can't be undone.", actions: [], enabled: false, source: 'github' },
   { token: 'DELETED', name: 'Deleted', icon: 'trash', colour: 'error', when: 'I removed or overwrote files, branches or data.', actions: ['collect'], enabled: true, source: 'seshboard' },
-  { token: 'DECISION', name: 'Decision', icon: 'split', colour: 'decision', when: 'I need you to choose before I go on.', actions: [], enabled: true, source: 'seshboard' },
+  { token: 'DECISION', name: 'Decision', icon: 'split', colour: 'decision', when: 'I need you to choose before I go on.', actions: ['needsYou'], enabled: true, source: 'seshboard' },
   { token: 'CHANGED', name: 'What I changed', icon: 'file', colour: 'muted', when: 'At the end of a turn that edited files.', actions: [], enabled: true, source: 'seshboard' },
   { token: 'NEXT', name: 'Next step', icon: 'arrow', colour: 'link', when: "One line: what I'll do next.", actions: [], enabled: true, source: 'seshboard' },
 ];

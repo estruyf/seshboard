@@ -1,4 +1,5 @@
 import { AppWindow, Archive, Check, Clock, Ellipsis, GitBranch, Globe, SquareTerminal, Bell, CircleDashed, Inbox, ListEnd, NotebookPen, ListTree, PencilLine, Pin, PinOff, Repeat, RotateCcw, Search, Settings, Trash2, TriangleAlert, UserRound, Zap } from 'lucide-react';
+import { RowHighlights } from '../highlights/RowHighlights.tsx';
 import { CanvasList } from '../canvas/CanvasList.tsx';
 import type { SidebarSort, SidebarStyle } from '@seshboard/protocol/bridge';
 import { isOtherProviderSession, startedBy as companionStarter, PROVIDER_NAMES, providerOf, runOfParent as protocolRunOfParent, type CatchUp, type RunView } from '@seshboard/protocol/client';
@@ -700,6 +701,7 @@ export const SessionRow = memo(function SessionRow({
         </span>
         {pin}
         {pen}
+        <RowHighlights highlights={data.summary?.highlights} />
         {warning}
         {att && att.ms !== null ? age : <span className={`shrink-0 text-meta text-faint tabular-nums ${hideForActions}`}>{shortAge(status === 'running' && data.workingSince != null ? data.workingSince : data.updatedAt, now)}</span>}
         {chevron}
@@ -721,6 +723,7 @@ export const SessionRow = memo(function SessionRow({
         {windowMark}
         {pen}
         {noteMark}
+        <RowHighlights highlights={data.summary?.highlights} />
         {loose}
         {warning}
         {status === 'error' && <span className={`flex shrink-0 ${hideForActions}`}><StatusIcon status={status} agent={agent} /></span>}
@@ -744,6 +747,7 @@ export const SessionRow = memo(function SessionRow({
           {windowMark}
           {pen}
           {noteMark}
+          <RowHighlights highlights={data.summary?.highlights} />
           {loose}
           {warning}
           {age}
