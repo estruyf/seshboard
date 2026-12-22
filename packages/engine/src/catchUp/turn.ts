@@ -182,3 +182,22 @@ export function lastTurn(messages: readonly RawSessionMessage[]): Turn | null {
     plan,
   };
 }
+
+/**
+ * Every text Claude wrote in the session's last turn, in order and without Skim's keep line (Highlights in replies
+ * reads its blocks from them). Empty when there is no prompt or no text yet.
+ */
+export function turnTexts(messages: readonly RawSessionMessage[]): string[] {
+  const main = messages.filter((m) => m.parent_tool_use_id === null);
+  let start = -1;
+  main.forEach((m, index) => {
+    if (promptText(m) !== null) start = index;
+  });
+  if (start < 0) return [];
+  const texts: string[] = [];
+  for (const message of main.slice(start + 1)) {
+    if (message.type !== 'assistant') continue;
+    for (const block of blocksOf(message)) if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) texts.push(skimMarks(block.text).text.trim());
+  }
+  return texts;
+}

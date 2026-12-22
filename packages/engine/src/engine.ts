@@ -1,10 +1,17 @@
 import { stopBeforeDone } from './host/stopBeforeDone.ts';
+import { HighlightTracker } from './highlights/highlightTracker.ts';
+import { restorablePaths, restoreFile } from './highlights/restore.ts';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import {
   SKIM_MARKS_PROMPT,
+  DEFAULT_HIGHLIGHT_SETTINGS,
+  highlightInstructions,
+  highlightInstructionsFor,
+  highlightsOnFor,
+  type HighlightSettings,
   tooOldProblem,
   capMode,
   ORCHESTRATOR_TOKEN_ENV,
@@ -223,7 +230,7 @@ import { turnFollowed } from './companions/turnFollowed.ts';
 import { refusedCall } from './orchestrator/refusedCall.ts';
 import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffBlock, writeCompanionsThere, type CompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
 import { computerName } from './remote/computerName.ts';
-import { lastTurn } from './catchUp/turn.ts';
+import { lastTurn, turnTexts } from './catchUp/turn.ts';
 import { createSessionSettingsStore } from './host/sessionSettings.ts';
 import { folderInstead, isFolder, moveNotice, sameRepository } from './host/folderMove.ts';
 import { SessionFolders } from './host/sessionFolders.ts';
@@ -611,6 +618,11 @@ export interface Engine {
   setChrome(enabled: boolean): void;
   /** Settings › Conversation › Let the agent mark its key sentences: for sessions started or resumed from now on. */
   setSkimMarks(enabled: boolean): void;
+  /**
+   * Settings › Conversation › Highlights in replies: the blocks, the cap and the profiles that get them. Sessions started
+   * or resumed from now on get the text; finished turns are read for the blocks Seshboard acts on.
+   */
+  setHighlights(settings: HighlightSettings, profiles: string[] | null): void;
   /** Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text. */
   setShowThinking(enabled: boolean): void;
   /** Settings › Conversation › Answer while working: in running Claude Code sessions too. */
@@ -656,6 +668,11 @@ export interface Engine {
    * Code's `onElicitation` passes it on); the answer goes to `smoke-elicitations.jsonl`.
    */
   smokeElicitation(call: { sessionId: string; request: Record<string, unknown> }): Promise<void>;
+  /**
+   * The smoke test (`stubQueueStarts` only): a session's turn starts or ends, as far as Highlights in replies goes. An
+   * end reads the session's last turn from its transcript, as a real turn's end does.
+   */
+  smokeHighlightTurn(call: { sessionId: string; ended: boolean }): Promise<void>;
   /** The smoke test (`stubQueueStarts` only): one event a companion wakes on happens now, as its check would find it. */
   smokeCompanionEvent(call: { companionId: string; event: string }): Promise<void>;
   /** Settings › Appearance › App icon, from main: the colourway paired phones show (an `AppIconKey`, Graphite with the phone's switch off). */
@@ -1051,8 +1068,11 @@ export function createEngine(options: EngineOptions): Engine {
   // Sessions the Claude app started from another (a spawned task, a side session, a fork) go under it, as they do
   // there. A parent Seshboard set itself (a pipeline step, start_session) wins.
   const claudeApp = new ClaudeAppLinks({ dirs: claudeAppDirs(process.platform, process.env, homedir()), log, onChange: (ids) => sessions.republishMany(ids) });
+  // Highlights in replies (#535): what each session's replies left for its row. Made once the index exists, below.
+  let highlightTracker: HighlightTracker | undefined;
   const sessions = new SessionIndex({
     baseline,
+    highlights: (id) => highlightTracker?.of(id) ?? null,
     isOwned: (id) => owned.has(id),
     isContinued: (id) => continued.has(id),
     parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
@@ -1215,6 +1235,24 @@ export function createEngine(options: EngineOptions): Engine {
       }
     }
   }
+
+  highlightTracker = new HighlightTracker({
+    db: cache.db,
+    settings: () => highlightSettings,
+    isOn: (id) => highlightsOnFor(highlightSettings, highlightProfiles, sessionProfile(id)),
+    notify: (notice) => broadcast('highlights.notice', notice),
+    changed: (id) => sessions.republish(id),
+    collectedChanged: () => broadcast('highlights.collected', {}),
+  });
+  /** A turn ended: its blocks, read from the transcript once its catch-up (which waits for the file) is done. */
+  const readTurnHighlights = async (sessionId: string): Promise<void> => {
+    if (!highlightSettings.enabled && !highlightTracker?.of(sessionId)) return;
+    const messages = await source.messages(sessionId);
+    const replyId = messages.at(-1)?.uuid;
+    const texts = turnTexts(messages);
+    if (!replyId || texts.length === 0) return;
+    highlightTracker?.turnEnded(sessionId, { replyId, texts, cwd: sessions.get(sessionId)?.cwd ?? null });
+  };
 
   /** The profile a session belongs to: where its transcript is, or the process that runs it. */
   const sessionProfile = (sessionId: string): string =>
@@ -1601,6 +1639,8 @@ export function createEngine(options: EngineOptions): Engine {
       }
       // A companion's turn ends with the turn (`onTurnEnd`), or with the session.
       if (info.state === 'closed' || info.state === 'error') companionTurns.delete(info.sessionId);
+      // A new turn closes what the last reply left open (a Decision, a block that marks it as Needs you).
+      if (info.state === 'running') highlightTracker?.turnStarted(info.sessionId);
       if (info.state === 'idle') {
         touchGit(info.sessionId);
         transcripts.settled(info.sessionId);
@@ -1657,6 +1697,8 @@ export function createEngine(options: EngineOptions): Engine {
       looseEnds?.turnEnded(sessions.get(sessionId)?.projectRoot ?? null);
       const card = catchUp.turnEnded(sessionId, outcome);
       quietly(card);
+      // Highlights in replies: the turn's blocks, for its row, notifications and the collected list.
+      void card.catch(() => null).then(() => readTurnHighlights(sessionId)).catch((error: Error) => log('warn', `Highlights: ${error.message}`));
       // A pipeline's step reads the catch-up (does Claude wait for you?) before the run goes on. Send now's turn has none.
       if (!outcome.superseded) {
         const ended = outcome.stopped ? 'stopped' : outcome.ok ? 'clean' : 'error';
@@ -2702,6 +2744,10 @@ export function createEngine(options: EngineOptions): Engine {
   /** Other providers' sessions (GitHub Copilot), run through their drivers, reporting like Claude Code's hosts. */
   /** Main sends Settings › Conversation › Let the agent mark its key sentences (on only in Skim) at start and after each change. */
   let skimMarksOn = false;
+  // Settings › Conversation › Highlights in replies (`setHighlights`).
+  let highlightSettings: HighlightSettings = DEFAULT_HIGHLIGHT_SETTINGS;
+  let highlightProfiles: string[] | null = null;
+  let highlightsKey = JSON.stringify([false, null, highlightInstructions(DEFAULT_HIGHLIGHT_SETTINGS)]);
   /** Set once shared memory exists (it needs the memory service): what a Codex or Copilot session gets of the personal memory. */
   let personalMemoryFor: (provider: OptionalProvider) => { text: string; dir: string } | null = () => null;
   const providerHosts = new ProviderHosts({
@@ -2716,7 +2762,7 @@ export function createEngine(options: EngineOptions): Engine {
     turnNoteFor: (cwd) => (companions.ofFolder(cwd) ? (id) => companions.turnNote(id) : undefined),
     systemOutdated: (id, startedWith) => companions.systemOutdated(id, startedWith),
     askerFor: (id) => companions.ofSession(id)?.name ?? null,
-    appendSystem: () => (skimMarksOn ? SKIM_MARKS_PROMPT : null),
+    appendSystem: (profileId) => [skimMarksOn ? SKIM_MARKS_PROMPT : null, highlightInstructionsFor(highlightSettings, highlightProfiles, profileId)].filter(Boolean).join('\n\n') || null,
     profileOf: providerProfileOf,
     // Where it moved to, as for Claude Code's sessions; never a folder that is gone.
     sessionCwd: (id) => liveFolder(id, sessionFolders.get(id) ?? sessions.get(id)?.cwd ?? null),
@@ -5907,6 +5953,30 @@ export function createEngine(options: EngineOptions): Engine {
       profiles.setDefaults(id, defaults);
       return {};
     },
+    'highlights.collected': async ({ since }) => {
+      const items = highlightTracker?.collected(since) ?? [];
+      // Restore is offered only where git can bring a Deleted block's file back; the newest first, at most 100 asked.
+      return {
+        items: await Promise.all(
+          items.map(async (item, i) => ({
+            ...item,
+            title: sessions.get(item.sessionId)?.title ?? null,
+            restorable: item.token === 'DELETED' && i < 100 ? await restorablePaths(item.cwd, item.body).catch(() => []) : [],
+          })),
+        ),
+      };
+    },
+    'highlights.forget': ({ id }) => {
+      highlightTracker?.forget(id);
+      return {};
+    },
+    'highlights.restore': async ({ id, path }) => {
+      const item = highlightTracker?.collected(0).find((c) => c.id === id);
+      if (!item?.cwd) throw new RpcError('NOT_FOUND', 'That block is no longer in the list');
+      // Only a path the block names, and that git can bring back now.
+      if (!(await restorablePaths(item.cwd, item.body)).includes(path)) throw new RpcError('UNSUPPORTED', `Git has no copy of ${path} to restore, or it is there already`);
+      return { restored: await restoreFile(item.cwd, path) };
+    },
     'providers.list': () => ({ providers: providerCatalog(providerOptions) }),
     'providers.status': async ({ profileId, open }) => {
       const adapter = providerProfiles.adapter(profileId);
@@ -8169,6 +8239,15 @@ export function createEngine(options: EngineOptions): Engine {
       skimMarksOn = enabled;
       hosts.setSkimMarks(enabled);
     },
+    setHighlights: (settings, profiles) => {
+      highlightSettings = settings;
+      highlightProfiles = profiles;
+      // Main sends every setting on each change: only a change to what the agents get drops the warm process.
+      const key = JSON.stringify([settings.enabled, profiles, highlightInstructions(settings)]);
+      if (key === highlightsKey) return;
+      highlightsKey = key;
+      hosts.setHighlights((profileId) => highlightInstructionsFor(highlightSettings, highlightProfiles, profileId));
+    },
     setShowThinking: (enabled) => hosts.setShowThinking(enabled),
     setMidTurnReplies: (enabled) => hosts.setMidTurnReplies(enabled),
     smokeMidTurn: (sessionId, change) => {
@@ -8217,6 +8296,11 @@ export function createEngine(options: EngineOptions): Engine {
       const server = await orchestratorBridge.serverFor({ command: '', args: [], env: {} }, () => sessionId, companion ? 'companion' : 'session', 'all', companion?.id);
       const result = await orchestratorBridge.handle({ id: 0, token: server.env[ORCHESTRATOR_TOKEN_ENV] ?? '', tool, args });
       appendFileSync(join(options.dataDir, 'smoke-session-tools.jsonl'), `${JSON.stringify({ sessionId, tool, result })}\n`);
+    },
+    smokeHighlightTurn: async ({ sessionId, ended }) => {
+      if (!options.stubQueueStarts) return;
+      if (ended) await readTurnHighlights(sessionId);
+      else highlightTracker?.turnStarted(sessionId);
     },
     smokeElicitation: async ({ sessionId, request }) => {
       if (!options.stubQueueStarts) return;

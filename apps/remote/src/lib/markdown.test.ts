@@ -132,3 +132,19 @@ describe('safeHref', () => {
     expect(safeHref('/relative')).toBeNull();
   });
 });
+
+describe('blocks (Highlights in replies)', () => {
+  it('reads a quote that starts with a marker as a block, without the marker', () => {
+    expect(parseMarkdown('> [!DELETED]\n> `a.ts` is gone.')).toEqual([{ type: 'alert', token: 'DELETED', children: [{ type: 'paragraph', children: [{ type: 'code', text: 'a.ts' }, { type: 'text', text: ' is gone.' }] }] }]);
+  });
+
+  it('reads an unknown marker as a block too, and a plain quote as a quote', () => {
+    expect(parseMarkdown('> [!follow-up] later')[0]).toMatchObject({ type: 'alert', token: 'FOLLOW-UP' });
+    expect(parseMarkdown('> plain')[0]).toMatchObject({ type: 'quote' });
+  });
+
+  it('keeps a Decision\'s options as a list, and a block in code as code', () => {
+    expect(parseMarkdown('> [!DECISION]\n> Which?\n> 1. A\n> 2. B')[0]).toMatchObject({ type: 'alert', token: 'DECISION', children: [{ type: 'paragraph' }, { type: 'list', ordered: true }] });
+    expect(parseMarkdown('```\n> [!DELETED]\n```')[0]).toMatchObject({ type: 'code' });
+  });
+});

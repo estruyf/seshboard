@@ -17,6 +17,7 @@ import { callComputer } from './callComputer.ts';
 import { cardCompanionOf, RemoteCardHandlers } from './RemoteCompanionCards.tsx';
 import { remoteToolOf } from './remoteJobs.ts';
 import type { RemoteSimpleJobs } from './useRemoteDetailed.tsx';
+import { DecisionScope } from '../highlights/DecisionScope.tsx';
 import { RemoteText } from './RemoteText.tsx';
 import { RemoteToolList } from './RemoteToolList.tsx';
 import { RemoteVisual } from '../transcript/RemoteVisual.tsx';
@@ -154,7 +155,7 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
   const render = (item: RenderItem): ReactNode => {
     if (item.kind === 'simple') return <SimpleRowView row={item.row} renderTurn={renderTurn} />;
     const bubble = view.bubbles.get(item.key);
-    if (bubble && item.kind === 'text') return <SimpleBubble row={bubble} text={item.text}><RemoteText text={item.text} /></SimpleBubble>;
+    if (bubble && item.kind === 'text') return <SimpleBubble row={bubble} text={item.text}><DecisionScope itemKey={item.key} text={item.text}><RemoteText text={item.text} /></DecisionScope></SimpleBubble>;
     if (bubble && (item.kind === 'user' || item.kind === 'command')) {
       const text = item.kind === 'command' ? `${item.name} ${item.args}`.trim() : (simplePrompt(item.text) ?? item.text);
       const pictures = item.kind === 'user' ? item.images.length : 0;

@@ -1,5 +1,6 @@
 import { createContext, Fragment, useContext, useMemo } from 'react';
 import type { CatchUpTests } from '@seshboard/protocol/client';
+import { DecisionScope } from '../highlights/DecisionScope.tsx';
 import { Button } from '../ui/Button.tsx';
 import type { DisplayItem } from './displayItems.ts';
 import { Markdown } from './Markdown.tsx';
@@ -86,7 +87,10 @@ export function MessageText({ item, className = '' }: { item: Extract<DisplayIte
   return (
     <div className={`group/message relative text-body ${className}`} data-remember-from={item.subagent ? undefined : 'claude'} data-message-key={item.key}>
       <Speaker name={item.subagent ? 'Subagent' : 'Claude'} />
-      {skim && turn ? <SkimReply item={item} turn={turn} skim={skim} /> : <Markdown text={item.text} html />}
+      {/* The reply the session waits on you with can answer its Decision (Highlights in replies). */}
+      <DecisionScope itemKey={item.key} text={item.text}>
+        {skim && turn ? <SkimReply item={item} turn={turn} skim={skim} /> : <Markdown text={item.text} html />}
+      </DecisionScope>
       {/* The actions, then (under a turn's last reply) when the turn ended, how long it took and its tokens: both
           hidden until the reply is hovered or the row has focus (`REPLY_ROW`). In a companion's Detailed chat its
           frame has both. */}

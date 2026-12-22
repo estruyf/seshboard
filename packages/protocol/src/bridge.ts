@@ -18,6 +18,7 @@ import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstim
 import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
 import type { McpAppCsp } from "./visuals.ts";
 import { DEFAULT_SITE_ACTIONS, sanitizeSiteActions, type SiteAction } from "./sitePages.ts";
+import { DEFAULT_HIGHLIGHT_SETTINGS, sanitizeHighlightProfiles, sanitizeHighlightSettings, type HighlightSettings } from "./highlights.ts";
 import { BROWSER_SEARCH_ENGINES, SEARCH_URL_MAX, type BrowserSearchEngine } from "./browserSearch.ts";
 import { cleanCompanionOrder } from "./companionOrder.ts";
 import { sanitizeRemoteRailPins, type RemoteRailPin } from "./railRemoteCompanions.ts";
@@ -807,6 +808,14 @@ export interface Preferences {
    */
   skimMarks: boolean;
   /**
+   * Settings › Conversation › Highlights in replies (`highlights.ts`): the main switch, the cap, changes to the built-in
+   * blocks and your own. On, sessions Seshboard starts or resumes on a profile in `replyHighlightProfiles` get
+   * `highlightInstructions` after their system prompt. Syncs with the other preferences.
+   */
+  replyHighlights: HighlightSettings;
+  /** The profiles that get Highlights in replies: null for all. Profile ids are this computer's, so it doesn't sync. */
+  replyHighlightProfiles: string[] | null;
+  /**
    * Settings › Conversation: "Show thinking". On, each thinking item shows open in the conversation as a faint, italic
    * block of its own, outside the folded activity line, whatever the agent; and Claude Code sessions Seshboard starts or
    * resumes ask for their thinking as text (`setMaxThinkingTokens(null, 'summarized')`, which doesn't turn thinking on). Off: thinking stays folded, and Claude Code's own setting decides.
@@ -994,6 +1003,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   catchUpSummaries: false,
   activitySummaries: true,
   skimMarks: true,
+  replyHighlights: DEFAULT_HIGHLIGHT_SETTINGS,
+  replyHighlightProfiles: null,
   showThinking: false,
   helperModel: null,
   catchUpFolded: false,
@@ -1268,6 +1279,8 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.catchUpSummaries === "boolean") out.catchUpSummaries = raw.catchUpSummaries;
   if (typeof raw.activitySummaries === "boolean") out.activitySummaries = raw.activitySummaries;
   if (typeof raw.skimMarks === "boolean") out.skimMarks = raw.skimMarks;
+  if (raw.replyHighlights !== undefined) out.replyHighlights = sanitizeHighlightSettings(raw.replyHighlights);
+  if (raw.replyHighlightProfiles !== undefined) out.replyHighlightProfiles = sanitizeHighlightProfiles(raw.replyHighlightProfiles);
   if (typeof raw.showThinking === "boolean") out.showThinking = raw.showThinking;
   if (raw.helperModel !== undefined) out.helperModel = sanitizeHelperModel(raw.helperModel);
   if (typeof raw.catchUpFolded === "boolean") out.catchUpFolded = raw.catchUpFolded;

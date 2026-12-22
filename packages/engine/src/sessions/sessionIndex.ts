@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { BUILTIN_PROFILE_ID, withoutContext, type LogLevel, type SessionsChanged, type SessionSummary } from '@seshboard/protocol';
+import { BUILTIN_PROFILE_ID, withoutContext, type LogLevel, type SessionHighlights, type SessionsChanged, type SessionSummary } from '@seshboard/protocol';
 import { EMPTY_HEAD, originFromEntrypoint, readHead, readLastActivity, type TranscriptHead } from '../claude/origin.ts';
 import type { ProjectResolver } from '../claude/projectResolver.ts';
 import type { RawSessionInfo, SessionSource } from '../claude/sessionSource.ts';
@@ -106,6 +106,8 @@ export interface SessionIndexOptions {
    * card comes from a run of its own, so the chat's transcript never changes for it: it makes the chat unread here.
    */
   companionNews?: (sessionId: string) => { at: number; decisionAt: number | null } | null;
+  /** What its replies left for its row (Highlights in replies: `HighlightTracker.of`); null for none. */
+  highlights?: (sessionId: string) => SessionHighlights | null;
   /** Safety-net full rescan, in case file events were missed. */
   refreshIntervalMs?: number;
   /** How long a change of only the time and size may wait (`ACTIVITY_DELAY_MS`; tests shorten it). */
@@ -275,10 +277,11 @@ export class SessionIndex {
     const news = this.options.companionNews?.(raw.id) ?? null;
     const cardUnread = news !== null && news.at > seen;
     const card = cardUnread ? { companionNews: (news.decisionAt ?? 0) > seen ? ('decision' as const) : ('new' as const), ...(turnUnread ? {} : { unreadCardOnly: true }) } : {};
+    const highlights = this.options.highlights?.(raw.id) ?? null;
     const parentId = this.parentIdOf(raw);
     // One level up, as `isMine` and the list other computers get (`remoteSessions`), so they all name the same device.
     const assignedTo = this.options.assignedTo?.(raw.id) ?? (parentId ? this.options.assignedTo?.(parentId) : null) ?? null;
-    return { ...raw, ...flags, ...card, mergedPr, unread: turnUnread || cardUnread, inApp, parentId, startedBy: this.options.startedBy?.(raw.id) ?? null, assignedTo, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
+    return { ...raw, ...flags, ...card, ...(highlights ? { highlights } : {}), mergedPr, unread: turnUnread || cardUnread, inApp, parentId, startedBy: this.options.startedBy?.(raw.id) ?? null, assignedTo, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
   }
 
   /** The transcript file behind a session, when known. */

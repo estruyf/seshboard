@@ -43,6 +43,7 @@ import {
   TranscriptDiagnosis,
   TranscriptMessage,
   TranscriptUpdate,
+  CollectedHighlight,
 } from './sessions.ts';
 import { TerminalInfo, TerminalKind } from './terminal.ts';
 import { LimitsState } from './usageLimit.ts';
@@ -666,6 +667,16 @@ export const contract = {
     'profiles.setDefault': { params: z.object({ id: ProfileId }), result: z.object({}) },
     /** Replaces a profile's defaults for new sessions (projects' own defaults still come first). */
     'profiles.setDefaults': { params: z.object({ id: ProfileId, defaults: ProfileDefaults }), result: z.object({}) },
+    // --- Highlights in replies (#535) -----------------------------------------------------------
+    /** The blocks collected (a block with Collects them in a list) since `since`, newest first, with their session's title. */
+    'highlights.collected': { params: z.object({ since: z.number() }), result: z.object({ items: z.array(CollectedHighlight) }) },
+    /** Takes one off the collected list. */
+    'highlights.forget': { params: z.object({ id: z.number().int() }), result: z.object({}) },
+    /**
+     * Brings back a file a Deleted block names, from git: the version before the commit that deleted it, or the last
+     * commit's for a delete not committed yet. Only a file that is gone now, inside the session's repository.
+     */
+    'highlights.restore': { params: z.object({ id: z.number().int(), path: z.string().max(4096) }), result: z.object({ restored: z.string() }) },
     // --- Providers: agents besides Claude Code that a profile can use -------------------------
     'providers.list': { params: z.object({}), result: ProvidersSnapshot },
     /** Whether a provider profile's CLI is installed and signed in there (it starts the profile's runtime to ask). */
@@ -2781,6 +2792,10 @@ export const contract = {
     }),
     /** A `canvases.startAsk` was answered (or timed out): every window closes its dialog. */
     'canvases.startDone': z.object({ askId: z.string() }),
+    /** A block with Notifies me ended a turn (Highlights in replies), for main to show with Seshboard's notification settings. */
+    'highlights.notice': z.object({ sessionId: z.string(), title: z.string(), body: z.string() }),
+    /** The collected list changed. */
+    'highlights.collected': z.object({}),
     /** A canvas's notification (`host.notify`), for main to show with Seshboard's notification settings. */
     'canvases.notice': z.object({ folder: z.string(), id: z.string(), name: z.string(), title: z.string(), body: z.string() }),
     /** Settings were imported: reload projects and actions. */

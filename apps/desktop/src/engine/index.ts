@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createEngine, demoAntigravity, demoCodex, demoCopilot, demoVibe, type DemoUsage, type TrashScope } from '@seshboard/engine';
-import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type OptionalProvider, type BrowserToolResult } from '@seshboard/protocol';
+import { ApiRetry, RemoteAppUpdate, sanitizeHighlightProfiles, sanitizeHighlightSettings, type BrowserToolRequest, type OptionalProvider, type BrowserToolResult } from '@seshboard/protocol';
 import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, sanitizeHelperModel, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
@@ -236,6 +236,12 @@ process.parentPort.on('message', (event) => {
     if (typeof on === 'boolean' && typeof provider === 'string' && typeof dir === 'string') void engine.smokeProviderProfile({ on, provider: provider as OptionalProvider, dir });
     return;
   }
+  // The smoke run's Highlights in replies step: a demo session's turn starts or ends.
+  if (data?.type === 'smokeHighlightTurn') {
+    const { sessionId, ended } = data as { sessionId?: unknown; ended?: unknown };
+    if (typeof sessionId === 'string') void engine.smokeHighlightTurn({ sessionId, ended: ended === true });
+    return;
+  }
   // The smoke run's MCP elicitation step: an MCP server asks a stand-in session something; the answer goes to a file.
   if (data?.type === 'smokeElicitation') {
     const { sessionId, request } = data as { sessionId?: unknown; request?: unknown };
@@ -330,6 +336,12 @@ process.parentPort.on('message', (event) => {
   // Settings › Conversation › Let the agent mark its key sentences.
   if (data?.type === 'skimMarks') {
     engine.setSkimMarks((data as { enabled?: unknown }).enabled === true);
+    return;
+  }
+  // Settings › Conversation › Highlights in replies.
+  if (data?.type === 'highlights') {
+    const { settings, profiles } = data as { settings?: unknown; profiles?: unknown };
+    engine.setHighlights(sanitizeHighlightSettings(settings), sanitizeHighlightProfiles(profiles));
     return;
   }
   // Settings › Conversation › Show thinking.

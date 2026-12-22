@@ -54,7 +54,7 @@ const toggle = (entry: string, key: Switches): Setting => whole(entry, key, (val
 const choice = <K extends keyof Preferences>(entry: string, key: K, labels: Record<Preferences[K] & string, string>): Setting => whole(entry, key, (value) => labels[value as Preferences[K] & string]);
 
 /** One field of a preference that holds several settings (notifications, sounds, Auto model…). */
-const field = <K extends 'notifications' | 'sounds' | 'contextWarning' | 'autoModel' | 'attention', F extends keyof Preferences[K]>(entry: string, key: K, name: F, show: (value: Preferences[K][F]) => string): Setting => ({
+const field = <K extends 'notifications' | 'sounds' | 'contextWarning' | 'autoModel' | 'attention' | 'replyHighlights', F extends keyof Preferences[K]>(entry: string, key: K, name: F, show: (value: Preferences[K][F]) => string): Setting => ({
   entry,
   key,
   read: (p) => p[key][name],
@@ -157,6 +157,16 @@ export const SETTINGS: readonly Setting[] = [
   choice('tool-activity', 'toolActivity', { summary: 'Summarised', steps: 'Every step' }),
   choice('conversation-view', 'conversationView', { skim: 'Skim', full: 'Full' }),
   toggle('skim-marks', 'skimMarks'),
+  field('reply-highlights', 'replyHighlights', 'enabled', onOff),
+  field('reply-highlights-cap', 'replyHighlights', 'cap', (cap) => (cap === 0 ? 'No limit' : plural(cap, 'block'))),
+  whole('reply-highlights-profiles', 'replyHighlightProfiles', (profiles) => (profiles === null ? 'All profiles' : plural(profiles.length, 'profile'))),
+  {
+    entry: 'reply-highlights-blocks',
+    key: 'replyHighlights',
+    read: (p) => [p.replyHighlights.overrides, p.replyHighlights.own],
+    show: (p) => plural(p.replyHighlights.own.length, 'block') + ' of your own' + (p.replyHighlights.overrides.length ? ', blocks changed' : ''),
+    reset: (p) => ({ replyHighlights: { ...p.replyHighlights, overrides: [], own: [] } }),
+  },
   toggle('show-thinking', 'showThinking'),
   toggle('prompt-outline', 'promptOutline'),
   choice('turn-details', 'turnDetails', { none: 'Nothing', time: 'Time', duration: 'Time and duration', tokens: 'Time, duration and tokens' }),

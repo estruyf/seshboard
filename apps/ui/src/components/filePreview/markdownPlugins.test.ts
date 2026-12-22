@@ -43,12 +43,14 @@ describe('Markdown in a previewed file', () => {
       expect(html).not.toContain('[!');
     }
   });
-  it('handles an alert whose text starts on the next paragraph, a lowercase marker and a plain quote', () => {
+  it('handles an alert whose text starts on the next paragraph, a lowercase marker, an unknown one and a plain quote', () => {
     const split = render('> [!tip]\n>\n> Second paragraph');
     expect(split).toContain('data-alert="tip"');
     expect(split).toContain('Second paragraph');
-    const plain = render('> just a quote\n\n> [!UNKNOWN]\n> nope');
-    expect(plain).not.toContain('data-alert');
-    expect(plain).toContain('[!UNKNOWN]');
+    // A marker nobody knows is still a block (drawn as a plain note), and a quote without one stays a quote.
+    const unknown = render('> [!UNKNOWN]\n> text');
+    expect(unknown).toContain('data-alert="unknown"');
+    expect(unknown).not.toContain('[!UNKNOWN]');
+    expect(render('> just a quote')).not.toContain('data-alert');
   });
 });

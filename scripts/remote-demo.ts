@@ -484,6 +484,25 @@ function transcript(sessionId: string): TranscriptMessage[] {
         'See [the RFC](https://www.rfc-editor.org/rfc/rfc6585#section-4) for `429`. <script>alert(1)</script> stays text.',
         '',
         ...(DRAWN ? [`![Requests per day](${savedChart(sessionId)})`, '', '![The load test](load/peak.png)', ''] : []),
+        // For the smoke steps: Highlights in replies (#535), drawn plainly on the phone; Perf is a block nobody defined.
+        ...(DRAWN
+          ? [
+              '> [!CHANGED]',
+              '> `src/webhooks/router.ts`: the limit runs first (+1 -1)',
+              '',
+              '> [!DELETED]',
+              '> `src/webhooks/oldThrottle.ts`. To restore it: `git checkout HEAD~1 -- src/webhooks/oldThrottle.ts`.',
+              '',
+              '> [!PERF]',
+              '> The limiter adds under a millisecond per request.',
+              '',
+              '> [!DECISION]',
+              '> Where should the counts live?',
+              '> 1. In memory',
+              '> 2. In Redis',
+              '',
+            ]
+          : []),
         `My review notes are in ${review}.`,
       ].join('\n'),
       34,

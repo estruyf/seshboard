@@ -276,6 +276,8 @@ export class Notifier {
     on('sync.changed', (status) => this.handle(this.syncAlerts.onStatus(status)));
     // A canvas's own news (`host.notify`): its name and what it said. A click brings the window forward.
     on('canvases.notice', ({ name, title, body }) => this.handle([{ kind: 'canvas', sessionId: '', title: `${name}: ${title}`, body }]));
+    // Highlights in replies: a block with Notifies me ended a turn. It goes as Needs you does: a click opens the session.
+    on('highlights.notice', ({ sessionId, title, body }) => this.handle([{ kind: 'needs-you', sessionId, title, body: body || 'A reply has this block.' }]));
     // Pipelines (#179): a run waits for you, stopped, or is done. Its steps' turns are its news: no Finished for them.
     on('runs.notice', ({ notice }) => this.handle(pipelineAlerts(notice)));
     on('runs.changed', ({ state }) => {

@@ -48,7 +48,7 @@ import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
 import { runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
-import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
+import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
@@ -424,6 +424,8 @@ function sendEngineSettings(prefs: Preferences): void {
   engine?.sendStanding({ type: 'chrome', enabled: prefs.chrome });
   // Settings › Conversation › Let the agent mark its key sentences, in Skim only: sessions started or resumed from now on.
   engine?.sendStanding({ type: 'skimMarks', enabled: asksSkimMarks(prefs) });
+  // Settings › Conversation › Highlights in replies: what sessions started or resumed from now on get, and what Seshboard acts on.
+  engine?.sendStanding({ type: 'highlights', settings: prefs.replyHighlights, profiles: prefs.replyHighlightProfiles });
   // Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text.
   engine?.sendStanding({ type: 'showThinking', enabled: prefs.showThinking });
   // Settings › Conversation › Answer while working: Claude Code answers a message you send while it works, at once in every session.
@@ -11546,6 +11548,203 @@ async function runMarkdownRepliesStep(win: BrowserWindow): Promise<string> {
   }
 }
 
+/** The own block the Highlights in replies steps add: it marks a session as Needs you. */
+const SMOKE_SECURITY_BLOCK = { token: 'SECURITY', name: 'Security', icon: 'lock', colour: 'warn', when: 'Something about keys, tokens or access.', actions: ['needsYou', 'collect'], enabled: true } as const;
+
+/**
+ * Highlights in replies (#535), on the demo's "Remove the old feature flags": What I changed, Deleted, an own block
+ * (Security, added here), one nobody defined (drawn as a plain note) and an open Decision with its options as buttons,
+ * in dark and light and a narrow window. The turn's end is then read from the transcript as a real one is
+ * (`smokeHighlightTurn`): the row gets Decide, the Deleted count and Needs you from Security; a new turn takes Decide
+ * and Needs you away. Nothing is sent: the buttons are only looked at (a click would reach Claude Code).
+ */
+async function runHighlightRepliesStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const view = '[data-current-session]';
+  const open = (id: string) => js(`document.querySelector('[data-session-id="${id}"]')?.click()`);
+  const back = (await js(`document.querySelector('${view}')?.dataset.currentSession ?? null`)) as string | null;
+  const id = (await js(`[...document.querySelectorAll('[data-session-id]')].find((row) => row.textContent.includes('Remove the old feature flags'))?.dataset.sessionId ?? null`)) as string | null;
+  if (!id) return 'ok: not the demo home, so no reply with highlights';
+  const was = preferences.get().replyHighlights;
+  const scheme = preferences.get().colorScheme;
+  const row = `document.querySelector('[data-session-list] [data-session-id="${id}"]')`;
+  const check = `(() => {
+    const md = document.querySelector('${view} .markdown:has(blockquote[data-alert=decision])');
+    if (!md) return 'no reply with a Decision';
+    const block = (kind) => md.querySelector('blockquote[data-alert=' + kind + ']');
+    const want = { changed: 'muted', deleted: 'error', security: 'warn', perf: 'link', decision: 'decision' };
+    for (const [kind, tone] of Object.entries(want)) {
+      const el = block(kind);
+      if (!el) return 'no ' + kind + ' block';
+      if (el.dataset.tone !== tone) return kind + ' is drawn in ' + el.dataset.tone + ', not ' + tone;
+      if (el.innerText.includes('[!')) return kind + ' shows its marker';
+      if (!el.querySelector('[data-alert-title] svg')) return kind + ' has no icon';
+    }
+    if (!block('security').querySelector('[data-alert-title]').innerText.includes('Security')) return 'the own block is not titled Security';
+    if (!block('perf').querySelector('[data-alert-title]').innerText.includes('Perf')) return 'the unknown block is not a plain note titled Perf';
+    const options = [...block('decision').querySelectorAll('[data-decision-option]')];
+    if (options.length !== 3) return 'the Decision has ' + options.length + ' buttons, not 3';
+    if (!options[0].innerText.trim().endsWith('Remove it too')) return 'the first option reads ' + JSON.stringify(options[0].innerText);
+    if (md.scrollWidth > md.clientWidth + 1) return 'the reply is wider than the conversation';
+    return 'ok';
+  })()`;
+  try {
+    updatePreferences({ replyHighlights: { enabled: true, cap: 2, overrides: [], own: [SMOKE_SECURITY_BLOCK] } });
+    await open(id);
+    if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.currentSession === ${JSON.stringify(id)} && document.querySelector('${view} [data-transcript-item]')`, 5_000))) return 'failed: the session did not open';
+    await js(`(() => { const el = document.querySelector('${view} [data-transcript]'); if (el) el.scrollTop = el.scrollHeight; })()`);
+    if (!(await waitInPage(win, `document.querySelector('${view} blockquote[data-alert=decision] [data-decision-option]')`, 5_000))) return 'failed: no Decision with buttons in the reply';
+    const size = win.getSize();
+    try {
+      for (const mode of ['dark', 'light'] as const) {
+        if (!(await setColorScheme(win, mode))) return `failed: ${mode} did not apply`;
+        const result = (await js(check)) as string;
+        if (result !== 'ok') return `failed: in ${mode}, ${result}`;
+        await js(`document.querySelector('${view} blockquote[data-alert=changed]')?.scrollIntoView({ block: 'start' })`);
+        await shot(win, `highlights-reply-${mode}.png`);
+      }
+      // A narrow window: the blocks and the buttons fit.
+      win.setSize(760, size[1]!);
+      await settle(win);
+      const narrow = (await js(check)) as string;
+      if (narrow !== 'ok') return `failed: in a narrow window, ${narrow}`;
+      await shot(win, 'highlights-reply-narrow.png');
+    } finally {
+      win.setSize(size[0]!, size[1]!);
+      updatePreferences({ colorScheme: scheme });
+    }
+
+    // The turn ends: Decide, one Deleted and Needs you from Security on the row.
+    engine.send({ type: 'smokeHighlightTurn', sessionId: id, ended: true });
+    if (!(await waitInPage(win, `!!${row}?.querySelector('[data-row-decide]') && ${row}.querySelector('[data-row-deleted]')?.dataset.rowDeleted === '1' && ${row}.querySelector('[data-row-needs]')?.dataset.rowNeeds === 'Security'`, 8_000))) {
+      return `failed: the row has no Decide, Deleted 1 and Needs you from Security (${String(await js(`${row}?.innerHTML.slice(0, 300) ?? 'no row'`))})`;
+    }
+    if (!(await waitInPage(win, `[...document.querySelectorAll('[data-session-list] [data-session-group="needs-you"]')].length > 0`, 3_000))) return 'failed: no Needs you group with Security in the reply';
+    await shot(win, 'highlights-row.png');
+    // A new turn starts: Decide and Needs you go, the count stays.
+    engine.send({ type: 'smokeHighlightTurn', sessionId: id, ended: false });
+    if (!(await waitInPage(win, `!!${row} && !${row}.querySelector('[data-row-decide], [data-row-needs]') && ${row}.querySelector('[data-row-deleted]')?.dataset.rowDeleted === '1'`, 8_000))) return 'failed: Decide or Needs you stayed after a new turn started';
+    return 'ok: Changed, Deleted, the own Security, an unknown Perf as a note and a Decision with 3 buttons, in dark, light and 760px; the row got Decide, Deleted 1 and Needs you, and a new turn took Decide and Needs you away';
+  } finally {
+    updatePreferences({ replyHighlights: was, colorScheme: scheme });
+    if (back && back !== id) await open(back);
+  }
+}
+
+/**
+ * A Decision answered (#535), on a stand-in session whose messages go to a log, never to an agent: its last reply ends
+ * with three options as buttons; 2 picks the second and a click the first, each sent as your reply. An older reply's
+ * Decision stays plain text.
+ */
+async function runDecisionAnswerStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-decision-')));
+  const standIn = `smoke-decision-${randomUUID()}`;
+  const host = (state: 'idle' | 'closed') => engine.send({ type: 'smokeQueueHost', sessionId: standIn, cwd: folder, state });
+  const view = `document.querySelector('[data-current-session="${standIn}"]')`;
+  const options = `[...(${view}?.querySelectorAll('[data-decision-option]') ?? [])]`;
+  const sent = (): string[] => {
+    try {
+      return readFileSync(join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { kind: string; sessionId: string; text?: string }).flatMap((e) => (e.kind === 'send' && e.sessionId === standIn && e.text ? [e.text] : []));
+    } catch {
+      return [];
+    }
+  };
+  const was = preferences.get().replyHighlights;
+  const decision = (question: string) => `Two ways to go.\n\n> [!DECISION]\n> ${question}\n> 1. **Keep** the old API\n> 2. Move to \`v2\`\n> 3. Ask the team`;
+  const live = () => {
+    const { record, say } = transcriptWriter();
+    engine.send({ type: 'smokeLive', sessionId: standIn, messages: [record('user', 'Clean up the API.'), say(decision('Which first?')), record('user', 'Go on.'), say(decision('What should I do with the old API?'))] });
+  };
+  try {
+    if (!smokeSessionId) return 'no session to switch to';
+    updatePreferences({ replyHighlights: { ...was, enabled: true } });
+    host('idle');
+    if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${standIn}"]')`, 5_000))) return 'the stand-in session did not show';
+    await js(`document.querySelector('[data-session-list] [data-session-id="${standIn}"]').click()`);
+    if (!(await waitInPage(win, `!!${view}`, 5_000))) return 'the stand-in session did not open';
+    live();
+    if (!(await waitInPage(win, `${options}.length === 3`, 5_000))) return `the last Decision has ${String(await js(`${options}.length`))} buttons, not 3`;
+    if ((await js(`${view}.querySelectorAll('blockquote[data-alert=decision]').length`)) !== 2) return 'the older Decision is not in the conversation';
+    if (!(await js(`${view}.querySelectorAll('blockquote[data-alert=decision]')[0].querySelectorAll('ol li').length === 3 && !${view}.querySelectorAll('blockquote[data-alert=decision]')[0].querySelector('[data-decision-option]')`))) return 'the older Decision is not plain text';
+    // A number key, with the keys in the session (not in the message box).
+    await js(`document.activeElement?.blur()`);
+    pressKey(win, '2');
+    if (!(await until(() => sent().includes('Move to v2'), 5_000))) return `2 sent ${JSON.stringify(sent())}, not "Move to v2"`;
+    // Whatever the view did with the message, the reply is the last one again for the click.
+    live();
+    if (!(await waitInPage(win, `${options}.length === 3 && !${options}[0].disabled`, 5_000))) return 'the buttons did not come back for the click';
+    await js(`${options}[0].click()`);
+    if (!(await until(() => sent().includes('Keep the old API'), 5_000))) return `a click sent ${JSON.stringify(sent())}, not "Keep the old API"`;
+    // Digits typed in the message box are text, not an answer.
+    const count = sent().length;
+    await js(`${view}.querySelector('[data-composer]')?.focus()`);
+    if (!(await js(`document.activeElement === ${view}.querySelector('[data-composer]')`))) return 'the message box did not take focus';
+    pressKey(win, '3');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    if (sent().length !== count) return '3 typed in the message box answered the Decision';
+    await setFieldValue(win, `[data-current-session="${standIn}"] [data-composer]`, '').catch(() => {});
+    return 'ok: the last Decision has 3 buttons and the older one is plain text; 2 sent "Move to v2", a click sent "Keep the old API" (bold left out), and 3 in the message box stayed text';
+  } finally {
+    updatePreferences({ replyHighlights: was });
+    host('closed');
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Settings › Conversation › Highlights in replies (#535): off by default with nothing for the agent; on, the list of
+ * blocks and the exact text the agent gets, with an own block in it; the Collected list. The switch goes back as it was.
+ */
+async function runHighlightSettingsStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const was = preferences.get().replyHighlights;
+  const text = "document.querySelector('[data-reply-highlights-instructions]')?.textContent ?? ''";
+  try {
+    updatePreferences({ replyHighlights: { enabled: false, cap: 2, overrides: [], own: [SMOKE_SECURITY_BLOCK] } });
+    await js("document.querySelector('[data-open-settings]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-settings-section=\"conversation\"]')", 3_000))) return 'failed: Settings did not open';
+    await js("document.querySelector('[data-settings-section=\"conversation\"]').click()");
+    const toggle = "document.querySelector('[data-reply-highlights-switch]')";
+    if (!(await waitInPage(win, `!!${toggle}`, 3_000))) return 'failed: Settings › Conversation has no Highlights in replies';
+    if ((await js(`${toggle}.getAttribute('aria-checked')`)) !== 'false') return 'failed: the switch is not off';
+    await js(`${toggle}.scrollIntoView({ block: 'start' })`);
+    for (const mode of ['dark', 'light'] as const) {
+      if (!(await setColorScheme(win, mode))) return `failed: ${mode} did not apply`;
+      await shot(win, `highlights-settings-off-${mode}.png`);
+    }
+    await js(`${toggle}.click()`);
+    if (!(await until(() => preferences.get().replyHighlights.enabled, 3_000))) return 'failed: the switch did not turn it on';
+    const rows = (await js("[...document.querySelectorAll('[data-reply-highlight]')].map((el) => el.dataset.replyHighlight)")) as string[];
+    for (const token of ['DELETED', 'DECISION', 'CHANGED', 'NEXT', 'SECURITY']) if (!rows.includes(token)) return `failed: the list of blocks has no ${token} (${rows.join(', ')})`;
+    await js("document.querySelector('[data-reply-highlights-text]').open = true");
+    const given = (await js(text)) as string;
+    if (!given.includes('[!DECISION]') || !given.includes('[!SECURITY] Something about keys, tokens or access.') || !given.includes('At most 2 per reply')) return `failed: What the agent gets reads ${JSON.stringify(given.slice(0, 200))}`;
+    // An own block off is out of the text.
+    await js("document.querySelector('[data-reply-highlight-enabled=\"SECURITY\"]').click()");
+    if (!(await waitInPage(win, `!(${text}).includes('[!SECURITY]')`, 3_000))) return 'failed: Security switched off is still in the text';
+    // The Collected list: the Deleted block the replies step read, if it ran.
+    await js("document.querySelector('[data-collected-section]')?.scrollIntoView({ block: 'center' })");
+    const collected = (await waitInPage(win, "!!document.querySelector('[data-collected-group=\"DELETED\"] [data-collected-item]')", 3_000)) ? 'a Deleted item collected' : 'nothing collected (the replies step did not run)';
+    if (!(await js("!!document.querySelector('[data-collected-section] [data-collected-highlights], [data-collected-section] [data-collected-empty]')"))) return 'failed: no Collected list';
+    for (const mode of ['dark', 'light'] as const) {
+      if (!(await setColorScheme(win, mode))) return `failed: ${mode} did not apply`;
+      await js(`${toggle}.scrollIntoView({ block: 'start' })`);
+      await shot(win, `highlights-settings-on-${mode}.png`);
+      await js("document.querySelector('[data-collected-section]')?.scrollIntoView({ block: 'center' })");
+      await shot(win, `highlights-collected-${mode}.png`);
+    }
+    await js(`${toggle}.click()`);
+    if (!(await until(() => !preferences.get().replyHighlights.enabled, 3_000))) return 'failed: the switch did not turn it off again';
+    return `ok: off by default, on lists Deleted, Decision, What I changed, Next step and Security, the text has the cap and Security until it is switched off, ${collected}`;
+  } finally {
+    updatePreferences({ replyHighlights: was });
+    await js("document.querySelector('[data-close-settings]')?.click()");
+  }
+}
+
 async function runConversationViewStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const view = '[data-current-session]';
@@ -21947,6 +22146,10 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('show thinking: folded by default, an open italic block outside the activity line when on (Full), folded in a Skim turn', () => runShowThinkingStep(win));
   await step("helper model: the setting starts on Claude Haiku and lists a provider profile's models", () => runHelperModelStep(win));
   await step('markdown in replies: a quote, a break in a table cell, an alert and a task list', () => runMarkdownRepliesStep(win), { timeoutMs: 60_000 });
+  await step('highlights in replies: every block drawn, the row gets Decide, Deleted and Needs you, a new turn clears them', () => runHighlightRepliesStep(win), { timeoutMs: 60_000 });
+  await step('highlights in replies: a Decision answered with a number key and a click, an older one plain text', () => runDecisionAnswerStep(win), { timeoutMs: 45_000 });
+  // After the replies step, whose Deleted block the Collected list shows.
+  await step('highlights in replies: Settings off by default, on with the blocks and what the agent gets, the Collected list', () => runHighlightSettingsStep(win), { timeoutMs: 45_000 });
   await step('reading mode: Read, outline, Esc and back land on the reply', () => runReadModeStep(win), { timeoutMs: 60_000 });
   await step('answered question: the question and your answer stay in the conversation', () => runAnsweredQuestionStep(win));
   await step('image viewer: arrows go through a reply, right-click copies the image', () => runImageViewerStep(win));
@@ -22415,6 +22618,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: a call Seshboard stopped has a card that says what to do on the computer', () => runPhoneBlockedStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: what Claude answered while it worked is under your message, as text, and in Up next', () => runPhoneMidTurnReplyStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a compaction is one line with its summary behind a tap, not a message of yours', () => runPhoneCompactedStep(phoneBoth), { timeoutMs: 75_000 });
+  await step('remote app on a phone: highlights in a reply, with their titles and bars, an unknown one as a note', () => runPhoneHighlightsStep(phoneBoth), { timeoutMs: 75_000 });
   await step('remote app on a phone: a chart Claude drew shows in the conversation, cut off from the app', () => runPhoneVisualStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a path to a file Claude wrote and one of the project open in a sheet, and the images in the reply show', () => runPhoneFileStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });

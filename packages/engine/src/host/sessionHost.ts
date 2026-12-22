@@ -146,6 +146,8 @@ export interface HostConfig {
   turnNote?: (sessionId: string) => string | null;
   /** Let the agent mark its key sentences (Settings › Conversation): `SKIM_MARKS_PROMPT` goes after Claude Code's prompt. */
   skimMarks?: boolean;
+  /** Highlights in replies (Settings › Conversation): the blocks this session's profile may use, after Skim's instruction. */
+  highlights?: string | null;
   /** Show thinking (Settings › Conversation): Claude Code sends its thinking as text, whatever `showThinkingSummaries` says. */
   showThinking?: boolean;
   /** Answer while working (Settings › Conversation), as it was when the process started; `setMidTurnReplies` changes it. */
@@ -166,11 +168,13 @@ export interface HostConfig {
 }
 
 /**
- * Claude Code's own system prompt, with Skim's instruction after it when on, then `extra` (an orchestrator's role, a
- * project's instructions). A fork (Ask about this session) takes the same, so the prompt cache still matches.
+ * Claude Code's own system prompt, with Skim's instruction after it when on, then the highlights the profile may use,
+ * then `extra` (an orchestrator's role, a project's instructions). A fork (Ask about this session) takes the same, so
+ * the prompt cache still matches. In the system prompt, not a message: it never shows as yours, and it stays the same
+ * text for the whole process.
  */
-export const systemPromptFor = (skimMarks: boolean | undefined, extra?: string | null): Options['systemPrompt'] => {
-  const append = [skimMarks ? SKIM_MARKS_PROMPT : null, extra?.trim() || null].filter(Boolean).join('\n\n');
+export const systemPromptFor = (skimMarks: boolean | undefined, extra?: string | null, highlights?: string | null): Options['systemPrompt'] => {
+  const append = [skimMarks ? SKIM_MARKS_PROMPT : null, highlights?.trim() || null, extra?.trim() || null].filter(Boolean).join('\n\n');
   return append ? { type: 'preset', preset: 'claude_code', append } : { type: 'preset', preset: 'claude_code' };
 };
 
@@ -247,7 +251,7 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     env: { ...config.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1' },
     pathToClaudeCodeExecutable: config.claudePath,
     ...SDK_DELIVERY,
-    systemPrompt: systemPromptFor(config.skimMarks, config.appendSystem),
+    systemPrompt: systemPromptFor(config.skimMarks, config.appendSystem, config.highlights),
     ...(config.title ? { title: config.title } : {}),
     settingSources: ['user', 'project', 'local'],
     includePartialMessages: true,

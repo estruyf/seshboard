@@ -197,6 +197,8 @@ import { SimpleBubble, SimpleRowView, SimpleTyping } from '../simple/SimpleRows.
 import { CompanionSuggestions } from '../companions/CompanionSuggestions.tsx';
 import { SimplePrompt } from '../simple/SimplePrompt.tsx';
 import { SimpleJobAsk, useOpenTurns, usePlainPlaces, useSuggestion } from '../simple/useLocalSimpleChat.tsx';
+import { DecisionScope } from '../highlights/DecisionScope.tsx';
+import { LatestReplyContext, type LatestReply } from '../highlights/highlightContext.ts';
 import { SkimContext, type SkimValue } from './MessageText.tsx';
 import { foldedMessages, foldedThinking, latestTests } from './skim.ts';
 import { durationWords, liveParts, tokenWords } from './turnFormat.ts';
@@ -1045,6 +1047,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     return map;
   }, [items, turns]);
   const openTurn = working ? (turns.at(-1) ?? null) : null;
+  // The reply the session waits on you with, while nothing else does (Highlights in replies: its Decision can be answered).
+  const sendRef = useRef<(text: string) => Promise<unknown>>(async () => {});
+  const lastReplyKey = !working && permissions.length === 0 ? (turns.at(-1)?.replyKey ?? null) : null;
+  const latestReply = useMemo<LatestReply | null>(() => (lastReplyKey ? { replyKey: lastReplyKey, send: (text) => sendRef.current(text) } : null), [lastReplyKey]);
   const conversationView = usePreferences((s) => s.prefs.conversationView);
   const skimming = conversationView === 'skim';
   // Skim folds a finished turn's messages between tool calls; the turn Claude is on shows everything.
@@ -1988,6 +1994,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     if (result.sessionId !== sessionId) select(result.sessionId);
   };
 
+  sendRef.current = (text) => send(text, []);
+
   // Up next: the messages queued while Claude works. Edit brings one back into the message box. A session that isn't
   // running here (stopped, or from before the app quit) shows what the engine kept, waiting for you.
   const keptUpNext = useUpNext((s) => s.queues.get(sessionId));
@@ -2923,7 +2931,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     if (item.kind === 'simple') return <SimpleRowView row={item.row} renderTurn={renderTurn} />;
     const bubble = simpleView.bubbles.get(item.key);
     if (!bubble) return <TranscriptItem item={item} cwd={cwd} sessionId={sessionId} />;
-    if (item.kind === 'text') return <SimpleBubble row={bubble} text={item.text}><Markdown text={item.text} html /></SimpleBubble>;
+    if (item.kind === 'text') return <SimpleBubble row={bubble} text={item.text}><DecisionScope itemKey={item.key} text={item.text}><Markdown text={item.text} html /></DecisionScope></SimpleBubble>;
     return item.kind === 'user' || item.kind === 'command' ? <SimplePrompt row={bubble} item={item} sessionId={sessionId} /> : null;
   };
   /** Something else has the whole view: a maximised terminal, or a panel in Full. */
@@ -3241,6 +3249,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           <FileLinksProvider cwd={cwd}>
           <PreviewOpenerContext.Provider value={openPreviewHere}>
           <TurnMetaContext.Provider value={turnMeta}>
+          <LatestReplyContext.Provider value={latestReply}>
           <SkimContext.Provider value={skim}>
           <ReplyImagesContext.Provider value={replyImages}>
         {/* An expanded Changes panel takes the whole view; the conversation stays mounted (scroll position, drafts) but hidden. */}
@@ -3459,6 +3468,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         </CanvasChangeContext.Provider>
           </ReplyImagesContext.Provider>
           </SkimContext.Provider>
+          </LatestReplyContext.Provider>
           </TurnMetaContext.Provider>
           </PreviewOpenerContext.Provider>
           </FileLinksProvider>
