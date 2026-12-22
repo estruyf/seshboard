@@ -45,6 +45,9 @@ export function HighlightSettings() {
     update({ replyHighlightProfiles: next.length === 0 || next.length >= profiles.length ? null : next });
   };
 
+  // Off, the blocks do nothing: the list and the limit are greyed out and can't be changed until it is on.
+  const on = settings.enabled;
+
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4" data-reply-highlights>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-3 py-2.5" data-setting-row>
@@ -70,22 +73,28 @@ export function HighlightSettings() {
         )}
       </div>
 
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-setting-row data-reply-highlights-cap>
+      {!on && (
+        <p className="text-meta text-muted" id="reply-highlights-off" data-reply-highlights-off>
+          Off: agents get none of these blocks. Turn on Highlights in replies to change them.
+        </p>
+      )}
+
+      <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${on ? '' : 'opacity-50'}`} data-setting-row data-reply-highlights-cap>
         <span className="text-ui">At most per reply</span>
-        <Stepper value={Math.max(1, settings.cap)} min={1} max={MAX_HIGHLIGHT_CAP} onChange={(cap) => save({ ...settings, cap })} label="Blocks at most per reply" less="Fewer blocks" more="More blocks" hook="data-reply-highlights-cap-stepper" />
+        <Stepper value={Math.max(1, settings.cap)} min={1} max={MAX_HIGHLIGHT_CAP} disabled={!on} onChange={(cap) => save({ ...settings, cap })} label="Blocks at most per reply" less="Fewer blocks" more="More blocks" hook="data-reply-highlights-cap-stepper" />
         <span className="text-meta text-muted">blocks. Decision and What I changed are not counted.</span>
       </div>
 
-      <div className="min-w-0 rounded-lg border border-border bg-card" data-reply-highlights-blocks>
+      <div className={`min-w-0 rounded-lg border border-border bg-card ${on ? '' : 'opacity-50'}`} aria-disabled={!on || undefined} aria-describedby={on ? undefined : 'reply-highlights-off'} data-reply-highlights-blocks={on ? 'on' : 'off'}>
         <div className="flex items-center gap-3 px-3 py-2.5">
           <h3 className="min-w-0 flex-1 text-ui font-semibold">Blocks the agent may use</h3>
-          <Button size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => setEditing('new')} disabled={settings.own.length >= 20} data-reply-highlights-new>
+          <Button size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => setEditing('new')} disabled={!on || settings.own.length >= 20} data-reply-highlights-new>
             New block
           </Button>
         </div>
         <ul className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
           {blocks.map((block) => (
-            <li key={block.token} className="flex min-w-0 items-center gap-3 px-3 py-2 hover:bg-border/45" data-reply-highlight={block.token}>
+            <li key={block.token} className={`flex min-w-0 items-center gap-3 px-3 py-2 ${on ? 'hover:bg-border/45' : ''}`} data-reply-highlight={block.token}>
               <span className="w-36 shrink-0 @max-[560px]:w-28">
                 <HighlightChip block={block} />
               </span>
@@ -95,10 +104,10 @@ export function HighlightSettings() {
                   <span className="font-mono">[!{block.token}]</span> · {SOURCE[block.source]}
                 </span>
               </span>
-              <Button variant="quiet" size="sm" icon={<Pencil size={12} aria-hidden />} onClick={() => setEditing(block.token)} aria-label={`Edit ${block.name}`} data-reply-highlight-edit={block.token}>
+              <Button variant="quiet" size="sm" icon={<Pencil size={12} aria-hidden />} onClick={() => setEditing(block.token)} disabled={!on} aria-label={`Edit ${block.name}`} data-reply-highlight-edit={block.token}>
                 Edit
               </Button>
-              <Switch checked={block.enabled} onChange={(enabled) => save(withBlock(settings, { ...block, enabled }))} label={`${block.name}: the agent may use it`} dataAttrs={{ 'data-reply-highlight-enabled': block.token }} />
+              <Switch checked={block.enabled} disabled={!on} onChange={(enabled) => save(withBlock(settings, { ...block, enabled }))} label={`${block.name}: the agent may use it`} dataAttrs={{ 'data-reply-highlight-enabled': block.token }} />
             </li>
           ))}
         </ul>

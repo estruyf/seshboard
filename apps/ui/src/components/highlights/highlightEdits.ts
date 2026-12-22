@@ -46,3 +46,21 @@ export function blockProblem(block: Pick<HighlightBlock, 'name' | 'token' | 'whe
   if (!block.when.trim()) return 'Say when the agent should use it.';
   return null;
 }
+
+/** The name New block shows in its preview until you type one: the field's placeholder. */
+export const PREVIEW_NAME = 'Blocked';
+
+/**
+ * What the dialog's preview shows, in Seshboard and in a terminal: the block's marker, then the example as its body (a
+ * marker or `>` you wrote is taken off, so a different token never wins), or a line of its own without one.
+ */
+export function previewSample(token: string, example: string): string {
+  const lines = example
+    .trim()
+    .split('\n')
+    .map((line) => line.replace(/^\s*>\s?/, ''));
+  if (/^\[![^\]]*\]\s*$/.test(lines[0] ?? '')) lines.shift();
+  else if (lines[0]) lines[0] = lines[0].replace(/^\[![^\]]*\]\s*/, '');
+  const body = lines.join('\n').trim() ? lines : ['What the agent writes here.'];
+  return [`> [!${token}]`, ...body.map((line) => (line ? `> ${line}` : '>'))].join('\n');
+}

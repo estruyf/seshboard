@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_HIGHLIGHTS, DEFAULT_HIGHLIGHT_SETTINGS, resolveHighlights, type HighlightBlock } from '@seshboard/protocol/client';
-import { blockProblem, withBlock, withoutOwn } from './highlightEdits.ts';
+import { blockProblem, previewSample, withBlock, withoutOwn } from './highlightEdits.ts';
 
 const builtIn = (token: string) => BUILT_IN_HIGHLIGHTS.find((b) => b.token === token)!;
 const blocked: HighlightBlock = { token: 'BLOCKED', name: 'Blocked', icon: 'lock', colour: 'caution', when: 'I need something from you.', actions: ['needsYou'], enabled: true, source: 'own' };
@@ -27,5 +27,17 @@ describe('saving a block', () => {
     expect(blockProblem({ name: 'Note', token: 'NOTE', when: 'x' }, ['NOTE'])).toContain('[!NOTE] already');
     expect(blockProblem({ name: 'Blocked', token: 'BLOCKED', when: ' ' }, [])).toBe('Say when the agent should use it.');
     expect(blockProblem({ name: 'Blocked', token: 'BLOCKED', when: 'When.' }, ['NOTE'])).toBeNull();
+  });
+});
+
+describe('the preview of a block', () => {
+  it('puts the block\'s marker over a line of its own without an example', () => {
+    expect(previewSample('BLOCKED', '')).toBe('> [!BLOCKED]\n> What the agent writes here.');
+  });
+
+  it('uses the example as the body, quoted, with the block\'s own marker', () => {
+    expect(previewSample('COST', 'This run used $4.\n\nMost was the build.')).toBe('> [!COST]\n> This run used $4.\n>\n> Most was the build.');
+    expect(previewSample('COST', '> [!OTHER]\n> This run used $4.')).toBe('> [!COST]\n> This run used $4.');
+    expect(previewSample('COST', '> [!OTHER] This run used $4.')).toBe('> [!COST]\n> This run used $4.');
   });
 });

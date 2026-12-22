@@ -25,5 +25,5 @@ export const HIGHLIGHT_ICON: Record<IconName, LucideIcon> = {
 
 export function HighlightIcon({ name, size = 14, className = '' }: { name: IconName; size?: number; className?: string }) {
   const Icon = HIGHLIGHT_ICON[name] ?? Info;
-  return <Icon size={size} strokeWidth={2} aria-hidden className={`shrink-0 ${className}`} />;
+  return <Icon size={size} strokeWidth={2} aria-hidden className={`shrink-0 ${className}`} data-highlight-icon-name={name} />;
 }

@@ -7,7 +7,7 @@ import { Dialog } from '../ui/Dialog.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { HighlightBlocksContext } from './highlightContext.ts';
-import { blockProblem } from './highlightEdits.ts';
+import { blockProblem, PREVIEW_NAME, previewSample } from './highlightEdits.ts';
 import { HighlightIcon } from './HighlightIcon.tsx';
 import { COLOUR_NAMES, HIGHLIGHT_FILL } from './highlightLook.ts';
 
@@ -36,13 +36,6 @@ const ACTIONS: Array<{ value: HighlightAction; label: string; detail: string }> 
 
 const LABEL = 'text-ui font-medium';
 
-/** What a block's text looks like in a reply, for the preview: the example, or a line of its own. */
-function sampleOf(token: string, example: string): string {
-  const written = example.trim();
-  if (written) return /^\s*>/.test(written) ? written : written.split('\n').map((line) => `> ${line}`).join('\n');
-  return `> [!${token || 'BLOCK'}]\n> What the agent writes here.`;
-}
-
 /**
  * New block, or Edit on a block's row. Your own block takes a name, an icon, a colour, when to use it, an example and
  * what Seshboard does with it; a built-in one keeps its name and look. Beside the form, how it reads in Seshboard and
@@ -61,8 +54,14 @@ export function HighlightBlockDialog({ block, taken, onClose, onSave, onRemove }
   const others = taken.filter((t) => t !== block?.token);
   const draft: HighlightBlock = { token, name: name.trim() || 'New block', icon, colour, when, ...(example.trim() ? { example } : {}), actions, enabled: block?.enabled ?? true, source: block?.source ?? 'own' };
   const blocks = useContext(HighlightBlocksContext);
-  const previewBlocks = useMemo(() => [...blocks.filter((b) => b.token !== draft.token), draft], [blocks, draft.token, draft.name, draft.icon, draft.colour]);
-  const sample = sampleOf(token, example);
+  // The preview follows every field: until a name is typed, the one the field suggests.
+  const shownName = builtIn ? block.name : name.trim() || PREVIEW_NAME;
+  const shownToken = builtIn ? block.token : tokenFromName(shownName) || tokenFromName(PREVIEW_NAME);
+  const previewBlocks = useMemo<HighlightBlock[]>(
+    () => [...blocks.filter((b) => b.token !== shownToken), { token: shownToken, name: shownName, icon, colour, when, actions: [], enabled: true, source: builtIn ? block.source : 'own' }],
+    [blocks, shownToken, shownName, icon, colour, when, builtIn, block?.source],
+  );
+  const sample = previewSample(shownToken, example);
 
   const submit = () => {
     const problem = builtIn ? (when.trim() ? null : 'Say when the agent should use it.') : blockProblem({ name, token, when }, others);
@@ -88,7 +87,7 @@ export function HighlightBlockDialog({ block, taken, onClose, onSave, onRemove }
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={submit} data-highlight-save>
+          <Button variant="primary" kbd="↵" onClick={submit} data-highlight-save>
             {block ? 'Save' : 'Add block'}
           </Button>
         </>
@@ -109,7 +108,7 @@ export function HighlightBlockDialog({ block, taken, onClose, onSave, onRemove }
                   setName(e.target.value);
                   setError(null);
                 }}
-                placeholder="Blocked"
+                placeholder={PREVIEW_NAME}
                 data-highlight-name
               />
               <span className="text-meta text-muted">
@@ -184,7 +183,7 @@ export function HighlightBlockDialog({ block, taken, onClose, onSave, onRemove }
               </p>
             )}
           </div>
-          <div className="grid min-w-0 content-start gap-2 rounded-lg bg-text/4 p-3" data-highlight-preview>
+          <div className="grid min-w-0 content-start gap-2 rounded-lg bg-text/4 p-3" data-highlight-preview={shownToken}>
             <span className="text-meta font-semibold tracking-wide text-faint uppercase">Preview</span>
             <span className="text-meta text-muted">In Seshboard</span>
             <div className="rounded-lg bg-bg px-3 py-1">
@@ -193,7 +192,9 @@ export function HighlightBlockDialog({ block, taken, onClose, onSave, onRemove }
               </HighlightBlocksContext.Provider>
             </div>
             <span className="mt-2 text-meta text-muted">In a terminal or VS Code</span>
-            <pre className="overflow-x-auto rounded-lg bg-code p-2.5 font-mono text-meta whitespace-pre-wrap text-text">{sample}</pre>
+            <pre className="overflow-x-auto rounded-lg bg-code p-2.5 font-mono text-meta whitespace-pre-wrap text-text" data-highlight-preview-terminal>
+              {sample}
+            </pre>
             <span className="text-meta text-muted">Still readable as a quote, so nothing breaks outside Seshboard.</span>
           </div>
         </div>
