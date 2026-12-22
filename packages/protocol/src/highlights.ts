@@ -61,7 +61,7 @@ export const BUILT_IN_HIGHLIGHTS: readonly HighlightBlock[] = [
 const FORMAT: Record<string, string> = {
   DELETED: 'Add how to restore it.',
   DECISION: 'List 2 to 4 options as "1. …", then stop.',
-  CHANGED: 'One line per file: "`path`: what (+added -removed)".',
+  CHANGED: 'One "- `path`: what (+added -removed)" per file.',
 };
 
 /** Blocks the cap leaves out: they are the turn's own summary and question, not commentary. */

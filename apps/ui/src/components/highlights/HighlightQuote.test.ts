@@ -77,6 +77,10 @@ describe('blocks in a reply', () => {
   it('draws Next step as one line, What I changed with its count of files', () => {
     expect(render('> [!NEXT]\n> I\'ll run the suite.')).toMatch(/data-tone="next"[\s\S]*Next:[\s\S]*run the suite/);
     expect(render('> [!CHANGED]\n> - `a.ts`: edited (+18 -6)\n> - `b.ts`: added (+42)')).toContain('2 files');
+    // A line per file without a list: the lines are counted and kept apart.
+    const lines = render('> [!CHANGED]\n> `a.ts`: edited (+18 -6)\n> `b.ts`: added (+42)\n> `c.ts`: removed (-3)');
+    expect(lines).toContain('3 files');
+    expect(lines).toContain('whitespace-pre-line');
   });
 
   it('cannot be forged with raw HTML', () => {

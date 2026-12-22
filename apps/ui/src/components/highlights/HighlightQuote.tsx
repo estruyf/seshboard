@@ -28,6 +28,17 @@ function anyListLength(node: Element | undefined): number {
   return list ? list.children.filter((child) => child.type === 'element' && child.tagName === 'li').length : 0;
 }
 
+/**
+ * What I changed counts its files: the items of its list, or, when the agent wrote a line per file without a list, those
+ * lines (which the block keeps apart, as the agent wrote them).
+ */
+export function changedFiles(node: Element | undefined): number {
+  const listed = anyListLength(node);
+  if (listed > 0 || !node) return listed;
+  const paragraphs = node.children.filter((child): child is Element => child.type === 'element' && child.tagName === 'p' && !('dataAlertTitle' in child.properties));
+  return paragraphs.flatMap((p) => textOf(p).split('\n')).filter((line) => line.trim()).length;
+}
+
 /** Whether a block's list is the open Decision's options (the same words, without their Markdown). */
 export function sameOptions(items: readonly string[] | null, options: readonly string[]): boolean {
   return !!items && items.length === options.length && items.every((item, i) => item === plain(decisionReply(options[i]!)));
@@ -91,9 +102,9 @@ export function HighlightQuote({ node, children, ...props }: QuoteProps) {
     );
   }
   const answer = block.token === 'DECISION' && decision && sameOptions(listItems(node), decision.options) ? decision : null;
-  const files = block.token === 'CHANGED' && block.source === 'seshboard' ? anyListLength(node) : 0;
+  const files = block.token === 'CHANGED' && block.source === 'seshboard' ? changedFiles(node) : 0;
   return (
-    <blockquote data-alert={kind} data-tone={block.colour} data-decision-open={answer ? '' : undefined}>
+    <blockquote data-alert={kind} data-tone={block.colour} data-decision-open={answer ? '' : undefined} className={files > 0 ? '[&>p]:whitespace-pre-line' : undefined}>
       <p data-alert-title="" className={`flex items-center gap-1.5 ${title}`}>
         <HighlightIcon name={block.icon} size={14} />
         <span className="min-w-0 flex-1">{block.name}</span>

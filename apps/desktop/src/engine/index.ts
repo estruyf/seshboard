@@ -236,6 +236,12 @@ process.parentPort.on('message', (event) => {
     if (typeof on === 'boolean' && typeof provider === 'string' && typeof dir === 'string') void engine.smokeProviderProfile({ on, provider: provider as OptionalProvider, dir });
     return;
   }
+  // The smoke run's Highlights in replies step: a demo session's turn starts or ends.
+  if (data?.type === 'smokeHighlightTurn') {
+    const { sessionId, ended } = data as { sessionId?: unknown; ended?: unknown };
+    if (typeof sessionId === 'string') void engine.smokeHighlightTurn({ sessionId, ended: ended === true });
+    return;
+  }
   // The smoke run's MCP elicitation step: an MCP server asks a stand-in session something; the answer goes to a file.
   if (data?.type === 'smokeElicitation') {
     const { sessionId, request } = data as { sessionId?: unknown; request?: unknown };

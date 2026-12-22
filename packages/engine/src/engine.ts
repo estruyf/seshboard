@@ -668,6 +668,11 @@ export interface Engine {
    * Code's `onElicitation` passes it on); the answer goes to `smoke-elicitations.jsonl`.
    */
   smokeElicitation(call: { sessionId: string; request: Record<string, unknown> }): Promise<void>;
+  /**
+   * The smoke test (`stubQueueStarts` only): a session's turn starts or ends, as far as Highlights in replies goes. An
+   * end reads the session's last turn from its transcript, as a real turn's end does.
+   */
+  smokeHighlightTurn(call: { sessionId: string; ended: boolean }): Promise<void>;
   /** The smoke test (`stubQueueStarts` only): one event a companion wakes on happens now, as its check would find it. */
   smokeCompanionEvent(call: { companionId: string; event: string }): Promise<void>;
   /** Settings › Appearance › App icon, from main: the colourway paired phones show (an `AppIconKey`, Graphite with the phone's switch off). */
@@ -8287,6 +8292,11 @@ export function createEngine(options: EngineOptions): Engine {
       const server = await orchestratorBridge.serverFor({ command: '', args: [], env: {} }, () => sessionId, companion ? 'companion' : 'session', 'all', companion?.id);
       const result = await orchestratorBridge.handle({ id: 0, token: server.env[ORCHESTRATOR_TOKEN_ENV] ?? '', tool, args });
       appendFileSync(join(options.dataDir, 'smoke-session-tools.jsonl'), `${JSON.stringify({ sessionId, tool, result })}\n`);
+    },
+    smokeHighlightTurn: async ({ sessionId, ended }) => {
+      if (!options.stubQueueStarts) return;
+      if (ended) await readTurnHighlights(sessionId);
+      else highlightTracker?.turnStarted(sessionId);
     },
     smokeElicitation: async ({ sessionId, request }) => {
       if (!options.stubQueueStarts) return;

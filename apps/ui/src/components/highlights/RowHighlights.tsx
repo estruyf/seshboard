@@ -6,9 +6,11 @@ import type { SessionHighlights } from '@seshboard/protocol/client';
  * blocks its replies had. Nothing for a session without them, so every other row looks as before.
  */
 export function RowHighlights({ highlights }: { highlights: SessionHighlights | undefined }) {
-  if (!highlights || (!highlights.decide && highlights.deleted === 0)) return null;
+  if (!highlights || (!highlights.decide && highlights.deleted === 0 && !highlights.needs)) return null;
   return (
     <>
+      {/* The block that put the row in Needs you, for the smoke test; the row's own status shows it. */}
+      {highlights.needs && <span hidden data-row-needs={highlights.needs} />}
       {highlights.decide && (
         <span className="flex shrink-0 items-center gap-0.5 rounded bg-decision/12 px-1 text-meta leading-4 font-medium text-decision" data-tooltip="The last reply asks you to decide" data-row-decide>
           <Split size={10} aria-hidden />
