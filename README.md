@@ -389,6 +389,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⌘↩ or ⌃↩ | Allow, or send your answers (when a card is waiting) |
 | Esc | Deny, or skip the question (when a card is waiting) |
 | 1 to 9 | Pick an answer (when a question is waiting) |
+| 1 to 4 | Answer a Decision (when the last reply ends with a Decision, outside the message box) |
 
 **Catch-up**
 

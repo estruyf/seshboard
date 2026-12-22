@@ -21,3 +21,14 @@ export interface DecisionAnswer {
 }
 
 export const DecisionContext = createContext<DecisionAnswer | null>(null);
+
+/**
+ * The reply a session waits on you with: its key and how to answer it (this computer's `session.send`, or another
+ * computer's). Null while the agent works, a card waits, or the last message is yours.
+ */
+export interface LatestReply {
+  replyKey: string;
+  send(text: string): Promise<unknown>;
+}
+
+export const LatestReplyContext = createContext<LatestReply | null>(null);

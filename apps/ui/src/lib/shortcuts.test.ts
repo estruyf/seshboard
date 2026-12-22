@@ -296,6 +296,7 @@ describe('the shortcut registry', () => {
       'permission.allow': [{ ...SESSION, pending: 'permission' }, SESSION],
       'permission.deny': [{ ...SESSION, pending: 'question' }, SESSION],
       'permission.pick': [{ ...SESSION, pending: 'question' }, { ...SESSION, pending: 'permission' }],
+      'decision.pick': [SESSION, { ...SESSION, pending: 'question' }],
       'catchup.primary': [{ ...SESSION, catchUp: 'strip' }, SESSION],
       'catchup.close': [{ ...SESSION, catchUp: 'full' }, { ...at({ view: 'usage' }), catchUp: 'full' }],
       'catchup.review': [{ ...SESSION, catchUp: 'full' }, { ...SESSION, catchUp: 'strip' }],
