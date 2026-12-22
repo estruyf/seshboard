@@ -99,7 +99,7 @@ describe('filtering by word', () => {
   });
 
   it('matches a whole section by its name', () => {
-    expect(rowIds(sheetLayout({ ctx: HOME, mode: 'all', query: 'permissions', actions: [] }))).toEqual(['permission.allow', 'permission.deny', 'permission.pick']);
+    expect(rowIds(sheetLayout({ ctx: HOME, mode: 'all', query: 'permissions', actions: [] }))).toEqual(['permission.allow', 'permission.deny', 'permission.pick', 'decision.pick']);
   });
 
   it('finds letters in order from the start of a word', () => {

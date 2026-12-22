@@ -1,0 +1,77 @@
+---
+title: Highlights in replies
+description: Teach agents a few blocks, such as Deleted, Decision and What I changed, so what matters stands out in a reply. Seshboard draws them and can act on some.
+sidebar:
+  label: Highlights in replies
+  badge: New
+---
+
+import Kbd from '../../../components/Kbd.astro';
+import Related from '../../../components/Related.astro';
+
+A long reply can hide the one thing you need: a file it deleted, a choice it waits on, what it changed. With **Highlights in replies**, the agent puts those in a block of their own, and Seshboard draws each block with its icon and colour.
+
+The blocks are GitHub's alerts: a line such as `> [!DELETED]` and then the text as a quote. A terminal, VS Code and GitHub show them as quotes, so nothing breaks where Seshboard isn't drawing them.
+
+It is off by default. Turn it on in [Settings › Conversation › Highlights in replies](/settings/#conversation).
+
+## The blocks
+
+| Block | Token | For |
+|---|---|---|
+| **Deleted** | `[!DELETED]` | Files, branches or data the agent removed or overwrote, with how to restore them. |
+| **Decision** | `[!DECISION]` | A choice the agent needs from you before it goes on, with 2 to 4 options. |
+| **What I changed** | `[!CHANGED]` | One line per file at the end of a turn that edited files. Shows how many files. |
+| **Next step** | `[!NEXT]` | One line: what the agent will do next, or what you could ask. |
+| **Warning** | `[!WARNING]` | A risk: something might break or cost more. |
+
+GitHub's **Note**, **Tip**, **Important** and **Caution** are there too, off until you switch them on. A block Seshboard doesn't know, such as `[!PERF]`, shows as a plain note under its own name.
+
+The agent uses at most 2 blocks per reply (you can change it). Decision and What I changed don't count.
+
+## Answer a Decision
+
+When the latest reply ends with a Decision and the session waits for you, its options are buttons. Click one, or press <Kbd shortcut="decision.pick" />, and it goes back as your reply. That also works for a session on another computer.
+
+On older replies, and while the agent works, the options stay a plain list. Digits you type in the message box are text, not an answer.
+
+## On the session's row
+
+- **Decide** shows while the last reply ends with an open Decision. The session is in **Waiting for you** until you answer.
+- A bin with a number counts the Deleted blocks in the session's replies.
+
+Both appear for sessions Seshboard runs. They are read when a turn ends.
+
+## Your own blocks
+
+**New block** adds your own: a name, an icon, a colour, when the agent should use it, and an example if you like. Pick what Seshboard does when a reply has one:
+
+- **Mark as Needs you**: the session waits for you, as a Decision does.
+- **Notify me**: a notification with the block's first line.
+- **Collect in a list**: it goes in **Collected this week**.
+
+Your own blocks sync between your computers with your other settings. Never put a password, key or email address in an example.
+
+## Collected this week
+
+[Settings › Conversation › Collected this week](/settings/#conversation) lists the blocks that collect from the last 7 days, such as Deleted, each with a link to its session.
+
+**Restore** shows only where Seshboard can really bring something back: a file that is gone, inside the session's git repository, that git still has. It restores the file as it was before it was deleted and leaves the staged changes alone. Otherwise the agent's own text says how to restore it.
+
+## What the agent gets
+
+**What the agent gets**, in the same place, shows the exact text Seshboard adds to a session's instructions: the blocks that are on, when to use each, and the limit. It is about 140 tokens, and it is not a message from you.
+
+| Agent | How it gets the text |
+|---|---|
+| Claude Code | After its own system prompt. |
+| GitHub Copilot | Appended to its system message. |
+| Codex | As developer instructions. |
+| Mistral Vibe | In the agent's instructions. |
+| Antigravity | Only in sessions started after you turn it on: it keeps the instructions a conversation started with. |
+
+A change applies to sessions you start or resume after it. With more than one profile, **For** picks the profiles that get it.
+
+## Related
+
+<Related pages={['sessions/conversation', 'sessions/skim', 'settings']} />

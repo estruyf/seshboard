@@ -85,7 +85,7 @@ describe('highlightInstructions', () => {
   it('lists the blocks that are on, with the cap and what it leaves out', () => {
     const text = highlightInstructions(on())!;
     expect(text).toContain('At most 2 per reply (not counting [!DECISION], [!CHANGED]), only when one applies:');
-    expect(text).toContain('- [!DELETED] I removed or overwrote files, branches or data.');
+    expect(text).toContain('- [!DELETED] I removed or overwrote files, branches or data, even when asked to.');
     expect(text).toContain('- [!DECISION] I need you to choose before I go on. List 2 to 4 options as "1. …", then stop.');
     expect(text).toContain('- [!WARNING]');
     // Only Warning of GitHub's is on at first.

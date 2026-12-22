@@ -86,7 +86,6 @@
     --sb-focus-ring: #ffd43b8c;
     --sb-caution: #ffa94d;
     --sb-pipeline: #9775fa;
-  --sb-decision: #b197fc;
     --sb-decision: #b197fc;
     --sb-trigger: #b197fc;
     --sb-popover: #2a3244;
@@ -133,6 +132,7 @@
   --sb-focus-ring: #ffd43b8c;
   --sb-caution: #ffa94d;
   --sb-pipeline: #9775fa;
+  --sb-decision: #b197fc;
   --sb-trigger: #b197fc;
   --sb-popover: #2a3244;
   --sb-overlay-border: #414861;

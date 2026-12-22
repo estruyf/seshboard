@@ -27,6 +27,11 @@
       "page": "sessions/sidebar"
     },
     {
+      "id": "feature:reply-highlights",
+      "name": "Highlights in replies: agents put Deleted, Decision, What I changed, Next step and your own blocks in a reply, drawn with their icon and colour; a Decision answered with a click or a number key; Decide and the Deleted count on the row; Collected this week with Restore from git",
+      "page": "sessions/highlights"
+    },
+    {
       "id": "feature:mcp-elicitation",
       "name": "MCP servers' questions: a form or a page to open, on one card for every agent",
       "page": "permissions"
@@ -255,6 +260,11 @@
       "id": "palette:search-in-files",
       "name": "Search in files",
       "page": "sessions/files"
+    },
+    {
+      "id": "shortcut:decision.pick",
+      "name": "Answer a Decision in the latest reply with its number",
+      "page": "sessions/highlights"
     },
     {
       "id": "shortcut:files.toggle",
