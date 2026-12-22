@@ -11733,6 +11733,8 @@ async function runHighlightSettingsStep(win: BrowserWindow): Promise<string> {
       if (!(await setColorScheme(win, mode))) return `failed: ${mode} did not apply`;
       await js(`${toggle}.scrollIntoView({ block: 'start' })`);
       await shot(win, `highlights-settings-on-${mode}.png`);
+      await js("document.querySelector('[data-collected-section]')?.scrollIntoView({ block: 'center' })");
+      await shot(win, `highlights-collected-${mode}.png`);
     }
     await js(`${toggle}.click()`);
     if (!(await until(() => !preferences.get().replyHighlights.enabled, 3_000))) return 'failed: the switch did not turn it off again';
