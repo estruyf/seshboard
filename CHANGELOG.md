@@ -46,6 +46,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **`sesh .` works again after the rename.** The shell commands that Switchboard installed still opened Switchboard.app, and Settings said they belonged to another program. **Settings › General › Shell command** now offers to update them so they open Seshboard.
 - **Swipe to reply works on an iPhone.** A swipe to the right on a message often scrolled the list instead and didn't reply. The message now follows your finger, the list stays put under it, and the arrow grows once letting go replies. The same goes for Detailed.
 - **Going back to a companion on your phone always shows its chat.** Back from a companion you picked in the menu could show the session you had open before. A companion's Simple chat could also turn into the plain session view while its computer was out of reach, such as after your phone had been locked. The phone now remembers your companions, goes back from their sessions to their chat, and opens it where you left it.
 - **A closed section in the sidebar stays closed.** Going to a companion no longer opens Open or Pinned, and neither does opening a session in a closed section: the section stays closed, with that session shown under it. Only you open or close a section.

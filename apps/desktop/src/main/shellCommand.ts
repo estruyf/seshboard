@@ -14,6 +14,11 @@ export const SHELL_COMMAND_NAMES = ['seshboard', 'sesh', 'switchboard'] as const
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''));
 /** In every script Seshboard writes, so it can tell its own from another program's file with the same name. */
 const MARKER = 'Written by Seshboard (Settings › General › Shell command), which updates or removes it.';
+/**
+ * The marker of the scripts written before the rename to Seshboard. They open Switchboard.app, which is gone after the
+ * update, so they are Seshboard's own, to replace or remove, never another program's.
+ */
+const FORMER_MARKERS = ['Written by Switchboard (Settings › General › Shell command), which updates or removes it.'];
 
 /** Where the commands go: a folder on the PATH, or (Windows) one Seshboard adds to the user's PATH. */
 export function shellCommandDir(platform: string, places: { home: string; userData: string }): string {
@@ -98,7 +103,7 @@ export function readCommandFile(file: string, expected: string): 'missing' | 'cu
     return 'missing';
   }
   if (text === expected) return 'current';
-  return text.includes(MARKER) ? 'outdated' : 'taken';
+  return [MARKER, ...FORMER_MARKERS].some((marker) => text.includes(marker)) ? 'outdated' : 'taken';
 }
 
 /** Where to install and what each file holds. */

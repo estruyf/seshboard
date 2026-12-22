@@ -110,6 +110,18 @@ describe.runIf(posix)('install and remove', () => {
     expect((await readShellCommand(plan)).status).toBe('missing');
   });
 
+  it('replaces the scripts Switchboard wrote before the rename, which open an app that is gone', async () => {
+    mkdirSync(dir, { recursive: true });
+    const before = (name: string) =>
+      `#!/bin/sh\n# ${name}: opens New session in Switchboard for a folder, the current one by default (${name} .).\n# Written by Switchboard (Settings › General › Shell command), which updates or removes it.\nexec open -a '/Applications/Switchboard.app' "switchboard://new-session?cwd=$cwd"\n`;
+    for (const name of ['seshboard', 'sesh', 'switchboard']) writeFileSync(join(dir, name), before(name));
+    const plan = shellCommandPlan('linux', dir, '/opt/Seshboard/seshboard');
+    expect(await readShellCommand(plan)).toEqual({ status: 'outdated', names: ['seshboard', 'sesh', 'switchboard'], dir, taken: [] });
+    await installShellCommand(plan, false);
+    expect((await readShellCommand(plan)).status).toBe('installed');
+    expect(readFileSync(join(dir, 'sesh'), 'utf8')).not.toContain('Switchboard');
+  });
+
   it('skips a name another program has (the tmux tool sesh) and installs the others', async () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'sesh'), '#!/bin/sh\necho tmux sessions\n');
