@@ -9,7 +9,7 @@ import type { ProviderFiles } from '../providers/provider.ts';
 import { coalesce } from '../util/coalesce.ts';
 
 /** What the index derives from disk; user flags are added on the way out (see `decorate`). */
-type RawSummary = Omit<SessionSummary, 'pinned' | 'archivedAt' | 'restoredAt' | 'viewedAt' | 'unread' | 'inApp' | 'parentId' | 'startedBy' | 'startedByAgent' | 'startedByCompanion'>;
+type RawSummary = Omit<SessionSummary, 'pinned' | 'archivedAt' | 'restoredAt' | 'viewedAt' | 'unread' | 'inApp' | 'parentId' | 'startedBy' | 'assignedTo' | 'startedByAgent' | 'startedByCompanion'>;
 
 interface Flags {
   pinned: boolean;
@@ -92,6 +92,8 @@ export interface SessionIndexOptions {
   parentOf?: (sessionId: string) => string | null;
   /** The paired device that started it from afar (`SessionSummary.startedBy`); null when it was started here. */
   startedBy?: (sessionId: string) => string | null;
+  /** The paired device that added it to its own sessions (`SessionSummary.assignedTo`). */
+  assignedTo?: (sessionId: string) => string | null;
   /** The session on that device whose agent started it (`SessionSummary.startedByAgent`). */
   startedByAgent?: (sessionId: string) => string | null;
   /**
@@ -273,7 +275,7 @@ export class SessionIndex {
     const news = this.options.companionNews?.(raw.id) ?? null;
     const cardUnread = news !== null && news.at > seen;
     const card = cardUnread ? { companionNews: (news.decisionAt ?? 0) > seen ? ('decision' as const) : ('new' as const), ...(turnUnread ? {} : { unreadCardOnly: true }) } : {};
-    return { ...raw, ...flags, ...card, mergedPr, unread: turnUnread || cardUnread, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
+    return { ...raw, ...flags, ...card, mergedPr, unread: turnUnread || cardUnread, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null, assignedTo: this.options.assignedTo?.(raw.id) ?? null, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
   }
 
   /** The transcript file behind a session, when known. */

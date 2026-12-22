@@ -76,6 +76,8 @@ export const SessionSummary = z.object({
    * left out: started here. Inherited from the session or run it sits under.
    */
   startedBy: z.string().max(200).nullable().optional(),
+  /** The paired device that added it to its own sessions (Add to my sessions there), by its name: its row shows it before `startedBy`. Inherited as that is. */
+  assignedTo: z.string().max(200).nullable().optional(),
   /** The session on that device whose agent started it (#419, start_session with computer), by its id there; null when a person did. */
   startedByAgent: z.string().max(200).nullable().optional(),
   /**

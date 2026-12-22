@@ -47,6 +47,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Add to my sessions shows your name on the other computer too.** Its sidebar now names your device on that session, as it does for one you started there. **Remove from my sessions** takes the name off again. Both computers need this version, and the other one has to be connected.
 - **`sesh .` works again after the rename.** The shell commands that Switchboard installed still opened Switchboard.app, and Settings said they belonged to another program. **Settings › General › Shell command** now offers to update them so they open Seshboard.
 - **Swipe to reply works on an iPhone.** A swipe to the right on a message often scrolled the list instead and didn't reply. The message now follows your finger, the list stays put under it, and the arrow grows once letting go replies. The same goes for Detailed.
 - **Going back to a companion on your phone always shows its chat.** Back from a companion you picked in the menu could show the session you had open before. A companion's Simple chat could also turn into the plain session view while its computer was out of reach, such as after your phone had been locked. The phone now remembers your companions, goes back from their sessions to their chat, and opens it where you left it.

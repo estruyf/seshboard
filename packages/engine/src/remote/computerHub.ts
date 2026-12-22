@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   AGENT_COMPUTER_METHODS,
   REMOTE_FEATURE_SEND_REOPENS,
+  REMOTE_FEATURE_SET_MINE,
   REMOTE_FEATURE_AGENTS_PEER,
   fromBase64Url,
   type AgentLevel,
@@ -208,11 +209,17 @@ export class ComputerHub {
 
   /**
    * Adds a session there to mine here, or takes it out: someone else started it, but it works on your task. A sub-session
-   * of one that is mine stays mine through its parent (`isMine`).
+   * of one that is mine stays mine through its parent (`isMine`). That computer hears of it, so its own row names this one.
    */
   setMine(id: string, sessionId: string, mine: boolean): void {
     if (!this.store.list().some((c) => c.id === id)) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
     if (mine ? this.store.addMine(id, sessionId) : this.store.dropMine(id, sessionId)) this.changed();
+    const entry = this.links.get(id);
+    // shortcut: a computer that is away (or older) never hears of it, keep it for its next connection when that is missed.
+    if (entry?.state.kind !== 'connected' || !entry.state.features.includes(REMOTE_FEATURE_SET_MINE)) return;
+    entry.link.call('session.setMine', { sessionId, mine }).catch((error: Error) => {
+      if (!this.stopped) this.options.log('warn', `Other computers: couldn't tell ${this.nameOf(id)} whose session it is: ${error.message}`);
+    });
   }
 
   /**

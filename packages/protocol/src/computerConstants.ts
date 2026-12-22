@@ -59,6 +59,7 @@ export const COMPUTER_METHODS = [
   'session.askThreads',
   'session.markRead',
   'session.markUnread',
+  'session.setMine',
   'session.setFlags',
   'session.setModel',
   'session.setEffort',

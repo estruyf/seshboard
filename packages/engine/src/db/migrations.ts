@@ -1711,4 +1711,13 @@ export const migrations: readonly string[] = [
     SELECT session_id FROM transcript_fts WHERE transcript_fts MATCH 'text : "this session is being continued from a previous conversation"' AND role = 'user'
   );
   `,
+  // v122: which paired device added a session (or a pipeline run) here to its own sessions, so its row says whose it is.
+  // Apart from `remote_session_origins`, which also decides what agents may do. Nothing else has it: keep it.
+  `
+  CREATE TABLE remote_session_assignees (
+    session_id  TEXT PRIMARY KEY,
+    device_id   TEXT NOT NULL,
+    device_name TEXT NOT NULL
+  );
+  `,
 ];

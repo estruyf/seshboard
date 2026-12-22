@@ -2388,7 +2388,7 @@
     },
     {
       "id": "feature:computer-add-mine",
-      "name": "Me on your sessions on a paired computer, Add to my sessions and Remove from my sessions in a session's menu, and who started a session here from another device",
+      "name": "Me on your sessions on a paired computer, Add to my sessions and Remove from my sessions in a session's menu, and who started a session here from another device or added it to their sessions",
       "page": "other-computers"
     },
     {

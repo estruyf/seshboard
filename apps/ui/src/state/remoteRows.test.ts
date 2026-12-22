@@ -368,6 +368,8 @@ describe('Mine and All on a shared computer', () => {
     expect(startedByOf({ startedBy: null }, mystic)).toBe('another device');
     expect(startedByOf({ startedBy: null }, shared)).toBe('mystic');
     expect(startedByOf({ startedBy: 'Sarah’s iPhone' }, mystic)).toBe('Sarah’s iPhone');
+    // Someone else added it to their sessions: theirs, whoever started it.
+    expect(startedByOf({ startedBy: 'Sarah’s iPhone', assignedTo: 'Dmitriy' }, mystic)).toBe('Dmitriy');
   });
 
   it('leaves the others’ sessions out of the sections, without a word about them', () => {

@@ -99,6 +99,7 @@ describe('the remote contracts', () => {
       'session.send',
       'session.setEffort',
       'session.setFlags',
+      'session.setMine',
       'session.setModel',
       'session.setPermissionMode',
       'session.stopTask',

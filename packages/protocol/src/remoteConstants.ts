@@ -90,6 +90,9 @@ export const REMOTE_FEATURE_THEME = 'theme';
  */
 export const REMOTE_FEATURE_STARTED_BY = 'sessions.startedBy';
 
+/** In `hello`'s `features`: `session.setMine` answers, so Add to my sessions names the calling device there too. */
+export const REMOTE_FEATURE_SET_MINE = 'session.setMine';
+
 /**
  * In `hello`'s `features`: `app.update.get`, `app.update.check`, `app.update.install` and `app.update.cancel` answer
  * and `app.update.changed` follows, so Seshboard on another paired computer can update Seshboard there (never a phone).

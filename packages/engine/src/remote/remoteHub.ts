@@ -357,6 +357,8 @@ export interface RemoteHubOptions {
   markRead(sessionId: string): void;
   /** Unread again, as before it was read: Undo after Mark as read. */
   markUnread(sessionId: string): void;
+  /** A device added it to its own sessions or took it out: its row here names another device now (`assignedTo`). */
+  assigned(sessionId: string): void;
   /** Done stops a turn that still goes on first, so it may take a moment. */
   setFlags(sessionId: string, flags: { pinned?: boolean; archived?: boolean }): void | Promise<void>;
   setModel(sessionId: string, model: string | null): Promise<void>;
@@ -1209,14 +1211,16 @@ export class RemoteHub {
   private list(): RemoteSessions {
     const projectNames = this.projectNames();
     const runs = this.options.pipelines?.runs();
-    const starters = this.origins.starters(new Map(this.devices.list().map((d) => [d.id, d.name])));
+    const names = new Map(this.devices.list().map((d) => [d.id, d.name]));
+    const starters = this.origins.starters(names);
+    const assignees = this.origins.assignees(names);
     const triggers = this.options.triggerSessions?.();
     const orchestrators = this.options.orchestrators?.();
     const started = this.options.startedChildren?.();
     const companions = this.options.companions?.list();
     const links = this.options.links?.();
     const looseEnds = this.options.looseEnds?.();
-    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions, catchUp: (id: string) => this.options.catchUp(id), ...(this.options.companions?.seen ? { companionSeen: (id: string) => this.options.companions!.seen!(id) } : {}) } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(looseEnds ? { looseEnds } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
+    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, assignees, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions, catchUp: (id: string) => this.options.catchUp(id), ...(this.options.companions?.seen ? { companionSeen: (id: string) => this.options.companions!.seen!(id) } : {}) } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(looseEnds ? { looseEnds } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
   }
 
   /** The sessions in Done, which a phone may list and reopen (nothing else). */
@@ -1739,6 +1743,14 @@ export class RemoteHub {
       'session.markUnread': ({ sessionId }) => {
         this.checkSession(sessionId);
         this.options.markUnread(sessionId);
+        this.sessionsChanged();
+        return {};
+      },
+      'session.setMine': ({ sessionId, mine }) => {
+        // A run row's run too: its steps say whose they are.
+        if (!this.list().runs?.some((r) => r.run.id === sessionId)) this.checkSession(sessionId);
+        this.origins.setMine(sessionId, device, mine);
+        this.options.assigned(sessionId);
         this.sessionsChanged();
         return {};
       },

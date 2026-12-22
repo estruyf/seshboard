@@ -10,7 +10,7 @@ export const SESSION_ORIGINS_MAX = 2_000;
  * on this computer itself has none. An agent's start on another computer (#419) also keeps the session that asked.
  */
 export class SessionOrigins {
-  private readonly statements: Record<'all' | 'one' | 'add' | 'trim', StatementSync>;
+  private readonly statements: Record<'all' | 'one' | 'add' | 'trim' | 'assignees' | 'assign' | 'unassign', StatementSync>;
 
   constructor(
     db: DatabaseSync,
@@ -21,6 +21,9 @@ export class SessionOrigins {
       one: db.prepare('SELECT device_id, device_name, agent_session_id, agent_title FROM remote_session_origins WHERE session_id = ?'),
       add: db.prepare('INSERT OR REPLACE INTO remote_session_origins (session_id, device_id, device_name, started_at, agent_session_id, agent_title) VALUES (?, ?, ?, ?, ?, ?)'),
       trim: db.prepare('DELETE FROM remote_session_origins WHERE rowid NOT IN (SELECT rowid FROM remote_session_origins ORDER BY started_at DESC, rowid DESC LIMIT ?)'),
+      assignees: db.prepare('SELECT session_id, device_id, device_name FROM remote_session_assignees'),
+      assign: db.prepare('INSERT OR REPLACE INTO remote_session_assignees (session_id, device_id, device_name) VALUES (?, ?, ?)'),
+      unassign: db.prepare('DELETE FROM remote_session_assignees WHERE session_id = ? AND device_id = ?'),
     };
   }
 
@@ -44,6 +47,18 @@ export class SessionOrigins {
     const rows = this.statements.all.all() as unknown as Array<{ session_id: string; device_id: string; device_name: string; agent_title: string | null }>;
     return new Map(rows.map((row) => [row.session_id, agentStarter(names.get(row.device_id) ?? row.device_name, row.agent_title)]));
   }
+
+  /** A device added this session or run to its own (the last one to do so is named), or took it out: only its own name goes. */
+  setMine(sessionId: string, device: { id: string; name: string }, mine: boolean): void {
+    if (mine) this.statements.assign.run(sessionId, device.id, device.name);
+    else this.statements.unassign.run(sessionId, device.id);
+  }
+
+  /** The device that added each session to its own, by session id, named as `starters` does. */
+  assignees(names: ReadonlyMap<string, string>): Map<string, string> {
+    const rows = this.statements.assignees.all() as unknown as Array<{ session_id: string; device_id: string; device_name: string }>;
+    return new Map(rows.map((row) => [row.session_id, names.get(row.device_id) ?? row.device_name]));
+  }
 }
 
 /** How far up a session's parents the device is looked for: a pipeline's step under its run, a sub-session's sub-session. */
@@ -61,6 +76,16 @@ export function agentStarterId(db: DatabaseSync): (sessionId: string) => string 
 
 export function deviceStarter(db: DatabaseSync, parentOf: (id: string) => string | null | undefined): (sessionId: string) => string | null {
   const one = db.prepare('SELECT COALESCE(d.name, o.device_name) AS name, o.agent_title AS agentTitle FROM remote_session_origins o LEFT JOIN remote_devices d ON d.id = o.device_id WHERE o.session_id = ?');
+  return nearestDevice(one, parentOf);
+}
+
+/** The paired device that added a session here to its own, for `SessionSummary.assignedTo`: looked up as `deviceStarter` does. */
+export function deviceAssignee(db: DatabaseSync, parentOf: (id: string) => string | null | undefined): (sessionId: string) => string | null {
+  const one = db.prepare('SELECT COALESCE(d.name, a.device_name) AS name, NULL AS agentTitle FROM remote_session_assignees a LEFT JOIN remote_devices d ON d.id = a.device_id WHERE a.session_id = ?');
+  return nearestDevice(one, parentOf);
+}
+
+function nearestDevice(one: StatementSync, parentOf: (id: string) => string | null | undefined): (sessionId: string) => string | null {
   return (sessionId) => {
     let id: string | null | undefined = sessionId;
     for (let depth = 0; id && depth <= PARENT_DEPTH; depth++) {

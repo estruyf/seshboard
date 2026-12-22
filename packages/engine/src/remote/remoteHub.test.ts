@@ -256,6 +256,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     markRead: (sessionId) => void calls.push(`read ${sessionId}`),
     markUnread: (sessionId) => void calls.push(`unread ${sessionId}`),
+    assigned: (sessionId) => void calls.push(`assigned ${sessionId}`),
     setFlags: options.setFlags ?? ((sessionId, flags) => void calls.push(`flags ${sessionId} ${JSON.stringify(flags)}`)),
     setModel: async (sessionId, model) => void calls.push(`model ${sessionId} ${model}`),
     setEffort: async (sessionId, effort) => void calls.push(`effort ${sessionId} ${effort}`),
@@ -1149,6 +1150,20 @@ describe('Remote hub', () => {
     expect(heard[1]).not.toHaveProperty('root');
     await remote.call('projects.cancelClone', { jobId: 'j1' });
     expect(calls.filter((c) => c.startsWith('clone') || c.startsWith('cancel'))).toEqual([expect.stringMatching(/^clone remote:[^:]+:j1 https:\/\/github.com\/o\/n n$/), expect.stringMatching(/^cancel remote:[^:]+:j1$/)]);
+  });
+
+  it('names a device on the session it added to its own, until it takes it out', async () => {
+    const { hub, port, on, calls } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const assignedTo = async () => (await remote.call('sessions.list', {})).sessions.find((s) => s.id === SESSION)!.assignedTo;
+    expect(await assignedTo()).toBeUndefined();
+    await remote.call('session.setMine', { sessionId: SESSION, mine: true });
+    expect(await assignedTo()).toBe(hub.status().devices[0]!.name);
+    await remote.call('session.setMine', { sessionId: SESSION, mine: false });
+    expect(await assignedTo()).toBeUndefined();
+    expect(calls).toEqual([`assigned ${SESSION}`, `assigned ${SESSION}`]);
+    await expect(remote.call('session.setMine', { sessionId: HIDDEN, mine: true })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('marks read, archives, and changes the model, effort and mode only of sessions in the list', async () => {

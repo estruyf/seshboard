@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openCacheDatabase } from '../db/database.ts';
 import { CompanionStore, companionStarterOf } from '../companions/companionStore.ts';
-import { agentStarterId, deviceStarter, SESSION_ORIGINS_MAX, SessionOrigins } from './sessionOrigins.ts';
+import { agentStarterId, deviceAssignee, deviceStarter, SESSION_ORIGINS_MAX, SessionOrigins } from './sessionOrigins.ts';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
@@ -49,6 +49,23 @@ describe('SessionOrigins', () => {
     expect(deviceStarter(db, () => null)('s1')).toBe('“Nova” on DESKTOP-1');
     expect(companionStarterOf(db)('s1')).toBeNull();
     expect(store.sessionsOf('c1').map((s) => s.sessionId)).toEqual(['mine']);
+  });
+
+  it('names the device that added a session to its own, without touching who started it', () => {
+    const db = tempDb();
+    db.prepare('INSERT INTO remote_devices (id, name, public_key, created_at) VALUES (?, ?, ?, ?)').run('mac', 'Senne’s MacBook', 'key', 1);
+    const origins = new SessionOrigins(db);
+    const assignee = deviceAssignee(db, (id) => (id === 'step' ? 's1' : null));
+    origins.add('s1', { id: 'pc', name: 'DESKTOP-1' }, { sessionId: 'a1', title: 'Windows login fix' });
+    origins.setMine('s1', { id: 'mac', name: 'MacBook' }, true);
+    expect([assignee('s1'), assignee('step'), assignee('here')]).toEqual(['Senne’s MacBook', 'Senne’s MacBook', null]);
+    expect(origins.assignees(new Map())).toEqual(new Map([['s1', 'MacBook']]));
+    expect(origins.agentOf('s1')?.deviceId).toBe('pc');
+    // Another device can't take this one's name off.
+    origins.setMine('s1', { id: 'pc', name: 'DESKTOP-1' }, false);
+    expect(assignee('s1')).toBe('Senne’s MacBook');
+    origins.setMine('s1', { id: 'mac', name: 'MacBook' }, false);
+    expect(assignee('s1')).toBeNull();
   });
 
   it('keeps only the most recent', () => {

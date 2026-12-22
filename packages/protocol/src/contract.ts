@@ -2326,7 +2326,7 @@ export const contract = {
     },
     /**
      * Adds a session (or a run row's run) on a paired computer to mine here (`Computer.mineHere`, `isMine`), or takes it
-     * out again: someone else started it there, but it works on your task. Only this app's view changes.
+     * out again: someone else started it there, but it works on your task. That computer names this one on it, when connected.
      */
     'computers.setMine': {
       params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), mine: z.boolean() }),

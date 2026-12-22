@@ -21,6 +21,7 @@ const SESSION_COLUMNS: ReadonlyArray<readonly [table: string, column: string]> =
   ['session_prs', 'session_id'],
   ['session_github', 'session_id'],
   ['remote_session_origins', 'session_id'],
+  ['remote_session_assignees', 'session_id'],
   ['remote_started_sessions', 'session_id'],
   ['limit_resumes', 'session_id'],
   // A pinned browser tab's owner is a session id (or the shared owner, which no session has).

@@ -284,7 +284,7 @@ import { CompanionHub } from './companion/companionHub.ts';
 import { companionSessions, companionStatus } from './companion/companionSessions.ts';
 import { remoteAutomation } from './remote/remoteAutomation.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
-import { agentStarterId, deviceStarter } from './remote/sessionOrigins.ts';
+import { agentStarterId, deviceAssignee, deviceStarter } from './remote/sessionOrigins.ts';
 import { AgentAccess } from './remote/agentAccess.ts';
 import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { AgentLinks } from './orchestrator/agentLinks.ts';
@@ -1057,6 +1057,7 @@ export function createEngine(options: EngineOptions): Engine {
     isContinued: (id) => continued.has(id),
     parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
     startedBy: deviceStarter(cache.db, (id) => runStore.parentOf(id)),
+    assignedTo: deviceAssignee(cache.db, (id) => runStore.parentOf(id)),
     startedByAgent: agentStarterId(cache.db),
     startedByCompanion: companionStarterOf(cache.db),
     companionNews: companionNewsOf(cache.db),
@@ -5055,6 +5056,8 @@ export function createEngine(options: EngineOptions): Engine {
       },
       markRead: (sessionId) => sessions.markViewed(sessionId),
       markUnread: (sessionId) => sessions.markUnviewed(sessionId),
+      // What sits under it says the same name.
+      assigned: (sessionId) => sessions.republishMany([sessionId, ...sessions.snapshot().sessions.filter((s) => s.parentId === sessionId).map((s) => s.id)]),
       setFlags: async (sessionId, flags) => {
         // The phone asked before: a stop that fails still marks it done.
         if (flags.archived === true) await stopBeforeDone(sessionId, hosts, () => catchUp.interrupt(sessionId)).catch((e: Error) => log('warn', `Done from another device: stopping ${sessionId} failed: ${e.message}`));
