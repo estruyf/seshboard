@@ -1726,8 +1726,8 @@ export function createEngine(options: EngineOptions): Engine {
       companions.sessionIdChanged(from, to);
       if (moved) runner?.sessionMoved(from, to, runIds);
       if (limitsMoved) limits.sessionMoved(from, to);
-      // The device it belongs to moved along: the old row stops naming it.
-      if (moved) sessions.republish(from);
+      // The device it belongs to moved along: the old row, and a fork of it, stop naming it.
+      if (moved) sessions.republishWithChildren([from]);
       signIns.moved(from, to);
       // The pin and the name go with the conversation: the old transcript stays listed without them, so the sidebar has
       // no twin. Last, and apart: a write that fails must not undo what moved above.
@@ -5058,8 +5058,7 @@ export function createEngine(options: EngineOptions): Engine {
       },
       markRead: (sessionId) => sessions.markViewed(sessionId),
       markUnread: (sessionId) => sessions.markUnviewed(sessionId),
-      // What sits under it says the same name.
-      assigned: (sessionId) => sessions.republishMany([sessionId, ...sessions.snapshot().sessions.filter((s) => s.parentId === sessionId).map((s) => s.id)]),
+      assigned: (sessionIds) => sessions.republishWithChildren(sessionIds),
       setFlags: async (sessionId, flags) => {
         // The phone asked before: a stop that fails still marks it done.
         if (flags.archived === true) await stopBeforeDone(sessionId, hosts, () => catchUp.interrupt(sessionId)).catch((e: Error) => log('warn', `Done from another device: stopping ${sessionId} failed: ${e.message}`));

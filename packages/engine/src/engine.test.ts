@@ -150,6 +150,8 @@ describe('engine over a MessagePort', () => {
   });
 
   it('names the other computer on a session here that it added to its own, and on what sits under it', async () => {
+    // A Windows runner can stall for half a minute (vitest.config).
+    const WAIT = 40_000;
     const FORK = '44444444-4444-4444-8444-444444444444';
     // Recent, so the host lists them for its paired computers.
     const at = Date.now();
@@ -167,30 +169,37 @@ describe('engine over a MessagePort', () => {
     // They ran in a terminal: All in the sidebar, so other computers get them too.
     await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
     const nameHere = async () => (await host.client.call('sessions.list', {})).sessions.filter((s) => s.id === SESSION_ID || s.id === FORK).map((s) => s.assignedTo);
-    await until(async () => (await nameHere()).length === 2);
+    await until(async () => (await nameHere()).length === 2, WAIT);
     const probe = createServer().listen(0, '127.0.0.1');
     await once(probe, 'listening');
     const { port } = probe.address() as { port: number };
     await new Promise((done) => probe.close(done));
     await host.client.call('remote.configure', { enabled: true, port });
-    await until(async () => (await host.client.call('remote.status', {})).address !== null);
+    await until(async () => (await host.client.call('remote.status', {})).address !== null, WAIT);
     host.client.on('remote.changed', ({ pairing }) => void (pairing?.request && host.client.call('remote.pair.decide', { requestId: pairing.request.id, allow: true }).catch(() => {})));
     await mine.client.call('computers.add', { link: (await host.client.call('remote.pair.start', {})).url });
     const computer = async () => (await mine.client.call('computers.status', {})).computers[0];
-    await until(async () => (await computer())?.state === 'connected');
+    await until(async () => (await computer())?.state === 'connected', WAIT);
     const { id } = (await computer())!;
     const name = (await host.client.call('remote.status', {})).devices[0]!.name;
     /** What the host's open windows were told last, by session. */
     const told = new Map<string, string | null | undefined>();
     host.client.on('sessions.changed', ({ upserted }) => upserted.forEach((s) => told.set(s.id, s.assignedTo)));
 
+    const rowsSay = (whose: string | null) => until(async () => told.get(SESSION_ID) === whose && told.get(FORK) === whose, WAIT);
     await mine.client.call('computers.setMine', { id, sessionId: SESSION_ID, mine: true });
-    await until(async () => told.get(SESSION_ID) === name && told.get(FORK) === name);
+    await rowsSay(name);
     expect(await nameHere()).toEqual([name, name]);
+    // Unpaired it is nobody's, and paired again the rows say so by themselves.
+    await host.client.call('remote.revoke', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id });
+    await rowsSay(null);
+    await mine.client.call('computers.add', { link: (await host.client.call('remote.pair.start', {})).url });
+    await rowsSay(name);
+    await until(async () => (await computer())?.state === 'connected', WAIT);
     await mine.client.call('computers.setMine', { id, sessionId: SESSION_ID, mine: false });
-    await until(async () => told.get(SESSION_ID) === null && told.get(FORK) === null);
+    await rowsSay(null);
     expect(await nameHere()).toEqual([null, null]);
-  }, 20_000);
+  }, 120_000);
 
   it('reports system info', async () => {
     const { client, dataDir } = connect();

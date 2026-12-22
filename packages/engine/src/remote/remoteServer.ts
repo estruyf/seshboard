@@ -124,6 +124,8 @@ export interface RemoteServerOptions {
   log(level: 'info' | 'warn' | 'error', message: string): void;
   /** A phone connected or went away. */
   onConnections?(connections: RemoteConnection[]): void;
+  /** A device was paired, maybe one that was before (the same key). */
+  onPaired?(deviceId: string): void;
   /** An address started or stopped waiting after refused attempts (`blocked()` changed). */
   onBlocked?(): void;
   /** How long a new socket may take to send its first frame (default 5 s). */
@@ -486,6 +488,7 @@ export class RemoteServer {
         }
         const device = this.options.devices.add(name, phoneKey, kind);
         this.options.log('info', `Remote: paired ${name}`);
+        this.options.onPaired?.(device.id);
         return { deviceId: device.id };
       },
     });

@@ -275,7 +275,7 @@ export class SessionIndex {
     const news = this.options.companionNews?.(raw.id) ?? null;
     const cardUnread = news !== null && news.at > seen;
     const card = cardUnread ? { companionNews: (news.decisionAt ?? 0) > seen ? ('decision' as const) : ('new' as const), ...(turnUnread ? {} : { unreadCardOnly: true }) } : {};
-    const parentId = this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null;
+    const parentId = this.parentIdOf(raw);
     // One level up, as `isMine` and the list other computers get (`remoteSessions`), so they all name the same device.
     const assignedTo = this.options.assignedTo?.(raw.id) ?? (parentId ? this.options.assignedTo?.(parentId) : null) ?? null;
     return { ...raw, ...flags, ...card, mergedPr, unread: turnUnread || cardUnread, inApp, parentId, startedBy: this.options.startedBy?.(raw.id) ?? null, assignedTo, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
@@ -477,6 +477,17 @@ export class SessionIndex {
   /** Sends sessions again in one change (their parents changed). */
   republishMany(sessionIds: readonly string[]): void {
     this.publish(this.known(sessionIds), []);
+  }
+
+  /** As `republishMany`, with the sessions directly under them: what they inherit (`assignedTo`) changed too. */
+  republishWithChildren(sessionIds: readonly string[]): void {
+    const ids = new Set(sessionIds);
+    const summaries = [...this.entries.values()].map((e) => e.summary).filter((s) => ids.has(s.id) || ids.has(this.parentIdOf(s) ?? ''));
+    if (summaries.length) this.publish(summaries, []);
+  }
+
+  private parentIdOf(raw: RawSummary): string | null {
+    return this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null;
   }
 
   /** Sends a session again after something `decorate` reads changed (flags, continued). */

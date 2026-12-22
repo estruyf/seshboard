@@ -256,7 +256,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     markRead: (sessionId) => void calls.push(`read ${sessionId}`),
     markUnread: (sessionId) => void calls.push(`unread ${sessionId}`),
-    assigned: (sessionId) => void calls.push(`assigned ${sessionId}`),
+    assigned: (sessionIds) => void calls.push(`assigned ${sessionIds.join()}`),
     setFlags: options.setFlags ?? ((sessionId, flags) => void calls.push(`flags ${sessionId} ${JSON.stringify(flags)}`)),
     setModel: async (sessionId, model) => void calls.push(`model ${sessionId} ${model}`),
     setEffort: async (sessionId, effort) => void calls.push(`effort ${sessionId} ${effort}`),

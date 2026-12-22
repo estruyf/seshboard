@@ -357,8 +357,8 @@ export interface RemoteHubOptions {
   markRead(sessionId: string): void;
   /** Unread again, as before it was read: Undo after Mark as read. */
   markUnread(sessionId: string): void;
-  /** A device added it to its own sessions or took it out: its row here names another device now (`assignedTo`). */
-  assigned(sessionId: string): void;
+  /** Whose these sessions are changed: their rows here, and what sits under them, name another device now (`assignedTo`). */
+  assigned(sessionIds: readonly string[]): void;
   /** Done stops a turn that still goes on first, so it may take a moment. */
   setFlags(sessionId: string, flags: { pinned?: boolean; archived?: boolean }): void | Promise<void>;
   setModel(sessionId: string, model: string | null): Promise<void>;
@@ -601,6 +601,7 @@ export class RemoteHub {
       cloudflare: () => this.settings.tunnel === 'cloudflare',
       log: this.log,
       handlers: (device, features) => this.handlers(device, features),
+      onPaired: (deviceId) => this.assigneeChanged(deviceId),
       onConnections: () => {
         // The last phone went away: the next one asks for the list (`automation.get`), so what was sent last says nothing.
         if (this.server.connectionCount() === 0) this.lastAutomation = '';
@@ -692,11 +693,15 @@ export class RemoteHub {
     this.assigneeChanged(deviceId);
   }
 
-  /** A device has another name now, or none: the sessions it added to its own say so. */
+  /**
+   * A device has another name now, or none, or is back: the sessions it added to its own say so. One that expired
+   * (`DEVICE_EXPIRY_MS`) stays on a row until that row is next sent.
+   */
   private assigneeChanged(deviceId: string): void {
     const ids = this.origins.assignedBy(deviceId);
-    for (const id of ids) this.options.assigned(id);
-    if (ids.length) this.sessionsChanged();
+    if (!ids.length) return;
+    this.options.assigned(ids);
+    this.sessionsChanged();
   }
 
   /** Unblock in Settings › Remote: addresses waiting after refused attempts may try again now, as after a restart. */
@@ -1758,7 +1763,7 @@ export class RemoteHub {
         // A run row's run too: its steps say whose they are.
         if (!this.list().runs?.some((r) => r.run.id === sessionId)) this.checkSession(sessionId);
         this.origins.setMine(sessionId, device.id, mine);
-        this.options.assigned(sessionId);
+        this.options.assigned([sessionId]);
         this.sessionsChanged();
         return {};
       },
