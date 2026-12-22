@@ -424,6 +424,8 @@ function sendEngineSettings(prefs: Preferences): void {
   engine?.sendStanding({ type: 'chrome', enabled: prefs.chrome });
   // Settings › Conversation › Let the agent mark its key sentences, in Skim only: sessions started or resumed from now on.
   engine?.sendStanding({ type: 'skimMarks', enabled: asksSkimMarks(prefs) });
+  // Settings › Conversation › Highlights in replies: what sessions started or resumed from now on get, and what Seshboard acts on.
+  engine?.sendStanding({ type: 'highlights', settings: prefs.replyHighlights, profiles: prefs.replyHighlightProfiles });
   // Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text.
   engine?.sendStanding({ type: 'showThinking', enabled: prefs.showThinking });
   // Settings › Conversation › Answer while working: Claude Code answers a message you send while it works, at once in every session.

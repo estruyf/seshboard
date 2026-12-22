@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createEngine, demoAntigravity, demoCodex, demoCopilot, demoVibe, type DemoUsage, type TrashScope } from '@seshboard/engine';
-import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type OptionalProvider, type BrowserToolResult } from '@seshboard/protocol';
+import { ApiRetry, RemoteAppUpdate, sanitizeHighlightProfiles, sanitizeHighlightSettings, type BrowserToolRequest, type OptionalProvider, type BrowserToolResult } from '@seshboard/protocol';
 import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, sanitizeHelperModel, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
@@ -330,6 +330,12 @@ process.parentPort.on('message', (event) => {
   // Settings › Conversation › Let the agent mark its key sentences.
   if (data?.type === 'skimMarks') {
     engine.setSkimMarks((data as { enabled?: unknown }).enabled === true);
+    return;
+  }
+  // Settings › Conversation › Highlights in replies.
+  if (data?.type === 'highlights') {
+    const { settings, profiles } = data as { settings?: unknown; profiles?: unknown };
+    engine.setHighlights(sanitizeHighlightSettings(settings), sanitizeHighlightProfiles(profiles));
     return;
   }
   // Settings › Conversation › Show thinking.

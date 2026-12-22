@@ -5,6 +5,10 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import {
   SKIM_MARKS_PROMPT,
+  DEFAULT_HIGHLIGHT_SETTINGS,
+  highlightInstructions,
+  highlightInstructionsFor,
+  type HighlightSettings,
   tooOldProblem,
   capMode,
   ORCHESTRATOR_TOKEN_ENV,
@@ -611,6 +615,11 @@ export interface Engine {
   setChrome(enabled: boolean): void;
   /** Settings › Conversation › Let the agent mark its key sentences: for sessions started or resumed from now on. */
   setSkimMarks(enabled: boolean): void;
+  /**
+   * Settings › Conversation › Highlights in replies: the blocks, the cap and the profiles that get them. Sessions started
+   * or resumed from now on get the text; finished turns are read for the blocks Seshboard acts on.
+   */
+  setHighlights(settings: HighlightSettings, profiles: string[] | null): void;
   /** Settings › Conversation › Show thinking: Claude Code sessions started or resumed from now on send their thinking as text. */
   setShowThinking(enabled: boolean): void;
   /** Settings › Conversation › Answer while working: in running Claude Code sessions too. */
@@ -2699,6 +2708,10 @@ export function createEngine(options: EngineOptions): Engine {
   /** Other providers' sessions (GitHub Copilot), run through their drivers, reporting like Claude Code's hosts. */
   /** Main sends Settings › Conversation › Let the agent mark its key sentences (on only in Skim) at start and after each change. */
   let skimMarksOn = false;
+  // Settings › Conversation › Highlights in replies (`setHighlights`).
+  let highlightSettings: HighlightSettings = DEFAULT_HIGHLIGHT_SETTINGS;
+  let highlightProfiles: string[] | null = null;
+  let highlightsKey = JSON.stringify([false, null, highlightInstructions(DEFAULT_HIGHLIGHT_SETTINGS)]);
   /** Set once shared memory exists (it needs the memory service): what a Codex or Copilot session gets of the personal memory. */
   let personalMemoryFor: (provider: OptionalProvider) => { text: string; dir: string } | null = () => null;
   const providerHosts = new ProviderHosts({
@@ -2713,7 +2726,7 @@ export function createEngine(options: EngineOptions): Engine {
     turnNoteFor: (cwd) => (companions.ofFolder(cwd) ? (id) => companions.turnNote(id) : undefined),
     systemOutdated: (id, startedWith) => companions.systemOutdated(id, startedWith),
     askerFor: (id) => companions.ofSession(id)?.name ?? null,
-    appendSystem: () => (skimMarksOn ? SKIM_MARKS_PROMPT : null),
+    appendSystem: (profileId) => [skimMarksOn ? SKIM_MARKS_PROMPT : null, highlightInstructionsFor(highlightSettings, highlightProfiles, profileId)].filter(Boolean).join('\n\n') || null,
     profileOf: providerProfileOf,
     // Where it moved to, as for Claude Code's sessions; never a folder that is gone.
     sessionCwd: (id) => liveFolder(id, sessionFolders.get(id) ?? sessions.get(id)?.cwd ?? null),
@@ -8164,6 +8177,15 @@ export function createEngine(options: EngineOptions): Engine {
     setSkimMarks: (enabled) => {
       skimMarksOn = enabled;
       hosts.setSkimMarks(enabled);
+    },
+    setHighlights: (settings, profiles) => {
+      highlightSettings = settings;
+      highlightProfiles = profiles;
+      // Main sends every setting on each change: only a change to what the agents get drops the warm process.
+      const key = JSON.stringify([settings.enabled, profiles, highlightInstructions(settings)]);
+      if (key === highlightsKey) return;
+      highlightsKey = key;
+      hosts.setHighlights((profileId) => highlightInstructionsFor(highlightSettings, highlightProfiles, profileId));
     },
     setShowThinking: (enabled) => hosts.setShowThinking(enabled),
     setMidTurnReplies: (enabled) => hosts.setMidTurnReplies(enabled),

@@ -89,8 +89,8 @@ export interface ProviderHostsDeps {
   links?: { expand(sessionId: string, text: string): string; warm(text: string): Promise<void> };
   /** Keeps what a session showed that its provider doesn't write to its file (`DriverEvents.messages`' `keep`). */
   keepNotes?(sessionId: string, messages: RawSessionMessage[]): void;
-  /** Text for after the provider's own system prompt, at each start and resume (Skim's marks); null for none. */
-  appendSystem?(): string | null;
+  /** Text for after the provider's own system prompt, at each start and resume (Skim's marks, the profile's highlights); null for none. */
+  appendSystem?(profileId: string): string | null;
   /** The personal memory for a provider's sessions (its index and folder), while that provider uses it; null otherwise. */
   personalMemory?(provider: OptionalProvider): { text: string; dir: string } | null;
   /** Seshboard's own throwaway sessions (Ask's forks), which the sidebar never lists. */
@@ -501,7 +501,7 @@ export class ProviderHosts {
 
   /** What goes after the provider's system prompt now, as a start's config. */
   private appended(host?: Host): { appendSystem?: string; instructions?: string } {
-    const text = this.deps.appendSystem?.();
+    const text = host ? this.deps.appendSystem?.(host.adapter.profileId) : null;
     return { ...(text ? { appendSystem: text } : {}), ...(host?.appendSystem ? { instructions: host.appendSystem } : {}) };
   }
 
