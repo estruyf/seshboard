@@ -35,7 +35,7 @@ describe('moveSessionRows', () => {
     db.prepare("INSERT INTO session_prs (session_id, repo, number, url, state, source, seen_at, checked_at) VALUES ('old', 'a/b', 1, 'u', 'open', 's', 1, 1)").run();
     db.prepare("INSERT INTO remote_started_sessions (computer_id, session_id, started_at) VALUES ('c', 'old', 1)").run();
     db.prepare("INSERT INTO remote_session_origins (session_id, device_id, device_name, started_at) VALUES ('old', 'd', 'Phone', 1)").run();
-    db.prepare("INSERT INTO remote_session_assignees (session_id, device_id, device_name) VALUES ('old', 'd', 'Phone')").run();
+    db.prepare("INSERT INTO remote_session_assignees (session_id, device_key, added_at) VALUES ('old', 'k', 1)").run();
     db.prepare("INSERT INTO browser_tabs (id, owner, url, title, position, pinned_at) VALUES ('tab', 'old', 'https://a.test/', 'A', 0, 1), ('shared', 'browser', 'https://b.test/', 'B', 0, 1)").run();
 
     db.prepare("INSERT INTO limit_resumes (session_id, profile_id, at, attempts) VALUES ('old', 'p', 5, 0)").run();

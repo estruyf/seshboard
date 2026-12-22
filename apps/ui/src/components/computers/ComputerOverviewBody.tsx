@@ -186,10 +186,10 @@ function Working({ computerId, session, now }: { computerId: string; session: Re
   );
 }
 
-/** A recent session's row: its state, title, branch, whose it is (Me, or who started it in All) and age. */
+/** A recent session's row: its state, title, branch, whose it is (Me, or in All whose sessions it is in, else who started it) and age. */
 function Recent({ computer, session, scope, now }: { computer: Computer; session: RemoteSession; scope: ComputerScope; now: number }) {
   const status = remoteRowStatus(session, false);
-  // Whose it is: Me for mine, else who started it (only listed in All).
+  // Whose it is: Me for mine, else `startedByOf` (only listed in All).
   const starter = isMine(session.id, session.parentId, computer) ? 'Me' : scope === 'all' ? startedByOf(session, computer) : null;
   return (
     <button type="button" onClick={(e) => openOn(computer.id, session.id, e)} className="flex min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-border/45" data-computer-page-recent={session.id}>

@@ -1057,7 +1057,7 @@ export function createEngine(options: EngineOptions): Engine {
     isContinued: (id) => continued.has(id),
     parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
     startedBy: deviceStarter(cache.db, (id) => runStore.parentOf(id)),
-    assignedTo: deviceAssignee(cache.db, (id) => runStore.parentOf(id)),
+    assignedTo: deviceAssignee(cache.db),
     startedByAgent: agentStarterId(cache.db),
     startedByCompanion: companionStarterOf(cache.db),
     companionNews: companionNewsOf(cache.db),
@@ -1726,6 +1726,8 @@ export function createEngine(options: EngineOptions): Engine {
       companions.sessionIdChanged(from, to);
       if (moved) runner?.sessionMoved(from, to, runIds);
       if (limitsMoved) limits.sessionMoved(from, to);
+      // The device it belongs to moved along: the old row stops naming it.
+      if (moved) sessions.republish(from);
       signIns.moved(from, to);
       // The pin and the name go with the conversation: the old transcript stays listed without them, so the sidebar has
       // no twin. Last, and apart: a write that fails must not undo what moved above.

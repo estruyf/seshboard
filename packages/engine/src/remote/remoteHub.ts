@@ -689,6 +689,14 @@ export class RemoteHub {
   rename(deviceId: string, name: string): void {
     if (!this.devices.rename(deviceId, name)) throw new RpcError('NOT_FOUND', 'That device is no longer paired');
     this.statusChanged();
+    this.assigneeChanged(deviceId);
+  }
+
+  /** A device has another name now, or none: the sessions it added to its own say so. */
+  private assigneeChanged(deviceId: string): void {
+    const ids = this.origins.assignedBy(deviceId);
+    for (const id of ids) this.options.assigned(id);
+    if (ids.length) this.sessionsChanged();
   }
 
   /** Unblock in Settings › Remote: addresses waiting after refused attempts may try again now, as after a restart. */
@@ -715,6 +723,7 @@ export class RemoteHub {
     this.setPush(deviceId, null);
     this.server.disconnect(deviceId);
     this.statusChanged();
+    this.assigneeChanged(deviceId);
   }
 
   /** What one connection is sent: the cards it said it shows, and what else waits for you (`promptsForClient`). */
@@ -1211,9 +1220,8 @@ export class RemoteHub {
   private list(): RemoteSessions {
     const projectNames = this.projectNames();
     const runs = this.options.pipelines?.runs();
-    const names = new Map(this.devices.list().map((d) => [d.id, d.name]));
-    const starters = this.origins.starters(names);
-    const assignees = this.origins.assignees(names);
+    const starters = this.origins.starters(new Map(this.devices.list().map((d) => [d.id, d.name])));
+    const assignees = this.origins.assignees();
     const triggers = this.options.triggerSessions?.();
     const orchestrators = this.options.orchestrators?.();
     const started = this.options.startedChildren?.();
@@ -1749,7 +1757,7 @@ export class RemoteHub {
       'session.setMine': ({ sessionId, mine }) => {
         // A run row's run too: its steps say whose they are.
         if (!this.list().runs?.some((r) => r.run.id === sessionId)) this.checkSession(sessionId);
-        this.origins.setMine(sessionId, device, mine);
+        this.origins.setMine(sessionId, device.id, mine);
         this.options.assigned(sessionId);
         this.sessionsChanged();
         return {};

@@ -78,7 +78,7 @@ import { CompanionsIntro } from './CompanionsIntro.tsx';
 import { useDeviceAnnouncement } from '../remote/ConnectedDevices.tsx';
 import { ComputerChip, useComputerTint } from '../computers/ComputerChip.tsx';
 import { useComputers } from '../../state/computersStore.ts';
-import { filterBySource, isRemoteCompanionChat, markFromOthers, offlineLine, THIS_COMPUTER } from '../../state/remoteRows.ts';
+import { filterBySource, isRemoteCompanionChat, markFromOthers, offlineLine, THIS_COMPUTER, whoseRow } from '../../state/remoteRows.ts';
 import { openRow, useRemoteRowSplit, useRemoteTreeRuns, useShownRowId } from '../../state/useRemoteRows.ts';
 import { ATTENTION_LABEL, waitedText, waitedWords, type AttentionState } from '@seshboard/protocol/client';
 import { oldestRequest, waitingFor as waitOfRow } from '../../state/attention.ts';
@@ -453,7 +453,7 @@ export const SessionRow = memo(function SessionRow({
   const localTrigger = useTriggers((s) => (remote ? null : (s.bySession.get(data.id)?.triggerName ?? null)));
   // Another computer says which of its triggers started it.
   const triggered = remote ? (remote.trigger ?? null) : localTrigger;
-  const starter = remote ? (remote.mine ? 'Me' : (remote.startedBy ?? null)) : (data.summary?.assignedTo ?? data.summary?.startedBy ?? null);
+  const starter = whoseRow(data);
   // A usage limit stopped it: it waits for the limit (or for you to resume), which its second line and tooltip say.
   const limit = useLimits((s) => stoppedBy(s.state, data.id, data.profileId));
   const limitText = limit && status !== 'running' && status !== 'needs-you' ? rowLimitLabel(limit, now) : null;

@@ -10,7 +10,7 @@ export const SESSION_ORIGINS_MAX = 2_000;
  * on this computer itself has none. An agent's start on another computer (#419) also keeps the session that asked.
  */
 export class SessionOrigins {
-  private readonly statements: Record<'all' | 'one' | 'add' | 'trim' | 'assignees' | 'assign' | 'unassign', StatementSync>;
+  private readonly statements: Record<'all' | 'one' | 'add' | 'trim' | 'assignees' | 'assign' | 'unassign' | 'assignedBy', StatementSync>;
 
   constructor(
     db: DatabaseSync,
@@ -21,9 +21,11 @@ export class SessionOrigins {
       one: db.prepare('SELECT device_id, device_name, agent_session_id, agent_title FROM remote_session_origins WHERE session_id = ?'),
       add: db.prepare('INSERT OR REPLACE INTO remote_session_origins (session_id, device_id, device_name, started_at, agent_session_id, agent_title) VALUES (?, ?, ?, ?, ?, ?)'),
       trim: db.prepare('DELETE FROM remote_session_origins WHERE rowid NOT IN (SELECT rowid FROM remote_session_origins ORDER BY started_at DESC, rowid DESC LIMIT ?)'),
-      assignees: db.prepare('SELECT session_id, device_id, device_name FROM remote_session_assignees'),
-      assign: db.prepare('INSERT OR REPLACE INTO remote_session_assignees (session_id, device_id, device_name) VALUES (?, ?, ?)'),
-      unassign: db.prepare('DELETE FROM remote_session_assignees WHERE session_id = ? AND device_id = ?'),
+      // Only a device that is still paired: whose a session is now, not history as who started it. The last one added wins.
+      assignees: db.prepare('SELECT a.session_id, d.name FROM remote_session_assignees a JOIN remote_devices d ON d.public_key = a.device_key AND d.revoked_at IS NULL ORDER BY a.added_at, a.rowid'),
+      assign: db.prepare('INSERT OR REPLACE INTO remote_session_assignees (session_id, device_key, added_at) SELECT ?, public_key, ? FROM remote_devices WHERE id = ?'),
+      unassign: db.prepare('DELETE FROM remote_session_assignees WHERE session_id = ? AND device_key = (SELECT public_key FROM remote_devices WHERE id = ?)'),
+      assignedBy: db.prepare('SELECT session_id FROM remote_session_assignees WHERE device_key = (SELECT public_key FROM remote_devices WHERE id = ?)'),
     };
   }
 
@@ -48,16 +50,21 @@ export class SessionOrigins {
     return new Map(rows.map((row) => [row.session_id, agentStarter(names.get(row.device_id) ?? row.device_name, row.agent_title)]));
   }
 
-  /** A device added this session or run to its own (the last one to do so is named), or took it out: only its own name goes. */
-  setMine(sessionId: string, device: { id: string; name: string }, mine: boolean): void {
-    if (mine) this.statements.assign.run(sessionId, device.id, device.name);
-    else this.statements.unassign.run(sessionId, device.id);
+  /** A device added this session or run to its own, or took it out. The last one to add it is named; a Remove leaves the others'. */
+  setMine(sessionId: string, deviceId: string, mine: boolean): void {
+    if (mine) this.statements.assign.run(sessionId, this.now(), deviceId);
+    else this.statements.unassign.run(sessionId, deviceId);
   }
 
-  /** The device that added each session to its own, by session id, named as `starters` does. */
-  assignees(names: ReadonlyMap<string, string>): Map<string, string> {
-    const rows = this.statements.assignees.all() as unknown as Array<{ session_id: string; device_id: string; device_name: string }>;
-    return new Map(rows.map((row) => [row.session_id, names.get(row.device_id) ?? row.device_name]));
+  /** The paired device each session or run belongs to, by its id. */
+  assignees(): Map<string, string> {
+    const rows = this.statements.assignees.all() as unknown as Array<{ session_id: string; name: string }>;
+    return new Map(rows.map((row) => [row.session_id, row.name]));
+  }
+
+  /** The sessions and runs a device added to its own, for when its name changes or goes. */
+  assignedBy(deviceId: string): string[] {
+    return (this.statements.assignedBy.all(deviceId) as unknown as Array<{ session_id: string }>).map((row) => row.session_id);
   }
 }
 
@@ -76,16 +83,6 @@ export function agentStarterId(db: DatabaseSync): (sessionId: string) => string 
 
 export function deviceStarter(db: DatabaseSync, parentOf: (id: string) => string | null | undefined): (sessionId: string) => string | null {
   const one = db.prepare('SELECT COALESCE(d.name, o.device_name) AS name, o.agent_title AS agentTitle FROM remote_session_origins o LEFT JOIN remote_devices d ON d.id = o.device_id WHERE o.session_id = ?');
-  return nearestDevice(one, parentOf);
-}
-
-/** The paired device that added a session here to its own, for `SessionSummary.assignedTo`: looked up as `deviceStarter` does. */
-export function deviceAssignee(db: DatabaseSync, parentOf: (id: string) => string | null | undefined): (sessionId: string) => string | null {
-  const one = db.prepare('SELECT COALESCE(d.name, a.device_name) AS name, NULL AS agentTitle FROM remote_session_assignees a LEFT JOIN remote_devices d ON d.id = a.device_id WHERE a.session_id = ?');
-  return nearestDevice(one, parentOf);
-}
-
-function nearestDevice(one: StatementSync, parentOf: (id: string) => string | null | undefined): (sessionId: string) => string | null {
   return (sessionId) => {
     let id: string | null | undefined = sessionId;
     for (let depth = 0; id && depth <= PARENT_DEPTH; depth++) {
@@ -95,4 +92,10 @@ function nearestDevice(one: StatementSync, parentOf: (id: string) => string | nu
     }
     return null;
   };
+}
+
+/** The paired device that added a session here to its own, for `SessionSummary.assignedTo`: the one `assignees` names. */
+export function deviceAssignee(db: DatabaseSync): (sessionId: string) => string | null {
+  const one = db.prepare('SELECT d.name FROM remote_session_assignees a JOIN remote_devices d ON d.public_key = a.device_key AND d.revoked_at IS NULL WHERE a.session_id = ? ORDER BY a.added_at DESC, a.rowid DESC LIMIT 1');
+  return (sessionId) => (one.get(sessionId) as { name: string } | undefined)?.name ?? null;
 }

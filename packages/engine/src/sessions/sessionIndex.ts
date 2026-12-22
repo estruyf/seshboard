@@ -92,7 +92,7 @@ export interface SessionIndexOptions {
   parentOf?: (sessionId: string) => string | null;
   /** The paired device that started it from afar (`SessionSummary.startedBy`); null when it was started here. */
   startedBy?: (sessionId: string) => string | null;
-  /** The paired device that added it to its own sessions (`SessionSummary.assignedTo`). */
+  /** The paired device that added it to its own sessions (`SessionSummary.assignedTo`); also asked of its parent. */
   assignedTo?: (sessionId: string) => string | null;
   /** The session on that device whose agent started it (`SessionSummary.startedByAgent`). */
   startedByAgent?: (sessionId: string) => string | null;
@@ -275,7 +275,10 @@ export class SessionIndex {
     const news = this.options.companionNews?.(raw.id) ?? null;
     const cardUnread = news !== null && news.at > seen;
     const card = cardUnread ? { companionNews: (news.decisionAt ?? 0) > seen ? ('decision' as const) : ('new' as const), ...(turnUnread ? {} : { unreadCardOnly: true }) } : {};
-    return { ...raw, ...flags, ...card, mergedPr, unread: turnUnread || cardUnread, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null, assignedTo: this.options.assignedTo?.(raw.id) ?? null, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
+    const parentId = this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null;
+    // One level up, as `isMine` and the list other computers get (`remoteSessions`), so they all name the same device.
+    const assignedTo = this.options.assignedTo?.(raw.id) ?? (parentId ? this.options.assignedTo?.(parentId) : null) ?? null;
+    return { ...raw, ...flags, ...card, mergedPr, unread: turnUnread || cardUnread, inApp, parentId, startedBy: this.options.startedBy?.(raw.id) ?? null, assignedTo, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
   }
 
   /** The transcript file behind a session, when known. */

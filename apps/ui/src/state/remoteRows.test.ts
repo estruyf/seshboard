@@ -19,6 +19,7 @@ import {
   showsOnly,
   splitByScope,
   startedByOf,
+  whoseRow,
   sourceOf,
   THIS_COMPUTER,
   toggleOnly,
@@ -361,6 +362,15 @@ describe('Mine and All on a shared computer', () => {
     expect(ids(shownList(list, shared, 'mine').sessions)).not.toContain('s-theirs');
     expect(shownList(list, shared, 'mine').prompts).toEqual([]);
     expect(shownList(list, shared, 'all')).toBe(list);
+  });
+
+  it('says whose a row is, here and there', () => {
+    const [theirs, mine] = ['s-theirs', 's-mine'].map((id) => remoteRows([shared], new Map([['m1', { ...list, sessions: [session(id, 'idle', { startedBy: 'Sarah', assignedTo: 'Dmitriy' })] }]]))[0]!);
+    expect([whoseRow(theirs!), whoseRow(mine!)]).toEqual(['Dmitriy', 'Me']);
+    const here = (summary: object) => whoseRow({ summary } as unknown as Parameters<typeof whoseRow>[0]);
+    expect(here({ startedBy: 'Sarah', assignedTo: 'Dmitriy' })).toBe('Dmitriy');
+    expect(here({ startedBy: 'Sarah', assignedTo: null })).toBe('Sarah');
+    expect(here({})).toBeNull();
   });
 
   it('says another device when that computer doesn’t say who', () => {

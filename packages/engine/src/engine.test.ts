@@ -3,9 +3,10 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
-import { connect as connectSocket } from 'node:net';
+import { once } from 'node:events';
+import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRpcClient, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
+import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -87,7 +88,7 @@ const asDomPort = (port: MessagePort) => port as unknown as DomLikePort;
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
 
-function connect(extra: { worktreeFactsWaitMs?: number; fitModelsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot']; spawnPty?: EngineOptions['spawnPty'] } = {}) {
+function connect(extra: { worktreeFactsWaitMs?: number; fitModelsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; remote?: EngineOptions['remote']; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot']; spawnPty?: EngineOptions['spawnPty'] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
   // A real transcript file, so the index knows where the session lives.
   const projectDir = join(dataDir, 'claude', 'projects', '-work-parser');
@@ -101,6 +102,7 @@ function connect(extra: { worktreeFactsWaitMs?: number; fitModelsWaitMs?: number
     // No login shell and an empty PATH, so the test never depends on the machine (a test that runs git with it passes its own).
     shellEnv: Promise.resolve({ shell: '/bin/zsh', env: { PATH: extra.path ?? '' }, resolved: false, durationMs: 0 }),
     claudeBinary: '/nonexistent/claude',
+    ...(extra.remote ? { remote: extra.remote } : {}),
     ...(extra.worktreeFactsWaitMs !== undefined ? { worktreeFactsWaitMs: extra.worktreeFactsWaitMs } : {}),
     ...(extra.fitModelsWaitMs !== undefined ? { fitModelsWaitMs: extra.fitModelsWaitMs } : {}),
     sessionSource: (typeof extra.source === 'function' ? extra.source(dataDir) : extra.source) ?? fakeSource,
@@ -146,6 +148,49 @@ describe('engine over a MessagePort', () => {
     expect(pong.sentAt).toBe(sentAt);
     expect(pong.engineTime).toBeGreaterThanOrEqual(sentAt);
   });
+
+  it('names the other computer on a session here that it added to its own, and on what sits under it', async () => {
+    const FORK = '44444444-4444-4444-8444-444444444444';
+    // Recent, so the host lists them for its paired computers.
+    const at = Date.now();
+    const source = (dataDir: string): SessionSource => {
+      writeFileSync(join(dataDir, 'claude', 'projects', '-work-parser', `${FORK}.jsonl`), `${JSON.stringify({ entrypoint: 'cli', forkedFrom: { sessionId: SESSION_ID } })}\n`);
+      return { ...fakeSource, list: async () => [SESSION_ID, FORK].map((sessionId) => ({ sessionId, summary: 'Refactor parser', lastModified: at, cwd: PARSER })) };
+    };
+    const remote = (): EngineOptions['remote'] => {
+      const [identity, device] = [generateKeyPair().secretKey, generateKeyPair().secretKey];
+      // A development remote app on this computer: no tunnel, straight to the port.
+      return { appVersion: '1.0.0', appUrl: 'http://localhost:5199/remote/', identity: async () => identity, deviceKey: async () => device };
+    };
+    const host = connect({ remote: remote(), source });
+    const mine = connect({ remote: remote() });
+    // They ran in a terminal: All in the sidebar, so other computers get them too.
+    await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
+    const nameHere = async () => (await host.client.call('sessions.list', {})).sessions.filter((s) => s.id === SESSION_ID || s.id === FORK).map((s) => s.assignedTo);
+    await until(async () => (await nameHere()).length === 2);
+    const probe = createServer().listen(0, '127.0.0.1');
+    await once(probe, 'listening');
+    const { port } = probe.address() as { port: number };
+    await new Promise((done) => probe.close(done));
+    await host.client.call('remote.configure', { enabled: true, port });
+    await until(async () => (await host.client.call('remote.status', {})).address !== null);
+    host.client.on('remote.changed', ({ pairing }) => void (pairing?.request && host.client.call('remote.pair.decide', { requestId: pairing.request.id, allow: true }).catch(() => {})));
+    await mine.client.call('computers.add', { link: (await host.client.call('remote.pair.start', {})).url });
+    const computer = async () => (await mine.client.call('computers.status', {})).computers[0];
+    await until(async () => (await computer())?.state === 'connected');
+    const { id } = (await computer())!;
+    const name = (await host.client.call('remote.status', {})).devices[0]!.name;
+    /** What the host's open windows were told last, by session. */
+    const told = new Map<string, string | null | undefined>();
+    host.client.on('sessions.changed', ({ upserted }) => upserted.forEach((s) => told.set(s.id, s.assignedTo)));
+
+    await mine.client.call('computers.setMine', { id, sessionId: SESSION_ID, mine: true });
+    await until(async () => told.get(SESSION_ID) === name && told.get(FORK) === name);
+    expect(await nameHere()).toEqual([name, name]);
+    await mine.client.call('computers.setMine', { id, sessionId: SESSION_ID, mine: false });
+    await until(async () => told.get(SESSION_ID) === null && told.get(FORK) === null);
+    expect(await nameHere()).toEqual([null, null]);
+  }, 20_000);
 
   it('reports system info', async () => {
     const { client, dataDir } = connect();

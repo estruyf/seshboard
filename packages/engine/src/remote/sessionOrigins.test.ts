@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openCacheDatabase } from '../db/database.ts';
 import { CompanionStore, companionStarterOf } from '../companions/companionStore.ts';
+import { DeviceStore } from './devices.ts';
 import { agentStarterId, deviceAssignee, deviceStarter, SESSION_ORIGINS_MAX, SessionOrigins } from './sessionOrigins.ts';
 
 const cleanups: Array<() => void> = [];
@@ -51,21 +52,41 @@ describe('SessionOrigins', () => {
     expect(store.sessionsOf('c1').map((s) => s.sessionId)).toEqual(['mine']);
   });
 
-  it('names the device that added a session to its own, without touching who started it', () => {
+  it('names the last paired device that added a session to its own, without touching who started it', () => {
     const db = tempDb();
-    db.prepare('INSERT INTO remote_devices (id, name, public_key, created_at) VALUES (?, ?, ?, ?)').run('mac', 'Senne’s MacBook', 'key', 1);
-    const origins = new SessionOrigins(db);
-    const assignee = deviceAssignee(db, (id) => (id === 'step' ? 's1' : null));
-    origins.add('s1', { id: 'pc', name: 'DESKTOP-1' }, { sessionId: 'a1', title: 'Windows login fix' });
-    origins.setMine('s1', { id: 'mac', name: 'MacBook' }, true);
-    expect([assignee('s1'), assignee('step'), assignee('here')]).toEqual(['Senne’s MacBook', 'Senne’s MacBook', null]);
-    expect(origins.assignees(new Map())).toEqual(new Map([['s1', 'MacBook']]));
-    expect(origins.agentOf('s1')?.deviceId).toBe('pc');
-    // Another device can't take this one's name off.
-    origins.setMine('s1', { id: 'pc', name: 'DESKTOP-1' }, false);
-    expect(assignee('s1')).toBe('Senne’s MacBook');
-    origins.setMine('s1', { id: 'mac', name: 'MacBook' }, false);
-    expect(assignee('s1')).toBeNull();
+    let now = 0;
+    const devices = new DeviceStore(db);
+    const [macKey, pcKey] = [new Uint8Array(32).fill(1), new Uint8Array(32).fill(2)];
+    const mac = devices.add('MacBook', macKey);
+    const pc = devices.add('DESKTOP-1', pcKey);
+    const origins = new SessionOrigins(db, () => ++now);
+    const one = deviceAssignee(db);
+    // The host's own rows and the list for other computers name the same device.
+    const named = () => {
+      expect(origins.assignees().get('s1') ?? null).toBe(one('s1'));
+      return one('s1');
+    };
+    origins.add('s1', pc, { sessionId: 'a1', title: 'Windows login fix' });
+    expect(named()).toBeNull();
+    origins.setMine('s1', mac.id, true);
+    expect(named()).toBe('MacBook');
+    expect(origins.agentOf('s1')?.deviceId).toBe(pc.id);
+    // Someone else adds it by mistake and takes that back: it is the first one's again.
+    origins.setMine('s1', pc.id, true);
+    expect(named()).toBe('DESKTOP-1');
+    origins.setMine('s1', pc.id, false);
+    expect(named()).toBe('MacBook');
+    devices.rename(mac.id, 'Senne’s MacBook');
+    expect(named()).toBe('Senne’s MacBook');
+    // Unpaired, it names nobody; paired again (under a new id) it does, and its Remove works.
+    devices.revoke(mac.id);
+    expect(named()).toBeNull();
+    const again = devices.add('MacBook', macKey);
+    expect(again.id).not.toBe(mac.id);
+    expect(named()).toBe('MacBook');
+    expect(origins.assignedBy(again.id)).toEqual(['s1']);
+    origins.setMine('s1', again.id, false);
+    expect(named()).toBeNull();
   });
 
   it('keeps only the most recent', () => {

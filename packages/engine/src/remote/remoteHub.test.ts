@@ -1164,6 +1164,23 @@ describe('Remote hub', () => {
     expect(await assignedTo()).toBeUndefined();
     expect(calls).toEqual([`assigned ${SESSION}`, `assigned ${SESSION}`]);
     await expect(remote.call('session.setMine', { sessionId: HIDDEN, mine: true })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    // Its name changes, or it is unpaired: the rows here hear of it.
+    await remote.call('session.setMine', { sessionId: SESSION, mine: true });
+    const { id } = hub.status().devices[0]!;
+    calls.length = 0;
+    hub.rename(id, 'Desk');
+    expect(await assignedTo()).toBe('Desk');
+    hub.revoke(id);
+    expect(calls).toEqual([`assigned ${SESSION}`, `assigned ${SESSION}`]);
+  });
+
+  it('takes a run row’s run as a device’s own, and no other run', async () => {
+    const { hub, port, on, calls } = await setup({ runs: [runOf('run-row', null)] });
+    await on();
+    const { remote } = await pair(hub, port);
+    await remote.call('session.setMine', { sessionId: 'run-row', mine: true });
+    expect(calls).toEqual(['assigned run-row']);
+    await expect(remote.call('session.setMine', { sessionId: 'run-gone', mine: true })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('marks read, archives, and changes the model, effort and mode only of sessions in the list', async () => {
