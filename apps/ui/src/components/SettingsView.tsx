@@ -36,6 +36,7 @@ import { ModsSettings } from './mods/ModsSettings.tsx';
 import { EngineDiagnostics } from './EngineDiagnostics.tsx';
 import { AutoModelSettings } from './session/AutoModelSettings.tsx';
 import { CatchUpSettings } from './catchUp/CatchUpSettings.tsx';
+import { HighlightSettings } from './highlights/HighlightSettings.tsx';
 import { HelperModelSettings } from './catchUp/HelperModelSettings.tsx';
 import { CloneSettings } from './clone/CloneSettings.tsx';
 import { FocusSettings } from './focus/FocusSettings.tsx';
@@ -479,6 +480,9 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
               onChange={(promptOutline) => update({ promptOutline })}
             />
             <TurnDetailsSetting value={prefs.turnDetails} onChange={(turnDetails) => update({ turnDetails })} />
+          </Section>
+          <Section title="Highlights in replies" description="Teach agents a few blocks to make important things stand out. Seshboard draws them, and can act on some.">
+            <HighlightSettings />
           </Section>
           <Section title="Split view">
             <Toggle
