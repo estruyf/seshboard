@@ -799,7 +799,11 @@ if (process.env.SESHBOARD_DEMO_SIMPLE === '1') writeFileSync(coachFile, '');
 else rmSync(coachFile, { force: true });
 const coachThere = () => demoCompanions.some((c) => c.id === COACH);
 const setCoach = (on: boolean) => {
-  const at = Date.now();
+  // Its recent chat goes back 31 minutes: just after midnight that would put a day line between its two requests, so
+  // it ends a minute before midnight then, and the chat reads the same at any hour.
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const at = Date.now() - 32 * MINUTE < today.getTime() ? today.getTime() - MINUTE : Date.now();
   const ids = new Set(coachSessions.map((s) => s.id));
   demoCompanions = demoCompanions.filter((c) => c.id !== COACH);
   permissions = permissions.filter((p) => p.requestId !== COACH_PROMPT);
