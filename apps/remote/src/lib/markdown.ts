@@ -1,5 +1,5 @@
 import { marked, type Token, type Tokens } from 'marked';
-import { drivePathInMarkdown, fileRefFromHref, fileRefInCode, findFileRefs, findSessionFiles, replyImageFile } from '@seshboard/protocol/remote-client';
+import { HIGHLIGHT_MARKER, drivePathInMarkdown, fileRefFromHref, fileRefInCode, findFileRefs, findSessionFiles, replyImageFile } from '@seshboard/protocol/remote-client';
 
 /**
  * Markdown in Claude's answers, as plain data for React to draw: never HTML. `marked`'s lexer reads the text; this
@@ -35,6 +35,8 @@ export type Block =
   | { type: 'code'; lang: string | null; text: string }
   | { type: 'table'; align: Array<'left' | 'center' | 'right' | null>; header: Inline[][]; rows: Inline[][][] }
   | { type: 'quote'; children: Block[] }
+  /** A block (`> [!DELETED]`, GitHub's alerts, Highlights in replies): its token in upper case, its text without the marker. */
+  | { type: 'alert'; token: string; children: Block[] }
   | { type: 'rule' };
 
 /** Only web addresses open; `javascript:`, `data:`, `file:` and relative links don't. */
@@ -187,9 +189,14 @@ function blocks(tokens: readonly Token[], asks: boolean): Block[] {
         out.push({ type: 'table', align: t.align, header: t.header.map((cell) => inline(cell.tokens, asks)), rows: t.rows.map((row) => row.map((cell) => inline(cell.tokens, asks))) });
         break;
       }
-      case 'blockquote':
-        out.push({ type: 'quote', children: blocks((token as Tokens.Blockquote).tokens, asks) });
+      case 'blockquote': {
+        const t = token as Tokens.Blockquote;
+        // A quote that starts with a marker is a block: its text is read again without it.
+        const marker = HIGHLIGHT_MARKER.exec(t.text);
+        if (marker) out.push({ type: 'alert', token: marker[1]!.toUpperCase(), children: blocks(marked.lexer(t.text.slice(marker[0].length).replace(/^\r?\n/, ''), { gfm: true, breaks: true }), asks) });
+        else out.push({ type: 'quote', children: blocks(t.tokens, asks) });
         break;
+      }
       case 'hr':
         out.push({ type: 'rule' });
         break;

@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { HighlightsProvider } from './components/highlights/HighlightsProvider.tsx';
 import { App } from './App.tsx';
 import { MenuBarApp } from './components/menuBar/MenuBarApp.tsx';
 import { BrowserPopoutApp } from './components/popout/BrowserPopoutApp.tsx';
@@ -56,7 +57,9 @@ if (popoutSession) receiveSessionView(popoutSession, window.seshboard?.popoutVie
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
+    <HighlightsProvider>
     {/* A pop-out window shows one session (`?popout=<id>`), a browser window one session's browser (`?browserpopout=<id>`), the menu bar's and quick start's panels only themselves (`?menubar=1`, `?quickstart=1`); the main window shows the whole app. */}
     {quickStartWindow ? <QuickStartApp /> : menuBarWindow ? <MenuBarApp /> : popoutSession ? <PopoutApp sessionId={popoutSession} /> : browserPopoutSession ? <BrowserPopoutApp sessionId={browserPopoutSession} /> : <App />}
+    </HighlightsProvider>
   </StrictMode>,
 );

@@ -47,6 +47,7 @@ const TOKEN_HELP: Partial<Record<(typeof THEME_TOKENS)[number], string>> = {
   memory: 'Claude Code memory: MEMORY.md in What loads here, memory pills.',
   remote: 'Things on another computer: its chips, badges and the line over its sessions. Readable on bg, sidebar and card.',
   trigger: 'Event triggers: the bolt on a session a trigger started, and event fields in a trigger\'s prompt.',
+  decision: 'Highlights in replies: a Decision block (its bar, title and options) and the Decide badge on a session. Readable on bg. Never a state.',
   pipeline: 'Pipelines: the pipeline icon on a parent and a run row, step kinds and @ links in the editor. Never a state.',
   'ultrathink-a': 'The word ultrathink in the message box and on the effort chip: the first colour of its gradient. The four run in order, each readable on bg. Never a state.',
   'ultrathink-b': 'The ultrathink gradient: the second colour.',

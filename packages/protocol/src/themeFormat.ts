@@ -45,6 +45,7 @@ export const THEME_TOKENS = [
   'remote',
   'trigger',
   'pipeline',
+  'decision',
   'ultrathink-a',
   'ultrathink-b',
   'ultrathink-c',
