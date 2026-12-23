@@ -1137,6 +1137,51 @@ async function openFinished(js: (code: string) => Promise<unknown>, win: Browser
 }
 
 /**
+ * A tap on Send while you type sends, in a companion's chat in Detailed: the box keeps its focus. On an iPhone the view
+ * takes what the keyboard leaves while the box has focus, and goes back to its whole height once it loses it; when that
+ * came with the finger's mousedown, iOS gave the rest of the tap to what was under the finger then, and nothing went.
+ * Here the box loses its focus the same way, and the view moves down as on an iPhone when it does. The tap is a finger
+ * through Chromium's touch input. Nothing is sent: the submit is stopped before the app has it, and the box emptied after.
+ */
+export function runPhoneSendTapStep(): Promise<string> {
+  return onPhone(async (js, win) => {
+    const chip = `document.querySelector('[data-remote-companions="chips"] [data-remote-companion="Nova"]')`;
+    if (!(await waitInPage(win, `Boolean(${chip})`, 5_000))) return 'Home has no Nova';
+    await js(`${chip}.click()`);
+    const view = `document.querySelector('[data-remote-session-view]')`;
+    const box = `${view}.querySelector('[data-remote-composer] textarea[data-remote-message]')`;
+    if (!(await waitInPage(win, `${view}?.querySelector('h1')?.innerText === 'Nova' && !!${box}`, 5_000))) return 'a tap on Nova did not open its chat with a message box';
+    const words = 'Morgen is het mss beter weer, dus ik zou iets langer willen rijden';
+    await setFieldValue(win, '[data-remote-session-view] [data-remote-composer] textarea[data-remote-message]', words);
+    if (!(await waitInPage(win, `${view}.querySelector('[data-remote-composer] [data-remote-send]')?.dataset.remoteSend === 'ready'`, 2_000))) return 'Send is not ready with words in the box';
+    await js(`(() => {
+      const box = ${box};
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+      window.__sendTap = { submits: 0, blurs: 0 };
+      // As the view does on an iPhone when the box loses its focus with the keyboard up.
+      box.addEventListener('focusout', () => { window.__sendTap.blurs++; ${view}.style.transform = 'translateY(250px)'; }, { once: true });
+      // Before the app's own handler, so nothing is sent to the made-up computer.
+      ${view}.querySelector('[data-remote-composer]').addEventListener('submit', (event) => { window.__sendTap.submits++; event.preventDefault(); event.stopPropagation(); }, { capture: true });
+    })()`);
+    const touch = await touchOn(win);
+    try {
+      await touch.tap(`${view}.querySelector('[data-remote-composer] [data-remote-send]')`);
+      await settle(win);
+      const after = (await js(`({ ...window.__sendTap, focused: document.activeElement === ${box} })`)) as { submits: number; blurs: number; focused: boolean };
+      if (after.submits !== 1) return `one tap on Send while typing did not send (${after.blurs ? 'the box lost its focus and the tap went to what moved under it' : 'no submit'}: ${JSON.stringify(after)})`;
+      if (!after.focused || after.blurs) return `the box lost its focus on a tap on Send: ${JSON.stringify(after)}`;
+      return 'ok: one tap on Send while typing in Nova’s chat sends, and the box keeps its focus, so nothing moves under the finger';
+    } finally {
+      await touch.off();
+      await js(`(() => { const v = ${view}; if (v) v.style.transform = ''; delete window.__sendTap; })()`);
+      await setFieldValue(win, '[data-remote-session-view] [data-remote-composer] textarea[data-remote-message]', '').catch(() => {});
+      await js(`${box}?.blur()`);
+    }
+  });
+}
+
+/**
  * A session's message box: ⇧↵ on a list item starts the next one (and on an empty one ends the list), and a pasted
  * image alone makes Send ready, as on the computer. Nothing is sent: the image is removed and the box emptied after.
  */

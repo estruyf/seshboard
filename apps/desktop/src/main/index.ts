@@ -48,7 +48,7 @@ import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
 import { runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
-import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
+import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneSendTapStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
@@ -11693,7 +11693,7 @@ async function runDecisionAnswerStep(win: BrowserWindow): Promise<string> {
     try {
       rmSync(folder, { recursive: true, force: true });
     } catch {
-      // Windows keeps a folder a process still runs in. A temp folder left behind is harmless.
+      // Windows keeps a folder a process still runs in: a temp folder left behind is harmless.
     }
   }
 }
@@ -11714,6 +11714,9 @@ async function runHighlightSettingsStep(win: BrowserWindow): Promise<string> {
     const toggle = "document.querySelector('[data-reply-highlights-switch]')";
     if (!(await waitInPage(win, `!!${toggle}`, 3_000))) return 'failed: Settings › Conversation has no Highlights in replies';
     if ((await js(`${toggle}.getAttribute('aria-checked')`)) !== 'false') return 'failed: the switch is not off';
+    // Off: the list is greyed out and can't be changed, and says why.
+    const offState = (await js(`(() => { const list = document.querySelector('[data-reply-highlights-blocks]'); return { list: list?.dataset.replyHighlightsBlocks, aria: list?.getAttribute('aria-disabled'), why: !!document.querySelector('[data-reply-highlights-off]'), edit: document.querySelector('[data-reply-highlight-edit="DELETED"]')?.disabled, toggle: document.querySelector('[data-reply-highlight-enabled="DELETED"]')?.disabled, add: document.querySelector('[data-reply-highlights-new]')?.disabled }; })()`)) as Record<string, unknown>;
+    if (offState.list !== 'off' || offState.aria !== 'true' || !offState.why || !offState.edit || !offState.toggle || !offState.add) return `failed: with the switch off the list is not greyed out and disabled (${JSON.stringify(offState)})`;
     await js(`${toggle}.scrollIntoView({ block: 'start' })`);
     for (const mode of ['dark', 'light'] as const) {
       if (!(await setColorScheme(win, mode))) return `failed: ${mode} did not apply`;
@@ -11721,6 +11724,7 @@ async function runHighlightSettingsStep(win: BrowserWindow): Promise<string> {
     }
     await js(`${toggle}.click()`);
     if (!(await until(() => preferences.get().replyHighlights.enabled, 3_000))) return 'failed: the switch did not turn it on';
+    if (!(await waitInPage(win, "document.querySelector('[data-reply-highlights-blocks]')?.dataset.replyHighlightsBlocks === 'on' && !document.querySelector('[data-reply-highlight-edit=\"DELETED\"]').disabled && !document.querySelector('[data-reply-highlights-off]')", 3_000))) return 'failed: switched on, the list is still greyed out';
     const rows = (await js("[...document.querySelectorAll('[data-reply-highlight]')].map((el) => el.dataset.replyHighlight)")) as string[];
     for (const token of ['DELETED', 'DECISION', 'CHANGED', 'NEXT', 'SECURITY']) if (!rows.includes(token)) return `failed: the list of blocks has no ${token} (${rows.join(', ')})`;
     await js("document.querySelector('[data-reply-highlights-text]').open = true");
@@ -11740,9 +11744,55 @@ async function runHighlightSettingsStep(win: BrowserWindow): Promise<string> {
       await js("document.querySelector('[data-collected-section]')?.scrollIntoView({ block: 'center' })");
       await shot(win, `highlights-collected-${mode}.png`);
     }
+    // New block: the preview follows the name (its placeholder until one is typed), the icon, the colour and the example.
+    const preview = (expected: { token: string; icon: string; tone: string; title: string; body: string }) => `(() => {
+      const box = document.querySelector('[data-highlight-dialog] [data-highlight-preview]');
+      if (!box) return 'no preview';
+      if (box.dataset.highlightPreview !== ${JSON.stringify(expected.token)}) return 'the preview is for ' + box.dataset.highlightPreview;
+      const quote = box.querySelector('blockquote[data-alert]');
+      if (quote?.dataset.alert !== ${JSON.stringify(expected.token.toLowerCase())} || quote.dataset.tone !== ${JSON.stringify(expected.tone)}) return 'the block is ' + quote?.dataset.alert + ' in ' + quote?.dataset.tone;
+      if (quote.querySelector('[data-alert-title] [data-highlight-icon-name]')?.dataset.highlightIconName !== ${JSON.stringify(expected.icon)}) return 'the icon is ' + quote.querySelector('[data-highlight-icon-name]')?.dataset.highlightIconName;
+      if (!quote.querySelector('[data-alert-title]').innerText.includes(${JSON.stringify(expected.title)})) return 'the title reads ' + quote.querySelector('[data-alert-title]').innerText;
+      if (!quote.innerText.includes(${JSON.stringify(expected.body)})) return 'the body reads ' + quote.innerText;
+      const terminal = box.querySelector('[data-highlight-preview-terminal]').textContent;
+      if (!terminal.startsWith('> [!' + ${JSON.stringify(expected.token)} + ']') || !terminal.includes(${JSON.stringify(expected.body)})) return 'the terminal preview reads ' + terminal;
+      return 'ok';
+    })()`;
+    await js("document.querySelector('[data-reply-highlights-new]').click()");
+    if (!(await waitInPage(win, "!!document.querySelector('[data-highlight-dialog] [data-highlight-preview]')", 3_000))) return 'failed: New block did not open';
+    const empty = (await js(preview({ token: 'BLOCKED', icon: 'lock', tone: 'caution', title: 'Blocked', body: 'What the agent writes here.' }))) as string;
+    if (empty !== 'ok') return `failed: the empty New block's preview: ${empty}`;
+    await js("document.querySelector('[data-highlight-icon=\"dollar\"]').click(); document.querySelector('[data-highlight-colour=\"ok\"]').click()");
+    await setFieldValue(win, '[data-highlight-when]', 'If you want to');
+    if (!(await waitInPage(win, `${preview({ token: 'BLOCKED', icon: 'dollar', tone: 'ok', title: 'Blocked', body: 'What the agent writes here.' })} === 'ok'`, 3_000))) return `failed: the preview did not follow the icon and colour: ${String(await js(preview({ token: 'BLOCKED', icon: 'dollar', tone: 'ok', title: 'Blocked', body: '' })))}`;
+    await setFieldValue(win, '[data-highlight-name]', 'Cost');
+    await setFieldValue(win, '[data-highlight-example]', 'This run used $4.');
+    if (!(await waitInPage(win, `${preview({ token: 'COST', icon: 'dollar', tone: 'ok', title: 'Cost', body: 'This run used $4.' })} === 'ok'`, 3_000))) return `failed: the preview did not follow the name and example: ${String(await js(preview({ token: 'COST', icon: 'dollar', tone: 'ok', title: 'Cost', body: 'This run used $4.' })))}`;
+    if (await js("!!document.querySelector('[data-highlight-dialog] [data-highlight-error]')")) return 'failed: typing showed an error';
+    for (const mode of ['dark', 'light'] as const) {
+      if (!(await setColorScheme(win, mode))) return `failed: ${mode} did not apply`;
+      await shot(win, `highlights-new-block-${mode}.png`);
+    }
+    // A theme with a red accent (Aluminium) draws the main button and a focused field in red, as in every dialog.
+    const theme = preferences.get().themeId;
+    try {
+      updatePreferences({ themeId: 'aluminium' });
+      await js("document.querySelector('[data-highlight-when]').focus()");
+      await settle(win);
+      await shot(win, 'highlights-new-block-aluminium.png');
+    } finally {
+      updatePreferences({ themeId: theme });
+    }
+    // Edit on a built-in block shows it as it is.
+    await js("[...document.querySelectorAll('[data-highlight-dialog] button')].find((b) => b.innerText.trim() === 'Cancel')?.click()");
+    if (!(await waitInPage(win, "!document.querySelector('[data-highlight-dialog]')", 3_000))) return 'failed: Cancel did not close New block';
+    await js("document.querySelector('[data-reply-highlight-edit=\"DELETED\"]').click()");
+    if (!(await waitInPage(win, `${preview({ token: 'DELETED', icon: 'trash', tone: 'error', title: 'Deleted', body: 'What the agent writes here.' })} === 'ok'`, 3_000))) return `failed: Edit on Deleted: ${String(await js(preview({ token: 'DELETED', icon: 'trash', tone: 'error', title: 'Deleted', body: 'What the agent writes here.' })))}`;
+    await js("[...document.querySelectorAll('[data-highlight-dialog] button')].find((b) => b.innerText.trim() === 'Cancel')?.click()");
+    if (!(await waitInPage(win, "!document.querySelector('[data-highlight-dialog]')", 3_000))) return 'failed: Cancel did not close Edit';
     await js(`${toggle}.click()`);
     if (!(await until(() => !preferences.get().replyHighlights.enabled, 3_000))) return 'failed: the switch did not turn it off again';
-    return `ok: off by default, on lists Deleted, Decision, What I changed, Next step and Security, the text has the cap and Security until it is switched off, ${collected}`;
+    return `ok: off by default with the list greyed out and disabled, on lists Deleted, Decision, What I changed, Next step and Security, the text has the cap and Security until it is switched off, New block's preview follows its name, icon, colour and example, ${collected}`;
   } finally {
     updatePreferences({ replyHighlights: was });
     await js("document.querySelector('[data-close-settings]')?.click()");
@@ -12576,8 +12626,9 @@ async function runProjectListStep(win: BrowserWindow): Promise<string> {
   try {
     pressKey(win, 'N', [MOD_MODIFIER]);
     if (!(await waitInPage(win, `${one('[data-new-session-view] [data-find-project]')} && ${one(list)}`, 3_000))) return 'New session has no Find… or no project list';
-    // The remembered folder arrives a moment after the view opens.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // The remembered folder arrives a moment after the view opens: wait for it, then a frame for the preferred one.
+    if (!(await waitInPage(win, one('[data-new-session-view][data-choices-loaded]'), 3_000))) return 'New session did not load its remembered choices';
+    await settle(win);
     before = (await js(`${one(list)}.dataset.value`)) as string;
     // ⌘F opens the full list with the cursor in its field; the first folder is added that way, the rest through Find….
     for (const [index, dir] of dirs.entries()) {
@@ -12934,8 +12985,10 @@ async function runAddFolderStep(win: BrowserWindow): Promise<string> {
   const suggestion = (path: string) => one(`[data-path-suggestion=${JSON.stringify(path)}]`);
   pressKey(win, 'N', ['meta']);
   if (!(await waitInPage(win, `${one('[data-new-session-view] [data-add-folder]')} && ${one('[data-folder-select]')}`, 3_000))) return 'New session has no Add project… in the Project header';
-  // The remembered folder arrives a moment after the view opens.
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  // The remembered folder arrives a moment after the view opens (later on a slow machine than any fixed pause): wait
+  // for it, then a frame for the preferred folder that fills an empty one.
+  if (!(await waitInPage(win, one('[data-new-session-view][data-choices-loaded]'), 3_000))) return 'New session did not load its remembered choices';
+  await settle(win);
   const before = (await js(`${one('[data-folder-select]')}.dataset.value`)) as string;
 
   // Add project…: onboarding's dialog, over New session; Done without adding leaves the folder as it was.
@@ -22626,6 +22679,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: a chart Claude drew shows in the conversation, cut off from the app', () => runPhoneVisualStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a path to a file Claude wrote and one of the project open in a sheet, and the images in the reply show', () => runPhoneFileStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
+  await step('remote app on a phone: one tap on Send while typing sends, and the box keeps its focus', runPhoneSendTapStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, a model picked in Options shows in the accent colour', runPhoneOptionsStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, Start is dim while empty and ready with a task', runPhoneStartStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session with a Copilot, Codex or Vibe profile, in its own models and modes', runPhoneProviderStep, { timeoutMs: 75_000 });
