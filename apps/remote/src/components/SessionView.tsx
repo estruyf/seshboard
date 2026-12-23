@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
 import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_STOP_ON_DONE, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type PlainPlaces, type Effort, type RemoteModel, type RemotePermissionMode, type MidTurnReply, type QueuedMessage, type RemotePrompt, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, doneQuestion, inBackground } from '../lib/background.ts';
@@ -1510,6 +1510,14 @@ function Composer({
   useEffect(() => {
     if (focus) box.current?.focus();
   }, [focus]);
+  /**
+   * On a touch screen, a tap on Send, Stop or a suggested reply leaves the focus in the box, as New session's buttons do.
+   * Otherwise the box loses it as the finger's mousedown comes, the view lets go of what the keyboard left it
+   * (`lib/viewport.ts`) and moves, and iOS gives the rest of the tap to what is under the finger now: nothing is sent.
+   */
+  const keepFocus = (event: ReactMouseEvent) => {
+    if (!fine && document.activeElement === box.current) event.preventDefault();
+  };
   useEffect(() => {
     if (!fill) return;
     const next = fill.quote ? withQuote(box.current?.value ?? '', fill.text) : fill.append ? withText(box.current?.value ?? '', fill.text) : fill.text;
@@ -1563,6 +1571,7 @@ function Composer({
         <button
           type="button"
           onClick={() => void sendReply(offered)}
+          onMouseDown={keepFocus}
           disabled={busy}
           aria-label={`Send suggested reply: ${offered}`}
           title={fine ? `Send "${offered}". Tab puts it in the box.` : undefined}
@@ -1640,7 +1649,7 @@ function Composer({
             <AttachButton state={attachments} look="plus" disabled={disabled || answering} title={answering ? 'Answer the prompt first' : undefined} />
             <div className="flex min-w-0 flex-1">{modelMode}</div>
             {working && (
-              <button type="button" onClick={onStop} disabled={disabled} aria-label="Stop" title="Stop Claude" className="flex size-9 shrink-0 items-center justify-center rounded-full border border-error/60 text-error enabled:active:bg-error/15 disabled:opacity-50" data-remote-stop>
+              <button type="button" onClick={onStop} onMouseDown={keepFocus} disabled={disabled} aria-label="Stop" title="Stop Claude" className="flex size-9 shrink-0 items-center justify-center rounded-full border border-error/60 text-error enabled:active:bg-error/15 disabled:opacity-50" data-remote-stop>
                 <Square className="size-3 fill-current" aria-hidden />
               </button>
             )}
@@ -1665,6 +1674,7 @@ function Composer({
             {/* Focusable while it can't send, saying why ("Type a message first"). */}
             <button
               type="submit"
+              onMouseDown={keepFocus}
               aria-disabled={cantSend || undefined}
               aria-label={sendState.reason ? `${sendLabel}. ${sendState.reason}` : sendLabel}
               title={sendState.reason ?? undefined}
@@ -1697,13 +1707,13 @@ function Composer({
         <AttachButton state={attachments} disabled={disabled || answering} title={answering ? 'Answer the prompt first' : undefined} />
         {field('max-h-48 min-h-9 flex-1 resize-none bg-transparent py-2 text-body text-text outline-none [field-sizing:content] placeholder:text-faint pointer-fine:min-h-7 pointer-fine:py-1')}
         {working && (
-          <Button variant="danger" size="md" onClick={onStop} disabled={disabled} aria-label="Stop" title="Stop Claude" className="px-3!" data-remote-stop>
+          <Button variant="danger" size="md" onClick={onStop} onMouseDown={keepFocus} disabled={disabled} aria-label="Stop" title="Stop Claude" className="px-3!" data-remote-stop>
             <Square className="size-3 fill-current" aria-hidden />
             <span className="hidden sm:inline">Stop</span>
           </Button>
         )}
         <div className="flex shrink-0">
-          <Button type="submit" variant="primary" size="md" disabled={cantSend} aria-label={sendLabel} className={`px-3! ${modes ? 'rounded-r-none' : ''}`}>
+          <Button type="submit" variant="primary" size="md" onMouseDown={keepFocus} disabled={cantSend} aria-label={sendLabel} className={`px-3! ${modes ? 'rounded-r-none' : ''}`}>
             <Send className="size-4" aria-hidden />
           </Button>
           {modes && (
