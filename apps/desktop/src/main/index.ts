@@ -11690,7 +11690,11 @@ async function runDecisionAnswerStep(win: BrowserWindow): Promise<string> {
     host('closed');
     await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
     await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
-    rmSync(folder, { recursive: true, force: true });
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // Windows keeps a folder a process still runs in: a temp folder left behind is harmless.
+    }
   }
 }
 
