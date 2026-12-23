@@ -12373,8 +12373,9 @@ async function runProjectListStep(win: BrowserWindow): Promise<string> {
   try {
     pressKey(win, 'N', [MOD_MODIFIER]);
     if (!(await waitInPage(win, `${one('[data-new-session-view] [data-find-project]')} && ${one(list)}`, 3_000))) return 'New session has no Find… or no project list';
-    // The remembered folder arrives a moment after the view opens.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // The remembered folder arrives a moment after the view opens: wait for it, then a frame for the preferred one.
+    if (!(await waitInPage(win, one('[data-new-session-view][data-choices-loaded]'), 3_000))) return 'New session did not load its remembered choices';
+    await settle(win);
     before = (await js(`${one(list)}.dataset.value`)) as string;
     // ⌘F opens the full list with the cursor in its field; the first folder is added that way, the rest through Find….
     for (const [index, dir] of dirs.entries()) {
@@ -12731,8 +12732,10 @@ async function runAddFolderStep(win: BrowserWindow): Promise<string> {
   const suggestion = (path: string) => one(`[data-path-suggestion=${JSON.stringify(path)}]`);
   pressKey(win, 'N', ['meta']);
   if (!(await waitInPage(win, `${one('[data-new-session-view] [data-add-folder]')} && ${one('[data-folder-select]')}`, 3_000))) return 'New session has no Add project… in the Project header';
-  // The remembered folder arrives a moment after the view opens.
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  // The remembered folder arrives a moment after the view opens (later on a slow machine than any fixed pause): wait
+  // for it, then a frame for the preferred folder that fills an empty one.
+  if (!(await waitInPage(win, one('[data-new-session-view][data-choices-loaded]'), 3_000))) return 'New session did not load its remembered choices';
+  await settle(win);
   const before = (await js(`${one('[data-folder-select]')}.dataset.value`)) as string;
 
   // Add project…: onboarding's dialog, over New session; Done without adding leaves the folder as it was.
