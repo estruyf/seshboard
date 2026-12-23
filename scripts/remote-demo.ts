@@ -966,6 +966,8 @@ const hub: RemoteHub = new RemoteHub({
   queue: () => ({ id: `later-${Date.now()}` }),
   markRead: (sessionId) => void read.add(sessionId),
   markUnread: (sessionId) => void read.delete(sessionId),
+  // The list is read afresh each time: nothing to send again.
+  assigned: () => {},
   setFlags: (sessionId, flags) => {
     if (flags.archived !== undefined) setArchived(sessionId, flags.archived);
   },

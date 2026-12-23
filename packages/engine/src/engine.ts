@@ -291,7 +291,7 @@ import { CompanionHub } from './companion/companionHub.ts';
 import { companionSessions, companionStatus } from './companion/companionSessions.ts';
 import { remoteAutomation } from './remote/remoteAutomation.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
-import { agentStarterId, deviceStarter } from './remote/sessionOrigins.ts';
+import { agentStarterId, deviceAssignee, deviceStarter } from './remote/sessionOrigins.ts';
 import { AgentAccess } from './remote/agentAccess.ts';
 import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { AgentLinks } from './orchestrator/agentLinks.ts';
@@ -1077,6 +1077,7 @@ export function createEngine(options: EngineOptions): Engine {
     isContinued: (id) => continued.has(id),
     parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
     startedBy: deviceStarter(cache.db, (id) => runStore.parentOf(id)),
+    assignedTo: deviceAssignee(cache.db),
     startedByAgent: agentStarterId(cache.db),
     startedByCompanion: companionStarterOf(cache.db),
     companionNews: companionNewsOf(cache.db),
@@ -1767,6 +1768,8 @@ export function createEngine(options: EngineOptions): Engine {
       companions.sessionIdChanged(from, to);
       if (moved) runner?.sessionMoved(from, to, runIds);
       if (limitsMoved) limits.sessionMoved(from, to);
+      // The device it belongs to moved along: the old row, and a fork of it, stop naming it.
+      if (moved) sessions.republishWithChildren([from]);
       signIns.moved(from, to);
       // The pin and the name go with the conversation: the old transcript stays listed without them, so the sidebar has
       // no twin. Last, and apart: a write that fails must not undo what moved above.
@@ -5101,6 +5104,7 @@ export function createEngine(options: EngineOptions): Engine {
       },
       markRead: (sessionId) => sessions.markViewed(sessionId),
       markUnread: (sessionId) => sessions.markUnviewed(sessionId),
+      assigned: (sessionIds) => sessions.republishWithChildren(sessionIds),
       setFlags: async (sessionId, flags) => {
         // The phone asked before: a stop that fails still marks it done.
         if (flags.archived === true) await stopBeforeDone(sessionId, hosts, () => catchUp.interrupt(sessionId)).catch((e: Error) => log('warn', `Done from another device: stopping ${sessionId} failed: ${e.message}`));

@@ -166,6 +166,8 @@ export const RemoteSession = z.object({
    * session it sits under; null when it was started on this computer itself. With `REMOTE_FEATURE_STARTED_BY`.
    */
   startedBy: z.string().max(200).nullable().optional(),
+  /** The paired device that added it (or the session it sits under) to its own sessions, by its name there: shown before `startedBy`. Left out when none did. */
+  assignedTo: z.string().max(200).optional().catch(undefined),
   /**
    * The companion there that started it (#424), by its id: a job, which turns unread when its turn ends. Null when none
    * did; left out by a Seshboard from before it said (a computer reading it then goes by its companions' `started`).
@@ -941,6 +943,8 @@ export const remoteContract = {
     'session.markRead': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
     /** Marks a session unread again: Undo after a swipe marked it read. With `REMOTE_FEATURE_MARK_UNREAD`. */
     'session.markUnread': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
+    /** Add to my sessions (or Remove) on the calling device: a session (or a run row's run) here names it (`assignedTo`). With `REMOTE_FEATURE_SET_MINE`. */
+    'session.setMine': { params: z.object({ sessionId: SessionId, mine: z.boolean() }), result: z.object({}) },
     /**
      * Pins or archives a session; an archived one leaves the phone's list. `archived: false` also reopens a session in
      * Done (`sessions.archived`), with its pipeline runs' sessions.

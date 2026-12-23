@@ -37,7 +37,7 @@ export interface RemoteRowInfo {
   parentRowId?: string | null;
   /** Started or acted on from here (`isMine`): what the computer's Mine filter keeps. */
   mine?: boolean;
-  /** Who started it, for a session that isn't mine: a person's device, that computer itself, or "another device". */
+  /** Whose it is (`startedByOf`), for a session that isn't mine: a person's device, that computer itself, or "another device". */
   startedBy?: string | null;
   /** One of the others' sessions its computer's Mine filter leaves out, listed because a search found it. */
   fromOthers?: boolean;
@@ -70,12 +70,23 @@ export const DEFAULT_SCOPE: ComputerScope = 'mine';
 export type RowComputer = Pick<Computer, 'id' | 'name' | 'state' | 'lastSeen'> & Partial<Pick<Computer, 'mineHere' | 'ownName' | 'features'>>;
 
 /**
- * Who started a session that isn't mine, after its branch in All: the device that did (a person's phone or computer),
+ * Whose a session that isn't mine is, after its branch in All: the device that added it to its own sessions, else who
+ * started it: the device that did (a person's phone or computer),
  * that computer itself when it says nobody did from afar, or "another device" when it doesn't say (an older version).
  */
-export function startedByOf(session: Pick<RemoteSession, 'startedBy'>, computer: RowComputer): string {
+export function startedByOf(session: Pick<RemoteSession, 'startedBy' | 'assignedTo'>, computer: RowComputer): string {
+  if (session.assignedTo) return session.assignedTo;
   if (session.startedBy) return session.startedBy;
   return session.startedBy === null && computer.features?.includes(REMOTE_FEATURE_STARTED_BY) ? (computer.ownName ?? computer.name) : 'another device';
+}
+
+/**
+ * Whose a row is, after its branch: Me for mine on another computer, else whose it is there (`startedByOf`). Here, the
+ * paired device that added it to its own sessions, else the one that started it from afar.
+ */
+export function whoseRow(row: Pick<SessionRowData, 'remote' | 'summary'>): string | null {
+  if (row.remote) return row.remote.mine ? 'Me' : (row.remote.startedBy ?? null);
+  return row.summary?.assignedTo ?? row.summary?.startedBy ?? null;
 }
 
 /** The filter's key for this computer's own sessions; other computers go by their id. */

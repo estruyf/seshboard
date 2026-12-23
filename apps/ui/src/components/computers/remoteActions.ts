@@ -116,7 +116,7 @@ export function setRemoteFlags(client: RpcClient<Contract> | null, computerId: s
 
 /**
  * Adds a session on another computer to my sessions here, or takes it out (`computers.setMine`): someone else started
- * it there, but it works on your task. Only this app's view changes; the toast offers the way back.
+ * it there, but it works on your task. Its row there names this computer then; the toast offers the way back.
  */
 export function setRemoteMine(client: RpcClient<Contract> | null, computerId: string, sessionId: string, mine: boolean, undo = true): void {
   if (!client) return;

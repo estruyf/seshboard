@@ -19,6 +19,7 @@ import {
   showsOnly,
   splitByScope,
   startedByOf,
+  whoseRow,
   sourceOf,
   THIS_COMPUTER,
   toggleOnly,
@@ -363,11 +364,22 @@ describe('Mine and All on a shared computer', () => {
     expect(shownList(list, shared, 'all')).toBe(list);
   });
 
+  it('says whose a row is, here and there', () => {
+    const [theirs, mine] = ['s-theirs', 's-mine'].map((id) => remoteRows([shared], new Map([['m1', { ...list, sessions: [session(id, 'idle', { startedBy: 'Sarah', assignedTo: 'Dmitriy' })] }]]))[0]!);
+    expect([whoseRow(theirs!), whoseRow(mine!)]).toEqual(['Dmitriy', 'Me']);
+    const here = (summary: object) => whoseRow({ summary } as unknown as Parameters<typeof whoseRow>[0]);
+    expect(here({ startedBy: 'Sarah', assignedTo: 'Dmitriy' })).toBe('Dmitriy');
+    expect(here({ startedBy: 'Sarah', assignedTo: null })).toBe('Sarah');
+    expect(here({})).toBeNull();
+  });
+
   it('says another device when that computer doesn’t say who', () => {
     expect(startedByOf({ startedBy: undefined }, mystic)).toBe('another device');
     expect(startedByOf({ startedBy: null }, mystic)).toBe('another device');
     expect(startedByOf({ startedBy: null }, shared)).toBe('mystic');
     expect(startedByOf({ startedBy: 'Sarah’s iPhone' }, mystic)).toBe('Sarah’s iPhone');
+    // Someone else added it to their sessions: theirs, whoever started it.
+    expect(startedByOf({ startedBy: 'Sarah’s iPhone', assignedTo: 'Dmitriy' }, mystic)).toBe('Dmitriy');
   });
 
   it('leaves the others’ sessions out of the sections, without a word about them', () => {

@@ -48,6 +48,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Add to my sessions shows your name on the other computer too.** Its sidebar now names your device on that session, as it does for one you started there. **Remove from my sessions** takes the name off again. Both computers need this version, and the other one has to be connected.
 - **`sesh .` works again after the rename.** The shell commands that Switchboard installed still opened Switchboard.app, and Settings said they belonged to another program. **Settings › General › Shell command** now offers to update them so they open Seshboard.
 - **One tap on Send sends on your phone while you type.** With the keyboard up, a tap on Send, Stop or a suggested reply could close the keyboard, move the message box and do nothing. The box now keeps the keyboard, and the tap goes where you put it.
 - **Swipe to reply works on an iPhone.** A swipe to the right on a message often scrolled the list instead and didn't reply. The message now follows your finger, the list stays put under it, and the arrow grows once letting go replies. The same goes for Detailed.

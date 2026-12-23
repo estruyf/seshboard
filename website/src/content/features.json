@@ -2393,12 +2393,12 @@
     },
     {
       "id": "feature:computer-scope",
-      "name": "Mine or All on a paired computer's chip: only your sessions on a shared computer, how many it hides in the chip's menu, who started the others' sessions",
+      "name": "Mine or All on a paired computer's chip: only your sessions on a shared computer, how many it hides in the chip's menu, whose the others' sessions are",
       "page": "other-computers"
     },
     {
       "id": "feature:computer-add-mine",
-      "name": "Me on your sessions on a paired computer, Add to my sessions and Remove from my sessions in a session's menu, and who started a session here from another device",
+      "name": "Me on your sessions on a paired computer, Add to my sessions and Remove from my sessions in a session's menu, and who started a session here from another device or added it to their sessions",
       "page": "other-computers"
     },
     {

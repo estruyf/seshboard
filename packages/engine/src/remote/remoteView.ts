@@ -77,6 +77,8 @@ export interface ListOptions {
   runs?: readonly PipelineRunState[];
   /** Who started each session or run from afar (`SessionOrigins`), by id: each session says so (`startedBy`). */
   starters?: ReadonlyMap<string, string>;
+  /** The device that added each session or run to its own sessions, by id (`assignedTo`). */
+  assignees?: ReadonlyMap<string, string>;
   /** What sessions left behind in git and on GitHub, by owner (`LooseEndsWatcher.all`): each session says so (`looseEnds`). */
   looseEnds?: ReadonlyMap<string, readonly GitLooseEnd[]>;
   /** The sessions and runs triggers started (by session or run id): the bolt and "Started by …" on the phone too. */
@@ -200,6 +202,10 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
   if (options.starters) {
     const starters = options.starters;
     for (const session of sessions) session.startedBy = starters.get(session.id) ?? (session.parentId ? starters.get(session.parentId) : undefined) ?? null;
+  }
+  for (const session of sessions) {
+    const assignee = options.assignees?.get(session.id) ?? (session.parentId ? options.assignees?.get(session.parentId) : undefined);
+    if (assignee) session.assignedTo = assignee;
   }
   if (options.links?.length) {
     const titles = new Map(sessions.map((s) => [s.id, s.title]));

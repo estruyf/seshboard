@@ -1736,4 +1736,15 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX highlight_collected_at ON highlight_collected (at);
   `,
+  // v123: which paired devices added a session (or a pipeline run) here to their own sessions, so its row says whose it is.
+  // By the device's key: its id changes when it pairs again.
+  // Apart from `remote_session_origins`, which also decides what agents may do. Nothing else has it: keep it.
+  `
+  CREATE TABLE remote_session_assignees (
+    session_id TEXT NOT NULL,
+    device_key TEXT NOT NULL,
+    added_at   INTEGER NOT NULL,
+    PRIMARY KEY (session_id, device_key)
+  );
+  `,
 ];

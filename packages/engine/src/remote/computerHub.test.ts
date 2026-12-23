@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { generateKeyPair, remoteLinkFragment, RpcError, type ComputerEvent, type ComputersStatus, type RemoteContract, type Handlers } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
@@ -36,6 +36,7 @@ async function otherComputer(name = 'Studio Mac') {
   const devices = new DeviceStore(db);
   let onRequest: (state: PairingState) => void = () => {};
   let created = 0;
+  const mine: string[] = [];
   const pairing = new Pairing((state) => state.request && onRequest(state));
   const server = new RemoteServer({
     identity: () => identity,
@@ -51,6 +52,7 @@ async function otherComputer(name = 'Studio Mac') {
         // What this computer does to a session there that makes it mine (`mineOf`).
         'session.send': () => ({ queued: true }),
         'session.markRead': () => ({}),
+        'session.setMine': (params: { sessionId: string; mine: boolean }) => (mine.push(`${device.name} ${params.sessionId} ${params.mine}`), {}),
         'session.respond': () => ({}),
         'limits.resume': () => ({}),
         'limits.arm': () => ({}),
@@ -72,6 +74,7 @@ async function otherComputer(name = 'Studio Mac') {
   });
   const address = `http://127.0.0.1:${port}`;
   return {
+    mine,
     server,
     devices,
     pairing,
@@ -392,6 +395,10 @@ describe('Other computers', () => {
     a.hub.setMine(id, 'theirs', false);
     expect(a.hub.status().computers[0]!.mineHere).toEqual([]);
     expect(() => a.hub.setMine('unknown', 'theirs', true)).toThrow(/isn’t paired/);
+    // The other computer hears of it each time, so its own row names this one.
+    await vi.waitFor(() => expect(b.mine).toHaveLength(3));
+    const name = b.devices.list()[0]!.name;
+    expect(b.mine).toEqual([`${name} theirs true`, `${name} theirs true`, `${name} theirs false`]);
   });
 
   it('says which session a request makes mine', () => {

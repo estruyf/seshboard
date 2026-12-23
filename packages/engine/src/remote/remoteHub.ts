@@ -357,6 +357,8 @@ export interface RemoteHubOptions {
   markRead(sessionId: string): void;
   /** Unread again, as before it was read: Undo after Mark as read. */
   markUnread(sessionId: string): void;
+  /** Whose these sessions are changed: their rows here, and what sits under them, name another device now (`assignedTo`). */
+  assigned(sessionIds: readonly string[]): void;
   /** Done stops a turn that still goes on first, so it may take a moment. */
   setFlags(sessionId: string, flags: { pinned?: boolean; archived?: boolean }): void | Promise<void>;
   setModel(sessionId: string, model: string | null): Promise<void>;
@@ -599,6 +601,7 @@ export class RemoteHub {
       cloudflare: () => this.settings.tunnel === 'cloudflare',
       log: this.log,
       handlers: (device, features) => this.handlers(device, features),
+      onPaired: (deviceId) => this.assigneeChanged(deviceId),
       onConnections: () => {
         // The last phone went away: the next one asks for the list (`automation.get`), so what was sent last says nothing.
         if (this.server.connectionCount() === 0) this.lastAutomation = '';
@@ -687,6 +690,18 @@ export class RemoteHub {
   rename(deviceId: string, name: string): void {
     if (!this.devices.rename(deviceId, name)) throw new RpcError('NOT_FOUND', 'That device is no longer paired');
     this.statusChanged();
+    this.assigneeChanged(deviceId);
+  }
+
+  /**
+   * A device has another name now, or none, or is back: the sessions it added to its own say so. One that expired
+   * (`DEVICE_EXPIRY_MS`) stays on a row until that row is next sent.
+   */
+  private assigneeChanged(deviceId: string): void {
+    const ids = this.origins.assignedBy(deviceId);
+    if (!ids.length) return;
+    this.options.assigned(ids);
+    this.sessionsChanged();
   }
 
   /** Unblock in Settings › Remote: addresses waiting after refused attempts may try again now, as after a restart. */
@@ -713,6 +728,7 @@ export class RemoteHub {
     this.setPush(deviceId, null);
     this.server.disconnect(deviceId);
     this.statusChanged();
+    this.assigneeChanged(deviceId);
   }
 
   /** What one connection is sent: the cards it said it shows, and what else waits for you (`promptsForClient`). */
@@ -1210,13 +1226,14 @@ export class RemoteHub {
     const projectNames = this.projectNames();
     const runs = this.options.pipelines?.runs();
     const starters = this.origins.starters(new Map(this.devices.list().map((d) => [d.id, d.name])));
+    const assignees = this.origins.assignees();
     const triggers = this.options.triggerSessions?.();
     const orchestrators = this.options.orchestrators?.();
     const started = this.options.startedChildren?.();
     const companions = this.options.companions?.list();
     const links = this.options.links?.();
     const looseEnds = this.options.looseEnds?.();
-    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions, catchUp: (id: string) => this.options.catchUp(id), ...(this.options.companions?.seen ? { companionSeen: (id: string) => this.options.companions!.seen!(id) } : {}) } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(looseEnds ? { looseEnds } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
+    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, assignees, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions, catchUp: (id: string) => this.options.catchUp(id), ...(this.options.companions?.seen ? { companionSeen: (id: string) => this.options.companions!.seen!(id) } : {}) } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(looseEnds ? { looseEnds } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
   }
 
   /** The sessions in Done, which a phone may list and reopen (nothing else). */
@@ -1739,6 +1756,14 @@ export class RemoteHub {
       'session.markUnread': ({ sessionId }) => {
         this.checkSession(sessionId);
         this.options.markUnread(sessionId);
+        this.sessionsChanged();
+        return {};
+      },
+      'session.setMine': ({ sessionId, mine }) => {
+        // A run row's run too: its steps say whose they are.
+        if (!this.list().runs?.some((r) => r.run.id === sessionId)) this.checkSession(sessionId);
+        this.origins.setMine(sessionId, device.id, mine);
+        this.options.assigned([sessionId]);
         this.sessionsChanged();
         return {};
       },

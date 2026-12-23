@@ -173,6 +173,14 @@ describe('remoteSessions with runs', () => {
     expect(RemoteSessions.parse({ ...parsed, sessions: [older] }).sessions[0]).not.toHaveProperty('startedByCompanion');
   });
 
+  it('says which device added a session to its own, also for what sits right under it', () => {
+    const list = remoteSessions(
+      { summaries: [summary('parent', null), summary('plan', 'parent'), summary('own', 'parent'), summary('here', null)], live: [], hosts: [] },
+      { archiveAfterDays: 7, scope: 'switchboard', projectNames: new Map(), assignees: new Map([['parent', 'MacBook'], ['own', 'DESKTOP-1']]), now: NOW },
+    );
+    expect(Object.fromEntries(list.sessions.map((s) => [s.id, s.assignedTo]))).toEqual({ parent: 'MacBook', plan: 'MacBook', own: 'DESKTOP-1', here: undefined });
+  });
+
   it('says who started each session from afar, and its steps, and nobody for one started here', () => {
     const list = remoteSessions(
       { summaries: [summary('parent', null), summary('plan', 'parent'), summary('here', null)], live: [], hosts: [] },
