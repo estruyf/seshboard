@@ -44,6 +44,8 @@
   --sb-trigger: #6f42c1;
   /* Pipelines: the icon on a parent row and a run row, step kinds and @ links in the editor. Never a state. */
   --sb-pipeline: #6741d9;
+  /* Highlights in replies: a Decision block and the Decide badge. Never a state. */
+  --sb-decision: #8250df;
   /* The word ultrathink (message box, effort chip): a four colour gradient. Never a state. */
   --sb-ultrathink-a: #d6336c;
   --sb-ultrathink-b: #b35900;
@@ -147,6 +149,8 @@
     --sb-remote: #b197fc;
     --sb-trigger: #b197fc;
     --sb-pipeline: #9775fa;
+  --sb-decision: #b197fc;
+    --sb-decision: #b197fc;
     --sb-ultrathink-a: #ff6b9d;
     --sb-ultrathink-b: #ffa94d;
     --sb-ultrathink-c: #69db7c;
@@ -403,6 +407,7 @@
   --color-remote: var(--sb-remote);
   --color-trigger: var(--sb-trigger);
   --color-pipeline: var(--sb-pipeline);
+  --color-decision: var(--sb-decision);
   --color-ultrathink-a: var(--sb-ultrathink-a);
   --color-ultrathink-b: var(--sb-ultrathink-b);
   --color-ultrathink-c: var(--sb-ultrathink-c);

@@ -131,6 +131,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'focus.ts',
   'githubContext.ts',
   'githubRepo.ts',
+  'highlights.ts',
   'jobHiccup.ts',
   'jobPr.ts',
   'lineTransport.ts',

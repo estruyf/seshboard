@@ -20,6 +20,27 @@ export const WorktreeInfo = z.object({
 export type WorktreeInfo = z.infer<typeof WorktreeInfo>;
 
 /** One session in the sidebar. Built from the transcript on disk; never the source of truth. */
+/**
+ * What a session's replies left for its row (Highlights in replies, #535): `decide`, its last reply ends with an open
+ * Decision; `deleted`, how many Deleted blocks its replies had; `needs`, the name of a block that marks it as Needs you.
+ */
+export const SessionHighlights = z.object({ decide: z.boolean(), deleted: z.number().int().min(0), needs: z.string().max(80).nullable() });
+export type SessionHighlights = z.infer<typeof SessionHighlights>;
+
+/** A block Seshboard collected (Settings › Conversation › Collected). `restorable`: the paths in it that git can bring back. */
+export const CollectedHighlight = z.object({
+  id: z.number().int(),
+  sessionId: z.string(),
+  /** Its session's title, when the session is still there. */
+  title: z.string().nullable(),
+  token: z.string(),
+  body: z.string(),
+  cwd: z.string().nullable(),
+  at: z.number(),
+  restorable: z.array(z.string()),
+});
+export type CollectedHighlight = z.infer<typeof CollectedHighlight>;
+
 export const SessionSummary = z.object({
   id: z.string(),
   /** Custom title, AI title, or first prompt, in that order. */
@@ -93,6 +114,8 @@ export const SessionSummary = z.object({
   unreadCardOnly: z.boolean().optional(),
   /** The agent that ran it (missing: Claude Code). Other providers' sessions are read-only (`isOtherProviderSession`). */
   provider: z.enum(SESSION_PROVIDERS).optional(),
+  /** Highlights in replies: the Decide badge, the count of Deleted blocks and Needs you (#535). Missing: none. */
+  highlights: SessionHighlights.optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummary>;
 

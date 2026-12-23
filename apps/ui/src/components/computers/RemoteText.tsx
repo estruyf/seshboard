@@ -2,6 +2,7 @@ import { memo, useContext, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { remarkAlerts } from '../filePreview/remarkAlerts.ts';
+import { HighlightQuote } from '../highlights/HighlightQuote.tsx';
 import { CodeBlock } from '../transcript/CodeBlock.tsx';
 import { fencedBlock, PROSE, READING_PROSE, SessionName, TaskBox, useSessionNames, type MarkdownVariant } from '../transcript/Markdown.tsx';
 import { ImageAlt, InLinkContext, RemoteReplyImage } from '../transcript/ReplyImage.tsx';
@@ -51,6 +52,8 @@ function componentsFor(variant: MarkdownVariant, previews: boolean): Components 
       ),
     input: TaskBox,
     img: RemoteImage,
+    // Blocks render as they do here (Highlights in replies), and an open Decision can be answered (`DecisionContext`).
+    blockquote: HighlightQuote,
     span: ({ node: _, children, ...props }) => {
       const file = markedFile(props);
       return file ? <SessionFileLink file={file}><InLinkContext.Provider value>{children}</InLinkContext.Provider></SessionFileLink> : <SessionName {...props}>{children}</SessionName>;

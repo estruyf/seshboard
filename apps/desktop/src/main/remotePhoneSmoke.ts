@@ -1716,3 +1716,35 @@ export function runPhoneProviderStep(): Promise<string> {
     return `ok: the Copilot profile left Copilot's models and modes ("${summary.replace('Options: ', '')}"), Start ready with a task; the Codex profile Codex's ("${codexSummary.replace('Options: ', '')}"); the Vibe profile Mistral Vibe's ("${vibeSummary.replace('Options: ', '')}"); Reset back to Claude Code`;
   });
 }
+
+/**
+ * Highlights in replies on a phone (#535): the made-up finished reply (`SESHBOARD_DEMO_VISUAL`) draws its blocks with
+ * their titles and bars, no `[!…]` marker, one nobody defined as a plain note, and the Decision's options as a list.
+ */
+export function runPhoneHighlightsStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  return onPhone(async (js, win) => {
+    const failed = await openFinished(js, win);
+    if (failed) return failed;
+    const view = "document.querySelector('[data-remote-session-view]')";
+    await js(`${view}.querySelector('[data-remote-unfold]')?.click()`);
+    if (!(await waitInPage(win, `!!${view}?.querySelector('[data-alert=decision]')`, 5_000))) return 'the reply has no Decision block';
+    const wrong = (await js(`(() => {
+      const v = ${view};
+      const titles = { changed: 'What I changed', deleted: 'Deleted', perf: 'Perf', decision: 'Decision' };
+      for (const [kind, title] of Object.entries(titles)) {
+        const el = v.querySelector('[data-alert=' + kind + ']');
+        if (!el) return 'no ' + kind + ' block';
+        if (el.querySelector('[data-alert-title]')?.innerText.trim() !== title) return kind + ' is titled ' + JSON.stringify(el.querySelector('[data-alert-title]')?.innerText);
+        if (parseFloat(getComputedStyle(el).borderLeftWidth) < 3) return kind + ' has no bar';
+      }
+      if (v.innerText.includes('[!')) return 'a marker shows';
+      if (v.querySelector('[data-alert=decision]').querySelectorAll('li').length !== 2) return 'the Decision has no list of 2 options';
+      if (v.scrollWidth > v.clientWidth + 1) return 'the reply is wider than the phone';
+      return null;
+    })()`)) as string | null;
+    if (wrong) return wrong;
+    await js(`${view}.querySelector('[data-alert=changed]')?.scrollIntoView({ block: 'start' })`);
+    await shotBoth(win, 'phone-highlights');
+    return 'ok: What I changed, Deleted, Perf and Decision with their titles and bars, no marker, the options as a list';
+  });
+}

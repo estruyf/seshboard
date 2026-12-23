@@ -768,6 +768,37 @@ export function createDemoWorld(home =realpathSync.native(mkdtempSync(join(tmpdi
     .say('Each box is a service in `src/services`. The retry count is an example value: press the button to ask about it.')
     .write(configDir, 'Show the checkout flow');
 
+  // A reply with Highlights in replies (#535): What I changed, Deleted, an own block (Security, which the smoke test
+  // adds), one nobody defined (Perf, drawn as a plain note) and an open Decision last (the smoke test's "highlights").
+  new Transcript(acme, 'main', now - 8 * HOUR)
+    .user('Remove the feature flags that are always on.')
+    .tool('Grep', { pattern: 'isEnabled\\(', path: `${acme}/src` }, 'Found 4 files')
+    .say(
+      [
+        'I removed the two flags that were always on, and the old checkout with them.',
+        '',
+        '> [!CHANGED]',
+        '> `src/flags.ts`: dropped `newCheckout` and `fastCart` (+0 -24)',
+        '> `src/cart/useCart.ts`: only the new path is left (+2 -31)',
+        '',
+        '> [!DELETED]',
+        '> `src/legacy/oldCheckout.ts`, which nothing imported any more. To restore it: `git checkout HEAD~1 -- src/legacy/oldCheckout.ts`.',
+        '',
+        '> [!SECURITY]',
+        '> `.env.example` had a real-looking token for the flag service. I put a placeholder there.',
+        '',
+        '> [!PERF]',
+        '> The cart bundle is 18 KB smaller.',
+        '',
+        '> [!DECISION]',
+        '> `betaBanner` is still read in two places. What should I do with it?',
+        '> 1. Remove it too',
+        '> 2. Keep it for now',
+        '> 3. Turn it into a setting',
+      ].join('\n'),
+    )
+    .write(configDir, 'Remove the old feature flags');
+
   // How heavy each one was, and on which model, for the Usage view.
   const usage: Record<string, TranscriptUsage> = {
     'Refactor auth middleware': { scale: 1.6 },

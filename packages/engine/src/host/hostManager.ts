@@ -378,6 +378,8 @@ export class HostManager {
   /** Visuals in replies (Settings › New sessions): the `visualize` server sessions, and the pre-warmed process, start with. */
   private visualize: McpStdioServer | null = null;
   private skimMarks = false;
+  /** Highlights in replies: the text a profile's sessions get, or null (`setHighlights`). */
+  private highlightsFor: (profileId: string) => string | null = () => null;
   private showThinking = false;
   private midTurnReplies = false;
   private readonly modAsks = new Map<string, (answer: ModPromptAnswer | null) => void>();
@@ -1050,7 +1052,7 @@ export class HostManager {
         pathToClaudeCodeExecutable: claudePath,
         ...SDK_DELIVERY,
         settingSources: ['user', 'project', 'local'],
-        systemPrompt: systemPromptFor(this.skimMarks, this.deps.appendSystemFor?.(sessionId)),
+        systemPrompt: systemPromptFor(this.skimMarks, this.deps.appendSystemFor?.(sessionId), this.highlightsFor(profileId)),
         includePartialMessages: true,
         maxTurns: ASK_MAX_TURNS,
         permissionMode: 'default',
@@ -1145,7 +1147,7 @@ export class HostManager {
         pathToClaudeCodeExecutable: claudePath,
         ...SDK_DELIVERY,
         settingSources: ['user', 'project', 'local'],
-        systemPrompt: systemPromptFor(this.skimMarks, this.deps.appendSystemFor?.(sessionId)),
+        systemPrompt: systemPromptFor(this.skimMarks, this.deps.appendSystemFor?.(sessionId), this.highlightsFor(profileId)),
         // Only the built-in tools a run can use: each other one's definition is context it would carry for nothing.
         tools: workBuiltins(allowed),
         mcpServers: { [SESSIONS_SERVER]: { type: 'stdio', ...server } },
@@ -1353,6 +1355,15 @@ export class HostManager {
   }
 
   /**
+   * Highlights in replies changed: the text each profile's sessions get from now on. Like Skim's, it reaches sessions
+   * that start or resume from now on; the warm process is dropped.
+   */
+  setHighlights(textFor: (profileId: string) => string | null): void {
+    this.highlightsFor = textFor;
+    this.discardWarm();
+  }
+
+  /**
    * Show thinking, on or off. Claude Code takes the thinking display at startup, so running sessions keep what they
    * started with, and the warm process is dropped.
    */
@@ -1474,6 +1485,7 @@ export class HostManager {
         browser,
         sessions,
         skimMarks: this.skimMarks,
+        highlights: this.highlightsFor(profileId),
         showThinking: this.showThinking,
         env,
         claudePath,
@@ -1598,6 +1610,7 @@ export class HostManager {
         // Any other session asks before it starts one; a pre-warmed process has the server already, a read-only one gets none.
         sessions: warm || orchestrate || config.readOnly ? null : ((await this.deps.sessionsServer?.(() => hostRef?.sessionId ?? null, config.cwd)) ?? null),
         skimMarks: this.skimMarks,
+        highlights: this.highlightsFor(config.profileId),
         showThinking: this.showThinking,
         midTurnReplies: this.midTurnReplies,
         planModeInstructions: this.deps.planModeInstructionsFor?.(config.cwd) ?? null,

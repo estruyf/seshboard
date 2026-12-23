@@ -91,6 +91,8 @@ import { remoteModelChoice, remoteModelLabel, remoteTakesEffort } from './remote
 import { ComposerChipRow } from '../composer/ComposerChips.tsx';
 import { ComposerTray } from '../composer/ComposerTray.tsx';
 import { ReadOnlyNotice } from '../providers/ReadOnlyNotice.tsx';
+import { DecisionScope } from '../highlights/DecisionScope.tsx';
+import { LatestReplyContext, type LatestReply } from '../highlights/highlightContext.ts';
 import { RemoteText } from './RemoteText.tsx';
 import { CompactedLine } from '../transcript/CompactedLine.tsx';
 import { useCleanCopy } from '../transcript/useCleanCopy.ts';
@@ -705,7 +707,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       <div key={item.key} className="group/message relative text-body">
         {/* The text only, so a right-click on the row of actions under it is not a right-click on the message. */}
         <div data-remember-from="claude" data-message-key={item.key}>
-          <RemoteText text={item.text} />
+          <DecisionScope itemKey={item.key} text={item.text}>
+            <RemoteText text={item.text} />
+          </DecisionScope>
         </div>
         {/* As on this computer: the actions, then the turn's line under a turn's last reply, shown on hover or focus.
             In Detailed its frame has both. */}
@@ -805,6 +809,11 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     const top = row ? scroller.current!.getBoundingClientRect().top : 0;
     return row ? { top: row.top - top, end: row.bottom - top } : null;
   });
+  // The reply the session waits on you with: its Decision can be answered from here (Highlights in replies).
+  const lastSaid = useMemo(() => items.findLast((item) => item.kind === 'text' || item.kind === 'user'), [items]);
+  const answerOnThere = useStableCallback((text: string) => callComputer(client, id, 'session.send', { sessionId: session.id, text, mode: 'queue', images: [] }).catch((e: Error) => toast(e.message)));
+  const latestReplyKey = !working && status !== 'needs-you' && prompts.length === 0 && lastSaid?.kind === 'text' ? lastSaid.key : null;
+  const latestReply = useMemo<LatestReply | null>(() => (latestReplyKey ? { replyKey: latestReplyKey, send: answerOnThere } : null), [latestReplyKey, answerOnThere]);
   const sendSimple = useStableCallback((text: string) => {
     atBottom.current = true;
     void callComputer(client, id, 'session.send', { sessionId: session.id, text, mode: 'queue', images: [] }).catch((e: Error) => toast(e.message));
@@ -849,6 +858,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     : undefined;
 
   return (
+    <LatestReplyContext.Provider value={latestReply}>
     <VisualHostContext.Provider value={visualHost}>
     <RemoteFileContext.Provider value={fileSession}>
     <RemoteFileLinksProvider computerId={id} sessionId={session.id}>
@@ -1145,6 +1155,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     </RemoteFileLinksProvider>
     </RemoteFileContext.Provider>
     </VisualHostContext.Provider>
+    </LatestReplyContext.Provider>
   );
 }
 

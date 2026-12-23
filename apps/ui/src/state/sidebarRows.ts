@@ -25,6 +25,8 @@ export function rowStatus(row: SessionRowData): RowStatus {
   if (row.remote) return row.remote.status;
   if (row.live?.status === 'needs-you') return 'needs-you';
   if (row.live?.status === 'running') return 'running';
+  // Its last reply has a block that marks it as Needs you (Highlights in replies: an open Decision, a block of your own).
+  if (row.summary?.highlights?.needs) return 'needs-you';
   if (row.error) return 'error';
   if (row.unread) return 'unread';
   // Idle between turns, but a background command or agent is still working.

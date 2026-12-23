@@ -2,6 +2,7 @@ import { Component, createContext, memo, useContext, useMemo, useRef, type Compo
 import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import { withoutSkimMarks } from '@seshboard/protocol/client';
 import { CheckMark } from '../ui/Checkbox.tsx';
+import { HighlightQuote } from '../highlights/HighlightQuote.tsx';
 import { PLAIN_REHYPE_PLUGINS, REHYPE_PLUGINS, REMARK_PLUGINS, REMARK_REHYPE_OPTIONS, remarkPluginsFor } from './chatPlugins.ts';
 import { CodeBlock } from './CodeBlock.tsx';
 import { escapeLoneTags } from './escapeLoneTags.ts';
@@ -61,6 +62,8 @@ export const markdownComponents: Components = {
   img: ReplyImage,
   // A task list's box (`- [x]`): the app's check box look, read-only, instead of a native one.
   input: TaskBox,
+  // A block in a reply (`> [!DELETED]`, GitHub's alerts) with its icon and colour; any other quote as it is.
+  blockquote: HighlightQuote,
   table: ({ children }) => (
     <div className="my-2 overflow-x-auto">
       <table className="border-collapse text-ui [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left">
@@ -111,15 +114,21 @@ function renderCode({ className, children }: { className?: string; children?: Re
   );
 }
 
-/** GitHub's alerts: a coloured bar and a title line, in the theme's tones. */
+/**
+ * Blocks (GitHub's alerts and Highlights in replies, `HighlightQuote`): a coloured bar, a tint and a title line with
+ * the block's icon, by its colour (`data-tone`), in the theme's tones. Next step is one quiet line without a box.
+ */
 const ALERTS =
   '[&_blockquote[data-alert]]:rounded-r-md [&_blockquote[data-alert]]:border-l-4 [&_blockquote[data-alert]]:py-1 [&_blockquote[data-alert]]:pr-3 [&_blockquote[data-alert]]:text-text ' +
-  '[&_[data-alert-title]]:font-semibold ' +
-  '[&_blockquote[data-alert=note]]:border-link [&_blockquote[data-alert=note]]:bg-link/8 [&_blockquote[data-alert=note]_[data-alert-title]]:text-link ' +
-  '[&_blockquote[data-alert=tip]]:border-ok [&_blockquote[data-alert=tip]]:bg-ok/8 [&_blockquote[data-alert=tip]_[data-alert-title]]:text-ok ' +
-  '[&_blockquote[data-alert=important]]:border-caution [&_blockquote[data-alert=important]]:bg-caution/8 [&_blockquote[data-alert=important]_[data-alert-title]]:text-caution ' +
-  '[&_blockquote[data-alert=warning]]:border-warn [&_blockquote[data-alert=warning]]:bg-warn/8 [&_blockquote[data-alert=warning]_[data-alert-title]]:text-warn ' +
-  '[&_blockquote[data-alert=caution]]:border-error [&_blockquote[data-alert=caution]]:bg-error/8 [&_blockquote[data-alert=caution]_[data-alert-title]]:text-error';
+  '[&_[data-alert-title]]:font-semibold [&_[data-alert-title]]:mb-0.5! ' +
+  '[&_blockquote[data-tone=link]]:border-link [&_blockquote[data-tone=link]]:bg-link/8 [&_blockquote[data-tone=link]_[data-alert-title]]:text-link ' +
+  '[&_blockquote[data-tone=ok]]:border-ok [&_blockquote[data-tone=ok]]:bg-ok/8 [&_blockquote[data-tone=ok]_[data-alert-title]]:text-ok ' +
+  '[&_blockquote[data-tone=caution]]:border-caution [&_blockquote[data-tone=caution]]:bg-caution/8 [&_blockquote[data-tone=caution]_[data-alert-title]]:text-caution ' +
+  '[&_blockquote[data-tone=warn]]:border-warn [&_blockquote[data-tone=warn]]:bg-warn/8 [&_blockquote[data-tone=warn]_[data-alert-title]]:text-warn ' +
+  '[&_blockquote[data-tone=error]]:border-error [&_blockquote[data-tone=error]]:bg-error/8 [&_blockquote[data-tone=error]_[data-alert-title]]:text-error ' +
+  '[&_blockquote[data-tone=decision]]:border-decision [&_blockquote[data-tone=decision]]:bg-decision/8 [&_blockquote[data-tone=decision]_[data-alert-title]]:text-decision ' +
+  '[&_blockquote[data-tone=muted]]:border-faint/60 [&_blockquote[data-tone=muted]]:bg-text/5 [&_blockquote[data-tone=muted]_[data-alert-title]]:text-text ' +
+  '[&_blockquote[data-tone=next]]:border-0 [&_blockquote[data-tone=next]]:bg-transparent [&_blockquote[data-tone=next]]:pl-0 [&_blockquote[data-tone=next]]:py-0 ';
 
 /** What is the same in both sizes: task lists have no bullet (their box is the marker), and the raw HTML a reply may hold (`details`, `kbd`). */
 const RICH =

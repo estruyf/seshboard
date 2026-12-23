@@ -1637,6 +1637,14 @@ export const SHORTCUTS = [
     context: "When a question is waiting",
     when: (ctx) => inSession(ctx) && ctx.pending === "question",
   },
+  {
+    id: "decision.pick",
+    keys: ["1..4"],
+    action: "Answer a Decision",
+    section: "permissions",
+    context: "When the last reply ends with a Decision, outside the message box",
+    when: (ctx) => inSession(ctx) && ctx.pending === null,
+  },
 
   // Catch-up: the banner over a finished session. Never in the message box or another field.
   {

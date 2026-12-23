@@ -1711,4 +1711,29 @@ export const migrations: readonly string[] = [
     SELECT session_id FROM transcript_fts WHERE transcript_fts MATCH 'text : "this session is being continued from a previous conversation"' AND role = 'user'
   );
   `,
+  // v122: Highlights in replies (#535). What a session's last reply left open (a Decision, a block that marks it as
+  // Needs you) and how many Deleted blocks its replies had, for its row; and the blocks you asked Seshboard to collect.
+  // The collected ones have nothing else to come from once the transcript is gone: kept.
+  `
+  CREATE TABLE session_highlights (
+    session_id TEXT PRIMARY KEY,
+    reply_id   TEXT,
+    decide     INTEGER NOT NULL DEFAULT 0,
+    deleted    INTEGER NOT NULL DEFAULT 0,
+    needs      TEXT,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE highlight_collected (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    reply_id   TEXT NOT NULL,
+    position   INTEGER NOT NULL,
+    token      TEXT NOT NULL,
+    body       TEXT NOT NULL,
+    cwd        TEXT,
+    at         INTEGER NOT NULL,
+    UNIQUE (session_id, reply_id, position)
+  );
+  CREATE INDEX highlight_collected_at ON highlight_collected (at);
+  `,
 ];

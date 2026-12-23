@@ -32,6 +32,8 @@
   --sb-caution: #b35900;
   /* Pipelines (#179): the run row's icon and the step kinds, as on the computer; never a state. */
   --sb-pipeline: #6741d9;
+  /* Highlights in replies: a Decision block, as on the computer. */
+  --sb-decision: #8250df;
   /* Triggers (#180): the bolt on what a trigger started, as on the computer; never a state. */
   --sb-trigger: #6f42c1;
   --sb-popover: #ffffff;
@@ -84,6 +86,7 @@
     --sb-focus-ring: #ffd43b8c;
     --sb-caution: #ffa94d;
     --sb-pipeline: #9775fa;
+    --sb-decision: #b197fc;
     --sb-trigger: #b197fc;
     --sb-popover: #2a3244;
     --sb-overlay-border: #414861;
@@ -129,6 +132,7 @@
   --sb-focus-ring: #ffd43b8c;
   --sb-caution: #ffa94d;
   --sb-pipeline: #9775fa;
+  --sb-decision: #b197fc;
   --sb-trigger: #b197fc;
   --sb-popover: #2a3244;
   --sb-overlay-border: #414861;
@@ -176,6 +180,7 @@
   --color-unread: var(--sb-unread);
   --color-caution: var(--sb-caution);
   --color-pipeline: var(--sb-pipeline);
+  --color-decision: var(--sb-decision);
   --color-trigger: var(--sb-trigger);
   --color-popover: var(--sb-popover);
   --color-selected: var(--sb-selected);

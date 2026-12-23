@@ -126,6 +126,7 @@ export * from './fileImageCache.ts';
 export * from './triggerOrigin.ts';
 export * from './visuals.ts';
 export * from './skimMarks.ts';
+export * from './highlights.ts';
 export * from './textLinks.ts';
 export * from './webPreview.ts';
 export * from './localFiles.ts';

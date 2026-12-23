@@ -32,7 +32,8 @@ const MARKS = {
   alert: (kind: string) => `${SEAL}:alert:${kind}`,
 };
 
-const ALERT_KINDS = /^(?:note|tip|important|warning|caution)$/;
+/** What `remarkAlerts` gives a block: its token in lower case (GitHub's five, Seshboard's blocks, your own or one nobody knows). */
+const ALERT_KINDS = /^[a-z][a-z0-9_-]{0,23}$/;
 
 /** Replaces the marks the alert, Skim and bare path plugins put on the tree with sealed ones. Runs after them. */
 export function remarkSeal() {
@@ -61,7 +62,7 @@ export function rehypeUnseal() {
         else if (mark === 'bare-path') node.properties.dataBarePath = '';
         else if (mark === 'footnote-label') node.properties.id = 'footnote-label';
         else if (mark === 'alert-title') node.properties.dataAlertTitle = '';
-        else if (mark.startsWith('alert:')) node.properties.dataAlert = mark.slice('alert:'.length);
+        else if (mark.startsWith('alert:') && ALERT_KINDS.test(mark.slice('alert:'.length))) node.properties.dataAlert = mark.slice('alert:'.length);
       } else if ('dataSeal' in node.properties) {
         delete node.properties.dataSeal;
       }

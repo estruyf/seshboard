@@ -2,7 +2,7 @@ import { Fragment, memo, useContext, useMemo, useState, type ReactNode } from 'r
 import { Check, Copy } from 'lucide-react';
 import { parseMarkdown, type Block, type Inline } from '../lib/markdown.ts';
 import { healMarkdown, splitBlocks } from '../lib/streamingMarkdown.ts';
-import { namedJobs, withoutSkimMarks } from '@seshboard/protocol/remote-client';
+import { BUILT_IN_HIGHLIGHTS, fallbackHighlight, highlightFor, namedJobs, withoutSkimMarks, type HighlightColour } from '@seshboard/protocol/remote-client';
 import { FileOpenerContext, pathFrom, useOpens } from './fileOpener.ts';
 import { ReplyImage } from './ReplyImage.tsx';
 import { SessionNamesContext } from './sessionNames.ts';
@@ -99,9 +99,44 @@ function BlockView({ block }: { block: Block }) {
       );
     case 'quote':
       return <blockquote className="flex flex-col gap-2 border-l-2 border-edge pl-3 text-muted">{block.children.map((b, i) => <BlockView key={i} block={b} />)}</blockquote>;
+    case 'alert':
+      return <AlertView token={block.token}>{block.children.map((b, i) => <BlockView key={i} block={b} />)}</AlertView>;
     case 'rule':
       return <hr className="border-border" />;
   }
+}
+
+/** Each block colour's bar, tint and title, in the theme's tones (as on the computer). */
+const ALERT_TONE: Record<HighlightColour, string> = {
+  link: 'border-link bg-link/8 [&>[data-alert-title]]:text-link',
+  ok: 'border-ok bg-ok/8 [&>[data-alert-title]]:text-ok',
+  caution: 'border-caution bg-caution/8 [&>[data-alert-title]]:text-caution',
+  warn: 'border-warn bg-warn/8 [&>[data-alert-title]]:text-warn',
+  error: 'border-error bg-error/8 [&>[data-alert-title]]:text-error',
+  decision: 'border-decision bg-decision/8 [&>[data-alert-title]]:text-decision',
+  muted: 'border-faint/60 bg-text/5 [&>[data-alert-title]]:text-text',
+};
+
+/**
+ * A block in a reply (GitHub's alerts, Highlights in replies): a coloured bar and its title, plain otherwise. The
+ * phone knows the built-in blocks; one of your own, or one nobody knows, is a note under its own title.
+ */
+function AlertView({ token, children }: { token: string; children: ReactNode }) {
+  const block = highlightFor(BUILT_IN_HIGHLIGHTS, token) ?? fallbackHighlight(token);
+  if (block.token === 'NEXT') {
+    return (
+      <div data-alert="next" className="flex gap-1.5 text-link [&_p]:inline">
+        <span className="shrink-0 font-semibold">Next:</span>
+        <div className="min-w-0">{children}</div>
+      </div>
+    );
+  }
+  return (
+    <div data-alert={token.toLowerCase()} className={`flex flex-col gap-1.5 rounded-r-md border-l-4 py-1.5 pr-3 pl-3 ${ALERT_TONE[block.colour]}`}>
+      <p data-alert-title className="font-semibold">{block.name}</p>
+      {children}
+    </div>
+  );
 }
 
 function inlines(nodes: Inline[]) {
