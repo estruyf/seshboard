@@ -114,8 +114,9 @@ export class ComputerTerminals {
       const { value } = await lines.next();
       const first = TerminalOutput.parse(value);
       if (!('replay' in first)) throw new Error('It did not start with the recent output');
+      const info = terminalHere(computerId, first.info);
       void this.follow(key, view, viewer, lines);
-      return { info: terminalHere(computerId, first.info), replay: first.replay };
+      return { info, replay: first.replay };
     } catch {
       view.stream = null;
       stream.destroy();
