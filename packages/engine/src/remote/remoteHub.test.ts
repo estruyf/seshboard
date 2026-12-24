@@ -1076,14 +1076,36 @@ describe('Remote hub', () => {
     expect(acts()[1]).toContain('yours');
     expect(hub.takenOver(SESSION)).toBe(true);
 
+    // Given back and taken over again at once: only the yes comes, no late no.
+    const before = b.said().length;
+    b.send({ control: false });
+    b.send({ control: true });
+    await until(() => b.said().length > before);
+    expect(b.said().slice(before)).toEqual([true]);
+
     // Taken back here.
     hub.giveBack(SESSION);
     expect(hub.takenOver(SESSION)).toBe(false);
     expect(hub.status().watching).toEqual([{ sessionId: SESSION, name: 'MacBook Air' }]);
     await until(() => b.said().at(-1) === false);
 
-    // The switch off gives it back too.
+    // The session goes on under another id (/clear), and its agent in the same page: nobody has it under either.
     b.send({ control: true });
+    await until(() => hub.takenOver(SESSION));
+    hub.sessionIdChanged(SESSION, 'next');
+    await until(() => b.said().at(-1) === false);
+    expect([hub.takenOver(SESSION), hub.takenOver('next')]).toEqual([false, false]);
+    expect(() => b.send({ text: 'too late' })).toThrow('Not connected');
+
+    // The switch off gives it back too, once its window is connected again.
+    const again = () => {
+      try {
+        return b.send({ control: true }), true;
+      } catch {
+        return false;
+      }
+    };
+    await until(again);
     await until(() => hub.takenOver(SESSION));
     hub.setBrowser(device, false);
     await until(() => !hub.takenOver(SESSION));

@@ -717,7 +717,8 @@ export class RemoteHub {
     const by = this.taken.get(sessionId);
     if (!by || (stream && by.stream !== stream)) return;
     this.taken.delete(sessionId);
-    by.say({ control: false });
+    // Who gave it back knows: an answer would come during its next take over, and look like a no.
+    if (!stream) by.say({ control: false });
     this.log('info', `Remote: ${stream ? `${by.device.name} gave back` : `someone here took back from ${by.device.name}`} the page the agent has open in session ${sessionId}`);
     this.statusChanged();
   }
