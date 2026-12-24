@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
 import { agentName, apiRetryLine, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
-import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
+import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, modKey, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { clearRemoteDraft, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useMidTurnReplies } from '../../state/midTurnReplies.ts';
@@ -23,13 +23,13 @@ import { toggleWebPanel, useSessionWeb, useTabCount, useWebPreview } from '../..
 import { useBrowserPopouts } from '../../state/popoutsStore.ts';
 import { useLayout } from '../../state/layoutStore.ts';
 import { WebPreviewPanel } from '../webPreview/WebPreviewPanel.tsx';
-import type { ServerOffer } from '../webPreview/serverOffers.ts';
 import { openLinkInBrowser } from '../transcript/openLinkInBrowser.ts';
 import { openWebLink } from '../../state/browserActions.ts';
 import { RemoteVisual } from '../transcript/RemoteVisual.tsx';
 import { VisualHostContext, type VisualHost } from '../transcript/visualHost.ts';
 import { usingLabel } from '../transcript/workingLabel.ts';
-import { tellLocalPage } from './localPageThere.ts';
+import { openPageThere } from './localPageThere.ts';
+import { useServersThere } from './useServersThere.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { AskPanel } from '../ask/AskPanel.tsx';
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
@@ -157,8 +157,6 @@ const PAGE = 100;
 /** Test hooks of the tray's chips: `data-remote-model-select`, `data-menu="remote-model"`. */
 const REMOTE_CHIP_NAMES = { profile: 'remote-profile', model: 'remote-model', effort: 'remote-effort', mode: 'remote-mode' };
 const NO_RUNS: RemoteRunState[] = [];
-/** A remote session's servers run on that computer: its browser has none to offer here. */
-const NO_OFFERS: readonly ServerOffer[] = [];
 
 const DOT_TONE = { warn: 'bg-warn', accent: 'bg-accent-ink animate-pulse', unread: 'bg-unread', ok: 'bg-ok', error: 'bg-error', faint: 'bg-faint' } as const;
 const TEXT_TONE = { warn: 'text-warn', accent: 'text-accent-ink', unread: 'text-unread', ok: 'text-ok', error: 'text-error', faint: 'text-muted' } as const;
@@ -482,6 +480,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const browserAway = useBrowserPopouts((s) => s.tabs.has(rowId));
   const rightTab = useRightTab(rowId);
   const right = rightPanel({ changes: changesOpen, ask: ask.open, web: web !== null, files: false, agents: false, commands: false, note: false, terminal: false }, rightTab);
+  // The dev servers it runs there, for an empty tab of its browser.
+  const offers = useServersThere({ client, computer, sessionId: session.id }, right.tab === 'web' && web?.tab?.url === null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const bodyWidth = useWidth(bodyRef);
   const sizing = useRightPanel((s) => s.sizing);
@@ -576,12 +576,15 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       if (useLayout.getState().toolsPanel?.toggle === onPanelButton) useLayout.setState({ toolsPanel: null });
     };
   }, [pane.active, onPanelButton]);
-  // A web link in the conversation opens in this session's browser, here. A localhost link is on that computer, so
-  // the page won't load here (or shows this computer's own server): a toast says so.
+  // A web link in the conversation opens in this session's browser, here. A localhost link is on that computer: its
+  // server opens on this one first, for the system browser too (⌘-click, or the browser off).
+  const openThere = useStableCallback((url: string, show: (url: string) => void) => openPageThere({ client, computer, sessionId: session.id }, url, show));
   const openLink = (event: ReactMouseEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.button !== 0) return;
     const href = (event.target as HTMLElement).closest('a[href]')?.getAttribute('href') ?? '';
-    if (browserOn) openLinkInBrowser(event, rowId);
-    if (event.button === 0) tellLocalPage(href, name);
+    const outside = !browserOn || modKey(event) || event.shiftKey || event.altKey;
+    if (openThere(href, (url) => (outside ? void window.open(url, '_blank') : useWebPreview.getState().open(rowId, url)))) event.preventDefault();
+    else if (browserOn) openLinkInBrowser(event, rowId);
   };
   // A visual's `sendPrompt` and `openLink`, as Quote and a link in the text do: this session's box, and the browser here.
   const visualHost = useMemo<VisualHost>(
@@ -591,15 +594,14 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       load: (toolUseId) => callComputer(client, id, 'session.visual', { sessionId: session.id, toolUseId }),
       prompt: (text) => useDrafts.getState().requestQuote(draftKey, text, { plain: true }),
       link: (url) => {
-        openWebLink(url, rowId);
-        tellLocalPage(url, name);
+        if (!openThere(url, (here) => openWebLink(here, rowId))) openWebLink(url, rowId);
       },
       resized: () => {
         const el = scroller.current;
         if (el && atBottom.current) el.scrollTop = el.scrollHeight;
       },
     }),
-    [client, id, name, connected, session.id, draftKey, rowId],
+    [client, id, name, connected, session.id, draftKey, rowId, openThere],
   );
   // The rail's shortcuts: ⌘⇧D for Changes, ⌘⇧B for the browser, while this pane is the active one.
   const onViewKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
@@ -647,7 +649,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     // New session for that computer, in this session's project (a companion's chat there has none to offer).
     onStartSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }),
     // The session's browser is on this computer, under the row's id, as a click on a link opens it.
-    onOpenInBrowser: (url) => useWebPreview.getState().open(rowId, url),
+    onOpenInBrowser: (url) => {
+      const show = (page: string) => useWebPreview.getState().open(rowId, page);
+      if (!openThere(url, show)) show(url);
+    },
   });
   const turnDetails = usePreferences((s) => s.prefs.turnDetails);
   const width = useWidth(scroller);
@@ -1146,7 +1151,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           />
         )}
         {/* Its pages run on this computer (webPreviewPages.ts), kept under the row's id, so they stay while another tab is in front. */}
-        {right.tab === 'web' && web && <WebPreviewPanel sessionId={rowId} web={web} offers={NO_OFFERS} width={panelWidth} onWidth={setRightWidth} />}
+        {right.tab === 'web' && web && <WebPreviewPanel sessionId={rowId} web={web} offers={offers} width={panelWidth} onWidth={setRightWidth} />}
         </div>
         {menu && <Menu x={menu.x} y={menu.y} entries={menuOwner ? [...activity, ...menu.entries] : menu.entries} width={240} label={`Session “${session.title}”`} onClose={() => setMenu(null)} />}
       </div>

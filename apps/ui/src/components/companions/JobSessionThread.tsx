@@ -7,7 +7,7 @@ import { useSteadyValue } from '../../lib/useSteadyValue.ts';
 import { holdRead } from '../../state/heldRead.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { callComputer } from '../computers/callComputer.ts';
-import { tellLocalPage } from '../computers/localPageThere.ts';
+import { openPageThere } from '../computers/localPageThere.ts';
 import { openWebLink } from '../../state/browserActions.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { COMPANION_SCROLL } from '../transcript/chatColumn.ts';
@@ -97,6 +97,11 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
   // Its visuals: `sendPrompt` goes to the thread's box, and one on a paired computer has its code and its links from there.
   const remoteName = source.kind === 'remote' ? source.computerName : null;
   const prompt = useStableCallback(onPrompt);
+  // A localhost page is on the computer the session runs on: its server opens here first.
+  const openThere = useStableCallback((url: string) => {
+    const computer = remoteRef && computers?.find((c) => c.id === remoteRef.computerId);
+    return !!computer && openPageThere({ client, computer, sessionId: remoteRef.sessionId }, url, (here) => openWebLink(here, null));
+  });
   const visualHost = useMemo<VisualHost>(
     () => ({
       computer: remoteName,
@@ -104,15 +109,14 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
       load: (toolUseId) => (client && remoteRef ? callComputer(client, remoteRef.computerId, 'session.visual', { sessionId: remoteRef.sessionId, toolUseId }) : Promise.reject(new Error('It is not connected'))),
       prompt,
       link: (url) => {
-        openWebLink(url, remoteName === null ? job : null);
-        if (remoteName !== null) tellLocalPage(url, remoteName);
+        if (!openThere(url)) openWebLink(url, remoteName === null ? job : null);
       },
       resized: () => {
         const el = scrollRef.current;
         if (el && following.current) el.scrollTop = el.scrollHeight;
       },
     }),
-    [client, remoteRef, remoteName, job, prompt],
+    [client, remoteRef, remoteName, job, prompt, openThere],
   );
 
   // Reading it in the thread counts as reading the session, through the session view's own rule (Settings › Projects and sessions):

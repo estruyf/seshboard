@@ -1,4 +1,4 @@
-import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Globe, History, Link, LogOut, Pencil, Pin, Plus, RotateCw, Search, Smartphone, SquareDashedMousePointer, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Globe, History, Link, LoaderCircle, LogOut, Pencil, Pin, Plus, RotateCw, Search, Smartphone, SquareDashedMousePointer, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type RefObject, type MouseEvent, type ReactNode } from 'react';
 import { browserNavigation, searchEngineName, copiedAddress, siteActionsFor, type BrowserHistoryEntry, loadErrorText, shortUrl, type SiteAction, webPageUrl, WEB_PREVIEW_PHONE_WIDTH } from '@seshboard/protocol/client';
 import { ariaKeysFor, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
@@ -881,6 +881,14 @@ function EmptyTab({ tabId, owner, offers, browser }: { tabId: string; owner: str
   };
   // A tile picked takes the page away with the focus in it, and no blur says so.
   useEffect(() => () => hold(false), []);
+  // The server on its way from another computer.
+  const [opening, setOpening] = useState<string | null>(null);
+  const openOffer = (offer: ServerOffer) => {
+    if (!offer.open) return useWebPreview.getState().navigate(tabId, offer.url);
+    if (opening) return;
+    setOpening(offer.url);
+    void offer.open(tabId).finally(() => setOpening(null));
+  };
   return (
     <div
       tabIndex={-1}
@@ -897,9 +905,9 @@ function EmptyTab({ tabId, owner, offers, browser }: { tabId: string; owner: str
           <p className="text-ui text-muted">Running in this session:</p>
           <div className="flex flex-col items-stretch gap-1.5">
             {offers.map((offer) => (
-              <Button key={offer.url} size="sm" onClick={() => useWebPreview.getState().navigate(tabId, offer.url)} data-web-preview-offer={offer.url}>
+              <Button key={offer.url} size="sm" icon={opening === offer.url ? <LoaderCircle size={12} className="animate-spin" aria-hidden /> : undefined} aria-busy={opening === offer.url || undefined} onClick={() => openOffer(offer)} data-web-preview-offer={offer.url}>
                 <span className="font-mono">{shortUrl(offer.url)}</span>
-                <span className="text-muted">{offer.title}</span>
+                <span className="text-muted">{opening === offer.url ? 'Opening…' : offer.title}</span>
               </Button>
             ))}
           </div>

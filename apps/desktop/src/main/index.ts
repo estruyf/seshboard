@@ -7220,7 +7220,7 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
   const row = '[data-computer][data-computer-state="connected"]';
   if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="start"]')`, 20_000))) return `the computer’s row does not say agents may start there: ${await js(`document.querySelector('${row}')?.innerText.replace(/\\s+/g, ' ').slice(0, 200) ?? 'not connected'`)}`;
   const result = await (async () => {
-    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-gives="sessions"]')`, 5_000))) return 'the row does not say what that computer lets this one do (#551)';
+    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-gives="full"]')`, 5_000))) return 'the row does not say what that computer lets this one do (#551)';
     await click(`${row} [data-computer-agents]`);
     if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-agents-option=\"read\"]')", 3_000))) return 'the Agents menu has no Read';
     const options = (await js("[...document.querySelectorAll('[role=menu] [data-computer-agents-option]')].map((el) => el.dataset.computerAgentsOption).join(', ')")) as string;
@@ -7942,6 +7942,36 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview] [data-browser-address]')?.value.includes('github.com/acme/webhooks/issues/42')", 5_000))) return 'the link in the remote session’s prompt did not open in its browser';
     await click('[data-remote-session] [data-web-preview-close]');
     if (!(await waitInPage(win, "!document.querySelector('[data-remote-session] [data-web-preview]')", 3_000))) return 'the browser of a remote session did not close after the prompt’s link';
+    // A dev server the session runs there (#551): its link opens the page here, on another port since both computers are
+    // this one, and a toast says so. An empty tab lists it, and a click opens it there too.
+    const local = '[data-remote-session] [data-transcript] a[data-remote-local-link]';
+    const there = (await js(`document.querySelector('${local}')?.href ?? ''`)) as string;
+    if (!there) return 'the reply of the remote session has no localhost link';
+    const page = "document.querySelector('[data-remote-session] [data-web-preview] [data-browser-address]')?.value ?? ''";
+    const loaded = async (text: string) => {
+      const end = Date.now() + 10_000;
+      while (Date.now() < end) {
+        const guests = electronWebContents.getAllWebContents().filter((c) => c.getType() === 'webview' && c.getURL().startsWith('http://localhost:'));
+        const texts = await Promise.all(guests.map((c) => c.executeJavaScript('document.body.innerText').catch(() => '')));
+        if (texts.some((t) => String(t).includes(text))) return true;
+        await settle(win);
+      }
+      return false;
+    };
+    await click(local);
+    if (!(await waitInPage(win, `(${page}).includes('/limits')`, 10_000))) return `the localhost link of a remote session did not open here: ${await js("document.querySelector('[data-page-there]')?.innerText ?? 'no toast'")}`;
+    if (((await js(page)) as string).startsWith(new URL(there).host)) return `the page of a remote session has the address it has there: ${await js("[...document.querySelectorAll('[data-page-there], [data-page-other-port]')].map((t) => (t.closest('[role=status], [role=alert], li') ?? t.parentElement).innerText).join(' / ') || 'no toast'")}`;
+    if (!(await waitInPage(win, "document.querySelector('[data-page-other-port]')", 3_000))) return 'no toast says the page is on another port here';
+    if (!(await loaded('Rate limits'))) return 'the page of the other computer’s dev server did not load';
+    await shot(win, 'computers-dev-server.png');
+    await js("document.querySelector('[data-remote-session] [data-web-preview] [data-browser-new-tab]')?.click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview-offer]')?.innerText.includes('npm run docs')", 8_000))) return 'an empty tab of a remote session does not list its dev server';
+    await shot(win, 'computers-dev-server-offer.png');
+    await click('[data-remote-session] [data-web-preview-offer]');
+    if (!(await waitInPage(win, `!document.querySelector('[data-remote-session] [data-web-preview-empty]') && (${page}).includes('localhost')`, 10_000))) return 'the dev server in an empty tab did not open';
+    if (!(await loaded('Home'))) return 'the dev server opened from an empty tab did not load';
+    await click('[data-remote-session] [data-web-preview-close]');
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-session] [data-web-preview]')", 3_000))) return 'the browser of a remote session did not close after the dev server';
   } finally {
     updatePreferences({ browserEnabled: browserWas });
   }

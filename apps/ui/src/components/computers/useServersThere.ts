@@ -1,0 +1,46 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { ForwardedServer } from '@seshboard/protocol/client';
+import { useWebPreview } from '../../state/webPreviewStore.ts';
+import type { ServerOffer } from '../webPreview/serverOffers.ts';
+import { forwardPage, givesServers, type SessionThere } from './localPageThere.ts';
+
+/** How often the list is read again while an empty tab shows it. */
+const READ_MS = 5_000;
+
+/**
+ * The dev servers a session on another computer runs, for its browser's empty tab (#551). Read only while `shown`; a
+ * click opens them on this computer (`forwardPage`), so looking at the list takes no ports here.
+ */
+export function useServersThere({ client, computer, sessionId }: SessionThere, shown: boolean): ServerOffer[] {
+  const [servers, setServers] = useState<readonly ForwardedServer[]>([]);
+  const reads = shown && client !== null && givesServers(computer);
+  const { id, name, state, access } = computer;
+  useEffect(() => {
+    if (!reads || !client) return;
+    let current = true;
+    const read = () =>
+      void client.call('computers.servers', { computerId: id, sessionId }).then(
+        (r) => current && setServers(r.servers),
+        () => current && setServers([]),
+      );
+    read();
+    const timer = setInterval(read, READ_MS);
+    return () => {
+      current = false;
+      clearInterval(timer);
+      setServers([]);
+    };
+  }, [client, id, sessionId, reads]);
+  return useMemo(
+    () =>
+      servers.map(({ url, title }) => ({
+        url,
+        title,
+        open: async (tabId) => {
+          const here = await forwardPage({ client, computer: { id, name, state, access }, sessionId }, url);
+          if (here) useWebPreview.getState().navigate(tabId, here);
+        },
+      })),
+    [servers, client, id, name, state, access, sessionId],
+  );
+}

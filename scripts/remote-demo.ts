@@ -22,6 +22,8 @@
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { accountTag, BUILT_IN_PIPELINES, costOf, RemotePermissionMode, RpcError, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type ProviderMode, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
@@ -44,6 +46,10 @@ import { VIBE_MODES } from '../packages/engine/src/providers/vibe/vibeModes.ts';
 
 const APP_URL = process.env.SESHBOARD_REMOTE_APP_URL ?? 'http://localhost:5199/remote/';
 const PORT = Number(process.env.PORT ?? 47699);
+/** For the smoke steps: a dev server a session here runs, which a computer with Full access opens on its own localhost (#551). */
+const SITE = process.env.SESHBOARD_DEMO_SERVER === '1' ? createServer((request, response) => response.setHeader('content-type', 'text/html').end(`<title>Harbor docs</title><h1>Harbor docs</h1><p>${request.url === '/limits' ? 'Rate limits' : 'Home'}</p>`)) : null;
+if (SITE) await new Promise<void>((resolve) => SITE.listen(0, '127.0.0.1', resolve));
+const SITE_URL = SITE ? `http://localhost:${(SITE.address() as AddressInfo).port}/` : null;
 const MINUTE = 60_000;
 const now = Date.now();
 
@@ -505,6 +511,7 @@ function transcript(sessionId: string): TranscriptMessage[] {
               '',
             ]
           : []),
+        ...(SITE_URL ? [`The docs run on ${SITE_URL}limits`, ''] : []),
         `My review notes are in ${review}.`,
       ].join('\n'),
       34,
@@ -872,6 +879,7 @@ const hub: RemoteHub = new RemoteHub({
   readTranscript: async (sessionId) => transcript(sessionId),
   // `native`, as the engine resolves paths: on Windows the other one keeps a short name (`RUNNER~1`) in the temp folder.
   scratchpadRoots: async () => [realpathSync.native(dir)],
+  terminals: () => (SITE_URL ? SESSIONS.map((s) => ({ id: `docs-${s.id}`, sessionId: s.id, kind: 'shell' as const, title: 'npm run docs', cwd: projectDir, pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: now, urls: [SITE_URL] })) : []),
   sessionFolder: () => projectDir,
   watchTranscript: (sessionId, listener) => {
     const set = watchers.get(sessionId) ?? new Set();
@@ -1196,6 +1204,8 @@ const allow = setInterval(() => {
     hub.sessionsChanged();
   }
   void followElsewhere();
+  // Every Seshboard that paired may open the dev server.
+  if (SITE) for (const device of hub.status().devices) if (device.kind === 'computer' && device.access !== 'full') hub.setAccess(device.id, 'full');
   const asked = hub.status().pairing.request;
   if (asked) {
     hub.decidePairing(asked.id, true);
