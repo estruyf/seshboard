@@ -1178,6 +1178,40 @@ export const remoteContract = {
       result: z.object({ opens: z.array(z.boolean()) }),
     },
     /**
+     * The files of the session's folder, for a computer with Full access; FORBIDDEN for anyone else (#551). Paths are
+     * relative to that folder, with `/`, and only of files `files.read` would give: what git ignores and what usually holds
+     * secrets is never named. NOT_FOUND for a session whose folder isn't shared (the home folder). `truncated` when there
+     * are more than fit. With `REMOTE_FEATURE_FILES_BROWSE`, as the next two.
+     */
+    'files.list': { params: z.object({ sessionId: SessionId }), result: z.object({ files: z.array(z.string()), truncated: z.boolean() }) },
+    /** The same files by part of their name, best first, as Quick open lists them on that computer. */
+    'files.search': {
+      params: z.object({ sessionId: SessionId, query: z.string().max(500), limit: z.number().int().min(1).max(200).default(50) }),
+      result: z.object({ files: z.array(z.string()) }),
+    },
+    /**
+     * Searches inside the same files: the app's `files.grep` without its limit (`REMOTE_GREP_LIMIT` always). A new search
+     * of this computer with the same `searchId` cancels the one before. INVALID_QUERY for a regular expression that
+     * doesn't compile.
+     */
+    'files.grep': {
+      params: z.object({
+        sessionId: SessionId,
+        query: z.string().max(1000),
+        regex: z.boolean().default(false),
+        caseSensitive: z.boolean().default(false),
+        wholeWord: z.boolean().default(false),
+        include: z.string().max(2000).default(''),
+        exclude: z.string().max(2000).default(''),
+        searchId: z.string().max(100),
+      }),
+      result: z.object({
+        matches: z.array(z.object({ path: z.string(), line: z.number(), column: z.number(), length: z.number(), text: z.string(), textStart: z.number() })),
+        files: z.number(),
+        truncated: z.boolean(),
+      }),
+    },
+    /**
      * Commits every change in the session's checkout, without a terminal. A failed commit (a hook said no) is not an
      * error: `output` has the last lines of what it printed. It never pushes. `staged` commits as the computer's own
      * Commit does: what is staged, or every change when nothing is (`REMOTE_FEATURE_CHANGES_EDIT`).

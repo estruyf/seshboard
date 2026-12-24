@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { expandHome, isSameOrInside } from '@seshboard/protocol';
 import { gitList } from '../git/gitList.ts';
+import type { GrepResult } from '../system/grep.ts';
 import { holdsPrivateKey, usuallySecret } from '../system/secretFiles.ts';
 
 /**
@@ -22,7 +23,7 @@ import { holdsPrivateKey, usuallySecret } from '../system/secretFiles.ts';
 const START_BYTES = 8 * 1024;
 
 /** The folder with its links resolved, or null when the session has none that can be shared. */
-async function sharedRoot(folder: string | null, home: string): Promise<string | null> {
+export async function sharedRoot(folder: string | null, home = homedir()): Promise<string | null> {
   if (!folder) return null;
   try {
     const [real, realHome] = await Promise.all([realpath(folder), realpath(home).catch(() => home)]);
@@ -122,4 +123,27 @@ export async function projectFiles(paths: readonly string[], folder: string | nu
   );
   const out = await ignored([...new Set(files.filter((file): file is string => file !== null))], root);
   return files.map((file) => (file && !out.has(file) ? file : null));
+}
+
+/**
+ * The most JSON a list or a search sends (3 MB), under the channel's 4 MB line.
+ * shortcut: about 60,000 paths, sent whole each time. Send only what changed when a big repository makes Files slow.
+ */
+const ANSWER_CHARS = 3_000_000;
+
+/** As many of `items` as fit in one answer. */
+export function fitAnswer<T>(items: readonly T[], room = ANSWER_CHARS): { items: T[]; cut: boolean } {
+  let used = 0;
+  const end = items.findIndex((item) => (used += JSON.stringify(item).length + 1) > room);
+  return end < 0 ? { items: [...items], cut: false } : { items: items.slice(0, end), cut: true };
+}
+
+/** What a search found, in the files another device may have (`projectFiles`): it never shows text of one it can't open. */
+export async function sharedMatches(found: GrepResult, folder: string, home = homedir()): Promise<GrepResult> {
+  const paths = [...new Set(found.matches.map((m) => m.path))];
+  // `./`, so a folder called `~` in the project is not the home folder.
+  const files = await projectFiles(paths.map((path) => `./${path}`), folder, home);
+  const open = new Set(paths.filter((_, i) => files[i] !== null));
+  const { items, cut } = fitAnswer(found.matches.filter((m) => open.has(m.path)));
+  return { matches: items, files: new Set(items.map((m) => m.path)).size, truncated: found.truncated || cut };
 }

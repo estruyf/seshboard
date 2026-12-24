@@ -219,7 +219,7 @@ export function FileTree({ root: loaded, truncated, error, open, filter, onFilte
               );
             })}
           </div>
-          {truncated && <p className="px-2 pt-2 text-meta text-muted">Showing the first 50,000 files. Use Quick open or Search for the rest.</p>}
+          {truncated && <p className="px-2 pt-2 text-meta text-muted">Not every file is shown. Use Quick open or Search for the rest.</p>}
         </div>
       )}
       {(touched.changed.size > 0 || touched.read.size > 0) && (

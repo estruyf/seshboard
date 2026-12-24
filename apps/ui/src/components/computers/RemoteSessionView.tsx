@@ -22,7 +22,11 @@ import { useTerminalDock, useTerminalFront } from '../terminal/useTerminalDock.t
 import type { TerminalThere } from '../terminal/XTerm.tsx';
 import { useTerminals } from '../../state/terminalsStore.ts';
 import { useHeight } from '../ui/useHeight.ts';
-import { givesTerminals, whyNoTerminal } from './terminalThere.ts';
+import { givesTerminals, refusesTerminals, whyNotThere } from './terminalThere.ts';
+import { givesFiles, type FilesPanelThere } from './filesThere.ts';
+import { FilesPanel } from '../files/FilesPanel.tsx';
+import { filesKey } from '../files/filesKeys.ts';
+import { useFilesPanel, useSessionFiles } from '../../state/filesPanelStore.ts';
 import { PanelLauncher } from '../transcript/PanelLauncher.tsx';
 import { launcherEntries, launcherPick, launcherShown } from '../transcript/panelLauncher.ts';
 import { closePanelLauncher, openPanelLauncher, usePanelLauncher } from '../../state/panelLauncherStore.ts';
@@ -54,7 +58,7 @@ import type { CatchUp } from '@seshboard/protocol/client';
 import { useReadMode } from '../../state/readModeStore.ts';
 import { remoteRowId } from '../../state/remoteSelection.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
-import { onlyThereLine, remoteProfileColor, remoteRowStatus } from '../../state/remoteRows.ts';
+import { remoteProfileColor, remoteRowStatus } from '../../state/remoteRows.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
 import { statusLine } from '../../state/sidebarOrder.ts';
@@ -170,6 +174,7 @@ const PAGE = 100;
 /** Test hooks of the tray's chips: `data-remote-model-select`, `data-menu="remote-model"`. */
 const REMOTE_CHIP_NAMES = { profile: 'remote-profile', model: 'remote-model', effort: 'remote-effort', mode: 'remote-mode' };
 const NO_RUNS: RemoteRunState[] = [];
+const NO_WRITES: ReadonlyMap<string, number> = new Map();
 
 const DOT_TONE = { warn: 'bg-warn', accent: 'bg-accent-ink animate-pulse', unread: 'bg-unread', ok: 'bg-ok', error: 'bg-error', faint: 'bg-faint' } as const;
 const TEXT_TONE = { warn: 'text-warn', accent: 'text-accent-ink', unread: 'text-unread', ok: 'text-ok', error: 'text-error', faint: 'text-muted' } as const;
@@ -192,7 +197,7 @@ function useNow(active: boolean): number {
  * local session: the catch-up, Changes and Commit, Ask, reading mode, Quote, Find (⌘F), Jump to latest and a pipeline
  * run's card, all acting on that computer. The rail of tools at its right edge has Changes, Ask and the browser, which
  * runs here: a web link in the conversation opens in it. With Full access it has the terminal too, whose shells run there
- * (`terminalThere.ts`). What else needs the folder (Files, the editor) is left off the rail, and the ⋯ menu says why. The transcript is `RemoteText`: nothing else in it acts here. While the computer
+ * (`terminalThere.ts`), and Files, read-only (`filesThere.ts`); without it the ⋯ menu says why not. The transcript is `RemoteText`: nothing else in it acts here. While the computer
  * is away the last messages stay, under a banner, and the message box is off. It is a pane like a local session
  * (`pane`): dragged by its title, beside local ones and other remote ones.
  */
@@ -369,8 +374,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         'separator',
         { label: 'Open folder in editor', disabled: true, onSelect: () => {} },
         { label: 'Create pull request…', disabled: true, onSelect: () => {} },
-        { note: onlyThereLine('Files', name) },
-        ...(terminalAvailable ? [] : [{ note: whyNoTerminal(computer) }]),
+        ...(terminalAvailable && givesFiles(computer) ? [] : [{ note: whyNotThere(computer) }]),
       ],
     });
 
@@ -515,9 +519,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   };
 
   // The side panel and the rail of tools, as in a session here, with what works from this computer: Changes and Ask,
-  // read and done there, the browser, which runs here (its tabs are kept under the row's id), and the terminal once that
-  // computer gives it. The rest (Files, Agents, Commands, the apps) needs the folder, which is on that computer, so the
-  // rail leaves it out.
+  // read and done there, the browser, which runs here (its tabs are kept under the row's id), and the terminal and Files
+  // once that computer gives them. The rest (Agents, Commands, the apps) is on that computer, so the rail leaves it out.
   const browserOn = usePreferences((s) => s.prefs.browserEnabled);
   const web = useSessionWeb(rowId);
   const browserAway = useBrowserPopouts((s) => s.tabs.has(rowId));
@@ -530,7 +533,24 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const terminalBlocked = rightBlocked(null, bodyWidth);
   const { dock: terminalDock, maximized: terminalMaximized, onRight: terminalOnRight } = useTerminalDock(rowId, terminalShown, terminalBlocked);
   const terminalCount = useTerminals((s) => [...s.terminals.values()].filter((t) => t.sessionId === rowId && t.exitCode === null).length);
-  const right = rightPanel({ changes: changesOpen, ask: ask.open, web: web !== null, files: false, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
+  const filesReady = givesFiles(computer);
+  const filesState = useSessionFiles(rowId);
+  // Open, it stays while the computer is away, as its terminals do.
+  const filesOpen = filesState.open && !refusesTerminals(computer);
+  const [filesVersion, setFilesVersion] = useState(0);
+  useEffect(() => {
+    if (filesReady && !working) setFilesVersion((v) => v + 1);
+  }, [filesReady, working]);
+  const filesThere: FilesPanelThere = {
+    computerId: id,
+    sessionId: session.id,
+    draftKey: session.readOnly ? null : draftKey,
+    name,
+    ready: filesReady,
+    version: filesVersion,
+    newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }),
+  };
+  const right = rightPanel({ changes: changesOpen, ask: ask.open, web: web !== null, files: filesOpen, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
   useTerminalFront(rowId, terminalOnRight, right.tab, pane.active);
   /** What the right side shows: nothing beside a terminal that fills the view. */
   const rightShown = terminalMaximized ? null : right.tab;
@@ -552,7 +572,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const sharedFull = useSidePanelFull(rowId);
   const setSharedFull = useCallback((full: boolean) => useRightPanel.getState().setFull(rowId, full), [rowId]);
   // At Full a panel takes the whole session area: the conversation stays mounted, hidden.
-  const conversationHidden = (sharedFull && (showLauncher || rightShown === 'ask')) || (rightShown === 'changes' && changesExpanded) || (rightShown === 'web' && browserOn && web?.full === true);
+  const conversationHidden = (sharedFull && (showLauncher || rightShown === 'ask')) || (rightShown === 'changes' && changesExpanded) || (rightShown === 'web' && browserOn && web?.full === true) || (rightShown === 'files' && filesState.full);
   const othersOpen = (tool: RailToolId) => right.open.some((tab) => tab !== tool);
   // A click on the rail (or its shortcut): a closed tool opens in front, one behind comes to the front, the one in front closes.
   const toggleChangesHere = () => showChanges(railStep(railToolState('changes', right.open, right.tab), othersOpen('changes')) !== 'close');
@@ -561,12 +581,13 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     else void openAskThrough(connected ? askBackend : null, rowId);
   };
   const toggleWebHere = () => toggleWebPanel(rowId, othersOpen('web'));
+  const toggleFilesHere = () => useFilesPanel.getState().setOpen(rowId, railStep(railToolState('files', right.open, right.tab), othersOpen('files')) !== 'close');
   const webTabs = useTabCount(rowId);
   const railCounts = { changes: changesOpen ? (changes?.files.length ?? 0) : 0, terminal: terminalCount, web: browserOn ? webTabs : 0 };
   const railOrder = usePreferences((s) => s.prefs.railOrder);
   const railHidden = usePreferences((s) => s.prefs.railHidden);
   const railAvailable: RailAvailable = {
-    files: false,
+    files: filesReady || filesOpen,
     changes: true,
     terminal: terminalAvailable,
     web: browserOn || web !== null || browserAway,
@@ -581,7 +602,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const railState = (tool: RailToolId) => (tool === 'terminal' && !terminalOnRight ? (terminalShown ? 'front' : 'closed') : railToolState(tool, right.open, right.tab));
   const railName = (tool: RailToolId) => (tool === 'web' && browserAway ? 'Browser (own window)' : undefined);
   const railTool = (tool: RailToolId): RailButton => {
-    const shortcut = tool === 'changes' ? 'changes.toggle' : tool === 'terminal' ? 'terminal.toggle' : tool === 'web' ? 'web.toggle' : null;
+    const shortcut = tool === 'files' ? 'files.toggle' : tool === 'changes' ? 'changes.toggle' : tool === 'terminal' ? 'terminal.toggle' : tool === 'web' ? 'web.toggle' : null;
     const ready = tool === 'ask' && ask.ready && !ask.open;
     const name = railName(tool);
     return {
@@ -595,7 +616,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       state: railState(tool),
       // `data-remote-changes`: the hook the Changes button had in the header.
       data: { [`data-toggle-${tool}`]: true, ...(tool === 'changes' ? { 'data-remote-changes': true } : {}), ...(tool === 'web' && browserAway ? { 'data-browser-away': true } : {}) },
-      onClick: () => (tool === 'changes' ? toggleChangesHere() : tool === 'ask' ? toggleAskHere() : tool === 'terminal' ? toggleTerminalPanel(rowId) : toggleWebHere()),
+      onClick: () => (tool === 'files' ? toggleFilesHere() : tool === 'changes' ? toggleChangesHere() : tool === 'ask' ? toggleAskHere() : tool === 'terminal' ? toggleTerminalPanel(rowId) : toggleWebHere()),
     };
   };
   const railItems = useRailItems(railEntries(railAvailable, railHidden, railOrder).map((entry): RailItem => (entry.kind === 'tool' ? railTool(entry.id) : 'divider')));
@@ -618,6 +639,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     useRightPanel.getState().setFull(rowId, false);
     setChangesOpen(false);
     if (ask.open) closeAsk(rowId);
+    if (filesOpen) useFilesPanel.getState().setOpen(rowId, false);
     if (web) useWebPreview.getState().hide(rowId);
     if (terminalOnRight) useTerminals.getState().togglePanel(rowId, false);
   });
@@ -685,8 +707,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     }),
     [client, id, name, connected, session.id, draftKey, rowId, openThere],
   );
-  // The rail's shortcuts: ⌘⇧D for Changes, ⌘⇧B for the browser, while this pane is the active one. The terminal's are the
-  // window's (`useSessionShortcuts`), once that computer gives it: until then they say why nothing opens.
+  // The rail's shortcuts: ⌘⇧D for Changes, ⌘⇧B for the browser, and those of Files, while this pane is the active one. The terminal's are the
+  // window's (`useSessionShortcuts`), once that computer gives it. Until it gives them, its keys and ⌘⌥E say why nothing opens.
   const onViewKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (!pane.active || useSessions.getState().view !== 'session' || event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
     if (matches(event, 'changes.toggle')) {
@@ -695,9 +717,15 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     } else if (matches(event, 'web.toggle') && railAvailable.web) {
       event.preventDefault();
       toggleWebHere();
-    } else if (!terminalAvailable && matches(event, 'terminal.toggle')) {
+    } else if (railAvailable.files) {
+      filesKey(event, rowId, toggleFilesHere);
+    } else if (matches(event, 'files.toggle')) {
       event.preventDefault();
-      toast(`The terminal is on ${name}`, { icon: 'computer', body: whyNoTerminal(computer), data: { 'data-terminal-there': true } });
+      toast(`The files are on ${name}`, { icon: 'computer', body: whyNotThere(computer), data: { 'data-files-there': true } });
+    }
+    if (!terminalAvailable && matches(event, 'terminal.toggle')) {
+      event.preventDefault();
+      toast(`The terminal is on ${name}`, { icon: 'computer', body: whyNotThere(computer), data: { 'data-terminal-there': true } });
     }
   });
   useEffect(() => {
@@ -1217,6 +1245,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             shared={{ width: panelWidth, setWidth: setRightWidth }}
             there={changesThere}
           />
+        )}
+        {rightShown === 'files' && (
+          <FilesPanel key={rowId} sessionId={rowId} cwd="" width={panelWidth} onWidth={setRightWidth} changes={null} changesBase="uncommitted" writes={NO_WRITES} there={filesThere} />
         )}
         {rightShown === 'ask' && (
           <AskPanel

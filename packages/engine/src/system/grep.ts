@@ -30,9 +30,14 @@ export interface GrepOptions {
   git: boolean;
   /** The folder's files, relative to `cwd`, for a search outside git. */
   files: () => Promise<string[]>;
+  /** Files to leave out as if they weren't there: none of their text is looked at, and they don't count for `limit`. */
+  skip?: (path: string) => boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
+
+/** What someone searches for, without where and how. */
+export type GrepQuery = Pick<GrepOptions, 'query' | 'regex' | 'caseSensitive' | 'wholeWord' | 'include' | 'exclude'>;
 
 export interface GrepMatch {
   /** Relative to `cwd`, with `/`. */
@@ -207,7 +212,7 @@ function gitGrep(git: string, options: GrepOptions, pattern: RegExp): Promise<Gr
       for (const raw of lines) {
         // path NUL line NUL column NUL text
         const [path, lineText, columnText, ...text] = raw.split('\0');
-        if (!path || !lineText) continue;
+        if (!path || !lineText || options.skip?.(path)) continue;
         const line = Number(lineText);
         const content = text.join('\0').replace(/\r$/, '');
         let found = matchesInLine(path, line, content, pattern);
@@ -246,7 +251,7 @@ async function scan(options: GrepOptions, pattern: RegExp): Promise<GrepResult> 
   const keep = pathFilter(options.include, options.exclude);
   const matches: GrepMatch[] = [];
   let files = 0;
-  for (const path of (await options.files()).filter(keep).sort()) {
+  for (const path of (await options.files()).filter((file) => keep(file) && !options.skip?.(file)).sort()) {
     if (options.signal?.aborted) throw cancelled();
     if (Date.now() > deadline) return { matches, files, truncated: true };
     const text = await readText(join(options.cwd, path));

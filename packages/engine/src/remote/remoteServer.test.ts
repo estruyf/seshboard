@@ -107,6 +107,9 @@ async function setup(options: { backoff?: Backoff; onBlocked?: () => void } = {}
         throw new RpcError('NOT_FOUND', 'That file is not one this session made');
       },
       'files.resolve': ({ paths }) => ({ opens: paths.map(() => false) }),
+      'files.list': () => ({ files: [], truncated: false }),
+      'files.search': () => ({ files: [] }),
+      'files.grep': () => ({ matches: [], files: 0, truncated: false }),
       'projects.clonePlan': () => ({ state: 'off', repo: { owner: 'o', name: 'n', branch: null }, name: 'n', where: '' }),
       'projects.clone': () => ({}),
       'projects.cancelClone': () => ({}),

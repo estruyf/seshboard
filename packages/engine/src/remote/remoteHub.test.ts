@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import http from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
@@ -44,6 +44,8 @@ import {
 import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges, revert, stage } from '../git/gitChanges.ts';
+import { FileIndex } from '../system/files.ts';
+import { grep } from '../system/grep.ts';
 import { openCacheDatabase } from '../db/database.ts';
 import { ComputerHub } from './computerHub.ts';
 import { dialWebSocket } from './computerLink.ts';
@@ -353,6 +355,10 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     stage: async (_id, paths, staged) => stage(repo, paths, staged),
     revert: async (_id, paths) => void (await revert(repo, paths)).untracked.forEach((path) => rmSync(path)),
     commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
+    files: {
+      list: (folder) => new FileIndex().listAll(folder),
+      grep: (cwd, query, _searchId, skip) => grep({ cwd, ...query, limit: 3, git: true, files: async () => [], skip }),
+    },
     clonePlan: async (url, name) => ({ state: 'free', repo: { owner: 'o', name: 'n', branch: null, defaultBranch: null }, name: name ?? 'n', where: `~/Developer/${name ?? 'n'}` }),
     clone: async (jobId, url, name, onProgress) => {
       calls.push(`clone ${jobId} ${url} ${name}`);
@@ -1008,6 +1014,43 @@ describe('Remote hub', () => {
 
     const log = readFileSync(join(logs, 'remote.log'), 'utf8');
     for (const said of ['staged 2 files in session', 'unstaged 1 file in session', 'reverted 1 file in session']) expect(log).toContain(said);
+  });
+
+  it('lets a computer with Full access browse and search the session’s folder, never what holds secrets (#551)', async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-browse-')));
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
+    const write = (path: string, text: string) => (mkdirSync(dirname(join(folder, path)), { recursive: true }), writeFileSync(join(folder, path), text));
+    write('.gitignore', 'dist/\n');
+    write('src/token.ts', 'const token = 1;\n');
+    write('dist/token.js', 'token\n');
+    // Tracked, and still never named: more lines than the search's limit, so `truncated` says nothing about them either.
+    write('.env', 'token=made-up\n'.repeat(5));
+    // Its name says nothing, its start does.
+    write('notes.txt', '-----BEGIN OPENSSH PRIVATE KEY-----\ntoken\n');
+    await git(folder, ['init', '-q']);
+    await git(folder, ['add', '-f', '.env']);
+
+    const { hub, port, on } = await setup({ folder });
+    await on();
+    const { here, id, device } = await pairComputerHere(hub, port, () => {});
+    const { remote } = await pair(hub, port);
+    const asks = (sessionId = SESSION) => [['files.list', { sessionId }], ['files.search', { sessionId, query: 'token' }], ['files.grep', { sessionId, query: 'token', searchId: 'w' }]] as const;
+
+    // Sessions only, a phone, an agent: none of it.
+    for (const [method, params] of asks()) {
+      await expect(here.call(id, method, params)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(remote.call(method, params as never)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    }
+    hub.setAccess(device, 'full');
+    for (const [method, params] of asks()) await expect(here.callForAgent(id, method as never, params as never)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    for (const [method, params] of asks(HIDDEN)) await expect(here.call(id, method, params)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    expect(await here.call(id, 'files.list', { sessionId: SESSION })).toEqual({ files: ['.gitignore', 'notes.txt', 'src/token.ts'], truncated: false });
+    expect(await here.call(id, 'files.search', { sessionId: SESSION, query: 'env' })).toEqual({ files: [] });
+    expect(await here.call(id, 'files.search', { sessionId: SESSION, query: 'token' })).toEqual({ files: ['src/token.ts'] });
+    expect(await here.call(id, 'files.grep', { sessionId: SESSION, query: 'token', searchId: 'w' })).toMatchObject({ matches: [{ path: 'src/token.ts', line: 1, column: 7 }], files: 1, truncated: false });
+    // Asked for by name, it is as if it weren't there.
+    expect(await here.call(id, 'files.grep', { sessionId: SESSION, query: 'token', include: '.env', searchId: 'w' })).toEqual({ matches: [], files: 0, truncated: false });
   });
 
   it('gives a computer with Full access the terminals of the sessions it sees, until it loses it (#551)', async () => {

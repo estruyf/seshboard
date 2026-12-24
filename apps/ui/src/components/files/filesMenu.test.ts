@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filesActionLabel, filesMenu } from './filesMenu.ts';
+import { filesActionLabel, filesMenu, filesMenuThere } from './filesMenu.ts';
 
 describe('the Files menu', () => {
   it('adds a file or a folder to the message first', () => {
@@ -32,5 +32,11 @@ describe('the Files menu', () => {
     expect(filesMenu({ kind: 'tab', path: '/r/a.ts', tabs: 3 })).toEqual(expect.arrayContaining(['add-open-files', 'close-others', 'close-all']));
     expect(filesMenu({ kind: 'tab', path: '/r/a.ts', tabs: 1 })).not.toContain('add-open-files');
     expect(filesActionLabel('reveal', { kind: 'file', path: 'a' }, 'File Explorer')).toBe('Show in File Explorer');
+  });
+
+  it('leaves out what needs this computer’s disk for a file on another one, and what needs a message box without one', () => {
+    expect(filesMenuThere({ kind: 'folder', path: 'src' }, true)).toEqual(['add-folder', 'search-folder', 'separator', 'copy-relative-path']);
+    expect(filesMenuThere({ kind: 'file', path: 'a.ts' }, false)).toEqual(['open', 'open-full', 'separator', 'copy-relative-path']);
+    expect(filesMenuThere({ kind: 'tab', path: '/a.ts', tabs: 1 }, false)).toEqual(['close', 'separator', 'copy-relative-path']);
   });
 });

@@ -26,7 +26,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { accountTag, BUILT_IN_PIPELINES, costOf, RemotePermissionMode, RpcError, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type ProviderMode, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
+import { accountTag, BUILT_IN_PIPELINES, costOf, REMOTE_GREP_LIMIT, RemotePermissionMode, RpcError, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type ProviderMode, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
 import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
@@ -42,6 +42,8 @@ import { VEGA, VEGA_CHAT, vega, vegaSession, vegaTranscript } from './demo-vega.
 import { demoTerminals } from './demo-terminals.ts';
 import { relayThere } from '../packages/engine/src/companions/relayThere.ts';
 import { parseRemoteKey } from '../packages/engine/src/orchestrator/remoteStart.ts';
+import { FileIndex } from '../packages/engine/src/system/files.ts';
+import { grep } from '../packages/engine/src/system/grep.ts';
 import { ComputerHub } from '../packages/engine/src/remote/computerHub.ts';
 import { VIBE_MODES } from '../packages/engine/src/providers/vibe/vibeModes.ts';
 
@@ -1023,6 +1025,8 @@ const hub: RemoteHub = new RemoteHub({
   },
   revert: async (_sessionId, paths) => paths.forEach((path) => reverted.add(path)),
   diff: async () => ({ diff: DIFF, truncated: false }),
+  // Not a git checkout: the engine's own scan.
+  files: { list: (folder) => new FileIndex().listAll(folder), grep: (cwd, query, _searchId, skip) => grep({ cwd, ...query, limit: REMOTE_GREP_LIMIT, git: false, files: () => new FileIndex().list(cwd), skip }) },
   commit: async (_sessionId, message) => {
     if (/fail/i.test(message)) return { ok: false, output: 'husky - pre-commit hook\n> eslint src\n\nsrc/webhooks/limit.ts\n  12:5  error  Unexpected console statement  no-console\n\n1 problem (1 error, 0 warnings)\nhusky - pre-commit script failed (code 1)' };
     committed = true;

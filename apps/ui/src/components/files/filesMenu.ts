@@ -34,6 +34,17 @@ export type FilesAction =
   | 'close-others'
   | 'close-all';
 
+/** What acts on this computer's disk: not for a file on another computer, whose paths mean nothing here. */
+const HERE_ONLY = new Set<FilesAction | 'separator'>(['open-editor', 'reveal', 'copy-path']);
+const TO_MESSAGE = new Set<FilesAction | 'separator'>(['add-lines', 'ask-lines', 'add-file', 'add-folder', 'add-open-files']);
+
+/** The menu for a file of a session on another computer; `messages`: the session has a message box. */
+export function filesMenuThere(target: FilesMenuTarget, messages: boolean): Array<FilesAction | 'separator'> {
+  const items = filesMenu(target).filter((item) => !HERE_ONLY.has(item) && (messages || !TO_MESSAGE.has(item)));
+  // A group that went takes its separator along.
+  return items.filter((item, i) => item !== 'separator' || (i > 0 && i < items.length - 1 && items[i - 1] !== 'separator'));
+}
+
 /** The items of the menu for a target, in order, with separators between groups. */
 export function filesMenu(target: FilesMenuTarget): Array<FilesAction | 'separator'> {
   switch (target.kind) {

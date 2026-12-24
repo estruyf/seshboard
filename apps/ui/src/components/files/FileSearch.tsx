@@ -3,10 +3,12 @@ import { ChevronDown, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
+import { callComputer } from '../computers/callComputer.ts';
+import type { FilesThere } from '../computers/filesThere.ts';
 import { useFilesPanel, useSessionFiles, type FileSearchQuery } from '../../state/filesPanelStore.ts';
 import { searchResultsItem } from '../composer/contextItems.ts';
 import { Button } from '../ui/Button.tsx';
-import type { OpenFilesMenu } from './FilesMenu.tsx';
+import { addItems, type OpenFilesMenu } from './FilesMenu.tsx';
 import type { ViewerMatch } from './FileViewer.tsx';
 
 /** One match of `files.grep`. */
@@ -35,13 +37,15 @@ interface FileSearchProps {
   viewer(path: string, matches: readonly ViewerMatch[], current: number, onStep: (step: 1 | -1) => void, lead: ReactNode): ReactNode;
   /** Right-click on a file of the results: Add to message, Open, Copy path. */
   onContextMenu: OpenFilesMenu;
+  /** The session is on another computer, which searches. */
+  there?: FilesThere;
 }
 
 /**
  * Search in files (⌘⌥F): text or a regular expression, match case and whole word, and globs to include and leave out,
  * through `git grep` (it respects .gitignore). Results group by file; ↑ ↓ walk the matches and the viewer follows.
  */
-export function FileSearch({ sessionId, cwd, narrow, viewer, onContextMenu }: FileSearchProps) {
+export function FileSearch({ sessionId, cwd, narrow, viewer, onContextMenu, there }: FileSearchProps) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const files = useSessionFiles(sessionId);
@@ -69,7 +73,8 @@ export function FileSearch({ sessionId, cwd, narrow, viewer, onContextMenu }: Fi
     let cancelled = false;
     setResults((r) => ({ state: 'searching', previous: r.state === 'done' ? r.matches : r.state === 'searching' ? r.previous : [] }));
     const timer = setTimeout(() => {
-      void client.call('files.grep', { cwd, ...search, limit: 2000, searchId: `${WINDOW_ID}:${sessionId}` }).then(
+      const searchId = `${WINDOW_ID}:${sessionId}`;
+      void (there ? callComputer(client, there.computerId, 'files.grep', { sessionId: there.sessionId, ...search, searchId }) : client.call('files.grep', { cwd, ...search, limit: 2000, searchId })).then(
         (result) => {
           if (cancelled) return;
           setResults({ state: 'done', ...result });
@@ -86,6 +91,8 @@ export function FileSearch({ sessionId, cwd, narrow, viewer, onContextMenu }: Fi
       cancelled = true;
       clearTimeout(timer);
     };
+    // `sessionId` stands for `there` too.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, cwd, sessionId, search]);
 
   const matches = results.state === 'done' ? results.matches : results.state === 'searching' ? results.previous : [];
@@ -125,8 +132,8 @@ export function FileSearch({ sessionId, cwd, narrow, viewer, onContextMenu }: Fi
 
   const askClaude = () => {
     if (!matches.length) return;
-    useDrafts.getState().addContext(sessionId, [searchResultsItem(search.query, matches, matches.length)]);
-    useDrafts.getState().requestFocus(sessionId);
+    addItems(sessionId, [searchResultsItem(search.query, matches, matches.length)], there);
+    if (!there) useDrafts.getState().requestFocus(sessionId);
   };
 
   const status =
@@ -231,7 +238,7 @@ export function FileSearch({ sessionId, cwd, narrow, viewer, onContextMenu }: Fi
           );
         })}
       </div>
-      {matches.length > 0 && (
+      {matches.length > 0 && there?.draftKey !== null && (
         <Button size="sm" onClick={askClaude} className="shrink-0" data-files-search-ask="">
           Ask Claude about these results
         </Button>

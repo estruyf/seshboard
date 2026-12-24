@@ -37,6 +37,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **See the dev server of a session on another computer.** Click a `localhost` link in its conversation, or pick the server in an empty tab of its browser, and the page opens here, live reload included. That computer first has to give this one **Full access**, under its row in **Settings › Remote** there. It starts at **Sessions**, which only follows and steers sessions, and you can take Full access back at any time.
 - **Use the terminal of a session on another computer.** With **Full access** there, the session's terminals show here in the same panel, under ⌘J and in the rail of tools. Open a new shell in the session's folder, type, and run or stop what is there. A `localhost` address it prints opens here. If the connection drops, the terminal keeps running there and comes back by itself. Full access lets this computer run any command there as you, so give it only to your own computers. Both computers need this version.
 - **Review the changes of a session on another computer.** Changes there is now the same panel as here. Comment on lines and put the comments in the session's message box. With **Full access** there, also stage and revert files. New files you revert go to the Trash on that computer. Commit takes what is staged, or everything when nothing is. Both computers need this version.
+- **Browse the files of a session on another computer.** With **Full access** there, Files shows the session's folder here: open a file, search in all of them, or go to one by name with Quick open. Put a file or lines of it in your message. You can read files, not edit them, and files that usually hold secrets are left out. Both computers need this version.
 
 ### Changed
 
@@ -52,6 +53,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **⌘⌥F puts the keyboard in the search field at once.** When Files was closed or showed a file, Search in files opened without it, and you had to click the field first.
 - **Add to my sessions shows your name on the other computer too.** Its sidebar now names your device on that session, as it does for one you started there. **Remove from my sessions** takes the name off again. Both computers need this version, and the other one has to be connected.
 - **`sesh .` works again after the rename.** The shell commands that Switchboard installed still opened Switchboard.app, and Settings said they belonged to another program. **Settings › General › Shell command** now offers to update them so they open Seshboard.
 - **One tap on Send sends on your phone while you type.** With the keyboard up, a tap on Send, Stop or a suggested reply could close the keyboard, move the message box and do nothing. The box now keeps the keyboard, and the tap goes where you put it.

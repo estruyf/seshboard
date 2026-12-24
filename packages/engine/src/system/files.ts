@@ -94,6 +94,17 @@ export function fuzzyScore(path: string, query: string): number | null {
   return score - p.length * 0.01;
 }
 
+/** The `limit` files that match `query` best, best first. */
+export function bestMatches(files: readonly string[], query: string, limit: number): string[] {
+  const scored: Array<{ path: string; score: number }> = [];
+  for (const path of files) {
+    const score = fuzzyScore(path, query.trim());
+    if (score !== null) scored.push({ path, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.path.length - b.path.length);
+  return scored.slice(0, limit).map((s) => s.path);
+}
+
 /** File lists per folder for @-mentions; git-aware, cached briefly so typing stays instant. */
 export class FileIndex {
   private readonly cache = new Map<string, { at: number; files: Promise<string[]> }>();
@@ -117,14 +128,7 @@ export class FileIndex {
   }
 
   async search(cwd: string, query: string, limit: number): Promise<string[]> {
-    const files = await this.list(cwd);
-    const scored: Array<{ path: string; score: number }> = [];
-    for (const path of files) {
-      const score = fuzzyScore(path, query.trim());
-      if (score !== null) scored.push({ path, score });
-    }
-    scored.sort((a, b) => b.score - a.score || a.path.length - b.path.length);
-    return scored.slice(0, limit).map((s) => s.path);
+    return bestMatches(await this.list(cwd), query, limit);
   }
 
   /**

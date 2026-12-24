@@ -313,6 +313,11 @@ export const REMOTE_FEATURE_TERMINALS = 'terminals';
 /** In `hello`'s `features`: `changes.stage`, `changes.revert`, and `staged` in `changes.get` and `changes.commit` (#551). */
 export const REMOTE_FEATURE_CHANGES_EDIT = 'changes.edit';
 
+/** In `hello`'s `features`: `files.list`, `files.search` and `files.grep`, to browse a session's folder (#551). */
+export const REMOTE_FEATURE_FILES_BROWSE = 'files.browse';
+/** The most matches one `files.grep` returns, as Search in files asks for on its own computer. */
+export const REMOTE_GREP_LIMIT = 2_000;
+
 /**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.

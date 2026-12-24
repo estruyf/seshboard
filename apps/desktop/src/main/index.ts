@@ -46,7 +46,7 @@ import { runCompanionNewsStep } from './companionNewsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
-import { runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
+import { remoteFiles, runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
 import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneSendTapStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
@@ -6956,6 +6956,9 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   await setFieldValue(win, `${view} [data-remote-commit-message]`, '');
   await click(`${panel} [aria-label="Close changes"]`);
 
+  const files = await remoteFiles(win, view, (name) => shot(win, name));
+  if (files) return files;
+
   // Ask: a question, answered there, in the panel on the right.
   await click(`${view} [data-toggle-ask]`);
   if (!(await waitInPage(win, `document.querySelector('${view} [data-ask-panel] [data-ask-field]')`, 3_000))) return 'Ask on a remote session opened no panel';
@@ -7954,13 +7957,12 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const compacted = await checkCompactedLine(win, "document.querySelector('[data-remote-session] [data-transcript]')", () => shot(win, 'remote-compacted.png'));
   if (compacted) return `in a session on another computer, ${compacted}`;
 
-  // 3. The rail of tools: Changes and Ask, the browser while it is on, and the terminal once that computer gave Full
-  // access. Files needs the folder, which is on that computer, so the rail leaves it out.
+  // 3. The rail of tools: Changes and Ask, the browser while it is on, and Files and the terminal once that computer
+  // gave Full access.
   const rail = "[data-remote-session] [data-tool-rail]";
   if (!(await js(`Boolean(document.querySelector('${rail} [data-toggle-changes]') && document.querySelector('${rail} [data-toggle-ask]'))`))) return 'the remote session has no rail with Changes and Ask';
   if (preferences.get().browserEnabled && !(await js(`Boolean(document.querySelector('${rail} [data-toggle-web]'))`))) return 'the remote session’s rail has no Browser';
-  if (await js(`Boolean(document.querySelector('${rail} [data-toggle-files]'))`)) return 'the remote session’s rail offers Files, which needs its folder';
-  if (!(await waitInPage(win, `Boolean(document.querySelector('${rail} [data-toggle-terminal]'))`, 8_000))) return 'the remote session’s rail has no Terminal, though that computer gave Full access';
+  if (!(await waitInPage(win, `Boolean(document.querySelector('${rail} [data-toggle-terminal]') && document.querySelector('${rail} [data-toggle-files]'))`, 8_000))) return 'the remote session’s rail has no Terminal or no Files, though that computer gave Full access';
   await shot(win, 'computers-session.png');
 
   // 3a. A path in the reply to a file Claude wrote there opens in the preview, read by that computer (`files.read`),
