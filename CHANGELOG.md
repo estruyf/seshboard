@@ -83,6 +83,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **Usage fits a narrow window.** On the Limits tab, **What used this window** ran past the edge of its card when another computer wasn't counted. The note now wraps and names the computers with the same reason in one sentence, and cost and share stay in view: in a narrow card the model moves under the session's name. The computer and period switches above the tabs no longer run off the side.
 - **A visual no longer stays on its loading line.** On a busy computer, a chart or diagram could keep loading and then say it couldn't be drawn. This also goes for visuals on your phone and for the apps of MCP servers.
 - **Stop in the Agents panel stops the agent you picked.** When another background agent or command had the same description, it could stop that one.
+- **A session keeps saying that its worktree is gone.** The notice with **Make the worktree again** could go away after a few minutes, or never show.
 
 ## [1.6.0] - 2026-12-16
 
