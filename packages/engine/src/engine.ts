@@ -150,7 +150,7 @@ import {
 import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
 import { readWorkflowRuns } from './claude/workflowFiles.ts';
-import { createProjectResolver } from './claude/projectResolver.ts';
+import { claudeWorktreeOf, createProjectResolver } from './claude/projectResolver.ts';
 import { sdkSessionSource, type SessionSource } from './claude/sessionSource.ts';
 import { TranscriptCache } from './claude/transcriptCache.ts';
 import { currentGithubName, findCheckout, githubPage, githubRepo, githubRepos } from './git/remotes.ts';
@@ -4504,11 +4504,14 @@ export function createEngine(options: EngineOptions): Engine {
   const goneWorktree = async (sessionId: string) => {
     const summary = sessions.get(sessionId);
     const was = resolver.resolve(summary?.cwd ?? '/');
-    if (!summary?.cwd || !was.worktree || existsSync(was.worktree.path) || !isFolder(was.root)) return null;
+    // By its path too: the resolver forgets a removed worktree at the next scan of the sessions.
+    const byPath = claudeWorktreeOf(summary?.cwd ?? '/');
+    const worktree = was.worktree ?? (byPath?.root === was.root ? byPath : null);
+    if (!summary?.cwd || !worktree || existsSync(worktree.path) || !isFolder(was.root)) return null;
     // It went on in another folder of yours and works there: nothing to offer. The main checkout is where a removal left it.
     const now = sessionCwd(sessionId);
     if (now && isFolder(now) && resolver.resolve(now).worktree) return null;
-    const { path, name } = was.worktree;
+    const { path, name } = worktree;
     const cleaned = cleanupStore.runs().flatMap((r) => r.items).find((i) => i.path === path && i.result === 'removed');
     const branches = [cleaned?.branch, summary.worktree?.branch, summary.gitBranch === 'HEAD' ? null : summary.gitBranch, `worktree-${name}`].filter((b): b is string => !!b);
     return { path, name, root: was.root, again: await worktreeAgain(was.root, path, branches).catch(() => null) };

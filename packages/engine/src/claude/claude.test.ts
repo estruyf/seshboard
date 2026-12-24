@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LiveRegistry, normaliseStatus, parseRegistryEntry } from './liveRegistry.ts';
 import { originFromEntrypoint, readHead, readLastActivity } from './origin.ts';
-import { createProjectResolver } from './projectResolver.ts';
+import { claudeWorktreeOf, createProjectResolver } from './projectResolver.ts';
 import { clipJson, LIMITS, normaliseMessage } from './transcript.ts';
 
 const dirs: string[] = [];
@@ -283,6 +283,23 @@ describe('project resolver', () => {
   it('still recognises a deleted Claude worktree by its path', () => {
     const location = createProjectResolver('/nonexistent-home').resolve('/gone/repo/.claude/worktrees/old-wt/src');
     expect(location).toEqual({ root: '/gone/repo', gitDir: null, worktree: { name: 'old-wt', path: '/gone/repo/.claude/worktrees/old-wt' } });
+  });
+
+  it('knows a removed Claude worktree by its path once the resolver forgot it', () => {
+    const repo = tempDir();
+    const wtGitDir = join(repo, '.git', 'worktrees', 'my-wt');
+    mkdirSync(wtGitDir, { recursive: true });
+    const wt = join(repo, '.claude', 'worktrees', 'my-wt');
+    mkdirSync(wt, { recursive: true });
+    writeFileSync(join(wt, '.git'), `gitdir: ${wtGitDir}\n`);
+    const resolver = createProjectResolver('/nonexistent-home');
+    expect(resolver.resolve(wt).worktree).toEqual({ name: 'my-wt', path: wt });
+    rmSync(wt, { recursive: true });
+    resolver.clear();
+    // The repository above it answers now, so the path is what is left to go by.
+    expect(resolver.resolve(wt)).toMatchObject({ root: repo, worktree: null });
+    expect(claudeWorktreeOf(join(wt, 'src'))).toEqual({ root: repo, name: 'my-wt', path: wt });
+    expect(claudeWorktreeOf(join(repo, 'src'))).toBeNull();
   });
 
   // Windows has no such permission bits, and root reads everything.
