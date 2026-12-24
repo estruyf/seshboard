@@ -36,6 +36,7 @@ import {
   readStartArgs,
   workerState,
   writeSessionUpdate,
+  type SessionRequest,
   writeWorkerList,
   REMOTE_FEATURE_CLONE,
   type CatchUp,
@@ -108,6 +109,8 @@ export interface OrchestratorDeps {
   pr(sessionId: string): OrchestratorWorker['pr'];
   /** When `parentId` is a companion's chat: its questions about that session which still wait for the user, for the update. */
   openQuestions?(parentId: string, sessionId: string): string[];
+  /** The same for the other sessions of the request it works for, and which still run. */
+  requestOf?(parentId: string, sessionId: string): SessionRequest | null;
   catchUp(sessionId: string): CatchUp | null;
   /** A brief of a session, as session linking writes it for `from`. */
   brief(from: string, sessionId: string, label: string): Promise<string>;
@@ -1273,6 +1276,13 @@ export class Orchestrator {
     return this.reportsTo(sessionId)?.parentId === parentId;
   }
 
+  /** Whether a session on another computer (`remote:` key) works, by that computer's last list; undefined when it isn't in one. */
+  workingThere(key: string): boolean | undefined {
+    const remote = parseRemoteKey(key);
+    const status = remote && this.remoteTurns.status(remote.computerId, remote.sessionId);
+    return status ? status === 'working' : undefined;
+  }
+
   /** Whether an agent waits for `sessionId`'s turn to end, here or on another computer. */
   waitedOn(sessionId: string): boolean {
     return this.waits.waitedOn(sessionId);
@@ -1325,7 +1335,7 @@ export class Orchestrator {
   }
 
   private report(parentId: string, sessionId: string, title: string, end: WorkerEnd, card: CatchUp | null, pr: string | null): void {
-    const update = writeSessionUpdate({ sessionId, title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr, questions: this.deps.openQuestions?.(parentId, sessionId) ?? [] });
+    const update = writeSessionUpdate({ sessionId, title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr, questions: this.deps.openQuestions?.(parentId, sessionId) ?? [], request: this.deps.requestOf?.(parentId, sessionId) ?? null });
     void this.deps.send(parentId, update).catch((error: Error) => this.deps.log('warn', `Orchestrator ${parentId}: the update about ${sessionId} did not go: ${error.message}`));
   }
 }
