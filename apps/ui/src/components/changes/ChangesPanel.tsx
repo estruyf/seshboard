@@ -68,8 +68,8 @@ export const useChangesLayout = create<ChangesLayout>()((set) => ({
   toggleExpanded: (expanded) => set((s) => ({ expanded: expanded ?? !s.expanded })),
 }));
 
-/** How a changed file shows: its letter, colour and name (also in `RemoteChangesPanel`). */
-export const STATUS: Record<ChangedFile['status'], { letter: string; tone: string; label: string }> = {
+/** How a changed file shows: its letter, colour and name. */
+const STATUS: Record<ChangedFile['status'], { letter: string; tone: string; label: string }> = {
   added: { letter: 'A', tone: 'text-ok', label: 'Added' },
   untracked: { letter: 'U', tone: 'text-ok', label: 'New, not tracked yet' },
   modified: { letter: 'M', tone: 'text-accent-ink', label: 'Modified' },
@@ -84,15 +84,31 @@ let changesLoads = 0;
 
 const lineCounts = (added: number, removed: number) => `${added} ${added === 1 ? 'line' : 'lines'} added, ${removed} removed`;
 
-/** One file's diff, loaded when it's opened. */
-const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, version }: { id: string; sessionId: string; root: string; cwd: string; base: ChangesBase; path: string; version: string }) {
+/** What Changes of a session on another computer does its own way (#551): git runs there, the rest is here. */
+export interface ChangesThere {
+  /** That computer's name. */
+  name: string;
+  /** It gives this one Full access: files can be staged and reverted there. */
+  editable: boolean;
+  /** The same function every time: a new one reads open diffs again. */
+  diff(path: string): Promise<{ diff: string; truncated: boolean }>;
+  stage(paths: string[], staged: boolean): Promise<unknown>;
+  revert(paths: string[]): Promise<unknown>;
+  /** Puts the comments in its message box; null when it has none. */
+  submit: (() => void) | null;
+  /** Commit there, at the bottom. */
+  footer: ReactNode;
+}
+
+/** One file's diff, loaded when it's opened: by `load` for a session on another computer. */
+const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, version, load }: { id: string; sessionId: string; root: string; cwd: string; base: ChangesBase; path: string; version: string; load?: ChangesThere['diff'] }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [state, setState] = useState<{ diff: string; truncated: boolean } | { error: string } | null>(null);
   useEffect(() => {
     if (!client) return;
     let cancelled = false;
-    client.call('git.diff', { cwd, base, path }).then(
+    (load ? load(path) : client.call('git.diff', { cwd, base, path })).then(
       (result) => !cancelled && setState(result),
       (error: Error) => !cancelled && setState({ error: `Couldn't load the diff: ${error.message}` }),
     );
@@ -100,7 +116,7 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
       cancelled = true;
     };
     // `version` changes whenever git is checked again, so an open diff follows new edits.
-  }, [client, cwd, base, path, version]);
+  }, [client, cwd, base, path, version, load]);
   const rows = useMemo(() => (state && 'diff' in state ? parseUnifiedDiff(state.diff) : []), [state]);
   // The code lines in the theme's code colours: each row's index among them, and their HTML once highlighted.
   const codeRows = useMemo(() => {
@@ -115,8 +131,8 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
   }, [rows]);
   const syntaxKey = useThemes((s) => s.syntaxKey);
   const lineHtml = useHighlightedLines(codeRows.texts, languageFromPath(path), syntaxKey);
-  // git has no lines for an image: it shows as the image before and after instead.
-  const image = rows.length === 1 && rows[0]!.kind === 'note' && rows[0]!.text === 'Binary file' && sessionFileKind(path) === 'image';
+  // git has no lines for an image: it shows as the image before and after instead (another computer sends lines only).
+  const image = !load && rows.length === 1 && rows[0]!.kind === 'note' && rows[0]!.text === 'Binary file' && sessionFileKind(path) === 'image';
   const [images, setImages] = useState<{ before: DiffImage | null; after: DiffImage | null } | 'failed' | null>(null);
   useEffect(() => {
     if (!client || !image) return;
@@ -334,6 +350,7 @@ export const ChangesPanel = memo(function ChangesPanel({
   tabs,
   shared,
   outside = [],
+  there,
 }: {
   sessionId: string;
   cwd: string;
@@ -348,6 +365,8 @@ export const ChangesPanel = memo(function ChangesPanel({
   shared?: { width: number; setWidth(width: number): void };
   /** Files the last turn changed outside the plan (its catch-up), relative to the checkout: tinted, with a notice. */
   outside?: readonly string[];
+  /** The session is on another computer: `cwd` and the list's `root` are empty, and only uncommitted changes show. */
+  there?: ChangesThere;
 }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
@@ -367,7 +386,7 @@ export const ChangesPanel = memo(function ChangesPanel({
   const outsideSet = useMemo(() => new Set(outside), [outside]);
   const added = files.reduce((n, f) => n + f.additions, 0);
   const removed = files.reduce((n, f) => n + f.deletions, 0);
-  const editable = base === 'uncommitted';
+  const editable = base === 'uncommitted' && (there?.editable ?? true);
   const allStaged = files.length > 0 && files.every((f) => f.staged);
   // Each check of git gives a new list: open diffs reload then, even when a file's +/− counts stay the same.
   const load = useMemo(() => ++changesLoads, [changes]);
@@ -383,7 +402,8 @@ export const ChangesPanel = memo(function ChangesPanel({
     return counts;
   }, [comments, changes?.root]);
   // Submit fills the message box, so it needs one (a session another tool runs may have none).
-  const hasComposer = useComposerTargets((s) => sessionId in s.boxes);
+  const hasBox = useComposerTargets((s) => sessionId in s.boxes);
+  const hasComposer = there ? there.submit !== null : hasBox;
   const [clearing, setClearing] = useState(false);
 
   /**
@@ -396,13 +416,13 @@ export const ChangesPanel = memo(function ChangesPanel({
   const stage = (paths: string[], staged: boolean, what: string) => {
     if (!client || !claim(stagingRef.current, paths)) return;
     setStaging(new Set(stagingRef.current));
-    void client
-      .call('git.stage', { cwd, paths, staged })
+    void (there ? there.stage(paths, staged) : client.call('git.stage', { cwd, paths, staged }))
       .then(
-        () => (setError(null), onRefresh()),
+        () => setError(null),
         (e: Error) => setError(`Couldn't ${what}: ${e.message}`),
       )
       .finally(() => {
+        onRefresh();
         release(stagingRef.current, paths);
         setStaging(new Set(stagingRef.current));
       });
@@ -481,7 +501,7 @@ export const ChangesPanel = memo(function ChangesPanel({
       {tabs?.(<Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} shortcut="changes.toggle" onClick={onClose} aria-label="Close changes" />)}
       <div className="@container/toolbar edge-b flex h-10 shrink-0 items-center gap-2 px-3" data-scrolled={!listEdge.atTop || undefined} data-changes-header>
         {/* Arrow keys move between the two, like any radio group; only the chosen one is a Tab stop. */}
-        <SegmentedControl
+        {!there && <SegmentedControl
           mode="radio"
           size="sm"
           label="Changes to show"
@@ -491,7 +511,7 @@ export const ChangesPanel = memo(function ChangesPanel({
             { value: 'uncommitted', label: 'Uncommitted', tooltip: 'Changes not committed yet', data: { 'data-changes-base': 'uncommitted' } },
             { value: 'branch', label: `vs ${changes?.baseBranch ?? 'base'}`, tooltip: `Everything since this branch left ${changes?.baseBranch ?? 'its base'}`, data: { 'data-changes-base': 'branch' } },
           ]}
-        />
+        />}
         <span className="min-w-0 flex-1 truncate text-meta text-muted">
           <span aria-hidden>
             {files.length} {files.length === 1 ? 'file' : 'files'} <span className="text-ok">+{added}</span> <span className="text-error">−{removed}</span>
@@ -499,6 +519,7 @@ export const ChangesPanel = memo(function ChangesPanel({
           <span className="sr-only">
             {files.length} {files.length === 1 ? 'file' : 'files'}, {lineCounts(added, removed)}
           </span>
+          {there && ` · on ${there.name}`}
         </span>
         <Button
           variant="quiet"
@@ -623,7 +644,7 @@ export const ChangesPanel = memo(function ChangesPanel({
                     )}
                   </span>
                 </div>
-                {isOpen && <FileDiff id={diffId} sessionId={sessionId} root={changes.root} cwd={cwd} base={base} path={file.path} version={`${load}:${file.additions}:${file.deletions}:${file.staged}`} />}
+                {isOpen && <FileDiff id={diffId} sessionId={sessionId} root={changes.root} cwd={cwd} base={base} path={file.path} version={`${load}:${file.additions}:${file.deletions}:${file.staged}`} load={there?.diff} />}
               </div>
             );
           })
@@ -643,7 +664,7 @@ export const ChangesPanel = memo(function ChangesPanel({
             variant="primary"
             size="sm"
             disabled={!hasComposer}
-            onClick={() => submitReview(sessionId, cwd)}
+            onClick={() => (there ? there.submit?.() : submitReview(sessionId, cwd))}
             data-tooltip={hasComposer ? 'Put the comments in the message box, to read and send' : 'This session has no message box'}
             data-review-submit
           >
@@ -665,6 +686,8 @@ export const ChangesPanel = memo(function ChangesPanel({
         </div>
       )}
 
+      {there?.footer}
+
       {clearing && (
         <ConfirmDialog
           title={comments.length === 1 ? 'Remove the comment?' : `Remove ${comments.length} comments?`}
@@ -683,12 +706,15 @@ export const ChangesPanel = memo(function ChangesPanel({
           confirmLabel="Revert"
           body={
             <p>
-              {reverting.length === 1 ? 'Its' : 'Their'} uncommitted changes are lost. New files go to the {trashName()}, so you can get them back from there.
+              {reverting.length === 1 ? 'Its' : 'Their'} uncommitted changes are lost{there && ` on ${there.name}`}. New files go to the {there ? `Trash on ${there.name}` : trashName()}, so you can get them back from there.
             </p>
           }
           onConfirm={async () => {
-            await client.call('git.revert', { cwd, paths: reverting });
-            onRefresh();
+            try {
+              await (there ? there.revert(reverting) : client.call('git.revert', { cwd, paths: reverting }));
+            } finally {
+              onRefresh();
+            }
           }}
           onClose={() => setReverting(null)}
         />

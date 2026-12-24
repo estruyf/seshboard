@@ -674,7 +674,10 @@ export const RemoteBranches = z.object({
 export type RemoteBranches = z.infer<typeof RemoteBranches>;
 
 /** A changed file in the session's checkout. */
-export const RemoteChangedFile = ChangedFile.pick({ path: true, status: true, additions: true, deletions: true });
+export const RemoteChangedFile = ChangedFile.pick({ path: true, status: true, additions: true, deletions: true }).extend({
+  /** Fully staged. With `REMOTE_FEATURE_CHANGES_EDIT`. */
+  staged: z.boolean().optional(),
+});
 export type RemoteChangedFile = z.infer<typeof RemoteChangedFile>;
 
 /** A browser's push subscription (`PushSubscription.toJSON()`), checked by the engine against the known push services. */
@@ -1145,6 +1148,12 @@ export const remoteContract = {
     /** One changed file's unified diff, at most `REMOTE_DIFF_LINES` lines. Only files `changes.get` lists. */
     'changes.diff': { params: z.object({ sessionId: SessionId, path: z.string().min(1).max(4096) }), result: z.object({ diff: z.string(), truncated: z.boolean() }) },
     /**
+     * Stages or unstages files, and puts files back to HEAD (new ones go to the Trash there), for a computer with Full
+     * access; FORBIDDEN for anyone else (#551). Only files `changes.get` lists. With `REMOTE_FEATURE_CHANGES_EDIT`.
+     */
+    'changes.stage': { params: z.object({ sessionId: SessionId, paths: z.array(z.string().min(1).max(4096)).min(1).max(5000), staged: z.boolean() }), result: z.object({}) },
+    'changes.revert': { params: z.object({ sessionId: SessionId, paths: z.array(z.string().min(1).max(4096)).min(1).max(5000) }), result: z.object({}) },
+    /**
      * Reads a file of the session, to preview it: one Claude wrote with Write in this session, one in the session's
      * scratchpad, or (with `REMOTE_FEATURE_PROJECT_FILES`) one inside the session's own folder that git doesn't ignore
      * and that doesn't usually hold secrets. `path` is absolute or from the session's folder. Any other path is NOT_FOUND
@@ -1170,10 +1179,11 @@ export const remoteContract = {
     },
     /**
      * Commits every change in the session's checkout, without a terminal. A failed commit (a hook said no) is not an
-     * error: `output` has the last lines of what it printed. It never pushes.
+     * error: `output` has the last lines of what it printed. It never pushes. `staged` commits as the computer's own
+     * Commit does: what is staged, or every change when nothing is (`REMOTE_FEATURE_CHANGES_EDIT`).
      */
     'changes.commit': {
-      params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000) }),
+      params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000), staged: z.boolean().optional() }),
       result: z.discriminatedUnion('ok', [z.object({ ok: z.literal(true), sha: z.string() }), z.object({ ok: z.literal(false), output: z.string() })]),
     },
     /**

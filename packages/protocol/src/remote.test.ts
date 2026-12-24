@@ -27,6 +27,8 @@ describe('the remote contracts', () => {
       'changes.commit',
       'changes.diff',
       'changes.get',
+      'changes.revert',
+      'changes.stage',
       'companion.activity',
       'companion.asks',
       'companion.cardAction',

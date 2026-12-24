@@ -95,6 +95,8 @@ export const COMPUTER_METHODS = [
   'changes.get',
   'changes.diff',
   'changes.commit',
+  'changes.stage',
+  'changes.revert',
   'files.read',
   'session.commands',
   'files.image',

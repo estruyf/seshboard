@@ -346,6 +346,15 @@ describe('commitAll', () => {
     expect((await run('rev-parse', 'HEAD')).trim()).toBe(before);
   });
 
+  it('commits only what is staged when asked to, and every change when nothing is', async () => {
+    write('a.txt', 'one\nTWO\n');
+    write('new.txt', 'hello\n');
+    await stage(repo, ['a.txt'], true);
+    expect(await commitAll(repo, 'Only a', {}, true)).toMatchObject({ ok: true, files: 1 });
+    expect((await listChanges(repo, 'uncommitted')).files.map((f) => f.path)).toEqual(['new.txt']);
+    expect(await commitAll(repo, 'The rest', {}, true)).toMatchObject({ ok: true, files: 1 });
+  });
+
   it('says when there is nothing to commit', async () => {
     expect(await commitAll(repo, 'Nothing', {})).toEqual({ ok: false, output: 'There is nothing to commit.' });
   });

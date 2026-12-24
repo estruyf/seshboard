@@ -536,12 +536,13 @@ const COMMIT_OUTPUT_LINES = 20;
 /**
  * Commits every change in the checkout without a terminal (for the remote app, which can't see one): stages
  * everything, runs `git commit` with the user's environment so hooks find their tools, and returns the new commit's
- * hash, or the last lines of what git and its hooks printed when it failed. Never pushes.
+ * hash, or the last lines of what git and its hooks printed when it failed. Never pushes. With `staged`, what is
+ * staged is committed and the rest stays, as `stageForCommit` decides.
  */
-export async function commitAll(cwd: string, message: string, env: Record<string, string>): Promise<{ ok: true; sha: string; files: number } | { ok: false; output: string }> {
+export async function commitAll(cwd: string, message: string, env: Record<string, string>, staged = false): Promise<{ ok: true; sha: string; files: number } | { ok: false; output: string }> {
   const root = await topLevel(cwd);
-  await git(root, ['add', '-A']);
-  const files = (await git(root, ['diff', '--cached', '--name-only', '-z'])).split('\0').filter(Boolean).length;
+  if (!staged) await git(root, ['add', '-A']);
+  const files = await stageForCommit(root);
   if (files === 0) return { ok: false, output: 'There is nothing to commit.' };
   const commitEnv = { ...process.env, ...env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
   const file = gitProgram(commitEnv);

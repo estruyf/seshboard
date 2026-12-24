@@ -16,6 +16,6 @@ export function whyNoTerminal(computer: Access): string {
   const { name } = computer;
   if (computer.state !== 'connected') return `Its terminal opens here once ${name} is connected.`;
   if (!computer.features.includes(REMOTE_FEATURE_TERMINALS)) return `Update Seshboard on ${name} to use its terminal here.`;
-  if (computer.access !== 'full') return `To use its terminal here, give this computer Full access on ${name}, in Settings › Remote.`;
+  if (computer.access !== 'full') return `To use its terminal, and to stage or revert its changes here, give this computer Full access on ${name}, in Settings › Remote.`;
   return `The terminals of ${name} did not load. Try again in a moment.`;
 }

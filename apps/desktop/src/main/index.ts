@@ -6922,22 +6922,44 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   updatePreferences({ catchUpSummaries: summaries });
   if (!caughtUp) return 'the finished remote session shows no catch-up';
 
-  // Changes: the files there, a diff, and a commit the hook turns down.
+  // Changes: the local panel, with git there. A diff, a comment into the message box, stage, revert, and a commit the hook turns down.
+  const panel = `${view} [data-changes-panel]`;
+  const limit = `${panel} [data-changed-file="src/webhooks/limit.ts"]`;
   await click(`${view} [data-remote-changes]`);
-  if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-changes-panel] [data-remote-changed-file]')`, 5_000))) return 'Changes on a remote session lists no files';
-  await click(`${view} [data-remote-changes-panel] [data-remote-file-toggle]`);
-  if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-file-diff] [data-share-line]')`, 5_000))) return 'a changed file on the other computer opened no diff';
+  if (!(await waitInPage(win, `document.querySelectorAll('${panel} [data-changed-file]').length === 6 && document.querySelector('${panel} [data-changes-header]').innerText.includes('on Smoke Mac')`, 5_000))) return 'Changes on a remote session does not list its files';
+  if (await js(`Boolean(document.querySelector('${panel} [data-changes-base], ${panel} [data-open-in-files]'))`)) return 'Changes on a remote session offers what only works for a folder here';
+  await click(`${panel} [data-file-toggle]`);
+  if (!(await waitInPage(win, `document.querySelector('${panel} [data-file-diff] [data-diff-line]')`, 5_000))) return 'a changed file on the other computer opened no diff';
+  await js(`(() => {
+    document.querySelector('${panel} [data-file-diff] [data-diff-line]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+    window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+  })()`);
+  if (!(await waitInPage(win, `document.querySelector('${panel} [data-diff-comment-input]')`, 3_000))) return 'a line of a remote diff takes no comment';
+  await setFieldValue(win, `${panel} [data-diff-comment-input]`, 'Smoke: use a constant');
+  await click(`${panel} [data-diff-comment-save]`);
+  if (!(await waitInPage(win, `document.querySelector('${panel} [data-review-count="1"]')`, 3_000))) return 'the comment on a remote diff is not counted';
+  await click(`${limit} [data-stage-file]`);
+  if (!(await waitInPage(win, `document.querySelector('${limit} [data-stage-file]')?.getAttribute('aria-checked') === 'true'`, 5_000))) return `a file on the other computer was not staged (${await js(`document.querySelector('${panel} [role=alert]')?.innerText ?? 'no error'`)})`;
+  if (!(await js(`Boolean(document.querySelector('${panel} [data-diff-comment]'))`))) return 'the comment left the diff when the list was read again';
   await shot(win, 'computers-changes.png');
+  const box = `${view} [data-remote-composer] textarea`;
+  await click(`${panel} [data-review-submit]`);
+  if (!(await waitInPage(win, `document.querySelector('${box}').value.includes('Smoke: use a constant') && !document.querySelector('${panel} [data-review-bar]')`, 3_000))) return 'Submit did not put the comment in the message box of the remote session';
+  await setFieldValue(win, box, '');
+  await click(`${panel} [data-changed-file="docs/webhooks.md"] [aria-label^="Revert"]`);
+  if (!(await waitInPage(win, `document.querySelector('[role=alertdialog]')?.innerText.includes('Trash on Smoke Mac')`, 3_000))) return 'Revert on a remote session does not ask, or not where new files go';
+  await click('[role=alertdialog] [data-confirm]');
+  if (!(await waitInPage(win, `!document.querySelector('[role=alertdialog]') && document.querySelectorAll('${panel} [data-changed-file]').length === 5`, 5_000))) return 'the file reverted on the other computer is still listed';
   await setFieldValue(win, `${view} [data-remote-commit-message]`, 'Smoke: fail on purpose');
   await click(`${view} [data-remote-commit]`);
   if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-commit-failed]')?.innerText.includes('pre-commit')`, 5_000))) return 'a commit the hook turned down shows no output';
   await setFieldValue(win, `${view} [data-remote-commit-message]`, '');
-  await click(`${view} [data-remote-changes-close]`);
+  await click(`${panel} [aria-label="Close changes"]`);
 
   // Ask: a question, answered there, in the panel on the right.
   await click(`${view} [data-toggle-ask]`);
   if (!(await waitInPage(win, `document.querySelector('${view} [data-ask-panel] [data-ask-field]')`, 3_000))) return 'Ask on a remote session opened no panel';
-  if (await js(`Boolean(document.querySelector('${view} [data-remote-changes-panel]'))`)) return 'Ask and Changes are open at once';
+  if (await js(`Boolean(document.querySelector('${panel}'))`)) return 'Ask and Changes are open at once';
   await setFieldValue(win, `${view} [data-ask-field]`, 'What changed so far?');
   await click(`${view} [data-ask-send]`);
   if (!(await waitInPage(win, `(document.querySelector('${view} [data-ask-answer]')?.innerText.length ?? 0) > 20`, 10_000))) return 'Ask got no answer from the other computer';

@@ -433,8 +433,11 @@ export interface RemoteHubOptions {
   /** What changed in the session's checkout, uncommitted; null when it has no folder. */
   changes(sessionId: string): Promise<GitChanges | null>;
   diff(sessionId: string, path: string): Promise<{ diff: string; truncated: boolean }>;
-  /** Commits every change in the session's checkout, without a terminal. */
-  commit(sessionId: string, message: string): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
+  /** Stages or unstages files of the session's checkout, and puts files back to HEAD, as Changes does on the computer. */
+  stage(sessionId: string, paths: string[], staged: boolean): Promise<void>;
+  revert(sessionId: string, paths: string[]): Promise<void>;
+  /** Commits every change in the session's checkout, without a terminal; `staged`: only what is staged, when something is. */
+  commit(sessionId: string, message: string, staged: boolean): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
   /** Clone from GitHub, as `projects.clonePlan` on the computer (`off` while its setting is off). */
   clonePlan(url: string, name: string | undefined): Promise<ClonePlan>;
   /** Starts a clone, as `projects.clone` on the computer; its progress goes to `onProgress` too. */
@@ -1493,6 +1496,14 @@ export class RemoteHub {
     if (!this.list().sessions.some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
   }
 
+  /** Full access, and only files the change list has: the paths come from the other computer, so they may not name anything else. */
+  private async checkChanged(device: { id: string }, sessionId: string, paths: readonly string[]): Promise<void> {
+    if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
+    this.checkSession(sessionId);
+    const listed = new Set((await this.options.changes(sessionId))?.files.map((f) => f.path));
+    if (!paths.every((path) => listed.has(path))) throw new RpcError('NOT_FOUND', paths.length === 1 ? 'That file has no changes any more' : 'Some of those files have no changes any more');
+  }
+
   /** The session whose files a device asks for (`sessionFiles.ts`). */
   private filesOf(sessionId: string): SessionOfFiles {
     return {
@@ -2070,7 +2081,7 @@ export class RemoteHub {
         this.checkSession(sessionId);
         const changes = await this.options.changes(sessionId);
         if (!changes) return { branch: null, files: [], error: 'This session has no folder.' };
-        return { branch: changes.branch, error: changes.error, files: changes.files.map(({ path, status, additions, deletions }) => ({ path, status, additions, deletions })) };
+        return { branch: changes.branch, error: changes.error, files: changes.files.map(({ path, status, additions, deletions, staged }) => ({ path, status, additions, deletions, staged })) };
       },
       'changes.diff': async ({ sessionId, path }) => {
         this.checkSession(sessionId);
@@ -2078,6 +2089,18 @@ export class RemoteHub {
         const listed = (await this.options.changes(sessionId))?.files.some((f) => f.path === path);
         if (!listed) throw new RpcError('NOT_FOUND', 'That file has no changes');
         return capDiff(await this.options.diff(sessionId, path), REMOTE_DIFF_LINES);
+      },
+      'changes.stage': async ({ sessionId, paths, staged }) => {
+        await this.checkChanged(device, sessionId, paths);
+        await this.options.stage(sessionId, paths, staged);
+        this.log('info', `Remote: ${device.name} ${staged ? 'staged' : 'unstaged'} ${paths.length} ${paths.length === 1 ? 'file' : 'files'} in session ${sessionId}`);
+        return {};
+      },
+      'changes.revert': async ({ sessionId, paths }) => {
+        await this.checkChanged(device, sessionId, paths);
+        this.log('info', `Remote: ${device.name} reverted ${paths.length} ${paths.length === 1 ? 'file' : 'files'} in session ${sessionId}`);
+        await this.options.revert(sessionId, paths);
+        return {};
       },
       'files.read': async ({ sessionId, path }) => {
         this.checkSession(sessionId);
@@ -2378,9 +2401,9 @@ export class RemoteHub {
         else this.visible.delete(phone);
         return {};
       },
-      'changes.commit': async ({ sessionId, message }) => {
+      'changes.commit': async ({ sessionId, message, staged }) => {
         this.checkSession(sessionId);
-        const result = await this.options.commit(sessionId, message);
+        const result = await this.options.commit(sessionId, message, staged ?? false);
         if (result.ok) this.log('info', `Remote: ${device.name} committed ${result.sha.slice(0, 7)} in session ${sessionId}`);
         return result;
       },

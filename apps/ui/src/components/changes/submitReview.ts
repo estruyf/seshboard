@@ -24,3 +24,12 @@ export function submitReview(sessionId: string, cwd: string | null): boolean {
   useDiffComments.getState().clear(sessionId);
   return true;
 }
+
+/** Submit for a session on another computer: its message box has no items, so the comments go in it as text. */
+export function submitReviewThere(sessionId: string, draftKey: string): void {
+  const comments = useDiffComments.getState().comments[sessionId] ?? [];
+  if (comments.length === 0) return;
+  const { text, item } = reviewDraft(comments);
+  useDrafts.getState().requestQuote(draftKey, `${text}\n\n${item.text}`, { plain: true });
+  useDiffComments.getState().clear(sessionId);
+}

@@ -43,7 +43,7 @@ import {
 } from '@seshboard/protocol';
 import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
-import { commitAll, fileDiff, git, listChanges } from '../git/gitChanges.ts';
+import { commitAll, fileDiff, git, listChanges, revert, stage } from '../git/gitChanges.ts';
 import { openCacheDatabase } from '../db/database.ts';
 import { ComputerHub } from './computerHub.ts';
 import { dialWebSocket } from './computerLink.ts';
@@ -350,7 +350,9 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     askThreads: () => ({ threads: [{ id: 't1', title: 'Why?', createdAt: 1, items: [{ id: 'q0', question: 'Why?', answer: 'Because.', at: 1 }] }] }),
     changes: async () => listChanges(repo, 'uncommitted'),
     diff: async (_id, path) => fileDiff(repo, 'uncommitted', path),
-    commit: async (_id, message) => commitAll(repo, message, {}),
+    stage: async (_id, paths, staged) => stage(repo, paths, staged),
+    revert: async (_id, paths) => void (await revert(repo, paths)).untracked.forEach((path) => rmSync(path)),
+    commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
     clonePlan: async (url, name) => ({ state: 'free', repo: { owner: 'o', name: 'n', branch: null, defaultBranch: null }, name: name ?? 'n', where: `~/Developer/${name ?? 'n'}` }),
     clone: async (jobId, url, name, onProgress) => {
       calls.push(`clone ${jobId} ${url} ${name}`);
@@ -973,6 +975,39 @@ describe('Remote hub', () => {
     hub.setAccess(device, 'sessions');
     await gone;
     await expect(fetch(local)).rejects.toThrow();
+  });
+
+  it('lets a computer with Full access stage and revert files the change list has, and commit what is staged (#551)', async () => {
+    const { hub, port, on, repo, dir: logs } = await setup();
+    await on();
+    const { here, id, device } = await pairComputerHere(hub, port, () => {});
+    const stage = (paths: string[], staged = true) => here.call(id, 'changes.stage', { sessionId: SESSION, paths, staged });
+    const revert = (paths: string[], sessionId = SESSION) => here.call(id, 'changes.revert', { sessionId, paths });
+    const files = async () => ((await here.call(id, 'changes.get', { sessionId: SESSION })) as { files: Array<{ path: string; staged: boolean }> }).files.map((f) => [f.path, f.staged]);
+
+    // Sessions only: the list and the diffs, no changes to files. A phone never gets further, nor does an agent.
+    await expect(stage(['a.txt'])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(revert(['a.txt'])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const { remote } = await pair(hub, port);
+    await expect(remote.call('changes.revert', { sessionId: SESSION, paths: ['a.txt'] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    hub.setAccess(device, 'full');
+    await expect(here.callForAgent(id, 'changes.revert' as never, { sessionId: SESSION, paths: ['a.txt'] } as never)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    // Only files the list has, in a session it sees: nothing happens when one of them isn't.
+    for (const path of ['../../etc/passwd', '.git/config', 'committed.txt']) await expect(revert(['a.txt', path])).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(revert(['a.txt'], HIDDEN)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await files()).toEqual([['a.txt', false], ['big.txt', false]]);
+
+    await stage(['a.txt', 'big.txt']);
+    await stage(['big.txt'], false);
+    expect(await files()).toEqual([['a.txt', true], ['big.txt', false]]);
+    expect(await here.call(id, 'changes.commit', { sessionId: SESSION, message: 'Only a', staged: true })).toMatchObject({ ok: true });
+    expect((await git(repo, ['show', '--name-only', '--format=%s'])).trim().split(/\n+/)).toEqual(['Only a', 'a.txt']);
+    await revert(['big.txt']);
+    expect(await files()).toEqual([]);
+
+    const log = readFileSync(join(logs, 'remote.log'), 'utf8');
+    for (const said of ['staged 2 files in session', 'unstaged 1 file in session', 'reverted 1 file in session']) expect(log).toContain(said);
   });
 
   it('gives a computer with Full access the terminals of the sessions it sees, until it loses it (#551)', async () => {
@@ -1908,8 +1943,8 @@ describe('Remote hub', () => {
     const { remote } = await pair(hub, port);
     const changes = await remote.call('changes.get', { sessionId: SESSION });
     expect(changes.files).toEqual([
-      { path: 'a.txt', status: 'modified', additions: 1, deletions: 0 },
-      { path: 'big.txt', status: 'untracked', additions: 2_500, deletions: 0 },
+      { path: 'a.txt', status: 'modified', additions: 1, deletions: 0, staged: false },
+      { path: 'big.txt', status: 'untracked', additions: 2_500, deletions: 0, staged: false },
     ]);
     expect(JSON.stringify(changes)).not.toContain(repo);
     expect((await remote.call('changes.diff', { sessionId: SESSION, path: 'a.txt' })).diff).toContain('+two');

@@ -5205,12 +5205,23 @@ export function createEngine(options: EngineOptions): Engine {
           throw new RpcError('GIT_FAILED', (error as Error).message);
         }
       },
-      commit: async (sessionId, message) => {
+      // Through the engine's own requests, so new files go to the Trash behind the same guard.
+      stage: async (sessionId, paths, staged) => {
+        const cwd = sessionCwd(sessionId);
+        if (!cwd) throw new RpcError('NOT_FOUND', 'This session has no folder');
+        await callRpc!('git.stage', { cwd, paths, staged });
+      },
+      revert: async (sessionId, paths) => {
+        const cwd = sessionCwd(sessionId);
+        if (!cwd) throw new RpcError('NOT_FOUND', 'This session has no folder');
+        await callRpc!('git.revert', { cwd, paths });
+      },
+      commit: async (sessionId, message, staged) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd || !resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
         await assertCheckoutIdle(cwd);
         try {
-          return await commitAll(cwd, message, (await shell.ready).env);
+          return await commitAll(cwd, message, (await shell.ready).env, staged);
         } catch (error) {
           throw new RpcError('GIT_FAILED', (error as Error).message);
         } finally {
