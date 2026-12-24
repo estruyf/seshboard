@@ -42,7 +42,7 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
   const [lost, setLost] = useState<string | null>(null);
   const send = (input: AgentPageInput) => client.call('computers.pageInput', { computerId, sessionId, input });
   const panel = useRef<HTMLElement>(null);
-  /** The text area over the picture goes: the keys stay in this panel. */
+  /** You give the page back: the text area over the picture goes, and the keys stay in this panel. */
   const leave = () => {
     if (panel.current?.contains(document.activeElement)) panel.current.focus();
     setControl('off');
@@ -63,8 +63,8 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
   };
   const controlled = useStableCallback((on: boolean) => {
     if (control === 'off') return;
-    if (on) setControl('on');
-    else leave();
+    // Lost, the focus stays where it is: the text area holds on to what you still type (`holdTyping`).
+    setControl(on ? 'on' : 'off');
     setLost(on ? null : control === 'on' ? 'You no longer use this page. Take over again to go on.' : 'Not taken over. Try again.');
   });
   const asking = useRef(false);

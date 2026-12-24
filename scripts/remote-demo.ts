@@ -1083,7 +1083,9 @@ const hub: RemoteHub = new RemoteHub({
     const page = demoAgentPage(sessionId);
     return { at: 2 + agentPageActs.length, line: { page: page && { ...page, url: page.url + (agentPageActs.length ? `/${agentPageActs.join('/')}` : '') } } };
   },
-  actInAgentPage: async (_sessionId, act) => {
+  // Typing `lost` is someone there who takes it back.
+  actInAgentPage: async (sessionId, act) => {
+    if ('text' in act && act.text === 'lost') return hub.giveBack(sessionId);
     if ('mouse' in act ? act.mouse !== 'down' : 'scroll' in act) return;
     agentPageActs.push('mouse' in act ? `click-${Math.round(act.x * 100)}-${Math.round(act.y * 100)}` : 'key' in act ? act.key : 'text' in act ? act.text : '');
     agentPageDone();

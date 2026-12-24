@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import type { AgentPageAct } from '@seshboard/protocol/client';
+import { holdTyping } from '../../lib/holdTyping.ts';
 import { matches } from '../../lib/shortcuts.ts';
 import { throttled } from '../../lib/throttled.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
@@ -55,6 +56,15 @@ export function AgentPagePad({ label, onAct, onGiveBack }: AgentPagePadProps) {
       moves.cancel();
     };
   }, [act, moves]);
+
+  // Gone while you type in it, whatever the reason: taken back, cut off, or no page any more. A layout effect, as it still
+  // has the focus then. Giving the page back yourself moves the focus first.
+  useLayoutEffect(() => {
+    const el = area.current!;
+    return () => {
+      if (document.activeElement === el) holdTyping('You no longer use the page. What you type goes nowhere. Esc leaves this.');
+    };
+  }, []);
 
   const onMouseDown = (event: MouseEvent) => {
     event.preventDefault();

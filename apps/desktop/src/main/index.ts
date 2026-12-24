@@ -6997,6 +6997,17 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   await js(`${pad}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', shiftKey: true, bubbles: true, cancelable: true }))`);
   if (!(await waitInPage(win, `!${pad} && Boolean(document.querySelector('${agentPage} [data-agent-page-take-over]')) && document.activeElement === document.querySelector('${agentPage}')`, 3_000))) return 'Shift+Esc did not give the page back';
   if (await js(`Boolean(document.querySelector('${agentPage} [data-agent-page-lost]'))`)) return 'giving the page back yourself says that you lost it';
+  // Taken back there while you type: the rest goes nowhere, not to the message box or a shortcut, until Esc.
+  await click(`${agentPage} [data-agent-page-take-over]`);
+  if (!(await waitInPage(win, `Boolean(${pad}) && document.activeElement === ${pad}`, 5_000))) return 'taking the page over again did not work';
+  await win.webContents.insertText('lost');
+  if (!(await waitInPage(win, `!${pad} && Boolean(document.querySelector('${agentPage} [data-agent-page-lost]')) && document.activeElement?.matches('[data-typing-held]')`, 5_000))) return `losing the page while typing left the keyboard on ${String(await js('document.activeElement?.outerHTML.slice(0, 200)'))}`;
+  for (const key of ['R', 'E']) pressKey(win, key);
+  await win.webContents.insertText('secret');
+  await settle(win);
+  if (!(await js(`document.activeElement?.matches('[data-typing-held]') && document.activeElement.value === '' && !document.querySelector('${box}').value && Boolean(document.querySelector('${agentPage}'))`))) return `what was typed after losing the page went to ${String(await js('document.activeElement?.outerHTML.slice(0, 200)'))}`;
+  pressKey(win, 'Escape');
+  if (!(await waitInPage(win, `!document.querySelector('[data-typing-held]') && Boolean(document.querySelector('${agentPage}'))`, 3_000))) return 'Esc did not end holding what you type';
   await click(`${agentPage} [data-agent-page-close]`);
   if (!(await waitInPage(win, `!document.querySelector('${agentPage}')`, 3_000))) return 'the agent\'s page did not close';
 
