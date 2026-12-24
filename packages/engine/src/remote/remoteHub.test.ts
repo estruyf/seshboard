@@ -1031,6 +1031,9 @@ describe('Remote hub', () => {
     hub.setBrowser(device, true);
     watch();
     await until(() => hub.status().watching!.length === 1);
+    // And the session going on under another id (/clear), where the page goes too.
+    hub.sessionIdChanged(SESSION, 'next');
+    await until(() => last()?.stopped === null);
     here.pages.end(id);
     await until(() => hub.status().watching!.length === 0);
   });
@@ -1158,6 +1161,8 @@ describe('Remote hub', () => {
     await stage(['big.txt'], false);
     expect(await files()).toEqual([['a.txt', true], ['big.txt', false]]);
     expect(await here.call(id, 'changes.commit', { sessionId: SESSION, message: 'Only a', staged: true })).toMatchObject({ ok: true });
+    // Again, after an answer that got lost: the other file isn't taken.
+    expect(await here.call(id, 'changes.commit', { sessionId: SESSION, message: 'Only a', staged: true })).toMatchObject({ ok: false });
     expect((await git(repo, ['show', '--name-only', '--format=%s'])).trim().split(/\n+/)).toEqual(['Only a', 'a.txt']);
     await revert(['big.txt']);
     expect(await files()).toEqual([]);

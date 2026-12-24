@@ -465,8 +465,8 @@ export interface RemoteHubOptions {
   nextAgentPage(sessionId: string, after: number): ReturnType<NextAgentPage>;
   /** Clicks, scrolls or types in it, for someone who took it over. */
   actInAgentPage(sessionId: string, act: AgentPageAct): Promise<void>;
-  /** Commits every change in the session's checkout, without a terminal; `staged`: only what is staged, when something is. */
-  commit(sessionId: string, message: string, staged: boolean): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
+  /** Commits every change in the session's checkout, without a terminal; `staged`: whether staged files were seen (`commitAll`). */
+  commit(sessionId: string, message: string, staged?: boolean): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
   /** Clone from GitHub, as `projects.clonePlan` on the computer (`off` while its setting is off). */
   clonePlan(url: string, name: string | undefined): Promise<ClonePlan>;
   /** Starts a clone, as `projects.clone` on the computer; its progress goes to `onProgress` too. */
@@ -899,6 +899,8 @@ export class RemoteHub {
     // A second /clear before the phones heard of the first: they go to the last one.
     for (const entry of this.moved.values()) if (entry.to === from) entry.to = to;
     this.moved.set(from, { to, at: Date.now() });
+    // The page goes with the agent to the new id: who watched it under the old one doesn't see it any further.
+    for (const [stream, { sessionId }] of this.watching) if (sessionId === from) stream.destroy();
     this.announceMoves(new Set(this.list().sessions.map((s) => s.id)));
     // The new transcript is listed a moment later: the phones hear then.
     this.sessionsChanged();
@@ -2594,7 +2596,7 @@ export class RemoteHub {
       },
       'changes.commit': async ({ sessionId, message, staged }) => {
         this.checkSession(sessionId);
-        const result = await this.options.commit(sessionId, message, staged ?? false);
+        const result = await this.options.commit(sessionId, message, staged);
         if (result.ok) this.log('info', `Remote: ${device.name} committed ${result.sha.slice(0, 7)} in session ${sessionId}`);
         return result;
       },

@@ -184,7 +184,7 @@ Changes of a session on another computer (#551) is the local `ChangesPanel` with
 
 - **Stage and revert** (`changes.stage`, `changes.revert`) need Full access. They take a session id and paths, and refuse the whole request when one of the paths isn't in the change list, so a path can't reach any other file. They run as `git.stage` and `git.revert` on that computer: a new file goes to the Trash there, behind the same guard.
 - **Comments on lines** work at Sessions too: they are kept here, and Submit puts them in the session's message box as text.
-- **Commit** takes what is staged, or every change when nothing is, on a computer whose `hello` has `changes.edit`. An older one commits every change. The line under the message says which.
+- **Commit** takes what is staged, or every change when nothing is, on a computer whose `hello` has `changes.edit`. The window says whether it saw staged files. When it did and none is staged there any more, the commit is refused, so pressing Commit again after a lost answer never takes the rest. An older one commits every change. The line under the message says which.
 - **The list is read** when the panel opens, when a turn ends, after an action and with Refresh. Nothing watches the folder from here.
 - **Never for an agent**: neither method is in `AGENT_COMPUTER_METHODS`.
 
@@ -232,7 +232,7 @@ The page a session's agent has open on another computer (#551), live, in a panel
 - **The keyboard** goes to a text area nobody sees over the picture (`AgentPagePad.tsx`), so an input method and pasting work. Esc and Tab go to the page. Shortcuts with ⌘ or Ctrl stay Seshboard's, except Select all and Paste.
 - **Never for an agent or a phone.**
 
-Limits: that computer needs a Seshboard window. A picture that stands still can also mean that its screen is locked, which was not measured: the panel says when the last change came. After its window reloads or the app restarts, the agent's tab counts as yours until the agent opens a page again. A page the agent leads elsewhere, or one you sign in to in its tab, is shown like any other.
+Limits: that computer needs a Seshboard window. A picture that stands still can also mean that its screen is locked, which was not measured: the panel says when the last change came. After its window reloads or the app restarts, the agent's tab counts as yours until the agent opens a page again. After a `/clear` there the page goes on with the new session, and the panel of the old one shows it no longer. A page the agent leads elsewhere, or one you sign in to in its tab, is shown like any other.
 
 Limits of taking over: a link that opens a new tab, and a sign-in window, open there and don't show here. So do the browser's own popups: a dropdown's list, a file dialog, an alert. Only the left button works, and nothing can be copied from there. What you do shows with the next picture, so a slow connection feels slow.
 
@@ -316,7 +316,7 @@ The remote contract is not the app's contract: remote handlers call engine funct
 | `usage.sessionCost` | A session's estimated API cost since it started, in US dollars (`hello` says `costs`): numbers only, and only for a session the list shows (`checkSession`, as `catchup.get`) |
 | `usage.windowCosts` | The estimated API cost of the plan windows the caller names (kind, scope and start, at most 10), for the profile signed in to an account, with its `accountKey` as in `usage.tokens`, or `null` (`hello` says `costs`). Numbers only: no session, project or folder |
 | `catchup.get` | A session's catch-up, without paths outside its checkout |
-| `changes.get`, `changes.diff`, `changes.commit` | The session's uncommitted changes, one file's diff (at most 2,000 lines), and a commit of everything without a terminal (the last lines of the output when a hook fails). With `staged`, `changes.commit` takes what is staged, or everything when nothing is |
+| `changes.get`, `changes.diff`, `changes.commit` | The session's uncommitted changes, one file's diff (at most 2,000 lines), and a commit of everything without a terminal (the last lines of the output when a hook fails). With `staged` true, `changes.commit` takes only what is staged and fails when nothing is. With false it takes what is staged, or everything when nothing is |
 | `changes.stage`, `changes.revert` | Stages, unstages or reverts files `changes.get` lists, for a computer with Full access (`hello` says `changes.edit`). [Changes](#changes) |
 | `files.list`, `files.search`, `files.grep` | The files of a session's folder, by name, and a search in them, for a computer with Full access (`hello` says `files.browse`). [Browsing files](#browsing-files) |
 | `git.status`, `git.sync`, `git.commitMessage`, `git.commit`, `git.prDraft`, `git.prCreate`, `git.prFor`, `git.prReady`, `git.prChecks`, `git.prCheckLogs` | The git button of a session: its branch, commit, pull, push, and its pull request with the checks, for a computer with Full access (`hello` says `git`). [Git and pull requests](#git-and-pull-requests) |

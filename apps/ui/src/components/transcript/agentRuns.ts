@@ -1,4 +1,5 @@
 import type { BackgroundTask } from '@seshboard/protocol/client';
+import { backgroundKind } from './backgroundTasks.ts';
 import type { DisplayItem } from './displayItems.ts';
 import type { ToolItem } from './ToolDetails.tsx';
 import type { AgentTokens } from './turns.ts';
@@ -86,14 +87,19 @@ export function agentRuns(items: readonly DisplayItem[], sessionOpen: boolean): 
 export function agentForTask(task: BackgroundTask, runs: readonly AgentRun[]): AgentRun | undefined {
   const own = runs.find((run) => run.agentId !== null && run.agentId === task.taskId);
   if (own) return own;
+  // A command, or the task of an agent's own agent, can have the same words and is never one of these.
+  if (backgroundKind(task.type) !== 'agent' || task.parentTaskId) return undefined;
   const sameWords = runs.filter((run) => run.background && run.running && run.what === task.description);
   return sameWords.length === 1 ? sameWords[0] : undefined;
 }
 
-/** The task that keeps a background agent running, which a Stop button ends. Foreground agents have none. */
-export function taskForAgent(run: AgentRun, tasks: readonly BackgroundTask[]): BackgroundTask | undefined {
+/**
+ * The task that keeps a background agent running, which a Stop button ends. Foreground agents have none.
+ * It looks among all the session's runs, so an agent never gets the task of another one with the same description.
+ */
+export function taskForAgent(run: AgentRun, tasks: readonly BackgroundTask[], runs: readonly AgentRun[]): BackgroundTask | undefined {
   if (!run.background || !run.running) return undefined;
-  return tasks.find((task) => agentForTask(task, [run]) === run);
+  return tasks.find((task) => task.taskId === run.agentId) ?? tasks.find((task) => agentForTask(task, runs) === run);
 }
 
 /** Running agents first, each group newest first as given. */
