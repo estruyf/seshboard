@@ -24,7 +24,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { accountTag, BUILT_IN_PIPELINES, costOf, RpcError, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
+import { accountTag, BUILT_IN_PIPELINES, costOf, RemotePermissionMode, RpcError, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type ProviderMode, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
 import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
@@ -64,6 +64,8 @@ const PROFILES = [
   // Mistral Vibe, the same way.
   { id: 'vibe', name: 'Vibe', color: 'orange' as const, defaults: NO_DEFAULTS },
 ];
+/** The provider's modes a phone may pick, as the engine passes them on: the contract refuses a profile with any other. */
+const isRemoteMode = (mode: ProviderMode): mode is ProviderMode & { value: RemotePermissionMode } => (RemotePermissionMode.options as readonly string[]).includes(mode.value);
 /** The profile a demo session runs with: its project's. */
 const profileOf = (root: string) => PROJECTS.find((p) => p.root === root)?.profileId ?? 'default';
 
@@ -924,8 +926,8 @@ const hub: RemoteHub = new RemoteHub({
       ? {
           id: 'codex',
           name: 'OpenAI Codex',
-          // Codex's own modes, as this computer's catalog has them.
-          modes: CODEX_MODES,
+          // The phone's modes are Claude Code's four: Don't ask (beyond them) isn't offered there, as the engine does.
+          modes: CODEX_MODES.filter(isRemoteMode),
           supports: ['delete', 'effort', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
         }
       : profileId === 'vibe'
@@ -933,7 +935,7 @@ const hub: RemoteHub = new RemoteHub({
           id: 'vibe',
           name: 'Mistral Vibe',
           // The phone's modes are Claude Code's four: Bypass permissions (beyond them) isn't offered there, as the engine does.
-          modes: VIBE_MODES.filter((m): m is typeof m & { value: 'default' | 'acceptEdits' | 'plan' | 'auto' } => ['default', 'acceptEdits', 'plan', 'auto'].includes(m.value)),
+          modes: VIBE_MODES.filter(isRemoteMode),
           supports: ['delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
         }
       : profileId === 'copilot'
