@@ -114,11 +114,11 @@ const BROWSER: Record<BrowserBlockedCode, BrowserBlockedInfo> = {
   },
   'browser-hidden': {
     agentText:
-      'The Browser panel is not on screen, so there is nothing to capture. The user has a card in this conversation to show it: try again when they say it is on screen. Only screenshot needs the panel. The page keeps running while it is hidden, so snapshot and read still work, and so do click and type.',
+      'The page did not draw a picture while its Browser panel is not on screen. The user has a card in this conversation to show it: try again when they say it is on screen. The page keeps running while it is hidden, so snapshot and read still work, and so do click and type.',
     needs: { kind: 'panel' },
     title: 'The Browser panel is not on screen',
     action: 'Show browser',
-    detail: 'A picture needs the page on screen. Show browser opens this session’s Browser panel and tells the agent to try again.',
+    detail: 'The page did not draw a picture in the background. Show browser opens this session’s Browser panel and tells the agent to try again.',
     where: 'open this session and its Browser panel',
     fixed: 'Browser panel shown',
     past: 'The Browser panel was not on screen',

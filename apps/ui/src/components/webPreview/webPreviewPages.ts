@@ -11,6 +11,7 @@ import { crashReloadDelay } from './crashRecovery.ts';
  * rather than in the panel: the session view unmounts when you switch to another session, and Electron drops a
  * `<webview>`'s page when it is removed or moved. Each page is drawn over its panel's slot (`registerSlot`), in fixed
  * position, and parked off screen while the slot isn't on show (another tab in front, another session, a hidden pane).
+ * A parked page draws nothing, so one whose picture is asked for is in the window meanwhile, too faint to see (`draw`).
  * Pages are keyed by tab id; the host keeps only the ones shown most recently (`livePages`). Why `<webview>` and not
  * `WebContentsView`, the workarounds that needs and when to move: docs/browser.md.
  */
@@ -389,16 +390,25 @@ class PreviewPage {
     }
   }
 
-  /** Over `rect`, or parked off screen with null. */
-  place(rect: DOMRect | null) {
-    const next = rect ? { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` } : PARKED;
-    const style = this.element.style;
-    if (style.left !== next.left || style.top !== next.top || style.width !== next.width || style.height !== next.height) Object.assign(style, next);
+  /** Over its slot now, for you to see. */
+  placed = false;
+  private drawnUntil = 0;
+
+  /** Keeps it drawn for `ms` from now, also while its slot isn't on show. */
+  draw(ms: number) {
+    this.drawnUntil = Date.now() + ms;
+    placePages();
   }
 
-  /** Whether it is over its slot on screen now, not parked (a screenshot has nothing to capture while parked). */
-  placed(): boolean {
-    return this.element.style.left !== PARKED.left;
+  /** Over `rect`, or with null out of sight: parked off screen, or in the window but too faint to see (`draw`). */
+  place(rect: DOMRect | null) {
+    this.placed = rect !== null;
+    const faint = !rect && Date.now() < this.drawnUntil;
+    // An attribute and not a style: `setPointer` has the pointer in the element's style (styles.css).
+    if (this.element.hasAttribute('data-web-preview-faint') !== faint) this.element.toggleAttribute('data-web-preview-faint', faint);
+    const next = rect ? { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` } : faint ? { ...PARKED, left: '0px' } : PARKED;
+    const style = this.element.style;
+    if (style.left !== next.left || style.top !== next.top || style.width !== next.width || style.height !== next.height) Object.assign(style, next);
   }
 
   /** While the panel is resized: the page would take the pointer as it crosses it. */

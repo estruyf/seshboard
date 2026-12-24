@@ -42,6 +42,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **An agent can take a picture of its page while the Browser panel is closed.** The panel no longer opens for it, and your tab stays in front. It also works with Seshboard's window hidden.
 - **Your companion's chat stays free for your next message.** It answers a quick question at once. Longer work, such as research, reading another repository or a review, goes to a session: your companion says in one line what is running, and gives you the answer when it is done. It no longer waits up to an hour for a session: 2 minutes at most, unless you ask it to wait. A companion in Simple chat, or one that may not start sessions, works in the chat and first says that it takes a while.
 - **Writing to a session in Done from your phone brings it back**, as it does on your computer. Before, the phone said "No such session" until you reopened it by hand.
 - **Type to search as soon as Settings opens.** The Overview now starts with a big **Search settings** field, and the keyboard is already in it, so you can type right away. The results and keys are the same as before: ↑ ↓ to move, Enter to open, Esc to clear or close. On every other page, the search field stays at the top of the menu.
@@ -54,6 +55,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **An agent's picture of a page without its own background is no longer black.** It is white now, as you see it in the Browser panel.
 - **⌘⌥F puts the keyboard in the search field at once.** When Files was closed or showed a file, Search in files opened without it, and you had to click the field first.
 - **Add to my sessions shows your name on the other computer too.** Its sidebar now names your device on that session, as it does for one you started there. **Remove from my sessions** takes the name off again. Both computers need this version, and the other one has to be connected.
 - **`sesh .` works again after the rename.** The shell commands that Switchboard installed still opened Switchboard.app, and Settings said they belonged to another program. **Settings › General › Shell command** now offers to update them so they open Seshboard.

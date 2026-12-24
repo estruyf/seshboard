@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shotAttempts, shotFailure, shotFailureText, shotRefusal } from './browserShot.ts';
+import { onWhite, shotAttempts, shotFailure, shotFailureText, shotRefusal } from './browserShot.ts';
 
 const onScreen = { onScreen: true, windowHidden: false };
 const parked = { onScreen: false, windowHidden: false };
@@ -9,10 +9,16 @@ describe('shotAttempts', () => {
     expect(shotAttempts(onScreen)).toEqual(['capture', 'repaint', 'devtools']);
   });
 
-  it('goes to DevTools at once for a parked page or a hidden window', () => {
-    expect(shotAttempts(parked)).toEqual(['capture', 'devtools']);
-    expect(shotAttempts({ onScreen: true, windowHidden: true })).toEqual(['capture', 'devtools']);
-    expect(shotAttempts({ onScreen: null, windowHidden: false })).toEqual(['capture', 'devtools']);
+  it('asks DevTools for a new frame first for a page behind its panel or a hidden window', () => {
+    for (const place of [parked, { onScreen: true, windowHidden: true }, { onScreen: null, windowHidden: false }]) expect(shotAttempts(place)).toEqual(['devtools', 'capture']);
+  });
+});
+
+describe('onWhite', () => {
+  it('makes a transparent page white, leaves a solid one and mixes what is between', () => {
+    const pixels = Uint8Array.from([0, 0, 0, 0, 10, 20, 30, 255, 0, 0, 100, 100]);
+    onWhite(pixels);
+    expect([...pixels]).toEqual([255, 255, 255, 255, 10, 20, 30, 255, 155, 155, 255, 255]);
   });
 });
 
@@ -45,7 +51,7 @@ describe('shotRefusal', () => {
 describe('shotFailureText', () => {
   it('says the panel is not on screen for a parked page', () => {
     const text = shotFailureText(parked, ['UnknownVizError', 'timeout']);
-    expect(text).toContain('The Browser panel is not on screen, so there is nothing to capture.');
+    expect(text).toContain('Browser panel is not on screen');
     expect(text).toContain('snapshot and read');
   });
 
