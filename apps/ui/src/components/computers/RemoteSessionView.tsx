@@ -49,7 +49,7 @@ import { catchUpShow } from '../catchUp/catchUpModel.ts';
 import { turnKey, useCatchUp } from '../../state/catchUpStore.ts';
 import { ChangesPanel, useChangesLayout, type ChangesThere } from '../changes/ChangesPanel.tsx';
 import { submitReviewThere } from '../changes/submitReview.ts';
-import { editsChanges, knowsStaged } from './changesThere.ts';
+import { editsChanges, knowsStaged, stagedCommits } from './changesThere.ts';
 import { RemoteCommitForm } from './RemoteCommitForm.tsx';
 import { RemoteRunCard } from './RemoteRunCard.tsx';
 import { useComputers } from '../../state/computersStore.ts';
@@ -491,10 +491,15 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   useEffect(() => {
     if (changesOpen && !working) refreshChanges();
   }, [working]);
+  const [commitStaged] = useState(stagedCommits);
   const commitThere = async (message: string) => {
-    const result = await callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...(knowsStaged(computer) ? { staged: true } : {}) });
+    // The catch-up's Commit works without the panel, so the list may not be here yet.
+    const { files } = changes && !changes.error ? changes : await callComputer(client, id, 'changes.get', { sessionId: session.id });
+    const result = await commitStaged(
+      files.map((f) => ({ staged: f.staged ?? false })),
+      (staged) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...(knowsStaged(computer) ? { staged } : {}) }),
+    ).finally(refreshChanges);
     if (!result.ok) throw new Error(result.output || `The commit did not go through on ${name}.`);
-    refreshChanges();
     if (catchUp) useCatchUp.getState().markCommitted(catchUp);
     toast(`Committed on ${name}`);
   };

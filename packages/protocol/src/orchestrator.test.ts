@@ -90,6 +90,18 @@ describe('what the agent reads', () => {
     expect(parseSessionUpdate('Fix the login')).toBeNull();
   });
 
+  it('says whether others of the same request still run, on the line only the agent reads', () => {
+    const base = { sessionId: 's1', title: 'Docs', end: 'finished' as const, did: ['Read 3 files'], need: null, pr: null };
+    const more = writeSessionUpdate({ ...base, request: { running: [{ title: 'Tests' }], ended: [{ sessionId: 's3', title: 'Links' }] } });
+    expect(more).toContain('Still running for the same request: "Tests".');
+    expect(more).not.toContain('Links');
+    const last = writeSessionUpdate({ ...base, request: { running: [], ended: [{ sessionId: 's2', title: 'Tests' }] } });
+    expect(last).toContain('the last one of its request to end, after "Tests" (s2)');
+    expect(last).toContain('one answer for the whole request');
+    expect(writeSessionUpdate({ ...base, request: { running: [], ended: [] } })).toBe(writeSessionUpdate(base));
+    for (const update of [more, last]) expect(parseSessionUpdate(update)!.lines).toEqual(['Read 3 files']);
+  });
+
   it('writes the list by group, with the agents', () => {
     const list = writeWorkerList(
       [

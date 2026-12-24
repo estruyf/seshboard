@@ -273,9 +273,9 @@ export class ComputerLink {
     void this.connect();
   }
 
-  async call(method: string, params: unknown): Promise<unknown> {
+  async call(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
     if (!this.client) throw new RpcError('UNAVAILABLE', 'Not connected to this computer');
-    return (this.client as unknown as { call(method: string, params: unknown): Promise<unknown> }).call(method, params);
+    return (this.client as unknown as { call(method: string, params: unknown, options?: { timeoutMs?: number }): Promise<unknown> }).call(method, params, { timeoutMs });
   }
 
   /**
