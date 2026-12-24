@@ -7138,6 +7138,8 @@ async function runComputerUpdateStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `${state}?.dataset.computerUpdateState === 'waiting'`, 5_000))) return `the row does not say it waits for idle (${await line()})`;
   const waiting = await line();
   if (!/updates to .+ when idle/.test(waiting)) return `the row says "${waiting}" while it waits`;
+  // The row says it waits as soon as the other computer does; its button works once the answer to the ask is back too.
+  if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-update="cancel"]')?.disabled === false`, 5_000))) return 'Cancel update stayed disabled while it waits for idle';
   await click(`${row} [data-computer-update="cancel"]`);
   if (!(await waitInPage(win, `${state}?.dataset.computerUpdateState === 'behind'`, 5_000))) return `Cancel update did not stop the wait (${await line()})`;
 
