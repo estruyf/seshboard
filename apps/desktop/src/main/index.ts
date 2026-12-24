@@ -35,7 +35,7 @@ import { Presence } from './presence.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 import { runChangesReloadStep } from './changesReloadSmoke.ts';
 import { runWorkflowFromDiskStep, runWorkflowViewStep } from './workflowSmoke.ts';
-import { runAgentCommandStep } from './backgroundTasksSmoke.ts';
+import { runAgentCommandStep, runAgentProgressStep } from './backgroundTasksSmoke.ts';
 import { edgesOf, finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, runPersonasStep, type CompanionsSmoke } from './companionsSmoke.ts';
 import { runCompanionOrderStep, type CompanionOrderSmoke } from './companionOrderSmoke.ts';
 import { runSectionsCompanionStep } from './sectionsCompanionSmoke.ts';
@@ -22171,6 +22171,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('changes reload: an open diff shows an edit that keeps its counts', () => runChangesReloadStep(win));
   await step('workflow: the background row opens the Agents panel on its phases and agents, an agent opens and goes back', () => runWorkflowViewStep(win, (name) => shot(win, name)));
   await step('background tasks: a command an agent started sits under it and opens the Commands panel', () => runAgentCommandStep(win, (name) => shot(win, name)));
+  await step('agents panel: two agents with the same description each say what they do now', () => runAgentProgressStep(win, (name) => shot(win, name)));
   await step('workflow from disk: a session Seshboard doesn\'t run lists its workflow in the Agents panel, an agent\'s conversation loads', () => runWorkflowFromDiskStep(win, (name) => shot(win, name)));
   await step('diff comments: comment on lines in Changes, edit, keep after closing, submit to the message box', () => runDiffCommentsStep(win, (name) => shot(win, name)));
   await step('fewer lines: a line under the header, Changes on the sidebar surface, a fade over the composer', () => runFewerLinesStep(win));

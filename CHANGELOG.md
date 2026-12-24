@@ -46,6 +46,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **With a thread open, its message box and your companion's line up.** Both boxes now start and end at the same height. The thread's "sees what you send here" line sits on a tray under its box, like the options under your companion's box.
 - **A companion's threads are as wide as your chat with it.** Everything in a job's thread now sits in the same centred column as **You and** your companion, also for a companion or a job on another computer. In a wide window the messages no longer run from edge to edge.
 - **Your companion's chat shows what your message led to.** Under a message that gave your companion work, a line names each session it started or sent a message to, here or on another computer. Click it to open that thread. When the answer went to the thread, its first line shows here too.
+- **The Agents panel says what each background agent does now.** While one runs, its row has a line under its name, such as "Rerunning the flaky tests", as the background tasks list does. For Claude Code sessions that run in Seshboard.
 
 ### Fixed
 
@@ -80,6 +81,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **Copy a link from the terminal.** Right-click a link for **Open link** and **Copy link**, which copies the whole address when it wraps over several lines. A right-click no longer opens the link. Point at a link to see where it goes. Seshboard only asks first when a link shows one site's address and opens another.
 - **Usage fits a narrow window.** On the Limits tab, **What used this window** ran past the edge of its card when another computer wasn't counted. The note now wraps and names the computers with the same reason in one sentence, and cost and share stay in view: in a narrow card the model moves under the session's name. The computer and period switches above the tabs no longer run off the side.
 - **A visual no longer stays on its loading line.** On a busy computer, a chart or diagram could keep loading and then say it couldn't be drawn. This also goes for visuals on your phone and for the apps of MCP servers.
+- **Stop in the Agents panel stops the agent you picked.** When another background agent or command had the same description, it could stop that one.
 
 ## [1.6.0] - 2026-12-16
 
