@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useEngineConnection } from '../engine/useEngine.ts';
+import { moveAgentTabs } from '../components/webPreview/browserAgentTarget.ts';
 import { popoutSessionMoved } from './popoutsStore.ts';
 import { readSessionView, writeSessionView } from './sessionView.ts';
 import { useWebPreview } from './webPreviewStore.ts';
@@ -12,6 +13,7 @@ import { useWebPreview } from './webPreviewStore.ts';
 export function moveSessionState(from: string, to: string): void {
   popoutSessionMoved(from, to);
   useWebPreview.getState().moveOwner(from, to);
+  moveAgentTabs(from, to);
   writeSessionView(to, readSessionView(from));
 }
 

@@ -162,6 +162,8 @@ export interface OpenOptions {
   favoriteId?: string | null;
   /** The browser profile the tab is in (null or left out: the Default one). Only a tab in the same profile is reused. */
   profileId?: string | null;
+  /** A tab of its own, also when one is on that address already. */
+  fresh?: boolean;
 }
 
 /**
@@ -182,7 +184,7 @@ function addTab(state: TabsState, owner: string, url: string | null, options: Op
   const profileId = options.profileId ?? null;
   const existing = favoriteId
     ? state.tabs.find((t) => t.owner === owner && t.favoriteId === favoriteId)
-    : url
+    : url && !options.fresh
       ? ownerTabs(state, owner).find((t) => !t.favoriteId && t.profileId === profileId && sameAddress(t.url, url))
       : undefined;
   if (existing) return { state: focus ? showTab(state, existing.id, options.now) : state, id: existing.id };
