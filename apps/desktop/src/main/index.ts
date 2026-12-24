@@ -35,7 +35,7 @@ import { Presence } from './presence.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 import { runChangesReloadStep } from './changesReloadSmoke.ts';
 import { runWorkflowFromDiskStep, runWorkflowViewStep } from './workflowSmoke.ts';
-import { runAgentCommandStep } from './backgroundTasksSmoke.ts';
+import { runAgentCommandStep, runAgentProgressStep } from './backgroundTasksSmoke.ts';
 import { edgesOf, finishCompanionsSteps, runCompanionsStep, runCompanionsWorkStep, runPersonasStep, type CompanionsSmoke } from './companionsSmoke.ts';
 import { runCompanionOrderStep, type CompanionOrderSmoke } from './companionOrderSmoke.ts';
 import { runSectionsCompanionStep } from './sectionsCompanionSmoke.ts';
@@ -3443,6 +3443,21 @@ async function shellKnowsWidth(win: BrowserWindow, marker: string): Promise<bool
 }
 
 /**
+ * Puts the pointer on the terminal's first row (`at`) until the terminal shows `address` as the link there. xterm looks
+ * for a link only when the pointer enters another cell, and the first look can come before the shell's output is drawn.
+ * So the pointer comes from a row below each time, and rests there first: two moves in one frame arrive as one.
+ */
+async function pointAtLink(win: BrowserWindow, at: { x: number; y: number }, address: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y + 40 });
+    await settle(win);
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+    if (await waitInPage(win, `document.querySelector('[data-terminal-link-address]')?.dataset.terminalLinkAddress === ${JSON.stringify(address)}`, 1_000)) return true;
+  }
+  return false;
+}
+
+/**
  * Links in the terminal on screen, with `at` on its first row and the browser on: a right-click opens nothing and its
  * menu copies the whole address, a wrapped one included. A link the program marked itself (OSC 8) opens as a plain one
  * does, never through xterm's own question, and one that shows another site's address asks first. Made-up addresses;
@@ -3464,14 +3479,7 @@ async function terminalLinkMenu(win: BrowserWindow, marker: string, at: { x: num
         ? `Clear-Host; Get-Content '${output.replace(/'/g, "''")}'; New-Item -ItemType File '${marker.replace(/'/g, "''")}' | Out-Null`
         : `clear && cat ${JSON.stringify(output)} && touch ${JSON.stringify(marker)}`;
     if (!(await typeInShell(win, line, () => existsSync(marker)))) return false;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      // Two moves in one frame arrive as one, and xterm looks for a link only when the pointer enters another cell.
-      win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y + 40 });
-      await settle(win);
-      win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
-      if (await waitInPage(win, `${hovered} === ${JSON.stringify(address)}`, 1_000)) return true;
-    }
-    return false;
+    return pointAtLink(win, at, address);
   };
   const press = (button: 'left' | 'right' | 'middle') => {
     win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button, clickCount: 1 });
@@ -3576,12 +3584,7 @@ async function runTerminalStep(win: BrowserWindow): Promise<string> {
     })()`)) as { x: number; y: number };
     const address = "document.querySelector('[data-current-session] [data-web-preview] [data-browser-address]')";
     for (let attempt = 0; attempt < 3 && !(await js(`${address}?.value.includes('smoke-terminal-link')`)); attempt++) {
-      // From a row below: xterm looks for a link only when the pointer enters another cell, and the first look may
-      // come before the shell's output is drawn.
-      win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y + 40 });
-      win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
-      // The link shows once the pointer rests on it: wait for xterm's underline before the click.
-      await waitInPage(win, "!!document.querySelector('[data-terminal-panel] .xterm-cursor-pointer')", 1_500);
+      if (!(await pointAtLink(win, at, link))) return 'failed: the terminal did not find the link it printed';
       win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
       win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
       await waitInPage(win, `${address}?.value.includes('smoke-terminal-link')`, 2_000);
@@ -22316,6 +22319,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('changes reload: an open diff shows an edit that keeps its counts', () => runChangesReloadStep(win));
   await step('workflow: the background row opens the Agents panel on its phases and agents, an agent opens and goes back', () => runWorkflowViewStep(win, (name) => shot(win, name)));
   await step('background tasks: a command an agent started sits under it and opens the Commands panel', () => runAgentCommandStep(win, (name) => shot(win, name)));
+  await step('agents panel: two agents with the same description each say what they do now', () => runAgentProgressStep(win, (name) => shot(win, name)));
   await step('workflow from disk: a session Seshboard doesn\'t run lists its workflow in the Agents panel, an agent\'s conversation loads', () => runWorkflowFromDiskStep(win, (name) => shot(win, name)));
   await step('diff comments: comment on lines in Changes, edit, keep after closing, submit to the message box', () => runDiffCommentsStep(win, (name) => shot(win, name)));
   await step('fewer lines: a line under the header, Changes on the sidebar surface, a fade over the composer', () => runFewerLinesStep(win));

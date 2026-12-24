@@ -11,6 +11,7 @@ import {
   type AgentLevel,
   keyPairFromSecret,
   parseRemoteLink,
+  COMPUTER_CALL_MS,
   REMOTE_DESKTOP_ORIGIN,
   REMOTE_FEATURE_UPDATE,
   remoteContract,
@@ -39,7 +40,7 @@ import {
 } from '@seshboard/protocol';
 import { checkEvent, checkResult, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
-import { ComputerTerminals, terminalHere } from './computerTerminals.ts';
+import { ComputerTerminals, terminalHere, terminalsHere } from './computerTerminals.ts';
 import { PortForwards } from './portForwards.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { computerName } from './computerName.ts';
@@ -282,7 +283,7 @@ export class ComputerHub {
 
   /** The terminals of its sessions, with the ids this computer's windows use. For a person's window only, as everything below. */
   async listTerminals(id: string): Promise<TerminalInfo[]> {
-    return (await this.askTerminals(id, 'terminals.list', {})).terminals.map((info) => terminalHere(id, info));
+    return terminalsHere(id, (await this.askTerminals(id, 'terminals.list', {})).terminals);
   }
 
   async openTerminal(id: string, sessionId: string, cols: number, rows: number): Promise<TerminalInfo> {
@@ -330,7 +331,7 @@ export class ComputerHub {
   async call(id: string, method: ComputerMethod, params: unknown): Promise<unknown> {
     const entry = this.links.get(id);
     if (!entry) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
-    const result = await entry.link.call(method, params);
+    const result = await entry.link.call(method, params, COMPUTER_CALL_MS[method]);
     const checked = this.checked(id, entry, method, checkResult(method, result));
     if (!checked.ok) throw new RpcError('UNREADABLE', unreadableLine(this.nameOf(id), null));
     let value = checked.value;
