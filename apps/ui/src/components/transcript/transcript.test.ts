@@ -337,6 +337,16 @@ describe('agents and the background tasks', () => {
     expect(taskForAgent(a, [task('bbb', 'Review')], [a, b])).toBeUndefined();
   });
 
+  it('never gives an agent a command, or an agent of its own, with the same description', () => {
+    const a = run('a', { agentId: 'aaa', what: 'Run tests' });
+    const command = { ...task('sh1', 'Run tests'), type: 'local_bash' };
+    const nested = { ...task('ccc', 'Run tests'), parentTaskId: 'aaa' };
+    // An agent of an agent that is gone has no parent any more: the agent's own id still comes first.
+    const orphan = task('ddd', 'Run tests');
+    expect(taskForAgent(a, [command, nested, orphan, task('aaa', 'Run tests')], [a])?.taskId).toBe('aaa');
+    expect(taskForAgent(a, [command, nested], [a])).toBeUndefined();
+  });
+
   it('splits running from finished and shows the one picked, else the newest running, else the newest', () => {
     const runs = [run('new', { running: false }), run('busy', {}), run('old', { running: false })];
     const { active, finished } = splitAgents(runs);
