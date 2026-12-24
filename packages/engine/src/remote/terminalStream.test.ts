@@ -20,14 +20,14 @@ async function until(check: () => boolean, ms = 3_000) {
 /** One terminal, as `TerminalManager` keeps it: `held` is output it still holds back, which reading the recent output prints. */
 function fakeTerminal() {
   const listeners = new Set<(data: string) => void>();
-  const terminal = { recent: '', held: '', written: [] as string[], sizes: [] as number[][], gone: false, listeners, print: (data: string) => ((terminal.recent += data), listeners.forEach((l) => l(data))) };
+  const terminal = { info: INFO, recent: '', held: '', written: [] as string[], sizes: [] as number[][], gone: false, listeners, print: (data: string) => ((terminal.recent += data), listeners.forEach((l) => l(data))) };
   const shared = {
     replay: () => {
       if (terminal.gone) throw noTerminal();
       const { held } = terminal;
       terminal.held = '';
       if (held) terminal.print(held);
-      return { info: INFO, replay: terminal.recent };
+      return { info: terminal.info, replay: terminal.recent };
     },
     watch: (_id: string, listener: (data: string) => void) => (listeners.add(listener), () => listeners.delete(listener)),
     write: (_id: string, data: string) => void terminal.written.push(data),
@@ -147,6 +147,16 @@ describe('ComputerTerminals', () => {
     views.write(KEY, window, 'ls\r');
     await until(() => terminal.written.length === 1);
     expect(terminal.written).toEqual(['ls\r']);
+  });
+
+  it('keeps to one try at a time when what comes back is no terminal of a session', async () => {
+    const { terminal, streams, state, views, viewer } = setup();
+    await views.attach(KEY, viewer());
+    terminal.info = { ...INFO, sessionId: null };
+    streams[0]!.destroy();
+    await new Promise((r) => setTimeout(r, 250));
+    expect(state.opened).toBeGreaterThan(2);
+    expect(state.opened).toBeLessThan(15);
   });
 
   it('stops trying when that computer says no, or the window no longer shows it', async () => {
