@@ -319,10 +319,32 @@ describe('agents and the background tasks', () => {
   });
 
   it('only a running background agent has a task to stop', () => {
-    const a = run('a', { agentId: 'abc123' });
-    expect(taskForAgent(a, [task('abc123', 'x')])?.taskId).toBe('abc123');
-    expect(taskForAgent(run('a', { agentId: 'abc123', running: false }), [task('abc123', 'x')])).toBeUndefined();
-    expect(taskForAgent(run('a', { agentId: 'abc123', background: false }), [task('abc123', 'x')])).toBeUndefined();
+    const taskOf = (over: Parameters<typeof run>[1]) => {
+      const a = run('a', { agentId: 'abc123', ...over });
+      return taskForAgent(a, [task('abc123', 'x')], [a])?.taskId;
+    };
+    expect(taskOf({})).toBe('abc123');
+    expect(taskOf({ running: false })).toBeUndefined();
+    expect(taskOf({ background: false })).toBeUndefined();
+  });
+
+  it('never gives an agent the task of another one with the same description', () => {
+    const [a, b] = [run('a', { agentId: 'aaa', what: 'Review' }), run('b', { agentId: 'bbb', what: 'Review' })];
+    const tasks = [task('bbb', 'Review'), task('aaa', 'Review')];
+    expect(taskForAgent(a, tasks, [a, b])?.taskId).toBe('aaa');
+    expect(taskForAgent(b, tasks, [a, b])?.taskId).toBe('bbb');
+    // Its own task is gone already, but its report isn't in the transcript yet.
+    expect(taskForAgent(a, [task('bbb', 'Review')], [a, b])).toBeUndefined();
+  });
+
+  it('never gives an agent a command, or an agent of its own, with the same description', () => {
+    const a = run('a', { agentId: 'aaa', what: 'Run tests' });
+    const command = { ...task('sh1', 'Run tests'), type: 'local_bash' };
+    const nested = { ...task('ccc', 'Run tests'), parentTaskId: 'aaa' };
+    // An agent of an agent that is gone has no parent any more: the agent's own id still comes first.
+    const orphan = task('ddd', 'Run tests');
+    expect(taskForAgent(a, [command, nested, orphan, task('aaa', 'Run tests')], [a])?.taskId).toBe('aaa');
+    expect(taskForAgent(a, [command, nested], [a])).toBeUndefined();
   });
 
   it('splits running from finished and shows the one picked, else the newest running, else the newest', () => {

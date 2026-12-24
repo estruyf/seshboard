@@ -1162,6 +1162,115 @@ describe('Companions: a chat stays free for your next message (#581)', () => {
   });
 });
 
+describe('Companions: the sessions of one request', () => {
+  const REPLY = { running: expect.stringContaining('Still running for the same request'), last: expect.stringContaining('one answer for the whole request') };
+  const request = async (titles: string[], overrides: Parameters<typeof setup>[0] = {}) => {
+    const fx = setup(overrides);
+    const { id } = await fx.companions.create({ ...DRAFT, projects: [APP.root] });
+    fx.companions.noteTurnStart('own-1', 'm-1', 'Check these things');
+    const start = (title: string, args = {}) => fx.companions.run(id, 'own-1', 'start_session', { title, prompt: 'Go.', ...args });
+    for (const title of titles) await start(title);
+    titles.forEach((_, i) => fx.status.set(`worker-${i + 1}`, 'working'));
+    const end = (n: number) => {
+      fx.status.set(`worker-${n}`, 'idle');
+      fx.companions.turnEnded(`worker-${n}`, 'clean', null);
+      return fx.sent.at(-1)!.text;
+    };
+    return { ...fx, id, start, end };
+  };
+
+  it('says which still run, then that the last one ended', async () => {
+    const { end } = await request(['Docs', 'Tests', 'Links']);
+    const first = end(2);
+    expect(first).toEqual(REPLY.running);
+    expect(first).toContain('"Docs", "Links"');
+    expect(end(1)).toContain('request: "Links".');
+    const last = end(3);
+    expect(last).toEqual(REPLY.last);
+    expect(last).toContain('"Docs" (worker-1), "Tests" (worker-2)');
+  });
+
+  it('says nothing of a session on its own, or one of another message', async () => {
+    const { companions, start, status, end } = await request(['Docs']);
+    companions.noteTurnStart('own-1', 'm-2', 'And fix the login');
+    await start('Login');
+    status.set('worker-2', 'working');
+    expect(end(1)).toContain('Tell the user in a line or two');
+    expect(end(2)).toContain('Tell the user in a line or two');
+  });
+
+  it('counts one whose turn ended while its catch-up is still written, and one that waits for you', async () => {
+    const { companions, status, end } = await request(['Docs', 'Tests', 'Links']);
+    status.set('worker-1', 'idle');
+    status.set('worker-3', 'needsYou');
+    expect(end(2)).toContain('"Docs", "Links"');
+    // You stopped one, and another was closed in the middle of its turn: neither reports any more.
+    companions.turnEnded('worker-1', 'stopped', null);
+    expect(companions.requestAround('own-1', 'worker-2')!.running).toEqual([{ title: 'Links' }]);
+    status.delete('worker-3');
+    expect(companions.requestAround('own-1', 'worker-2')!.running).toEqual([]);
+  });
+
+  it('leaves out one that does not report back, and counts a start that waits in the queue, for the message it was for', async () => {
+    const { companions, id, start, hold, status, end } = await request(['Docs']);
+    await start('Quiet', { report_back: false });
+    status.set('worker-2', 'working');
+    expect(companions.requestAround('own-1', 'worker-1')).toBeNull();
+    hold({ reason: 'focus', detail: 'The focus limit is reached.' });
+    await start('Tests');
+    companions.noteTurnStart('own-1', 'm-2', 'Something else');
+    expect(end(1)).toContain('request: "Tests".');
+    companions.itemStarted('item-1', 'worker-3');
+    expect(companions.infos().find((c) => c.id === id)!.started.find((s) => s.sessionId === 'worker-3')!.startedFrom).toMatchObject({ key: 'm-1' });
+    status.set('worker-3', 'working');
+    expect(end(3)).toEqual(REPLY.last);
+  });
+
+  it('puts the sessions you sent on together, with one it starts for the same answer', async () => {
+    const told: string[] = [];
+    let refuse = false;
+    const { companions, id, start, status } = await request(['Docs', 'Tests', 'Links'], {
+      links: { startedBy: () => {}, message: async (_s, args) => (told.push(String(args.session)), refuse ? { text: 'No.', error: true } : { text: 'Sent.' }), wait: async () => ({ text: '' }), reports: () => true },
+    });
+    const message = (n: number) => companions.run(id, 'own-1', 'message_session', { session: `worker-${n}`, text: 'Fix it.' }, 'companion');
+    const running = (n: number) => companions.requestAround('own-1', `worker-${n}`)?.running.map((s) => s.title);
+    // A word in between leaves it in its request.
+    companions.noteTurnStart('own-1', 'm-2', 'Tell Docs to skip the images');
+    await message(1);
+    expect(running(2)).toEqual(['Docs', 'Links']);
+    for (const n of [1, 2, 3]) {
+      status.set(`worker-${n}`, 'idle');
+      companions.turnEnded(`worker-${n}`, 'clean', null);
+    }
+    companions.noteTurnStart('own-1', 'm-3', 'Do 1 and 3');
+    refuse = true;
+    await message(2);
+    refuse = false;
+    expect(running(1)).toEqual([]);
+    await message(1);
+    await start('Images');
+    status.set('worker-1', 'working');
+    status.set('worker-4', 'working');
+    expect(running(1)).toEqual(['Images']);
+    expect(running(4)).toEqual(['Docs']);
+    expect(running(2)).toEqual([]);
+    expect(told).toEqual(['worker-1', 'worker-2', 'worker-1']);
+    companions.sessionIdChanged('worker-1', 'worker-1b');
+  });
+
+  it('reads one on another computer from that computer’s list, and from its start until it is listed', async () => {
+    let there: boolean | undefined;
+    const { companions, start } = await request(['Docs'], { links: { startedBy: () => {}, message: async () => ({ text: '' }), wait: async () => ({ text: '' }), reports: () => true, workingThere: () => there } });
+    await start('Windows', { computer: 'mystic' });
+    const running = () => companions.requestAround('own-1', 'worker-1')!.running.length;
+    expect(running()).toBe(1);
+    there = true;
+    expect(running()).toBe(1);
+    there = false;
+    expect(running()).toBe(0);
+  });
+});
+
 describe('Companions: passing on your approval to a session on another computer (#424)', () => {
   const relay = { session: 'remote:m:x1', text: 'Commit and push to dev.', on_behalf_of_user: true };
   const start = async (links: NonNullable<Parameters<typeof setup>[0]>['links'], askCard?: (s: string, card: { title: string; lines: Array<[string, string]> }) => Promise<boolean>) => {
