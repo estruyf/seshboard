@@ -37,7 +37,7 @@ export const MODE_DOT: Record<PermissionMode, string> = {
   acceptEdits: 'bg-link',
   plan: 'bg-faint',
   auto: 'bg-accent-ink',
-  dontAsk: 'bg-error',
+  dontAsk: 'bg-muted',
   bypassPermissions: 'bg-error',
 };
 

@@ -37,7 +37,7 @@ describe('codexProvider', () => {
     const dir = home();
     const adapter = provider(dir);
     expect(adapter).toMatchObject({ id: 'codex', profileId: 'codex-1', home: dir, homeEnv: { CODEX_HOME: dir }, folder: join(dir, 'sessions'), resumeCommand: 'codex resume {sessionId}', signInCommand: 'codex login' });
-    expect(adapter.driver?.modes.map((m) => m.value)).toEqual(['default', 'acceptEdits', 'plan', 'auto']);
+    expect(adapter.driver?.modes.map((m) => m.value)).toEqual(['default', 'acceptEdits', 'plan', 'auto', 'dontAsk']);
     // The driver's status is the profile's.
     expect(adapter.status).toBeUndefined();
   });

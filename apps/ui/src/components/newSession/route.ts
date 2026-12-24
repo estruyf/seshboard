@@ -18,6 +18,7 @@ export const MODE_DESCRIPTION: Partial<Record<PermissionMode, string>> = {
   acceptEdits: 'File edits apply, commands still ask',
   plan: 'Read and plan, no changes',
   auto: 'Claude only asks when it matters',
+  dontAsk: 'Allowed tools run, the rest is refused',
 };
 
 /** The plain-language line under the route tray: where the edits of this session land. */

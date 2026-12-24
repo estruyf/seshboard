@@ -176,6 +176,9 @@ function shellWords(command: string): string[] | null {
 }
 
 /** What a read-only pipeline step (#179) is told when it tries anything else. */
+/** What a provider's session in Don't ask reads for a request it refused: nobody is asked, so it does without. */
+export const DONT_ASK_REASON = 'This session runs in Don’t ask mode: reads, and what your own settings already allow, run without asking. Nobody answers a request for anything else. Do the task without this tool call, or say what it needs.';
+
 export const READ_ONLY_STEP_REASON = 'This step is read only: read files, search, and run git status, diff, log or show. Don’t try to change anything; say what should change instead.';
 
 /** What a step in plan mode hears when you approve its plan: the next step builds it (the pipeline runner's). */

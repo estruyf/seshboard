@@ -12555,6 +12555,9 @@ async function runNewSessionStep(win: BrowserWindow): Promise<string> {
   if (clipped.length) return `chips cut off: ${clipped.join(', ')}`;
   await click('[data-mode-select]');
   if (!(await waitInPage(win, "document.querySelectorAll('[data-menu=\"mode\"] [role=menuitemradio]').length >= 4", 2_000))) return 'the permission menu did not open';
+  // Don't ask is offered with what it does, like the other modes.
+  const dontAsk = (await win.webContents.executeJavaScript("[...document.querySelectorAll('[data-menu=\"mode\"] [role=menuitemradio]')].find((item) => item.textContent?.includes(\"Don't ask\"))?.textContent ?? null")) as string | null;
+  if (!dontAsk?.includes('the rest is refused')) return `the permission menu has no Don't ask with its line: ${dontAsk}`;
   await shot(win, 'new-session-view.png');
   escape();
   // A click while the menu is still closing can land on its way out, and the effort menu never opens.

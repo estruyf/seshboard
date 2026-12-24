@@ -6,7 +6,7 @@ import { PageOutline } from './settingsOutline/PageOutline.tsx';
 import { useSettingsOutlineOf } from './settingsOutline/useSettingsOutline.ts';
 import type { ConversationView, FileLinkClick, NewSessionMode, ProjectOrder, QuickActionsShow, SidebarStyle, ResumeAtLimit, StartupView, ToolActivity, TurnDetails, WhileWorking } from '@seshboard/protocol/bridge';
 import { GLOBAL_MODE_DETAIL, MODE_CHOICES, MODE_LABEL } from '../lib/modes.ts';
-import { BROWSER_CONTROL_DETAIL, BROWSER_SCRIPTS_DETAIL } from '@seshboard/protocol/bridge';
+import { BROWSER_CONTROL_DETAIL, BROWSER_SCRIPTS_DETAIL, NEW_SESSION_MODES } from '@seshboard/protocol/bridge';
 import { BROWSER_DETAIL, SITE_ACTIONS_DETAIL, VISUALS_DETAIL, WEB_PREVIEW_DETAIL } from './general/visualsCopy.ts';
 import { PROJECT_TAGS_DETAIL } from './newSession/projectTags.ts';
 import { SIDE_PANEL_DETAIL, SIDE_PANEL_HALF_DETAIL } from './transcript/sidePanelCopy.ts';
@@ -248,9 +248,12 @@ const STARTUP: Array<{ value: StartupView; label: string; detail: string }> = [
   { value: 'new', label: 'New session', detail: 'Starts ready for a new prompt.' },
 ];
 
-/** The global permission mode: one of the modes the menus offer, or the one picked last. */
+/**
+ * The global permission mode: one of the modes the menus offer, or the one picked last. Don't ask is left out, as the
+ * preference keeps only modes that still ask (`NEW_SESSION_MODES`); a project, a profile or a session can still pick it.
+ */
 const NEW_SESSION_MODE_OPTIONS: Array<{ value: NewSessionMode; label: string }> = [
-  ...MODE_CHOICES.map((mode) => ({ value: mode as NewSessionMode, label: MODE_LABEL[mode] })),
+  ...MODE_CHOICES.filter((mode): mode is Exclude<NewSessionMode, 'remember'> => (NEW_SESSION_MODES as readonly string[]).includes(mode)).map((mode) => ({ value: mode, label: MODE_LABEL[mode] })),
   { value: 'remember', label: 'Remember last' },
 ];
 

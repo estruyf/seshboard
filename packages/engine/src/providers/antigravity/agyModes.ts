@@ -9,13 +9,15 @@ export const AGY_MODES: ProviderMode[] = [
   { value: 'acceptEdits', label: 'Accept edits', description: 'Edits in the folder apply, commands still ask' },
   { value: 'plan', label: 'Plan mode', description: 'Antigravity plans before it changes anything' },
   { value: 'auto', label: 'Auto mode', description: 'Edits and safe commands go on, irreversible ones still ask' },
+  { value: 'dontAsk', label: "Don't ask", description: 'Allowed tools run, the rest is refused' },
 ];
 
 const MODE_IDS: Partial<Record<PermissionMode, string>> = { default: 'default', acceptEdits: 'accept-edits', plan: 'plan', auto: 'auto' };
 
 /**
  * Antigravity's mode for one of Seshboard's. A read-only session (a pipeline's read-only step) asks before every edit
- * and command, and the driver refuses whatever would write. A mode Antigravity has no match for is Ask before edits.
+ * and command, and the driver refuses whatever would write. A mode Antigravity has no match for is Ask before edits:
+ * Don't ask too, where the host refuses each request itself (`ProviderHosts`).
  */
 export const agyModeId = (mode: PermissionMode, readOnly = false): string => (readOnly ? 'default' : (MODE_IDS[mode] ?? 'default'));
 

@@ -9,6 +9,7 @@ export const VIBE_MODES: ProviderMode[] = [
   { value: 'default', label: 'Ask before edits', description: 'Approve every edit and command' },
   { value: 'acceptEdits', label: 'Accept edits', description: 'Edits in the folder apply, commands still ask' },
   { value: 'auto', label: 'Auto mode', description: "Vibe's Smart Approve runs what it finds safe and asks for the rest" },
+  { value: 'dontAsk', label: "Don't ask", description: 'Allowed tools run, the rest is refused' },
   { value: 'bypassPermissions', label: 'Bypass permissions', description: 'Vibe keeps going, without asking' },
 ];
 
@@ -24,7 +25,8 @@ export function vibeModeOf(policy: string | null | undefined): PermissionMode | 
 
 /**
  * Vibe's policy for one of Seshboard's modes. A read-only session (a pipeline's read-only step) asks before every
- * tool call, and the host answers what only reads itself. A mode Vibe has no policy for is Ask before edits.
+ * tool call, and the host answers what only reads itself. A mode Vibe has no policy for is Ask before edits: Don't ask
+ * too, where the host refuses each request itself (`ProviderHosts`).
  * Smart Approve ships behind an experiment on Vibe's side, so a start that Vibe refuses for it falls back to Ask
  * (`vibeDriver.ts`).
  */

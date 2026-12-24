@@ -11,6 +11,7 @@ export const CODEX_MODES: ProviderMode[] = [
   { value: 'acceptEdits', label: 'Accept edits', description: 'Edits in the folder apply, commands outside it still ask' },
   { value: 'plan', label: 'Plan mode', description: 'Codex plans before it changes anything' },
   { value: 'auto', label: 'Auto mode', description: "Codex keeps going in the folder's sandbox, without asking" },
+  { value: 'dontAsk', label: "Don't ask", description: 'Sandbox reads run, the rest is refused' },
 ];
 
 /** What one of Seshboard's modes is in Codex. */
@@ -31,7 +32,7 @@ const MODES: Record<'default' | 'acceptEdits' | 'plan' | 'auto', CodexModeSettin
 /**
  * A mode's sandbox and approval policy. A read-only session (a pipeline's read-only step, Ask about this session) is
  * read-only whatever its mode, and never asks: Codex's sandbox refuses what would write. A mode Codex has no row for
- * (Claude Code's `dontAsk`, `bypassPermissions`) is Ask before edits.
+ * is Ask before edits: Don't ask too, where the host refuses each request itself (`ProviderHosts`), and `bypassPermissions`.
  */
 export function codexModeSettings(mode: PermissionMode, readOnly = false): CodexModeSettings {
   if (readOnly) return { sandbox: 'read-only', approvalPolicy: 'never', plan: false };

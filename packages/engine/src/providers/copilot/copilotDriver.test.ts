@@ -518,7 +518,7 @@ describe('copilotDriver', () => {
     sdk.emit({ type: 'assistant.usage', data: { cost: 0.33 } });
     sdk.emit({ type: 'assistant.usage', data: { cost: 0.33 } });
     expect(log.usage).toEqual([{ contextTokens: 13_289, contextMax: 128_000 }, { contextTokens: 14_000, contextMax: 128_000, categories: [{ name: 'System prompt', tokens: 3000 }, { name: 'Messages', tokens: 10_000 }, { name: 'Tool definitions', tokens: 1000 }] }, { spent: { amount: 0.33, unit: 'premium requests' } }, { spent: { amount: 0.66, unit: 'premium requests' } }]);
-    expect(driver.modes.map((m) => m.value)).toEqual(['default', 'acceptEdits', 'plan', 'auto']);
+    expect(driver.modes.map((m) => m.value)).toEqual(['default', 'acceptEdits', 'plan', 'auto', 'dontAsk']);
   });
 
   it('shows a compaction while it runs, and the note Claude Code shows once it is done', async () => {

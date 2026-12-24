@@ -4102,6 +4102,11 @@
       "page": "permissions"
     },
     {
+      "id": "feature:permission-mode-dont-ask",
+      "name": "Don't ask: a permission mode that never shows a card; allowed tools and reads run, the rest is refused, for Claude Code, Copilot, Codex, Antigravity and Vibe sessions",
+      "page": "permissions"
+    },
+    {
       "id": "feature:personal-memory",
       "name": "Personal memory folder",
       "page": "memory/personal-memory"

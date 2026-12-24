@@ -563,6 +563,34 @@ describe('a new session whose driver corrects the mode while it starts', () => {
   });
 });
 
+describe("ProviderHosts Don't ask", () => {
+  it('answers each request itself: reads run, the rest is refused, and no card waits for you', async () => {
+    const shown: PermissionRequest[] = [];
+    const { hosts, driver, decisions, last, events } = setup([], { onPermission: (request) => shown.push(request) });
+    driver.modes.push({ value: 'dontAsk', label: "Don't ask", description: '' });
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Nightly', attachments: [], model: null, permissionMode: 'dontAsk' });
+    const ask = (requestId: string, toolName: string, input: PermissionRequest['input']) =>
+      events().permission({ requestId, toolName, toolUseId: null, input, title: toolName, description: '', alwaysLabel: null, decisionReason: null, blockedPath: null, agentId: null, createdAt: 0 });
+    ask('r1', 'Read', { file_path: '/w/src/a.ts' });
+    ask('r2', 'Bash', { command: 'rm -rf build' });
+    expect(decisions.map(([id, d]) => [id, d.behavior])).toEqual([['r1', 'allow'], ['r2', 'deny']]);
+    expect(decisions[1]![1]).toMatchObject({ message: expect.stringContaining('Don’t ask') });
+    expect(shown).toEqual([]);
+    expect(last().state).not.toBe('needs-you');
+  });
+
+  it("stays in Don't ask when the agent reports its own asking mode, and leaves it for another", async () => {
+    const { hosts, driver, last, events, settings } = setup();
+    driver.modes.push({ value: 'dontAsk', label: "Don't ask", description: '' });
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'go', attachments: [], model: null, permissionMode: 'dontAsk' });
+    events().mode?.('default');
+    expect(last().permissionMode).toBe('dontAsk');
+    expect(settings.get(ID)?.permissionMode).toBe('dontAsk');
+    events().mode?.('plan');
+    expect(last().permissionMode).toBe('plan');
+  });
+});
+
 describe('ProviderHosts Up next', () => {
   it('puts a steer in Up next while the turn takes no message (a compaction)', async () => {
     const { hosts, calls, last, turn, canSteer } = setup();

@@ -26,10 +26,11 @@ export const MODE_DOT: Partial<Record<PermissionMode, string>> = {
   acceptEdits: 'bg-link',
   plan: 'bg-faint',
   auto: 'bg-accent-ink',
+  dontAsk: 'bg-muted',
 };
 
 /** Modes offered in menus. Bypass is left out on purpose. */
-export const MODE_CHOICES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto'];
+export const MODE_CHOICES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk'];
 
 /** ⇧Tab cycles like the Claude Code CLI. */
 export function nextMode(mode: PermissionMode): PermissionMode {

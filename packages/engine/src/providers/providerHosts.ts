@@ -46,7 +46,7 @@ import { SUGGESTION_MAX, type TurnOutcome } from '../host/sessionHost.ts';
 import type { LimitStop } from '../usageLimit/usageLimit.ts';
 import { summarise, type StoredUpNext } from '../host/upNextStore.ts';
 import { settledForMove } from '../host/hostManager.ts';
-import { isReadOnlyTool, READ_ONLY_REASON, refusalFor, type AskResult, type AskText } from '../host/sideQuestions.ts';
+import { DONT_ASK_REASON, isReadOnlyTool, READ_ONLY_REASON, refusalFor, type AskResult, type AskText } from '../host/sideQuestions.ts';
 import type { DriverSession, DriverSessionConfig, McpStdioServer, ProviderAdapter, ProviderDriver } from './provider.ts';
 import { mcpAppToolPolicy } from './mcpApps.ts';
 import { NO_SCOPE, type RunScope } from '../companions/lookGuard.ts';
@@ -1043,6 +1043,13 @@ export class ProviderHosts {
           host.session.respond(request.requestId, this.planDecision(full, auto));
           return;
         }
+        // Don't ask, as Claude Code's: what the agent's own settings allow never comes here, reads run, the rest is
+        // refused, and no card waits for you.
+        if (host.info.permissionMode === 'dontAsk') {
+          const input = request.input && typeof request.input === 'object' && !Array.isArray(request.input) ? (request.input as Record<string, unknown>) : {};
+          host.session.respond(request.requestId, isReadOnlyTool(request.toolName, input, host.startedIn ?? host.info.cwd) ? { behavior: 'allow' } : { behavior: 'deny', message: refusalFor(request.toolName, input, DONT_ASK_REASON) });
+          return;
+        }
         host.permissions.set(request.requestId, full);
         this.requests.set(request.requestId, id());
         this.update(host, { state: 'needs-you' });
@@ -1070,6 +1077,8 @@ export class ProviderHosts {
       },
       mode: (mode: PermissionMode) => {
         if (host.info.permissionMode === mode) return;
+        // Don't ask runs in the agent's own asking mode, so the agent reports that one: the session stays in Don't ask.
+        if (host.info.permissionMode === 'dontAsk' && mode === 'default') return;
         // A new session has no id yet while its driver starts: `create` saves the mode it ends up with.
         if (id()) this.deps.settings?.set(id(), { permissionMode: mode });
         this.update(host, { permissionMode: mode });

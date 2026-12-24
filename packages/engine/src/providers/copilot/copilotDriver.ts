@@ -213,13 +213,15 @@ type CopilotAgentMode = 'interactive' | 'plan' | 'autopilot';
 /**
  * Seshboard's permission modes, named as Claude Code's are, mapped to Copilot's agent modes (interactive, plan and
  * autopilot). Accepting edits, and Auto mode's approving everything (Copilot's autopilot with all permissions), are
- * Seshboard answering Copilot's requests itself (`approvesItself`).
+ * Seshboard answering Copilot's requests itself (`approvesItself`). Don't ask is interactive mode, where the host
+ * answers each request itself: reads run, the rest is refused (`ProviderHosts`).
  */
 export const COPILOT_MODES: ProviderMode[] = [
   { value: 'default', label: 'Ask before edits', description: 'Approve every edit and command' },
   { value: 'acceptEdits', label: 'Accept edits', description: 'File edits apply, commands still ask' },
   { value: 'plan', label: 'Plan mode', description: 'Copilot plans before it changes anything' },
   { value: 'auto', label: 'Auto mode', description: 'Copilot keeps going until the task is done, without asking' },
+  { value: 'dontAsk', label: "Don't ask", description: 'Reads run, the rest is refused' },
 ];
 
 /** Copilot's agent mode for one of Seshboard's. */
