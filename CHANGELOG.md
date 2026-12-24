@@ -39,6 +39,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 ### Changed
 
 - **Your companion's chat stays free for your next message.** It answers a quick question at once. Longer work, such as research, reading another repository or a review, goes to a session: your companion says in one line what is running, and gives you the answer when it is done. It no longer waits up to an hour for a session: 2 minutes at most, unless you ask it to wait. A companion in Simple chat, or one that may not start sessions, works in the chat and first says that it takes a while.
+- **One answer from your companion, not a pile of sessions.** It starts one session for a request, and more only when the parts are really separate. Then it tells you in one line which session checks what. When the last one is done, you get one combined answer with a numbered list of what it proposes. Reply "do 1 and 3" and it passes that on to the right sessions, so you never have to open one to carry on.
 - **Writing to a session in Done from your phone brings it back**, as it does on your computer. Before, the phone said "No such session" until you reopened it by hand.
 - **Type to search as soon as Settings opens.** The Overview now starts with a big **Search settings** field, and the keyboard is already in it, so you can type right away. The results and keys are the same as before: ↑ ↓ to move, Enter to open, Esc to clear or close. On every other page, the search field stays at the top of the menu.
 - **A companion's chat shows only what matters.** When a job reports back, its card updates in place with **NEW**, and no extra line appears at the bottom of the chat. The job tray shows the progress: a state with something new has a dot, and the job's card there shows **NEW** until you open its thread, read it or mark it Done. Reading a session or marking it Done anywhere counts too, so a new message no longer brings back old jobs. Only a job's own reports count as new. The same goes for your phone.
@@ -47,6 +48,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **With a thread open, its message box and your companion's line up.** Both boxes now start and end at the same height. The thread's "sees what you send here" line sits on a tray under its box, like the options under your companion's box.
 - **A companion's threads are as wide as your chat with it.** Everything in a job's thread now sits in the same centred column as **You and** your companion, also for a companion or a job on another computer. In a wide window the messages no longer run from edge to edge.
 - **Your companion's chat shows what your message led to.** Under a message that gave your companion work, a line names each session it started or sent a message to, here or on another computer. Click it to open that thread. When the answer went to the thread, its first line shows here too.
+- **The Agents panel says what each background agent does now.** While one runs, its row has a line under its name, such as "Rerunning the flaky tests", as the background tasks list does. For Claude Code sessions that run in Seshboard.
 
 ### Fixed
 
@@ -81,6 +83,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **Copy a link from the terminal.** Right-click a link for **Open link** and **Copy link**, which copies the whole address when it wraps over several lines. A right-click no longer opens the link. Point at a link to see where it goes. Seshboard only asks first when a link shows one site's address and opens another.
 - **Usage fits a narrow window.** On the Limits tab, **What used this window** ran past the edge of its card when another computer wasn't counted. The note now wraps and names the computers with the same reason in one sentence, and cost and share stay in view: in a narrow card the model moves under the session's name. The computer and period switches above the tabs no longer run off the side.
 - **A visual no longer stays on its loading line.** On a busy computer, a chart or diagram could keep loading and then say it couldn't be drawn. This also goes for visuals on your phone and for the apps of MCP servers.
+- **Stop in the Agents panel stops the agent you picked.** When another background agent or command had the same description, it could stop that one.
+- **A session keeps saying that its worktree is gone.** The notice with **Make the worktree again** could go away after a few minutes, or never show.
 
 ## [1.6.0] - 2026-12-16
 
