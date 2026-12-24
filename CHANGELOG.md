@@ -45,6 +45,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **With a thread open, its message box and your companion's line up.** Both boxes now start and end at the same height. The thread's "sees what you send here" line sits on a tray under its box, like the options under your companion's box.
 - **A companion's threads are as wide as your chat with it.** Everything in a job's thread now sits in the same centred column as **You and** your companion, also for a companion or a job on another computer. In a wide window the messages no longer run from edge to edge.
 - **Your companion's chat shows what your message led to.** Under a message that gave your companion work, a line names each session it started or sent a message to, here or on another computer. Click it to open that thread. When the answer went to the thread, its first line shows here too.
+- **The Agents panel says what each background agent does now.** While one runs, its row has a line under its name, such as "Rerunning the flaky tests", as the background tasks list does. For Claude Code sessions.
 
 ### Fixed
 

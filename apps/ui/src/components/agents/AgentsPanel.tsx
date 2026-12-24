@@ -74,7 +74,7 @@ function shownItem(runs: readonly AgentRun[], workflows: { active: WorkflowRun[]
 /** The list row a shown item belongs to: a workflow's agent selects its workflow. */
 const rowKey = (shown: Shown | undefined) => (!shown ? null : shown.kind === 'agent' ? shown.run.item.id : workflowKey(shown.run.taskId));
 
-function AgentRow({ run, model, selected, now, onPick }: { run: AgentRun; model: string | null; selected: boolean; now: number; onPick(): void }) {
+function AgentRow({ run, model, summary, selected, now, onPick }: { run: AgentRun; model: string | null; /** What a background agent does now (`BackgroundTask.summary`). */ summary: string | undefined; selected: boolean; now: number; onPick(): void }) {
   const end = endOf(run, now);
   return (
     <button
@@ -88,7 +88,14 @@ function AgentRow({ run, model, selected, now, onPick }: { run: AgentRun; model:
     >
       <StateIcon run={run} />
       <span className="sr-only">{stateWord(run)}: </span>
-      <span className="min-w-0 flex-1 truncate">{run.what}</span>
+      <span className="grid min-w-0 flex-1">
+        <span className="truncate">{run.what}</span>
+        {summary && (
+          <span className="truncate text-meta leading-tight text-muted" data-agent-progress>
+            {summary}
+          </span>
+        )}
+      </span>
       {run.type && (
         <span className="shrink-0 rounded bg-border/60 px-1.5 text-meta text-muted" data-tooltip="Agent type">
           {run.type}
@@ -239,7 +246,7 @@ export function AgentsPanel(props: AgentsPanelProps) {
           {title}
         </SectionHeader>
         {sections[key] && flows.map((run) => <WorkflowRow key={run.taskId} run={run} selected={workflowKey(run.taskId) === selectedKey} now={now} onPick={() => props.onPick(workflowKey(run.taskId))} />)}
-        {sections[key] && rows.map((run) => <AgentRow key={run.item.key} run={run} model={modelOf(run)} selected={run.item.id === selectedKey} now={now} onPick={() => props.onPick(run.item.id)} />)}
+        {sections[key] && rows.map((run) => <AgentRow key={run.item.key} run={run} model={modelOf(run)} summary={taskForAgent(run, props.tasks)?.summary} selected={run.item.id === selectedKey} now={now} onPick={() => props.onPick(run.item.id)} />)}
       </section>
     );
   const workflowTask = (run: WorkflowRun) => props.tasks.find((task) => task.taskId === run.taskId);
