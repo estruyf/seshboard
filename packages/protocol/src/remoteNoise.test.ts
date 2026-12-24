@@ -214,6 +214,7 @@ describe('the encrypted channel', () => {
 
   it('carries the RPC lines, long ones split over frames', () => {
     expect(parseHello(helloFrame('connect', bytes('x')))).toEqual({ ok: true, mode: 'connect', message1: bytes('x') });
+    expect(parseHello(helloFrame('stream', bytes('x')))).toEqual({ ok: true, mode: 'stream', message1: bytes('x') });
     expect(parseHello(Uint8Array.of(1, 2, 3))).toEqual({ ok: false, reason: 'not-remote' });
     expect(parseHello(Uint8Array.of(0x53, 99, 1))).toEqual({ ok: false, reason: 'version' });
 

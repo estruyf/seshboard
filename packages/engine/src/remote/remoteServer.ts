@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { Duplex } from 'node:stream';
+import { pipeline, type Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
   DEFAULT_APP_ICON,
@@ -21,6 +21,7 @@ import {
   toBase64Url,
   REMOTE_DESKTOP_ORIGIN,
   REMOTE_FEATURE_ACCESS,
+  REMOTE_FEATURE_STREAMS,
   REMOTE_FEATURE_ATTACHMENTS,
   REMOTE_FEATURE_BRANCHES,
   REMOTE_FEATURE_WORKTREE_BASE,
@@ -74,6 +75,7 @@ import {
   REMOTE_FEATURE_USAGE_TOKENS,
   REMOTE_FEATURE_ACTIVITY,
 } from '@seshboard/protocol';
+import { ByteStream } from './byteStream.ts';
 import { computerName } from './computerName.ts';
 import type { DeviceKind, DeviceRecord, DeviceStore, RemoteDevice } from './devices.ts';
 import type { Pairing } from './pairing.ts';
@@ -105,6 +107,11 @@ export interface RemoteServerOptions {
   devices: DeviceStore;
   pairing: Pairing;
   handlers: RemoteHandlers;
+  /**
+   * What a paired computer with Full access gets on a `stream` socket (#551): the bytes `request` asks for, or an
+   * `RpcError` it is told. `request` is what that computer sent, unchecked. Without it, `hello` offers no streams.
+   */
+  onStream?(device: RemoteDevice, request: unknown): Promise<Duplex>;
   appVersion: string;
   /** What the phone calls this computer ("Elio's iMac"); asked once, at the first connection. */
   computerName?: () => string;
@@ -139,6 +146,10 @@ export interface RemoteServerOptions {
 const MAX_LINE = 4 * 1024 * 1024;
 /** One frame: a Noise message at its largest, and the 3 bytes of the hello frame's header. */
 const MAX_FRAME = 65_535 + 3;
+/** Streams one computer may have open: a page opens six connections per server, and hot reload keeps one. */
+export const MAX_STREAMS = 64;
+/** The longest first frame of a stream, which says what it is for. */
+const MAX_STREAM_REQUEST = 4096;
 /** WebSocket close codes the remote app understands. */
 export const CLOSE = { unknownDevice: 4403, pairingClosed: 4410, refused: 4400, tooMany: 4429, version: 4426 } as const;
 
@@ -203,6 +214,8 @@ export class RemoteServer {
   private readonly sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME, perMessageDeflate: false });
   private readonly connections = new Map<WebSocket, RemoteConnection & { rpc: RpcServer<RemoteContract>; features: ReadonlySet<string> }>();
   private readonly pending = new Set<WebSocket>();
+  /** The `stream` sockets, each with its device; not connections, so nothing counts or shows them as one. */
+  private readonly streams = new Map<WebSocket, string>();
   /** The page each socket came from, so `closeRefused` can tell which aren't let in any more. */
   private readonly origins = new WeakMap<WebSocket, string>();
   private readonly backoff: Backoff;
@@ -235,8 +248,9 @@ export class RemoteServer {
   }
 
   stop(): void {
-    for (const socket of [...this.connections.keys(), ...this.pending]) socket.terminate();
+    for (const socket of this.allSockets()) socket.terminate();
     this.pending.clear();
+    this.streams.clear();
     const had = this.connections.size > 0;
     for (const connection of this.connections.values()) connection.rpc.dispose();
     this.connections.clear();
@@ -255,15 +269,25 @@ export class RemoteServer {
     return [...this.connections.values()].map(({ deviceId, name, since }) => ({ deviceId, name, since }));
   }
 
+  private allSockets(): WebSocket[] {
+    return [...this.connections.keys(), ...this.streams.keys(), ...this.pending];
+  }
+
+  /** Cuts off a device's streams: it lost Full access, or the connection they belong to. */
+  closeStreams(deviceId: string): void {
+    for (const [socket, id] of this.streams) if (id === deviceId) socket.terminate();
+  }
+
   /** Closes every connection of a device (it was revoked). */
   disconnect(deviceId: string): void {
+    this.closeStreams(deviceId);
     for (const [socket, connection] of this.connections) if (connection.deviceId === deviceId) socket.terminate();
   }
 
   /** Closes the sockets whose origin `origins` no longer lists: the phone reconnects and is refused. */
   closeRefused(): void {
     const allowed = this.options.origins();
-    for (const socket of [...this.connections.keys(), ...this.pending]) if (!allowed.includes(this.origins.get(socket) ?? '')) socket.terminate();
+    for (const socket of this.allSockets()) if (!allowed.includes(this.origins.get(socket) ?? '')) socket.terminate();
   }
 
   /** The addresses that wait after refused attempts now (Settings › Remote). */
@@ -361,53 +385,117 @@ export class RemoteServer {
         return ws.close(CLOSE.tooMany);
       }
       if (hello.mode === 'pair') this.pair(ws, from, hello.message1);
+      else if (hello.mode === 'stream') this.stream(ws, from, hello.message1);
       else this.connect(ws, from, hello.message1);
     });
   }
 
-  private connect(ws: WebSocket, from: Caller, message1: Uint8Array): void {
-    const { address } = from;
-    const handshake = responderHandshake({ mode: 'connect', staticKey: this.options.identity() });
-    let device: RemoteDevice | null;
-    let session: NoiseSession;
-    let phoneKey: Uint8Array;
+  /** Answers the handshake of a device that says it is paired; null (and closed) when it isn't. It proves its key with its first frame: `proven`. */
+  private identify(ws: WebSocket, from: Caller, mode: 'connect' | 'stream', message1: Uint8Array): { device: RemoteDevice; key: Uint8Array; session: NoiseSession } | null {
+    const handshake = responderHandshake({ mode, staticKey: this.options.identity() });
+    let key: Uint8Array;
     try {
-      phoneKey = handshake.readMessage1(message1).remoteStatic;
+      key = handshake.readMessage1(message1).remoteStatic;
     } catch (error) {
       // Made for another key than this computer's: a device paired before Remote's key changed (or not a Remote client
       // at all). "Pair again" (4403) stops it; the remote app and Seshboard on another computer retry anything else.
       this.refuse(from, `its handshake didn't decrypt (${(error as Error).message}): a device paired before this computer's Remote key changed has to pair again`);
-      return ws.close(CLOSE.unknownDevice);
+      ws.close(CLOSE.unknownDevice);
+      return null;
     }
     try {
-      device = this.options.devices.find(phoneKey);
+      const device = this.options.devices.find(key);
       if (!device) {
-        this.refuse(from, unknownKey(phoneKey, this.options.devices.lookup(phoneKey)));
-        return ws.close(CLOSE.unknownDevice);
+        this.refuse(from, unknownKey(key, this.options.devices.lookup(key)));
+        ws.close(CLOSE.unknownDevice);
+        return null;
       }
-      const reply = handshake.writeMessage2();
-      session = reply.session;
-      ws.send(reply.message);
+      const { message, session } = handshake.writeMessage2();
+      ws.send(message);
+      return { device, key, session };
     } catch (error) {
       this.refuse(from, `its handshake didn't work (${(error as Error).message})`);
-      return ws.close(CLOSE.refused);
+      ws.close(CLOSE.refused);
+      return null;
     }
-    const known = device;
+  }
+
+  /** A first frame decrypted, so the device holds its key. False (and closed) when it was revoked between the handshake and now: Revoke only closes connections it can see, which this wasn't yet. */
+  private proven(ws: WebSocket, from: Caller, device: RemoteDevice, key: Uint8Array): boolean {
+    if (!this.options.devices.find(key)) {
+      this.options.log('info', `Remote: closed ${device.name}: it was revoked during its handshake`);
+      ws.close(CLOSE.unknownDevice);
+      return false;
+    }
+    // While the address waits, its count stays: this device proved its own key, not the others' behind it.
+    if (!from.waiting) this.succeeded(from.address);
+    this.pending.delete(ws);
+    return true;
+  }
+
+  /** A socket of raw bytes from a computer that is connected (#551). It says what they are for, and gets them or the reason why not. */
+  private stream(ws: WebSocket, from: Caller, message1: Uint8Array): void {
+    const caller = this.identify(ws, from, 'stream', message1);
+    if (!caller) return;
+    const { device, key, session } = caller;
+    const timer = setTimeout(() => ws.terminate(), this.options.helloTimeoutMs ?? 5_000);
+    ws.on('close', () => {
+      clearTimeout(timer);
+      this.streams.delete(ws);
+    });
+    const stream = new ByteStream(ws, session, {
+      undecryptable: (reason) => this.refuse(from, `a frame from ${device.name} didn't decrypt (${reason})`),
+      first: (request) => {
+        clearTimeout(timer);
+        if (!this.proven(ws, from, device, key)) return;
+        this.streams.set(ws, device.id);
+        this.streamTarget(device, request).then(
+          (target) => {
+            // Cut off meanwhile (revoked, or no Full access any more).
+            if (ws.readyState !== ws.OPEN) return target.destroy();
+            stream.sendFirst({ ok: true });
+            pipeline(stream, target, stream, () => {});
+          },
+          (error: unknown) => {
+            if (!(error instanceof RpcError)) this.options.log('error', `Remote stream failed: ${error instanceof Error ? error.message : String(error)}`);
+            const { code, message } = error instanceof RpcError ? error : new RpcError('INTERNAL', 'Something went wrong on that computer');
+            if (ws.readyState === ws.OPEN) stream.sendFirst({ error: { code, message } }, () => ws.close());
+          },
+        );
+      },
+    });
+  }
+
+  private async streamTarget(device: RemoteDevice, request: Uint8Array): Promise<Duplex> {
+    if (this.options.devices.access(device.id) !== 'full') throw new RpcError('FORBIDDEN', `${this.computerName()} doesn't give this computer Full access`);
+    if (!this.options.onStream) throw new RpcError('UNAVAILABLE', 'Update Seshboard on that computer first');
+    // A stream lives as long as the connection it belongs to, which also says when that computer is gone.
+    if (!this.list().some((c) => c.deviceId === device.id)) throw new RpcError('UNAVAILABLE', 'Not connected to this computer');
+    if ([...this.streams.values()].filter((id) => id === device.id).length > MAX_STREAMS) throw new RpcError('UNAVAILABLE', 'Too many connections to that computer at once');
+    let asked: unknown;
+    try {
+      if (request.length > MAX_STREAM_REQUEST) throw new Error('Too long');
+      asked = JSON.parse(new TextDecoder().decode(request));
+    } catch {
+      throw new RpcError('INVALID_PARAMS', 'That computer could not read what the stream is for');
+    }
+    return this.options.onStream(device, asked);
+  }
+
+  private connect(ws: WebSocket, from: Caller, message1: Uint8Array): void {
+    const { address } = from;
+    const caller = this.identify(ws, from, 'connect', message1);
+    if (!caller) return;
+    const { device: known, key, session } = caller;
     const stream = encryptedStream(frameSocket(ws), session, {
       onError: (reason) => this.refuse(from, `a frame from ${known.name} didn't decrypt (${reason})`),
       // The phone holds the device key only once a frame from it decrypts: until then it is nobody.
       onFirstFrame: () => {
-        // Revoked between the handshake and now: Revoke only closes connections it can see, which this wasn't yet.
-        if (!this.options.devices.find(phoneKey)) {
-          this.options.log('info', `Remote: closed ${known.name}: it was revoked during its handshake`);
-          ws.close(CLOSE.unknownDevice);
-          return false;
-        }
-        // While the address waits, its count stays: this device proved its own key, not the others' behind it.
-        if (!from.waiting) this.succeeded(address);
+        if (!this.proven(ws, from, known, key)) return false;
         this.options.log('info', `Remote: ${known.name} connected from ${address}${from.waiting ? ', which waits after refused attempts' : ''}`);
         this.options.devices.touch(known.id, this.options.address?.() ?? null);
-        this.pending.delete(ws);
+        // Connected again: streams of a connection that dropped without this side noticing.
+        this.closeStreams(known.id);
         this.connections.set(ws, { deviceId: known.id, name: known.name, since: Date.now(), rpc, features: new Set() });
         this.connectionsChanged();
       },
@@ -422,7 +510,7 @@ export class RemoteServer {
           // What this client shows is remembered for as long as it is connected, per connection: `each` and the handlers read it.
           const connection = this.connections.get(ws);
           if (connection) connection.features = new Set(client.features ?? []);
-          return { app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, features: [REMOTE_FEATURE_ACCESS, REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_STOP_ON_DONE, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_SET_MINE, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_AUTOMATION, REMOTE_FEATURE_AGENTS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_AGENT_LINKS, REMOTE_FEATURE_PAIR_BACK, REMOTE_FEATURE_AGENTS_PEER, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_APPROVAL_CHOICES, REMOTE_FEATURE_APPROVAL_CARDS, REMOTE_FEATURE_ELICITATION_FORMS, REMOTE_FEATURE_AGENT_READ_STARTED, REMOTE_FEATURE_AGENT_RELAY, REMOTE_FEATURE_SEND_REOPENS, ...(this.options.companions && known.kind !== 'computer' ? [REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE] : []), ...(this.options.companions ? [REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_CHATS, REMOTE_FEATURE_COMPANION_WORK, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_THREADS] : [])], appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON };
+          return { app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, features: [REMOTE_FEATURE_ACCESS, ...(this.options.onStream && known.kind === 'computer' ? [REMOTE_FEATURE_STREAMS] : []), REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_STOP_ON_DONE, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_SET_MINE, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_AUTOMATION, REMOTE_FEATURE_AGENTS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_AGENT_LINKS, REMOTE_FEATURE_PAIR_BACK, REMOTE_FEATURE_AGENTS_PEER, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_APPROVAL_CHOICES, REMOTE_FEATURE_APPROVAL_CARDS, REMOTE_FEATURE_ELICITATION_FORMS, REMOTE_FEATURE_AGENT_READ_STARTED, REMOTE_FEATURE_AGENT_RELAY, REMOTE_FEATURE_SEND_REOPENS, ...(this.options.companions && known.kind !== 'computer' ? [REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE] : []), ...(this.options.companions ? [REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_CHATS, REMOTE_FEATURE_COMPANION_WORK, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_THREADS] : [])], appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON };
         },
       },
       { onUnexpectedError: (method, error) => this.options.log('error', `Remote ${method} failed: ${error instanceof Error ? error.message : String(error)}`) },
@@ -432,6 +520,7 @@ export class RemoteServer {
       const connection = this.connections.get(ws);
       if (!connection) return;
       this.connections.delete(ws);
+      if (!this.list().some((c) => c.deviceId === connection.deviceId)) this.closeStreams(connection.deviceId);
       this.options.log('info', `Remote: ${connection.name} disconnected (${code}) after ${Math.round((Date.now() - connection.since) / 1000)} s`);
       this.connectionsChanged();
     });

@@ -6,6 +6,7 @@ import {
   initiatorHandshake,
   lineTransport,
   type FrameSocket,
+  type HandshakeMode,
   type KeyPair,
   type NoiseSession,
   type RemoteContract,
@@ -52,7 +53,7 @@ export function open(port: number, origin = APP_ORIGIN): Promise<{ ws: WebSocket
 }
 
 /** The handshake of a phone; `origin` is the remote app's (the app's smoke run connects with the real one's). */
-export async function handshake(port: number, mode: 'pair' | 'connect', phone: KeyPair, engineKey: Uint8Array, psk?: Uint8Array, origin = APP_ORIGIN) {
+export async function handshake(port: number, mode: HandshakeMode, phone: KeyPair, engineKey: Uint8Array, psk?: Uint8Array, origin = APP_ORIGIN) {
   const socket = await open(port, origin);
   const noise = initiatorHandshake({ mode, staticKey: phone, remoteStatic: engineKey, ...(psk ? { psk } : {}) });
   socket.ws.send(helloFrame(mode, noise.writeMessage1()));
