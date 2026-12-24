@@ -4933,6 +4933,7 @@ export function createEngine(options: EngineOptions): Engine {
       identity: options.remote.identity,
       ...(options.remote.runAppUpdate ? { runAppUpdate: options.remote.runAppUpdate } : {}),
       sources: () => ({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }),
+      terminals: () => terminals.list(),
       triggerSessions: () => triggers.sessions(),
       looseEnds: () => looseEnds?.all() ?? new Map(),
       // The phone's triggers and switches (`automation.*`): the engine's own requests, so their rules hold. Turning on sends
@@ -8028,6 +8029,8 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'computers.call': async ({ computerId, method, params }) => (await requireComputers().call(computerId, method, params)) as JsonValue,
+    'computers.servers': async ({ computerId, sessionId }) => ({ servers: await requireComputers().servers(computerId, sessionId) }),
+    'computers.forward': async ({ computerId, sessionId }) => ({ servers: await requireComputers().forward(computerId, sessionId) }),
     'claudeUpdate.get': () => claudeUpdater.state,
     'claudeUpdate.check': () => {
       void claudeUpdater.check();

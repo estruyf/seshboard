@@ -808,6 +808,14 @@ export const RemoteAutomation = z.object({
 });
 export type RemoteAutomation = z.infer<typeof RemoteAutomation>;
 
+/** A dev server a session runs on its computer: the address it printed, and what started it (a terminal's title, a command's description). */
+export const SessionServer = z.object({ port: z.number().int().min(1).max(65_535), url: z.string().max(2_000), title: z.string() });
+export type SessionServer = z.infer<typeof SessionServer>;
+
+/** What a `stream` socket is for (#551): one connection to a server from `servers.list`. A port that isn't in the session's list is refused. */
+export const RemoteStreamRequest = z.object({ kind: z.literal('server'), sessionId: SessionId, port: SessionServer.shape.port });
+export type RemoteStreamRequest = z.infer<typeof RemoteStreamRequest>;
+
 export const remoteContract = {
   requests: {
     /** The first request on a connection, after the handshake. */
@@ -1244,6 +1252,8 @@ export const remoteContract = {
      * `sessions` for a phone or a browser. `access.changed` follows each change. With `REMOTE_FEATURE_ACCESS`.
      */
     'access.get': { params: z.object({}), result: z.object({ access: z.enum(COMPUTER_ACCESS) }) },
+    /** The dev servers a session runs now (#551), for a computer with Full access; FORBIDDEN for anyone else. With `REMOTE_FEATURE_SERVERS`. */
+    'servers.list': { params: z.object({ sessionId: SessionId }), result: z.object({ servers: z.array(SessionServer) }) },
     /**
      * Seshboard's updater there, for Seshboard on another paired computer; null where it can't be asked (a computer
      * without the app's main process). With `REMOTE_FEATURE_UPDATE`. The `app.update.*` methods answer FORBIDDEN to a

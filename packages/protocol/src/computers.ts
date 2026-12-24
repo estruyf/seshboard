@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { COMPUTER_ACCESS, COMPUTER_COLORS, COMPUTER_METHODS, COMPUTER_NAME_MAX, COMPUTER_NOTIFY } from './computerConstants.ts';
-import { RemoteAppUpdate } from './remote.ts';
+import { RemoteAppUpdate, SessionServer } from './remote.ts';
 import { AGENT_LEVELS } from './agentPolicy.ts';
 
 /**
@@ -101,6 +101,10 @@ export const ComputersStatus = z.object({
   pairing: ComputerPairing,
 });
 export type ComputersStatus = z.infer<typeof ComputersStatus>;
+
+/** A dev server of a session on another computer, and its address on this one while the session is forwarded (its port differs when it was taken here). */
+export const ForwardedServer = SessionServer.extend({ localUrl: z.string().nullable() });
+export type ForwardedServer = z.infer<typeof ForwardedServer>;
 
 /** An event from another computer (its remote contract's), passed on to the windows as is. */
 export const ComputerEvent = z.object({ computerId: z.string(), name: z.string(), payload: z.json() });
