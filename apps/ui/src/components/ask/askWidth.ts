@@ -40,7 +40,9 @@ export type PanelTab = 'files' | 'changes' | 'ask' | 'agents' | 'commands' | 'no
 export type ModPaneTab = `mod:${string}`;
 /** A project's canvas (docs/canvases.md), by its id. */
 export type CanvasTab = `canvas:${string}`;
-export type RightTab = PanelTab | ModPaneTab | CanvasTab;
+/** The page the agent of a session on another computer has open there (`AgentPagePanel`); a session here has no such panel. */
+export type AgentPageTab = 'agent-page';
+export type RightTab = PanelTab | AgentPageTab | ModPaneTab | CanvasTab;
 /** Their order as tabs (mods' panes go after Ask). */
 export const RIGHT_TABS: readonly PanelTab[] = ['files', 'changes', 'ask', 'agents', 'commands', 'note', 'web', 'terminal'];
 
@@ -56,12 +58,12 @@ export const paneOfTab = (tab: RightTab | null): string | null => (tab?.startsWi
  * first open one when that isn't open). `open` lists the open panels in tab order; `modPanes` are the ids of the
  * mods' panes open in this session, which sit after Ask; `canvases` the ids of the canvases open in it, which go last.
  */
-export function rightPanel(isOpen: Record<PanelTab, boolean>, tab: RightTab, modPanes: readonly string[] = [], canvases: readonly string[] = []): { tab: RightTab | null; tabs: boolean; open: RightTab[] } {
-  const own = (id: PanelTab) => (isOpen[id] ? [id] : []);
-  const open: RightTab[] = [...own('files'), ...own('changes'), ...own('ask'), ...modPanes.map(modPaneTab), ...own('agents'), ...own('commands'), ...own('note'), ...own('web'), ...own('terminal'), ...canvases.map(canvasTab)];
+export function rightPanel(isOpen: Record<PanelTab, boolean> & Partial<Record<AgentPageTab, boolean>>, tab: RightTab, modPanes: readonly string[] = [], canvases: readonly string[] = []): { tab: RightTab | null; tabs: boolean; open: RightTab[] } {
+  const own = (id: PanelTab | AgentPageTab) => (isOpen[id] ? [id] : []);
+  const open: RightTab[] = [...own('files'), ...own('changes'), ...own('ask'), ...modPanes.map(modPaneTab), ...own('agents'), ...own('commands'), ...own('note'), ...own('web'), ...own('agent-page'), ...own('terminal'), ...canvases.map(canvasTab)];
   return { tab: open.includes(tab) ? tab : (open[0] ?? null), tabs: open.length > 1, open };
 }
 
 /** A stored tab, or Changes for anything else. */
 export const readTab = (value: string | null): RightTab =>
-  value === 'files' || value === 'ask' || value === 'agents' || value === 'commands' || value === 'note' || value === 'web' || value === 'terminal' ? value : value && /^mod:[A-Za-z0-9_-]{1,64}$/.test(value) ? (value as ModPaneTab) : value && /^canvas:~?[a-z0-9][a-z0-9-]{0,39}$/.test(value) ? (value as CanvasTab) : 'changes';
+  value === 'files' || value === 'ask' || value === 'agents' || value === 'commands' || value === 'note' || value === 'web' || value === 'agent-page' || value === 'terminal' ? value : value && /^mod:[A-Za-z0-9_-]{1,64}$/.test(value) ? (value as ModPaneTab) : value && /^canvas:~?[a-z0-9][a-z0-9-]{0,39}$/.test(value) ? (value as CanvasTab) : 'changes';

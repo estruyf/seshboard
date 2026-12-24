@@ -1342,8 +1342,15 @@ export const remoteContract = {
     /**
      * What the calling computer may do here (`COMPUTER_ACCESS`), as Settings › Remote sets it on this one; always
      * `sessions` for a phone or a browser. `access.changed` follows each change. With `REMOTE_FEATURE_ACCESS`.
+     * `browser`: whether it may ask for `browser.picture`; left out by a version without it.
      */
-    'access.get': { params: z.object({}), result: z.object({ access: z.enum(COMPUTER_ACCESS) }) },
+    'access.get': { params: z.object({}), result: z.object({ access: z.enum(COMPUTER_ACCESS), browser: z.boolean().optional() }) },
+    /**
+     * A picture of the page the session's agent has open now (#551), for a computer that was given that apart from Full
+     * access; FORBIDDEN for anyone else. Only the tab the agent opened itself, never one of yours: null when it has none.
+     * `url` is without its query and hash, which can hold a sign-in. With `REMOTE_FEATURE_AGENT_BROWSER`.
+     */
+    'browser.picture': { params: z.object({ sessionId: SessionId }), result: z.object({ picture: z.object({ data: z.string(), mimeType: z.literal('image/jpeg'), url: z.string() }).nullable() }) },
     /** The dev servers a session runs now (#551), for a computer with Full access; FORBIDDEN for anyone else. With `REMOTE_FEATURE_SERVERS`. */
     'servers.list': { params: z.object({ sessionId: SessionId }), result: z.object({ servers: z.array(SessionServer) }) },
     /**
@@ -1472,7 +1479,7 @@ export const remoteContract = {
     /** Seshboard's updater there moved on (`app.update.get`); to paired computers only. */
     'app.update.changed': RemoteAppUpdate,
     /** What the paired computer that gets this may do here changed (`access.get`); to that computer only. */
-    'access.changed': z.object({ access: z.enum(COMPUTER_ACCESS) }),
+    'access.changed': z.object({ access: z.enum(COMPUTER_ACCESS), browser: z.boolean().optional() }),
     /** The full list whenever a terminal starts, exits or closes (`terminals.list`); to computers with Full access only. */
     'terminals.changed': z.object({ terminals: z.array(TerminalInfo) }),
     /** A pull request this computer asked for (`git.prCreate`) moved on; to that computer only. */
@@ -1571,7 +1578,7 @@ export const RemoteStatus = z.object({
     ])
     .nullable(),
   /** Paired devices: phones, browsers on a computer, and Seshboard on other computers. */
-  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable(), /** A computer's: what its agents may do here (#419). */ agents: AgentPolicySchema.optional(), /** A computer's: what it may do here (#551). */ access: z.enum(COMPUTER_ACCESS).optional() })),
+  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable(), /** A computer's: what its agents may do here (#419). */ agents: AgentPolicySchema.optional(), /** A computer's: what it may do here (#551). */ access: z.enum(COMPUTER_ACCESS).optional(), /** A computer's: it sees the pages agents open here. */ browser: z.boolean().optional() })),
   /** The projects you added, by the ids a paired computer knows them by, for a computer's agents' projects (#419). */
   agentProjects: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
   connections: z.array(z.object({ deviceId: z.string(), name: z.string(), since: z.number() })),

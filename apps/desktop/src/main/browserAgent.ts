@@ -6,7 +6,7 @@ import { isBrowserSession } from './webPreview.ts';
 import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, nameScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
-import { onWhite, shotAttempts, shotRefusal, type ShotAttempt } from './browserShot.ts';
+import { onWhite, shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
 
 /*
  * Browser control (docs/browser.md): the engine hands each browser tool call to main, which drives the session's
@@ -124,7 +124,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     });
   });
 
-  const target = (win: BrowserWindow, sessionId: string, open: string | null, ensure: boolean, profileId: string | null = null, draw = false, acts = false) =>
+  const target = (win: BrowserWindow, sessionId: string, open: string | null, ensure: boolean, profileId: string | null = null, draw = false, acts = false, watch = false) =>
     new Promise<BrowserAgentTarget>((resolve) => {
       const requestId = nextId++;
       const timer = setTimeout(() => {
@@ -138,7 +138,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
           resolve(answer);
         },
       });
-      const request: BrowserAgentTargetRequest = { requestId, sessionId, open, ensure, ...(open ? { profileId } : {}), ...(draw ? { draw: DRAWN_MS } : {}), ...(acts ? { acts } : {}) };
+      const request: BrowserAgentTargetRequest = { requestId, sessionId, open, ensure, ...(open ? { profileId } : {}), ...(draw ? { draw: DRAWN_MS } : {}), ...(acts ? { acts } : {}), ...(watch ? { watch } : {}) };
       win.webContents.send(IpcChannel.browserAgentTarget, request);
     });
 
@@ -199,7 +199,49 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     }
   };
 
+  /** The page as it is now, as a JPEG; or where it was and why no attempt gave one. */
+  const picture = async (win: BrowserWindow, page: WebContents, onScreen: boolean | null): Promise<{ data: string; mimeType: string } | { place: ShotPlace; errors: string[] }> => {
+    const place = { onScreen, windowHidden: win.isMinimized() || !win.isVisible() };
+    const errors: string[] = [];
+    for (const attempt of shotAttempts(place)) {
+      const shot = await shoot(page, attempt);
+      if (typeof shot === 'string') {
+        errors.push(shot);
+        if (page.isDestroyed()) break;
+        continue;
+      }
+      const image = shot.getSize().width > SHOT_WIDTH ? shot.resize({ width: SHOT_WIDTH }) : shot;
+      const pixels = image.toBitmap();
+      onWhite(pixels);
+      return { data: nativeImage.createFromBitmap(pixels, image.getSize()).toJPEG(80).toString('base64'), mimeType: 'image/jpeg' };
+    }
+    console.warn(`[browser] screenshot: ${errors.join(', ')} (on screen: ${place.onScreen}, window hidden: ${place.windowHidden})`);
+    return { place, errors };
+  };
+
+  /**
+   * Someone on another computer looks at the page a session's agent opened (docs/remote-access.md): its picture, nothing
+   * without an open page, or why there is none, in words for them. Nothing opens or moves on this screen.
+   */
+  const watch = async (sessionId: string): Promise<BrowserToolResult> => {
+    if (!deps.enabled()) return fail('The browser is off there.');
+    const win = deps.windowFor(sessionId);
+    if (!win || win.isDestroyed()) return fail('No Seshboard window is open there.');
+    drawnWindows.keepAwake(win.webContents);
+    const found = await target(win, sessionId, null, false, null, true, false, true);
+    if (found.error) return fail('Its window did not answer.');
+    if (found.url === null) return { text: '' };
+    const page = pageOf(win, found.contentsId);
+    if (!page) return fail('The page did not load there.');
+    // One that was dropped to save memory loads again first.
+    if (page.isLoading()) await Promise.race([settled(page, null), wait(SHOT_MS)]);
+    const shot = await picture(win, page, found.onScreen ?? null);
+    if ('errors' in shot) return fail('The page did not draw a picture. Its window can be minimized, or that computer locked.');
+    return { text: '', image: shot, url: addressOf(page) };
+  };
+
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
+    if (request.watch) return watch(request.sessionId);
     if (request.tool === 'shared_tabs' || request.tool === 'shared_script' || request.tool === 'shared_network' || 'sharedTab' in request.args) return fail('Shared tabs are only available through the browser extension.');
     if (!deps.enabled()) return blockedResult('browser-off');
     const win = deps.windowFor(request.sessionId);
@@ -293,27 +335,9 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         return { text: `Pressed ${String(args.key)}. Now at ${describe(page)}.`, url: page.getURL() };
       }
       case 'screenshot': {
-        const place = { onScreen: found.onScreen ?? null, windowHidden: win.isMinimized() || !win.isVisible() };
-        const errors: string[] = [];
-        let image: NativeImage | null = null;
-        for (const attempt of shotAttempts(place)) {
-          const shot = await shoot(page, attempt);
-          if (typeof shot !== 'string') {
-            image = shot;
-            break;
-          }
-          errors.push(shot);
-          if (page.isDestroyed()) break;
-        }
-        if (!image) {
-          console.warn(`[browser] screenshot: ${errors.join(', ')} (on screen: ${place.onScreen}, window hidden: ${place.windowHidden})`);
-          return shotRefusal(place, errors);
-        }
-        if (image.getSize().width > SHOT_WIDTH) image = image.resize({ width: SHOT_WIDTH });
-        const pixels = image.toBitmap();
-        onWhite(pixels);
-        image = nativeImage.createFromBitmap(pixels, image.getSize());
-        return { text: `A picture of ${describe(page)}.`, image: { data: image.toJPEG(80).toString('base64'), mimeType: 'image/jpeg' }, url: page.getURL() };
+        const shot = await picture(win, page, found.onScreen ?? null);
+        if ('errors' in shot) return shotRefusal(shot.place, shot.errors);
+        return { text: `A picture of ${describe(page)}.`, image: shot, url: page.getURL() };
       }
       case 'console':
         return { text: consoleText(consoles.get(page.id) ?? []), url: page.getURL() };

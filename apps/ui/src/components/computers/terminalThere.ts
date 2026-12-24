@@ -1,9 +1,12 @@
-import { REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT, REMOTE_FEATURE_TERMINALS, type Computer } from '@seshboard/protocol/client';
+import { REMOTE_FEATURE_AGENT_BROWSER, REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT, REMOTE_FEATURE_TERMINALS, type Computer } from '@seshboard/protocol/client';
 
 type Access = Pick<Computer, 'name' | 'state' | 'access' | 'features'>;
 
 /** A computer whose sessions' terminals can be used from here now (#551). */
 export const givesTerminals = (computer: Access): boolean => computer.state === 'connected' && computer.access === 'full' && computer.features.includes(REMOTE_FEATURE_TERMINALS);
+
+/** A computer that shows this one the pages its agents open, by a switch of its own under Full access. */
+export const givesAgentPages = (computer: Pick<Computer, 'state' | 'browser' | 'features'>): boolean => computer.state === 'connected' && computer.browser === true && computer.features.includes(REMOTE_FEATURE_AGENT_BROWSER);
 
 /** A computer where the git button of a session works from here now: its steps run in a terminal there, so it needs those too. */
 export const givesGit = (computer: Access): boolean => givesTerminals(computer) && computer.features.includes(REMOTE_FEATURE_GIT);

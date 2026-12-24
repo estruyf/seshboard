@@ -54,13 +54,17 @@ export async function browserAgentTarget(request: BrowserAgentTargetRequest): Pr
     useWebPreview.getState().open(sessionId);
   }
   const own = currentTabs.get(sessionId);
-  const tab = tabExists(own) ? useWebPreview.getState().tabs.find((t) => t.id === own) : frontTab(useWebPreview.getState(), sessionId);
+  // Someone who watches from another computer sees only the agent's own tab, never yours.
+  const tab = tabExists(own) ? useWebPreview.getState().tabs.find((t) => t.id === own) : request.watch ? undefined : frontTab(useWebPreview.getState(), sessionId);
   if (!tab) return { contentsId: null, url: null };
   // A click, a key or a script may lead the page elsewhere: what it lands on is the agent's (`markAgentOpen`).
   if (request.acts) markAgentOpen(tab.id);
   let contentsId = previewPage(tab.id)?.contentsId() ?? null;
   // A page dropped to save memory (`livePages`) comes back when its tab is shown.
-  if (contentsId === null && request.ensure) {
+  if (contentsId === null && request.watch) {
+    useWebPreview.getState().wakeTab(tab.id);
+    contentsId = await contentsOf(tab.id);
+  } else if (contentsId === null && request.ensure) {
     useWebPreview.getState().selectTab(tab.id);
     useWebPreview.getState().open(sessionId);
     contentsId = await contentsOf(tab.id);

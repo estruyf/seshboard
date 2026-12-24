@@ -226,6 +226,8 @@ export interface BrowserToolRequest {
   sessionId: string;
   tool: BrowserTool | 'where';
   args: Record<string, unknown>;
+  /** `screenshot` for someone watching from another computer (#551): only a page the agent opened, and nothing opens or comes to the front. */
+  watch?: boolean;
 }
 
 /** What main answers: text for Claude, a picture for `screenshot`, and the page's address after the call. */

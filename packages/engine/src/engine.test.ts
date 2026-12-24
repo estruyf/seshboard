@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
+import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -88,7 +88,7 @@ const asDomPort = (port: MessagePort) => port as unknown as DomLikePort;
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
 
-function connect(extra: { worktreeFactsWaitMs?: number; fitModelsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; remote?: EngineOptions['remote']; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot']; spawnPty?: EngineOptions['spawnPty'] } = {}) {
+function connect(extra: { worktreeFactsWaitMs?: number; fitModelsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; remote?: EngineOptions['remote']; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot']; spawnPty?: EngineOptions['spawnPty']; browser?: EngineOptions['browser'] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
   // A real transcript file, so the index knows where the session lives.
   const projectDir = join(dataDir, 'claude', 'projects', '-work-parser');
@@ -109,6 +109,7 @@ function connect(extra: { worktreeFactsWaitMs?: number; fitModelsWaitMs?: number
     ...(extra.sdk ? { sdk: async () => extra.sdk! } : {}),
     ...(extra.onKeepAwake ? { onKeepAwake: extra.onKeepAwake } : {}),
     ...(extra.spawnPty ? { spawnPty: extra.spawnPty } : {}),
+    ...(extra.browser ? { browser: extra.browser } : {}),
     // Never the machine's own `copilot`: without a fake, Copilot CLI isn't installed.
     copilot: extra.copilot ?? { binary: async () => null },
     // Never the machine's own `codex`, nor its `~/.codex`.
@@ -2995,6 +2996,39 @@ describe('a session whose folder was removed', () => {
     await until(async () => steps.includes('failed'), WAIT);
     expect(steps[0]).toBe('push');
     expect((await git(bare, ['branch', '--list', 'feat/there'])).trim()).toBe('feat/there');
+  }, 120_000);
+
+  it('takes a picture of the page an agent has open there, by the session alone, without the address’s query (#551)', async () => {
+    const WAIT = 40_000;
+    const asked: unknown[] = [];
+    let answer: BrowserToolResult = { text: '', image: { data: 'anBn', mimeType: 'image/jpeg' }, url: 'https://portal.example/apps?code=secret#token' };
+    // Recent, so the host lists it for its paired computers.
+    const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: PARSER }] };
+    const host = connect({
+      remote: devRemote(),
+      source,
+      browser: async (request) => {
+        asked.push(request);
+        return answer;
+      },
+    });
+    const mine = connect({ remote: devRemote() });
+    await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
+    await until(async () => (await host.client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID), WAIT);
+    const { computer } = await pairEngines(host.client, mine.client, WAIT);
+    const { id: computerId } = (await computer())!;
+    const look = () => mine.client.call('computers.call', { computerId, method: 'browser.picture', params: { sessionId: SESSION_ID } });
+    const deviceId = (await host.client.call('remote.status', {})).devices[0]!.id;
+    await host.client.call('remote.setAccess', { deviceId, access: 'full' });
+    await expect(look()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await host.client.call('remote.setBrowser', { deviceId, on: true });
+
+    expect(await look()).toEqual({ picture: { data: 'anBn', mimeType: 'image/jpeg', url: 'https://portal.example/apps' } });
+    expect(asked).toEqual([{ sessionId: SESSION_ID, tool: 'screenshot', args: {}, watch: true }]);
+    answer = { text: '' };
+    expect(await look()).toEqual({ picture: null });
+    answer = { text: 'The browser is off there.', error: true };
+    await expect(look()).rejects.toMatchObject({ message: 'The browser is off there.' });
   }, 120_000);
 
   it('sends a terminal of another computer there, and never opens or types into one here instead (#551)', async () => {

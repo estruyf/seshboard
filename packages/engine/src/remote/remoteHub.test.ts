@@ -355,6 +355,10 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     stage: async (_id, paths, staged) => stage(repo, paths, staged),
     revert: async (_id, paths) => void (await revert(repo, paths)).untracked.forEach((path) => rmSync(path)),
     commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
+    agentPage: async (sessionId) => {
+      calls.push(`agentPage ${sessionId}`);
+      return { data: 'anBn', mimeType: 'image/jpeg', url: 'https://portal.example/apps' };
+    },
     git: (async (method: string, sessionId: string, params: object) => {
       calls.push(`${method} ${sessionId} ${JSON.stringify(params)}`);
       if (method === 'worktree.status') return worktreeStatus(repo);
@@ -919,10 +923,10 @@ describe('Remote hub', () => {
     const id = hub.status().devices[0]!.id;
     // A phone: sessions, and it can't get more, also when its row says so.
     expect(hub.status().devices[0]!.access).toBeUndefined();
-    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
     expect(() => hub.setAccess(id, 'full')).toThrow(/Only a computer/);
     db.prepare("UPDATE remote_devices SET access = 'full' WHERE id = ?").run(id);
-    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
     db.prepare("UPDATE remote_devices SET access = 'sessions', kind = 'computer' WHERE id = ?").run(id);
 
     const heard: string[] = [];
@@ -930,9 +934,9 @@ describe('Remote hub', () => {
     expect(hub.status().devices[0]!.access).toBe('sessions');
     hub.setAccess(id, 'full');
     // The connection it already had counts too.
-    expect(await remote.call('access.get', {})).toEqual({ access: 'full' });
+    expect(await remote.call('access.get', {})).toEqual({ access: 'full', browser: false });
     hub.setAccess(id, 'sessions');
-    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
     expect(heard).toEqual(['full', 'sessions']);
 
     // Revoked with Full access: the same computer paired again starts at Sessions.
@@ -942,6 +946,41 @@ describe('Remote hub', () => {
     expect(() => hub.setAccess(id, 'full')).toThrow(/No such device/);
     const again = hub.devices.add('Studio Mac', keys.publicKey, 'computer');
     expect(hub.devices.access(again.id)).toBe('sessions');
+  });
+
+  it('shows the page an agent has open only to a computer you turned it on for, under Full access (#551)', async () => {
+    const { hub, port, on, calls } = await setup();
+    await on();
+    const { here, id, device } = await pairComputerHere(hub, port, () => {});
+    const { remote } = await pair(hub, port);
+    const look = (sessionId = SESSION) => here.call(id, 'browser.picture', { sessionId });
+    const refused = { code: 'FORBIDDEN' };
+
+    // Not with Full access alone, not without it, and never for a phone or an agent.
+    await expect(look()).rejects.toMatchObject(refused);
+    expect(() => hub.setBrowser(device, true)).toThrow(/with Full access/);
+    hub.setAccess(device, 'full');
+    expect(hub.status().devices.find((d) => d.id === device)).toMatchObject({ access: 'full', browser: false });
+    await expect(look()).rejects.toMatchObject(refused);
+    hub.setBrowser(device, true);
+    const phone = hub.status().devices.find((d) => d.id !== device)!.id;
+    expect(() => hub.setBrowser(phone, true)).toThrow(/Only a computer/);
+    await expect(remote.call('browser.picture', { sessionId: SESSION })).rejects.toMatchObject(refused);
+    await expect(here.callForAgent(id, 'browser.picture', { sessionId: SESSION })).rejects.toMatchObject(refused);
+    await expect(look(HIDDEN)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(calls.filter((c) => c.startsWith('agentPage'))).toEqual([]);
+
+    await until(() => here.status().computers[0]?.browser === true);
+    expect(await look()).toEqual({ picture: { data: 'anBn', mimeType: 'image/jpeg', url: 'https://portal.example/apps' } });
+    // Back to Sessions takes it away, and Full access again doesn't bring it back.
+    hub.setAccess(device, 'sessions');
+    hub.setAccess(device, 'full');
+    expect(hub.devices.browser(device)).toBe(false);
+    await expect(look()).rejects.toMatchObject(refused);
+    // Nor does pairing again.
+    hub.setBrowser(device, true);
+    hub.revoke(device);
+    expect(hub.devices.browser(device)).toBe(false);
   });
 
   it('forwards a session’s dev servers to a computer with Full access, page and WebSocket, until it loses it (#551)', async () => {

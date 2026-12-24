@@ -170,6 +170,12 @@ describe('Other computers', () => {
     await a.until((s) => s.computers[0]?.access === 'sessions');
     b.server.each((rpc) => rpc.emit('access.changed', { access: 'full' }));
     await a.until((s) => s.computers[0]?.access === 'full');
+    // Its agents' pages apart from that, and only with it.
+    expect(a.hub.status().computers[0]!.browser).toBe(false);
+    b.server.each((rpc) => rpc.emit('access.changed', { access: 'full', browser: true }));
+    await a.until((s) => s.computers[0]?.browser === true);
+    b.server.each((rpc) => rpc.emit('access.changed', { access: 'sessions', browser: true }));
+    await a.until((s) => s.computers[0]?.access === 'sessions' && !s.computers[0].browser);
     // Gone: it may have been taken back since.
     b.server.stop();
     const away = await a.until((s) => s.computers[0]?.state !== 'connected');

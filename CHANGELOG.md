@@ -39,6 +39,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **Review the changes of a session on another computer.** Changes there is now the same panel as here. Comment on lines and put the comments in the session's message box. With **Full access** there, also stage and revert files. New files you revert go to the Trash on that computer. Commit takes what is staged, or everything when nothing is. Both computers need this version.
 - **Browse the files of a session on another computer.** With **Full access** there, Files shows the session's folder here: open a file, search in all of them, or go to one by name with Quick open. Put a file or lines of it in your message. You can read files, not edit them, and files that usually hold secrets are left out. Both computers need this version.
 - **Pull, push and create a pull request for a session on another computer.** With **Full access** there, the git button works in its header here: commit, pull, push, create a pull request, and follow its checks. Git and GitHub run on that computer, with its logins. If checks fail, put their logs in the session's message box for Claude to fix. Both computers need this version.
+- **See the page an agent has open on another computer.** Agent's page in the session here shows a picture of it, and Refresh takes a new one. Turn it on in **Settings › Remote** on that computer, for each computer with **Full access**. It is off until you do, because that browser has your logins. You only see the tab the agent opened, never your own tabs.
 
 ### Changed
 

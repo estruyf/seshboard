@@ -5234,6 +5234,11 @@ export function createEngine(options: EngineOptions): Engine {
         list: (folder) => files.listAll(folder),
         grep: (folder, query, searchId, skip) => searchIn(folder, { ...query, limit: REMOTE_GREP_LIMIT }, searchId, skip),
       },
+      agentPage: async (sessionId) => {
+        const shot = await options.browser?.({ sessionId, tool: 'screenshot', args: {}, watch: true });
+        if (!shot || shot.error) throw new RpcError('UNAVAILABLE', shot?.text ?? 'The browser is off there.');
+        return shot.image ? { data: shot.image.data, mimeType: 'image/jpeg', url: (shot.url ?? '').split(/[?#]/)[0]! } : null;
+      },
       // The window's own requests, so their rules hold (a session at work, a fork). Each takes what it knows of these.
       git: (method, sessionId, params) => {
         const cwd = sessionCwd(sessionId);
@@ -8056,6 +8061,10 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'remote.setAccess': ({ deviceId, access }) => {
       requireRemote().setAccess(deviceId, access);
+      return {};
+    },
+    'remote.setBrowser': ({ deviceId, on }) => {
+      requireRemote().setBrowser(deviceId, on);
       return {};
     },
     'remote.setAgents': ({ deviceId, policy }) => {

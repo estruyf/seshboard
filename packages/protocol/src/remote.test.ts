@@ -23,6 +23,7 @@ describe('the remote contracts', () => {
       'automation.get',
       'automation.setSwitch',
       'automation.setTriggerPaused',
+      'browser.picture',
       'catchup.get',
       'changes.commit',
       'changes.diff',

@@ -35,6 +35,15 @@ describe('railEntries', () => {
   });
 });
 
+describe('the agent\'s page on another computer', () => {
+  it('goes last in the first group, whatever the order, and never moves', () => {
+    expect(short(railEntries({ ...ALL, agentPage: true, mods: [] }, [], ['web', 'files', 'changes', 'terminal', 'ask', 'agents', 'commands', 'note']))).toBe('web files changes terminal agent-page | ask agents commands');
+    expect(short(railEntries({ ...ALL, agentPage: true, mods: [] }, ['web', 'files', 'changes', 'terminal']))).toBe('agent-page | ask agents commands');
+    expect(sameRailGroup('agent-page', 'web')).toBe(false);
+    expect(railLabel('agent-page', {})).toBe("Agent's page");
+  });
+});
+
 describe('canvases on the rail', () => {
   it('puts the project\'s canvases in a group of their own, after the mods and before the apps', () => {
     expect(short(railEntries({ ...ALL, canvases: ['frontmatter', 'notes'], apps: ['vscode'] }))).toBe('files changes terminal web | ask agents commands | mod:notes | canvas:frontmatter canvas:notes | app:vscode');

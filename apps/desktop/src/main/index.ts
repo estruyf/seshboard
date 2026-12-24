@@ -6594,8 +6594,17 @@ async function runRemoteSettingsStep(win: BrowserWindow): Promise<string> {
   if (!(await js(`Boolean(document.querySelector('${mac} [data-remote-access="sessions"]'))`))) return 'Full access was given before it was confirmed';
   await click(`${mac} [data-confirm]`);
   if (!(await waitInPage(win, `document.querySelector('${mac} [data-remote-access="full"]') && !document.querySelector('[data-confirm-strip]')`, 5_000))) return 'Full access did not stick after the confirm';
+  // The agents' pages: a switch of its own that asks too, and goes with Full access.
+  const pages = `document.querySelector('${mac} [data-remote-agent-pages]')`;
+  if ((await js(`${pages}?.getAttribute('aria-checked')`)) !== 'false') return 'Full access has no switch for the agents\' pages, or it starts on';
+  await js(`${pages}.click()`);
+  if (!(await waitInPage(win, `document.querySelector('${mac} [data-confirm-strip]')?.innerText.includes('your logins')`, 3_000))) return 'showing the agents\' pages did not ask first';
+  await shot(win, 'remote-agent-pages-confirm.png');
+  await click(`${mac} [data-confirm]`);
+  if (!(await waitInPage(win, `${pages}?.getAttribute('aria-checked') === 'true'`, 5_000))) return 'the switch for the agents\' pages did not stick after the confirm';
   if (!(await pickAccess('sessions'))) return 'the access menu has no Sessions';
   if (!(await waitInPage(win, `document.querySelector('${mac} [data-remote-access="sessions"]')`, 5_000))) return 'Sessions did not take Full access back at once';
+  if (await js(`Boolean(${pages})`)) return 'the switch for the agents\' pages stayed without Full access';
   await click(`${mac} [data-remote-revoke]`);
   await waitInPage(win, `document.querySelector('${mac} [data-confirm]')`, 3_000);
   await click(`${mac} [data-confirm]`);
@@ -6961,6 +6970,18 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   if (files) return files;
   const git = await remoteGit(win, view, (name) => shot(win, name));
   if (git) return git;
+
+  // The page its agent has open there: a picture, taken again on Refresh, apart from the session's own browser here.
+  await click(`${view} [data-toggle-agent-page]`);
+  const agentPage = `${view} [data-agent-page-panel]`;
+  const drawn = `document.querySelector('${agentPage} [data-agent-page-picture]')?.naturalWidth > 0`;
+  if (!(await waitInPage(win, `${drawn} && document.querySelector('${agentPage} header').innerText.includes('Smoke Mac')`, 5_000))) return `the agent's page there shows no picture (${await js(`document.querySelector('${agentPage}')?.innerText ?? 'no panel'`)})`;
+  if (await js(`Boolean(document.querySelector('${view} [data-web-preview]'))`)) return 'the agent\'s page opened the session\'s own browser too';
+  await click(`${agentPage} [data-agent-page-refresh]`);
+  if (!(await waitInPage(win, `!document.querySelector('${agentPage} [aria-busy], ${agentPage} [data-agent-page-error]') && ${drawn}`, 5_000))) return 'Refresh took no new picture of the agent\'s page';
+  await shot(win, 'computers-agent-page.png');
+  await click(`${agentPage} [data-agent-page-close]`);
+  if (!(await waitInPage(win, `!document.querySelector('${agentPage}')`, 3_000))) return 'the agent\'s page did not close';
 
   // Ask: a question, answered there, in the panel on the right.
   await click(`${view} [data-toggle-ask]`);

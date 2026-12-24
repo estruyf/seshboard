@@ -109,7 +109,7 @@ A parked page draws nothing to copy, at any speed. For a screenshot it moves int
 
 ### Watching a page that isn't on screen
 
-Measured for the agent's browser on another computer (#551), where nobody has the panel open. The agent's `screenshot` uses it, a stream isn't built yet. `scripts/offscreen-page-probe.mjs` puts a page in a small window and asks for its picture, a stream of frames (DevTools' `Page.startScreencast`), a click and a key. Electron 44.5.1, macOS on a Mac, Windows and Linux on GitHub's runners:
+Measured for the agent's browser on another computer (#551), where nobody has the panel open. The agent's `screenshot` and the picture another computer asks for ([The agent's page](remote-access.md#the-agents-page)) use it, a stream isn't built yet. `scripts/offscreen-page-probe.mjs` puts a page in a small window and asks for its picture, a stream of frames (DevTools' `Page.startScreencast`), a click and a key. Electron 44.5.1, macOS on a Mac, Windows and Linux on GitHub's runners:
 
 | The page | The window | macOS | Windows | Linux |
 |---|---|---|---|---|

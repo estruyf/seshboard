@@ -2313,6 +2313,8 @@ export const contract = {
     'remote.setTheme': { params: RemoteTheme, result: z.object({}) },
     /** What a paired computer may do here (#551, `COMPUTER_ACCESS`); refused for a phone or a browser. That computer hears of it at once. */
     'remote.setAccess': { params: z.object({ deviceId: z.string().min(1).max(100), access: z.enum(COMPUTER_ACCESS) }), result: z.object({}) },
+    /** Whether a paired computer with Full access may see the pages agents open here (#551); refused for any other device. Going back to Sessions turns it off. */
+    'remote.setBrowser': { params: z.object({ deviceId: z.string().min(1).max(100), on: z.boolean() }), result: z.object({}) },
     /** What agents on a paired computer may do here (#419): its level, projects and highest mode. */
     'remote.setAgents': { params: z.object({ deviceId: z.string().min(1).max(100), policy: AgentPolicySchema }), result: z.object({}) },
 

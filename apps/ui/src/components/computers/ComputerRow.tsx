@@ -274,7 +274,7 @@ export function ComputerRow({
           />
         </span>
       </div>
-      <AccessRow device={device} name={name} gives={computer.access} client={client} onError={onError} />
+      <AccessRow device={device} name={name} gives={computer.access} showsPages={computer.browser} client={client} onError={onError} />
       <div className="grid gap-1 px-4 pb-2.5 pl-11 text-meta text-muted" data-computer-access>
         <AccessLine label={`Agents here on ${name}`} theirs={computer.peer ? `${name} allows: ${AGENT_LEVEL_LABEL[computer.peer.in]}${stale}` : null} applied={applies(agents, computer.peer?.in)} mine={agents}>
           <Button
