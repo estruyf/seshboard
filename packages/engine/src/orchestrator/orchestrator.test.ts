@@ -703,6 +703,22 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(sent[0]!.text).toContain('Still open for the user: “Push Fix login?”. If this settles it, call close_question.');
   });
 
+  it('says in the update which sessions of the same request still run', async () => {
+    const { orchestrator, sent } = setup({ requestOf: (parent, session) => (parent === 'plain' && session === 'worker-1' ? { running: [{ title: 'Docs' }], ended: [] } : null) });
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x', report_back: true });
+    orchestrator.turnEnded('worker-1', 'clean', null);
+    expect(sent[0]!.text).toContain('Still running for the same request: "Docs".');
+  });
+
+  it('knows from a computer’s list whether a session there works', async () => {
+    const { orchestrator } = setup();
+    expect(orchestrator.workingThere('remote:c1:remote-1')).toBeUndefined();
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'working' }]);
+    expect(orchestrator.workingThere('remote:c1:remote-1')).toBe(true);
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'idle' }]);
+    expect(orchestrator.workingThere('remote:c1:remote-1')).toBe(false);
+  });
+
   it('reports an orchestrator’s session there without asking (#419)', async () => {
     const { computers, localProject } = remote();
     const { orchestrator, sent } = setup({ computers, localProject });

@@ -1104,6 +1104,8 @@ describe('Remote hub', () => {
     await stage(['big.txt'], false);
     expect(await files()).toEqual([['a.txt', true], ['big.txt', false]]);
     expect(await here.call(id, 'changes.commit', { sessionId: SESSION, message: 'Only a', staged: true })).toMatchObject({ ok: true });
+    // Again, after an answer that got lost: the other file isn't taken.
+    expect(await here.call(id, 'changes.commit', { sessionId: SESSION, message: 'Only a', staged: true })).toMatchObject({ ok: false });
     expect((await git(repo, ['show', '--name-only', '--format=%s'])).trim().split(/\n+/)).toEqual(['Only a', 'a.txt']);
     await revert(['big.txt']);
     expect(await files()).toEqual([]);

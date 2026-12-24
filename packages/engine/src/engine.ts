@@ -303,7 +303,7 @@ import { readCiRuns, readPullRequests } from './companions/wakeEvents.ts';
 import { scanSkills, skillDirs } from './companions/sources.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
-import { terminalHere } from './remote/computerTerminals.ts';
+import { terminalsHere } from './remote/computerTerminals.ts';
 import { SessionTools } from './sessionTools/sessionTools.ts';
 import { simpleCard } from './sessionTools/cards.ts';
 import { FileIndex } from './system/files.ts';
@@ -1982,6 +1982,7 @@ export function createEngine(options: EngineOptions): Engine {
     info: (id) => links.info(id),
     pr: orchestratorPr,
     openQuestions: (parentId, sessionId) => companions.questionsAbout(parentId, sessionId),
+    requestOf: (parentId, sessionId) => companions.requestAround(parentId, sessionId),
     catchUp: (id) => catchUpStore.get(id),
     brief: async (from, id, label) => {
       await links.warm(id);
@@ -2500,6 +2501,7 @@ export function createEngine(options: EngineOptions): Engine {
       wait: (sessionId, args) => routeWait(sessionId, args),
       reports: (sessionId, session) => orchestrator.reportsBackTo(sessionId, session),
       waitedOn: (sessionId) => orchestrator.waitedOn(sessionId),
+      workingThere: (key) => orchestrator.workingThere(key),
     },
     elsewhere: {
       start: (parentId, root, args, ask) => orchestrator.startOnFor(parentId, root, args, ask),
@@ -5319,7 +5321,7 @@ export function createEngine(options: EngineOptions): Engine {
       onEvent: (event) => {
         if (event.name === 'terminals.changed') {
           const { terminals: list } = event.payload as { terminals: TerminalInfo[] };
-          return broadcast('computers.terminalsChanged', { computerId: event.computerId, terminals: list.map((info) => terminalHere(event.computerId, info)) });
+          return broadcast('computers.terminalsChanged', { computerId: event.computerId, terminals: terminalsHere(event.computerId, list) });
         }
         broadcast('computers.event', event);
         for (const waiter of [...computerEventWaiters]) waiter(event);
