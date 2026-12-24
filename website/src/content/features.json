@@ -2957,6 +2957,11 @@
       "page": "sessions/agents"
     },
     {
+      "id": "feature:agents-progress",
+      "name": "Agents panel: what a background agent does now, under its name while it runs",
+      "page": "sessions/agents"
+    },
+    {
       "id": "feature:agents-failed",
       "name": "Agents panel: Failed for an agent that ended on an error, hit the usage limit or was stopped; an agent that runs again moves back to Active",
       "page": "sessions/agents"

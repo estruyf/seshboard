@@ -62,6 +62,9 @@ export async function runCompanionNewsStep(win: BrowserWindow, deps: CompanionsS
     deps.host(job, root, 'idle');
     await deps.endTurn(job, 'The walk is planned.');
     await js(win, `window.__smoke.summaries.seed(${JSON.stringify([{ id: job, title: 'Plan the walk', cwd: root, unread: true, startedByCompanion: name }])})`);
+    // The line over the message box that says the session works goes once the window hears it is done, which makes the
+    // conversation taller: before that, its place says nothing about the pill.
+    if (!(await waitInPage(win, `!${chat}.querySelector('[data-working-line]') && ${atEnd}`, 5_000))) return `the line that says the session works did not go (${await text(`${chat}?.querySelector('[data-working-line]')`)})`;
     const at = async () => (await js(win, `[${view}.scrollTop, ${view}.scrollHeight].join()`)) as string;
     const before = await at();
     from(0);
