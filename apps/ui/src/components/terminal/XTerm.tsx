@@ -18,6 +18,7 @@ import { Menu, type MenuEntry } from '../Menu.tsx';
 import { clickOpensLink, fromPointer, inAppAddress, linkAddress, misleadingLink, PLAIN_LINK, shownText, wantsSystemBrowser, wholeAddress, type LinkRange, type TerminalLink } from './linkRules.ts';
 import { openTerminalLink } from './terminalLinks.ts';
 import { terminalPrompt } from './terminalPrompt.ts';
+import { replaced } from './terminalReplay.ts';
 import { releaseWebglContexts } from './releaseWebgl.ts';
 import { terminalFontFamily, type DetectedFont } from './terminalFont.ts';
 import { lettersSpread } from './letterSpacing.ts';
@@ -30,8 +31,6 @@ let userFont: Promise<DetectedFont> | undefined;
 
 const HIDE_CURSOR = '\x1b[?25l';
 const SHOW_CURSOR = '\x1b[?25h';
-/** Empties the terminal and its scrollback. */
-const RESET = '\x1bc';
 
 /**
  * Terminal colours from the active theme's dark mode (the panel is always dark, in light mode too):
@@ -289,8 +288,8 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
     // was still waiting to be drawn can't come after it.
     const showRecent = (recent: string) => {
       replaying++;
-      term.write(RESET + recent, () => replaying--);
-      // The replay may show the cursor again (a shell prompt does).
+      term.write(replaced(recent), () => replaying--);
+      // The replay shows the cursor again.
       if (exitedRef.current) term.write(HIDE_CURSOR);
       shownRef.current = true;
       term.options.disableStdin = exitedRef.current;

@@ -8,6 +8,22 @@ export const knowsStaged = (computer: Access): boolean => computer.features.incl
 /** A computer where files of a session's Changes can be staged and reverted from here now. */
 export const editsChanges = (computer: Access): boolean => computer.state === 'connected' && computer.access === 'full' && knowsStaged(computer);
 
+/**
+ * Tells each commit there whether staged files were seen (`changes.commit`'s `staged`). After one of staged files whose
+ * answer never came, the next is of staged files too, whatever the list says by then: that one may have gone through,
+ * and pressing Commit again must not take the rest.
+ */
+export function stagedCommits() {
+  let unsure = false;
+  return async <T>(files: ReadonlyArray<{ staged: boolean }>, commit: (staged: boolean) => Promise<T>): Promise<T> => {
+    const staged = unsure || files.some((f) => f.staged);
+    unsure = staged;
+    const result = await commit(staged);
+    unsure = false;
+    return result;
+  };
+}
+
 /** What Commit takes there, under the message. */
 export const commitNote = (computer: Access): string =>
   knowsStaged(computer) ? `Commits what is staged on ${computer.name}, or every change when nothing is. It doesn’t push.` : `Commits every change on ${computer.name}. It doesn’t push.`;

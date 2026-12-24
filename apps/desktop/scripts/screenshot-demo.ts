@@ -1104,6 +1104,10 @@ export function writeAutoSuggestDemo(home: string, now = Date.now()): AutoSugges
     const file = `${acme}/src/pricing/rule${i}.ts`;
     effort.tool('Edit', { file_path: file, old_string: 'discount: 0', new_string: 'discount: bulkDiscount(quantity)' }, `The file ${file} has been updated.`);
   }
+  // Two agents in the background with the same description, for the smoke test's "agents panel" step.
+  for (const [type, agentId] of [['general-purpose', 'asmokeone'], ['Explore', 'asmoketwo']]) {
+    effort.tool('Agent', { description: 'Check the price rules', prompt: 'Check that each price rule takes the discount.', subagent_type: type, run_in_background: true }, `Async agent launched successfully.\nagentId: ${agentId}`);
+  }
   effort.say('Each of the ten price rules now takes the bulk discount.').write(configDir, 'Add a bulk discount to the price rules');
   const model = new Transcript(acme, 'main', now - 4 * HOUR, usage)
     .user('Fix the typo in the cart button label.')
