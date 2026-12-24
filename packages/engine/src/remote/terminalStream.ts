@@ -32,13 +32,14 @@ export async function* readLines(stream: Readable): AsyncGenerator<unknown> {
   for await (const chunk of stream) yield* read(chunk as Buffer);
 }
 
-function lineReader(): (chunk: Buffer) => unknown[] {
+/** Reads the JSON lines in one chunk after another. */
+export function lineReader(): (chunk: Buffer) => unknown[] {
   const decoder = new StringDecoder('utf8');
   let rest = '';
   return (chunk) => {
     const lines = (rest + decoder.write(chunk)).split('\n');
     rest = lines.pop()!;
-    if (rest.length > MAX_LINE) throw new Error('A line of the terminal is too long');
+    if (rest.length > MAX_LINE) throw new Error('A line is too long');
     return lines.map((line) => JSON.parse(line) as unknown);
   };
 }

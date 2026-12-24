@@ -28,7 +28,7 @@ import { COLOR_PATTERN } from './color.ts';
 import { ActiveHours, AutomationSwitch } from './triggerSchema.ts';
 import { TERMINAL_SIZE, TerminalInfo } from './terminal.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
-import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
+import { PAGE_KEYS, REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
 import { WorktreePullRequest } from './worktrees.ts';
 import { UsageBreakdown, UsageGroup, UsagePeriod, UsageRow, UsageSnapshot, WindowCost } from './usage.ts';
@@ -837,9 +837,27 @@ export type TerminalOutput = z.infer<typeof TerminalOutput>;
 export const TerminalInput = z.union([z.object({ write: z.string().max(1_000_000) }), z.object({ resize: z.object(TERMINAL_SIZE) })]);
 export type TerminalInput = z.infer<typeof TerminalInput>;
 
-/** A line of an agent's page's stream: the page as it is now (a JPEG in base64; null: the agent has none open), or why there is no picture of it now. */
-export const AgentPageLine = z.union([z.object({ page: z.object({ data: z.string(), url: z.string() }).nullable() }), z.object({ stopped: z.string() })]);
+/**
+ * A line of an agent's page's stream: the page as it is now (a JPEG in base64; null: the agent has none open), why there
+ * is no picture of it now, or whether the reader has taken the page over.
+ */
+export const AgentPageLine = z.union([z.object({ page: z.object({ data: z.string(), url: z.string() }).nullable() }), z.object({ stopped: z.string() }), z.object({ control: z.boolean() })]);
 export type AgentPageLine = z.infer<typeof AgentPageLine>;
+
+/** What someone who took the page over does in it. A place is a part of the picture's width and height; `drag` is a move with the button down. */
+const PagePlace = { x: z.number().min(0).max(1), y: z.number().min(0).max(1) };
+const PageScroll = z.number().min(-10_000).max(10_000);
+export const AgentPageAct = z.union([
+  z.object({ mouse: z.enum(['move', 'drag', 'down', 'up']), ...PagePlace, clicks: z.number().int().min(1).max(3) }),
+  z.object({ scroll: z.object({ x: PageScroll, y: PageScroll }), ...PagePlace }),
+  z.object({ key: z.enum(PAGE_KEYS), shift: z.boolean() }),
+  z.object({ text: z.string().min(1).max(100_000) }),
+]);
+export type AgentPageAct = z.infer<typeof AgentPageAct>;
+
+/** A line of that stream to that computer: takes the page over or gives it back, or acts in it, which only counts while it is taken over. */
+export const AgentPageInput = z.union([z.object({ control: z.boolean() }), AgentPageAct]);
+export type AgentPageInput = z.infer<typeof AgentPageInput>;
 
 export const remoteContract = {
   requests: {
@@ -1591,8 +1609,8 @@ export const RemoteStatus = z.object({
   /** The projects you added, by the ids a paired computer knows them by, for a computer's agents' projects (#419). */
   agentProjects: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
   connections: z.array(z.object({ deviceId: z.string(), name: z.string(), since: z.number() })),
-  /** The computers that watch the page a session's agent has open here now, for the sign in that session's browser. */
-  watching: z.array(z.object({ sessionId: z.string(), name: z.string() })).optional(),
+  /** The computers that watch the page a session's agent has open here now, for the sign in that session's browser; `control`: it took the page over, and the agent's calls are refused. */
+  watching: z.array(z.object({ sessionId: z.string(), name: z.string(), control: z.literal(true).optional() })).optional(),
   /**
    * Addresses that wait after refused handshakes (a revoked device, a used pairing link), until `until`; `attempts` failed
    * in a row. Behind one network every device shares its address, so a paired phone can wait too. Unblock clears them.

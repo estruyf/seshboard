@@ -14,7 +14,7 @@ function fakePage() {
     sendCommand: async (method: string, params?: { sessionId?: number }) => void sent.push(params?.sessionId ? `ack ${params.sessionId}` : method),
   });
   const page = { isDestroyed: () => false, debugger: devtools } as unknown as StreamedPage;
-  return { page, sent, devtools, picture: (n: number) => events.emit('message', {}, 'Page.screencastFrame', { data: `p${n}`, sessionId: n }) };
+  return { page, sent, devtools, picture: (n: number) => events.emit('message', {}, 'Page.screencastFrame', { data: `p${n}`, sessionId: n, metadata: { deviceWidth: 800, deviceHeight: 600 } }) };
 }
 
 describe('PageDebuggers', () => {

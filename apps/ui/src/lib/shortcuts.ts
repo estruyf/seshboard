@@ -274,7 +274,7 @@ export const SECTION_TITLES: Record<ShortcutSection, string> = {
 };
 
 /** Where focus has to be for a key to do this. Two shortcuts on the same keys in different places don't collide. */
-export type ShortcutPlace = "sidebar" | "find" | "composer" | "terminal" | "upnext" | "view" | "reading" | "tab" | "rail" | "files" | "text" | "actions" | "order";
+export type ShortcutPlace = "sidebar" | "find" | "composer" | "terminal" | "upnext" | "view" | "reading" | "tab" | "rail" | "files" | "text" | "actions" | "order" | "agent-page";
 
 export interface ShortcutDef {
   id: string;
@@ -1308,6 +1308,16 @@ export const SHORTCUTS = [
     action: "Forward in the page",
     section: "general",
     context: "While a page has focus",
+  },
+  {
+    id: "agent-page.give-back",
+    keys: ["shift+escape"],
+    action: "Give the page back to the agent",
+    section: "session",
+    context: "In a page on another computer you took over",
+    note: "Other keys you press there, Esc and Tab too, go to the page",
+    when: inSession,
+    where: "agent-page",
   },
   {
     id: "ask.open",

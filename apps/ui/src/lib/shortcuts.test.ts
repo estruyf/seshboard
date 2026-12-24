@@ -319,6 +319,7 @@ describe('the shortcut registry', () => {
       'usage.tokens': [at({ view: 'usage' }), at({ view: 'new-session' })],
       'usage.period': [at({ view: 'usage' }), HOME],
       'usage.close': [at({ view: 'usage' }), SESSION],
+      'agent-page.give-back': [SESSION, HOME],
       'memory.save': [at({ view: 'project' }), SESSION],
     };
     // The menu bar's panel handles its own keys: they never work in the main window.

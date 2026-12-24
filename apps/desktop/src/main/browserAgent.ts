@@ -7,6 +7,8 @@ import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, e
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
 import { PageDebuggers } from './pageDebugger.ts';
+import type { AgentPageAct } from '@seshboard/protocol/client';
+import { pageEvents } from './pageInput.ts';
 import { PageStream } from './pageStream.ts';
 import { shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
 
@@ -344,7 +346,20 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     }
   };
 
+  /** Someone who took that page over acts in it: only in the page they see now, so nothing without a picture. */
+  const act = async (sessionId: string, input: AgentPageAct): Promise<BrowserToolResult> => {
+    const stream = lives.get(sessionId)?.stream;
+    if (!deps.enabled() || !stream?.live || !stream.view.width || stream.page.isDestroyed()) return fail('No page is watched now.');
+    const page = stream.page as WebContents;
+    for (const event of pageEvents(input, stream.view)) page.sendInputEvent(event);
+    // A page that hangs or goes away meanwhile doesn't hold up what comes after, such as giving it back.
+    if ('text' in input) await within(page.insertText(input.text), 2_000).catch(() => {});
+    if ('key' in input && input.key === 'SelectAll') page.selectAll();
+    return { text: '' };
+  };
+
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
+    if (typeof request.watch === 'object' && 'act' in request.watch) return act(request.sessionId, request.watch.act);
     if (typeof request.watch === 'object') return watchNext(request.sessionId, request.watch.after);
     if (request.watch) return watch(request.sessionId);
     if (request.tool === 'shared_tabs' || request.tool === 'shared_script' || request.tool === 'shared_network' || 'sharedTab' in request.args) return fail('Shared tabs are only available through the browser extension.');

@@ -41,7 +41,7 @@ import {
   type TranscriptMessage,
   writeStub,
 } from '@seshboard/protocol';
-import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
+import { defaultWork, type AgentPageInput, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges, revert, stage, worktreeStatus } from '../git/gitChanges.ts';
 import { FileIndex } from '../system/files.ts';
@@ -364,6 +364,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       if (after) await new Promise((r) => setTimeout(r, 20));
       return { at: 1, line: { page: { data: 'anBn', url: 'https://portal.example/apps' } } };
     },
+    actInAgentPage: async (sessionId, act) => void calls.push(`act ${sessionId} ${JSON.stringify(act)}`),
     git: (async (method: string, sessionId: string, params: object) => {
       calls.push(`${method} ${sessionId} ${JSON.stringify(params)}`);
       if (method === 'worktree.status') return worktreeStatus(repo);
@@ -1032,6 +1033,59 @@ describe('Remote hub', () => {
     await until(() => hub.status().watching!.length === 1);
     here.pages.end(id);
     await until(() => hub.status().watching!.length === 0);
+  });
+
+  it('lets it take that page over, one computer at a time, until it is given back, taken back or cut off (#551)', async () => {
+    const { hub, port, on, calls } = await setup();
+    await on();
+    const { here, id, device } = await pairComputerHere(hub, port);
+    hub.setAccess(device, 'full');
+    hub.setBrowser(device, true);
+    const window = () => {
+      const lines: Array<{ control?: boolean }> = [];
+      const viewer = { emit: (_name: string, payload: unknown) => void lines.push((payload as { line: { control?: boolean } }).line), onDispose: () => {} };
+      const key = `remote:${id}:${SESSION}`;
+      here.pages.watch(key, viewer);
+      return { lines, send: (input: AgentPageInput) => here.pages.send(key, viewer, input), said: () => lines.flatMap((l) => (l.control === undefined ? [] : [l.control])) };
+    };
+    const acts = () => calls.filter((c) => c.startsWith('act '));
+    const a = window();
+    const b = window();
+    await until(() => a.lines.length === 1 && b.lines.length === 1);
+
+    // Without taking it over nothing happens there.
+    a.send({ text: 'too early' });
+    a.send({ control: true });
+    await until(() => hub.takenOver(SESSION));
+    expect(hub.status().watching).toEqual([{ sessionId: SESSION, name: 'MacBook Air', control: true }]);
+    a.send({ key: 'Enter', shift: false });
+    await until(() => acts().length === 1);
+    expect(acts()).toEqual([`act ${SESSION} {"key":"Enter","shift":false}`]);
+
+    // The last one to take it has it, and the other one hears that, as nothing it sends counts any more.
+    b.send({ control: true });
+    await until(() => a.said().length === 2 && b.said().length === 1);
+    expect([a.said(), b.said()]).toEqual([[true, false], [true]]);
+    a.send({ text: 'mine' });
+    a.send({ control: false });
+    b.send({ text: 'yours' });
+    await until(() => acts().length === 2);
+    expect(acts()[1]).toContain('yours');
+    expect(hub.takenOver(SESSION)).toBe(true);
+
+    // Taken back here.
+    hub.giveBack(SESSION);
+    expect(hub.takenOver(SESSION)).toBe(false);
+    expect(hub.status().watching).toEqual([{ sessionId: SESSION, name: 'MacBook Air' }]);
+    await until(() => b.said().at(-1) === false);
+
+    // The switch off gives it back too.
+    b.send({ control: true });
+    await until(() => hub.takenOver(SESSION));
+    hub.setBrowser(device, false);
+    await until(() => !hub.takenOver(SESSION));
+    await until(() => b.said().at(-1) === false);
+    expect(acts()).toHaveLength(2);
   });
 
   it('forwards a session’s dev servers to a computer with Full access, page and WebSocket, until it loses it (#551)', async () => {

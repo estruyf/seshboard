@@ -21,6 +21,8 @@ const CAST = { format: 'jpeg', quality: 70, maxWidth: 1280, maxHeight: 1280 };
 export class PageStream {
   /** False once it stopped, or something else cut it off. */
   live = true;
+  /** The page's own size in the last picture, which is smaller for a large page. */
+  view = { width: 0, height: 0 };
   /** The pictures that came since the last `more`, by Chromium's number. */
   private waiting: number[] = [];
 
@@ -67,7 +69,8 @@ export class PageStream {
 
   private readonly onMessage = (_event: unknown, method: string, params: unknown) => {
     if (method !== 'Page.screencastFrame') return;
-    const { data, sessionId } = params as { data: string; sessionId: number };
+    const { data, sessionId, metadata } = params as { data: string; sessionId: number; metadata: { deviceWidth: number; deviceHeight: number } };
+    this.view = { width: metadata.deviceWidth, height: metadata.deviceHeight };
     this.waiting.push(sessionId);
     this.onPicture(data);
   };

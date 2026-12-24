@@ -1,4 +1,4 @@
-import { AgentPageLine, RpcError } from '@seshboard/protocol';
+import { AgentPageLine, RpcError, type AgentPageInput } from '@seshboard/protocol';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { ENDED, StreamViews, type View, type Viewer } from './streamViews.ts';
 import { readLines } from './terminalStream.ts';
@@ -11,6 +11,15 @@ import { readLines } from './terminalStream.ts';
 export class ComputerPages extends StreamViews {
   watch(key: string, viewer: Viewer): void {
     void this.follow(key, this.add(key, viewer), viewer);
+  }
+
+  /** Takes the page over, gives it back or acts in it. Rejects while it can't be reached, so no click comes later than it was meant. */
+  send(key: string, viewer: Viewer, input: AgentPageInput): void {
+    const stream = this.views.get(viewer)?.get(key)?.stream;
+    if (!stream) throw new RpcError('UNAVAILABLE', 'Not connected to this page');
+    // Where the pointer went on the way is the first thing a slow connection can do without.
+    if ('mouse' in input && input.mouse === 'move' && stream.writableNeedDrain) return;
+    stream.write(`${JSON.stringify(input)}\n`);
   }
 
   private async follow(key: string, view: View, viewer: Viewer): Promise<void> {
@@ -33,6 +42,8 @@ export class ComputerPages extends StreamViews {
       view.stream?.destroy();
       view.stream = null;
       if (view.closed) return;
+      // That computer gave the page back to its agent with the stream.
+      tell({ control: false });
       tell({ stopped: refused?.message ?? null });
       if (refused && ENDED.has(refused.code)) return;
       await this.pause(view);

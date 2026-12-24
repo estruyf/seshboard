@@ -31,6 +31,18 @@ function bridge(overrides: Partial<BrowserBridgeDeps> = {}) {
 const token = (server: { env: Record<string, string> }) => server.env.SESHBOARD_BROWSER_TOKEN!;
 
 describe('BrowserBridge', () => {
+  it('refuses every tool while someone on another computer uses the page, also when they took it while a card waited', async () => {
+    let taken = true;
+    const { b, runs } = bridge({ takenOver: () => taken, ask: async () => ((taken = true), 'once') });
+    const t = token(await b.serverFor(BASE, () => 's1'));
+    for (const tool of ['open', 'snapshot', 'read', 'click', 'screenshot'] as const) expect(await b.handle({ id: 1, token: t, tool, args: { url: 'http://localhost:3000/' } }), tool).toMatchObject({ error: true, text: expect.stringContaining('took over') });
+    taken = false;
+    expect(await b.handle({ id: 1, token: t, tool: 'snapshot', args: {} })).toEqual({ text: 'ran snapshot' });
+    // On another site it asks first.
+    expect(await b.handle({ id: 1, token: t, tool: 'click', args: { ref: 'e1' } })).toMatchObject({ error: true, text: expect.stringContaining('took over') });
+    expect(runs).toHaveLength(1);
+  });
+
   it('routes only approved reads to the sharing connection, never to the panel or another session', async () => {
     const tabs = new SharedTabs();
     const other: HandlerContext<CompanionContract> = { emit() {}, onDispose() {} };

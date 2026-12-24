@@ -90,7 +90,7 @@ import { PersonaDraftSchema, PersonaIdSchema, PersonaSchema } from './personaSch
 import { PromptScope, SavedPrompt, SavedPromptId, SavedPromptInput } from './savedPromptSchema.ts';
 import { GithubIssueDetail, GithubOrigin, GithubPrDetail, GithubReason, GithubSearchResult } from './github.ts';
 import { CompanionTarget, TabMode } from './companion.ts';
-import { AgentPageLine, AgentPolicySchema, DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
+import { AgentPageInput, AgentPageLine, AgentPolicySchema, DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
 import { AGENT_LEVELS } from './agentPolicy.ts';
 import { COMPUTER_ACCESS } from './computerConstants.ts';
 import { ComputerColorSchema, ComputerEvent, ComputerMethodSchema, ComputerNameSchema, ComputerNotifySchema, ComputersStatus, ForwardedServer } from './computers.ts';
@@ -2313,8 +2313,10 @@ export const contract = {
     'remote.setTheme': { params: RemoteTheme, result: z.object({}) },
     /** What a paired computer may do here (#551, `COMPUTER_ACCESS`); refused for a phone or a browser. That computer hears of it at once. */
     'remote.setAccess': { params: z.object({ deviceId: z.string().min(1).max(100), access: z.enum(COMPUTER_ACCESS) }), result: z.object({}) },
-    /** Whether a paired computer with Full access may see the pages agents open here (#551); refused for any other device. Going back to Sessions turns it off. */
+    /** Whether a paired computer with Full access may see the pages agents open here, and take them over (#551); refused for any other device. Going back to Sessions turns it off. */
     'remote.setBrowser': { params: z.object({ deviceId: z.string().min(1).max(100), on: z.boolean() }), result: z.object({}) },
+    /** Ends another computer's take over of the page a session's agent has open here: the agent goes on. */
+    'remote.takeBackPage': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
     /** What agents on a paired computer may do here (#419): its level, projects and highest mode. */
     'remote.setAgents': { params: z.object({ deviceId: z.string().min(1).max(100), policy: AgentPolicySchema }), result: z.object({}) },
 
@@ -2371,6 +2373,11 @@ export const contract = {
      * to this window, until `computers.unwatchPage` or the window closes. A stream that is cut off starts again by itself.
      */
     'computers.watchPage': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId }), result: z.object({}) },
+    /**
+     * Takes that page over, gives it back, or clicks and types in it, for the window that watches it. `computers.page` says
+     * when it is taken over. It ends with the watching, and when the connection drops. What is typed is never logged.
+     */
+    'computers.pageInput': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId, input: AgentPageInput }), result: z.object({}) },
     'computers.unwatchPage': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId }), result: z.object({}) },
     /**
      * Continues a session in an editor's Claude Code extension: stops it here and waits for its process to exit,

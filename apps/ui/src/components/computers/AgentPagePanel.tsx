@@ -1,10 +1,12 @@
-import { LoaderCircle, RefreshCw, ScanEye, X } from 'lucide-react';
+import { LoaderCircle, MousePointerClick, RefreshCw, ScanEye, X } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { clockTime, shortUrl, type Contract, type RpcClient } from '@seshboard/protocol/client';
+import { clockTime, shortUrl, type AgentPageInput, type Contract, type RpcClient } from '@seshboard/protocol/client';
+import { formatKeys, keysFor } from '../../lib/shortcuts.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
+import { AgentPagePad } from './AgentPagePad.tsx';
 import { callComputer } from './callComputer.ts';
 
 interface AgentPagePanelProps {
@@ -25,7 +27,7 @@ interface AgentPagePanelProps {
 /**
  * The page the agent of a session on another computer has open there (#551), apart from the session's own Browser, whose
  * pages run here. It shows live. Where it can't (an older Seshboard there, a page that isn't drawn), it says why and
- * keeps a picture, with Refresh. Only looking: a click here does nothing there.
+ * keeps a picture, with Refresh. Take over makes the picture work as the page: the agent can't use it until you give it back.
  */
 export function AgentPagePanel({ client, computerId, sessionId, name, ready, width, onWidth, full, onFull, onClose }: AgentPagePanelProps) {
   /** The last answer: `page` is null while the agent has none open. */
@@ -34,6 +36,37 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
   const [live, setLive] = useState<'on' | { off: string | null }>({ off: null });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** You use the page: the agent's tools are refused there meanwhile. */
+  const [control, setControl] = useState<'off' | 'asking' | 'on'>('off');
+  /** Why you don't use it (any more), when that wasn't your own doing. */
+  const [lost, setLost] = useState<string | null>(null);
+  const send = (input: AgentPageInput) => client.call('computers.pageInput', { computerId, sessionId, input });
+  const panel = useRef<HTMLElement>(null);
+  /** The text area over the picture goes: the keys stay in this panel. */
+  const leave = () => {
+    if (panel.current?.contains(document.activeElement)) panel.current.focus();
+    setControl('off');
+  };
+  const takeOver = () => {
+    if (control !== 'off') return;
+    setControl('asking');
+    setLost(null);
+    send({ control: true }).catch((e: Error) => {
+      setControl('off');
+      setLost(`Not taken over: ${e.message}`);
+    });
+  };
+  const giveBack = () => {
+    leave();
+    // Without a connection it went back already.
+    send({ control: false }).catch(() => {});
+  };
+  const controlled = useStableCallback((on: boolean) => {
+    if (control === 'off') return;
+    if (on) setControl('on');
+    else leave();
+    setLost(on ? null : control === 'on' ? 'You no longer use this page. Take over again to go on.' : 'Not taken over. Try again.');
+  });
   const asking = useRef(false);
   const refresh = useStableCallback(async () => {
     if (asking.current || !ready) return;
@@ -63,6 +96,7 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
         setShown({ page: line.page && { src: `data:image/jpeg;base64,${line.page.data}`, url: line.page.url }, at: Date.now() });
         return;
       }
+      if ('control' in line) return controlled(line.control);
       setLive({ off: line.stopped });
       // Not live from the start: one picture, as Refresh takes.
       if (line.stopped === null || pictured.current) return;
@@ -73,6 +107,7 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
     return () => {
       off();
       setLive({ off: null });
+      setControl('off');
       client.call('computers.unwatchPage', ids).catch(() => {});
     };
   }, [client, computerId, sessionId, ready]);
@@ -85,7 +120,7 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
   const page = shown?.page ?? null;
   const stopped = live === 'on' ? null : live.off;
   return (
-    <aside aria-label={`The agent's page on ${name}`} tabIndex={-1} onKeyDown={onKeyDown} className={sidePanelClass(full)} style={full ? undefined : { width }} data-agent-page-panel={live === 'on' ? 'live' : ''}>
+    <aside ref={panel} aria-label={`The agent's page on ${name}`} tabIndex={-1} onKeyDown={onKeyDown} className={sidePanelClass(full)} style={full ? undefined : { width }} data-agent-page-panel={live === 'on' ? 'live' : ''}>
       {!full && <PanelResizeEdge width={width} onWidth={onWidth} label="Agent's page panel width" />}
       <header className="@container/toolbar flex shrink-0 items-start gap-1 px-3 pt-2.5 pb-2">
         <ScanEye size={16} aria-hidden className="mt-0.5 mr-1 shrink-0 text-remote" />
@@ -99,12 +134,27 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
         {live !== 'on' && <Button variant="quiet" size="sm" icon={busy ? <LoaderCircle size={13} aria-hidden className="animate-spin" /> : <RefreshCw size={13} aria-hidden />} aria-busy={busy || undefined} disabled={!ready} onClick={() => void refresh()} data-agent-page-refresh>
           {busy ? 'Taking a picture…' : 'Refresh'}
         </Button>}
+        {live === 'on' && page && control !== 'on' && (
+          <Button variant="secondary" size="sm" icon={control === 'asking' ? <LoaderCircle size={13} aria-hidden className="animate-spin" /> : <MousePointerClick size={13} aria-hidden />} aria-busy={control === 'asking' || undefined} data-tooltip="Click and type in the page yourself. The agent can't use it meanwhile." onClick={takeOver} data-agent-page-take-over>
+            {control === 'asking' ? 'Taking over…' : 'Take over'}
+          </Button>
+        )}
         <PanelSize full={full} onChange={onFull} />
         <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label="Close the agent's page" onClick={onClose} data-agent-page-close />
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
         {!ready && <Notice>{`${name} is not connected.`}</Notice>}
         {ready && stopped && <Notice data-agent-page-stopped>{`Not live: ${stopped}`}</Notice>}
+        {control === 'on' && (
+          <Notice icon={<MousePointerClick size={13} aria-hidden className="text-remote" />} actions={<Button variant="secondary" size="sm" shortcut="agent-page.give-back" onClick={giveBack} data-agent-page-give-back>Give back</Button>} data-agent-page-control>
+            You use this page. The agent can't until you give it back.
+          </Notice>
+        )}
+        {lost && control === 'off' && (
+          <Notice onDismiss={() => setLost(null)} data-agent-page-lost>
+            {lost}
+          </Notice>
+        )}
         {error && error !== stopped && (
           <Notice tone="error" data-agent-page-error>
             {`No new picture: ${error}`}
@@ -116,7 +166,10 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
             <p className="truncate font-mono text-meta text-muted select-text" data-tooltip={page.url} data-agent-page-url>
               {shortUrl(page.url)}
             </p>
-            <img src={page.src} alt={`The page the agent has open on ${name}: ${shortUrl(page.url)}`} className="h-auto w-full rounded-lg" data-agent-page-picture />
+            <div className={`relative ${control === 'on' && live === 'on' ? 'rounded-lg ring-2 ring-remote/50 focus-within:ring-remote' : ''}`}>
+              <img src={page.src} alt={`The page the agent has open on ${name}: ${shortUrl(page.url)}`} className="h-auto w-full rounded-lg" data-agent-page-picture />
+              {control === 'on' && live === 'on' && <AgentPagePad label={`The page on ${name}. What you type and click goes there. ${formatKeys(keysFor('agent-page.give-back'))} gives it back.`} onAct={(act) => void send(act).catch(() => {})} onGiveBack={giveBack} />}
+            </div>
           </>
         )}
       </div>

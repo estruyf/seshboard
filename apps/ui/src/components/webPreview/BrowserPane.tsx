@@ -1,4 +1,4 @@
-import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Globe, History, Link, LoaderCircle, LogOut, Pencil, Pin, Plus, RotateCw, ScanEye, Search, Smartphone, SquareDashedMousePointer, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Globe, History, Link, LoaderCircle, LogOut, MousePointerClick, Pencil, Pin, Plus, RotateCw, ScanEye, Search, Smartphone, SquareDashedMousePointer, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type RefObject, type MouseEvent, type ReactNode } from 'react';
 import { browserNavigation, searchEngineName, copiedAddress, siteActionsFor, type BrowserHistoryEntry, joinWords, loadErrorText, shortUrl, type SiteAction, webPageUrl, WEB_PREVIEW_PHONE_WIDTH } from '@seshboard/protocol/client';
 import { ariaKeysFor, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
@@ -9,6 +9,8 @@ import { popOutBrowser } from '../../state/browserWindow.ts';
 import { browserPopoutSession } from '../../state/popoutsStore.ts';
 import { bookmarkPage, useBookmarkOf } from '../../state/browserBookmarksStore.ts';
 import { useBrowserFavorites } from '../../state/browserFavoritesStore.ts';
+import { toast } from '../../state/toastStore.ts';
+import { takeBackPage } from '../../state/useRemoteSync.ts';
 import { searchHistory } from '../../state/browserHistory.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
@@ -84,7 +86,10 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
   const listId = useId();
   // Seshboard on other computers that watch this session's agent's page now.
   const watching = useRemote((s) => s.status?.watching);
-  const watchers = tab ? (watching ?? []).filter((w) => w.sessionId === tab.owner).map((w) => w.name) : [];
+  const watchingThis = tab ? (watching ?? []).filter((w) => w.sessionId === tab.owner) : [];
+  const watchers = watchingThis.filter((w) => !w.control).map((w) => w.name);
+  const user = watchingThis.find((w) => w.control);
+  const [takingBack, setTakingBack] = useState(false);
   const tabId = tab?.id ?? null;
   const bookmarked = useBookmarkOf(tab) !== undefined;
   // The site actions offered on this page (Settings › Browser › Site actions): the bar offers a session from it.
@@ -422,6 +427,34 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
       </div>
       {/* From the first tab: each has its ×, and + opens another. */}
       {browser && tabs && tabs.length > 0 && <TabStrip tabs={tabs} activeId={tab?.id ?? null} onNewTab={onNewTab} />}
+      {user && (
+        <Notice
+          inline
+          className="shrink-0 px-3 py-1.5 text-meta text-muted"
+          icon={<MousePointerClick size={12} aria-hidden className="text-remote" />}
+          actions={
+            <Button
+              variant="secondary"
+              size="sm"
+              className="ml-auto shrink-0"
+              aria-busy={takingBack || undefined}
+              onClick={() => {
+                if (takingBack) return;
+                setTakingBack(true);
+                void takeBackPage(user.sessionId)
+                  .catch((e: Error) => toast('Not taken back', { body: e.message }))
+                  .finally(() => setTakingBack(false));
+              }}
+              data-web-preview-take-back=""
+            >
+              {takingBack ? 'Taking back…' : 'Take back'}
+            </Button>
+          }
+          data-web-preview-taken=""
+        >
+          {`${user.name} uses the agent's page.`}
+        </Notice>
+      )}
       {watchers.length > 0 && (
         <Notice inline className="shrink-0 px-3 py-1.5 text-meta text-muted" icon={<ScanEye size={12} aria-hidden className="text-remote" />} data-web-preview-watched="">
           {`${joinWords(watchers)} ${watchers.length === 1 ? 'sees' : 'see'} the page the agent works in.`}
