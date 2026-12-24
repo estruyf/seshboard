@@ -275,6 +275,30 @@ describe('TerminalManager', () => {
     return { spawn, ptys };
   }
 
+  it('tells a watcher what a terminal prints from then on, through a restart, until it stops watching', async () => {
+    const print: Array<(data: string) => void> = [];
+    const exit: Array<(event: { exitCode: number }) => void> = [];
+    const { manager, output } = setup(() => ({ pid: 6000 + print.length, onData: (l) => (print.push(l), { dispose() {} }), onExit: (l) => (exit.push(l), { dispose() {} }), write() {}, resize() {}, kill() {} }));
+    const { id } = await manager.open({ sessionId: 's1', cwd: tempDir(), kind: 'shell', cols: 80, rows: 24, fork: false });
+    print[0]!('early ');
+    manager.replay(id);
+    let heard = '';
+    const unwatch = manager.watch(id, (data) => (heard += data));
+    print[0]!('one ');
+    exit[0]!({ exitCode: 0 });
+    await manager.restart(id);
+    print[1]!('two');
+    manager.replay(id);
+    expect(heard).toMatch(/^one [^]*Restarted[^]*two$/);
+    const before = heard;
+    unwatch();
+    print[1]!(' three');
+    manager.replay(id);
+    expect(heard).toBe(before);
+    expect(output.get(id)).toBe(`early ${before} three`);
+    expect(() => manager.watch('gone', () => {})).toThrow();
+  });
+
   it('starts one process for two Restarts at once, and kills one that starts after its tab closed', async () => {
     const fake = fakePtys();
     const { manager } = setup(fake.spawn);

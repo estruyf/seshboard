@@ -90,7 +90,7 @@ Without the desktop app, `node --experimental-transform-types scripts/remote-dem
 | A paired phone does more than it should | Its own contract (`remoteContract`), validated with zod; only sessions the sidebar lists; no terminal or settings; of files only a preview of the session's own ([which files](#the-files-of-a-session)), never a write or a folder's list; Changes take a session id, never a path, and a diff only of a file the change list has; only the permission modes that still ask (`RemotePermissionMode`); commits never push; a branch to check out must be one of the project's local branches; a clone only from github.com, only while Clone from GitHub is on there, only into its Clone into folder, never over a folder that is there |
 | Something is approved from another device unseen, or by an agent | Allow on an approval card works only once every text of it was sent in full, checked on the computer too; the card is the engine's own words, never the agent's arguments; `session.respond` refuses any call made for an agent, at every level; a push about a card has no Allow |
 | A paired device installs something of its own, or restarts the computer | The `app.update.*` methods take no version, URL or file: the updater installs the newest release from Seshboard's own feed, verified as on the computer (the code signature on macOS). Only a device of kind `computer` may call them, which comes from the `Origin` it paired with (`REMOTE_DESKTOP_ORIGIN`, which a browser page can't send), so the remote app on a phone never can. Each call is logged there with the computer's name, and a notification there says who started an update. At worst a paired computer restarts Seshboard once per new release, which stops its sessions as `session.interrupt` could; on a computer other people pair with, each of them can |
-| A paired computer does more than you meant it to | What it may do here is set on this computer, per paired computer (`COMPUTER_ACCESS`): Sessions, or Full access, which asks first. A new pairing starts at Sessions, also for a computer that had Full access before it was revoked. Only a device of kind `computer` can have it. The engine reads it from the database for each request (`DeviceStore.access`), so taking it back counts for a connection that is already open. A `stream` socket ([Streams](#streams)) needs it, and losing Full access closes the open ones. The dev servers of a session are what it opens today ([Dev servers](#dev-servers)). The log names each port a computer opens, once per connection |
+| A paired computer does more than you meant it to | What it may do here is set on this computer, per paired computer (`COMPUTER_ACCESS`): Sessions, or Full access, which asks first. A new pairing starts at Sessions, also for a computer that had Full access before it was revoked. Only a device of kind `computer` can have it. The engine reads it from the database for each request (`DeviceStore.access`), so taking it back counts for a connection that is already open. A `stream` socket ([Streams](#streams)) needs it, and losing Full access closes the open ones. With it, a computer can use the dev servers and the terminals of the sessions it sees ([Dev servers](#dev-servers), [Terminals](#terminals)). A terminal runs any command as you, so Full access is as good as sitting at this computer, and the question you get says so. The log names each port and terminal a computer opens, once per connection, and each terminal it starts, restarts, stops or closes, but never what is typed |
 | A paired phone makes the engine send requests elsewhere | Push subscriptions must point at a browser push service (`isPushEndpoint`: Google, Mozilla, Apple, Microsoft) over HTTPS |
 | The push service reads notifications | Payloads are encrypted for the phone's browser (RFC 8291, `aes128gcm`) and signed with the engine's VAPID key (RFC 8292) |
 | A lost phone | **Revoke**, which closes its connections at once (also one still in its handshake); devices unused for 30 days expire |
@@ -160,6 +160,23 @@ Limits:
 - An address you type is this computer's own, and the browser in a window of its own doesn't list the servers.
 - Servers started by the background commands of other agents than Claude Code aren't found, only those in terminals.
 
+### Terminals
+
+The terminals of a session on another computer (#551), each window's view of one as a [stream](#streams). The windows use the app's own `terminal.*` requests: a terminal there has the id `remote:<computer>:<terminal>`, and the engine here sends its requests on.
+
+- **There** (`RemoteHub`): `terminals.list`, `terminals.open`, `terminals.restart`, `terminals.stop`, `terminals.close` and the event `terminals.changed`, with Full access only. A computer gets the terminals of the sessions in its list, never the window's own ones or those of a hidden session. A new one is a shell in the session's folder, which that computer picks. Claude Code in a terminal can't be started from afar.
+- **The stream** (`terminalStream.ts`) is JSON lines, so text is never cut inside a character. Down: `{ "replay", "info" }` first, then `{ "data" }`. Up: `{ "write" }` or `{ "resize" }`. A line it can't read ends the stream.
+- **A slow reader skips ahead.** With more than 256,000 characters waiting (`MAX_WAITING`), it gets the recent output again instead of everything late.
+- **Here** (`computerTerminals.ts`): `terminal.attach` opens the stream, one per window. `computers.terminals` lists a computer's terminals, and `computers.terminalsChanged` says when they change.
+- **A stream that is cut off opens again** every 2 seconds while the window shows the terminal, and starts over: `terminal.data` with `replay: true` replaces everything shown. It stops when that computer says no. Typing meanwhile is refused, never sent later.
+- **A terminal outlives its viewers.** A dropped connection, a closed window or losing Full access ends the view. The shell goes on there.
+- **Never for an agent**: the `terminals.*` methods are in neither `COMPUTER_METHODS` nor `AGENT_COMPUTER_METHODS`.
+
+Limits:
+
+- A terminal has one size, also for the windows on its own computer: the last resize wins.
+- `terminal.write` with `whenReady` (a code block's Run) is refused for a terminal there.
+
 ### Links
 
 The QR codes open the remote app with everything after `#`, which a browser never sends in a request, so the site never sees it. The app takes it out of the address bar at once.
@@ -197,6 +214,8 @@ WebSocket close codes: 4400 refused, 4403 unknown device (or a key for another e
 | `packages/engine/src/remote/remoteServer.ts` | The socket on `127.0.0.1`, the origin check, the handshakes, the backoff |
 | `packages/engine/src/remote/byteStream.ts` | Raw bytes over a socket of their own between two computers ([Streams](#streams)) |
 | `packages/engine/src/remote/sessionServers.ts` | The dev servers a session runs here ([Dev servers](#dev-servers)) |
+| `packages/engine/src/remote/terminalStream.ts` | One view of a terminal here, for the computer it is on ([Terminals](#terminals)) |
+| `packages/engine/src/remote/computerTerminals.ts` | The windows' views of terminals on other computers |
 | `packages/engine/src/remote/portForwards.ts` | The dev servers of sessions on other computers, on this one's `localhost` |
 | `packages/engine/src/remote/tunnel.ts` | Finding, starting and reading the tunnel tools |
 | `packages/engine/src/remote/remoteView.ts` | What a phone sees: project ids and names instead of folders, prompts without the fields only the computer uses, transcripts without images |
@@ -222,6 +241,7 @@ The remote contract is not the app's contract: remote handlers call engine funct
 | `transcript.get`, `transcript.watch`, `transcript.unwatch` | A transcript's pages and live updates, for one session at a time |
 | `session.send`, `session.queue.remove`, `session.queue.sendNow`, `session.queue.move`, `session.interrupt`, `session.respond` | Send, steer, send now or queue (`mode`, with up to `REMOTE_MAX_IMAGES` images, each at most `REMOTE_IMAGE_BYTES` of base64, and up to `REMOTE_MAX_FILES` files), take from Up next, send one from Up next now (stopping the turn; with `session.queue.sendNow` in `hello`'s features), move one in Up next (with `session.queue.move` in `hello`'s features), stop, answer a prompt. `session.send` to a session in Done reopens it (`session.send.reopens`) |
 | `servers.list` | The dev servers a session runs (`hello` says `servers`), only for a computer with Full access ([Dev servers](#dev-servers)) |
+| `terminals.list`, `terminals.open`, `terminals.restart`, `terminals.stop`, `terminals.close` | The terminals of the sessions a computer sees, and a new shell in a session's folder (`hello` says `terminals`), only for a computer with Full access ([Terminals](#terminals)) |
 | `session.approvalText` | One long text of an approval card in full (`hello` says `approval.cards`), only while the card is open. The computer remembers which device loaded which text, for `session.respond` |
 | `session.create`, `later.add` | Start a session, or queue one, in a project you added; `model`, `effort`, `permissionMode` and `worktree` left out are the project's defaults. `session.create`'s `title` names it, for a session another computer's session asked for (start_session with `computer`). `checkoutBranch` (with `branches`) checks out a local branch in the project's folder first, as New session's branch on the computer: only one `projects.branches` lists and no other worktree has, never with a worktree, and refused while a session works in that checkout; git keeps uncommitted changes or refuses |
 | `sessions.archived` | The sessions in Done (the sidebar's Archived) under the sidebar's scope, most recently done first, at most 50; a step whose parent is in Done too is left out (it comes back with it). With `REMOTE_FEATURE_ARCHIVED`; the phone's Done page (`DoneView.tsx`, `lib/done.ts`) |
@@ -254,7 +274,7 @@ The remote contract is not the app's contract: remote handlers call engine funct
 | `access.get` | What the calling computer may do here (#551, `hello` says `access`): `sessions` or `full`, always `sessions` for a phone or a browser. The engine asks when it connects and keeps it on `Computer.access`. Windows and agents can't call it (it is not in `COMPUTER_METHODS`) |
 | `theme.get` | The theme the app shows, resolved there (`remote.setTheme` from the main window), every token of both modes, colours only (`RemoteTheme`); `null` before a window sent one (`hello` says `theme`). Kept in app state (`remote.theme`), so it is there before a window opens |
 
-Events: `sessions.changed`, `usage.changed` (a profile's new check), `theme.changed` (another theme picked, or the one in use edited), `access.changed` (what the calling computer may do here, to that computer only), `session.ask` (to phones watching the session and to the phone that asked, until the answer ends), `projects.cloneProgress` (to the connection that started the clone), and for the watched session `transcript.updated`, `session.stream`, `upNext.changed`, `limits.changed` and `catchup.changed`.
+Events: `sessions.changed`, `usage.changed` (a profile's new check), `theme.changed` (another theme picked, or the one in use edited), `access.changed` (what the calling computer may do here, to that computer only), `terminals.changed` (only to computers with Full access), `session.ask` (to phones watching the session and to the phone that asked, until the answer ends), `projects.cloneProgress` (to the connection that started the clone), and for the watched session `transcript.updated`, `session.stream`, `upNext.changed`, `limits.changed` and `catchup.changed`.
 
 ### The files of a session
 

@@ -302,6 +302,7 @@ import { readCiRuns, readPullRequests } from './companions/wakeEvents.ts';
 import { scanSkills, skillDirs } from './companions/sources.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
+import { terminalHere } from './remote/computerTerminals.ts';
 import { SessionTools } from './sessionTools/sessionTools.ts';
 import { simpleCard } from './sessionTools/cards.ts';
 import { FileIndex } from './system/files.ts';
@@ -3066,7 +3067,10 @@ export function createEngine(options: EngineOptions): Engine {
     onData: (id, data) => {
       for (const viewer of terminalViewers.get(id) ?? []) viewer.emit('terminal.data', { id, data });
     },
-    onChange: (list) => broadcast('terminals.changed', { terminals: list }),
+    onChange: (list) => {
+      broadcast('terminals.changed', { terminals: list });
+      remote?.terminalsChanged();
+    },
     onExit: (info, run) => {
       reportRun(info, run);
       terminalWaiters.get(info.id)?.(info, run);
@@ -4933,7 +4937,22 @@ export function createEngine(options: EngineOptions): Engine {
       identity: options.remote.identity,
       ...(options.remote.runAppUpdate ? { runAppUpdate: options.remote.runAppUpdate } : {}),
       sources: () => ({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }),
-      terminals: () => terminals.list(),
+      // Through the engine's own requests, so their rules hold (an edited action, the session's profile).
+      terminals: {
+        list: () => terminals.list(),
+        open: async (sessionId, cols, rows) => {
+          const cwd = sessionCwd(sessionId);
+          if (!cwd) throw new RpcError('NOT_FOUND', 'This session has no folder');
+          return callRpc!('terminal.open', { sessionId, cwd, kind: 'shell', cols, rows, fork: false });
+        },
+        restart: (id) => callRpc!('terminal.restart', { id }),
+        stop: (id) => callRpc!('terminal.stop', { id }),
+        close: (id) => callRpc!('terminal.close', { id }),
+        replay: (id) => terminals.replay(id),
+        watch: (id, listener) => terminals.watch(id, listener),
+        write: (id, data) => terminals.write(id, data),
+        resize: (id, cols, rows) => terminals.resize(id, cols, rows),
+      },
       triggerSessions: () => triggers.sessions(),
       looseEnds: () => looseEnds?.all() ?? new Map(),
       // The phone's triggers and switches (`automation.*`): the engine's own requests, so their rules hold. Turning on sends
@@ -5250,6 +5269,10 @@ export function createEngine(options: EngineOptions): Engine {
         for (const computer of status.computers) if (computer.state === 'connected' && pairBackWanted.delete(computer.id)) void askPairBack(computer.id, computer.name, computer.features ?? []);
       },
       onEvent: (event) => {
+        if (event.name === 'terminals.changed') {
+          const { terminals: list } = event.payload as { terminals: TerminalInfo[] };
+          return broadcast('computers.terminalsChanged', { computerId: event.computerId, terminals: list.map((info) => terminalHere(event.computerId, info)) });
+        }
         broadcast('computers.event', event);
         for (const waiter of [...computerEventWaiters]) waiter(event);
         // A session there that reports to one here (start_session with computer) ended a turn: its update (#419).
@@ -7714,6 +7737,11 @@ export function createEngine(options: EngineOptions): Engine {
       return { results };
     },
     'terminal.open': async (params) => {
+      const there = params.sessionId && parseRemoteKey(params.sessionId);
+      if (there) {
+        if (params.kind !== 'shell') throw new RpcError('INVALID_PARAMS', 'Only a shell opens on another computer');
+        return requireComputers().openTerminal(there.computerId, there.sessionId, params.cols, params.rows);
+      }
       if (params.kind === 'claude' && params.sessionId) assertClaudeSession(params.sessionId, 'Resuming in the terminal');
       if (params.kind === 'claude' && params.sessionId && !params.fork) {
         if (hosts.has(params.sessionId)) {
@@ -7754,24 +7782,37 @@ export function createEngine(options: EngineOptions): Engine {
       return { fontFamily: fontFamilies[0] ?? null, fontFamilies, source: font?.source ?? null };
     },
     'terminal.attach': ({ id }, context) => {
+      if (parseRemoteKey(id)) return requireComputers().terminals.attach(id, context);
       const result = terminals.replay(id);
       viewTerminal(id, context, true);
       return result;
     },
     'terminal.detach': ({ id }, context) => {
-      viewTerminal(id, context, false);
+      if (parseRemoteKey(id)) computers?.terminals.detach(id, context);
+      else viewTerminal(id, context, false);
       return {};
     },
-    'terminal.write': async ({ id, data, whenReady }) => {
+    'terminal.write': async ({ id, data, whenReady }, context) => {
+      if (parseRemoteKey(id)) {
+        if (whenReady) throw new RpcError('INVALID_PARAMS', 'A terminal on another computer can’t say when it is ready');
+        requireComputers().terminals.write(id, context, data);
+        return {};
+      }
       if (whenReady) await terminals.whenReady(id);
       terminals.write(id, data);
       return {};
     },
-    'terminal.resize': ({ id, cols, rows }) => {
-      terminals.resize(id, cols, rows);
+    'terminal.resize': ({ id, cols, rows }, context) => {
+      if (parseRemoteKey(id)) computers?.terminals.resize(id, context, cols, rows);
+      else terminals.resize(id, cols, rows);
       return {};
     },
-    'terminal.close': ({ id }) => {
+    'terminal.close': async ({ id }) => {
+      const there = parseRemoteKey(id);
+      if (there) {
+        await requireComputers().endTerminal(there.computerId, there.sessionId, 'close');
+        return {};
+      }
       terminals.close(id);
       terminalViewers.delete(id);
       actionRuns.delete(id);
@@ -7779,8 +7820,10 @@ export function createEngine(options: EngineOptions): Engine {
       signInTerminals.delete(id);
       return {};
     },
-    'terminal.stop': ({ id }) => {
-      terminals.stop(id);
+    'terminal.stop': async ({ id }) => {
+      const there = parseRemoteKey(id);
+      if (there) await requireComputers().endTerminal(there.computerId, there.sessionId, 'stop');
+      else terminals.stop(id);
       return {};
     },
     'memory.list': ({ root }) => {
@@ -8031,6 +8074,7 @@ export function createEngine(options: EngineOptions): Engine {
     'computers.call': async ({ computerId, method, params }) => (await requireComputers().call(computerId, method, params)) as JsonValue,
     'computers.servers': async ({ computerId, sessionId }) => ({ servers: await requireComputers().servers(computerId, sessionId) }),
     'computers.forward': async ({ computerId, sessionId }) => ({ servers: await requireComputers().forward(computerId, sessionId) }),
+    'computers.terminals': async ({ computerId }) => ({ terminals: await requireComputers().listTerminals(computerId) }),
     'claudeUpdate.get': () => claudeUpdater.state,
     'claudeUpdate.check': () => {
       void claudeUpdater.check();
@@ -8094,6 +8138,8 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'terminal.restart': async ({ id }) => {
+      const there = parseRemoteKey(id);
+      if (there) return requireComputers().restartTerminal(there.computerId, there.sessionId);
       // An action is looked up again: it may have been edited, deleted or lost its approval since.
       const run = actionRuns.get(id);
       let change: { command?: string; cwd?: string } = {};

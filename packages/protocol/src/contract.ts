@@ -45,7 +45,7 @@ import {
   TranscriptUpdate,
   CollectedHighlight,
 } from './sessions.ts';
-import { TerminalInfo, TerminalKind } from './terminal.ts';
+import { TERMINAL_SIZE, TerminalInfo, TerminalKind } from './terminal.ts';
 import { LimitsState } from './usageLimit.ts';
 import { SignInState } from './signIn.ts';
 import { PlanHistory, UsageBreakdown, UsageGroup, UsagePeriod, UsageScan, UsageSnapshot, WindowCost } from './usage.ts';
@@ -1692,14 +1692,16 @@ export const contract = {
      * Without a session it is the window's own terminal (outside session views); without `cwd` it starts in the home folder.
      * It gets the Claude profile of its session, or of its folder's project; `profileId` picks one instead (Settings › Claude
      * profiles opens `claude` with a new profile's folder to sign in), and is refused with NOT_FOUND when that profile is gone.
+     *
+     * A session on another computer (`remote:<computer>:<session>`) gets a `shell` there, in the folder that computer
+     * picks. Every request below takes that terminal's id (`computers.terminals`) as one of here. Needs Full access there (#551).
      */
     'terminal.open': {
       params: z.object({
         sessionId: SessionId.nullable(),
         cwd: AbsolutePath.optional(),
         kind: TerminalKind,
-        cols: z.number().int().min(2).max(1000),
-        rows: z.number().int().min(1).max(500),
+        ...TERMINAL_SIZE,
         fork: z.boolean().default(false),
         profileId: ProfileId.optional(),
       }),
@@ -1725,7 +1727,7 @@ export const contract = {
      */
     'terminal.write': { params: z.object({ id: z.string(), data: z.string().max(1_000_000), whenReady: z.boolean().optional() }), result: z.object({}) },
     'terminal.resize': {
-      params: z.object({ id: z.string(), cols: z.number().int().min(2).max(1000), rows: z.number().int().min(1).max(500) }),
+      params: z.object({ id: z.string(), ...TERMINAL_SIZE }),
       result: z.object({}),
     },
     /** Kills the process (if still running) and forgets the terminal. */
@@ -2360,6 +2362,8 @@ export const contract = {
     'computers.servers': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId }), result: z.object({ servers: z.array(ForwardedServer) }) },
     /** The same, and opens each of them on this computer's `localhost`, also the ones it starts later, until the session ends. */
     'computers.forward': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId }), result: z.object({ servers: z.array(ForwardedServer) }) },
+    /** The terminals of the sessions on another computer (#551), with ids the `terminal.*` requests take (`remote:<computer>:<terminal>`). Needs Full access there. */
+    'computers.terminals': { params: z.object({ computerId: z.string().min(1).max(100) }), result: z.object({ terminals: z.array(TerminalInfo) }) },
     /**
      * Continues a session in an editor's Claude Code extension: stops it here and waits for its process to exit,
      * opens its folder in the editor, then the session in the extension (it only resumes sessions of the folder
@@ -2678,8 +2682,8 @@ export const contract = {
     'session.ask': AskEvent,
     'session.permission': PermissionRequest,
     'session.permissionResolved': z.object({ requestId: z.string(), sessionId: z.string() }),
-    /** Output for an attached terminal (batched). */
-    'terminal.data': z.object({ id: z.string(), data: z.string() }),
+    /** Output for an attached terminal (batched). `replay`: recent output that replaces everything shown so far (one on another computer, after a gap). */
+    'terminal.data': z.object({ id: z.string(), data: z.string(), replay: z.literal(true).optional() }),
     'usage.changed': z.object({ profileId: z.string(), usage: UsageSnapshot.nullable() }),
     /**
      * New token numbers were read from transcripts for the profiles in `profileIds` (all that share the config folder
@@ -2690,6 +2694,8 @@ export const contract = {
     'profiles.changed': ProfilesSnapshot,
     /** Full list whenever terminals start, exit or close. */
     'terminals.changed': z.object({ terminals: z.array(TerminalInfo) }),
+    /** The same for a computer with Full access given to this one: every terminal of its sessions, as in `computers.terminals`. */
+    'computers.terminalsChanged': z.object({ computerId: z.string(), terminals: z.array(TerminalInfo) }),
     'claudeUpdate.changed': ClaudeUpdateState,
     /** Every provider check, whenever one changes or a provider's first profile is added or its last removed. */
     'providerUpdate.changed': z.object({ updates: z.array(ProviderUpdateState) }),

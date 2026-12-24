@@ -48,6 +48,8 @@ import { openCacheDatabase } from '../db/database.ts';
 import { ComputerHub } from './computerHub.ts';
 import { dialWebSocket } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
+import { TerminalManager } from '../terminals/terminalManager.ts';
+import type { SharedTerminals } from './terminalStream.ts';
 import { RemoteHub, remoteAppOrigins, type RemoteFromDevice, type RemotePipelines } from './remoteHub.ts';
 import { autoOf, capDiff, projectIdOf, remoteCatchUp, remoteDefaults, remoteSessions, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type SessionChoice } from './remoteView.ts';
 import { APP_ORIGIN, client, handshake, open } from './testPhone.ts';
@@ -120,7 +122,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; terminals?: TerminalInfo[]; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -220,7 +222,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     sessionFolder: () => options.folder ?? null,
     // No scratchpads: the tests of `sessionFiles.ts` cover them.
     scratchpadRoots: async () => [],
-    terminals: () => options.terminals ?? [],
+    terminals: Array.isArray(options.terminals) ? ({ list: () => options.terminals } as unknown as SharedTerminals) : options.terminals,
     watchTranscript: (sessionId, listener) => (watching.add(sessionId), transcriptListeners.set(sessionId, listener), () => void watching.delete(sessionId)),
     send: async (_id, text, _mode, images) => (sent.push(text), sentImages.push(images), { messageUuid: 'm1', queued: false }),
     dequeue: (sessionId, id) => void calls.push(`dequeue ${sessionId} ${id}`),
@@ -418,6 +420,21 @@ async function pair(hub: RemoteHub, port: number, origin = APP_ORIGIN) {
 
 /** Seshboard's updater as main would send it, `status` with what goes with it. */
 const appUpdate = (status: string, rest: Partial<RemoteAppUpdate> = {}): RemoteAppUpdate => ({ status, currentVersion: '1.2.3', availableVersion: null, downloadedVersion: null, downloadPercent: null, channel: 'stable', error: null, disabledReason: null, checkedAt: null, whenIdle: false, ...rest });
+
+/** Pairs another Seshboard with the hub, over a real connection: `id` is the hub's computer there, `device` that Seshboard here. */
+async function pairComputerHere(hub: RemoteHub, port: number, onEvent: (event: { name: string; payload: unknown }) => void = () => {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'seshboard-computer-'));
+  const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
+  const secret = generateKeyPair().secretKey;
+  const dial = dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
+  const here = new ComputerHub({ db: cache.db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: () => {}, onEvent, log: () => {}, dial: () => dial(`http://127.0.0.1:${port}`) });
+  cleanups.push(() => (here.stop(), cache.close(), rmSync(dir, { recursive: true, force: true })));
+  await here.add(hub.startPairing().url);
+  await until(() => hub.status().pairing.request !== null);
+  hub.decidePairing(hub.status().pairing.request!.id, true);
+  await until(() => here.status().computers[0]?.state === 'connected');
+  return { here, id: here.status().computers[0]!.id, device: hub.status().devices[0]!.id };
+}
 
 async function until(check: () => boolean, ms = 3_000) {
   const end = Date.now() + ms;
@@ -927,18 +944,7 @@ describe('Remote hub', () => {
     // Remote's own port is never offered, whatever printed it.
     terminals[0]!.urls!.push(`http://localhost:${port}/`);
 
-    const dir = mkdtempSync(join(tmpdir(), 'seshboard-forward-'));
-    const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
-    const secret = generateKeyPair().secretKey;
-    const dial = dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
-    const here = new ComputerHub({ db: cache.db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: () => {}, onEvent: () => {}, log: () => {}, dial: () => dial(`http://127.0.0.1:${port}`) });
-    cleanups.push(() => (here.stop(), cache.close(), rmSync(dir, { recursive: true, force: true })));
-    await here.add(hub.startPairing().url);
-    await until(() => hub.status().pairing.request !== null);
-    hub.decidePairing(hub.status().pairing.request!.id, true);
-    await until(() => here.status().computers[0]?.state === 'connected');
-    const { id } = here.status().computers[0]!;
-    const device = hub.status().devices[0]!.id;
+    const { here, id, device } = await pairComputerHere(hub, port);
 
     // Sessions only: not even the list.
     await expect(here.servers(id, SESSION)).rejects.toMatchObject({ code: 'FORBIDDEN' });
@@ -967,6 +973,116 @@ describe('Remote hub', () => {
     hub.setAccess(device, 'sessions');
     await gone;
     await expect(fetch(local)).rejects.toThrow();
+  });
+
+  it('gives a computer with Full access the terminals of the sessions it sees, until it loses it (#551)', async () => {
+    const ptys: Array<{ print(data: string): void; exit(code: number): void; sizes: number[][] }> = [];
+    let remoteHub: RemoteHub | undefined;
+    // Real terminals, with a shell that repeats what is typed.
+    const manager = new TerminalManager({
+      spawn: async () => () => {
+        let print: (data: string) => void = () => {};
+        let exit: (event: { exitCode: number }) => void = () => {};
+        const sizes: number[][] = [];
+        ptys.push({ print: (data) => print(data), exit: (exitCode) => exit({ exitCode }), sizes });
+        return { pid: 999_996_000 + ptys.length, onData: (l) => ((print = l), { dispose() {} }), onExit: (l) => ((exit = l), { dispose() {} }), write: (data) => print(`echo ${data}`), resize: (cols, rows) => void sizes.push([cols, rows]), kill() {} };
+      },
+      env: async () => ({ PATH: '', SHELL: '/bin/sh' }),
+      claudePath: async () => undefined,
+      onData: () => {},
+      onChange: () => remoteHub?.terminalsChanged(),
+      log: () => {},
+    });
+    cleanups.push(() => manager.closeAll());
+    const shell = (sessionId: string | null, cols = 80, rows = 24) => manager.open({ sessionId, cwd: tmpdir(), kind: 'shell', cols, rows, fork: false });
+    const stopped: string[] = [];
+    const terminals: SharedTerminals = {
+      list: () => manager.list(),
+      open: shell,
+      restart: (id) => manager.restart(id),
+      stop: async (id) => stopped.push(id),
+      close: async (id) => manager.close(id),
+      replay: (id) => manager.replay(id),
+      watch: (id, listener) => manager.watch(id, listener),
+      write: (id, data) => manager.write(id, data),
+      resize: (id, cols, rows) => manager.resize(id, cols, rows),
+    };
+    const { hub, port, on, dir: logs } = await setup({ terminals });
+    remoteHub = hub;
+    await on();
+    const events: Array<{ name: string; payload: unknown }> = [];
+    const { here, id, device } = await pairComputerHere(hub, port, (event) => events.push(event));
+    const changes = () => events.filter((e) => e.name === 'terminals.changed').map((e) => (e.payload as { terminals: TerminalInfo[] }).terminals.map((t) => t.id));
+    const [mine, hidden, own] = [await shell(SESSION), await shell(HIDDEN), await shell(null)];
+    const window = () => {
+      const heard: string[] = [];
+      return { heard, emit: ((_name: string, { data }: { data: string }) => void heard.push(data)) as never, onDispose: () => {} };
+    };
+    const [one, two] = [window(), window()];
+    const key = (terminalId: string) => `remote:${id}:${terminalId}`;
+
+    // Sessions only: no list, no terminal, no stream, and nothing told.
+    await expect(here.listTerminals(id)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(here.openTerminal(id, SESSION, 80, 24)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(here.endTerminal(id, mine.id, 'close')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(here.terminals.attach(key(mine.id), one)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(changes()).toEqual([]);
+
+    hub.setAccess(device, 'full');
+    // An agent can't, nor a window around the requests made for it.
+    await expect(here.callForAgent(id, 'terminals.open' as never, { sessionId: SESSION, cols: 80, rows: 24 } as never)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect((await here.listTerminals(id)).map((t) => [t.id, t.sessionId])).toEqual([[key(mine.id), `remote:${id}:${SESSION}`]]);
+    for (const other of [hidden, own]) {
+      await expect(here.terminals.attach(key(other.id), one)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      await expect(here.endTerminal(id, other.id, 'close')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    }
+    await expect(here.openTerminal(id, HIDDEN, 80, 24)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    const opened = await here.openTerminal(id, SESSION, 100, 30);
+    expect(opened).toMatchObject({ sessionId: `remote:${id}:${SESSION}`, cols: 100, rows: 30, exitCode: null });
+    const thereId = opened.id.slice(key('').length);
+    await until(() => changes().at(-1)?.includes(thereId) ?? false);
+    expect(changes().at(-1)).toEqual([mine.id, thereId]);
+
+    // Two windows of that computer follow the same terminal.
+    ptys[3]!.print('$ ');
+    expect(await here.terminals.attach(opened.id, one)).toMatchObject({ replay: '$ ', info: { id: opened.id } });
+    await here.terminals.attach(opened.id, two);
+    here.terminals.write(opened.id, one, 'ls\r');
+    here.terminals.resize(opened.id, one, 120, 40);
+    await until(() => one.heard.length > 0 && two.heard.length > 0 && ptys[3]!.sizes.length > 0);
+    expect([one.heard.join(''), two.heard.join(''), ptys[3]!.sizes]).toEqual(['echo ls\r', 'echo ls\r', [[120, 40]]]);
+
+    await here.endTerminal(id, thereId, 'stop');
+    expect(stopped).toEqual([thereId]);
+    ptys[3]!.exit(0);
+    expect(await here.restartTerminal(id, thereId)).toMatchObject({ id: opened.id, exitCode: null });
+    // The windows still follow it after a restart.
+    ptys[4]!.print('again');
+    await until(() => one.heard.join('').endsWith('again'));
+
+    // Back to Sessions: the views end, the terminal goes on.
+    hub.setAccess(device, 'sessions');
+    await until(() => {
+      try {
+        here.terminals.write(opened.id, one, 'x');
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    expect(manager.list().find((t) => t.id === thereId)?.exitCode).toBeNull();
+    const told = changes().length;
+    hub.setAccess(device, 'full');
+    await here.endTerminal(id, thereId, 'close');
+    expect(manager.list().map((t) => t.id)).toEqual([mine.id, hidden.id, own.id]);
+    await until(() => changes().length > told);
+    expect(changes().at(-1)).toEqual([mine.id]);
+
+    const log = readFileSync(join(logs, 'remote.log'), 'utf8');
+    for (const line of [/started a terminal in session/g, /opened the terminal/g, /stopped the terminal/g, /restarted the terminal/g, /closed the terminal/g]) expect(log.match(line)).toHaveLength(1);
+    // What was typed is never in it.
+    expect(log).not.toContain('ls\r');
   });
 
   it('takes a message from an agent there for a session it started here, at the Message level only (#419)', async () => {

@@ -39,6 +39,7 @@ import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.t
 import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
 import { NOVA_QUESTION, NOVA_ROOT, novaTranscript } from './demo-nova.ts';
 import { VEGA, VEGA_CHAT, vega, vegaSession, vegaTranscript } from './demo-vega.ts';
+import type { SharedTerminals } from '../packages/engine/src/remote/terminalStream.ts';
 import { relayThere } from '../packages/engine/src/companions/relayThere.ts';
 import { parseRemoteKey } from '../packages/engine/src/orchestrator/remoteStart.ts';
 import { ComputerHub } from '../packages/engine/src/remote/computerHub.ts';
@@ -879,7 +880,7 @@ const hub: RemoteHub = new RemoteHub({
   readTranscript: async (sessionId) => transcript(sessionId),
   // `native`, as the engine resolves paths: on Windows the other one keeps a short name (`RUNNER~1`) in the temp folder.
   scratchpadRoots: async () => [realpathSync.native(dir)],
-  terminals: () => (SITE_URL ? SESSIONS.map((s) => ({ id: `docs-${s.id}`, sessionId: s.id, kind: 'shell' as const, title: 'npm run docs', cwd: projectDir, pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: now, urls: [SITE_URL] })) : []),
+  terminals: { list: () => (SITE_URL ? SESSIONS.map((s) => ({ id: `docs-${s.id}`, sessionId: s.id, kind: 'shell' as const, title: 'npm run docs', cwd: projectDir, pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: now, urls: [SITE_URL] })) : []) } as unknown as SharedTerminals,
   sessionFolder: () => projectDir,
   watchTranscript: (sessionId, listener) => {
     const set = watchers.get(sessionId) ?? new Set();
