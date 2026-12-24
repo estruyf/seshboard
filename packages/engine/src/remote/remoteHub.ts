@@ -52,7 +52,11 @@ import {
   type RemoteSessions,
   type RemoteArchivedSession,
   type RemoteStatus,
+  type Contract,
+  type ParamsOf,
+  type PrProgress,
   type RemoteContract,
+  type ResultOf,
   type SendMode,
   type QuestionAction,
   type QuestionReply,
@@ -227,6 +231,11 @@ export interface RemoteFromDevice {
 
 /** A relay as a phone gets it: the row, without what ties it to the companion. */
 const remoteRelay = ({ id, sessionId, title, text, quoteKey, excerpt, at }: CompanionRelay) => ({ id, sessionId, title, text, quoteKey, excerpt, at });
+
+/** The app's own requests behind the git button, which a computer with Full access may use for a session here (#551). */
+export type SharedGitMethod = 'worktree.status' | 'github.origin' | 'git.sync' | 'git.commitMessage' | 'git.commit' | 'git.prDraft' | 'git.prCreate' | 'git.prFor' | 'git.prReady' | 'git.prChecks' | 'git.prCheckLogs';
+/** Runs one for a session: this computer adds the folder it works in, and its project's base branch. */
+export type SharedGit = <M extends SharedGitMethod>(method: M, sessionId: string, params: Omit<ParamsOf<Contract, M>, 'cwd' | 'sessionId' | 'projectBase'>) => Promise<ResultOf<Contract, M>>;
 
 export interface RemoteHubOptions {
   db: DatabaseSync;
@@ -446,6 +455,7 @@ export interface RemoteHubOptions {
     /** A newer search with the same `searchId` stops the one before. `skip`: files left out before their text is read. */
     grep(folder: string, query: GrepQuery, searchId: string, skip: (path: string) => boolean): Promise<GrepResult>;
   };
+  git: SharedGit;
   /** Commits every change in the session's checkout, without a terminal; `staged`: only what is staged, when something is. */
   commit(sessionId: string, message: string, staged: boolean): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
   /** Clone from GitHub, as `projects.clonePlan` on the computer (`off` while its setting is off). */
@@ -501,6 +511,8 @@ const POLICY_SETTINGS: ReadonlySet<string> = new Set(['agents', 'agentMessagesPe
 
 export class RemoteHub {
   readonly devices: DeviceStore;
+  /** The pull requests being created for another computer, by job: which one hears how it goes (`git.pr`). */
+  private readonly prJobs = new Map<string, string>();
   /** The ports and terminals each connected computer opened a stream to, so the log names each once (#551). */
   private readonly reached = new Map<string, Set<number | string>>();
   /** Which device started each session from afar, for `startedBy`. */
@@ -1615,6 +1627,22 @@ export class RemoteHub {
     });
   }
 
+  /** Runs one of the git button's requests for a computer with Full access. `did`: for the log, what it did there. */
+  private async gitFor<T>(device: RemoteDevice, sessionId: string, run: (git: SharedGit) => Promise<T>, did?: string): Promise<T> {
+    if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
+    this.checkSession(sessionId);
+    if (did) this.log('info', `Remote: ${device.name} ${did} in session ${sessionId}`);
+    return run(this.options.git);
+  }
+
+  /** A pull request here moved on: the computer that asked for it hears, for as long as it has Full access. */
+  prProgress(progress: PrProgress): void {
+    const asked = this.prJobs.get(progress.jobId);
+    if (!asked) return;
+    if (progress.step === 'done' || progress.step === 'failed') this.prJobs.delete(progress.jobId);
+    if (this.devices.access(asked) === 'full') this.server.each((rpc, deviceId) => deviceId === asked && rpc.emit('git.pr', progress));
+  }
+
   /** The `app.update.*` methods are for Seshboard on another computer only: a phone or a browser is refused. */
   private mayUpdate(device: RemoteDevice): void {
     if (device.kind !== 'computer') throw new RpcError('FORBIDDEN', 'Only Seshboard on another computer can update this one');
@@ -2156,6 +2184,32 @@ export class RemoteHub {
         const folder = await this.browsed(device, sessionId);
         return sharedMatches(await this.options.files.grep(folder, query, `${device.id}:${searchId}`, usuallySecret), folder);
       },
+      'git.status': ({ sessionId }) =>
+        this.gitFor(device, sessionId, async (git) => {
+          const [status, { origin }] = await Promise.all([git('worktree.status', sessionId, {}), git('github.origin', sessionId, {})]);
+          return { status, readOnly: origin?.readOnly ?? false };
+        }),
+      'git.sync': ({ sessionId, action }) => this.gitFor(device, sessionId, (git) => git('git.sync', sessionId, { action }), `started a git ${action}`),
+      'git.commitMessage': ({ sessionId }) => this.gitFor(device, sessionId, (git) => git('git.commitMessage', sessionId, {})),
+      'git.commit': ({ sessionId, message }) => this.gitFor(device, sessionId, (git) => git('git.commit', sessionId, { message }), 'started a commit'),
+      'git.prDraft': ({ sessionId, base }) => this.gitFor(device, sessionId, (git) => git('git.prDraft', sessionId, { base })),
+      'git.prCreate': ({ sessionId, ...params }) =>
+        this.gitFor(
+          device,
+          sessionId,
+          async (git) => {
+            this.prJobs.set(params.jobId, device.id);
+            return git('git.prCreate', sessionId, params).catch((error: unknown) => {
+              this.prJobs.delete(params.jobId);
+              throw error;
+            });
+          },
+          'started a pull request',
+        ),
+      'git.prFor': ({ sessionId }) => this.gitFor(device, sessionId, (git) => git('git.prFor', sessionId, {})),
+      'git.prReady': ({ sessionId, number }) => this.gitFor(device, sessionId, (git) => git('git.prReady', sessionId, { number }), `marked pull request #${number} ready`),
+      'git.prChecks': ({ sessionId, afterPush }) => this.gitFor(device, sessionId, (git) => git('git.prChecks', sessionId, { afterPush })),
+      'git.prCheckLogs': ({ sessionId, checks }) => this.gitFor(device, sessionId, (git) => git('git.prCheckLogs', sessionId, { checks })),
       'push.key': () => ({ publicKey: this.vapid().publicKey }),
       'push.subscribe': ({ subscription, needsYou, finished, reminders, onlyWhenAway, vapid, label, mutedCompanions }) => {
         // Only the browsers' push services: a phone can't make the engine send requests anywhere else.

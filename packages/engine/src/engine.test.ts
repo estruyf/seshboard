@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
+import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -140,6 +140,27 @@ const until = async (check: () => Promise<boolean>, timeoutMs = 8_000) => {
   }
 };
 
+/** Remote for an engine in a test: a development remote app on this computer, so no tunnel, straight to the port. */
+function devRemote(): EngineOptions['remote'] {
+  const [identity, device] = [generateKeyPair().secretKey, generateKeyPair().secretKey];
+  return { appVersion: '1.0.0', appUrl: 'http://localhost:5199/remote/', identity: async () => identity, deviceKey: async () => device };
+}
+
+/** Pairs `mine` with `host`, which allows every pairing, and waits until they are connected. */
+async function pairEngines(host: RpcClient<Contract>, mine: RpcClient<Contract>, waitMs: number) {
+  const probe = createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const { port } = probe.address() as { port: number };
+  await new Promise((done) => probe.close(done));
+  await host.call('remote.configure', { enabled: true, port });
+  await until(async () => (await host.call('remote.status', {})).address !== null, waitMs);
+  host.on('remote.changed', ({ pairing }) => void (pairing?.request && host.call('remote.pair.decide', { requestId: pairing.request.id, allow: true }).catch(() => {})));
+  await mine.call('computers.add', { link: (await host.call('remote.pair.start', {})).url });
+  const computer = async () => (await mine.call('computers.status', {})).computers[0];
+  await until(async () => (await computer())?.state === 'connected', waitMs);
+  return { computer };
+}
+
 describe('engine over a MessagePort', () => {
   it('answers ping', async () => {
     const { client } = connect();
@@ -159,27 +180,13 @@ describe('engine over a MessagePort', () => {
       writeFileSync(join(dataDir, 'claude', 'projects', '-work-parser', `${FORK}.jsonl`), `${JSON.stringify({ entrypoint: 'cli', forkedFrom: { sessionId: SESSION_ID } })}\n`);
       return { ...fakeSource, list: async () => [SESSION_ID, FORK].map((sessionId) => ({ sessionId, summary: 'Refactor parser', lastModified: at, cwd: PARSER })) };
     };
-    const remote = (): EngineOptions['remote'] => {
-      const [identity, device] = [generateKeyPair().secretKey, generateKeyPair().secretKey];
-      // A development remote app on this computer: no tunnel, straight to the port.
-      return { appVersion: '1.0.0', appUrl: 'http://localhost:5199/remote/', identity: async () => identity, deviceKey: async () => device };
-    };
-    const host = connect({ remote: remote(), source });
-    const mine = connect({ remote: remote() });
+    const host = connect({ remote: devRemote(), source });
+    const mine = connect({ remote: devRemote() });
     // They ran in a terminal: All in the sidebar, so other computers get them too.
     await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
     const nameHere = async () => (await host.client.call('sessions.list', {})).sessions.filter((s) => s.id === SESSION_ID || s.id === FORK).map((s) => s.assignedTo);
     await until(async () => (await nameHere()).length === 2, WAIT);
-    const probe = createServer().listen(0, '127.0.0.1');
-    await once(probe, 'listening');
-    const { port } = probe.address() as { port: number };
-    await new Promise((done) => probe.close(done));
-    await host.client.call('remote.configure', { enabled: true, port });
-    await until(async () => (await host.client.call('remote.status', {})).address !== null, WAIT);
-    host.client.on('remote.changed', ({ pairing }) => void (pairing?.request && host.client.call('remote.pair.decide', { requestId: pairing.request.id, allow: true }).catch(() => {})));
-    await mine.client.call('computers.add', { link: (await host.client.call('remote.pair.start', {})).url });
-    const computer = async () => (await mine.client.call('computers.status', {})).computers[0];
-    await until(async () => (await computer())?.state === 'connected', WAIT);
+    const { computer } = await pairEngines(host.client, mine.client, WAIT);
     const { id } = (await computer())!;
     const name = (await host.client.call('remote.status', {})).devices[0]!.name;
     /** What the host's open windows were told last, by session. */
@@ -2944,6 +2951,51 @@ describe('a session whose folder was removed', () => {
     expect(shellTab.cwd).toBe(repo);
     expect(await notices(client)).toHaveLength(1);
   });
+
+  it('pulls, pushes and makes a pull request in the checkout of a session on another computer (#551)', async () => {
+    const WAIT = 40_000;
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-git-there-')));
+    cleanups.push(() => rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    const [repo, bare] = [join(base, 'repo'), join(base, 'remote.git')];
+    await git(base, ['init', '-q', '--bare', '-b', 'main', bare]);
+    await git(base, ['init', '-q', '-b', 'main', repo]);
+    for (const [key, value] of [['user.name', 'Test'], ['user.email', 'test@example.com'], ['commit.gpgsign', 'false']] as const) await git(repo, ['config', key, value]);
+    await git(repo, ['remote', 'add', 'origin', bare]);
+    await git(repo, ['commit', '-q', '--allow-empty', '-m', 'First']);
+    await git(repo, ['push', '-q', '-u', 'origin', 'main']);
+    await git(repo, ['switch', '-q', '-c', 'feat/there']);
+    await git(repo, ['commit', '-q', '--allow-empty', '-m', 'Made there']);
+    // Never the machine's own gh.
+    vi.stubEnv('SESHBOARD_GH', join(base, 'no-gh'));
+    cleanups.push(() => vi.unstubAllEnvs());
+
+    const cwds: string[] = [];
+    const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] };
+    const host = connect({ remote: devRemote(), source, spawnPty: recordingPty(cwds), path: process.env.PATH });
+    const mine = connect({ remote: devRemote() });
+    await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
+    await until(async () => (await host.client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID && s.cwd === repo), WAIT);
+    const { computer } = await pairEngines(host.client, mine.client, WAIT);
+    const { id: computerId } = (await computer())!;
+    const ask = (method: ComputerMethod, params: object = {}) => mine.client.call('computers.call', { computerId, method, params: { sessionId: SESSION_ID, ...params } });
+    await expect(ask('git.status')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await host.client.call('remote.setAccess', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, access: 'full' });
+
+    expect(await ask('git.status')).toMatchObject({ status: { branch: 'feat/there', ahead: 1, upstream: null, hasRemote: true }, readOnly: false });
+    // In a terminal of that session, in its folder there.
+    const { terminalId } = (await ask('git.sync', { action: 'push' })) as { terminalId: string };
+    expect((await mine.client.call('computers.terminals', { computerId })).terminals).toEqual([expect.objectContaining({ id: `remote:${computerId}:${terminalId}`, sessionId: `remote:${computerId}:${SESSION_ID}`, title: 'Push' })]);
+    expect(cwds).toEqual([repo]);
+    expect(await ask('git.prDraft')).toMatchObject({ branch: 'feat/there', base: 'main', commits: ['Made there'], gh: { installed: false } });
+
+    // The branch is pushed there, and this computer hears each step, up to the gh that isn't there.
+    const steps: string[] = [];
+    mine.client.on('computers.event', (event) => void (event.name === 'git.pr' && steps.push((event.payload as { step: string }).step)));
+    await ask('git.prCreate', { jobId: 'job', title: 'Made there', body: '', base: 'main' });
+    await until(async () => steps.includes('failed'), WAIT);
+    expect(steps[0]).toBe('push');
+    expect((await git(bare, ['branch', '--list', 'feat/there'])).trim()).toBe('feat/there');
+  }, 120_000);
 
   it('sends a terminal of another computer there, and never opens or types into one here instead (#551)', async () => {
     const cwds: string[] = [];

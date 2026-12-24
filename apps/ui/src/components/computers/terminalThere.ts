@@ -1,9 +1,12 @@
-import { REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_TERMINALS, type Computer } from '@seshboard/protocol/client';
+import { REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT, REMOTE_FEATURE_TERMINALS, type Computer } from '@seshboard/protocol/client';
 
 type Access = Pick<Computer, 'name' | 'state' | 'access' | 'features'>;
 
 /** A computer whose sessions' terminals can be used from here now (#551). */
 export const givesTerminals = (computer: Access): boolean => computer.state === 'connected' && computer.access === 'full' && computer.features.includes(REMOTE_FEATURE_TERMINALS);
+
+/** A computer where the git button of a session works from here now: its steps run in a terminal there, so it needs those too. */
+export const givesGit = (computer: Access): boolean => givesTerminals(computer) && computer.features.includes(REMOTE_FEATURE_GIT);
 
 /**
  * That computer said this one may not use its terminals, or no longer: its panels close. One that is away, or that is
@@ -11,11 +14,11 @@ export const givesTerminals = (computer: Access): boolean => computer.state === 
  */
 export const refusesTerminals = (computer: Access): boolean => computer.state === 'unpaired' || (computer.state === 'connected' && computer.access === 'sessions');
 
-/** Why the terminal or the files of a session there can't open here, in a sentence with what to do. */
+/** Why the terminal, the files or git of a session there can't be used here, in a sentence with what to do. */
 export function whyNotThere(computer: Access): string {
   const { name } = computer;
-  if (computer.state !== 'connected') return `Its terminal and files open here once ${name} is connected.`;
-  if (![REMOTE_FEATURE_TERMINALS, REMOTE_FEATURE_FILES_BROWSE].every((f) => computer.features.includes(f))) return `Update Seshboard on ${name} to use its terminal and files here.`;
-  if (computer.access !== 'full') return `To use its terminal and files, and to stage or revert its changes here, give this computer Full access on ${name}, in Settings › Remote.`;
+  if (computer.state !== 'connected') return `Its terminal, files and git work here once ${name} is connected.`;
+  if (![REMOTE_FEATURE_TERMINALS, REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT].every((f) => computer.features.includes(f))) return `Update Seshboard on ${name} to use its terminal, files and git here.`;
+  if (computer.access !== 'full') return `To use its terminal, files and git here, give this computer Full access on ${name}, in Settings › Remote.`;
   return `The terminals of ${name} did not load. Try again in a moment.`;
 }

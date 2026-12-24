@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_TERMINALS, type Computer, type ComputersStatus, type RemoteSessions } from '@seshboard/protocol/client';
+import { REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT, REMOTE_FEATURE_TERMINALS, type Computer, type ComputersStatus, type RemoteSessions } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
 import { insideFolder } from '../files/touchedFiles.ts';
 import { filesThereOf, givesFiles, pathThere } from './filesThere.ts';
 
-const computer = (over: Partial<Computer> = {}) => ({ id: 'pc', name: 'Studio Mac', state: 'connected', access: 'full', features: [REMOTE_FEATURE_TERMINALS, REMOTE_FEATURE_FILES_BROWSE], ...over }) as Computer;
+const computer = (over: Partial<Computer> = {}) => ({ id: 'pc', name: 'Studio Mac', state: 'connected', access: 'full', features: [REMOTE_FEATURE_TERMINALS, REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT], ...over }) as Computer;
 const show = (over: Partial<Computer> = {}) =>
   useComputers.setState({ status: { computers: [computer(over)] } as unknown as ComputersStatus, lists: new Map([['pc', { sessions: [{ id: 's1' }, { id: 'old', readOnly: { resumeCommand: null } }] } as unknown as RemoteSessions]]) });
 

@@ -73,14 +73,15 @@ export interface PrNotice {
   actions: NoticeAction[];
 }
 
-/** What the dialog says about a failure, and what it offers to do next. */
-export function noticeFor(error: PrError, branch: string): PrNotice {
+/** What the dialog says about a failure, and what it offers to do next. `computer`: the other computer it runs on. */
+export function noticeFor(error: PrError, branch: string, computer?: string): PrNotice {
+  const on = computer ? ` on ${computer}` : '';
   const output: NoticeAction[] = error.output ? ['output'] : [];
   switch (error.code) {
     case 'GH_MISSING':
-      return { tone: 'warn', title: "GitHub CLI isn't installed.", detail: 'Seshboard uses gh to create the pull request.', actions: ['install', 'web'] };
+      return { tone: 'warn', title: `GitHub CLI isn't installed${on}.`, detail: 'Seshboard uses gh to create the pull request.', actions: ['install', 'web'] };
     case 'GH_AUTH':
-      return { tone: 'warn', title: 'Not signed in to GitHub.', detail: 'Sign in once in a terminal; Seshboard picks it up.', actions: ['sign-in'] };
+      return { tone: 'warn', title: `Not signed in to GitHub${on}.`, detail: 'Sign in once in a terminal; Seshboard picks it up.', actions: ['sign-in'] };
     case 'PUSH_REJECTED':
       return { tone: 'error', title: 'Push rejected.', detail: error.message, actions: ['pull', ...output] };
     case 'PR_EXISTS':

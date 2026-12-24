@@ -43,7 +43,7 @@ import {
 } from '@seshboard/protocol';
 import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
-import { commitAll, fileDiff, git, listChanges, revert, stage } from '../git/gitChanges.ts';
+import { commitAll, fileDiff, git, listChanges, revert, stage, worktreeStatus } from '../git/gitChanges.ts';
 import { FileIndex } from '../system/files.ts';
 import { grep } from '../system/grep.ts';
 import { openCacheDatabase } from '../db/database.ts';
@@ -52,7 +52,7 @@ import { dialWebSocket } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
 import { TerminalManager } from '../terminals/terminalManager.ts';
 import type { SharedTerminals } from './terminalStream.ts';
-import { RemoteHub, remoteAppOrigins, type RemoteFromDevice, type RemotePipelines } from './remoteHub.ts';
+import { RemoteHub, remoteAppOrigins, type RemoteFromDevice, type RemotePipelines, type SharedGit } from './remoteHub.ts';
 import { autoOf, capDiff, projectIdOf, remoteCatchUp, remoteDefaults, remoteSessions, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type SessionChoice } from './remoteView.ts';
 import { APP_ORIGIN, client, handshake, open } from './testPhone.ts';
 import { generateVapidKeys } from './webPush.ts';
@@ -355,6 +355,12 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     stage: async (_id, paths, staged) => stage(repo, paths, staged),
     revert: async (_id, paths) => void (await revert(repo, paths)).untracked.forEach((path) => rmSync(path)),
     commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
+    git: (async (method: string, sessionId: string, params: object) => {
+      calls.push(`${method} ${sessionId} ${JSON.stringify(params)}`);
+      if (method === 'worktree.status') return worktreeStatus(repo);
+      if (method === 'github.origin') return { origin: null };
+      return method === 'git.sync' ? { terminalId: 't1' } : {};
+    }) as SharedGit,
     files: {
       list: (folder) => new FileIndex().listAll(folder),
       grep: (cwd, query, _searchId, skip) => grep({ cwd, ...query, limit: 3, git: true, files: async () => [], skip }),
@@ -1051,6 +1057,60 @@ describe('Remote hub', () => {
     expect(await here.call(id, 'files.grep', { sessionId: SESSION, query: 'token', searchId: 'w' })).toMatchObject({ matches: [{ path: 'src/token.ts', line: 1, column: 7 }], files: 1, truncated: false });
     // Asked for by name, it is as if it weren't there.
     expect(await here.call(id, 'files.grep', { sessionId: SESSION, query: 'token', include: '.env', searchId: 'w' })).toEqual({ matches: [], files: 0, truncated: false });
+  });
+
+  it('runs the git button for a session with Full access only, and tells the computer that asked how its pull request goes (#551)', async () => {
+    const { hub, port, on, calls } = await setup();
+    await on();
+    const events: Array<{ name: string; payload: unknown }> = [];
+    const { here, id, device } = await pairComputerHere(hub, port, (event) => events.push(event));
+    const { remote } = await pair(hub, port);
+    const pullRequest = { sessionId: SESSION, jobId: 'job-1', title: 'Fix it', body: '', base: 'main' };
+    const asks = (sessionId = SESSION) =>
+      [
+        ['git.status', { sessionId }],
+        ['git.sync', { sessionId, action: 'push' }],
+        ['git.commitMessage', { sessionId }],
+        ['git.commit', { sessionId, message: 'Fix it' }],
+        ['git.prDraft', { sessionId }],
+        ['git.prCreate', { ...pullRequest, sessionId }],
+        ['git.prFor', { sessionId }],
+        ['git.prReady', { sessionId, number: 1 }],
+        ['git.prChecks', { sessionId }],
+        ['git.prCheckLogs', { sessionId, checks: [{ name: 'test', workflow: 'CI', link: '' }] }],
+      ] as const;
+    const ran = () => calls.filter((c) => /^(git|worktree|github)\./.test(c));
+
+    // Sessions only, a phone, an agent, a session it can't see: nothing runs.
+    for (const [method, params] of asks()) {
+      await expect(here.call(id, method, params)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(remote.call(method, params as never)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    }
+    hub.setAccess(device, 'full');
+    for (const [method, params] of asks()) await expect(here.callForAgent(id, method, params)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    for (const [method, params] of asks(HIDDEN)) await expect(here.call(id, method, params)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(ran()).toEqual([]);
+
+    expect(await here.call(id, 'git.status', { sessionId: SESSION })).toMatchObject({ status: { hasRemote: false }, readOnly: false });
+    expect(await here.call(id, 'git.sync', { sessionId: SESSION, action: 'push' })).toEqual({ terminalId: 't1' });
+    expect(ran().at(-1)).toBe(`git.sync ${SESSION} {"action":"push"}`);
+
+    // Progress goes to the computer that asked, of its own job only, and stops once it ended.
+    const heard = () => events.filter((e) => e.name === 'git.pr').map((e) => (e.payload as { jobId: string; step: string }).step);
+    const progress = { cwd: '/x', pr: null, compareUrl: null, error: null };
+    await here.call(id, 'git.prCreate', pullRequest);
+    hub.prProgress({ ...progress, jobId: 'someone-else', step: 'push' });
+    hub.prProgress({ ...progress, jobId: 'job-1', step: 'push' });
+    hub.prProgress({ ...progress, jobId: 'job-1', step: 'done' });
+    hub.prProgress({ ...progress, jobId: 'job-1', step: 'push' });
+    await until(() => heard().length >= 2);
+    expect(heard()).toEqual(['push', 'done']);
+    // Without Full access it hears nothing more.
+    await here.call(id, 'git.prCreate', { ...pullRequest, jobId: 'job-2' });
+    hub.setAccess(device, 'sessions');
+    hub.prProgress({ ...progress, jobId: 'job-2', step: 'done' });
+    await until(() => events.some((e) => e.name === 'access.changed' && (e.payload as { access: string }).access === 'sessions'));
+    expect(heard()).toEqual(['push', 'done']);
   });
 
   it('gives a computer with Full access the terminals of the sessions it sees, until it loses it (#551)', async () => {

@@ -97,6 +97,8 @@ describe('problems', () => {
   it('says what to do next for each failure', () => {
     expect(noticeFor({ code: 'GH_MISSING', message: '', output: null, pr: null }, 'b')).toMatchObject({ tone: 'warn', actions: ['install', 'web'] });
     expect(noticeFor({ code: 'GH_AUTH', message: '', output: 'x', pr: null }, 'b')).toMatchObject({ tone: 'warn', actions: ['sign-in'] });
+    // Which computer has no gh, or no login, for a session on another one.
+    expect(noticeFor({ code: 'GH_MISSING', message: '', output: null, pr: null }, 'b', 'Studio Mac').title).toBe("GitHub CLI isn't installed on Studio Mac.");
     expect(noticeFor({ code: 'PUSH_REJECTED', message: "origin has 2 commits this branch doesn't have.", output: '! [rejected]', pr: null }, 'b')).toEqual({
       tone: 'error',
       title: 'Push rejected.',

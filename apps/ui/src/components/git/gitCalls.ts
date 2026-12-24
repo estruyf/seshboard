@@ -1,0 +1,41 @@
+import type { Contract, EventPayload, ParamsOf, PrProgress, RemoteContract, ResultOf, RpcClient } from '@seshboard/protocol/client';
+import { remoteRowId, type RemoteRef } from '../../state/remoteSelection.ts';
+import { callComputer, onComputerEvent } from '../computers/callComputer.ts';
+
+/** A session on another computer whose git button works from here (#551): git and gh run there, with their logins there. */
+export interface GitThere extends RemoteRef {
+  /** That computer's name. */
+  name: string;
+  /** It takes these requests now. While it is away the button and the dialog keep what they show. */
+  ready: boolean;
+  /** Its message box; null when it has none (a read-only session). */
+  draftKey: string | null;
+}
+
+type GitMethod = Extract<keyof RemoteContract['requests'], `git.${string}`>;
+
+/** What the git button and Create pull request ask, for a session here or on another computer. */
+export interface GitCalls {
+  call<M extends GitMethod>(method: M, params: Omit<ParamsOf<RemoteContract, M>, 'sessionId'>): Promise<ResultOf<RemoteContract, M>>;
+  /** How a pull request being created goes. */
+  onPr(listener: (progress: PrProgress) => void): () => void;
+  /** The id this window has for a terminal one of the calls started. */
+  terminal(id: string): string;
+}
+
+export const gitThere = (client: RpcClient<Contract>, { computerId, sessionId }: RemoteRef): GitCalls => ({
+  call: (method, params) => callComputer(client, computerId, method, { ...params, sessionId } as never),
+  onPr: (listener) => onComputerEvent(client, computerId, 'git.pr', listener as (payload: EventPayload<RemoteContract, 'git.pr'>) => void),
+  terminal: (id) => remoteRowId({ computerId, sessionId: id }),
+});
+
+/** The same for a session here: that contract's requests are the app's own, which also take the folder and the project's base. */
+export const gitHere = (client: RpcClient<Contract>, sessionId: string, cwd: string, projectBase: string | null): GitCalls => ({
+  call: async (method, params) => {
+    // Its `readOnly` is the session's origin, which the button follows here (`useReadOnlyFork`).
+    if (method === 'git.status') return { status: await client.call('worktree.status', { cwd }), readOnly: false } as never;
+    return (await client.call(method, { ...params, sessionId, cwd, projectBase } as never)) as never;
+  },
+  onPr: (listener) => client.on('git.pr', listener),
+  terminal: (id) => id,
+});

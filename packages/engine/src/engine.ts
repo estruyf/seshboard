@@ -5234,6 +5234,12 @@ export function createEngine(options: EngineOptions): Engine {
         list: (folder) => files.listAll(folder),
         grep: (folder, query, searchId, skip) => searchIn(folder, { ...query, limit: REMOTE_GREP_LIMIT }, searchId, skip),
       },
+      // The window's own requests, so their rules hold (a session at work, a fork). Each takes what it knows of these.
+      git: (method, sessionId, params) => {
+        const cwd = sessionCwd(sessionId);
+        if (!cwd) throw new RpcError('NOT_FOUND', 'This session has no folder');
+        return callRpc!(method, { ...params, sessionId, cwd, projectBase: projectPrBase(projects.defaultsOf(resolver.resolve(cwd).root)) } as never);
+      },
       commit: async (sessionId, message, staged) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd || !resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
@@ -7500,8 +7506,11 @@ export function createEngine(options: EngineOptions): Engine {
       if (githubOrigins.readOnlyAt(status.path, status.branch)) throw new RpcError('READ_ONLY', FORK_READ_ONLY);
       if (prJobs.has(status.path)) throw new RpcError('BUSY', 'A pull request is being created here already.');
       prJobs.add(status.path);
-      const progress = (step: PrProgress['step'], rest: Partial<Pick<PrProgress, 'pr' | 'compareUrl' | 'error'>> = {}) =>
-        broadcast('git.pr', { jobId, cwd, step, pr: null, compareUrl: null, error: null, ...rest });
+      const progress = (step: PrProgress['step'], rest: Partial<Pick<PrProgress, 'pr' | 'compareUrl' | 'error'>> = {}) => {
+        const event = { jobId, cwd, step, pr: null, compareUrl: null, error: null, ...rest };
+        broadcast('git.pr', event);
+        remote?.prProgress(event);
+      };
       // Pushing can take minutes (pre-push hooks): the call returns now, and the job reports through `git.pr`.
       void (async () => {
         try {

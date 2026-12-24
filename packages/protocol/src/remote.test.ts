@@ -58,6 +58,16 @@ describe('the remote contracts', () => {
       'files.read',
       'files.resolve',
       'files.search',
+      'git.commit',
+      'git.commitMessage',
+      'git.prCheckLogs',
+      'git.prChecks',
+      'git.prCreate',
+      'git.prDraft',
+      'git.prFor',
+      'git.prReady',
+      'git.status',
+      'git.sync',
       'hello',
       'later.add',
       'limits.arm',
@@ -129,7 +139,7 @@ describe('the remote contracts', () => {
       'usage.windowCosts',
     ]);
     expect(Object.keys(remoteContract.events).sort()).toEqual(['access.changed', 'app.icon', 'app.update.changed', 'automation.changed', 'catchup.changed', 'companion.asks',
-      'companion.cards', 'companion.relays', 'companion.seen', 'limits.changed', 'midTurnReplies.changed', 'projects.cloneProgress', 'session.ask', 'session.idChanged', 'session.stream', 'sessions.changed', 'terminals.changed', 'theme.changed', 'transcript.updated', 'upNext.changed', 'usage.changed']);
+      'companion.cards', 'companion.relays', 'companion.seen', 'git.pr', 'limits.changed', 'midTurnReplies.changed', 'projects.cloneProgress', 'session.ask', 'session.idChanged', 'session.stream', 'sessions.changed', 'terminals.changed', 'theme.changed', 'transcript.updated', 'upNext.changed', 'usage.changed']);
     expect(Object.keys(remotePairContract.requests)).toEqual(['pair.request']);
   });
 

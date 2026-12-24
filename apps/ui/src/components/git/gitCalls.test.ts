@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import type { Contract, RpcClient } from '@seshboard/protocol/client';
+import { gitHere, gitThere } from './gitCalls.ts';
+
+/** A client that notes what is asked, and can send an event. */
+function fake() {
+  const asked: unknown[] = [];
+  let send: (payload: unknown) => void = () => {};
+  const client = {
+    call: async (method: string, params: unknown) => (asked.push([method, params]), { terminalId: 't1' }),
+    on: (_name: string, listener: typeof send) => ((send = listener), () => {}),
+  } as unknown as RpcClient<Contract>;
+  return { asked, client, send: (payload: unknown) => send(payload) };
+}
+
+describe('the git button’s requests', () => {
+  it('go to the session’s computer by its id, never with a folder', async () => {
+    const { asked, client, send } = fake();
+    const git = gitThere(client, { computerId: 'pc', sessionId: 's1' });
+    await git.call('git.sync', { action: 'pull' });
+    expect(asked).toEqual([['computers.call', { computerId: 'pc', method: 'git.sync', params: { action: 'pull', sessionId: 's1' } }]]);
+    expect(git.terminal('t1')).toBe('remote:pc:t1');
+    // Another computer's pull request is not this one's.
+    const heard: unknown[] = [];
+    git.onPr((progress) => heard.push(progress.jobId));
+    send({ computerId: 'other', name: 'git.pr', payload: { jobId: 'a' } });
+    send({ computerId: 'pc', name: 'git.pr', payload: { jobId: 'b' } });
+    expect(heard).toEqual(['b']);
+  });
+
+  it('are the app’s own for a session here, with its folder and the project’s base', async () => {
+    const { asked, client } = fake();
+    const git = gitHere(client, 's1', '/repo', 'dev');
+    await git.call('git.status', {});
+    await git.call('git.prDraft', { base: 'main' });
+    expect(asked).toEqual([
+      ['worktree.status', { cwd: '/repo' }],
+      ['git.prDraft', { base: 'main', sessionId: 's1', cwd: '/repo', projectBase: 'dev' }],
+    ]);
+    expect(git.terminal('t1')).toBe('t1');
+  });
+});
