@@ -229,7 +229,7 @@ The page a session's agent has open on another computer (#551), live, in a panel
 - **Only looking.** A click on the picture does nothing, and whatever is sent on the stream ends it.
 - **Never for an agent or a phone.**
 
-Limits: that computer needs a Seshboard window. A picture that stands still can also mean that its screen is locked, which was not measured: the panel says when the last change came. After its window reloads or the app restarts, the agent's tab counts as yours until the agent opens a page again. A page the agent leads elsewhere, or one you sign in to in its tab, is shown like any other.
+Limits: that computer needs a Seshboard window. A picture that stands still can also mean that its screen is locked, which was not measured: the panel says when the last change came. After its window reloads or the app restarts, the agent's tab counts as yours until the agent opens a page again. After a `/clear` there the page goes on with the new session, and the panel of the old one shows it no longer. A page the agent leads elsewhere, or one you sign in to in its tab, is shown like any other.
 
 ### Links
 

@@ -867,6 +867,8 @@ export class RemoteHub {
     // A second /clear before the phones heard of the first: they go to the last one.
     for (const entry of this.moved.values()) if (entry.to === from) entry.to = to;
     this.moved.set(from, { to, at: Date.now() });
+    // The page goes with the agent to the new id: who watched it under the old one doesn't see it any further.
+    for (const [stream, { sessionId }] of this.watching) if (sessionId === from) stream.destroy();
     this.announceMoves(new Set(this.list().sessions.map((s) => s.id)));
     // The new transcript is listed a moment later: the phones hear then.
     this.sessionsChanged();

@@ -1030,6 +1030,9 @@ describe('Remote hub', () => {
     hub.setBrowser(device, true);
     watch();
     await until(() => hub.status().watching!.length === 1);
+    // And the session going on under another id (/clear), where the page goes too.
+    hub.sessionIdChanged(SESSION, 'next');
+    await until(() => last()?.stopped === null);
     here.pages.end(id);
     await until(() => hub.status().watching!.length === 0);
   });
