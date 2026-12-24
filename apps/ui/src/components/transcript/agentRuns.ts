@@ -90,10 +90,13 @@ export function agentForTask(task: BackgroundTask, runs: readonly AgentRun[]): A
   return sameWords.length === 1 ? sameWords[0] : undefined;
 }
 
-/** The task that keeps a background agent running, which a Stop button ends. Foreground agents have none. */
-export function taskForAgent(run: AgentRun, tasks: readonly BackgroundTask[]): BackgroundTask | undefined {
+/**
+ * The task that keeps a background agent running, which a Stop button ends. Foreground agents have none.
+ * It looks among all the session's runs, so an agent never gets the task of another one with the same description.
+ */
+export function taskForAgent(run: AgentRun, tasks: readonly BackgroundTask[], runs: readonly AgentRun[]): BackgroundTask | undefined {
   if (!run.background || !run.running) return undefined;
-  return tasks.find((task) => agentForTask(task, [run]) === run);
+  return tasks.find((task) => agentForTask(task, runs) === run);
 }
 
 /** Running agents first, each group newest first as given. */
