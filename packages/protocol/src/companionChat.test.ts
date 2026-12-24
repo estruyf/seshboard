@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { COMPANION_SIMPLE_CHAT, companionCanvasAbout, readCompanionChat } from './companionChat.ts';
 import { canvasChangeOf, CANVAS_RETURNED, readCanvasChange } from './canvasChange.ts';
-import { COMPANION_HAND_OVER, COMPANION_IN_CHAT, COMPANION_TOOLS, companionRoleText, companionSystemText, RULE_TOOLS, autonomyPresetOf, presetTools } from './companions.ts';
+import { COMPANION_HAND_OVER, COMPANION_IN_CHAT, COMPANION_ONE_ANSWER, COMPANION_TOOLS, companionRoleText, companionSystemText, RULE_TOOLS, autonomyPresetOf, presetTools } from './companions.ts';
 
 const ROLE = { name: 'MsHealth', projects: [{ name: 'diary', root: '/w/diary' }], allProjects: false, instructions: '', notesPath: '/n/notes.md' };
 
@@ -46,6 +46,14 @@ describe('a companion’s instructions', () => {
     // It may still start one, such as for a change in its project.
     expect(coach).toContain('start_session tool');
     expect(COMPANION_IN_CHAT).not.toMatch(/session/i);
+  });
+  it('ask for sessions that don’t overlap and one answer, only from one that hands work over', () => {
+    expect(companionRoleText(ROLE)).toContain(COMPANION_ONE_ANSWER);
+    expect(COMPANION_ONE_ANSWER).toContain('One request is one session');
+    expect(COMPANION_ONE_ANSWER).toContain('one answer');
+    // It goes with every turn.
+    expect(COMPANION_ONE_ANSWER.length).toBeLessThan(900);
+    for (const quiet of [{ canStart: false }, { chatStyle: 'simple' as const }]) expect(companionRoleText({ ...ROLE, ...quiet })).not.toContain(COMPANION_ONE_ANSWER);
   });
   it('name its canvas, and say it has no projects', () => {
     const text = companionRoleText({ ...ROLE, canvas: { id: 'week', project: '/w/diary', name: 'This week' } });

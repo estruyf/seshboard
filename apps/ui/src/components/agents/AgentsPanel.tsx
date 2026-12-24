@@ -74,32 +74,40 @@ function shownItem(runs: readonly AgentRun[], workflows: { active: WorkflowRun[]
 /** The list row a shown item belongs to: a workflow's agent selects its workflow. */
 const rowKey = (shown: Shown | undefined) => (!shown ? null : shown.kind === 'agent' ? shown.run.item.id : workflowKey(shown.run.taskId));
 
-function AgentRow({ run, model, selected, now, onPick }: { run: AgentRun; model: string | null; selected: boolean; now: number; onPick(): void }) {
+function AgentRow({ run, model, summary, selected, now, onPick }: { run: AgentRun; model: string | null; /** What a background agent does now (`BackgroundTask.summary`). */ summary: string | undefined; selected: boolean; now: number; onPick(): void }) {
   const end = endOf(run, now);
   return (
     <button
       type="button"
       onClick={onPick}
       aria-current={selected || undefined}
-      className={`flex w-full items-center gap-2 border-l-2 px-3 py-1.5 text-left text-ui ${selected ? 'border-accent-ink bg-border/40' : 'border-transparent hover:bg-border/30'}`}
+      className={`block w-full border-l-2 px-3 py-1.5 text-left text-ui ${selected ? 'border-accent-ink bg-border/40' : 'border-transparent hover:bg-border/30'}`}
       data-agent-row={run.item.id}
       data-agents-key={run.item.id}
       data-agent-run={run.running ? 'running' : 'done'}
     >
-      <StateIcon run={run} />
-      <span className="sr-only">{stateWord(run)}: </span>
-      <span className="min-w-0 flex-1 truncate">{run.what}</span>
-      {run.type && (
-        <span className="shrink-0 rounded bg-border/60 px-1.5 text-meta text-muted" data-tooltip="Agent type">
-          {run.type}
+      <span className="flex items-center gap-2">
+        <StateIcon run={run} />
+        <span className="sr-only">{stateWord(run)}: </span>
+        <span className="min-w-0 flex-1 truncate">{run.what}</span>
+        {run.type && (
+          <span className="shrink-0 rounded bg-border/60 px-1.5 text-meta text-muted" data-tooltip="Agent type">
+            {run.type}
+          </span>
+        )}
+        {model && (
+          <span className="shrink-0 rounded bg-border/60 px-1.5 text-meta text-muted" data-tooltip="Model" data-agent-model>
+            {modelTitle(model)}
+          </span>
+        )}
+        {run.item.at !== null && end !== null && <span className="shrink-0 text-meta text-muted tabular-nums">{formatDuration(end - run.item.at)}</span>}
+      </span>
+      {/* A line of its own under the whole row: beside the chips a narrow panel would leave it a few letters. */}
+      {summary && (
+        <span className="block truncate pl-5 text-meta leading-tight text-muted" data-agent-progress>
+          {summary}
         </span>
       )}
-      {model && (
-        <span className="shrink-0 rounded bg-border/60 px-1.5 text-meta text-muted" data-tooltip="Model" data-agent-model>
-          {modelTitle(model)}
-        </span>
-      )}
-      {run.item.at !== null && end !== null && <span className="shrink-0 text-meta text-muted tabular-nums">{formatDuration(end - run.item.at)}</span>}
     </button>
   );
 }
@@ -239,7 +247,7 @@ export function AgentsPanel(props: AgentsPanelProps) {
           {title}
         </SectionHeader>
         {sections[key] && flows.map((run) => <WorkflowRow key={run.taskId} run={run} selected={workflowKey(run.taskId) === selectedKey} now={now} onPick={() => props.onPick(workflowKey(run.taskId))} />)}
-        {sections[key] && rows.map((run) => <AgentRow key={run.item.key} run={run} model={modelOf(run)} selected={run.item.id === selectedKey} now={now} onPick={() => props.onPick(run.item.id)} />)}
+        {sections[key] && rows.map((run) => <AgentRow key={run.item.key} run={run} model={modelOf(run)} summary={taskForAgent(run, props.tasks, runs)?.summary} selected={run.item.id === selectedKey} now={now} onPick={() => props.onPick(run.item.id)} />)}
       </section>
     );
   const workflowTask = (run: WorkflowRun) => props.tasks.find((task) => task.taskId === run.taskId);
@@ -289,7 +297,7 @@ export function AgentsPanel(props: AgentsPanelProps) {
             {list('Finished', 'neutral', 'finished', finished, workflows.finished)}
           </div>
           <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-            {shown?.kind === 'agent' && <AgentDetail key={shown.run.item.id} run={shown.run} model={modelOf(shown.run)} sessionId={sessionId} cwd={props.cwd} task={taskForAgent(shown.run, props.tasks)} now={now} onStop={props.onStop} />}
+            {shown?.kind === 'agent' && <AgentDetail key={shown.run.item.id} run={shown.run} model={modelOf(shown.run)} sessionId={sessionId} cwd={props.cwd} task={taskForAgent(shown.run, props.tasks, runs)} now={now} onStop={props.onStop} />}
             {shown?.kind === 'workflow' &&
               (shown.agent ? (
                 <WorkflowAgentDetail key={`${shown.run.taskId}:${shown.agent.index}`} run={shown.run} agent={shown.agent} sessionId={sessionId} cwd={props.cwd} now={now} onPick={props.onPick} />
