@@ -1179,8 +1179,9 @@ export const remoteContract = {
     },
     /**
      * Commits every change in the session's checkout, without a terminal. A failed commit (a hook said no) is not an
-     * error: `output` has the last lines of what it printed. It never pushes. `staged` commits as the computer's own
-     * Commit does: what is staged, or every change when nothing is (`REMOTE_FEATURE_CHANGES_EDIT`).
+     * error: `output` has the last lines of what it printed. It never pushes. `staged` is whether the
+     * window saw staged files (`REMOTE_FEATURE_CHANGES_EDIT`): true commits only what is staged, and fails when nothing
+     * is any more. False commits as the computer's own Commit does: what is staged, or every change when nothing is.
      */
     'changes.commit': {
       params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000), staged: z.boolean().optional() }),

@@ -11,6 +11,7 @@ import {
   type AgentLevel,
   keyPairFromSecret,
   parseRemoteLink,
+  COMPUTER_CALL_MS,
   REMOTE_DESKTOP_ORIGIN,
   REMOTE_FEATURE_UPDATE,
   remoteContract,
@@ -330,7 +331,7 @@ export class ComputerHub {
   async call(id: string, method: ComputerMethod, params: unknown): Promise<unknown> {
     const entry = this.links.get(id);
     if (!entry) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
-    const result = await entry.link.call(method, params);
+    const result = await entry.link.call(method, params, COMPUTER_CALL_MS[method]);
     const checked = this.checked(id, entry, method, checkResult(method, result));
     if (!checked.ok) throw new RpcError('UNREADABLE', unreadableLine(this.nameOf(id), null));
     let value = checked.value;

@@ -523,12 +523,13 @@ export async function updateCheckout(cwd: string, action: 'fetch' | 'pull', env:
  */
 export async function stageForCommit(cwd: string): Promise<number> {
   const root = await topLevel(cwd);
-  const staged = () => git(root, ['diff', '--cached', '--name-only', '-z']).then((out) => out.split('\0').filter(Boolean).length);
-  const already = await staged();
+  const already = await countStaged(root);
   if (already > 0) return already;
   await git(root, ['add', '-A']);
-  return staged();
+  return countStaged(root);
 }
+
+const countStaged = async (root: string): Promise<number> => (await git(root, ['diff', '--cached', '--name-only', '-z'])).split('\0').filter(Boolean).length;
 
 /** The last lines of a failed commit's output that come back to the phone: enough to read a hook's complaint. */
 const COMMIT_OUTPUT_LINES = 20;
@@ -536,14 +537,15 @@ const COMMIT_OUTPUT_LINES = 20;
 /**
  * Commits every change in the checkout without a terminal (for the remote app, which can't see one): stages
  * everything, runs `git commit` with the user's environment so hooks find their tools, and returns the new commit's
- * hash, or the last lines of what git and its hooks printed when it failed. Never pushes. With `staged`, what is
- * staged is committed and the rest stays, as `stageForCommit` decides.
+ * hash, or the last lines of what git and its hooks printed when it failed. Never pushes. With `staged` true, only
+ * what is staged is committed, never every change: whoever asks saw staged files, and when those are gone, a commit
+ * before this one may have taken them. With false, `stageForCommit` decides.
  */
-export async function commitAll(cwd: string, message: string, env: Record<string, string>, staged = false): Promise<{ ok: true; sha: string; files: number } | { ok: false; output: string }> {
+export async function commitAll(cwd: string, message: string, env: Record<string, string>, staged?: boolean): Promise<{ ok: true; sha: string; files: number } | { ok: false; output: string }> {
   const root = await topLevel(cwd);
-  if (!staged) await git(root, ['add', '-A']);
-  const files = await stageForCommit(root);
-  if (files === 0) return { ok: false, output: 'There is nothing to commit.' };
+  if (staged === undefined) await git(root, ['add', '-A']);
+  const files = staged === false ? await stageForCommit(root) : await countStaged(root);
+  if (files === 0) return { ok: false, output: staged ? 'Nothing is staged any more. Look at the changes again: an earlier commit may have gone through.' : 'There is nothing to commit.' };
   const commitEnv = { ...process.env, ...env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
   const file = gitProgram(commitEnv);
   if (!file) return { ok: false, output: GIT_MISSING };

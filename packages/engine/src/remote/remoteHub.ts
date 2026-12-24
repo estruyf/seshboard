@@ -436,8 +436,8 @@ export interface RemoteHubOptions {
   /** Stages or unstages files of the session's checkout, and puts files back to HEAD, as Changes does on the computer. */
   stage(sessionId: string, paths: string[], staged: boolean): Promise<void>;
   revert(sessionId: string, paths: string[]): Promise<void>;
-  /** Commits every change in the session's checkout, without a terminal; `staged`: only what is staged, when something is. */
-  commit(sessionId: string, message: string, staged: boolean): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
+  /** Commits every change in the session's checkout, without a terminal; `staged`: whether staged files were seen (`commitAll`). */
+  commit(sessionId: string, message: string, staged?: boolean): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
   /** Clone from GitHub, as `projects.clonePlan` on the computer (`off` while its setting is off). */
   clonePlan(url: string, name: string | undefined): Promise<ClonePlan>;
   /** Starts a clone, as `projects.clone` on the computer; its progress goes to `onProgress` too. */
@@ -2403,7 +2403,7 @@ export class RemoteHub {
       },
       'changes.commit': async ({ sessionId, message, staged }) => {
         this.checkSession(sessionId);
-        const result = await this.options.commit(sessionId, message, staged ?? false);
+        const result = await this.options.commit(sessionId, message, staged);
         if (result.ok) this.log('info', `Remote: ${device.name} committed ${result.sha.slice(0, 7)} in session ${sessionId}`);
         return result;
       },
