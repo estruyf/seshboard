@@ -1,7 +1,7 @@
 import type { Duplex } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RpcError, type TerminalInfo } from '@seshboard/protocol';
-import { ComputerTerminals } from './computerTerminals.ts';
+import { ComputerTerminals, terminalHere, terminalsHere } from './computerTerminals.ts';
 import { MAX_WAITING, noTerminal, terminalStream, type SharedTerminals } from './terminalStream.ts';
 
 const INFO: TerminalInfo = { id: 't1', sessionId: 's1', kind: 'shell', title: 'zsh', cwd: '/work', pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: 1 };
@@ -89,6 +89,14 @@ describe('terminalStream', () => {
     // Only this view ended: the terminal has nobody left to tell, and goes on.
     expect(terminal.listeners.size).toBe(0);
     expect(terminal.written).toHaveLength(1);
+  });
+});
+
+describe('terminalsHere', () => {
+  it('never takes a terminal without a session, which would be this window’s own', () => {
+    const loose = { ...INFO, id: 't2', sessionId: null };
+    expect(terminalsHere('pc', [loose, INFO]).map((t) => [t.id, t.sessionId])).toEqual([['remote:pc:t1', 'remote:pc:s1']]);
+    expect(() => terminalHere('pc', loose)).toThrow('belongs to no session');
   });
 });
 

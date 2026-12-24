@@ -22,8 +22,17 @@ export interface ComputerTerminalsOptions {
 /** That computer said no for good: the terminal was closed, its session left the list, or Full access is gone. */
 const ENDED = new Set(['NOT_FOUND', 'FORBIDDEN', 'INVALID_PARAMS']);
 
-/** A terminal there as this computer's windows know it: `remote:<computer>:<terminal>`, of the session's row. */
-export const terminalHere = (computerId: string, info: TerminalInfo): TerminalInfo => ({ ...info, id: remoteSessionKey(computerId, info.id), sessionId: info.sessionId && remoteSessionKey(computerId, info.sessionId) });
+/**
+ * A terminal there as this computer's windows know it: `remote:<computer>:<terminal>`, of the session's row. Throws for
+ * one without a session: here that means the window's own terminal, and what you type in that one stays on this computer.
+ */
+export function terminalHere(computerId: string, info: TerminalInfo): TerminalInfo {
+  if (!info.sessionId) throw new RpcError('UNREADABLE', 'That computer sent a terminal that belongs to no session');
+  return { ...info, id: remoteSessionKey(computerId, info.id), sessionId: remoteSessionKey(computerId, info.sessionId) };
+}
+
+/** A computer's list of terminals, without what `terminalHere` refuses. */
+export const terminalsHere = (computerId: string, terminals: readonly TerminalInfo[]): TerminalInfo[] => terminals.filter((info) => info.sessionId).map((info) => terminalHere(computerId, info));
 
 /**
  * The windows' views of terminals on other computers (#551). A window attaches with the same `terminal.*` requests as

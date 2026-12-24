@@ -39,7 +39,7 @@ import {
 } from '@seshboard/protocol';
 import { checkEvent, checkResult, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
-import { ComputerTerminals, terminalHere } from './computerTerminals.ts';
+import { ComputerTerminals, terminalHere, terminalsHere } from './computerTerminals.ts';
 import { PortForwards } from './portForwards.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { computerName } from './computerName.ts';
@@ -282,7 +282,7 @@ export class ComputerHub {
 
   /** The terminals of its sessions, with the ids this computer's windows use. For a person's window only, as everything below. */
   async listTerminals(id: string): Promise<TerminalInfo[]> {
-    return (await this.askTerminals(id, 'terminals.list', {})).terminals.map((info) => terminalHere(id, info));
+    return terminalsHere(id, (await this.askTerminals(id, 'terminals.list', {})).terminals);
   }
 
   async openTerminal(id: string, sessionId: string, cols: number, rows: number): Promise<TerminalInfo> {
