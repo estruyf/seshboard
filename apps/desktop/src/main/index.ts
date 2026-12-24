@@ -7002,7 +7002,7 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   if (!(await waitInPage(win, `Boolean(${pad}) && document.activeElement === ${pad}`, 5_000))) return 'taking the page over again did not work';
   await win.webContents.insertText('lost');
   if (!(await waitInPage(win, `!${pad} && Boolean(document.querySelector('${agentPage} [data-agent-page-lost]')) && document.activeElement?.matches('[data-typing-held]')`, 5_000))) return `losing the page while typing left the keyboard on ${String(await js('document.activeElement?.outerHTML.slice(0, 200)'))}`;
-  for (const key of ['R', 'E']) pressKey(win, key);
+  for (const key of ['R', 'Tab', 'E']) pressKey(win, key);
   await win.webContents.insertText('secret');
   await settle(win);
   if (!(await js(`document.activeElement?.matches('[data-typing-held]') && document.activeElement.value === '' && !document.querySelector('${box}').value && Boolean(document.querySelector('${agentPage}'))`))) return `what was typed after losing the page went to ${String(await js('document.activeElement?.outerHTML.slice(0, 200)'))}`;

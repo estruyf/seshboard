@@ -62,7 +62,8 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
     send({ control: false }).catch(() => {});
   };
   const controlled = useStableCallback((on: boolean) => {
-    if (control === 'off') return;
+    // A yes that comes after a no from someone there: you don't use the page, so its agent gets it back.
+    if (control === 'off') return on ? void send({ control: false }).catch(() => {}) : undefined;
     // Lost, the focus stays where it is: the text area holds on to what you still type (`holdTyping`).
     setControl(on ? 'on' : 'off');
     setLost(on ? null : control === 'on' ? 'You no longer use this page. Take over again to go on.' : 'Not taken over. Try again.');

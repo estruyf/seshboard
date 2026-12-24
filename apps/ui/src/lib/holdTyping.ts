@@ -1,8 +1,8 @@
 /**
  * Catches what you are still typing when the field you type in goes away by itself, in a field that keeps nothing.
  * Without it the rest of a password would be Seshboard's own single keys (`r` for a reply, then Enter sends it). It goes
- * once you click, press Tab or Esc, or something else takes the focus. Another app in front doesn't count: the focus
- * comes back to it.
+ * once you click, press Esc, or something else takes the focus. Tab stays in it: in a login the password comes after it.
+ * Another app in front doesn't count: the focus comes back to it.
  */
 export function holdTyping(label: string): void {
   const area = document.createElement('textarea');
@@ -15,10 +15,10 @@ export function holdTyping(label: string): void {
   area.addEventListener('input', (event) => !(event as InputEvent).isComposing && empty());
   area.addEventListener('compositionend', empty);
   area.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || event.isComposing) return;
+    if (event.isComposing || (event.key !== 'Escape' && event.key !== 'Tab')) return;
     event.preventDefault();
     event.stopPropagation();
-    area.blur();
+    if (event.key === 'Escape') area.blur();
   });
   area.addEventListener('blur', () => document.activeElement !== area && area.remove());
   document.body.append(area);
