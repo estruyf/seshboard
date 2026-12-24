@@ -24,11 +24,14 @@ interface AgentPagePanelProps {
 
 /**
  * The page the agent of a session on another computer has open there (#551), apart from the session's own Browser, whose
- * pages run here: a picture, taken when the panel opens and on Refresh. Only looking: a click here does nothing there.
+ * pages run here. It shows live. Where it can't (an older Seshboard there, a page that isn't drawn), it says why and
+ * keeps a picture, with Refresh. Only looking: a click here does nothing there.
  */
 export function AgentPagePanel({ client, computerId, sessionId, name, ready, width, onWidth, full, onFull, onClose }: AgentPagePanelProps) {
   /** The last answer: `page` is null while the agent has none open. */
   const [shown, setShown] = useState<{ page: { src: string; url: string } | null; at: number } | null>(null);
+  /** Live: every change comes by itself. `off` says why not; its reason is null while the stream is being opened. */
+  const [live, setLive] = useState<'on' | { off: string | null }>({ off: null });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const asking = useRef(false);
@@ -47,7 +50,32 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
       setBusy(false);
     }
   });
-  useEffect(() => void refresh(), [ready]);
+  const pictured = useRef(false);
+  useEffect(() => {
+    if (!ready) return;
+    const ids = { computerId, sessionId };
+    const off = client.on('computers.page', ({ line, ...of }) => {
+      if (of.computerId !== computerId || of.sessionId !== sessionId) return;
+      if ('page' in line) {
+        pictured.current = true;
+        setLive('on');
+        setError(null);
+        setShown({ page: line.page && { src: `data:image/jpeg;base64,${line.page.data}`, url: line.page.url }, at: Date.now() });
+        return;
+      }
+      setLive({ off: line.stopped });
+      // Not live from the start: one picture, as Refresh takes.
+      if (line.stopped === null || pictured.current) return;
+      pictured.current = true;
+      void refresh();
+    });
+    client.call('computers.watchPage', ids).catch((e: Error) => setLive({ off: e.message }));
+    return () => {
+      off();
+      setLive({ off: null });
+      client.call('computers.unwatchPage', ids).catch(() => {});
+    };
+  }, [client, computerId, sessionId, ready]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role=menu], [role=dialog], [role=alertdialog]')) return;
@@ -55,31 +83,34 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
     onClose();
   };
   const page = shown?.page ?? null;
+  const stopped = live === 'on' ? null : live.off;
   return (
-    <aside aria-label={`The agent's page on ${name}`} tabIndex={-1} onKeyDown={onKeyDown} className={sidePanelClass(full)} style={full ? undefined : { width }} data-agent-page-panel>
+    <aside aria-label={`The agent's page on ${name}`} tabIndex={-1} onKeyDown={onKeyDown} className={sidePanelClass(full)} style={full ? undefined : { width }} data-agent-page-panel={live === 'on' ? 'live' : ''}>
       {!full && <PanelResizeEdge width={width} onWidth={onWidth} label="Agent's page panel width" />}
       <header className="@container/toolbar flex shrink-0 items-start gap-1 px-3 pt-2.5 pb-2">
         <ScanEye size={16} aria-hidden className="mt-0.5 mr-1 shrink-0 text-remote" />
         <div className="grid min-w-0 flex-1">
           <h2 className="truncate text-ui font-semibold text-text">Agent's page</h2>
           <span className="truncate text-meta text-muted" data-agent-page-at>
-            {shown ? `From ${clockTime(shown.at, Date.now())}, on ${name}` : `On ${name}`}
+            {live === 'on' && shown ? `Live, last change ${clockTime(shown.at, Date.now())}, on ${name}` : shown ? `From ${clockTime(shown.at, Date.now())}, on ${name}` : ready && !stopped ? `Connecting to ${name}…` : `On ${name}`}
           </span>
         </div>
-        <Button variant="quiet" size="sm" icon={busy ? <LoaderCircle size={13} aria-hidden className="animate-spin" /> : <RefreshCw size={13} aria-hidden />} aria-busy={busy || undefined} disabled={!ready} onClick={() => void refresh()} data-agent-page-refresh>
+        {/* Live needs no Refresh. */}
+        {live !== 'on' && <Button variant="quiet" size="sm" icon={busy ? <LoaderCircle size={13} aria-hidden className="animate-spin" /> : <RefreshCw size={13} aria-hidden />} aria-busy={busy || undefined} disabled={!ready} onClick={() => void refresh()} data-agent-page-refresh>
           {busy ? 'Taking a picture…' : 'Refresh'}
-        </Button>
+        </Button>}
         <PanelSize full={full} onChange={onFull} />
         <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label="Close the agent's page" onClick={onClose} data-agent-page-close />
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
         {!ready && <Notice>{`${name} is not connected.`}</Notice>}
-        {error && (
+        {ready && stopped && <Notice data-agent-page-stopped>{`Not live: ${stopped}`}</Notice>}
+        {error && error !== stopped && (
           <Notice tone="error" data-agent-page-error>
             {`No new picture: ${error}`}
           </Notice>
         )}
-        {shown && !page && <Notice data-agent-page-empty>The agent has no page open in this session. Refresh once it opened one.</Notice>}
+        {shown && !page && <Notice data-agent-page-empty>{live === 'on' ? 'The agent has no page open in this session. One it opens shows here.' : 'The agent has no page open in this session. Refresh once it opened one.'}</Notice>}
         {page && (
           <>
             <p className="truncate font-mono text-meta text-muted select-text" data-tooltip={page.url} data-agent-page-url>

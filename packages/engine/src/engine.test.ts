@@ -3009,6 +3009,8 @@ describe('a session whose folder was removed', () => {
       source,
       browser: async (request) => {
         asked.push(request);
+        // Live: a picture, then the reason there is none.
+        if (typeof request.watch === 'object') return request.watch.after ? (await new Promise((r) => setTimeout(r, 20)), { text: 'No Seshboard window is open there.', error: true, frame: 2 }) : { ...answer, frame: 1 };
         return answer;
       },
     });
@@ -3029,6 +3031,17 @@ describe('a session whose folder was removed', () => {
     expect(await look()).toEqual({ picture: null });
     answer = { text: 'The browser is off there.', error: true };
     await expect(look()).rejects.toMatchObject({ message: 'The browser is off there.' });
+
+    answer = { text: '', image: { data: 'anBn', mimeType: 'image/jpeg' }, url: 'https://portal.example/apps?code=secret#token' };
+    const heard: unknown[] = [];
+    mine.client.on('computers.page', (event) => heard.push(event));
+    await mine.client.call('computers.watchPage', { computerId, sessionId: SESSION_ID });
+    await until(async () => heard.length === 2, WAIT);
+    const of = (line: unknown) => ({ computerId, sessionId: SESSION_ID, line });
+    expect(heard).toEqual([of({ page: { data: 'anBn', url: 'https://portal.example/apps' } }), of({ stopped: 'No Seshboard window is open there.' })]);
+    expect((await host.client.call('remote.status', {})).watching).toHaveLength(1);
+    await mine.client.call('computers.unwatchPage', { computerId, sessionId: SESSION_ID });
+    await until(async () => !(await host.client.call('remote.status', {})).watching?.length, WAIT);
   }, 120_000);
 
   it('sends a terminal of another computer there, and never opens or types into one here instead (#551)', async () => {

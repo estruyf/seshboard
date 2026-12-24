@@ -90,7 +90,7 @@ import { PersonaDraftSchema, PersonaIdSchema, PersonaSchema } from './personaSch
 import { PromptScope, SavedPrompt, SavedPromptId, SavedPromptInput } from './savedPromptSchema.ts';
 import { GithubIssueDetail, GithubOrigin, GithubPrDetail, GithubReason, GithubSearchResult } from './github.ts';
 import { CompanionTarget, TabMode } from './companion.ts';
-import { AgentPolicySchema, DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
+import { AgentPageLine, AgentPolicySchema, DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
 import { AGENT_LEVELS } from './agentPolicy.ts';
 import { COMPUTER_ACCESS } from './computerConstants.ts';
 import { ComputerColorSchema, ComputerEvent, ComputerMethodSchema, ComputerNameSchema, ComputerNotifySchema, ComputersStatus, ForwardedServer } from './computers.ts';
@@ -2367,6 +2367,12 @@ export const contract = {
     /** The terminals of the sessions on another computer (#551), with ids the `terminal.*` requests take (`remote:<computer>:<terminal>`). Needs Full access there. */
     'computers.terminals': { params: z.object({ computerId: z.string().min(1).max(100) }), result: z.object({ terminals: z.array(TerminalInfo) }) },
     /**
+     * Watches the page the agent of a session on another computer has open there: `computers.page` brings each picture
+     * to this window, until `computers.unwatchPage` or the window closes. A stream that is cut off starts again by itself.
+     */
+    'computers.watchPage': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId }), result: z.object({}) },
+    'computers.unwatchPage': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId }), result: z.object({}) },
+    /**
      * Continues a session in an editor's Claude Code extension: stops it here and waits for its process to exit,
      * opens its folder in the editor, then the session in the extension (it only resumes sessions of the folder
      * that's open). Refused (SESSION_BUSY_ELSEWHERE) when another Claude Code process has it open.
@@ -2698,6 +2704,8 @@ export const contract = {
     'terminals.changed': z.object({ terminals: z.array(TerminalInfo) }),
     /** The same for a computer with Full access given to this one: every terminal of its sessions, as in `computers.terminals`. */
     'computers.terminalsChanged': z.object({ computerId: z.string(), terminals: z.array(TerminalInfo) }),
+    /** For the window that watches it (`computers.watchPage`): the page as it is now, or why there is no new picture (null: the connection dropped, it is tried again). */
+    'computers.page': z.object({ computerId: z.string(), sessionId: z.string(), line: z.union([AgentPageLine, z.object({ stopped: z.null() })]) }),
     'claudeUpdate.changed': ClaudeUpdateState,
     /** Every provider check, whenever one changes or a provider's first profile is added or its last removed. */
     'providerUpdate.changed': z.object({ updates: z.array(ProviderUpdateState) }),

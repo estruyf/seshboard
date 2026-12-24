@@ -255,6 +255,11 @@ process.parentPort.on('message', (event) => {
     return;
   }
   // The smoke run's companions step: messages in a stand-in's conversation, as its agent would have written them.
+  if (data?.type === 'smokeWatching') {
+    const { sessionId } = data as { sessionId?: unknown };
+    engine.smokeWatching(typeof sessionId === 'string' ? sessionId : null);
+    return;
+  }
   if (data?.type === 'smokeLive') {
     const { sessionId, messages } = data as { sessionId?: unknown; messages?: unknown };
     if (typeof sessionId === 'string' && Array.isArray(messages)) engine.smokeLive({ sessionId, messages: messages as Parameters<typeof engine.smokeLive>[0]['messages'] });

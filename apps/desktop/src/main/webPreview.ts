@@ -250,6 +250,9 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
       const pageSession = guardPartition(partition, deps);
       if (isCanvasPartition(partition)) canvasSessions.add(pageSession);
       preferences.partition = partition;
+      // The browser's pages have a canvas of their own, as in a browser: white, or dark for a page that says it is dark.
+      // A see-through one (Electron's default) comes out black in a picture (pageStream.ts, browserShot.ts).
+      if (!isCanvasPartition(partition)) preferences.transparent = false;
       // A video's full screen stays in the panel instead of taking the window.
       preferences.disableHtmlFullscreenWindowResize = true;
     });

@@ -2513,7 +2513,7 @@
     },
     {
       "id": "feature:computers-agent-page",
-      "name": "Other computers: a picture of the page the agent has open there, once that computer shows this one its agents' pages",
+      "name": "Other computers: the page the agent has open there, live, once that computer shows this one its agents' pages",
       "page": "other-computers"
     },
     {

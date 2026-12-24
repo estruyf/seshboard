@@ -6,7 +6,9 @@ import { isBrowserSession } from './webPreview.ts';
 import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, nameScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
-import { onWhite, shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
+import { PageDebuggers } from './pageDebugger.ts';
+import { PageStream } from './pageStream.ts';
+import { shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
 
 /*
  * Browser control (docs/browser.md): the engine hands each browser tool call to main, which drives the session's
@@ -36,11 +38,37 @@ const SHOT_WIDTH = 1280;
 const SHOT_MS = 5_000;
 /** How long a page stays drawn for a screenshot, and its window awake: longer than both attempts at a hidden one. */
 const DRAWN_MS = 2 * SHOT_MS + 2_000;
+/** Someone watches from another computer: how often the agent's page is looked up again, and kept drawn. */
+const FOLLOW_MS = 2_000;
+/** The least time between two pictures they get. */
+const FRAME_MS = 100;
+/** How long to wait for the page to change before saying nothing did, and how long after the last question to stop. */
+const NEXT_MS = 10_000;
 /** How long a repaint may take before `screenshot` captures again. */
 const REPAINT_MS = 250;
 
 /** What the protocol may buffer of a page's responses for `network`, so a body can still be read after it arrived. */
 const NETWORK_BUFFER = { maxTotalBufferSize: 50 * 1024 * 1024, maxResourceBufferSize: 10 * 1024 * 1024 };
+
+const NOT_DRAWN = 'The page did not draw a picture. Its window can be minimized, or that computer locked.';
+
+/** A page someone watches from another computer. */
+interface Live {
+  /** The number of `last`, 0 before the first. */
+  frame: number;
+  last: BrowserToolResult;
+  /** When `last` came. */
+  at: number;
+  /** Questions waiting for an answer now. */
+  asking: number;
+  stream: PageStream | null;
+  startedAt: number;
+  /** The stream gave a picture. */
+  drew: boolean;
+  /** Called at each new picture or reason. */
+  heard: Set<() => void>;
+  idle?: ReturnType<typeof setTimeout>;
+}
 
 const fail = (text: string): BrowserToolResult => ({ text, error: true });
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -67,6 +95,8 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     contents.once('destroyed', () => consoles.delete(id));
   });
 
+  // Each page's one DevTools connection, for what here uses it.
+  const debuggers = new PageDebuggers();
   // `evaluate`'s last result on each page, so a long one is read on in parts without running the script again.
   const evaluated = new Map<number, { script: string; url: string; result: EvaluateResult }>();
   // `network`: each page's requests, from the first call on it (the debugger attaches then), until the page goes.
@@ -77,8 +107,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     const again = known?.stopped ? ` (it stopped listening before: ${known.stopped})` : '';
     try {
       // Someone else's debugger on the page (the person's developer tools in some versions) would clash: say so.
-      if (page.debugger.isAttached()) throw new Error('another debugger is attached to the page');
-      page.debugger.attach('1.3');
+      if (!debuggers.take(page, 'network')) throw new Error('another debugger is attached to the page');
     } catch (error) {
       return { error: `Seshboard can’t listen to this page’s requests: ${(error as Error).message}${again}. Close the page’s developer tools and try again.` };
     }
@@ -93,7 +122,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       await page.debugger.sendCommand('Network.enable', NETWORK_BUFFER);
     } catch (error) {
       networks.delete(page.id);
-      if (page.debugger.isAttached()) page.debugger.detach();
+      debuggers.give(page, 'network');
       return { error: `Seshboard can’t listen to this page’s requests: ${(error as Error).message}.` };
     }
     return { log: state.log, started: true };
@@ -181,18 +210,15 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         const image = await within(page.capturePage(), SHOT_MS);
         return image.isEmpty() ? 'empty' : image;
       }
-      // DevTools asks the page for a new frame and keeps it visible while it copies. The debugger `network` attached
-      // is used as it is; someone else's (the page's developer tools) is left alone.
-      const ours = networks.get(page.id);
-      const attached = page.debugger.isAttached();
-      if (attached && !(ours && !ours.stopped)) return 'debugger';
-      if (!attached) page.debugger.attach('1.3');
+      // DevTools asks the page for a new frame and keeps it visible while it copies. Someone else's
+      // debugger (the page's developer tools) is left alone.
+      if (!debuggers.take(page, 'screenshot')) return 'debugger';
       try {
         const shot = (await within(page.debugger.sendCommand('Page.captureScreenshot', { format: 'png', fromSurface: true }), SHOT_MS)) as { data?: string };
         const image = shot.data ? nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64')) : null;
         return image && !image.isEmpty() ? image : 'empty';
       } finally {
-        if (!attached && !page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach();
+        debuggers.give(page, 'screenshot');
       }
     } catch (error) {
       return page.isDestroyed() ? 'Frame Gone' : ((error as Error)?.message ?? String(error));
@@ -211,19 +237,14 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         continue;
       }
       const image = shot.getSize().width > SHOT_WIDTH ? shot.resize({ width: SHOT_WIDTH }) : shot;
-      const pixels = image.toBitmap();
-      onWhite(pixels);
-      return { data: nativeImage.createFromBitmap(pixels, image.getSize()).toJPEG(80).toString('base64'), mimeType: 'image/jpeg' };
+      return { data: image.toJPEG(80).toString('base64'), mimeType: 'image/jpeg' };
     }
     console.warn(`[browser] screenshot: ${errors.join(', ')} (on screen: ${place.onScreen}, window hidden: ${place.windowHidden})`);
     return { place, errors };
   };
 
-  /**
-   * Someone on another computer looks at the page a session's agent opened (docs/remote-access.md): its picture, nothing
-   * without an open page, or why there is none, in words for them. Nothing opens or moves on this screen.
-   */
-  const watch = async (sessionId: string): Promise<BrowserToolResult> => {
+  /** The page a session's agent opened, drawn wherever it is; or what someone who looks from another computer is told. */
+  const watchedPage = async (sessionId: string): Promise<{ win: BrowserWindow; page: WebContents; onScreen: boolean | null } | BrowserToolResult> => {
     if (!deps.enabled()) return fail('The browser is off there.');
     const win = deps.windowFor(sessionId);
     if (!win || win.isDestroyed()) return fail('No Seshboard window is open there.');
@@ -232,15 +253,99 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     if (found.error) return fail('Its window did not answer.');
     if (found.url === null) return { text: '' };
     const page = pageOf(win, found.contentsId);
-    if (!page) return fail('The page did not load there.');
+    return page ? { win, page, onScreen: found.onScreen ?? null } : fail('The page did not load there.');
+  };
+
+  /**
+   * Someone on another computer looks at the page a session's agent opened (docs/remote-access.md): its picture, nothing
+   * without an open page, or why there is none, in words for them. Nothing opens or moves on this screen.
+   */
+  const watch = async (sessionId: string): Promise<BrowserToolResult> => {
+    const found = await watchedPage(sessionId);
+    if (!('page' in found)) return found;
+    const { win, page } = found;
     // One that was dropped to save memory loads again first.
     if (page.isLoading()) await Promise.race([settled(page, null), wait(SHOT_MS)]);
-    const shot = await picture(win, page, found.onScreen ?? null);
-    if ('errors' in shot) return fail('The page did not draw a picture. Its window can be minimized, or that computer locked.');
+    const shot = await picture(win, page, found.onScreen);
+    if ('errors' in shot) return fail(NOT_DRAWN);
     return { text: '', image: shot, url: addressOf(page) };
   };
 
+  /** The pages watched live, by session: whoever watches the same one shares its pictures. */
+  const lives = new Map<string, Live>();
+  /** Numbers every picture and reason, so a reader's `after` stays right when watching starts over. */
+  let frames = 0;
+
+  /** Watches a session's agent's page until nobody asks any more: the tab it works in now, wherever it goes. */
+  const begin = (sessionId: string): Live => {
+    const it: Live = { frame: 0, last: { text: '' }, at: 0, asking: 0, stream: null, startedAt: 0, drew: false, heard: new Set() };
+    lives.set(sessionId, it);
+    const say = (result: BrowserToolResult) => {
+      it.last = result;
+      it.frame = ++frames;
+      it.at = Date.now();
+      for (const hear of it.heard) hear();
+    };
+    /** Something other than a picture, said once. */
+    const sayOnce = (result: BrowserToolResult) => {
+      if (!it.frame || it.last.image || it.last.text !== result.text) say(result);
+    };
+    const drop = () => {
+      it.stream?.stop();
+      it.stream = null;
+    };
+    const follow = async () => {
+      const found = await watchedPage(sessionId);
+      if (lives.get(sessionId) !== it) return;
+      if (!('page' in found)) return drop(), sayOnce(found);
+      const { page } = found;
+      if (it.stream?.page !== page || !it.stream.live) {
+        drop();
+        it.startedAt = Date.now();
+        it.drew = false;
+        it.stream = PageStream.start(page, debuggers, (data) => {
+          it.drew = true;
+          say({ text: '', image: { data, mimeType: 'image/jpeg' }, url: addressOf(page) });
+        });
+      }
+      if (!it.stream) sayOnce(fail('The page’s developer tools are open there.'));
+      else if (!it.drew && Date.now() - it.startedAt > SHOT_MS) sayOnce(fail(NOT_DRAWN));
+    };
+    void (async () => {
+      while (lives.get(sessionId) === it) {
+        await follow().catch((error: Error) => (drop(), sayOnce(fail(`The page can’t be watched: ${error.message}`))));
+        await wait(FOLLOW_MS);
+      }
+      drop();
+    })();
+    return it;
+  };
+
+  /** The next picture of that page (`WatchNext`), or the last one again when nothing changed for a while. */
+  const watchNext = async (sessionId: string, after: number): Promise<BrowserToolResult> => {
+    const it = lives.get(sessionId) ?? begin(sessionId);
+    clearTimeout(it.idle);
+    it.asking++;
+    try {
+      if (it.frame <= after || !it.frame) {
+        let hear = () => {};
+        const next = new Promise<void>((resolve) => it.heard.add((hear = resolve)));
+        await wait(Math.max(0, it.at + FRAME_MS - Date.now()));
+        if (it.frame <= after || !it.frame) {
+          it.stream?.more();
+          await within(next, NEXT_MS).catch(() => {});
+        }
+        it.heard.delete(hear);
+      }
+      return { ...it.last, frame: it.frame || after };
+    } finally {
+      it.asking--;
+      if (!it.asking && lives.get(sessionId) === it) it.idle = setTimeout(() => lives.delete(sessionId), NEXT_MS);
+    }
+  };
+
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
+    if (typeof request.watch === 'object') return watchNext(request.sessionId, request.watch.after);
     if (request.watch) return watch(request.sessionId);
     if (request.tool === 'shared_tabs' || request.tool === 'shared_script' || request.tool === 'shared_network' || 'sharedTab' in request.args) return fail('Shared tabs are only available through the browser extension.');
     if (!deps.enabled()) return blockedResult('browser-off');

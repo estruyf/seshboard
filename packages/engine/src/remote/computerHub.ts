@@ -39,6 +39,7 @@ import {
 } from '@seshboard/protocol';
 import { checkEvent, checkResult, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
+import { ComputerPages } from './computerPages.ts';
 import { ComputerTerminals, terminalHere } from './computerTerminals.ts';
 import { PortForwards } from './portForwards.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
@@ -93,6 +94,8 @@ export class ComputerHub {
   });
   /** The windows' views of terminals there (#551). */
   readonly terminals = new ComputerTerminals({ open: async (id, request) => this.linkOf(id).openStream(request) });
+  /** The windows that watch an agent's page there. */
+  readonly pages = new ComputerPages({ open: async (id, request) => this.linkOf(id).openStream(request) });
 
   constructor(private readonly options: ComputerHubOptions) {
     this.store = new ComputerStore(options.db, options.now);
@@ -115,6 +118,7 @@ export class ComputerHub {
     this.pairingAbort?.abort();
     this.forwards.stop();
     this.terminals.stop();
+    this.pages.stop();
     for (const { link } of this.links.values()) link.stop();
     this.links.clear();
   }
@@ -217,6 +221,7 @@ export class ComputerHub {
     this.links.delete(id);
     this.forwards.end(id);
     this.terminals.end(id);
+    this.pages.end(id);
     this.agentAccess.remove('out', id);
     this.readState.forget(id);
     if (this.store.remove(id)) this.changed();
@@ -432,7 +437,7 @@ export class ComputerHub {
             this.setAccess(entry, value as { access: ComputerAccess; browser?: boolean });
             if (entry.access !== 'full') this.forwards.end(computer.id);
             this.changed();
-            if (entry.access === 'full') this.terminals.retry(computer.id);
+            this.retryStreams(computer.id, entry);
           }
           this.options.onEvent({ computerId: computer.id, name, payload: value as ComputerEvent['payload'] });
         },
@@ -504,6 +509,13 @@ export class ComputerHub {
     }
   }
 
+  /** The streams that wait for that computer try now. */
+  private retryStreams(id: string, entry: LinkEntry): void {
+    if (entry.access !== 'full') return;
+    this.terminals.retry(id);
+    this.pages.retry(id);
+  }
+
   /** Asks a computer that was just connected what this one may do there (#551); `access.changed` keeps it current. */
   private async readAccess(id: string, entry: LinkEntry): Promise<void> {
     try {
@@ -511,7 +523,7 @@ export class ComputerHub {
       if (!parsed.success || this.links.get(id) !== entry || entry.state.kind !== 'connected') return;
       this.setAccess(entry, parsed.data);
       this.changed();
-      if (entry.access === 'full') this.terminals.retry(id);
+      this.retryStreams(id, entry);
     } catch (error) {
       if (this.stopped) return;
       this.options.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} what this computer may do there: ${(error as Error).message}`);

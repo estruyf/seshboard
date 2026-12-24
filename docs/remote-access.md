@@ -132,7 +132,7 @@ The prologue binds the handshake to Seshboard, the version and the mode (`switch
 
 ### Streams
 
-A `stream` socket carries raw bytes between two paired computers, next to the connection with the messages (`byteStream.ts`, #551). It is for terminals and forwarded dev servers: a large page there can't hold up a message, and each stream slows down on its own when its reader is slow.
+A `stream` socket carries raw bytes between two paired computers, next to the connection with the messages (`byteStream.ts`, #551). It is for terminals, forwarded dev servers and [the agent's page](#the-agents-page): a large page there can't hold up a message, and each stream slows down on its own when its reader is slow.
 
 - **One socket per terminal or forwarded connection**, with no multiplexing. `ComputerLink.openStream` opens one, with the same `Noise_IK` handshake and device key as a reconnect and `stream` in the prologue.
 - **The first frame each way is JSON**: what the stream is for (at most 4 KB), then `{ "ok": true }` or `{ "error": { "code", "message" } }`. Every frame after it is bytes, and an empty frame says that side has sent everything. A socket that closes before that was cut off, and its reader gets an error instead of an end.
@@ -218,16 +218,18 @@ Limits: no switching branch and no worktrees there, no git commands in the palet
 
 ### The agent's page
 
-A picture of the page a session's agent has open on another computer (#551), in a panel of its own on the rail (`AgentPagePanel.tsx`). The session's Browser is something else: its pages run on this computer.
+The page a session's agent has open on another computer (#551), live, in a panel of its own on the rail (`AgentPagePanel.tsx`). The session's Browser is something else: its pages run on this computer.
 
-- **A switch of its own.** Under Full access, in Settings › Remote on the computer that shows its pages: off by default, asked first, because that browser has your logins. It is `browser` on `remote_devices` (`DeviceStore.browser`), read for each request and once more before the picture leaves. Going back to Sessions turns it off, and a new pairing starts without it.
-- **`browser.picture`** takes a session id, never an address or a tab. The answer is a JPEG of at most 1280 pixels wide and the page's address without its query and hash, which can hold a sign-in. The log names who looked, and in which session.
+- **A switch of its own.** Under Full access, in Settings › Remote on the computer that shows its pages: off by default, asked first, because that browser has your logins. It is `browser` on `remote_devices` (`DeviceStore.browser`), read again for every picture. Turning it off ends what is being watched. Going back to Sessions turns it off, and a new pairing starts without it.
+- **Live** is a `stream` socket ([Streams](#streams)) of kind `page` for a session: JSON lines with a JPEG and the page's address, or the reason there is no picture (`AgentPageLine`). The next picture is asked for once the reader took the last one (`agentPageStream.ts`, `watchNext` in main), at most ten a second, so a slow connection skips pictures and never runs behind. A page that stands still sends nothing. On this side `ComputerPages` keeps one per window (`computers.watchPage`, `computers.page`) and opens it again when it is cut off.
+- **Whoever sits there sees it.** The session's Browser panel there says which computer sees the page (`RemoteStatus.watching`), for as long as the stream is open.
+- **`browser.picture`** is the single picture for where live doesn't work: an older Seshboard there, or a page that isn't drawn. The panel then says why it is not live, takes one, and has Refresh. It takes a session id, never an address or a tab. The answer is a JPEG of at most 1280 pixels wide and the page's address without its query and hash, which can hold a sign-in. The log names who looked or watched, and in which session.
 - **Only the tab the agent opened itself** (`watch` in `browserAgentTarget.ts`). An agent without one works in your tab in front, and that tab is never shown: the panel then says that the agent has no page open.
 - **Nothing changes on the screen there.** The panel stays closed and your tab stays in front ([Watching a page that isn't on screen](browser.md#watching-a-page-that-isnt-on-screen)). A page dropped to save memory loads again first.
-- **Only looking**, when the panel opens and on Refresh. A click on the picture does nothing.
+- **Only looking.** A click on the picture does nothing, and whatever is sent on the stream ends it.
 - **Never for an agent or a phone.**
 
-Limits: that computer needs a Seshboard window. After its window reloads or the app restarts, the agent's tab counts as yours until the agent opens a page again. A page the agent leads elsewhere, or one you sign in to in its tab, is shown like any other.
+Limits: that computer needs a Seshboard window. A picture that stands still can also mean that its screen is locked, which was not measured: the panel says when the last change came. After its window reloads or the app restarts, the agent's tab counts as yours until the agent opens a page again. A page the agent leads elsewhere, or one you sign in to in its tab, is shown like any other.
 
 ### Links
 

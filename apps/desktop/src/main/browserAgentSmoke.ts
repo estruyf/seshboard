@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { nativeImage, type BrowserWindow } from 'electron';
+import { nativeImage, webContents, type BrowserWindow } from 'electron';
 import { BLOCKED, BROWSER_TOOLS, blockedResult, toCallToolResult, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
 import { isLocalFilePage } from '@seshboard/protocol/client';
 import { waitInPage } from './pageDriver.ts';
@@ -355,6 +355,8 @@ export interface BlockedSmokeDeps extends BrowserAgentSmokeDeps {
   host(sessionId: string, state: 'idle' | 'closed'): void;
   /** Messages in its conversation, as its agent would have written them (the engine's `smokeLive`). */
   live(sessionId: string, messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string }>): void;
+  /** Says that another computer watches the session's agent's page, or that nobody does (the engine's `smokeWatching`). */
+  watched(sessionId: string | null): void;
   /** What you sent the stand-in, which the engine keeps in a file instead of sending it. */
   sent(sessionId: string): string[];
   /** The session the next steps work in, opened again at the end. */
@@ -441,6 +443,30 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     if (seen.error || !seen.image || seen.url !== url) return `a look at the hidden page from another computer: ${seen.text || seen.url}`;
     const wrongSeen = pictureWrong(seen.image.data);
     if (wrongSeen) return `the picture for another computer ${wrongSeen}`;
+    // Live, still hidden: the page at once, then as it moves, and how it ends although the reader is slow.
+    const next = (after: number) => deps.run({ sessionId, tool: 'screenshot', args: {}, watch: { after } });
+    let live = await next(0);
+    if (live.error || !live.image || live.url !== url) return `the hidden page live: ${live.text || live.url || 'no picture'}`;
+    const wrongLive = pictureWrong(live.image.data);
+    if (wrongLive) return `the live picture ${wrongLive}`;
+    const page = webContents.getAllWebContents().find((c) => c.getType() === 'webview' && c.getURL() === url)!;
+    await page.executeJavaScript("{ let n = 0; const paint = (c) => { document.body.style.background = c; }; const t = setInterval(() => { paint(++n % 2 ? 'red' : 'blue'); if (n > 15) { clearInterval(t); paint('lime'); } }, 50); } 0");
+    const cornerOf = (jpeg: string) => {
+      const image = nativeImage.createFromBuffer(Buffer.from(jpeg, 'base64'));
+      const { width, height } = image.getSize();
+      const at = (Math.floor(height * 0.9) * width + Math.floor(width * 0.9)) * 4;
+      const [b, g, r] = image.toBitmap().subarray(at, at + 3) as unknown as [number, number, number];
+      return g > 180 && b < 160 && r < 160 ? 'lime' : r > b ? 'red' : 'blue';
+    };
+    let pictures = 0;
+    let corner = '';
+    for (const until = performance.now() + 5_000; corner !== 'lime' && performance.now() < until; pictures++) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      live = await next(live.frame ?? 0);
+      corner = live.image ? cornerOf(live.image.data) : live.text;
+    }
+    if (corner !== 'lime') return `the live page did not end as the page did: ${corner} after ${pictures} pictures`;
+    await page.executeJavaScript("document.body.style.background = ''; 0");
     if (await js("!!document.querySelector('[data-current-session]')")) return 'a look from another computer opened the session';
 
     write('user', 'Check the tenant in the browser.');
@@ -490,6 +516,19 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     if ((await wasSent(BLOCKED['browser-hidden'].retry)) !== 1) return 'Show browser did not tell the agent once';
     const picture = await run('screenshot');
     if (picture.error || !picture.image) return `the picture after Show browser: ${picture.text}`;
+    // Watched live with the panel on screen, while the agent listens to the page's requests: both go on, and the panel says who looks.
+    live = await next(0);
+    const listens = await run('network');
+    if (listens.error) return `network while someone watches: ${listens.text}`;
+    await run('evaluate', { script: "document.body.style.background = 'lime'; await fetch('/?while-watched')" });
+    for (const until = performance.now() + 5_000; (!live.image || cornerOf(live.image.data) !== 'lime') && performance.now() < until; ) live = await next(live.frame ?? 0);
+    if (!live.image || cornerOf(live.image.data) !== 'lime') return `the page on screen is not live: ${live.text || 'an old picture'}`;
+    if (!(await run('network')).text.includes('while-watched')) return 'network missed a request while someone watches';
+    deps.watched(sessionId);
+    if (!(await waitInPage(win, `document.querySelector('${pane} [data-web-preview-watched]')?.innerText.includes('Smoke Mac sees')`, 3_000))) return 'the panel does not say who watches';
+    await deps.shot('browser-watched');
+    deps.watched(null);
+    if (!(await waitInPage(win, `!document.querySelector('${pane} [data-web-preview-watched]')`, 3_000))) return 'the sign stayed after the last one left';
 
     // The browser itself off: its card turns on both settings it needs.
     deps.setPrefs({ browserEnabled: false, browserControl: false });

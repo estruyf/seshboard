@@ -359,6 +359,11 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       calls.push(`agentPage ${sessionId}`);
       return { data: 'anBn', mimeType: 'image/jpeg', url: 'https://portal.example/apps' };
     },
+    // One picture, then nothing changes.
+    nextAgentPage: async (_id, after) => {
+      if (after) await new Promise((r) => setTimeout(r, 20));
+      return { at: 1, line: { page: { data: 'anBn', url: 'https://portal.example/apps' } } };
+    },
     git: (async (method: string, sessionId: string, params: object) => {
       calls.push(`${method} ${sessionId} ${JSON.stringify(params)}`);
       if (method === 'worktree.status') return worktreeStatus(repo);
@@ -981,6 +986,52 @@ describe('Remote hub', () => {
     hub.setBrowser(device, true);
     hub.revoke(device);
     expect(hub.devices.browser(device)).toBe(false);
+  });
+
+  it('shows that page live while it is turned on, and says here who watches (#551)', async () => {
+    const { hub, port, on } = await setup();
+    await on();
+    const { here, id, device } = await pairComputerHere(hub, port);
+    const lines: unknown[] = [];
+    const watch = (sessionId = SESSION) => here.pages.watch(`remote:${id}:${sessionId}`, { emit: (_name, payload) => void lines.push((payload as { line: unknown }).line), onDispose: () => {} });
+    const PAGE = { page: { data: 'anBn', url: 'https://portal.example/apps' } };
+    const last = () => lines.at(-1) as { stopped?: string | null; page?: unknown };
+
+    // Sessions only, then Full access without the switch.
+    watch();
+    await until(() => /Full access/.test(last()?.stopped ?? ''));
+    hub.setAccess(device, 'full');
+    watch();
+    await until(() => /pages its agents open/.test(last()?.stopped ?? ''));
+    expect(hub.status().watching).toEqual([]);
+
+    hub.setBrowser(device, true);
+    watch(HIDDEN);
+    await until(() => /No such session/.test(last()?.stopped ?? ''));
+    lines.length = 0;
+    watch();
+    await until(() => lines.length === 1);
+    expect(last()).toEqual(PAGE);
+    expect(hub.status().watching).toEqual([{ sessionId: SESSION, name: 'MacBook Air' }]);
+
+    // The switch off ends it at once, and no new one starts.
+    hub.setBrowser(device, false);
+    await until(() => /pages its agents open/.test(last()?.stopped ?? ''));
+    expect(hub.status().watching).toEqual([]);
+    expect(lines.filter((l) => 'page' in (l as object))).toEqual([PAGE]);
+
+    // So does losing Full access, and leaving it here.
+    hub.setBrowser(device, true);
+    watch();
+    await until(() => hub.status().watching!.length === 1);
+    hub.setAccess(device, 'sessions');
+    await until(() => hub.status().watching!.length === 0);
+    hub.setAccess(device, 'full');
+    hub.setBrowser(device, true);
+    watch();
+    await until(() => hub.status().watching!.length === 1);
+    here.pages.end(id);
+    await until(() => hub.status().watching!.length === 0);
   });
 
   it('forwards a session’s dev servers to a computer with Full access, page and WebSocket, until it loses it (#551)', async () => {
