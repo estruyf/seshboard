@@ -1965,6 +1965,7 @@ export function createEngine(options: EngineOptions): Engine {
     info: (id) => links.info(id),
     pr: orchestratorPr,
     openQuestions: (parentId, sessionId) => companions.questionsAbout(parentId, sessionId),
+    requestOf: (parentId, sessionId) => companions.requestAround(parentId, sessionId),
     catchUp: (id) => catchUpStore.get(id),
     brief: async (from, id, label) => {
       await links.warm(id);
@@ -2483,6 +2484,7 @@ export function createEngine(options: EngineOptions): Engine {
       wait: (sessionId, args) => routeWait(sessionId, args),
       reports: (sessionId, session) => orchestrator.reportsBackTo(sessionId, session),
       waitedOn: (sessionId) => orchestrator.waitedOn(sessionId),
+      workingThere: (key) => orchestrator.workingThere(key),
     },
     elsewhere: {
       start: (parentId, root, args, ask) => orchestrator.startOnFor(parentId, root, args, ask),

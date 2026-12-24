@@ -164,6 +164,7 @@ import {
   resolveRule,
   worksInChat,
   type HostState,
+  type SessionRequest,
   type ImageAttachment,
   type NamedCompanion,
   type CompanionAsk,
@@ -321,6 +322,8 @@ export interface CompanionsDeps {
     reports?(sessionId: string, session: string): boolean;
     /** Whether an agent waits for this chat's turn to end, here or on another computer. */
     waitedOn?(sessionId: string): boolean;
+    /** Whether a session on another computer (its key) works; undefined when that computer hasn't listed it yet. */
+    workingThere?(key: string): boolean | undefined;
   };
   /** A session it started was stored: its summary goes out again, with its companion (`startedByCompanion`). */
   adopted?(sessionId: string): void;
@@ -494,7 +497,11 @@ export interface RemoteAskEnd {
 const SKILL_REF = /^[\w.-]+(?::[\w.-]+)*$/;
 export class Companions {
   /** Starts that wait in the queue: which companion asked, and for what. In memory, as the orchestrator's children. */
-  private readonly items = new Map<string, { companionId: string; projectRoot: string; title: string; reportBack: boolean }>();
+  private readonly items = new Map<string, { companionId: string; projectRoot: string; title: string; reportBack: boolean; from: { key: string; excerpt: string } | null }>();
+  /** By session: the later message of yours it works for now, when that is not the one that started it (`joinRequest`). Until a restart. */
+  private readonly requests = new Map<string, string>();
+  /** Sessions it gave work whose turn end isn't handled yet: a session is idle for the seconds its catch-up is written. */
+  private readonly unheard = new Set<string>();
   /** Sessions a companion started with `report_back`: a Session update goes to it when their turns end. */
   private readonly reporting = new Set<string>();
   /** Questions whose job is neither in its computer's list nor in its Done (`remoteListed`): not looked up again until it is listed. */
@@ -1143,7 +1150,7 @@ export class Companions {
     const result = await call(chatWaitArgs(args));
     if (result.stillWorking === undefined) return result;
     const id = typeof args.session === 'string' ? args.session.trim() : '';
-    return chatWaitOver(result.stillWorking, this.reporting.has(id) || this.deps.links?.reports?.(sessionId, id) === true);
+    return chatWaitOver(result.stillWorking, this.reportsTo(sessionId, id));
   }
 
   private async runTool(companionId: string, sessionId: string, tool: string, args: Record<string, unknown>, role: boolean | 'companion' | 'look' | 'work'): Promise<OrchestratorToolResult> {
@@ -1298,7 +1305,7 @@ export class Companions {
     const hold = this.deps.hold(draft);
     if (hold) {
       const itemId = this.deps.queue(draft);
-      this.items.set(itemId, { companionId: companion.id, projectRoot: project.root, title: args.title, reportBack: args.reportBack === true });
+      this.items.set(itemId, { companionId: companion.id, projectRoot: project.root, title: args.title, reportBack: args.reportBack === true, from: this.startedFrom(companion.id) });
       return { text: `The user allowed it. "${args.title}" waits in the queue: ${hold.detail} Seshboard starts it by itself in ${project.name}. Do not start it again. Tell the user it waits in the queue, and why.${this.openQuestionsText(companion)}` };
     }
     let started: string;
@@ -2576,6 +2583,58 @@ export class Companions {
     return companion ? this.deps.store.questionsOf(companion.id).filter((q) => q.job === job).map((q) => q.question) : [];
   }
 
+  /** Whether `session`'s turn end sends the chat a Session update. */
+  private reportsTo(chatSessionId: string, session: string): boolean {
+    return this.reporting.has(session) || this.deps.links?.reports?.(chatSessionId, session) === true;
+  }
+
+  /** The message of yours a session works for: the one it was last sent on (`joinRequest`), else the one that started it. */
+  private requestKey(session: { sessionId: string; startedFrom: { key: string } | null }): string | null {
+    return this.requests.get(session.sessionId) ?? session.startedFrom?.key ?? null;
+  }
+
+  /** Whether a session's turn still has to end. One closed in the middle of a turn has no state any more: it doesn't hold the answer up. */
+  private stillRuns(sessionId: string): boolean {
+    if (parseRemoteKey(sessionId)) return this.deps.links?.workingThere?.(sessionId) ?? this.unheard.has(sessionId);
+    const status = this.deps.status(sessionId);
+    return status === 'working' || status === 'needsYou' || (this.unheard.has(sessionId) && status !== null && status !== 'failed');
+  }
+
+  /**
+   * The other sessions of the request one of a companion's sessions works for, for its Session update: so the companion
+   * knows whether it was the last one. Only those that report back count, with starts that still wait in the queue. Null
+   * for a session on its own, or any other chat's.
+   */
+  requestAround(chatSessionId: string, session: string): SessionRequest | null {
+    const companion = this.ofSession(chatSessionId);
+    const all = companion ? this.deps.store.sessionsOf(companion.id) : [];
+    const own = all.find((s) => s.sessionId === session && s.kind !== 'own');
+    const key = own && this.requestKey(own);
+    if (!companion || !key) return null;
+    const others = all.filter((s) => s.sessionId !== session && s.kind !== 'own' && this.requestKey(s) === key && this.reportsTo(chatSessionId, s.sessionId));
+    const queued = [...this.items.values()].filter((i) => i.companionId === companion.id && i.reportBack && i.from?.key === key);
+    if (!others.length && !queued.length) return null;
+    const running = others.filter((s) => this.stillRuns(s.sessionId));
+    return { running: [...running, ...queued].map((s) => ({ title: s.title })), ended: others.filter((s) => !running.includes(s)).map((s) => ({ sessionId: s.sessionId, title: s.title })) };
+  }
+
+  /**
+   * It messaged one of its sessions: the session works for your message now ("do 1 and 3"), with what else goes out for
+   * it. Not while others of its request still run: then it is a word in between, and that request's answer waits for it. Returns
+   * what takes it back, for a message that didn't go.
+   */
+  private joinRequest(chatSessionId: string, session: string): () => void {
+    const before = { heard: !this.unheard.has(session), request: this.requests.get(session) };
+    this.unheard.add(session);
+    const key = this.turnStarts.get(chatSessionId)?.key;
+    if (key && !this.requestAround(chatSessionId, session)?.running.length) this.requests.set(session, key);
+    return () => {
+      if (before.heard) this.unheard.delete(session);
+      if (before.request) this.requests.set(session, before.request);
+      else this.requests.delete(session);
+    };
+  }
+
   /**
    * You answered one of its questions: a choice, or `text` in your own words, sends it "Answer to “…”: <answer>" (about its
    * job when it has one) and the card goes; Not now and Later keep the card, under Later, until its time or until you
@@ -2669,8 +2728,9 @@ export class Companions {
    * A session it started: kept for list_sessions, the Activity and "Started by", and a link row of #419's (a session on
    * another computer has one already, from its start), which then reports back and carries its messages.
    */
-  private adopt(companionId: string, sessionId: string, projectRoot: string, title: string, reportBack: boolean, linked = false): void {
-    this.deps.store.addSession(companionId, { sessionId, projectRoot, title, lane: this.laneFor(companionId), startedFrom: this.startedFrom(companionId) });
+  private adopt(companionId: string, sessionId: string, projectRoot: string, title: string, reportBack: boolean, linked = false, from = this.startedFrom(companionId)): void {
+    this.deps.store.addSession(companionId, { sessionId, projectRoot, title, lane: this.laneFor(companionId), startedFrom: from });
+    this.unheard.add(sessionId);
     this.deps.adopted?.(sessionId);
     const chat = this.deps.store.get(companionId)?.sessionId ?? null;
     if (this.deps.links && chat) {
@@ -2692,7 +2752,7 @@ export class Companions {
     const item = this.items.get(itemId);
     if (!item) return null;
     this.items.delete(itemId);
-    if (this.deps.store.get(item.companionId)) this.adopt(item.companionId, sessionId, item.projectRoot, item.title, item.reportBack);
+    if (this.deps.store.get(item.companionId)) this.adopt(item.companionId, sessionId, item.projectRoot, item.title, item.reportBack, false, item.from);
     return item.title;
   }
 
@@ -2852,6 +2912,13 @@ export class Companions {
    */
   private async messageVia(companion: StoredCompanion, sessionId: string, args: Record<string, unknown>, links: NonNullable<CompanionsDeps['links']>): Promise<OrchestratorToolResult> {
     const id = typeof args.session === 'string' ? args.session.trim() : '';
+    // Before it goes: with `wait`, the message only returns once that turn ended.
+    const send = async (approval?: AgentMessageApproval) => {
+      const undo = started ? this.joinRequest(sessionId, id) : null;
+      const result = await links.message(sessionId, args, approval);
+      if (result.error) undo?.();
+      return result;
+    };
     const started = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === id && s.kind !== 'own');
     if (started && !this.inScope(companion, started.projectRoot)) return fail(`"${started.title}" is in a project you no longer reach. Tell the user instead.`);
     if (args.on_behalf_of_user === true) {
@@ -2870,7 +2937,7 @@ export class Companions {
       }
       const relayed = await this.relayGate(companion, sessionId, { id, title: started.title, computer }, started.projectRoot, body);
       if ('text' in relayed) return relayed;
-      return links.message(sessionId, args, relayed.approval);
+      return send(relayed.approval);
     }
     if (started) {
       const body = typeof args.text === 'string' ? args.text.trim() : '';
@@ -2884,7 +2951,7 @@ export class Companions {
       if (gate === 'blocked') return fail(blockedText(companion, 'message its sessions', 'this project'));
       if (gate === 'denied') return { text: `The user did not send it to "${started.title}". Do not ask again for it; go on.` };
     }
-    return links.message(sessionId, args);
+    return send();
   }
 
   /**
@@ -3123,6 +3190,7 @@ export class Companions {
     if (this.ofSession(sessionId)) void this.answerAsks(sessionId, ended, card).catch((error: Error) => this.deps.log('warn', `Companions: an answer did not come back: ${error.message}`));
     const end: WorkerEnd = ended === 'error' || card?.state === 'error' ? 'failed' : card?.state === 'waiting' ? 'waiting' : 'finished';
     const heard = this.waits.ended(sessionId, ended === 'stopped' ? 'stopped' : end, card);
+    this.unheard.delete(sessionId);
     const starter = this.deps.store.starterOf(sessionId);
     // Duties on a finished session (in its projects) or one of its jobs; never for its own chats.
     if (ended !== 'stopped' && !this.ofSession(sessionId) && !this.deps.store.ownerOf(sessionId)) {
@@ -3137,7 +3205,7 @@ export class Companions {
     const companion = this.deps.store.get(starter.companionId);
     if (!companion?.sessionId || ended === 'stopped' || !this.reporting.has(sessionId) || heard.has(companion.sessionId)) return;
     const pr = this.deps.pr(sessionId);
-    const update = writeSessionUpdate({ sessionId, title: starter.title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr: pr ? `#${pr.number} ${pr.state}, ${pr.url}` : null, questions: this.questionsAbout(companion.sessionId, sessionId) });
+    const update = writeSessionUpdate({ sessionId, title: starter.title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr: pr ? `#${pr.number} ${pr.state}, ${pr.url}` : null, questions: this.questionsAbout(companion.sessionId, sessionId), request: this.requestAround(companion.sessionId, sessionId) });
     this.noteTurnStart(companion.sessionId, null, '');
     void this.deps.send(companion.sessionId, this.withRelayNote(companion.sessionId, update)).catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: the update about ${sessionId} did not go: ${error.message}`));
   }
@@ -3146,6 +3214,10 @@ export class Companions {
   sessionIdChanged(from: string, to: string): void {
     this.deps.store.refresh();
     this.waits.moved(from, to);
+    const request = this.requests.get(from);
+    if (request) this.requests.set(to, request);
+    this.requests.delete(from);
+    if (this.unheard.delete(from)) this.unheard.add(to);
     this.deps.changed();
   }
 
@@ -3157,6 +3229,8 @@ export class Companions {
     const own = this.ofSession(sessionId);
     if (own) this.deps.store.setSession(own.id, null);
     this.reporting.delete(sessionId);
+    this.requests.delete(sessionId);
+    this.unheard.delete(sessionId);
     for (const companion of this.deps.store.list()) {
       for (const question of this.deps.store.questionsOf(companion.id)) if (question.job === sessionId) this.settleQuestion(companion, question, 'its job was deleted');
     }

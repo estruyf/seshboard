@@ -72,6 +72,15 @@ The chat is where you ask the next thing, so a companion answers there what take
 | GitHub Copilot | The SDK's `onPostToolUse` and `onPostToolUseFailure` hooks' `additionalContext` (`ProviderDriver.turnNotes`) |
 | OpenAI Codex, Mistral Vibe, Google Antigravity | No clean way: what steers a turn there is a message from you. The next result of one of Seshboard's own tools carries it as a last line, so a turn that only uses the agent's own tools (its shell, reading files) gets none |
 
+#### One request, one answer
+
+You keep talking to the companion: it starts the sessions, gathers what they found and comes back with one answer and a proposal. You open a session only when you want to.
+
+- **In its role text:** `COMPANION_ONE_ANSWER`, for one that hands work over (not with `COMPANION_IN_CHAT`). One request is one session unless its parts are really separate. Then each session gets its own scope and the companion tells you the split in one line. A session that already has the subject gets a message instead of a second session next to it. While others of the request run, it says only what is new, in one line or nothing. After the last one it gives one answer, combined and without repeats, with what it proposes as a numbered list. Your "do 1 and 3" goes on to the right sessions through `message_session`, or a new one.
+- **In the Session update:** a request is the message of yours that began the turn a session started in (`startedFrom`). The update's last line, which only the agent reads, names the sessions of the same request that still run, or says this was the last one and asks for the one answer (`Companions.requestAround`, `updateReply`). Only sessions that report back count. A start that waits in the queue counts as running. A session whose turn ended counts as running until its catch-up is written and its own update can go.
+- **A session it messages** for a later message of yours joins that request, unless others of its own request still run (`joinRequest`). This is kept until a restart. After one, a session is in the request that started it again.
+- **A session you stop** sends no update, as before. When you stop the last one of a request, the companion doesn't hear that it was the last: ask it for the answer.
+
 ### 3. Its name is an address
 
 - **In the app:** `@Nova` at the start of a message in any session's composer sends the message to Nova, with that session as context. The session's own agent gets nothing.
