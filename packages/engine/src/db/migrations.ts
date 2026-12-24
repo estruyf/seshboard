@@ -1747,4 +1747,8 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (session_id, device_key)
   );
   `,
+  // v124: what a paired computer may do here (#551): `sessions` as before, or `full`. A new pairing is a new row, so it starts there.
+  `
+  ALTER TABLE remote_devices ADD COLUMN access TEXT NOT NULL DEFAULT 'sessions';
+  `,
 ];

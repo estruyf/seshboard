@@ -58,6 +58,7 @@ async function otherComputer(name = 'Studio Mac') {
         'limits.arm': () => ({}),
         // Its updater, for the row in Settings › Remote there.
         'app.update.get': () => ({ update: { status: 'up-to-date', currentVersion: '9.9.9', availableVersion: null, downloadedVersion: null, downloadPercent: null, channel: 'stable', error: null, disabledReason: null, checkedAt: 1, whenIdle: false } }),
+        'access.get': () => ({ access: 'sessions' }),
         // What agents on the calling computer may do here; with its Remote key, which device it is and the way back.
         'agents.policy': ({ engineKey }: { engineKey?: string }) => ({ enabled: true, level: 'read', projects: 'all', modeCap: 'none', ...(engineKey === 'KEY-A' ? { deviceId: 'me-there', out: 'message' } : {}) }),
         'session.create': ({ projectId }: { projectId: string }) => {
@@ -159,6 +160,20 @@ describe('Other computers', () => {
     b.server.stop();
     const away = await a.until((s) => s.computers[0]?.state !== 'connected');
     expect(away.computers[0]!.update).toBeNull();
+  });
+
+  it('knows what a computer lets this one do there while it is connected, and follows its changes (#551)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers[0]?.access === 'sessions');
+    b.server.each((rpc) => rpc.emit('access.changed', { access: 'full' }));
+    await a.until((s) => s.computers[0]?.access === 'full');
+    // Gone: it may have been taken back since.
+    b.server.stop();
+    const away = await a.until((s) => s.computers[0]?.state !== 'connected');
+    expect(away.computers[0]!.access).toBeNull();
   });
 
   it('passes on only what this version can read, and says what it left out', async () => {

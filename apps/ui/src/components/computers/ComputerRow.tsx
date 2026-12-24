@@ -3,6 +3,7 @@ import { ArrowUpCircle, Bell, BellDot, BellOff, BellRing, Bot, ChevronDown, Link
 import { AGENT_LEVELS, COMPUTER_COLORS, COMPUTER_NOTIFY, type AgentLevel, type Computer, type ComputerColor, type ComputerNotify, type Contract, type RemoteSessions, type RpcClient } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
 import { useRemote } from '../../state/remoteStore.ts';
+import { AccessRow } from '../remote/AccessRow.tsx';
 import { AgentsStrip } from '../remote/AgentsStrip.tsx';
 import { applies, incomingOf } from './computerAccess.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
@@ -273,6 +274,7 @@ export function ComputerRow({
           />
         </span>
       </div>
+      <AccessRow device={device} name={name} gives={computer.access} client={client} onError={onError} />
       <div className="grid gap-1 px-4 pb-2.5 pl-11 text-meta text-muted" data-computer-access>
         <AccessLine label={`Agents here on ${name}`} theirs={computer.peer ? `${name} allows: ${AGENT_LEVEL_LABEL[computer.peer.in]}${stale}` : null} applied={applies(agents, computer.peer?.in)} mine={agents}>
           <Button

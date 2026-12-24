@@ -29,6 +29,14 @@ export const COMPUTER_NOTIFY = ['all', 'started-here', 'needs-you', 'off'] as co
 export const COMPUTER_STARTED_MAX = 200;
 export type ComputerNotify = (typeof COMPUTER_NOTIFY)[number];
 
+/**
+ * What a paired computer may do on this one (#551), set here for each: `sessions` (the default: follow and steer its
+ * sessions, what every paired device may) or `full` (also what runs or changes anything as you: a terminal, dev
+ * servers, files and git). A phone or a browser is always `sessions`.
+ */
+export const COMPUTER_ACCESS = ['sessions', 'full'] as const;
+export type ComputerAccess = (typeof COMPUTER_ACCESS)[number];
+
 /** The longest name you can give a paired computer here. */
 export const COMPUTER_NAME_MAX = 60;
 

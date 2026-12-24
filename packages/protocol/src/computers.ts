@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { COMPUTER_COLORS, COMPUTER_METHODS, COMPUTER_NAME_MAX, COMPUTER_NOTIFY } from './computerConstants.ts';
+import { COMPUTER_ACCESS, COMPUTER_COLORS, COMPUTER_METHODS, COMPUTER_NAME_MAX, COMPUTER_NOTIFY } from './computerConstants.ts';
 import { RemoteAppUpdate } from './remote.ts';
 import { AGENT_LEVELS } from './agentPolicy.ts';
 
@@ -63,6 +63,8 @@ export const Computer = z.object({
   features: z.array(z.string()),
   /** Seshboard's updater there (`REMOTE_FEATURE_UPDATE`), while connected; null before it said, or from an older version. */
   update: RemoteAppUpdate.nullable().default(null),
+  /** What this computer may do there, by that computer's own setting (`REMOTE_FEATURE_ACCESS`), while connected; null before it said, or from an older version. */
+  access: z.enum(COMPUTER_ACCESS).nullable().optional(),
   /**
    * What it said about agents (#419, `REMOTE_FEATURE_AGENTS_PEER`), kept while it is away: which of this computer's
    * paired devices it is (`deviceId`, null when it doesn't reach this one), what it lets agents here do there (`in`),

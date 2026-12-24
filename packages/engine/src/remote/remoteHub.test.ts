@@ -407,7 +407,7 @@ async function pair(hub: RemoteHub, port: number, origin = APP_ORIGIN) {
     await remote.call('hello', { client: { version: '1' } });
     return { remote, connected: again };
   };
-  return { remote, connected, reconnect };
+  return { remote, connected, reconnect, keys: phone };
 }
 
 /** Seshboard's updater as main would send it, `status` with what goes with it. */
@@ -873,6 +873,38 @@ describe('Remote hub', () => {
     // Removing the device takes its row along, so pairing it again starts from the default.
     hub.revoke(mac.id);
     expect(hub.agentAccess.get('in', mac.id)).toEqual({ level: 'start', projects: 'all', modeCap: 'none', companionWork: false, relayApprovals: false });
+  });
+
+  it('gives a paired computer Full access only when you set it, tells it at once, and forgets it with the pairing (#551)', async () => {
+    const { hub, db, port, on } = await setup();
+    await on();
+    const { keys, remote } = await pair(hub, port);
+    const id = hub.status().devices[0]!.id;
+    // A phone: sessions, and it can't get more, also when its row says so.
+    expect(hub.status().devices[0]!.access).toBeUndefined();
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(() => hub.setAccess(id, 'full')).toThrow(/Only a computer/);
+    db.prepare("UPDATE remote_devices SET access = 'full' WHERE id = ?").run(id);
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    db.prepare("UPDATE remote_devices SET access = 'sessions', kind = 'computer' WHERE id = ?").run(id);
+
+    const heard: string[] = [];
+    remote.on('access.changed', ({ access }) => heard.push(access));
+    expect(hub.status().devices[0]!.access).toBe('sessions');
+    hub.setAccess(id, 'full');
+    // The connection it already had counts too.
+    expect(await remote.call('access.get', {})).toEqual({ access: 'full' });
+    hub.setAccess(id, 'sessions');
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(heard).toEqual(['full', 'sessions']);
+
+    // Revoked with Full access: the same computer paired again starts at Sessions.
+    hub.setAccess(id, 'full');
+    hub.revoke(id);
+    expect(hub.devices.access(id)).toBe('sessions');
+    expect(() => hub.setAccess(id, 'full')).toThrow(/No such device/);
+    const again = hub.devices.add('Studio Mac', keys.publicKey, 'computer');
+    expect(hub.devices.access(again.id)).toBe('sessions');
   });
 
   it('takes a message from an agent there for a session it started here, at the Message level only (#419)', async () => {

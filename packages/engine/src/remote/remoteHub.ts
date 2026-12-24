@@ -15,6 +15,7 @@ import {
   capMode,
   type AgentNeed,
   type AgentPolicy,
+  type ComputerAccess,
   type RemoteAgentOrigin,
   type RemoteAgentPolicy,
   writeAgentMessage,
@@ -627,8 +628,8 @@ export class RemoteHub {
       tunnel: this.tunnelState,
       tools: { cloudflare: find('cloudflare') !== null, ngrok: find('ngrok') !== null, tailscale: find('tailscale') !== null },
       problem: this.problem,
-      // A computer's row says what its agents may do here (#419), with the projects to pick from.
-      devices: this.devices.list().map((d) => (d.kind === 'computer' ? { ...d, agents: this.agentAccess.get('in', d.id) } : d)),
+      // A computer's row says what it (#551) and its agents (#419) may do here, with the projects to pick from.
+      devices: this.devices.list().map((d) => (d.kind === 'computer' ? { ...d, agents: this.agentAccess.get('in', d.id), access: this.devices.access(d.id) } : d)),
       agentProjects: this.yourProjects().map((p) => ({ id: projectIdOf(p.root), name: p.name })),
       connections: this.server.list(),
       blocked: this.server.blocked(),
@@ -1332,6 +1333,16 @@ export class RemoteHub {
     if (!branches.includes(branch) && !remoteOnlyBranches(branches, remoteBranches ?? []).some((b) => b.name === branch)) throw new RpcError('NOT_FOUND', `No branch ${branch} in ${project.name}`);
     if (checkedOutElsewhere.includes(branch)) throw new RpcError('INVALID_PARAMS', `${branch} is checked out in another worktree`);
     return choice;
+  }
+
+  /** Settings › Remote: what a paired computer may do here (#551). It hears of it at once, on every connection it has. */
+  setAccess(deviceId: string, access: ComputerAccess): void {
+    const device = this.devices.list().find((d) => d.id === deviceId);
+    if (!device) throw new RpcError('NOT_FOUND', 'No such device');
+    if (!this.devices.setAccess(deviceId, access)) throw new RpcError('INVALID_PARAMS', 'Only a computer can have Full access');
+    this.log('info', `Remote: ${device.name} now has ${access === 'full' ? 'Full access' : 'access to sessions only'} here`);
+    this.server.each((rpc, id) => id === deviceId && rpc.emit('access.changed', { access }));
+    this.statusChanged();
   }
 
   /** Settings › Remote › Paired devices: what agents on a paired computer may do here (#419). */
@@ -2226,6 +2237,7 @@ export class RemoteHub {
         this.log('info', `Remote: ${device.name} turned ${what === 'triggers' ? 'all triggers' : 'all schedules'} ${on ? 'on' : off === 'hour' ? 'off for 1 hour' : off === 'tomorrow' ? 'off until tomorrow morning' : 'off until turned on'}`);
         return {};
       },
+      'access.get': () => ({ access: this.devices.access(device.id) }),
       // Only Seshboard on another paired computer, never a phone or a browser (docs/remote-access.md, the threat model).
       // Each call is in the log with that computer's name, so whoever is on this one can see who updated it.
       'app.update.get': () => {

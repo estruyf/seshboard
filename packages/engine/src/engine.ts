@@ -7982,6 +7982,10 @@ export function createEngine(options: EngineOptions): Engine {
       requireRemote().rename(deviceId, name);
       return {};
     },
+    'remote.setAccess': ({ deviceId, access }) => {
+      requireRemote().setAccess(deviceId, access);
+      return {};
+    },
     'remote.setAgents': ({ deviceId, policy }) => {
       requireRemote().setAgents(deviceId, policy);
       return {};
