@@ -4775,7 +4775,7 @@ async function runCodexStep(win: BrowserWindow): Promise<string> {
     const efforts = await menuChoices('effort');
     if (efforts.join(',') !== ',medium,high') return `New session's effort menu with Codex's mini model lists ${JSON.stringify(efforts)}`;
     const modes = await menuChoices('mode');
-    if (modes.join(',') !== 'default,acceptEdits,plan,auto') return `New session's mode menu with Codex lists ${JSON.stringify(modes)}`;
+    if (modes.join(',') !== 'default,acceptEdits,plan,auto,dontAsk') return `New session's mode menu with Codex lists ${JSON.stringify(modes)}`;
     await shot(win, 'new-session-codex.png');
     // Start: the demo's Codex refuses, and New session says so. The worktree off, so nothing is made first.
     const toggle = `document.querySelector('${nsv} [data-worktree-switch]')`;
@@ -4933,7 +4933,7 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
     const efforts = await menuChoices('effort');
     if (efforts.join(',') !== ',low,medium,high,xhigh') return `New session's effort menu with Antigravity lists ${JSON.stringify(efforts)}`;
     const modes = await menuChoices('mode');
-    if (modes.join(',') !== 'default,acceptEdits,plan,auto') return `New session's mode menu with Antigravity lists ${JSON.stringify(modes)}`;
+    if (modes.join(',') !== 'default,acceptEdits,plan,auto,dontAsk') return `New session's mode menu with Antigravity lists ${JSON.stringify(modes)}`;
     await shot(win, 'new-session-antigravity.png');
     const toggle = `document.querySelector('${nsv} [data-worktree-switch]')`;
     if (await js(`${toggle}?.getAttribute('aria-checked') === 'true'`)) await js(`${toggle}.click()`);
@@ -5077,7 +5077,7 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
     const efforts = await menuChoices('effort');
     if (efforts.join(',') !== ',low,medium,high') return `New session's effort menu with Vibe lists ${JSON.stringify(efforts)}`;
     const modes = await menuChoices('mode');
-    if (modes.join(',') !== 'default,acceptEdits,auto,bypassPermissions') return `New session's mode menu with Vibe lists ${JSON.stringify(modes)}`;
+    if (modes.join(',') !== 'default,acceptEdits,auto,dontAsk,bypassPermissions') return `New session's mode menu with Vibe lists ${JSON.stringify(modes)}`;
     await shot(win, 'new-session-vibe.png');
     const toggle = `document.querySelector('${nsv} [data-worktree-switch]')`;
     if (await js(`${toggle}?.getAttribute('aria-checked') === 'true'`)) await js(`${toggle}.click()`);
@@ -7141,6 +7141,8 @@ async function runComputerUpdateStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `${state}?.dataset.computerUpdateState === 'waiting'`, 5_000))) return `the row does not say it waits for idle (${await line()})`;
   const waiting = await line();
   if (!/updates to .+ when idle/.test(waiting)) return `the row says "${waiting}" while it waits`;
+  // The row says it waits as soon as the other computer does; its button works once the answer to the ask is back too.
+  if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-update="cancel"]')?.disabled === false`, 5_000))) return 'Cancel update stayed disabled while it waits for idle';
   await click(`${row} [data-computer-update="cancel"]`);
   if (!(await waitInPage(win, `${state}?.dataset.computerUpdateState === 'behind'`, 5_000))) return `Cancel update did not stop the wait (${await line()})`;
 

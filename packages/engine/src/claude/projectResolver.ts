@@ -20,6 +20,15 @@ export interface ProjectResolver {
 
 const CLAUDE_WORKTREE = /^(.*?)[\\/]\.claude[\\/]worktrees[\\/]([^\\/]+)/;
 
+/**
+ * The Claude Code worktree a folder is in, by its path alone. For one that was removed: while its repository is still
+ * there, `resolve` finds that repository above it and says no worktree, unless it still has the answer from before.
+ */
+export function claudeWorktreeOf(cwd: string): { root: string; name: string; path: string } | null {
+  const match = CLAUDE_WORKTREE.exec(cwd);
+  return match && { root: match[1]!, name: match[2]!, path: match[0]! };
+}
+
 function readGitFile(dotGit: string, dir: string): string | null {
   try {
     const match = /^gitdir:\s*(.+)$/m.exec(readRepoFile(dotGit, 64 * 1024));
@@ -48,7 +57,7 @@ function look(path: string, refused: () => void) {
 
 function locate(cwd: string, home: string, refused: () => void): ProjectLocation {
   // Claude Code worktrees are recognised by path, so they still group correctly after being deleted.
-  const claudeWorktree = CLAUDE_WORKTREE.exec(cwd);
+  const claudeWorktree = claudeWorktreeOf(cwd);
 
   for (let dir = cwd; ; dir = dirname(dir)) {
     // Never treat the home directory as a project root for something below it (dotfile repos).
@@ -71,11 +80,8 @@ function locate(cwd: string, home: string, refused: () => void): ProjectLocation
   }
 
   if (claudeWorktree) {
-    return {
-      root: claudeWorktree[1]!,
-      gitDir: null,
-      worktree: { name: claudeWorktree[2]!, path: claudeWorktree[0]! },
-    };
+    const { root, name, path } = claudeWorktree;
+    return { root, gitDir: null, worktree: { name, path } };
   }
   return { root: cwd, gitDir: null, worktree: null };
 }
