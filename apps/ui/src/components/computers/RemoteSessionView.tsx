@@ -493,8 +493,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   }, [working]);
   const [commitStaged] = useState(stagedCommits);
   const commitThere = async (message: string) => {
-    // The catch-up's Commit works without the panel, so the list may not be here yet.
-    const { files } = changes && !changes.error ? changes : await callComputer(client, id, 'changes.get', { sessionId: session.id });
+    // The catch-up's Commit works without the panel, and only an open panel keeps the list up to date.
+    const { files } = changesOpen && changes && !changes.error ? changes : await callComputer(client, id, 'changes.get', { sessionId: session.id });
     const result = await commitStaged(
       files.map((f) => ({ staged: f.staged ?? false })),
       (staged) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...(knowsStaged(computer) ? { staged } : {}) }),
