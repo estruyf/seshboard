@@ -5,15 +5,17 @@ import { commitNote, editsChanges, stagedCommits } from './changesThere.ts';
 const computer = (over: Partial<Computer> = {}) => ({ name: 'Studio Mac', state: 'connected', access: 'full', features: [REMOTE_FEATURE_CHANGES_EDIT], ...over }) as Computer;
 
 describe('stagedCommits', () => {
-  it('stays with staged files after an answer that never came, until one does', async () => {
+  it('takes staged files only after an answer that never came, until one does', async () => {
     const commit = stagedCommits();
     const asked: boolean[] = [];
     const answer = (staged: boolean) => (asked.push(staged), Promise.resolve());
     await commit([{ staged: false }], answer);
     await expect(commit([{ staged: true }, { staged: false }], (staged) => (asked.push(staged), Promise.reject(new Error('timed out'))))).rejects.toThrow('timed out');
     await commit([{ staged: false }], answer);
+    await expect(commit([{ staged: false }], (staged) => (asked.push(staged), Promise.reject(new Error('timed out'))))).rejects.toThrow('timed out');
     await commit([{ staged: false }], answer);
-    expect(asked).toEqual([false, true, true, false]);
+    await commit([{ staged: false }], answer);
+    expect(asked).toEqual([false, true, true, false, true, false]);
   });
 });
 

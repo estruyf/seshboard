@@ -9,15 +9,15 @@ export const knowsStaged = (computer: Access): boolean => computer.features.incl
 export const editsChanges = (computer: Access): boolean => computer.state === 'connected' && computer.access === 'full' && knowsStaged(computer);
 
 /**
- * Tells each commit there whether staged files were seen (`changes.commit`'s `staged`). After one of staged files whose
- * answer never came, the next is of staged files too, whatever the list says by then: that one may have gone through,
- * and pressing Commit again must not take the rest.
+ * Tells each commit there whether staged files were seen (`changes.commit`'s `staged`). After one whose answer never
+ * came, the next is of staged files only, whatever the list says: that one may have gone through, and pressing Commit
+ * again must not take the rest. Also when none were seen, as the list doesn't say that part of a file is staged.
  */
 export function stagedCommits() {
   let unsure = false;
   return async <T>(files: ReadonlyArray<{ staged: boolean }>, commit: (staged: boolean) => Promise<T>): Promise<T> => {
     const staged = unsure || files.some((f) => f.staged);
-    unsure = staged;
+    unsure = true;
     const result = await commit(staged);
     unsure = false;
     return result;
