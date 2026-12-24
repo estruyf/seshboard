@@ -443,6 +443,14 @@ describe('when(): git, actions, terminal, panes', () => {
     expect(groupIds(inSession({}, { terminal: { ...open, action: { running: false } } }), 'terminal')).not.toContain('stop-action');
   });
 
+  it('offers the terminal of a session on another computer only once that computer gives it', () => {
+    const there = context({ view: 'session', session: null });
+    expect(ids(there)).not.toContain('toggle-terminal');
+    const given = context({ view: 'session', session: null, terminal: { ...there.terminal, owner: 'remote:pc:s1' } });
+    expect(ids(given)).toEqual(expect.arrayContaining(['toggle-terminal', 'new-terminal-tab']));
+    expect(ids(given)).not.toEqual(expect.arrayContaining(['toggle-app-terminal']));
+  });
+
   it("offers the window's own terminal outside a session", () => {
     const home = context({ terminal: { ...context().terminal, owner: APP_TERMINAL } });
     expect(ids(home)).toEqual(expect.arrayContaining(['toggle-app-terminal', 'new-app-terminal-tab']));

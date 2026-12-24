@@ -53,6 +53,7 @@ import { turnAllAutomationOff, turnSchedulesOff, turnSchedulesOn, turnTriggersOf
 import { openActivity } from '../../state/activityStore.ts';
 import { openToSchedule } from '../../state/schedulesStore.ts';
 import { useSidebar } from '../../state/sidebarStore.ts';
+import { isRemoteRowId } from '../../state/remoteSelection.ts';
 import { openTerminal, restartTerminal, useTerminals } from '../../state/terminalsStore.ts';
 import { APP_TERMINAL, ownerSession } from '../terminal/appTerminal.ts';
 import { useThemes } from '../../state/themeStore.ts';
@@ -273,7 +274,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     toggleTerminal: () => owner && toggleTerminalPanel(owner),
     // A session's terminal with no folder yet (a companion's chat that asks for a project): the panel opens and asks.
     newTerminalTab: () =>
-      owner && (ctx.terminal.cwd === null && owner !== APP_TERMINAL ? useTerminals.getState().togglePanel(owner, true) : call('open a terminal', (c) => openTerminal(c, owner, ctx.terminal.cwd, 'shell'))),
+      owner && (ctx.terminal.cwd === null && owner !== APP_TERMINAL && !isRemoteRowId(owner) ? useTerminals.getState().togglePanel(owner, true) : call('open a terminal', (c) => openTerminal(c, owner, ctx.terminal.cwd, 'shell'))),
     toggleChanges: () => {
       const id = useSessions.getState().selectedId;
       if (id) toggleChangesPanel(id, isAskOpen(id) || isAgentsOpen(id) || isCommandsOpen(id));

@@ -432,6 +432,7 @@ export class ComputerHub {
             entry.access = (value as { access: ComputerAccess }).access;
             if (entry.access !== 'full') this.forwards.end(computer.id);
             this.changed();
+            if (entry.access === 'full') this.terminals.retry(computer.id);
           }
           this.options.onEvent({ computerId: computer.id, name, payload: value as ComputerEvent['payload'] });
         },
@@ -510,6 +511,7 @@ export class ComputerHub {
       if (!parsed.success || this.links.get(id) !== entry || entry.state.kind !== 'connected') return;
       entry.access = parsed.data.access;
       this.changed();
+      if (entry.access === 'full') this.terminals.retry(id);
     } catch (error) {
       if (this.stopped) return;
       this.options.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} what this computer may do there: ${(error as Error).message}`);

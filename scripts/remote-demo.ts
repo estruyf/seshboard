@@ -39,7 +39,7 @@ import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.t
 import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
 import { NOVA_QUESTION, NOVA_ROOT, novaTranscript } from './demo-nova.ts';
 import { VEGA, VEGA_CHAT, vega, vegaSession, vegaTranscript } from './demo-vega.ts';
-import type { SharedTerminals } from '../packages/engine/src/remote/terminalStream.ts';
+import { demoTerminals } from './demo-terminals.ts';
 import { relayThere } from '../packages/engine/src/companions/relayThere.ts';
 import { parseRemoteKey } from '../packages/engine/src/orchestrator/remoteStart.ts';
 import { ComputerHub } from '../packages/engine/src/remote/computerHub.ts';
@@ -47,7 +47,7 @@ import { VIBE_MODES } from '../packages/engine/src/providers/vibe/vibeModes.ts';
 
 const APP_URL = process.env.SESHBOARD_REMOTE_APP_URL ?? 'http://localhost:5199/remote/';
 const PORT = Number(process.env.PORT ?? 47699);
-/** For the smoke steps: a dev server a session here runs, which a computer with Full access opens on its own localhost (#551). */
+/** For the smoke steps: a dev server a session here runs, which a computer with Full access opens on its own localhost, as it uses the terminals (#551). */
 const SITE = process.env.SESHBOARD_DEMO_SERVER === '1' ? createServer((request, response) => response.setHeader('content-type', 'text/html').end(`<title>Harbor docs</title><h1>Harbor docs</h1><p>${request.url === '/limits' ? 'Rate limits' : 'Home'}</p>`)) : null;
 if (SITE) await new Promise<void>((resolve) => SITE.listen(0, '127.0.0.1', resolve));
 const SITE_URL = SITE ? `http://localhost:${(SITE.address() as AddressInfo).port}/` : null;
@@ -880,7 +880,7 @@ const hub: RemoteHub = new RemoteHub({
   readTranscript: async (sessionId) => transcript(sessionId),
   // `native`, as the engine resolves paths: on Windows the other one keeps a short name (`RUNNER~1`) in the temp folder.
   scratchpadRoots: async () => [realpathSync.native(dir)],
-  terminals: { list: () => (SITE_URL ? SESSIONS.map((s) => ({ id: `docs-${s.id}`, sessionId: s.id, kind: 'shell' as const, title: 'npm run docs', cwd: projectDir, pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: now, urls: [SITE_URL] })) : []) } as unknown as SharedTerminals,
+  terminals: demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: () => void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 1_000)) }),
   sessionFolder: () => projectDir,
   watchTranscript: (sessionId, listener) => {
     const set = watchers.get(sessionId) ?? new Set();
@@ -1192,8 +1192,8 @@ const writeLink = (link: string) => {
   renew = setTimeout(tryRenew, 60_000);
 };
 const tryRenew = () => {
-  // Not while a pairing waits for Allow.
-  if (hub.status().pairing.request) renew = setTimeout(tryRenew, 1_000);
+  // Not while a pairing waits for Allow, nor while the connection is dropped (the terminal's `drop`).
+  if (hub.status().pairing.request || !hub.status().address) renew = setTimeout(tryRenew, 1_000);
   else writeLink(hub.startPairing().url);
 };
 if (linkFile) writeLink(url);
@@ -1205,7 +1205,7 @@ const allow = setInterval(() => {
     hub.sessionsChanged();
   }
   void followElsewhere();
-  // Every Seshboard that paired may open the dev server.
+  // Every Seshboard that paired may open the dev server and use the terminals.
   if (SITE) for (const device of hub.status().devices) if (device.kind === 'computer' && device.access !== 'full') hub.setAccess(device.id, 'full');
   const asked = hub.status().pairing.request;
   if (asked) {

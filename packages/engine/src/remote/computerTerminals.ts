@@ -1,5 +1,5 @@
 import type { Duplex } from 'node:stream';
-import { setImmediate, setTimeout as delay } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
 import { RpcError, TerminalOutput, type Contract, type HandlerContext, type RemoteStreamRequest, type TerminalInfo } from '@seshboard/protocol';
 import { parseRemoteKey, remoteSessionKey } from '../orchestrator/remoteStart.ts';
 import { readLines, terminalLine } from './terminalStream.ts';
@@ -10,6 +10,8 @@ type Viewer = Pick<HandlerContext<Contract>, 'emit' | 'onDispose'>;
 interface View {
   stream: Duplex | null;
   closed: boolean;
+  /** Ends the wait before the next try. */
+  wake?: () => void;
 }
 
 export interface ComputerTerminalsOptions {
@@ -79,6 +81,11 @@ export class ComputerTerminals {
     for (const [viewer, shown] of this.views) for (const key of [...shown.keys()]) if (parseRemoteKey(key)?.computerId === computerId) this.detach(key, viewer);
   }
 
+  /** That computer can be asked again (it is back, or gives Full access): the views that wait try now. */
+  retry(computerId: string): void {
+    for (const shown of this.views.values()) for (const [key, view] of shown) if (parseRemoteKey(key)?.computerId === computerId) view.wake?.();
+  }
+
   stop(): void {
     for (const shown of this.views.values()) for (const view of shown.values()) close(view);
     this.views.clear();
@@ -122,7 +129,11 @@ export class ComputerTerminals {
     view.stream?.destroy();
     view.stream = null;
     while (!view.closed) {
-      await delay(this.options.retryMs ?? 2_000, undefined, { ref: false });
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, this.options.retryMs ?? 2_000);
+        timer.unref();
+        view.wake = () => (clearTimeout(timer), resolve());
+      });
       if (view.closed) return;
       try {
         const { replay } = await this.connect(key, view, viewer);
@@ -136,6 +147,7 @@ export class ComputerTerminals {
 
 function close(view: View): void {
   view.closed = true;
+  view.wake?.();
   view.stream?.destroy();
   view.stream = null;
 }

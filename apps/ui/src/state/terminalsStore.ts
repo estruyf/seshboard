@@ -10,6 +10,9 @@ import { ENGINE_RESTARTED_MESSAGE, panelsWithLostTerminals } from '../components
 import { runOnce } from '../lib/inFlight.ts';
 import { passFocusGate } from './focusGate.ts';
 import { secondaryWindow } from './popoutsStore.ts';
+import { useComputers } from './computersStore.ts';
+import { isRemoteRowId, parseRemoteRowId } from './remoteSelection.ts';
+import { givesTerminals, refusesTerminals } from '../components/computers/terminalThere.ts';
 
 const PANEL_KEY = 'ui.terminalPanel';
 
@@ -30,9 +33,12 @@ export interface TerminalNotice {
  * sessions). Everything kept per panel below uses that key.
  */
 interface TerminalsState {
+  /** This computer's terminals, and those of the computers in `loadedThere` (their ids and sessions start with `remote:`). */
   terminals: Map<string, TerminalInfo>;
   /** The engine's list has arrived, so "no terminals" really means none. */
   loaded: boolean;
+  /** The other computers whose list has arrived (#551): their sessions have a terminal here, also while that computer is away. */
+  loadedThere: Set<string>;
   /** Panels that are shown: each session view has its own, so it stays with the view it was opened in, and the other views share the window's. */
   openFor: Set<string>;
   /** The panel the user just opened (Terminal button, ⌘J): it starts a shell when it has no terminals. */
@@ -52,6 +58,8 @@ interface TerminalsState {
   /** Per panel. */
   notices: Map<string, TerminalNotice>;
   setTerminals(list: TerminalInfo[]): void;
+  /** The terminals of another computer; null when they can't be used from here any more. */
+  setTerminalsThere(computerId: string, list: TerminalInfo[] | null): void;
   /** A panel. No `open`: the user toggles it, and opening asks for a shell. `true`/`false`: show or hide what's there (an action's tab). */
   togglePanel(sessionId: string, open?: boolean): void;
   /** Restores the sessions whose panel was open when the app last closed. */
@@ -70,6 +78,7 @@ interface TerminalsState {
 export const useTerminals = create<TerminalsState>()((set) => ({
   terminals: new Map(),
   loaded: false,
+  loadedThere: new Set(),
   openFor: new Set(),
   shellWanted: null,
   panelHeight: PANEL_DEFAULT_HEIGHT,
@@ -79,7 +88,14 @@ export const useTerminals = create<TerminalsState>()((set) => ({
   runs: new Map(),
   active: new Map(),
   notices: new Map(),
-  setTerminals: (list) => set((s) => ({ terminals: new Map(list.map((t) => [t.id, t])), runs: trackRuns(s.runs, s.terminals, list, Date.now()), loaded: true })),
+  setTerminals: (list) => set((s) => ({ ...withList(s, list, (t) => !isRemoteRowId(t.id)), loaded: true })),
+  setTerminalsThere: (computerId, list) =>
+    set((s) => {
+      const loadedThere = new Set(s.loadedThere);
+      if (list) loadedThere.add(computerId);
+      else loadedThere.delete(computerId);
+      return { ...withList(s, list ?? [], (t) => parseRemoteRowId(t.id)?.computerId === computerId), loadedThere };
+    }),
   // Hiding the panel also ends a maximized view, so the conversation is back the next time.
   togglePanel: (sessionId, open) =>
     set((s) => {
@@ -117,6 +133,18 @@ export const useTerminals = create<TerminalsState>()((set) => ({
     }),
   setActive: (sessionId, terminalId) => set((s) => ({ active: new Map(s.active).set(sessionId, terminalId) })),
 }));
+
+/** The list with `list` in place of the terminals `replaced` picks. */
+function withList(s: TerminalsState, list: TerminalInfo[], replaced: (terminal: TerminalInfo) => boolean): Pick<TerminalsState, 'terminals' | 'runs'> {
+  const all = [...[...s.terminals.values()].filter((t) => !replaced(t)), ...list];
+  return { terminals: new Map(all.map((t) => [t.id, t])), runs: trackRuns(s.runs, s.terminals, all, Date.now()) };
+}
+
+/** The session on another computer in a pane, when its terminals can be used from here: its panel is kept under its row's id. */
+export function terminalOwnerThere(selectedId: string | null): string | null {
+  const there = selectedId ? parseRemoteRowId(selectedId) : null;
+  return there && useTerminals.getState().loadedThere.has(there.computerId) ? selectedId : null;
+}
 
 /**
  * Opens a terminal tab in a panel (a session's, or the window's own with `APP_TERMINAL`) and shows it. When it
@@ -267,7 +295,7 @@ export function useTerminalsSync(): void {
     // A new client after one that had loaded means the engine restarted, and its terminals went with it. The first
     // list from the new one says which sessions lost theirs; their panels say so instead of just showing New terminal.
     const store = useTerminals.getState();
-    let before: TerminalInfo[] | null = store.loaded ? [...store.terminals.values()] : null;
+    let before: TerminalInfo[] | null = store.loaded ? [...store.terminals.values()].filter((t) => !isRemoteRowId(t.id)) : null;
     const apply = (terminals: TerminalInfo[]) => {
       if (before) {
         for (const owner of panelsWithLostTerminals(before, terminals)) {
@@ -289,6 +317,29 @@ export function useTerminalsSync(): void {
     });
     return off;
   }, [client]);
+
+  // The terminals of the computers that give this one Full access: read when it is connected, then kept by its events.
+  const computers = useComputers((s) => s.status?.computers);
+  const giving = (computers ?? []).filter(givesTerminals).map((c) => c.id).join('\n');
+  useEffect(() => {
+    if (!client || !giving) return;
+    const ids = new Set(giving.split('\n'));
+    const set = (id: string, terminals: TerminalInfo[]) => ids.has(id) && useTerminals.getState().setTerminalsThere(id, terminals);
+    const off = client.on('computers.terminalsChanged', ({ computerId, terminals }) => set(computerId, terminals));
+    for (const id of ids) void client.call('computers.terminals', { computerId: id }).then(({ terminals }) => set(id, terminals), () => {});
+    return () => {
+      ids.clear();
+      off();
+    };
+  }, [client, giving]);
+  useEffect(() => {
+    if (!computers) return;
+    const { loadedThere, setTerminalsThere } = useTerminals.getState();
+    for (const id of loadedThere) {
+      const computer = computers.find((c) => c.id === id);
+      if (!computer || refusesTerminals(computer)) setTerminalsThere(id, null);
+    }
+  }, [computers]);
 
   // Saved by the main window only: a pop-out's smaller window would clamp the sizes it saves.
   useEffect(() => {
