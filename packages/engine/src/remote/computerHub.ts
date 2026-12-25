@@ -47,6 +47,8 @@ export interface ComputerHubOptions {
   onPaired?(computerId: string): void;
   /** This computer's Remote key, so a computer can say which of its paired devices this one is (#419). Null while Remote is off. */
   engineKey?(): string | null;
+  /** The port Remote listens on here, which no server of a session there gets (`PortForwards`). */
+  remotePort?(): number | null;
   /**
    * This app's device key, which main keeps in the system's keychain: one key for every computer it pairs with, as
    * an SSH key. Asked for only once a computer is paired or pairing starts; null when the keychain can't be used.
@@ -83,6 +85,7 @@ export class ComputerHub {
     list: (id, sessionId) => this.sessionServers(id, sessionId),
     open: (id, sessionId, port) => this.linkOf(id).openStream({ kind: 'server', sessionId, port } satisfies RemoteStreamRequest),
     log: (level, message) => this.options.log(level, message),
+    ownPort: () => this.options.remotePort?.() ?? null,
   });
 
   constructor(private readonly options: ComputerHubOptions) {
@@ -265,6 +268,10 @@ export class ComputerHub {
     return this.forwards.forward(id, sessionId);
   }
 
+  unforward(id: string, sessionId: string): void {
+    this.forwards.unforward(id, sessionId);
+  }
+
   private async sessionServers(id: string, sessionId: string): Promise<SessionServer[]> {
     const link = this.linkOf(id);
     const { current } = link;
@@ -395,6 +402,10 @@ export class ComputerHub {
             entry.access = (value as { access: ComputerAccess }).access;
             if (entry.access !== 'full') this.forwards.end(computer.id);
             this.changed();
+          }
+          if (name === 'session.idChanged') {
+            const { from, to } = value as { from: string; to: string };
+            this.forwards.move(computer.id, from, to);
           }
           this.options.onEvent({ computerId: computer.id, name, payload: value as ComputerEvent['payload'] });
         },
