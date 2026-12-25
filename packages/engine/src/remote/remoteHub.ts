@@ -1341,6 +1341,7 @@ export class RemoteHub {
     if (!device) throw new RpcError('NOT_FOUND', 'No such device');
     if (!this.devices.setAccess(deviceId, access)) throw new RpcError('INVALID_PARAMS', 'Only a computer can have Full access');
     this.log('info', `Remote: ${device.name} now has ${access === 'full' ? 'Full access' : 'access to sessions only'} here`);
+    if (access !== 'full') this.server.closeStreams(deviceId);
     this.server.each((rpc, id) => id === deviceId && rpc.emit('access.changed', { access }));
     this.statusChanged();
   }

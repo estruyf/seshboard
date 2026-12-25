@@ -90,7 +90,7 @@ Without the desktop app, `node --experimental-transform-types scripts/remote-dem
 | A paired phone does more than it should | Its own contract (`remoteContract`), validated with zod; only sessions the sidebar lists; no terminal or settings; of files only a preview of the session's own ([which files](#the-files-of-a-session)), never a write or a folder's list; Changes take a session id, never a path, and a diff only of a file the change list has; only the permission modes that still ask (`RemotePermissionMode`); commits never push; a branch to check out must be one of the project's local branches; a clone only from github.com, only while Clone from GitHub is on there, only into its Clone into folder, never over a folder that is there |
 | Something is approved from another device unseen, or by an agent | Allow on an approval card works only once every text of it was sent in full, checked on the computer too; the card is the engine's own words, never the agent's arguments; `session.respond` refuses any call made for an agent, at every level; a push about a card has no Allow |
 | A paired device installs something of its own, or restarts the computer | The `app.update.*` methods take no version, URL or file: the updater installs the newest release from Seshboard's own feed, verified as on the computer (the code signature on macOS). Only a device of kind `computer` may call them, which comes from the `Origin` it paired with (`REMOTE_DESKTOP_ORIGIN`, which a browser page can't send), so the remote app on a phone never can. Each call is logged there with the computer's name, and a notification there says who started an update. At worst a paired computer restarts Seshboard once per new release, which stops its sessions as `session.interrupt` could; on a computer other people pair with, each of them can |
-| A paired computer does more than you meant it to | What it may do here is set on this computer, per paired computer (`COMPUTER_ACCESS`): Sessions, or Full access, which asks first. A new pairing starts at Sessions, also for a computer that had Full access before it was revoked. Only a device of kind `computer` can have it. The engine reads it from the database for each request (`DeviceStore.access`), so taking it back counts for a connection that is already open. Nothing needs Full access yet: a method that does must check it itself |
+| A paired computer does more than you meant it to | What it may do here is set on this computer, per paired computer (`COMPUTER_ACCESS`): Sessions, or Full access, which asks first. A new pairing starts at Sessions, also for a computer that had Full access before it was revoked. Only a device of kind `computer` can have it. The engine reads it from the database for each request (`DeviceStore.access`), so taking it back counts for a connection that is already open. A `stream` socket ([Streams](#streams)) needs it, and losing Full access closes the open ones. No feature opens one yet |
 | A paired phone makes the engine send requests elsewhere | Push subscriptions must point at a browser push service (`isPushEndpoint`: Google, Mozilla, Apple, Microsoft) over HTTPS |
 | The push service reads notifications | Payloads are encrypted for the phone's browser (RFC 8291, `aes128gcm`) and signed with the engine's VAPID key (RFC 8292) |
 | A lost phone | **Revoke**, which closes its connections at once (also one still in its handshake); devices unused for 30 days expire |
@@ -124,11 +124,22 @@ Another computer (`computers/RemoteAttachments.tsx`) also sends files with `sess
 
 ### Framing (`remoteChannel.ts`)
 
-1. The phone's first WebSocket frame: `0x53`, the protocol version, the mode (1 pair, 2 connect), then Noise's first message.
+1. The phone's first WebSocket frame: `0x53`, the protocol version, the mode (1 pair, 2 connect, 3 stream), then Noise's first message.
 2. The engine's answer: Noise's second message.
 3. Every frame after that is one ChaCha20-Poly1305 ciphertext of up to 60,000 bytes of the RPC's text lines (`lineTransport`). The nonce is a counter that is never sent: a dropped, replayed, reordered or changed frame doesn't decrypt, and the connection closes on the first one.
 
 The prologue binds the handshake to Seshboard, the version and the mode (`switchboard-remote/1/pair`).
+
+### Streams
+
+A `stream` socket carries raw bytes between two paired computers, next to the connection with the messages (`byteStream.ts`, #551). It is for terminals and forwarded dev servers: a large page there can't hold up a message, and each stream slows down on its own when its reader is slow.
+
+- **One socket per terminal or forwarded connection**, with no multiplexing. `ComputerLink.openStream` opens one, with the same `Noise_IK` handshake and device key as a reconnect and `stream` in the prologue.
+- **The first frame each way is JSON**: what the stream is for (at most 4 KB), then `{ "ok": true }` or `{ "error": { "code", "message" } }`. Every frame after it is bytes, and an empty frame says that side has sent everything. A socket that closes before that was cut off, and its reader gets an error instead of an end.
+- **Only with `streams` in `hello`** (`REMOTE_FEATURE_STREAMS`), which a computer says once something takes them (`RemoteServerOptions.onStream`). An older Seshboard counts the handshake as a refused attempt and then makes the address wait.
+- **Only for a computer with Full access** that is connected now, at most 64 at once (`MAX_STREAMS`). Checked for each stream.
+- **They go with the connection.** Losing Full access, Revoke, a dropped connection and a new one from the same computer all close them. `RemoteServer.list()` doesn't count them, so Settings › Remote shows a computer once.
+- **Pings keep a tunnel from closing an idle stream**, but a late pong doesn't close it: a side that reads slowly answers late. The connection with the messages notices a computer that is gone.
 
 ### Links
 
@@ -165,6 +176,7 @@ WebSocket close codes: 4400 refused, 4403 unknown device (or a key for another e
 | `packages/engine/src/remote/devices.ts` | `remote_devices` (migration v24): name and public key only |
 | `packages/engine/src/remote/pairing.ts` | The one-time secret, the attempt limit, Allow or Deny |
 | `packages/engine/src/remote/remoteServer.ts` | The socket on `127.0.0.1`, the origin check, the handshakes, the backoff |
+| `packages/engine/src/remote/byteStream.ts` | Raw bytes over a socket of their own between two computers ([Streams](#streams)) |
 | `packages/engine/src/remote/tunnel.ts` | Finding, starting and reading the tunnel tools |
 | `packages/engine/src/remote/remoteView.ts` | What a phone sees: project ids and names instead of folders, prompts without the fields only the computer uses, transcripts without images |
 | `packages/engine/src/remote/remoteHub.ts` | Settings › Remote, the tunnel's lifecycle, and each remote request mapped to the engine's own functions |

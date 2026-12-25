@@ -12,10 +12,11 @@ import { concatBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils.js';
  *
  * Two patterns, both with the engine as the responder whose static key the phone knows from the QR code:
  *  - `pair`: Noise_IKpsk2_25519_ChaChaPoly_SHA256, the pairing secret from the QR code as the pre-shared key;
- *  - `connect`: Noise_IK_25519_ChaChaPoly_SHA256, a paired phone proving it holds its device key.
+ *  - `connect`: Noise_IK_25519_ChaChaPoly_SHA256, a paired phone proving it holds its device key;
+ *  - `stream`: the same as `connect`, for a socket of raw bytes from another computer next to its connection.
  */
 
-export type HandshakeMode = 'pair' | 'connect';
+export type HandshakeMode = 'pair' | 'connect' | 'stream';
 
 export interface KeyPair {
   publicKey: Uint8Array;
@@ -32,6 +33,7 @@ const TAG_LENGTH = 16;
 const PROTOCOL_NAMES: Record<HandshakeMode, string> = {
   pair: 'Noise_IKpsk2_25519_ChaChaPoly_SHA256',
   connect: 'Noise_IK_25519_ChaChaPoly_SHA256',
+  stream: 'Noise_IK_25519_ChaChaPoly_SHA256',
 };
 
 /** Binds the handshake to Seshboard, the protocol version and the mode, so a message can't be reused across them. */
@@ -195,7 +197,7 @@ function readSlice(message: Uint8Array, at: number, length: number): Uint8Array 
 }
 
 function checkPsk(mode: HandshakeMode, psk: Uint8Array | undefined): Uint8Array | null {
-  if (mode === 'connect') return null;
+  if (mode !== 'pair') return null;
   if (!psk || psk.length !== KEY_LENGTH) throw new NoiseError('Pairing needs a 32-byte secret');
   return psk;
 }
