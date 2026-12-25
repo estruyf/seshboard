@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
-import { toBase64Url } from '@seshboard/protocol';
+import { toBase64Url, type ComputerAccess } from '@seshboard/protocol';
 
 /**
  * What a paired device is, for its icon in Settings › Remote: a phone's browser, a computer's browser, or Seshboard
@@ -47,7 +47,7 @@ interface Row {
  * key is refused, and can't be paired again by accident under its old id) but leaves the list.
  */
 export class DeviceStore {
-  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'touch' | 'rename' | 'revoke' | 'retireKey', StatementSync>;
+  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'touch' | 'rename' | 'access' | 'setAccess' | 'revoke' | 'retireKey', StatementSync>;
 
   constructor(
     db: DatabaseSync,
@@ -59,6 +59,8 @@ export class DeviceStore {
       insert: db.prepare('INSERT INTO remote_devices (id, name, kind, public_key, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL)'),
       touch: db.prepare('UPDATE remote_devices SET last_seen_at = ?, last_address = COALESCE(?, last_address) WHERE id = ? AND revoked_at IS NULL'),
       rename: db.prepare('UPDATE remote_devices SET name = ? WHERE id = ? AND revoked_at IS NULL'),
+      access: db.prepare('SELECT access FROM remote_devices WHERE id = ? AND kind = ? AND revoked_at IS NULL'),
+      setAccess: db.prepare('UPDATE remote_devices SET access = ? WHERE id = ? AND kind = ? AND revoked_at IS NULL'),
       revoke: db.prepare('UPDATE remote_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL'),
       retireKey: db.prepare("UPDATE remote_devices SET public_key = public_key || ':revoked:' || id WHERE id = ?"),
     };
@@ -106,6 +108,20 @@ export class DeviceStore {
   /** True when the device is paired and now has this name. */
   rename(id: string, name: string): boolean {
     return Number(this.statements.rename.run(name, id).changes) > 0;
+  }
+
+  /**
+   * What a device may do here (#551), read each time: a connection outlives a change, so it is not on `RemoteDevice`.
+   * Anything but a paired computer someone gave Full access is `sessions`.
+   */
+  access(id: string): ComputerAccess {
+    const row = this.statements.access.get(id, 'computer') as { access: string } | undefined;
+    return row?.access === 'full' ? 'full' : 'sessions';
+  }
+
+  /** True when the device is a paired computer and now has this access. */
+  setAccess(id: string, access: ComputerAccess): boolean {
+    return Number(this.statements.setAccess.run(access, id, 'computer').changes) > 0;
   }
 
   /** True when the device was paired and is now revoked. */

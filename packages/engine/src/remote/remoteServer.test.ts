@@ -155,6 +155,7 @@ async function setup(options: { backoff?: Backoff; onBlocked?: () => void } = {}
       'app.update.check': () => ({}),
       'app.update.install': () => ({}),
       'app.update.cancel': () => ({}),
+      'access.get': () => ({ access: 'sessions' as const }),
     }),
   });
   const { port } = await server.start(0);
@@ -187,7 +188,7 @@ describe('Remote server', () => {
 
     const { frames, session } = await handshake(env.port, 'connect', phone, env.identity.publicKey);
     const remote = client<RemoteContract>(frames, session!);
-    expect(await remote.call('hello', { client: { version: '1' } })).toEqual({ app: { version: '1.2.3' }, device: { id: deviceId, name: "Elio's iPhone" }, computer: { name: "Elio's iMac" }, features: ['attachments', 'usage.tokens', 'activity.range', 'branches', 'worktree.base', 'session.markUnread', 'session.setFlags.stop', 'push.vapid', 'push.away', 'projects.clone', 'costs', 'limits', 'pipelines', 'session.queue.sendNow', 'session.send.attachmentsOnly', 'theme', 'sessions.startedBy', 'session.setMine', 'app.update', 'sessions.archived', 'files.read', 'files.project', 'session.commands', 'session.queue.move', 'session.orchestrator', 'automation', 'agents', 'agents.messages', 'agents.links', 'pair.back', 'agents.peer', 'providers.effort', 'approval.choices', 'approval.cards', 'elicitation.forms', 'agents.read-started', 'agents.relay-approval', 'session.send.reopens'], appIcon: 'graphite' });
+    expect(await remote.call('hello', { client: { version: '1' } })).toEqual({ app: { version: '1.2.3' }, device: { id: deviceId, name: "Elio's iPhone" }, computer: { name: "Elio's iMac" }, features: ['access', 'attachments', 'usage.tokens', 'activity.range', 'branches', 'worktree.base', 'session.markUnread', 'session.setFlags.stop', 'push.vapid', 'push.away', 'projects.clone', 'costs', 'limits', 'pipelines', 'session.queue.sendNow', 'session.send.attachmentsOnly', 'theme', 'sessions.startedBy', 'session.setMine', 'app.update', 'sessions.archived', 'files.read', 'files.project', 'session.commands', 'session.queue.move', 'session.orchestrator', 'automation', 'agents', 'agents.messages', 'agents.links', 'pair.back', 'agents.peer', 'providers.effort', 'approval.choices', 'approval.cards', 'elicitation.forms', 'agents.read-started', 'agents.relay-approval', 'session.send.reopens'], appIcon: 'graphite' });
     expect((await remote.call('sessions.list', {})).prompts[0]!.input).toEqual({ command: "Elio's iPhone" });
     expect(env.server.list()).toMatchObject([{ deviceId, name: "Elio's iPhone" }]);
     await expect(remote.call('session.create', { projectId: '0123456789abcdef', prompt: 'hi' })).rejects.toMatchObject({ code: 'NOT_FOUND' });

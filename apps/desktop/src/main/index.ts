@@ -6520,7 +6520,8 @@ async function checkClaudeUpdates(win: BrowserWindow): Promise<string> {
  * Settings › Remote: with Remote off and nothing paired, the three setup steps; then My own address and Turn on
  * Remote, and the status card (Running, or the port in use when another Seshboard has it, fixed with Use port …);
  * Change… and Advanced open; a made-up device (written straight into the throwaway profile's cache, so no phone is
- * needed) is renamed in place, and its Revoke asks first and Escape cancels. Remote is turned off again.
+ * needed) is renamed in place, and its Revoke asks first and Escape cancels. A made-up computer gets Full access,
+ * which asks first, goes back to Sessions without asking, and is revoked (#551). Remote is turned off again.
  */
 async function runRemoteSettingsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -6538,7 +6539,9 @@ async function runRemoteSettingsStep(win: BrowserWindow): Promise<string> {
   // A paired device, made up: only its row is needed, never a connection.
   const db = new DatabaseSync(join(app.getPath('userData'), 'cache.sqlite'));
   try {
-    db.prepare('INSERT OR REPLACE INTO remote_devices (id, name, kind, public_key, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL)').run('smoke-device', 'Smoke phone', 'phone', `smoke-${Date.now()}`, Date.now() - 3 * 86_400_000, Date.now() - 6 * 3_600_000);
+    const insert = db.prepare('INSERT OR REPLACE INTO remote_devices (id, name, kind, public_key, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL)');
+    insert.run('smoke-device', 'Smoke phone', 'phone', `smoke-${Date.now()}`, Date.now() - 3 * 86_400_000, Date.now() - 6 * 3_600_000);
+    insert.run('smoke-computer', 'Smoke Mac', 'computer', `smoke-computer-${Date.now()}`, Date.now() - 3 * 86_400_000, Date.now() - 6 * 3_600_000);
   } finally {
     db.close();
   }
@@ -6576,9 +6579,33 @@ async function runRemoteSettingsStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, "!document.querySelector('[data-confirm-strip]') && document.activeElement?.matches('[data-remote-revoke]')", 3_000))) return "Escape did not cancel Revoke and give focus back to the row's Revoke";
   if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) return 'Escape in the confirm closed Settings';
 
+  // What a paired computer may do here: only a computer has it, Full access asks first, going back doesn't.
+  const mac = '[data-remote-device="smoke-computer"]';
+  if (await js("Boolean(document.querySelector('[data-remote-device=\"smoke-device\"] [data-remote-access]'))")) return 'a phone has the access menu';
+  if (!(await waitInPage(win, `document.querySelector('${mac} [data-remote-access="sessions"]')`, 3_000))) return 'a paired computer does not start at Sessions';
+  const pickAccess = async (access: string) => {
+    await click(`${mac} [data-remote-access]`);
+    if (!(await waitInPage(win, `document.querySelector('[role=menu] [data-remote-access-option="${access}"]')`, 3_000))) return false;
+    if (access === 'full') await shot(win, 'remote-access-menu.png');
+    await click(`[role=menu] [data-remote-access-option="${access}"]`);
+    return true;
+  };
+  if (!(await pickAccess('full'))) return 'the access menu has no Full access';
+  if (!(await waitInPage(win, `document.activeElement?.closest('${mac} [data-confirm-strip]')`, 3_000))) return 'Full access did not ask first with Cancel focused';
+  await shot(win, 'remote-access-confirm.png');
+  if (!(await js(`Boolean(document.querySelector('${mac} [data-remote-access="sessions"]'))`))) return 'Full access was given before it was confirmed';
+  await click(`${mac} [data-confirm]`);
+  if (!(await waitInPage(win, `document.querySelector('${mac} [data-remote-access="full"]') && !document.querySelector('[data-confirm-strip]')`, 5_000))) return 'Full access did not stick after the confirm';
+  if (!(await pickAccess('sessions'))) return 'the access menu has no Sessions';
+  if (!(await waitInPage(win, `document.querySelector('${mac} [data-remote-access="sessions"]')`, 5_000))) return 'Sessions did not take Full access back at once';
+  await click(`${mac} [data-remote-revoke]`);
+  await waitInPage(win, `document.querySelector('${mac} [data-confirm]')`, 3_000);
+  await click(`${mac} [data-confirm]`);
+  if (!(await waitInPage(win, `!document.querySelector('${mac}')`, 5_000))) return 'the made-up computer did not go after Revoke';
+
   await click('[data-remote-enabled]');
   if (!(await waitInPage(win, "document.querySelector('[data-remote-off-card]')", 5_000))) return 'turned off with a paired device, the page did not say Remote is off';
-  return `ok: three steps, status card "${title}", Change… and Advanced (with Show log) opened, device renamed, Revoke asked and Escape cancelled, turned off`;
+  return `ok: three steps, status card "${title}", Change… and Advanced (with Show log) opened, device renamed, Revoke asked and Escape cancelled, a computer’s Full access asked first and Sessions took it back, turned off`;
 }
 
 /**
@@ -7196,6 +7223,7 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
   const row = '[data-computer][data-computer-state="connected"]';
   if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="start"]')`, 20_000))) return `the computer’s row does not say agents may start there: ${await js(`document.querySelector('${row}')?.innerText.replace(/\\s+/g, ' ').slice(0, 200) ?? 'not connected'`)}`;
   const result = await (async () => {
+    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-gives="sessions"]')`, 5_000))) return 'the row does not say what that computer lets this one do (#551)';
     await click(`${row} [data-computer-agents]`);
     if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-agents-option=\"read\"]')", 3_000))) return 'the Agents menu has no Read';
     const options = (await js("[...document.querySelectorAll('[role=menu] [data-computer-agents-option]')].map((el) => el.dataset.computerAgentsOption).join(', ')")) as string;
@@ -22662,7 +22690,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('sync: profiles on each device, a schedule that waits for one, a new match', () => runSyncProfilesStep(win), { timeoutMs: 120_000 });
   await step('sync: shared, own or off (the table, Own and back, copy from another device, joining)', () => runSyncLinesStep(win), { timeoutMs: 120_000 });
   await step('sync: restart banner on a running session', () => runSyncRestartStep(win), { timeoutMs: 120_000 });
-  await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
+  await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device, a computer’s access', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
   await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 60_000 });
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });

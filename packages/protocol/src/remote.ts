@@ -7,6 +7,7 @@ import { CompanionStatus } from './companion.ts';
 import { ActivityDay, RemoteActivityEntry } from './activity.ts';
 import { CatchUp } from './catchUp.ts';
 import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
+import { COMPUTER_ACCESS } from './computerConstants.ts';
 import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
 import { ChangedFile } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
@@ -807,6 +808,9 @@ export const RemoteAutomation = z.object({
 });
 export type RemoteAutomation = z.infer<typeof RemoteAutomation>;
 
+/** What the asking computer may do there. A level this version doesn't know (from a newer one) reads as the least. */
+const ReadAccess = z.enum(COMPUTER_ACCESS).catch('sessions');
+
 export const remoteContract = {
   requests: {
     /** The first request on a connection, after the handshake. */
@@ -1239,6 +1243,11 @@ export const remoteContract = {
     /** Whether the app is on this device's screen now: no push while it is. Sent after hello and on each change. */
     'device.visibility': { params: z.object({ visible: z.boolean() }), result: z.object({}) },
     /**
+     * What the calling computer may do here (`COMPUTER_ACCESS`), as Settings › Remote sets it on this one; always
+     * `sessions` for a phone or a browser. `access.changed` follows each change. With `REMOTE_FEATURE_ACCESS`.
+     */
+    'access.get': { params: z.object({}), result: z.object({ access: ReadAccess }) },
+    /**
      * Seshboard's updater there, for Seshboard on another paired computer; null where it can't be asked (a computer
      * without the app's main process). With `REMOTE_FEATURE_UPDATE`. The `app.update.*` methods answer FORBIDDEN to a
      * phone or a browser: only another computer may update this one, and each call is logged there with its name.
@@ -1352,6 +1361,8 @@ export const remoteContract = {
     'theme.changed': RemoteTheme,
     /** Seshboard's updater there moved on (`app.update.get`); to paired computers only. */
     'app.update.changed': RemoteAppUpdate,
+    /** What the paired computer that gets this may do here changed (`access.get`); to that computer only. */
+    'access.changed': z.object({ access: ReadAccess }),
   },
 } as const satisfies ContractShape;
 export type RemoteContract = typeof remoteContract;
@@ -1446,7 +1457,7 @@ export const RemoteStatus = z.object({
     ])
     .nullable(),
   /** Paired devices: phones, browsers on a computer, and Seshboard on other computers. */
-  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable(), /** A computer's: what its agents may do here (#419). */ agents: AgentPolicySchema.optional() })),
+  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable(), /** A computer's: what its agents may do here (#419). */ agents: AgentPolicySchema.optional(), /** A computer's: what it may do here (#551). */ access: z.enum(COMPUTER_ACCESS).optional() })),
   /** The projects you added, by the ids a paired computer knows them by, for a computer's agents' projects (#419). */
   agentProjects: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
   connections: z.array(z.object({ deviceId: z.string(), name: z.string(), since: z.number() })),

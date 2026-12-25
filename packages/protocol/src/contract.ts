@@ -92,6 +92,7 @@ import { GithubIssueDetail, GithubOrigin, GithubPrDetail, GithubReason, GithubSe
 import { CompanionTarget, TabMode } from './companion.ts';
 import { AgentPolicySchema, DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
 import { AGENT_LEVELS } from './agentPolicy.ts';
+import { COMPUTER_ACCESS } from './computerConstants.ts';
 import { ComputerColorSchema, ComputerEvent, ComputerMethodSchema, ComputerNameSchema, ComputerNotifySchema, ComputersStatus } from './computers.ts';
 import { ClonePlan, CloneProgress, CloneSettings } from './clone.ts';
 import { CONTINUE_EDITORS } from './companionConstants.ts';
@@ -2308,6 +2309,8 @@ export const contract = {
     'remote.rename': { params: z.object({ deviceId: z.string().min(1).max(100), name: DeviceName }), result: z.object({}) },
     /** The theme the app shows now, resolved, for paired phones that look like this computer (`theme.get` there). */
     'remote.setTheme': { params: RemoteTheme, result: z.object({}) },
+    /** What a paired computer may do here (#551, `COMPUTER_ACCESS`); refused for a phone or a browser. That computer hears of it at once. */
+    'remote.setAccess': { params: z.object({ deviceId: z.string().min(1).max(100), access: z.enum(COMPUTER_ACCESS) }), result: z.object({}) },
     /** What agents on a paired computer may do here (#419): its level, projects and highest mode. */
     'remote.setAgents': { params: z.object({ deviceId: z.string().min(1).max(100), policy: AgentPolicySchema }), result: z.object({}) },
 

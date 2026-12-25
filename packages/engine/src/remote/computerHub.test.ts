@@ -36,6 +36,7 @@ async function otherComputer(name = 'Studio Mac') {
   const devices = new DeviceStore(db);
   let onRequest: (state: PairingState) => void = () => {};
   let created = 0;
+  let accessFails = 0;
   const mine: string[] = [];
   const pairing = new Pairing((state) => state.request && onRequest(state));
   const server = new RemoteServer({
@@ -58,6 +59,10 @@ async function otherComputer(name = 'Studio Mac') {
         'limits.arm': () => ({}),
         // Its updater, for the row in Settings › Remote there.
         'app.update.get': () => ({ update: { status: 'up-to-date', currentVersion: '9.9.9', availableVersion: null, downloadedVersion: null, downloadPercent: null, channel: 'stable', error: null, disabledReason: null, checkedAt: 1, whenIdle: false } }),
+        'access.get': () => {
+          if (accessFails-- > 0) throw new RpcError('TIMEOUT', 'No answer');
+          return { access: 'sessions' };
+        },
         // What agents on the calling computer may do here; with its Remote key, which device it is and the way back.
         'agents.policy': ({ engineKey }: { engineKey?: string }) => ({ enabled: true, level: 'read', projects: 'all', modeCap: 'none', ...(engineKey === 'KEY-A' ? { deviceId: 'me-there', out: 'message' } : {}) }),
         'session.create': ({ projectId }: { projectId: string }) => {
@@ -79,6 +84,8 @@ async function otherComputer(name = 'Studio Mac') {
     devices,
     pairing,
     address,
+    /** The next `times` asks for what a computer may do here go wrong. */
+    failAccess: (times: number) => (accessFails = times),
     pairLink: () => `https://switchboard.example/remote/#${remoteLinkFragment({ kind: 'pair', enginePublicKey: identity.publicKey, secret: pairing.start().secret, address })}`,
     connectLink: (at = address) => `https://switchboard.example/remote/#${remoteLinkFragment({ kind: 'connect', enginePublicKey: identity.publicKey, address: at })}`,
     answerNext: (allow: boolean) => (onRequest = (state) => pairing.decide(state.request!.id, allow)),
@@ -101,7 +108,7 @@ function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engin
   const statuses: ComputersStatus[] = [];
   const events: ComputerEvent[] = [];
   const paired: string[] = [];
-  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), engineKey: () => engineKey, log: () => {} });
+  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', accessRetryMs: 20, onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), engineKey: () => engineKey, log: () => {} });
   cleanups.push(() => hub.stop());
   const until = async (test: (status: ComputersStatus) => boolean, ms = 5_000): Promise<ComputersStatus> => {
     const end = Date.now() + ms;
@@ -116,6 +123,15 @@ function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engin
 }
 
 describe('Other computers', () => {
+  it('asks again what it may do there when the answer did not come', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.failAccess(2);
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers[0]?.access === 'sessions');
+  });
+
   it('pairs with another computer after Allow there, connects, and passes requests and events on', async () => {
     const b = await otherComputer();
     const a = thisComputer();
@@ -159,6 +175,23 @@ describe('Other computers', () => {
     b.server.stop();
     const away = await a.until((s) => s.computers[0]?.state !== 'connected');
     expect(away.computers[0]!.update).toBeNull();
+  });
+
+  it('knows what a computer lets this one do there while it is connected, and follows its changes (#551)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers[0]?.access === 'sessions');
+    b.server.each((rpc) => rpc.emit('access.changed', { access: 'full' }));
+    await a.until((s) => s.computers[0]?.access === 'full');
+    // A level from a newer version there reads as the least.
+    b.server.each((rpc) => rpc.emit('access.changed', { access: 'everything' as never }));
+    await a.until((s) => s.computers[0]?.access === 'sessions');
+    // Gone: it may have been taken back since.
+    b.server.stop();
+    const away = await a.until((s) => s.computers[0]?.state !== 'connected');
+    expect(away.computers[0]!.access).toBeNull();
   });
 
   it('passes on only what this version can read, and says what it left out', async () => {

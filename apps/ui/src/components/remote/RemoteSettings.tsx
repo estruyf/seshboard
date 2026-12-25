@@ -14,6 +14,7 @@ import { useRemote } from '../../state/remoteStore.ts';
 import { useFlash } from '../ui/useFlash.ts';
 import { LinkDialog, PairDialog } from './PairDialog.tsx';
 import { ConfirmStrip, ConnectedNow, ListRow, RenameField } from './RemoteRows.tsx';
+import { AccessRow } from './AccessRow.tsx';
 import { AgentsStrip } from './AgentsStrip.tsx';
 import { useComputers } from '../../state/computersStore.ts';
 import { joinedDevices } from '../computers/computerAccess.ts';
@@ -396,27 +397,30 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                   </>
                 }
                 confirm={
-                  revoking === device.id ? (
-                    <ConfirmStrip
-                      question={`Revoke ${device.name}? It disconnects now and has to pair again.`}
-                      action="Revoke"
-                      returnTo={returnTo}
-                      onCancel={() => setRevoking(null)}
-                      onConfirm={() => {
-                        setRevoking(null);
-                        void client?.call('remote.revoke', { deviceId: device.id }).catch((e: Error) => onError(e.message));
-                      }}
-                    />
-                  ) : agentsOf === device.id && device.agents ? (
-                    <AgentsStrip
-                      name={device.name}
-                      policy={device.agents}
-                      projects={status.agentProjects ?? []}
-                      enabled={status.settings.agents !== false}
-                      onChange={(policy) => void client?.call('remote.setAgents', { deviceId: device.id, policy }).catch((e: Error) => onError(e.message))}
-                      onClose={() => setAgentsOf(null)}
-                    />
-                  ) : null
+                  <>
+                    <AccessRow device={device} name={device.name} client={client} onError={onError} />
+                    {revoking === device.id ? (
+                      <ConfirmStrip
+                        question={`Revoke ${device.name}? It disconnects now and has to pair again.`}
+                        action="Revoke"
+                        returnTo={returnTo}
+                        onCancel={() => setRevoking(null)}
+                        onConfirm={() => {
+                          setRevoking(null);
+                          void client?.call('remote.revoke', { deviceId: device.id }).catch((e: Error) => onError(e.message));
+                        }}
+                      />
+                    ) : agentsOf === device.id && device.agents ? (
+                      <AgentsStrip
+                        name={device.name}
+                        policy={device.agents}
+                        projects={status.agentProjects ?? []}
+                        enabled={status.settings.agents !== false}
+                        onChange={(policy) => void client?.call('remote.setAgents', { deviceId: device.id, policy }).catch((e: Error) => onError(e.message))}
+                        onClose={() => setAgentsOf(null)}
+                      />
+                    ) : null}
+                  </>
                 }
               />
             );
