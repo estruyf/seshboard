@@ -345,7 +345,9 @@ export async function runNavRailPeekStep(win: BrowserWindow, deps: NavRailSmoke)
     const at = (await js(win, `(() => { const r = ${item('sessions')}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
     // On the Windows runners the pointer now and then doesn't stay on the button: it goes away and rests there again.
     let shown = false;
-    for (let attempt = 0; attempt < 3 && !shown; attempt++) {
+    let tries = 0;
+    while (tries < 3 && !shown) {
+      tries++;
       await away();
       win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
       shown = await waitInPage(win, `${peek}?.getAttribute('role') === 'dialog' && ${peek}.getAttribute('aria-label') === 'Sessions'`, 2_000);
@@ -373,7 +375,7 @@ export async function runNavRailPeekStep(win: BrowserWindow, deps: NavRailSmoke)
     if (!(await waitInPage(win, `${peek} && ${peek}.contains(document.activeElement)`, 3_000))) return '→ on Sessions did not open the peek with the focus in it';
     press(win, 'Escape');
     if (!(await waitInPage(win, `!${peek} && document.activeElement === ${item('sessions')}`, 3_000))) return 'Escape did not close the peek and give the focus back to Sessions';
-    return `ok: resting on Sessions showed ${rows} rows, ${opened}, → opened it from the keys and Escape closed it`;
+    return `ok: resting on Sessions showed ${rows} rows${tries > 1 ? ` (at try ${tries})` : ''}, ${opened}, → opened it from the keys and Escape closed it`;
   } finally {
     await away();
     await panelTo(win, 'open');
