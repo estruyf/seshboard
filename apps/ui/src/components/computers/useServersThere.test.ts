@@ -27,4 +27,14 @@ describe('a server from another computer opened in an empty tab', () => {
     showInEmptyTab(tab, 'http://localhost:4000/');
     expect(urls()).toEqual(['http://localhost:3000/']);
   });
+
+  it('loads behind the tab you went to meanwhile', () => {
+    web().open(OWNER);
+    const tab = web().active.get(OWNER)!;
+    const other = web().openTab(OWNER, 'http://localhost:5000/');
+    showInEmptyTab(tab, 'http://localhost:3000/');
+    expect(urls().sort()).toEqual(['http://localhost:3000/', 'http://localhost:5000/']);
+    expect(web().tabs.find((t) => t.id === tab)!.title).toBe('http://localhost:3000/');
+    expect(web().active.get(OWNER)).toBe(other);
+  });
 });
