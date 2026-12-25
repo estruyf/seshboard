@@ -11,7 +11,7 @@ import { CompanionActivityBar, CompanionActivitySheet, CompanionNotesSheet, Rena
 import { companionLine, companionOwning, companionPanelView, companionStarting, listCompanions, withCompanionAsks } from '../lib/companions.ts';
 import { asksSomething, catchUpView, commitTitle, showsCatchUp } from '../lib/catchUp.ts';
 import { useCatchUpFirst } from '../lib/catchUpChoice.ts';
-import { clearDraft, loadDraft, saveDraft, type DraftKey } from '../lib/drafts.ts';
+import { loadDraft, saveDraft, type DraftKey } from '../lib/drafts.ts';
 import { transcriptItems, type TranscriptItem } from '../lib/steps.ts';
 import { appendMessages, applyStream, applyUpdate, NOT_STREAMING, prependMessages, resultsByCall, type Streaming } from '../lib/transcript.ts';
 import type { Client } from './Connected.tsx';
@@ -32,7 +32,7 @@ import { phoneJobSteps, phoneKeyOf, phoneMoveOn, phoneThreadSend, companionPhone
 import { cantMessage, cantRelay, canvasChangesOf } from '../lib/companionWork.ts';
 import { itemTimes, phoneRows } from '../lib/detailedChat.ts';
 import { PhoneSendTo } from './PhoneSendTo.tsx';
-import { parseCompanionReply, replyPrompt, replyToPart, replyWords, type RemoteCompanionCard, type ReplyTarget } from '@seshboard/protocol/remote-client';
+import { parseCompanionReply, replyPrompt, replyToPart, replyWords, textAfterSend, type RemoteCompanionCard, type ReplyTarget } from '@seshboard/protocol/remote-client';
 import { SimpleConversation, type PhoneSimpleChat } from './SimpleChat.tsx';
 import { PhoneReplyStrip } from './CompanionReplyParts.tsx';
 import type { BoxCompanion } from './CompanionParts.tsx';
@@ -1542,10 +1542,10 @@ function Composer({
     setBusy(true);
     try {
       await onSend(message, attachments.images, attachments.files, mode);
-      // Also when you went to another view while it was sending.
-      clearDraft(draft);
-      setText('');
-      attachments.clear();
+      // Also when you went to another view while it was sending. The box is open meanwhile: what you added since stays.
+      saveDraft(draft, textAfterSend(loadDraft(draft), text));
+      setText((now) => textAfterSend(now, text));
+      attachments.items.forEach((item) => attachments.remove(item.id));
     } catch (error) {
       onError(error instanceof Error ? error.message : "The message wasn't sent.");
     } finally {

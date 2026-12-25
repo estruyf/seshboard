@@ -19,6 +19,7 @@ import {
   defaultSource,
   defaultTitle,
   draftProblem,
+  droppedError,
   noticeFor,
   overLimit,
   pushLine,
@@ -105,6 +106,7 @@ export function PullRequestDialog({
   const place = there ? sessionId : cwd;
   /** The fields are filled in once: a connection that comes back never replaces what you typed. */
   const filled = useRef(false);
+  const [reads, setReads] = useState(0);
 
   useEffect(() => () => unlisten.current?.(), []);
 
@@ -136,15 +138,16 @@ export function PullRequestDialog({
     return () => {
       cancelled = true;
     };
-  }, [git, place]);
+  }, [git, place, reads]);
 
   // Nothing says how it went once the connection is gone: say so, rather than wait for good.
   useEffect(() => {
-    if (git || !busy) return;
+    const dropped = droppedError(git !== null, busy);
+    if (!dropped) return;
     unlisten.current?.();
     unlisten.current = null;
     setPhase('idle');
-    setError({ code: 'UNKNOWN', message: 'The connection dropped while it was being created. Look on GitHub before you try again.', output: null, pr: null });
+    setError(dropped);
   }, [git, busy]);
 
   // Ready to type: the title, all selected, so typing replaces it.
@@ -194,12 +197,18 @@ export function PullRequestDialog({
     });
     unlisten.current = off;
     try {
-      await git.call('git.prCreate', { jobId, title: title.trim(), body, base, draft: isDraft, web });
+      await git.call('git.prCreate', { jobId, seen: { path: draft.path, branch: draft.branch }, title: title.trim(), body, base, draft: isDraft, web });
     } catch (e) {
       off();
       unlisten.current = null;
       setPhase('idle');
       setError({ code: 'UNKNOWN', message: e instanceof Error ? e.message : String(e), output: null, pr: null });
+      if ((e as { code?: string }).code !== 'CHANGED') return;
+      // Another branch is checked out now: your text is kept for the one it was for, and the fields are filled in again.
+      keep();
+      filled.current = false;
+      setDraft(null);
+      setReads((n) => n + 1);
     }
   };
 

@@ -418,6 +418,8 @@ export interface RemoteHubOptions {
   agentMessage?(sessionId: string, text: string): Promise<void>;
   /** The session an id went on as after /clear (itself when it didn't): an agent elsewhere still messages the id its link knows. */
   followedSession?(sessionId: string): string;
+  /** The ids a session had before /clear: what a background command prints stays under the one it started with. */
+  earlierSessions?(sessionId: string): string[];
   /** A session's last reply (`session.reply`). */
   lastReply?(sessionId: string): Promise<string | null>;
   /**
@@ -445,10 +447,12 @@ export interface RemoteHubOptions {
   askThreads(sessionId: string): AskThreadList;
   /** What changed in the session's checkout, uncommitted; null when it has no folder. */
   changes(sessionId: string): Promise<GitChanges | null>;
+  /** What changed in a folder's checkout at this moment, never a list of a moment ago: what a stage or a revert is checked against. */
+  changesNow(cwd: string): Promise<GitChanges>;
   diff(sessionId: string, path: string): Promise<{ diff: string; truncated: boolean }>;
-  /** Stages or unstages files of the session's checkout, and puts files back to HEAD, as Changes does on the computer. */
-  stage(sessionId: string, paths: string[], staged: boolean): Promise<void>;
-  revert(sessionId: string, paths: string[]): Promise<void>;
+  /** Stages or unstages files of a folder's checkout, and puts files back to HEAD, as Changes does on the computer. */
+  stage(cwd: string, paths: string[], staged: boolean): Promise<void>;
+  revert(cwd: string, paths: string[]): Promise<void>;
   /** The files of a session's folder, and a search in them (`REMOTE_GREP_LIMIT` matches), as Files reads them on the computer. */
   files: {
     list(folder: string): Promise<{ files: string[]; truncated: boolean }>;
@@ -840,7 +844,8 @@ export class RemoteHub {
         this.lastSessions = json;
         this.server.each((rpc, _deviceId, features) => rpc.emit('sessions.changed', this.forClient(snapshot, features)));
       }
-      if (terminalsKey(this.sharedTerminals()) !== this.lastTerminals) this.terminalsChanged();
+      const terminals = this.sharedTerminals(listed);
+      if (terminalsKey(terminals) !== this.lastTerminals) this.terminalsChanged(terminals);
     }, 300);
     this.changeTimer.unref?.();
   }
@@ -1539,19 +1544,25 @@ export class RemoteHub {
     if (!this.list().sessions.some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
   }
 
-  /** Full access, and only files the change list has: the paths come from the other computer, so they may not name anything else. */
-  private async checkChanged(device: { id: string }, sessionId: string, files: ReadonlyArray<{ path: string; additions?: number; deletions?: number }>): Promise<void> {
+  /**
+   * Full access, and only files the change list has: the paths come from the other computer, so they may not name anything
+   * else. Returns the folder that was checked, for what follows: a session can move to another one meanwhile.
+   */
+  private async checkChanged(device: { id: string }, sessionId: string, files: ReadonlyArray<{ path: string; additions?: number; deletions?: number }>): Promise<string> {
     const allowed = () => {
       if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
       this.checkSession(sessionId);
     };
     allowed();
-    const listed = new Map((await this.options.changes(sessionId))?.files.map((f) => [f.path, f]));
+    const cwd = this.options.sessionFolder(sessionId);
+    if (!cwd) throw new RpcError('NOT_FOUND', 'This session has no folder');
+    const listed = new Map((await this.options.changesNow(cwd)).files.map((f) => [f.path, f]));
     // Git can take seconds, and Full access can be gone by then.
     allowed();
     if (!files.every((f) => listed.has(f.path))) throw new RpcError('NOT_FOUND', files.length === 1 ? 'That file has no changes any more' : 'Some of those files have no changes any more');
     const other = files.find((f) => f.additions !== undefined && (f.additions !== listed.get(f.path)!.additions || f.deletions !== listed.get(f.path)!.deletions));
     if (other) throw new RpcError('CHANGED', `${other.path} changed again since you saw it. Close this and look at its changes first`);
+    return cwd;
   }
 
   /** The folder to browse for a computer with Full access: only a project's, by the rules of `projectFiles.ts`. */
@@ -1600,7 +1611,7 @@ export class RemoteHub {
   private async serversOf(sessionId: string): Promise<SessionServer[]> {
     const session = this.list().sessions.find((s) => s.id === sessionId);
     if (!session) throw new RpcError('NOT_FOUND', 'No such session');
-    const servers = await sessionServers(sessionId, this.options.terminals?.list() ?? [], session.background ?? [], await (this.options.scratchpadRoots ?? scratchpadRoots)());
+    const servers = await sessionServers(sessionId, this.options.earlierSessions?.(sessionId) ?? [], this.options.terminals?.list() ?? [], session.background ?? [], await (this.options.scratchpadRoots ?? scratchpadRoots)());
     return servers.filter((s) => s.port !== this.settings.port);
   }
 
@@ -1638,10 +1649,10 @@ export class RemoteHub {
   }
 
   /** The terminals of the sessions in the list a computer gets: never the window's own, or one of a hidden session. */
-  private sharedTerminals(): TerminalInfo[] {
+  private sharedTerminals(listed?: ReadonlySet<string>): TerminalInfo[] {
     const terminals = this.options.terminals?.list().filter((t) => t.sessionId) ?? [];
     if (!terminals.length) return [];
-    const listed = new Set(this.list().sessions.map((s) => s.id));
+    listed ??= new Set(this.list().sessions.map((s) => s.id));
     return terminals.filter((t) => listed.has(t.sessionId!));
   }
 
@@ -1654,9 +1665,9 @@ export class RemoteHub {
   }
 
   /** A terminal here started, exited or closed: computers with Full access get the list. */
-  terminalsChanged(): void {
+  terminalsChanged(shared?: TerminalInfo[]): void {
     if (!this.server.listening) return;
-    const terminals = this.sharedTerminals();
+    const terminals = shared ?? this.sharedTerminals();
     this.lastTerminals = terminalsKey(terminals);
     this.server.each((rpc, deviceId) => {
       if (this.devices.access(deviceId) === 'full') rpc.emit('terminals.changed', { terminals });
@@ -2181,16 +2192,16 @@ export class RemoteHub {
         return capDiff(await this.options.diff(sessionId, path), REMOTE_DIFF_LINES);
       },
       'changes.stage': async ({ sessionId, paths, staged }) => {
-        await this.checkChanged(device, sessionId, paths.map((path) => ({ path })));
-        await this.options.stage(sessionId, paths, staged);
+        const cwd = await this.checkChanged(device, sessionId, paths.map((path) => ({ path })));
+        await this.options.stage(cwd, paths, staged);
         this.log('info', `Remote: ${device.name} ${staged ? 'staged' : 'unstaged'} ${paths.length} ${paths.length === 1 ? 'file' : 'files'} in session ${sessionId}`);
         return {};
       },
       'changes.revert': async ({ sessionId, files }) => {
-        await this.checkChanged(device, sessionId, files);
+        const cwd = await this.checkChanged(device, sessionId, files);
         const paths = files.map((f) => f.path);
         this.log('info', `Remote: ${device.name} reverted ${paths.length} ${paths.length === 1 ? 'file' : 'files'} in session ${sessionId}`);
-        await this.options.revert(sessionId, paths);
+        await this.options.revert(cwd, paths);
         return {};
       },
       'files.read': async ({ sessionId, path }) => {
@@ -2227,9 +2238,9 @@ export class RemoteHub {
           const [status, { origin }] = await Promise.all([git('worktree.status', sessionId, {}), git('github.origin', sessionId, {})]);
           return { status, readOnly: origin?.readOnly ?? false };
         }),
-      'git.sync': ({ sessionId, action }) => this.gitFor(device, sessionId, (git) => git('git.sync', sessionId, { action }), `started a git ${action}`),
+      'git.sync': ({ sessionId, ...params }) => this.gitFor(device, sessionId, (git) => git('git.sync', sessionId, params), `started a git ${params.action}`),
       'git.commitMessage': ({ sessionId }) => this.gitFor(device, sessionId, (git) => git('git.commitMessage', sessionId, {})),
-      'git.commit': ({ sessionId, message }) => this.gitFor(device, sessionId, (git) => git('git.commit', sessionId, { message }), 'started a commit'),
+      'git.commit': ({ sessionId, ...params }) => this.gitFor(device, sessionId, (git) => git('git.commit', sessionId, params), 'started a commit'),
       'git.prDraft': ({ sessionId, base }) => this.gitFor(device, sessionId, (git) => git('git.prDraft', sessionId, { base })),
       'git.prCreate': ({ sessionId, ...params }) =>
         this.gitFor(

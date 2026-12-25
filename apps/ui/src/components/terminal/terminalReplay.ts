@@ -4,6 +4,12 @@
  */
 export const replaced = (recent: string): string => `\x1bc\x1b[?25h${recent}`;
 
+/**
+ * Whether `data` is what xterm answers a program by itself (its type, the cursor's place, a mode, its size, its focus, a
+ * colour), never a key or a paste. Shift+F3 looks like a cursor's place, so it counts as one.
+ */
+export const isAnswer = (data: string): boolean => /^\x1b(\[[?>]?[\d;]*([cnRtIO]|\$y)$|[P\]].)/.test(data);
+
 /** Whether a terminal takes keys: it runs, and one on another computer shows its recent output (`shown`), which it lost while that computer was away. */
 export const takesKeys = (terminal: { exited: boolean; there: boolean; shown: boolean }): boolean => !terminal.exited && (!terminal.there || terminal.shown);
 
