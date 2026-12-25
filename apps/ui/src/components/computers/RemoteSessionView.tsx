@@ -1330,7 +1330,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
       .then(
         () => {
           if (hint) onSent();
-          // Also when you went to another session while it was sending.
+          // Also when you went to another session while it was sending. Back here before the answer, the box still has the text.
           // A queued message needs no toast: it shows in Up next, right above the box (#372).
           saveRemoteDraft(draftKey, draftAfterSend(loadRemoteDraft(draftKey), { text: sentDraft, fill: sentFill }));
           setDraft((now) => textAfterSend(now, sentDraft));
