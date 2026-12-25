@@ -1,6 +1,50 @@
-import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from 'electron';
+import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent, WebContents } from 'electron';
 import type { AgentPageAct } from '@seshboard/protocol/remote-client';
 import { keyEvents } from './browserAgentScripts.ts';
+
+let sending = false;
+
+/** True while main sends a page such an event: Electron tells the page's listeners inside the call, and nobody here pressed anything. */
+export const sentByMain = (): boolean => sending;
+
+export function sendToPage(page: Pick<WebContents, 'sendInputEvent'>, event: MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent): void {
+  sending = true;
+  try {
+    page.sendInputEvent(event);
+  } finally {
+    sending = false;
+  }
+}
+
+/**
+ * Runs in the window before a page of its is pressed for someone on another computer. Chromium gives a pressed page the
+ * focus, and what someone types here would go on in that page. So what had the focus gets it back at once, and the
+ * window hears none of it: no menu closes and no field thinks you left it. The page keeps its own field.
+ */
+export const keepFocusScript = (contentsId: number): string => `(() => {
+  const pressed = (el) => { try { return el?.tagName === 'WEBVIEW' && el.getWebContentsId() === ${contentsId}; } catch { return false; } };
+  const at = document.activeElement;
+  if (pressed(at)) return;
+  const quiet = (event) => (event.target === at || pressed(event.target)) && event.stopImmediatePropagation();
+  const kinds = ['focus', 'blur', 'focusin', 'focusout'];
+  for (const kind of kinds) addEventListener(kind, quiet, true);
+  const until = Date.now() + 500;
+  // Not on the event: a window that isn't in front has none.
+  const look = setInterval(() => {
+    const moved = pressed(document.activeElement);
+    if (!moved && Date.now() < until) return;
+    clearInterval(look);
+    if (moved) at && at !== document.body && at.isConnected ? at.focus({ preventScroll: true }) : document.activeElement.blur();
+    for (const kind of kinds) removeEventListener(kind, quiet, true);
+  }, 4);
+})()`;
+
+/** Select all in the page, in the field you are in there. Electron's own `selectAll` does nothing in a page without the focus. */
+export const SELECT_ALL_SCRIPT = `(() => {
+  let doc = document;
+  while (doc.activeElement?.contentDocument) doc = doc.activeElement.contentDocument;
+  doc.execCommand('selectAll');
+})()`;
 
 /** The input events for what someone on another computer does in the page (`AgentPageAct`), in a view of this size in its own pixels. Typed text and Select all aren't events. */
 export function pageEvents(act: AgentPageAct, view: { width: number; height: number }): Array<MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent> {

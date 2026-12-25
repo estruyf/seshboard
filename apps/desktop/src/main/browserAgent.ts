@@ -8,7 +8,7 @@ import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
 import { PageDebuggers } from './pageDebugger.ts';
 import type { AgentPageAct } from '@seshboard/protocol/client';
-import { pageEvents } from './pageInput.ts';
+import { keepFocusScript, pageEvents, SELECT_ALL_SCRIPT, sendToPage } from './pageInput.ts';
 import { NOT_DRAWN, PageWatches } from './pageWatches.ts';
 import { shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
 
@@ -261,10 +261,19 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     const stream = watches.stream(sessionId);
     if (!deps.enabled() || !stream?.live || !stream.view.width || stream.page.isDestroyed()) return fail('No page is watched now.');
     const page = stream.page as WebContents;
-    for (const event of pageEvents(input, stream.view)) page.sendInputEvent(event);
     // A page that hangs or goes away meanwhile doesn't hold up what comes after, such as giving it back.
-    if ('text' in input) await within(wait(TEXT_AFTER_MS).then(() => page.insertText(input.text)), 2_000).catch(() => {});
-    if ('key' in input && input.key === 'SelectAll') page.selectAll();
+    const soon = (work: Promise<unknown>) => within(work, 2_000).catch(() => {});
+    const events = pageEvents(input, stream.view);
+    const last = (events.at(-1) ?? {}) as { x: number; y: number };
+    // DevTools counts a drag in the page's own pixels, an input event in the window's.
+    const at = { x: last.x / page.getZoomFactor(), y: last.y / page.getZoomFactor() };
+    if ('mouse' in input && input.mouse === 'drag' && stream.drag.move(at)) return { text: '' };
+    if ('mouse' in input && input.mouse === 'down') await soon(Promise.all([stream.drag.press(at), page.hostWebContents?.executeJavaScript(keepFocusScript(page.id))]));
+    if ('mouse' in input && input.mouse === 'up') await soon(stream.drag.release(at));
+    if (page.isDestroyed()) return fail('No page is watched now.');
+    for (const event of events) sendToPage(page, event);
+    if ('text' in input) await soon(wait(TEXT_AFTER_MS).then(() => page.insertText(input.text)));
+    if ('key' in input && input.key === 'SelectAll') await soon(page.executeJavaScript(SELECT_ALL_SCRIPT, true));
     return { text: '' };
   };
 

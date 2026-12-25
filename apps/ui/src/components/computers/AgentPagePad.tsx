@@ -1,10 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import type { AgentPageAct } from '@seshboard/protocol/client';
 import { holdTyping } from '../../lib/holdTyping.ts';
-import { matches } from '../../lib/shortcuts.ts';
+import { matches, modKey } from '../../lib/shortcuts.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { pageKeyOf } from './pageKeys.ts';
 import { PadPointer, placeIn, takeTyped } from './pagePadInput.ts';
+
+/** How long after a shortcut the view can still go because of it. */
+const LEFT_MS = 300;
 
 interface AgentPagePadProps {
   label: string;
@@ -18,6 +21,8 @@ interface AgentPagePadProps {
  */
 export function AgentPagePad({ label, onAct, onGiveBack }: AgentPagePadProps) {
   const area = useRef<HTMLTextAreaElement>(null);
+  /** When you last pressed a shortcut of Seshboard's own here. */
+  const shortcutAt = useRef(-Infinity);
   const act = useStableCallback(onAct);
   const pointer = useMemo(() => new PadPointer(act), [act]);
   const placeOf = (event: { clientX: number; clientY: number }) => placeIn(area.current!.getBoundingClientRect(), event);
@@ -40,11 +45,11 @@ export function AgentPagePad({ label, onAct, onGiveBack }: AgentPagePadProps) {
   }, [pointer]);
 
   // Gone while you type in it, whatever the reason: taken back, cut off, or no page any more. A layout effect, as it still
-  // has the focus then. Giving the page back yourself moves the focus first.
+  // has the focus then. Giving the page back yourself moves the focus first, and with a shortcut to another view you left it yourself.
   useLayoutEffect(() => {
     const el = area.current!;
     return () => {
-      if (document.activeElement === el) holdTyping('You no longer use the page. What you type goes nowhere. Esc leaves this.');
+      if (document.activeElement === el && performance.now() - shortcutAt.current > LEFT_MS) holdTyping('You no longer use the page. What you type goes nowhere. Esc leaves this.');
     };
   }, []);
 
@@ -62,6 +67,8 @@ export function AgentPagePad({ label, onAct, onGiveBack }: AgentPagePadProps) {
     if (event.nativeEvent.isComposing) return;
     const back = matches(event.nativeEvent, 'agent-page.give-back');
     const key = back ? null : pageKeyOf(event);
+    // Not with ⌥: on Windows that is how some characters are typed.
+    if (!back && !key && modKey(event) && !event.altKey) shortcutAt.current = performance.now();
     if (!back && !key) return;
     event.preventDefault();
     event.stopPropagation();

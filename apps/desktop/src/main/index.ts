@@ -7008,7 +7008,15 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   if (!(await js(`document.activeElement?.matches('[data-typing-held]') && document.activeElement.value === '' && !document.querySelector('${box}').value && Boolean(document.querySelector('${agentPage}'))`))) return `what was typed after losing the page went to ${String(await js('document.activeElement?.outerHTML.slice(0, 200)'))}`;
   pressKey(win, 'Escape');
   if (!(await waitInPage(win, `!document.querySelector('[data-typing-held]') && Boolean(document.querySelector('${agentPage}'))`, 3_000))) return 'Esc did not end holding what you type';
-  await click(`${agentPage} [data-agent-page-close]`);
+  // Leaving with a shortcut while you type in the page is your own choice: nothing holds the keys on Home.
+  await click(`${agentPage} [data-agent-page-take-over]`);
+  if (!(await waitInPage(win, `Boolean(${pad}) && document.activeElement === ${pad}`, 5_000))) return 'taking the page over a third time did not work';
+  pressKey(win, 'H', ['meta', 'shift']);
+  if (!(await waitInPage(win, "!document.querySelector('[data-remote-session]')", 3_000))) return 'the shortcut for Home did nothing in the page there';
+  if (await js("Boolean(document.querySelector('[data-typing-held]'))")) return 'Home, opened with its shortcut from the page there, gets no keys';
+  await js(`document.querySelector('[data-session-id$=":a0000000-0000-4000-8000-000000000005"]')?.click()`);
+  if (!(await waitInPage(win, `Boolean(document.querySelector('${view}'))`, 5_000))) return 'the remote session did not open again from Home';
+  await js(`document.querySelector('${agentPage} [data-agent-page-close]')?.click()`);
   if (!(await waitInPage(win, `!document.querySelector('${agentPage}')`, 3_000))) return 'the agent\'s page did not close';
 
   // Ask: a question, answered there, in the panel on the right.
