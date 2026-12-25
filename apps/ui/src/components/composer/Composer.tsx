@@ -271,7 +271,8 @@ const NO_CHIPS: ContextChip[] = [];
 /** Focus is in another text field, or in a menu or dialog: a late focus request must not take it away. */
 function isTypingElsewhere(prompt: HTMLElement): boolean {
   const active = document.activeElement as HTMLElement | null;
-  if (!active || active === document.body || active === prompt) return false;
+  // What is typed in `holdTyping`'s field is lost, so it never keeps a message box from taking the keys.
+  if (!active || active === document.body || active === prompt || active.matches('[data-typing-held]')) return false;
   return active.matches('input, textarea, select, [contenteditable]') || !!active.closest('[role=menu], [role=dialog], [role=alertdialog], [role=listbox]');
 }
 

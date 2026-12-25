@@ -6987,7 +6987,38 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   await shot(win, 'computers-agent-page-stopped.png');
   if (!(await waitInPage(win, `document.querySelector('${agentPage}').dataset.agentPagePanel === 'live' && !document.querySelector('${agentPage} [data-agent-page-refresh], ${agentPage} [data-agent-page-stopped]') && ${drawn}`, 8_000))) return `the agent's page did not go live (${await js(`document.querySelector('${agentPage}').innerText`)})`;
   await shot(win, 'computers-agent-page.png');
-  await click(`${agentPage} [data-agent-page-close]`);
+  // Take over: a click, text and keys on the picture reach that computer, whose page says what came; Shift+Esc gives it back.
+  await click(`${agentPage} [data-agent-page-take-over]`);
+  const pad = `document.querySelector('${agentPage} [data-agent-page-pad]')`;
+  if (!(await waitInPage(win, `Boolean(${pad}) && document.activeElement === ${pad} && Boolean(document.querySelector('${agentPage} [data-agent-page-control]'))`, 5_000))) return 'Take over did not put the keyboard in the page there';
+  await js(`{ const box = ${pad}.getBoundingClientRect(); const at = { bubbles: true, cancelable: true, button: 0, detail: 1, clientX: box.left + box.width / 2, clientY: box.top + box.height / 4 }; ${pad}.dispatchEvent(new MouseEvent('mousedown', at)); ${pad}.dispatchEvent(new MouseEvent('mouseup', at)); }`);
+  await win.webContents.insertText('hi');
+  await js(`${pad}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+  if (!(await waitInPage(win, `document.querySelector('${agentPage} [data-agent-page-url]')?.dataset.tooltip.endsWith('/click-50-25/hi/Escape')`, 5_000))) return `what was done in the page did not arrive in order: ${String(await js(`document.querySelector('${agentPage} [data-agent-page-url]')?.dataset.tooltip`))}`;
+  await shot(win, 'computers-agent-page-taken.png');
+  await js(`${pad}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', shiftKey: true, bubbles: true, cancelable: true }))`);
+  if (!(await waitInPage(win, `!${pad} && Boolean(document.querySelector('${agentPage} [data-agent-page-take-over]')) && document.activeElement === document.querySelector('${agentPage}')`, 3_000))) return 'Shift+Esc did not give the page back';
+  if (await js(`Boolean(document.querySelector('${agentPage} [data-agent-page-lost]'))`)) return 'giving the page back yourself says that you lost it';
+  // Taken back there while you type: the rest goes nowhere, not to the message box or a shortcut, until Esc.
+  await click(`${agentPage} [data-agent-page-take-over]`);
+  if (!(await waitInPage(win, `Boolean(${pad}) && document.activeElement === ${pad}`, 5_000))) return 'taking the page over again did not work';
+  await win.webContents.insertText('lost');
+  if (!(await waitInPage(win, `!${pad} && Boolean(document.querySelector('${agentPage} [data-agent-page-lost]')) && document.activeElement?.matches('[data-typing-held]')`, 5_000))) return `losing the page while typing left the keyboard on ${String(await js('document.activeElement?.outerHTML.slice(0, 200)'))}`;
+  for (const key of ['R', 'Tab', 'E']) pressKey(win, key);
+  await win.webContents.insertText('secret');
+  await settle(win);
+  if (!(await js(`document.activeElement?.matches('[data-typing-held]') && document.activeElement.value === '' && !document.querySelector('${box}').value && Boolean(document.querySelector('${agentPage}'))`))) return `what was typed after losing the page went to ${String(await js('document.activeElement?.outerHTML.slice(0, 200)'))}`;
+  pressKey(win, 'Escape');
+  if (!(await waitInPage(win, `!document.querySelector('[data-typing-held]') && Boolean(document.querySelector('${agentPage}'))`, 3_000))) return 'Esc did not end holding what you type';
+  // Leaving with a shortcut while you type in the page is your own choice: nothing holds the keys on Home.
+  await click(`${agentPage} [data-agent-page-take-over]`);
+  if (!(await waitInPage(win, `Boolean(${pad}) && document.activeElement === ${pad}`, 5_000))) return 'taking the page over a third time did not work';
+  pressKey(win, 'H', ['meta', 'shift']);
+  if (!(await waitInPage(win, "!document.querySelector('[data-remote-session]')", 3_000))) return 'the shortcut for Home did nothing in the page there';
+  if (await js("Boolean(document.querySelector('[data-typing-held]'))")) return 'Home, opened with its shortcut from the page there, gets no keys';
+  await js(`document.querySelector('[data-session-id$=":a0000000-0000-4000-8000-000000000005"]')?.click()`);
+  if (!(await waitInPage(win, `Boolean(document.querySelector('${view}'))`, 5_000))) return 'the remote session did not open again from Home';
+  await js(`document.querySelector('${agentPage} [data-agent-page-close]')?.click()`);
   if (!(await waitInPage(win, `!document.querySelector('${agentPage}')`, 3_000))) return 'the agent\'s page did not close';
 
   // Ask: a question, answered there, in the panel on the right.
@@ -22780,7 +22811,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     shot: bothSchemes,
     host: (sessionId, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd: app.getPath('userData'), state, ...(state === 'idle' ? { outcome: 'clean' } : {}) }),
     live: (sessionId, messages) => engine.send({ type: 'smokeLive', sessionId, messages }),
-    watched: (sessionId) => engine.send({ type: 'smokeWatching', sessionId }),
+    watched: (sessionId, control = false) => engine.send({ type: 'smokeWatching', sessionId, control }),
     sent: (sessionId) => {
       try {
         return readFileSync(join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { kind: string; sessionId: string; text?: string }).flatMap((e) => (e.kind === 'send' && e.sessionId === sessionId && e.text ? [e.text] : []));

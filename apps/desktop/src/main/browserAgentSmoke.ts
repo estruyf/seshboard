@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { nativeImage, webContents, type BrowserWindow } from 'electron';
 import { BLOCKED, BROWSER_TOOLS, blockedResult, toCallToolResult, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
-import { isLocalFilePage } from '@seshboard/protocol/client';
+import { isLocalFilePage, type AgentPageAct } from '@seshboard/protocol/client';
 import { waitInPage } from './pageDriver.ts';
 
 // The smoke step for the browser tools: main's side of them, called as the engine would, on a small page served on this
@@ -357,8 +357,8 @@ export interface BlockedSmokeDeps extends BrowserAgentSmokeDeps {
   host(sessionId: string, state: 'idle' | 'closed'): void;
   /** Messages in its conversation, as its agent would have written them (the engine's `smokeLive`). */
   live(sessionId: string, messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string }>): void;
-  /** Says that another computer watches the session's agent's page, or that nobody does (the engine's `smokeWatching`). */
-  watched(sessionId: string | null): void;
+  /** Says that another computer watches the session's agent's page, or took it over (`control`), or that nobody does (the engine's `smokeWatching`). */
+  watched(sessionId: string | null, control?: boolean): void;
   /** What you sent the stand-in, which the engine keeps in a file instead of sending it. */
   sent(sessionId: string): string[];
   /** The session the next steps work in, opened again at the end. */
@@ -482,7 +482,48 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
       corner = live.image ? cornerOf(live.image.data) : live.text;
     }
     if (corner !== 'lime') return `the live page did not end as the page did: ${corner} after ${pictures} pictures`;
-    await page.executeJavaScript("document.body.style.background = ''; 0");
+    // Taken over, still hidden, also at another zoom: a click, typed text, Select all, a key and the wheel land where the picture shows them.
+    await page.executeJavaScript(`{ const pad = document.createElement('div'); pad.id = 'pad'; pad.innerHTML = '<input style="position:fixed;left:40%;top:40%;width:20%;height:10%"><button style="position:fixed;left:40%;top:60%;width:20%;height:10%">Go</button><a href="/dragged" style="position:fixed;left:10%;top:40%;width:20%;height:10%">Drag me</a><div id="drop" style="position:fixed;left:10%;top:60%;width:20%;height:10%"></div><div style="height:4000px"></div>'; document.body.append(pad); window.clicks = 0; pad.querySelector('button').onclick = () => window.clicks++; const drop = pad.querySelector('#drop'); drop.ondragover = (e) => e.preventDefault(); drop.ondrop = (e) => { e.preventDefault(); window.dropped = new URL(e.dataTransfer.getData('text/uri-list')).pathname; }; } 0`);
+    // Meanwhile someone types in this window: the focus and their keys stay there, also a key Chromium still gives the page, and nothing here closes.
+    await js(`{ const typing = document.createElement('textarea'); typing.dataset.smokeTyping = ''; document.body.append(typing); typing.focus(); window.smokeLeft = 0; typing.onblur = () => window.smokeLeft++; } 0`);
+    const act = (what: AgentPageAct) => deps.run({ sessionId, tool: 'screenshot', args: {}, watch: { act: what } });
+    const clickAt = async (x: number, y: number) => {
+      for (const mouse of ['down', 'up'] as const) await act({ mouse, x, y, clicks: 1 });
+    };
+    const zoom = page.getZoomFactor();
+    for (const at of [zoom, zoom * 1.5]) {
+      page.setZoomFactor(at);
+      // The picture's size is of the last picture.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      live = await next(live.frame ?? 0);
+      await page.executeJavaScript("window.clicks = 0; window.dropped = ''; scrollTo(0, 0); document.querySelector('#pad input').value = ''; 0");
+      await clickAt(0.5, 0.45);
+      const typed = await act({ text: 'wrong' });
+      if (typed.error) return `a page someone took over: ${typed.text}`;
+      await act({ key: 'SelectAll', shift: false });
+      await act({ text: 'héllo' });
+      await act({ key: 'Backspace', shift: false });
+      await act({ mouse: 'down', x: 0.2, y: 0.45, clicks: 1 });
+      for (const y of [0.47, 0.5, 0.55, 0.6, 0.65]) {
+        await act({ mouse: 'drag', x: 0.2, y, clicks: 1 });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      await act({ mouse: 'up', x: 0.2, y: 0.65, clicks: 1 });
+      await clickAt(0.5, 0.65);
+      await act({ scroll: { x: 0, y: 300 }, x: 0.5, y: 0.2 });
+      const did = () => page.executeJavaScript("JSON.stringify([document.querySelector('#pad input').value, window.clicks, window.dropped, scrollY > 0])") as Promise<string>;
+      const done = '["héll",1,"/dragged",true]';
+      let now = '';
+      for (const until = performance.now() + 3_000; now !== done && performance.now() < until; await new Promise((resolve) => setTimeout(resolve, 50))) now = await did();
+      if (now !== done) return `what was done in the hidden page at zoom ${at}: ${now}`;
+      if (!(await waitInPage(win, "document.activeElement?.matches('[data-smoke-typing]') && !window.smokeLeft && !document.querySelector('[data-smoke-typing]').value", 1_000))) return `what someone does in the page takes the keyboard here (zoom ${at}): ${await js("JSON.stringify([document.activeElement?.tagName, window.smokeLeft, document.querySelector('[data-smoke-typing]').value])")}`;
+      for (const type of ['keyDown', 'char', 'keyUp'] as const) page.sendInputEvent({ type, keyCode: 'k' });
+      if (!(await waitInPage(win, "document.querySelector('[data-smoke-typing]').value === 'k'", 1_000)) || (await did()) !== done) return `a key typed here after a click in the page (zoom ${at}): ${await js("document.querySelector('[data-smoke-typing]').value")}, in the page ${await did()}`;
+      await js("document.querySelector('[data-smoke-typing]').value = ''; 0");
+    }
+    page.setZoomFactor(zoom);
+    await js("document.querySelector('[data-smoke-typing]').remove(); window.seshboard.keysToWindow(null); 0");
+    await page.executeJavaScript("document.querySelector('#pad').remove(); document.body.style.background = ''; 0");
     if (await js("!!document.querySelector('[data-current-session]')")) return 'a look from another computer opened the session';
 
     write('user', 'Check the tenant in the browser.');
@@ -546,6 +587,12 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     deps.watched(sessionId);
     if (!(await waitInPage(win, `document.querySelector('${pane} [data-web-preview-watched]')?.innerText.includes('Smoke Mac sees')`, 3_000))) return 'the panel does not say who watches';
     await deps.shot('browser-watched');
+    deps.watched(sessionId, true);
+    if (!(await waitInPage(win, `document.querySelector('${pane} [data-web-preview-taken]')?.innerText.includes('Smoke Mac uses') && !document.querySelector('${pane} [data-web-preview-watched]')`, 3_000))) return 'the panel does not say who uses the page';
+    await deps.shot('browser-taken');
+    // The engine knows of nobody here, so its next status has none.
+    await js(`document.querySelector('${pane} [data-web-preview-take-back]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${pane} [data-web-preview-take-back][aria-busy]')`, 3_000))) return 'Take back did not finish';
     deps.watched(null);
     if (!(await waitInPage(win, `!document.querySelector('${pane} [data-web-preview-watched]')`, 3_000))) return 'the sign stayed after the last one left';
 

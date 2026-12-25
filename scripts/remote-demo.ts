@@ -912,6 +912,9 @@ const demoGitCall = async (method: SharedGitMethod, sessionId: string, params: R
 };
 const demoAgentPage = (sessionId: string) =>
   sessionId === 'a0000000-0000-4000-8000-000000000005' ? { data: readFileSync(new URL('../apps/browser-extension/store/screenshot-2-console.jpg', import.meta.url)).toString('base64'), mimeType: 'image/jpeg' as const, url: 'https://portal.example/webhooks' } : null;
+/** What someone who took the page over did in it. */
+const agentPageActs: string[] = [];
+let agentPageDone = () => {};
 
 const hub: RemoteHub = new RemoteHub({
   db: cache.db,
@@ -1074,11 +1077,19 @@ const hub: RemoteHub = new RemoteHub({
   git: demoGitCall as SharedGit,
   // The finished session's agent has a page open; the others have none.
   agentPage: async (sessionId) => demoAgentPage(sessionId),
-  // Live after three seconds in which it can't be, so both show. It never changes.
+  // Live after three seconds in which it can't be, so both show. It changes only at what someone does in it: its address says what.
   nextAgentPage: async (sessionId, after) => {
-    if (after) await new Promise((resolve) => setTimeout(resolve, 3_000));
+    if (after) await Promise.race([new Promise((resolve) => setTimeout(resolve, 3_000)), ...(after > 1 ? [new Promise<void>((resolve) => (agentPageDone = resolve))] : [])]);
     if (!after) return { at: 1, line: { stopped: 'The page did not draw a picture. Its window can be minimized, or that computer locked.' } };
-    return { at: 2, line: { page: demoAgentPage(sessionId) } };
+    const page = demoAgentPage(sessionId);
+    return { at: 2 + agentPageActs.length, line: { page: page && { ...page, url: page.url + (agentPageActs.length ? `/${agentPageActs.join('/')}` : '') } } };
+  },
+  // Typing `lost` is someone there who takes it back.
+  actInAgentPage: async (sessionId, act) => {
+    if ('text' in act && act.text === 'lost') return hub.giveBack(sessionId);
+    if ('mouse' in act ? act.mouse !== 'down' : 'scroll' in act) return;
+    agentPageActs.push('mouse' in act ? `click-${Math.round(act.x * 100)}-${Math.round(act.y * 100)}` : 'key' in act ? act.key : 'text' in act ? act.text : '');
+    agentPageDone();
   },
   // Not a git checkout: the engine's own scan.
   files: { list: (folder) => new FileIndex().listAll(folder), grep: (cwd, query, _searchId, skip) => grep({ cwd, ...query, limit: REMOTE_GREP_LIMIT, git: false, files: () => new FileIndex().list(cwd), skip }) },

@@ -39,7 +39,7 @@ describe('agentPageStream', () => {
   it('skips the pictures a slow reader has no time for, and says nothing while the page stands still', async () => {
     const page = fakePage();
     page.show(picture('1'.repeat(200_000)));
-    const stream = agentPageStream(page.next);
+    const { stream } = agentPageStream(page.next, () => {});
     cleanups.push(() => stream.destroy());
     const lines: AgentPageLine[] = [];
     // Reads one line, then nothing until asked again.
@@ -75,18 +75,43 @@ describe('agentPageStream', () => {
     expect(lines[2]).toEqual({ stopped: 'No Seshboard window is open there.' });
   });
 
-  it('ends when the page may no longer be seen, and takes nothing from the other side', async () => {
-    const refused = agentPageStream(async () => {
+  it('ends when the page may no longer be seen, and at something it doesn’t know, without repeating it', async () => {
+    const { stream: refused } = agentPageStream(async () => {
       throw new RpcError('FORBIDDEN', 'Not any more');
-    });
+    }, () => {});
     const errors: string[] = [];
     refused.on('error', (e) => errors.push(e.message)).resume();
     await until(() => refused.destroyed);
-    const sent = agentPageStream(() => new Promise(() => {}));
+    const { stream: sent } = agentPageStream(() => new Promise(() => {}), () => {});
     sent.on('error', (e) => errors.push(e.message)).resume();
-    sent.write('click');
+    sent.write('{"text":7,"password":"hunter2"}\n');
     await until(() => sent.destroyed);
-    expect(errors).toEqual(['Not any more', 'This stream takes nothing']);
+    expect(errors).toEqual(['Not any more', 'That computer sent something this version doesn’t know']);
+  });
+
+  it('does what comes in one after the other, and says who has the page between the pictures', async () => {
+    const done: unknown[] = [];
+    const { stream, say } = agentPageStream(() => new Promise(() => {}), async (input) => {
+      await tick();
+      done.push(input);
+      if ('control' in input) say({ control: input.control });
+    });
+    cleanups.push(() => stream.destroy());
+    const heard: string[] = [];
+    stream.on('data', (chunk: Buffer) => heard.push(chunk.toString()));
+    const click = { mouse: 'down', x: 0.5, y: 1, clicks: 1 };
+    const lines = [{ control: true }, click, { text: 'héllo' }].map((l) => `${JSON.stringify(l)}\n`).join('');
+    // Cut in the middle of a line.
+    stream.write(lines.slice(0, 30));
+    stream.write(lines.slice(30));
+    await until(() => done.length === 3);
+    expect(done).toEqual([{ control: true }, click, { text: 'héllo' }]);
+    expect(heard).toEqual(['{"control":true}\n']);
+    // What still waits when it ends doesn't happen.
+    stream.write([click, { control: true }].map((l) => `${JSON.stringify(l)}\n`).join(''));
+    stream.destroy();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(done).toHaveLength(4);
   });
 });
 
@@ -94,6 +119,7 @@ describe('ComputerPages', () => {
   it('shows each window the page, says when it was cut off, and stops when that computer says no', async () => {
     const page = fakePage();
     const streams: Duplex[] = [];
+    const did: unknown[] = [];
     let refuse: RpcError | null = null;
     let opened = 0;
     const pages = new ComputerPages({
@@ -102,28 +128,34 @@ describe('ComputerPages', () => {
         opened++;
         expect(request).toEqual({ kind: 'page', sessionId: 's1' });
         if (refuse) throw refuse;
-        const stream = agentPageStream(page.next);
+        const { stream } = agentPageStream(page.next, (input) => void did.push(input));
         streams.push(stream);
         return stream;
       },
     });
     cleanups.push(() => pages.stop());
     const heard: unknown[] = [];
-    pages.watch('remote:pc:s1', { emit: (_name, payload) => void heard.push(payload), onDispose: () => {} });
+    const viewer = { emit: (_name: string, payload: unknown) => void heard.push(payload), onDispose: () => {} };
+    expect(() => pages.send('remote:pc:s1', viewer, { control: true })).toThrow(/Not connected/);
+    pages.watch('remote:pc:s1', viewer);
     const of = (line: unknown) => ({ computerId: 'pc', sessionId: 's1', line });
     page.show(picture('a'));
     await until(() => heard.length === 1);
     expect(heard).toEqual([of(picture('a'))]);
+    // What one window does goes to its own stream.
+    pages.send('remote:pc:s1', viewer, { key: 'Enter', shift: false });
+    await until(() => did.length === 1);
+    expect(did).toEqual([{ key: 'Enter', shift: false }]);
+    expect(() => pages.send('remote:pc:s1', { emit: () => {}, onDispose: () => {} }, { text: 'x' })).toThrow(/Not connected/);
 
     // Cut off: it starts again with the page as it is then.
     streams[0]!.destroy();
-    await until(() => heard.length === 3);
-    expect(heard.slice(1)).toEqual([of({ stopped: null }), of(picture('a'))]);
+    await until(() => heard.length === 4);
+    expect(heard.slice(1)).toEqual([of({ control: false }), of({ stopped: null }), of(picture('a'))]);
 
     refuse = new RpcError('FORBIDDEN', 'Turned off there');
     streams[1]!.destroy();
-    await until(() => heard.length === 5);
-    expect(heard[4]).toEqual(of({ stopped: 'Turned off there' }));
+    await until(() => JSON.stringify(heard.at(-1)).includes('Turned off there'));
     await new Promise((r) => setTimeout(r, 60));
     expect(opened).toBe(3);
   });

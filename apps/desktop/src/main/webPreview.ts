@@ -5,6 +5,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net,
 import { IpcChannel, type WebPreviewEvent, type WebPreviewKeys } from '@seshboard/protocol/bridge';
 import { isBrowserPartition, isCanvasPartition, isLocalAbsolutePath, LOCAL_FILE_SCHEME, localPreviewUrl, opensInBrowser, siteActionsFor, webPageUrl, WEB_PREVIEW_PARTITION, type SiteAction, type StartFromPageRequest } from '@seshboard/protocol/client';
 import type { LocalFilePages } from './localFilePages.ts';
+import { sentByMain } from './pageInput.ts';
 import { cancelPick, elementAt, pickElement, PICKER_WORLD } from './pagePicker.ts';
 import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, faviconCap, guardPreferences, partitionClearing, iconTooLarge, keyForWindow, CANVAS_CSS, needsCanvas, pageMenuEntries, type PageMenuEntryId, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, webviewAllowed } from './webPreviewRules.ts';
 
@@ -13,6 +14,9 @@ import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, f
  * doesn't count as the keyboard leaving the page. Their contents ids.
  */
 const keysToWindow = new Set<number>();
+
+/** The window took the focus back from a page main clicked in (`keepFocusScript`): what is typed goes there, until someone here uses the page. */
+export const sendKeysToWindow = (contentsId: number): void => void keysToWindow.add(contentsId);
 
 /** Pages of a session's tabs (`markSessionPage`), not the Browser view's: their menu sends to the session's message. Contents ids. */
 const sessionPages = new Set<number>();
@@ -503,9 +507,11 @@ function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardD
   guest.once('destroyed', () => keysToWindow.delete(guest.id));
   // A click in the page gives it the keyboard again, whatever the window's document says.
   guest.on('before-mouse-event', (_event, mouse) => {
-    if (mouse.type === 'mouseDown') keysToWindow.delete(guest.id);
+    if (mouse.type === 'mouseDown' && !sentByMain()) keysToWindow.delete(guest.id);
   });
   guest.on('before-input-event', (event, input) => {
+    // Meant for the page: in the window it would land in the message box, or run a shortcut.
+    if (sentByMain()) return;
     // The window has the focus: what is typed here goes there, as the keyboard would if Chromium had moved it.
     if (keysToWindow.has(guest.id)) {
       event.preventDefault();

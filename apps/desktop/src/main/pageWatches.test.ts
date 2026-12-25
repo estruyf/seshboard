@@ -21,7 +21,7 @@ function fakePage(url: string, draws = true) {
       if (method === 'Page.startScreencast' && draws) queueMicrotask(change);
     },
   });
-  const change = () => void (casting && devtools.emit('message', {}, 'Page.screencastFrame', { data: `${url} ${++shown}`, sessionId: shown }));
+  const change = () => void (casting && devtools.emit('message', {}, 'Page.screencastFrame', { data: `${url} ${++shown}`, sessionId: shown, metadata: { deviceWidth: 800, deviceHeight: 600 } }));
   return { page: { url, isDestroyed: () => false, isCrashed: () => state.crashed, debugger: devtools } as unknown as StreamedPage & { url: string }, change, devtools, state, casting: () => casting };
 }
 

@@ -2,11 +2,13 @@ import { app, ipcMain, nativeImage, webContents, type BrowserWindow, type Native
 import { blockedResult, IpcChannel, isScriptTool, siteOf, type BrowserAgentTarget, type BrowserAgentTargetRequest, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
 import { isProfilePartition, browserProfilePartition, localFileInput, shortUrl, isLocalFilePage } from '@seshboard/protocol/client';
 import type { LocalFilePages } from './localFilePages.ts';
-import { isBrowserSession } from './webPreview.ts';
+import { isBrowserSession, sendKeysToWindow } from './webPreview.ts';
 import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, nameScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
 import { PageDebuggers } from './pageDebugger.ts';
+import type { AgentPageAct } from '@seshboard/protocol/client';
+import { keepFocusScript, pageEvents, SELECT_ALL_SCRIPT, sendToPage } from './pageInput.ts';
 import { NOT_DRAWN, PageWatches } from './pageWatches.ts';
 import { shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
 
@@ -45,6 +47,8 @@ const REPAINT_MS = 250;
 const NETWORK_BUFFER = { maxTotalBufferSize: 50 * 1024 * 1024, maxResourceBufferSize: 10 * 1024 * 1024 };
 
 const fail = (text: string): BrowserToolResult => ({ text, error: true });
+/** Text goes into a page by another path than keys and clicks, and overtakes one sent just before it. A millisecond was enough when measured. */
+const TEXT_AFTER_MS = 5;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: BrowserToolRequest): Promise<BrowserToolResult> } {
@@ -252,7 +256,32 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
 
   const watches = new PageWatches({ find: watchedPage, debuggers, addressOf: (page) => addressOf(page as WebContents) });
 
+  /** Someone who took that page over acts in it: only in the page they see now, so nothing without a picture. */
+  const act = async (sessionId: string, input: AgentPageAct): Promise<BrowserToolResult> => {
+    const stream = watches.stream(sessionId);
+    if (!deps.enabled() || !stream?.live || !stream.view.width || stream.page.isDestroyed()) return fail('No page is watched now.');
+    const page = stream.page as WebContents;
+    // A page that hangs or goes away meanwhile doesn't hold up what comes after, such as giving it back.
+    const soon = <T>(work: Promise<T>) => within(work, 2_000).catch(() => undefined);
+    const events = pageEvents(input, stream.view);
+    const last = (events.at(-1) ?? {}) as { x: number; y: number };
+    // DevTools counts a drag in the page's own pixels, an input event in the window's.
+    const at = { x: last.x / page.getZoomFactor(), y: last.y / page.getZoomFactor() };
+    if ('mouse' in input && input.mouse === 'drag' && stream.drag.move(at)) return { text: '' };
+    if ('mouse' in input && input.mouse === 'down') {
+      const [kept] = (await soon(Promise.all([page.hostWebContents?.executeJavaScript(keepFocusScript(page.id)), stream.drag.press(at)]))) ?? [];
+      if (kept === true) sendKeysToWindow(page.id);
+    }
+    if ('mouse' in input && input.mouse === 'up') await soon(stream.drag.release(at));
+    if (page.isDestroyed()) return fail('No page is watched now.');
+    for (const event of events) sendToPage(page, event);
+    if ('text' in input) await soon(wait(TEXT_AFTER_MS).then(() => page.insertText(input.text)));
+    if ('key' in input && input.key === 'SelectAll') await soon(page.executeJavaScript(SELECT_ALL_SCRIPT, true));
+    return { text: '' };
+  };
+
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
+    if (typeof request.watch === 'object' && 'act' in request.watch) return act(request.sessionId, request.watch.act);
     if (typeof request.watch === 'object') return watches.next(request.sessionId, request.watch.after);
     if (request.watch) return watch(request.sessionId);
     if (request.tool === 'shared_tabs' || request.tool === 'shared_script' || request.tool === 'shared_network' || 'sharedTab' in request.args) return fail('Shared tabs are only available through the browser extension.');

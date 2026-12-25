@@ -597,7 +597,7 @@ export interface Engine {
    */
   smokePipelineTurn(turn: { sessionId: string; outcome: 'clean' | 'error' | 'stopped'; reply: string }): Promise<void>;
   /** Smoke only: Remote's status as if this computer watched the session's agent's page (null: nobody does). */
-  smokeWatching(sessionId: string | null): void;
+  smokeWatching(sessionId: string | null, control: boolean): void;
   /**
    * With `stubQueueStarts` only: messages in a stand-in session's conversation, as its agent would have written them
    * (the stand-in writes no transcript). Kept like a message held back, so the view shows them whenever it opens.
@@ -1893,6 +1893,7 @@ export function createEngine(options: EngineOptions): Engine {
     sites: browserSitesOf,
     enabled: () => browserBase !== null,
     scripts: () => browserScripts,
+    takenOver: (sessionId) => remote?.takenOver(sessionId) ?? false,
     ask: (sessionId, ask) => hosts.askBrowser(sessionId, ask),
     keep: keepBrowserSite,
     log,
@@ -5251,6 +5252,8 @@ export function createEngine(options: EngineOptions): Engine {
         if (next.error) return { at: next.frame, line: { stopped: next.text.slice(0, 1_000) } };
         return { at: next.frame, line: { page: next.image ? { data: next.image.data, url: (next.url ?? '').split(/[?#]/)[0]!.slice(0, 4_096) } : null } };
       },
+      // A click on a page that just went does nothing: the pictures say what is there.
+      actInAgentPage: async (sessionId, act) => void (await options.browser?.({ sessionId, tool: 'screenshot', args: {}, watch: { act } })),
       // The window's own requests, so their rules hold (a session at work, a fork). Each takes what it knows of these.
       git: (method, sessionId, params) => {
         const cwd = sessionCwd(sessionId);
@@ -8089,6 +8092,10 @@ export function createEngine(options: EngineOptions): Engine {
       requireRemote().setAccess(deviceId, access);
       return {};
     },
+    'remote.takeBackPage': ({ sessionId }) => {
+      requireRemote().giveBack(sessionId);
+      return {};
+    },
     'remote.setBrowser': ({ deviceId, on }) => {
       requireRemote().setBrowser(deviceId, on);
       return {};
@@ -8139,6 +8146,10 @@ export function createEngine(options: EngineOptions): Engine {
     'computers.forward': async ({ computerId, sessionId }) => ({ servers: await requireComputers().forward(computerId, sessionId) }),
     'computers.watchPage': ({ computerId, sessionId }, context) => {
       requireComputers().pages.watch(remoteSessionKey(computerId, sessionId), context);
+      return {};
+    },
+    'computers.pageInput': ({ computerId, sessionId, input }, context) => {
+      requireComputers().pages.send(remoteSessionKey(computerId, sessionId), context, input);
       return {};
     },
     'computers.unwatchPage': ({ computerId, sessionId }, context) => {
@@ -8324,8 +8335,8 @@ export function createEngine(options: EngineOptions): Engine {
       const remembered = appState.get('newSession.defaults') as { cwd?: unknown } | null;
       if (remembered?.cwd === path) appState.set('newSession.defaults', { cwd: null });
     },
-    smokeWatching: (sessionId) => {
-      if (options.stubQueueStarts && remote) broadcast('remote.changed', { ...remote.status(), watching: sessionId ? [{ sessionId, name: 'Smoke Mac' }] : [] });
+    smokeWatching: (sessionId, control) => {
+      if (options.stubQueueStarts && remote) broadcast('remote.changed', { ...remote.status(), watching: sessionId ? [{ sessionId, name: 'Smoke Mac', ...(control ? { control: true } : {}) }] : [] });
     },
     smokeLive: ({ sessionId, messages }) => {
       if (!options.stubQueueStarts) return;

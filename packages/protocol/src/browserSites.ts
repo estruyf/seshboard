@@ -5,6 +5,7 @@
  */
 
 import type { BrowserBlockedCode } from './blocked.ts';
+import type { AgentPageAct } from './remote.ts';
 
 /** The tools, as Claude Code names them: `mcp__browser__<tool>`. */
 export const BROWSER_TOOLS = ['open', 'snapshot', 'read', 'click', 'type', 'press', 'screenshot', 'console', 'shared_tabs', 'shared_script', 'shared_network', 'evaluate', 'network'] as const;
@@ -227,7 +228,7 @@ export interface BrowserToolRequest {
   tool: BrowserTool | 'where';
   args: Record<string, unknown>;
   /** `screenshot` for someone watching from another computer (#551): only a page the agent opened, and nothing opens or comes to the front. */
-  watch?: boolean | WatchNext;
+  watch?: boolean | WatchNext | { act: AgentPageAct };
 }
 
 /** The next picture of that page, live: one newer than `after`, which is 0 at first and then the last answer's `frame`. */

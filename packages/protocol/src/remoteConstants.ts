@@ -335,3 +335,7 @@ export const REMOTE_FILE_PATHS = 100;
 
 /** The first version that can be updated from another computer (`REMOTE_FEATURE_UPDATE`), for "needs … or later". */
 export const REMOTE_UPDATE_SINCE = '1.3.0';
+
+/** The keys that reach an agent's page on another computer by name, as a browser's `KeyboardEvent.key` names them; other keys go as text. */
+export const PAGE_KEYS = ['Enter', 'Escape', 'Tab', 'Backspace', 'Delete', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'SelectAll'] as const;
+export type PageKey = (typeof PAGE_KEYS)[number];

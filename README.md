@@ -347,6 +347,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⌥↑ or ⌥↓ | Move a tool or an app on the rail up or down (on a button on the rail at the session's right edge; Or drag it. A button moves only inside its group. The same keys move an item on the nav rail at the window's left edge) |
 | ⌥← or ⌥→ or ⌥↑ or ⌥↓ | Move a project action (on an action above the message box (left or right), or in the list of the actions editor (up or down); Or drag it) |
 | ⌘⇧B | Show or hide the session's browser (Your running dev server, or with the browser on any page, beside the conversation) |
+| ⇧Esc | Give the page back to the agent (in a page on another computer you took over; Other keys you press there, Esc and Tab too, go to the page) |
 |  | Ask about this session (No key by default: use the Ask button next to Send, the command palette, or /btw) |
 | Esc | Restore the terminal (while it fills the view, outside the shell) |
 | ⌘K | Clear the terminal (in the terminal) |

@@ -5,6 +5,7 @@ import { noteVisit } from '../../state/browserHistory.ts';
 import type { PageNavigation, PickedElement } from '@seshboard/protocol/bridge';
 import { BROWSER_OWNER, nextZoom } from './browserTabs.ts';
 import { crashReloadDelay } from './crashRecovery.ts';
+import { throttled } from '../../lib/throttled.ts';
 
 /*
  * The web previews' pages, one `<webview>` per browser tab (`browserTabs.ts`), kept at the end of the window's body
@@ -69,34 +70,6 @@ const ERR_ABORTED = -3;
  * (a timer in the title, an address rewritten as you scroll) would redraw the tab list and the toolbar every time.
  */
 const NOTE_MS = 300;
-
-/** Calls `run` with the latest value at most once per `ms`, the last value always arriving. */
-function throttled<T>(ms: number, run: (value: T) => void): { push(value: T): void; cancel(): void } {
-  let last = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let pending: { value: T } | null = null;
-  const flush = () => {
-    timer = undefined;
-    if (!pending) return;
-    last = Date.now();
-    const { value } = pending;
-    pending = null;
-    run(value);
-  };
-  return {
-    push(value) {
-      pending = { value };
-      if (timer) return;
-      const wait = ms - (Date.now() - last);
-      if (wait <= 0) flush();
-      else timer = setTimeout(flush, wait);
-    },
-    cancel() {
-      clearTimeout(timer);
-      pending = null;
-    },
-  };
-}
 
 /** Where a page goes while its slot isn't on show: still running, out of sight. */
 // Never larger than the window: Chromium draws only the part in it, so a small one's picture would be cut off (`draw`).

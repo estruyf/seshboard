@@ -1487,6 +1487,11 @@
       "page": "browser/in-a-session"
     },
     {
+      "id": "shortcut:agent-page.give-back",
+      "name": "Give the page back to the agent",
+      "page": "other-computers"
+    },
+    {
       "id": "shortcut:ask.open",
       "name": "ask.open",
       "page": "sessions/ask"
@@ -2514,6 +2519,11 @@
     {
       "id": "feature:computers-agent-page",
       "name": "Other computers: the page the agent has open there, live, once that computer shows this one its agents' pages",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:computers-agent-page-take-over",
+      "name": "Other computers: take over the page the agent has open there, to click and type in it, and give it back",
       "page": "other-computers"
     },
     {

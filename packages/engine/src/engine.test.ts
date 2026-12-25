@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
+import { type AgentPageInput, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -3065,7 +3065,7 @@ describe('a session whose folder was removed', () => {
       browser: async (request) => {
         asked.push(request);
         // Live: a picture, then the reason there is none.
-        if (typeof request.watch === 'object') return request.watch.after ? (await new Promise((r) => setTimeout(r, 20)), { text: 'No Seshboard window is open there.', error: true, frame: 2 }) : { ...answer, frame: 1 };
+        if (typeof request.watch === 'object' && 'after' in request.watch) return request.watch.after ? (await new Promise((r) => setTimeout(r, 20)), { text: 'No Seshboard window is open there.', error: true, frame: 2 }) : { ...answer, frame: 1 };
         return answer;
       },
     });
@@ -3094,6 +3094,15 @@ describe('a session whose folder was removed', () => {
     const of = (line: unknown) => ({ computerId, sessionId: SESSION_ID, line });
     expect(heard).toEqual([of({ page: { data: 'anBn', url: 'https://portal.example/apps' } }), of({ stopped: 'No Seshboard window is open there.' })]);
     expect((await host.client.call('remote.status', {})).watching).toHaveLength(1);
+    // Taken over: what is done here reaches the page there, and someone there can take it back.
+    const input = (what: AgentPageInput) => mine.client.call('computers.pageInput', { computerId, sessionId: SESSION_ID, input: what });
+    await input({ control: true });
+    await input({ text: 'hello' });
+    await until(async () => asked.some((r) => JSON.stringify(r).includes('"watch":{"act":{"text":"hello"}}')), WAIT);
+    expect((await host.client.call('remote.status', {})).watching).toMatchObject([{ control: true }]);
+    await host.client.call('remote.takeBackPage', { sessionId: SESSION_ID });
+    expect((await host.client.call('remote.status', {})).watching?.[0]?.control).toBeUndefined();
+    await until(async () => JSON.stringify(heard.at(-1)).includes('"control":false'), WAIT);
     await mine.client.call('computers.unwatchPage', { computerId, sessionId: SESSION_ID });
     await until(async () => !(await host.client.call('remote.status', {})).watching?.length, WAIT);
   }, 120_000);
