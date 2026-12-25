@@ -6976,6 +6976,8 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
 
   // The page its agent has open there, apart from the session's own browser here: first not live, with the reason and a
   // picture, then live (scripts/remote-demo.ts).
+  // It only watches while its window can be seen, and macOS says that late, or never, of one behind another app or a lock screen.
+  win.webContents.send(IpcChannel.windowShown, true);
   await click(`${view} [data-toggle-agent-page]`);
   const agentPage = `${view} [data-agent-page-panel]`;
   const drawn = `document.querySelector('${agentPage} [data-agent-page-picture]')?.naturalWidth > 0`;
