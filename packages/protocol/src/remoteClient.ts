@@ -56,6 +56,7 @@ export { PROVIDER_NAMES, PROVIDER_SHORT_NAMES, agentName, midSentence, notWithYe
 export * from './triggerOrigin.ts';
 export { BLOCKED, blockedInfo, blockedNotices, blockedState, withBlocked, withoutMarker, type BlockedNotice } from './blocked.ts';
 export * from './skimMarks.ts';
+export * from './afterSend.ts';
 export * from './highlights.ts';
 export * from './textLinks.ts';
 export * from './fileRefs.ts';

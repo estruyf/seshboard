@@ -808,6 +808,9 @@ export const RemoteAutomation = z.object({
 });
 export type RemoteAutomation = z.infer<typeof RemoteAutomation>;
 
+/** What the asking computer may do there. A level this version doesn't know (from a newer one) reads as the least. */
+const ReadAccess = z.enum(COMPUTER_ACCESS).catch('sessions');
+
 export const remoteContract = {
   requests: {
     /** The first request on a connection, after the handshake. */
@@ -1243,7 +1246,7 @@ export const remoteContract = {
      * What the calling computer may do here (`COMPUTER_ACCESS`), as Settings › Remote sets it on this one; always
      * `sessions` for a phone or a browser. `access.changed` follows each change. With `REMOTE_FEATURE_ACCESS`.
      */
-    'access.get': { params: z.object({}), result: z.object({ access: z.enum(COMPUTER_ACCESS) }) },
+    'access.get': { params: z.object({}), result: z.object({ access: ReadAccess }) },
     /**
      * Seshboard's updater there, for Seshboard on another paired computer; null where it can't be asked (a computer
      * without the app's main process). With `REMOTE_FEATURE_UPDATE`. The `app.update.*` methods answer FORBIDDEN to a
@@ -1359,7 +1362,7 @@ export const remoteContract = {
     /** Seshboard's updater there moved on (`app.update.get`); to paired computers only. */
     'app.update.changed': RemoteAppUpdate,
     /** What the paired computer that gets this may do here changed (`access.get`); to that computer only. */
-    'access.changed': z.object({ access: z.enum(COMPUTER_ACCESS) }),
+    'access.changed': z.object({ access: ReadAccess }),
   },
 } as const satisfies ContractShape;
 export type RemoteContract = typeof remoteContract;
