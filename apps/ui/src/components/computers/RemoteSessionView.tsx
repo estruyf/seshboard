@@ -574,7 +574,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const agentPageOpen = agentPageAsked && (agentPageReady || !connected || !computer.access);
   const showAgentPage = (open: boolean) => {
     setAgentPageAsked(open);
-    if (open) useRightPanel.getState().setTab(rowId, 'agent-page');
+    if (!open) return;
+    useRightPanel.getState().setTab(rowId, 'agent-page');
+    uncover();
   };
   const right = rightPanel({ 'agent-page': agentPageOpen, changes: changesOpen, ask: ask.open, web: web !== null, files: filesOpen, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
   useTerminalFront(rowId, terminalOnRight, right.tab, pane.active);
