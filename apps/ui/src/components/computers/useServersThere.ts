@@ -9,8 +9,13 @@ const READ_MS = 5_000;
 
 /** Shows a page in the empty tab that asked for it, unless you went on meanwhile: the tab closed, or has an address now. */
 export function showInEmptyTab(tabId: string, url: string): void {
-  const { tabs, navigate } = useWebPreview.getState();
-  if (tabs.some((tab) => tab.id === tabId && tab.url === null)) navigate(tabId, url);
+  const { tabs, active, navigate, shown, titled } = useWebPreview.getState();
+  const tab = tabs.find((t) => t.id === tabId && t.url === null);
+  if (!tab) return;
+  // `navigate` brings its tab to the front: one you left meanwhile gets its page where it is.
+  if (active.get(tab.owner) === tabId) return navigate(tabId, url);
+  shown(tabId, url);
+  titled(tabId, url);
 }
 
 /**
