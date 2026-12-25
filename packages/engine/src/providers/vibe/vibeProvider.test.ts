@@ -406,6 +406,10 @@ describe('vibeProvider account', () => {
       // Closed again: the last read answers, with the time it was made, and nothing reads.
       const later = await provider.driver!.planUsage!(false);
       expect(later.usage!.fetchedAt).toBe(opened.usage!.fetchedAt);
+      // Opened again a moment later: the same read, so the same time.
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(opened.usage!.fetchedAt + 1_000);
+      const reopened = await provider.driver!.planUsage!(false, undefined, true).finally(() => clock.mockRestore());
+      expect(reopened.usage!.fetchedAt).toBe(opened.usage!.fetchedAt);
       expect(await provider.driver!.status()).toMatchObject({ account: 'Ada Lovelace (Free)' });
       expect(starts()).toBe(1);
       // Refresh reads at once.

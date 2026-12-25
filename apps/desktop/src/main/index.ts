@@ -8614,7 +8614,8 @@ function syncDriver(win: BrowserWindow) {
     await click('[data-sync-open-turn-off]');
     if (!(await wait(has('[data-sync-turn-off-dialog] [data-confirm]'), 2_000))) return false;
     await click('[data-sync-turn-off-dialog] [data-confirm]');
-    return wait(has('[data-sync-off]'), 10_000);
+    // Sync shows as off before the dialog is gone, and closing it would close the dialog a step opens in between.
+    return wait(`${has('[data-sync-off]')} && !${has('[data-sync-turn-off-dialog]')}`, 10_000);
   };
   /** Sets sync up, not encrypted, on `repo` through every step of the dialog; an error to report, or null. */
   const setUpPlain = async (repo: string): Promise<string | null> => {
@@ -11270,6 +11271,9 @@ async function runReplyActionsStep(win: BrowserWindow): Promise<string> {
     await waitInPage(win, `getComputedStyle(${bar}).opacity === '0'`, 2_000);
     const before = (await js(`({ height: ${row}.getBoundingClientRect().height, opacity: getComputedStyle(${bar}).opacity, hovered: ${row}.matches(':hover'), focused: ${row}.contains(document.activeElement) })`)) as { height: number; opacity: string; hovered: boolean; focused: boolean };
     if (before.opacity !== '0') return `the actions of a reply show (opacity ${before.opacity}) without hover or focus (hovered ${before.hovered}, focus inside ${before.focused})`;
+    // The row shows for the keyboard's focus only, and after a click a script's focus counts as the mouse's: a key first.
+    pressKey(win, 'Tab');
+    await settle(win);
     await js(`${bar}.querySelector('button[aria-label^="Copy"]').focus()`);
     if (!(await waitInPage(win, `getComputedStyle(${bar}).opacity === '1'`, 2_000))) return 'tabbing to Copy did not show the actions of the reply';
     const height = (await js(`${row}.getBoundingClientRect().height`)) as number;
@@ -11384,6 +11388,9 @@ async function runTurnMetaStep(win: BrowserWindow): Promise<string> {
     win.webContents.sendInputEvent({ type: 'mouseMove', x: 4, y: 4 });
     await js(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`);
     if (!(await waitInPage(win, `${shown}[0] === '0'`, 2_000))) return `the line shows (opacity ${(await js(shown))[0]}) without hover or focus`;
+    // A key first, as in "reply actions".
+    pressKey(win, 'Tab');
+    await settle(win);
     await js(`document.querySelector('[data-smoke-turn-line]').parentElement.querySelector('[data-message-actions] button[aria-label^="Copy"]')?.focus()`);
     if (!(await waitInPage(win, `${shown}.join() === '1,1'`, 2_000))) return `tabbing to Copy did not show the line with the actions (${(await js(shown)).join(', ')})`;
     await js(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`);
