@@ -429,6 +429,8 @@ const inGit = (ctx: PaletteContext) => withCwd(ctx) && ctx.git !== null && ctx.c
 const terminalOpen = (ctx: PaletteContext) => ctx.terminal.owner !== null && ctx.terminal.open;
 /** More than one pane is open, in the session view: the commands that arrange them. */
 const panes = (ctx: PaletteContext) => ctx.split && ctx.view === 'session';
+/** A session on another computer whose terminals can be used from here: the only thing of a session's it has in the palette. */
+const terminalThere = (ctx: PaletteContext) => ctx.view === 'session' && ctx.session === null && ctx.terminal.owner !== null;
 /** Outside a session, where the window's own terminal is. */
 const appTerminal = (ctx: PaletteContext) => ctx.terminal.owner === APP_TERMINAL;
 
@@ -1089,8 +1091,8 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'copy-session-id', title: 'Copy session id', group: 'session', icon: Hash, keywords: 'clipboard uuid resume', when: (ctx) => session(ctx) !== null, run: (api) => api.copySessionId() },
   { id: 'link-session', title: 'Link with a session…', group: 'session', icon: Link2, keywords: 'agent message together other half pair', when: (ctx) => session(ctx) !== null && ctx.connected, run: (api) => api.linkSession() },
   { id: 'check-transcript', title: 'Check transcript…', group: 'session', icon: Stethoscope, keywords: 'diagnose empty missing messages error debug compacted', when: (ctx) => session(ctx) !== null && ctx.connected, run: (api) => api.checkTranscript() },
-  { id: 'toggle-terminal', title: 'Toggle terminal', group: 'session', shortcut: keysFor('terminal.toggle'), icon: SquareTerminal, keywords: 'shell panel', when: (ctx) => session(ctx) !== null, run: (api) => api.toggleTerminal() },
-  { id: 'new-terminal-tab', title: 'New terminal tab', group: 'session', icon: Plus, keywords: 'shell', when: (ctx) => withCwd(ctx) && ctx.connected, run: (api) => api.newTerminalTab() },
+  { id: 'toggle-terminal', title: 'Toggle terminal', group: 'session', shortcut: keysFor('terminal.toggle'), icon: SquareTerminal, keywords: 'shell panel', when: (ctx) => session(ctx) !== null || terminalThere(ctx), run: (api) => api.toggleTerminal() },
+  { id: 'new-terminal-tab', title: 'New terminal tab', group: 'session', icon: Plus, keywords: 'shell', when: (ctx) => (withCwd(ctx) || terminalThere(ctx)) && ctx.connected, run: (api) => api.newTerminalTab() },
   { id: 'show-side-panel', title: 'Show side panel', group: 'session', icon: PanelRight, keywords: 'rail tools panel right open empty list', when: hasSession, run: (api) => api.showSidePanel() },
   { id: 'toggle-agents', title: 'Toggle agents', group: 'session', shortcut: keysFor('agents.toggle'), icon: Bot, keywords: 'subagents background panel', when: hasSession, run: (api) => api.toggleAgents() },
   { id: 'open-web-preview', title: 'Open web preview', group: 'session', shortcut: keysFor('web.toggle'), icon: Globe, keywords: 'browser localhost dev server site page', when: (ctx) => hasSession(ctx) && !ctx.browser && ctx.webPreview !== false, run: (api) => api.openWeb() },

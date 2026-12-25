@@ -34,7 +34,7 @@ import { useSidebar } from '../../state/sidebarStore.ts';
 import { useCanGoInHistory } from '../../state/navHistoryStore.ts';
 import { parentSplit } from '../../state/tiling.ts';
 import { neighbour, type Way } from '../../state/tilingGeometry.ts';
-import { useTerminals } from '../../state/terminalsStore.ts';
+import { terminalOwnerThere, useTerminals } from '../../state/terminalsStore.ts';
 import { useThemes } from '../../state/themeStore.ts';
 import { activeComposer, useComposerTargets } from '../../state/composerTargets.ts';
 import { draftRoot } from '../../state/drafts.ts';
@@ -143,6 +143,7 @@ export function usePaletteContext(): PaletteContext {
   const dock = useTerminals((s) => s.dock);
   const terminals = useTerminals((s) => s.terminals);
   const activeTerminals = useTerminals((s) => s.active);
+  const ownerThere = useTerminals(() => terminalOwnerThere(selectedId));
   const sidebar = useSidebar((s) => s.state);
   const canGoBack = useCanGoInHistory(-1);
   const canGoForward = useCanGoInHistory(1);
@@ -221,7 +222,7 @@ export function usePaletteContext(): PaletteContext {
   const { prompts: savedPrompts } = useSavedPrompts(promptRoot && !isQuestionsFolder(promptRoot, questionsDirs) ? promptRoot : null);
   const currentRoot = view === 'project' && pageRoot ? pageRoot : projectRoot && isAbsolutePath(projectRoot) ? projectRoot : projectFilter;
   // ⌘J's panel: the session's, or outside a session the window's own, which starts in the project on screen.
-  const owner = terminalOwner(view, id);
+  const owner = terminalOwner(view, id, ownerThere);
   // A companion's chat: its terminals open in the project picked for them, never in its own folder.
   const chatCompanion = owner !== APP_TERMINAL && id ? (companions.find((c) => c.sessionId === id) ?? null) : null;
   const terminalCwd =

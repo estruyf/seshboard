@@ -2507,6 +2507,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:computers-terminal",
+      "name": "Other computers: the terminals of a session there in the same panel, with new shells, once that computer gives this one Full access in Settings › Remote",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:computers-ask-catchup",
       "name": "Other computers: Ask about this session, and the catch-up of a finished turn",
       "page": "other-computers"

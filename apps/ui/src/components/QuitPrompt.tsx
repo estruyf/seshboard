@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { cacheRewriteCost } from '@seshboard/protocol/client';
 import { isActiveHost, useHosts } from '../state/hostsStore.ts';
 import { usePreferences } from '../state/preferencesStore.ts';
+import { isRemoteRowId } from '../state/remoteSelection.ts';
 import { useTerminals } from '../state/terminalsStore.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { openUnsentList } from './drafts/UnsentList.tsx';
@@ -17,7 +18,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** What quitting would stop, in one sentence (or null when nothing is open). Restarting to update asks with it too. */
 export function useQuitImpact(): string | null {
   const hosts = useHosts((s) => s.hosts);
-  const terminals = useTerminals((s) => s.terminals.size);
+  const terminals = useTerminals((s) => [...s.terminals.values()].filter((t) => !isRemoteRowId(t.id)).length);
   const open = [...hosts.values()].filter(isActiveHost);
   const working = open.filter((h) => h.state === 'running' || h.state === 'starting' || h.state === 'needs-you').length;
   const parts: string[] = [];

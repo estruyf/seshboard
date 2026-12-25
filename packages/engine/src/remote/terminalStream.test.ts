@@ -103,12 +103,12 @@ describe('terminalsHere', () => {
 describe('ComputerTerminals', () => {
   const KEY = 'remote:pc:t1';
 
-  function setup() {
+  function setup(retryMs = 20) {
     const { terminal, shared } = fakeTerminal();
     const streams: Duplex[] = [];
     const state = { refuse: null as Error | null, opened: 0 };
     const views = new ComputerTerminals({
-      retryMs: 20,
+      retryMs,
       open: async (computerId, request) => {
         expect([computerId, request]).toEqual(['pc', { kind: 'terminal', id: 't1' }]);
         state.opened++;
@@ -148,6 +148,22 @@ describe('ComputerTerminals', () => {
     views.write(KEY, window, 'ls\r');
     await until(() => terminal.written.length === 1);
     expect(terminal.written).toEqual(['ls\r']);
+  });
+
+  it('tries at once when that computer is back, without the wait', async () => {
+    const { terminal, streams, views, viewer } = setup(60_000);
+    const window = viewer();
+    terminal.recent = 'all of it';
+    await views.attach(KEY, window);
+    streams[0]!.destroy();
+    await until(() => terminal.listeners.size === 0);
+    await new Promise((r) => setTimeout(r, 20));
+    views.retry('other');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(streams).toHaveLength(1);
+    views.retry('pc');
+    await until(() => window.heard.length === 1);
+    expect(window.heard[0]).toEqual({ id: KEY, data: 'all of it', replay: true });
   });
 
   it('goes on trying when the first try fails, and says why', async () => {

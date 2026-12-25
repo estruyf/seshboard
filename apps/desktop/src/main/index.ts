@@ -7064,10 +7064,78 @@ async function remoteRunRows(win: BrowserWindow, row: string, computerId: string
 }
 
 /**
+ * The terminal of a remote session (#551), with the browser on: the panel opens on the terminal the session has there, a
+ * new tab starts a shell on that computer, what is typed gets there, a localhost address it prints opens here, the panel
+ * fills the view and gives it back, a dropped connection comes back in the same tab, and × closes the tab there. Null when all of it holds.
+ */
+async function remoteTerminal(win: BrowserWindow): Promise<string | null> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  const typed = `${process.env.SESHBOARD_SMOKE_COMPUTER_LINK}.typed`;
+  const panel = '[data-remote-session] [data-terminal-panel]';
+  const tabs = `document.querySelectorAll('${panel} [data-terminal-tab]')`;
+  await click('[data-remote-session] [data-toggle-terminal]');
+  if (!(await waitInPage(win, `[...${tabs}].map((t) => t.innerText.trim()).join() === 'npm run docs'`, 5_000))) return 'the terminal of a remote session did not open on the one it has there';
+  await click(`${panel} [data-new-terminal]`);
+  if (!(await waitInPage(win, `${tabs}.length === 2`, 5_000))) return `a new terminal did not start on the other computer: ${await js(`document.querySelector('${panel} [data-terminal-notice]')?.innerText ?? 'no notice'`)}`;
+  const shown = `[...document.querySelectorAll('${panel} [data-terminal]')].find((el) => el.checkVisibility())`;
+  if (!(await waitInPage(win, `${shown}?.dataset.terminal.startsWith('remote:') && ${shown}.querySelector('textarea')`, 5_000))) return 'the new terminal of the other computer is not on screen';
+  await js(`${shown}.querySelector('textarea').focus()`);
+  if (!(await typeInShell(win, 'link', () => existsSync(typed) && readFileSync(typed, 'utf8').split('\n').includes('link')))) return 'what was typed did not reach the other computer’s shell';
+  // The address is on the first row: a click opens the page through that computer, so on another port than it prints.
+  await settle(win);
+  const at = (await js(`(() => { const r = ${shown}.querySelector('.xterm-screen').getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + 6) }; })()`)) as { x: number; y: number };
+  const address = "document.querySelector('[data-remote-session] [data-web-preview] [data-browser-address]')?.value.includes('/limits')";
+  for (let attempt = 0; attempt < 3 && !(await js(`Boolean(${address})`)); attempt++) {
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y + 40 });
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+    await waitInPage(win, `!!document.querySelector('${panel} .xterm-cursor-pointer')`, 1_500);
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    await waitInPage(win, address, 3_000);
+  }
+  await shot(win, 'computers-terminal.png');
+  if (!(await js(`Boolean(${address})`))) return 'a localhost address in the other computer’s terminal did not open here';
+  await click('[data-remote-session] [data-web-preview-close]');
+  await click(`${panel} [data-terminal-maximize]`);
+  const area = "document.querySelector('[data-remote-session] [data-composer-area]').checkVisibility()";
+  if (!(await waitInPage(win, `!${area} && document.querySelector('${panel}').checkVisibility()`, 3_000))) return 'the other computer’s terminal did not fill the view';
+  await shot(win, 'computers-terminal-maximized.png');
+  // Ask from the rail comes out from behind it, and closes again: the terminal gives the view back.
+  await click('[data-remote-session] [data-toggle-ask]');
+  if (!(await waitInPage(win, `${area} && document.querySelector('[data-remote-session] [data-ask-panel]')?.checkVisibility()`, 3_000))) return 'Ask opened out of sight, behind the other computer’s terminal';
+  await click('[data-remote-session] [data-toggle-ask]');
+  await click(`${panel} [data-terminal-maximize]`);
+  if (!(await waitInPage(win, `!${area}`, 3_000))) return 'the other computer’s terminal did not fill the view again';
+  await js(`document.querySelector('${panel} [data-terminal-maximize]')?.click()`);
+  if (!(await waitInPage(win, area, 3_000))) return 'the conversation did not come back after the terminal filled the view';
+  // The connection drops for a moment: the panel says so and stays, and once that computer is back it takes keys again.
+  await js(`${shown}.querySelector('textarea').focus()`);
+  await win.webContents.insertText('drop');
+  pressKey(win, 'Return');
+  if (!(await waitInPage(win, `document.querySelector('${panel} [data-terminal-away]')`, 8_000))) return 'the terminal does not say that the other computer is away';
+  if ((await js(`${tabs}.length`)) !== 2) return 'the terminals of the other computer went while it was away';
+  await shot(win, 'computers-terminal-away.png');
+  if (!(await waitInPage(win, `document.querySelector('${panel}') && !document.querySelector('${panel} [data-terminal-away]')`, 20_000))) return 'the terminal did not come back with the other computer';
+  if (!(await waitInPage(win, `!${shown}.querySelector('textarea').readOnly`, 1_500))) return 'the terminal takes no keys right after the other computer came back';
+  // Whether "drop" itself got through is unknown, and the panel may say so. What is typed from here on does.
+  await click(`${panel} [data-terminal-notice] [aria-label="Dismiss"]`);
+  await js(`${shown}.querySelector('textarea').focus()`);
+  if (!(await typeInShell(win, 'back', () => readFileSync(typed, 'utf8').split('\n').includes('back')))) return 'what was typed after the other computer came back did not reach its shell';
+  if (await js(`Boolean(document.querySelector('${panel} [data-terminal-notice]'))`)) return `keys were lost after the other computer came back: ${await js(`document.querySelector('${panel} [data-terminal-notice]').innerText`)}`;
+  await shot(win, 'computers-terminal-back.png');
+  await js(`${tabs}[1].querySelector('[data-terminal-tab-close]').click()`);
+  if (!(await waitInPage(win, `${tabs}.length === 1`, 5_000))) return '× did not close the terminal on the other computer';
+  await click(`${panel} [data-terminal-hide]`);
+  if (!(await waitInPage(win, `!document.querySelector('${panel}')`, 3_000))) return 'the terminal of a remote session did not hide';
+  return null;
+}
+
+/**
  * Other computers in the same app: pairs with the second computer the smoke script starts (scripts/remote-demo.ts, the
  * real Remote hub over made-up sessions, in a throwaway folder), through the link field in Settings › Remote. Then its
  * sessions are in the sidebar with the computer's chip and the Computers strip; one opens in the session view with the
- * violet line and "on Smoke Mac", its terminal button disabled with the reason; its pipelines (`remoteRunRows`); a background task there stops from
+ * violet line and "on Smoke Mac"; its terminal runs there (`remoteTerminal`); its pipelines (`remoteRunRows`); a background task there stops from
  * its pill; Quote and Read work on its finished session (`remoteQuoteAndRead`); and New session with Run on set to it
  * starts a session there, which opens here. Run on goes back to this
  * computer and the computer is removed again.
@@ -7875,12 +7943,13 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const compacted = await checkCompactedLine(win, "document.querySelector('[data-remote-session] [data-transcript]')", () => shot(win, 'remote-compacted.png'));
   if (compacted) return `in a session on another computer, ${compacted}`;
 
-  // 3. The rail of tools: Changes and Ask, and the browser while it is on. The terminal and Files need the folder,
-  // which is on that computer, so the rail leaves them out.
+  // 3. The rail of tools: Changes and Ask, the browser while it is on, and the terminal once that computer gave Full
+  // access. Files needs the folder, which is on that computer, so the rail leaves it out.
   const rail = "[data-remote-session] [data-tool-rail]";
   if (!(await js(`Boolean(document.querySelector('${rail} [data-toggle-changes]') && document.querySelector('${rail} [data-toggle-ask]'))`))) return 'the remote session has no rail with Changes and Ask';
   if (preferences.get().browserEnabled && !(await js(`Boolean(document.querySelector('${rail} [data-toggle-web]'))`))) return 'the remote session’s rail has no Browser';
-  if (await js(`Boolean(document.querySelector('${rail} [data-toggle-terminal], ${rail} [data-toggle-files]'))`)) return 'the remote session’s rail offers the terminal or Files, which need its folder';
+  if (await js(`Boolean(document.querySelector('${rail} [data-toggle-files]'))`)) return 'the remote session’s rail offers Files, which needs its folder';
+  if (!(await waitInPage(win, `Boolean(document.querySelector('${rail} [data-toggle-terminal]'))`, 8_000))) return 'the remote session’s rail has no Terminal, though that computer gave Full access';
   await shot(win, 'computers-session.png');
 
   // 3a. A path in the reply to a file Claude wrote there opens in the preview, read by that computer (`files.read`),
@@ -7979,6 +8048,8 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
     if (!(await loaded('Home'))) return 'the dev server opened from an empty tab did not load';
     await click('[data-remote-session] [data-web-preview-close]');
     if (!(await waitInPage(win, "!document.querySelector('[data-remote-session] [data-web-preview]')", 3_000))) return 'the browser of a remote session did not close after the dev server';
+    const terminal = await remoteTerminal(win);
+    if (terminal) return terminal;
   } finally {
     updatePreferences({ browserEnabled: browserWas });
   }

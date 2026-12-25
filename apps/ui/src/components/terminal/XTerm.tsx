@@ -18,6 +18,7 @@ import { Menu, type MenuEntry } from '../Menu.tsx';
 import { clickOpensLink, fromPointer, inAppAddress, linkAddress, misleadingLink, PLAIN_LINK, shownText, wantsSystemBrowser, wholeAddress, type LinkRange, type TerminalLink } from './linkRules.ts';
 import { openTerminalLink } from './terminalLinks.ts';
 import { terminalPrompt } from './terminalPrompt.ts';
+import { attachFailed, isAnswer, replaced, takesKeys } from './terminalReplay.ts';
 import { releaseWebglContexts } from './releaseWebgl.ts';
 import { terminalFontFamily, type DetectedFont } from './terminalFont.ts';
 import { lettersSpread } from './letterSpacing.ts';
@@ -60,11 +61,25 @@ function measureAgain(term: Terminal) {
   term.refresh(0, term.rows - 1);
 }
 
+/** What a terminal of a session on another computer does its own way (#551): the terminal runs there, the rest is here. */
+export interface TerminalThere {
+  /** That computer's name. */
+  name: string;
+  /** It can't be reached (yet): what is typed would go nowhere. */
+  away: boolean;
+  /** The message box the Claude items fill; null when it has none (a read-only session). */
+  draftKey: string | null;
+  /** Opens a link, one to that computer's localhost too. `system`: in the system browser. */
+  openLink(address: string, system: boolean): void;
+  /** New session from selection: on that computer. */
+  newSession(selection: string): void;
+}
+
 /**
  * One terminal view. Attaching replays the terminal's recent output, so
  * switching tabs or sessions (or an engine reconnect) never loses history.
  */
-export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; /** The session whose message box the Claude items fill; null for the window's own terminal. */ sessionId: string | null; active: boolean; exited: boolean; onClose: () => void }) {
+export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent }: { id: string; /** The session whose message box the Claude items fill; null for the window's own terminal. */ sessionId: string | null; active: boolean; exited: boolean; onClose: () => void; /** The session is on another computer. */ there?: TerminalThere; /** What was typed didn't reach the other computer. */ onNotSent?: () => void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const hostRef = useRef<HTMLDivElement>(null);
@@ -75,9 +90,19 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
   exitedRef.current = exited;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const away = there?.away ?? false;
+  const awayRef = useRef(away);
+  awayRef.current = away;
+  const onNotSentRef = useRef(onNotSent);
+  onNotSentRef.current = onNotSent;
+  /** Its recent output is there. On another computer nothing takes keys before that, first or after it was away. */
+  const shownRef = useRef(false);
+  /** Attaches a terminal of another computer that couldn't be before; nothing once it is attached. */
+  const attachRef = useRef(() => {});
   // New session from selection (⌥⌘N, and the menu): the session's project, with what is selected here.
   const newFromSelection = (selection: string) => {
-    if (sessionId && selection.trim()) startFromSelection(selection, { kind: 'terminal', sessionId });
+    if (there && selection.trim()) there.newSession(selection);
+    else if (sessionId && selection.trim()) startFromSelection(selection, { kind: 'terminal', sessionId });
   };
   const newFromSelectionRef = useRef(newFromSelection);
   newFromSelectionRef.current = newFromSelection;
@@ -89,10 +114,11 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
   const [asking, setAsking] = useState<{ address: string; system: boolean; shown: string; opens: string } | null>(null);
   const browserEnabled = usePreferences((s) => s.prefs.browserEnabled);
 
+  const openAddress = (address: string, system: boolean) => (there ? there.openLink(address, system) : openTerminalLink(address, sessionId, system));
   const openLink = (link: TerminalLink, system: boolean) => {
     const misleading = misleadingLink(link);
     if (misleading) setAsking({ address: link.address, system, ...misleading });
-    else openTerminalLink(link.address, sessionId, system);
+    else openAddress(link.address, system);
   };
   const openLinkRef = useRef(openLink);
   openLinkRef.current = openLink;
@@ -251,25 +277,46 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
 
     let disposed = false;
     // The replay holds queries (background color, cursor position) that programs asked long ago. xterm answers them again,
-    // and those answers must not reach the shell, which would show them as typed text.
-    let replaying = false;
+    // and those answers must not reach the shell, which would show them as typed text. What you type meanwhile does: a
+    // terminal on another computer that prints a lot is replayed again and again.
+    let replaying = 0;
     const offData = client.on('terminal.data', (message) => {
-      if (message.id === id) term.write(message.data);
+      if (message.id !== id) return;
+      if (message.replay) showRecent(message.data);
+      else term.write(message.data);
     });
-    void client
-      .call('terminal.attach', { id })
-      .then(({ replay }) => {
-        if (disposed) return;
-        replaying = true;
-        term.write(replay, () => (replaying = false));
-        // The replay may show the cursor again (a shell prompt does).
-        if (exitedRef.current) term.write(HIDE_CURSOR);
-        fit.fit();
-        void client.call('terminal.resize', { id, cols: term.cols, rows: term.rows }).catch(() => {});
-      })
-      .catch((error: Error) => term.write(`\r\n\x1b[31m${error.message}\x1b[0m\r\n`));
+    const offNotSent = client.on('terminal.notSent', (message) => message.id === id && onNotSentRef.current?.());
+    // Everything shown makes way for the recent output. The reset goes through the same queue as the output, so what
+    // was still waiting to be drawn can't come after it.
+    const showRecent = (recent: string) => {
+      replaying++;
+      term.write(replaced(recent), () => replaying--);
+      // The replay shows the cursor again.
+      if (exitedRef.current) term.write(HIDE_CURSOR);
+      shownRef.current = true;
+      term.options.disableStdin = exitedRef.current;
+      // Hidden behind another tab it has no size of its own, and would give the terminal there a wrong one. It fits once it shows.
+      if (!host.offsetParent) return;
+      fit.fit();
+      void client.call('terminal.resize', { id, cols: term.cols, rows: term.rows }).catch(() => {});
+    };
+    let attached = false;
+    shownRef.current = false;
+    attachRef.current = () => {
+      if (attached || disposed) return;
+      attached = true;
+      void client
+        .call('terminal.attach', { id })
+        .then(({ replay }) => void (disposed || showRecent(replay)))
+        .catch((error: Error) => {
+          if (disposed) return;
+          term.write(attachFailed(error, there !== undefined));
+          attached = false;
+        });
+    };
+    if (!awayRef.current) attachRef.current();
     const input = term.onData((data) => {
-      if (!replaying) void client.call('terminal.write', { id, data }).catch(() => {});
+      if (!replaying || !isAnswer(data)) void client.call('terminal.write', { id, data }).catch(() => disposed || onNotSentRef.current?.());
     });
 
     // Follow the panel's size; tell the process its new dimensions (debounced while dragging).
@@ -349,6 +396,7 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
       offTheme();
       input.dispose();
       offData();
+      offNotSent();
       void client.call('terminal.detach', { id }).catch(() => {});
       // Disposing takes the WebGL canvas out of the host but leaves its context alive until garbage collection;
       // free it right after, or toggling the terminal fast runs into Chromium's limit on live contexts.
@@ -360,13 +408,20 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
     };
   }, [client, id]);
 
-  // An exited terminal takes no input: hide the cursor so it doesn't look like it does. Restart shows it again.
+  // An exited terminal takes no input, nor does one whose computer is away: hide the cursor so it doesn't look like it does. Restart shows it again.
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    term.options.disableStdin = exited;
-    term.write(exited ? HIDE_CURSOR : SHOW_CURSOR);
-  }, [exited, client, id]);
+    if (away) shownRef.current = false;
+    const types = takesKeys({ exited, there: there !== undefined, shown: shownRef.current });
+    term.options.disableStdin = !types;
+    term.write(types ? SHOW_CURSOR : HIDE_CURSOR);
+  }, [exited, away, client, id]);
+
+  // Its computer is back: a terminal that couldn't be shown yet is now. One that was shown comes back by itself.
+  useEffect(() => {
+    if (!away) attachRef.current();
+  }, [away]);
 
   useEffect(() => {
     if (!active) return;
@@ -378,8 +433,9 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
 
   const copy = (text: string) => void navigator.clipboard.writeText(text).catch(() => {});
   const paste = () => void navigator.clipboard.readText().then((text) => text && termRef.current?.paste(text), () => {});
+  const messageBox = there ? there.draftKey : sessionId;
   const askClaude = (ask: 'explain' | 'fix', selection: string) => {
-    if (sessionId) useDrafts.getState().requestQuote(sessionId, terminalPrompt(ask, selection), { plain: true });
+    if (messageBox) useDrafts.getState().requestQuote(messageBox, terminalPrompt(ask, selection), { plain: true });
   };
   const entries = (selection: string, link: TerminalLink | null): MenuEntry[] => {
     const has = selection.trim().length > 0;
@@ -395,13 +451,17 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
           ] satisfies MenuEntry[])
         : []),
       { label: 'Copy', icon: <Copy size={14} />, disabled: !has, onSelect: () => copy(selection) },
-      { label: 'Paste', icon: <Clipboard size={14} />, disabled: exited, onSelect: paste },
+      { label: 'Paste', icon: <Clipboard size={14} />, disabled: exited || away, onSelect: paste },
       { label: 'Select all', onSelect: () => termRef.current?.selectAll() },
       ...(sessionId
         ? ([
             'separator',
-            { label: 'Explain with Claude', icon: <MessageSquareText size={14} />, disabled: !has, onSelect: () => askClaude('explain', selection) },
-            { label: 'Fix with Claude', icon: <Wrench size={14} />, disabled: !has, onSelect: () => askClaude('fix', selection) },
+            ...(messageBox
+              ? [
+                  { label: 'Explain with Claude', icon: <MessageSquareText size={14} />, disabled: !has, onSelect: () => askClaude('explain', selection) },
+                  { label: 'Fix with Claude', icon: <Wrench size={14} />, disabled: !has, onSelect: () => askClaude('fix', selection) },
+                ]
+              : []),
             { label: 'New session from selection', icon: <Plus size={14} />, disabled: !has, hint: formatKeys(keysFor('session.new-from-selection')), onSelect: () => newFromSelection(selection), data: { 'data-terminal-new-session': true } },
           ] satisfies MenuEntry[])
         : []),
@@ -467,7 +527,7 @@ export function XTerm({ id, sessionId, active, exited, onClose }: { id: string; 
             data: { 'data-terminal-link-copy': true },
           }}
           data={{ 'data-terminal-link-question': true }}
-          onConfirm={async () => openTerminalLink(asking.address, sessionId, asking.system)}
+          onConfirm={async () => openAddress(asking.address, asking.system)}
           onClose={() => setAsking(null)}
         />
       )}
