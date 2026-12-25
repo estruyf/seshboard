@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { textAfterSend } from '@seshboard/protocol/client';
 import type { FillState } from '../components/savedPrompts/fillModel.ts';
 import type { RemoteRef } from './remoteSelection.ts';
 
@@ -92,8 +93,11 @@ export function moveRemoteDraft(from: RemoteRef, to: RemoteRef): void {
   clearRemoteDraft(old);
 }
 
-/** What stays in the box once `sent` arrived there: the box is open meanwhile, so what you typed since is kept. */
-export const draftAfterSend = (now: string, sent: string): string => (now.startsWith(sent) ? now.slice(sent.length).trimStart() : now);
+/** What stays of a saved draft once `sent` arrived there. A saved prompt picked or changed since stays too (compared by its content: storage gives a copy). */
+export function draftAfterSend(now: RemoteDraft, sent: { text: string; fill: FillState | null }): RemoteDraft {
+  const text = textAfterSend(now.text, sent.text);
+  return now.fill && JSON.stringify(now.fill) !== JSON.stringify(sent.fill) ? { text, fill: now.fill } : { text };
+}
 
 /**
  * New session from selection, for another computer: the prompt its New session's box takes (after what it holds), once

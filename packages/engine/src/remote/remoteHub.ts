@@ -405,6 +405,8 @@ export interface RemoteHubOptions {
   agentMessage?(sessionId: string, text: string): Promise<void>;
   /** The session an id went on as after /clear (itself when it didn't): an agent elsewhere still messages the id its link knows. */
   followedSession?(sessionId: string): string;
+  /** The ids a session had before /clear: what a background command prints stays under the one it started with. */
+  earlierSessions?(sessionId: string): string[];
   /** A session's last reply (`session.reply`). */
   lastReply?(sessionId: string): Promise<string | null>;
   /**
@@ -818,7 +820,8 @@ export class RemoteHub {
         this.lastSessions = json;
         this.server.each((rpc, _deviceId, features) => rpc.emit('sessions.changed', this.forClient(snapshot, features)));
       }
-      if (terminalsKey(this.sharedTerminals()) !== this.lastTerminals) this.terminalsChanged();
+      const terminals = this.sharedTerminals(listed);
+      if (terminalsKey(terminals) !== this.lastTerminals) this.terminalsChanged(terminals);
     }, 300);
     this.changeTimer.unref?.();
   }
@@ -1563,7 +1566,7 @@ export class RemoteHub {
   private async serversOf(sessionId: string): Promise<SessionServer[]> {
     const session = this.list().sessions.find((s) => s.id === sessionId);
     if (!session) throw new RpcError('NOT_FOUND', 'No such session');
-    const servers = await sessionServers(sessionId, this.options.terminals?.list() ?? [], session.background ?? [], await (this.options.scratchpadRoots ?? scratchpadRoots)());
+    const servers = await sessionServers(sessionId, this.options.earlierSessions?.(sessionId) ?? [], this.options.terminals?.list() ?? [], session.background ?? [], await (this.options.scratchpadRoots ?? scratchpadRoots)());
     return servers.filter((s) => s.port !== this.settings.port);
   }
 
@@ -1601,10 +1604,10 @@ export class RemoteHub {
   }
 
   /** The terminals of the sessions in the list a computer gets: never the window's own, or one of a hidden session. */
-  private sharedTerminals(): TerminalInfo[] {
+  private sharedTerminals(listed?: ReadonlySet<string>): TerminalInfo[] {
     const terminals = this.options.terminals?.list().filter((t) => t.sessionId) ?? [];
     if (!terminals.length) return [];
-    const listed = new Set(this.list().sessions.map((s) => s.id));
+    listed ??= new Set(this.list().sessions.map((s) => s.id));
     return terminals.filter((t) => listed.has(t.sessionId!));
   }
 
@@ -1617,9 +1620,9 @@ export class RemoteHub {
   }
 
   /** A terminal here started, exited or closed: computers with Full access get the list. */
-  terminalsChanged(): void {
+  terminalsChanged(shared?: TerminalInfo[]): void {
     if (!this.server.listening) return;
-    const terminals = this.sharedTerminals();
+    const terminals = shared ?? this.sharedTerminals();
     this.lastTerminals = terminalsKey(terminals);
     this.server.each((rpc, deviceId) => {
       if (this.devices.access(deviceId) === 'full') rpc.emit('terminals.changed', { terminals });

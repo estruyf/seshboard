@@ -5167,6 +5167,7 @@ export function createEngine(options: EngineOptions): Engine {
       findSessions,
       brief: (sessionId, label) => links.briefElsewhere(label, sessionId),
       followedSession: (sessionId) => continuedAs.resolve(sessionId),
+      earlierSessions: (sessionId) => continuedAs.before(sessionId),
       agentMessage: async (sessionId, text) => {
         // Queued as an agent's message: not a person's prompt, so it doesn't reset the target's message limits.
         await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
