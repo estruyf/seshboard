@@ -24,6 +24,17 @@ describe('PadPointer', () => {
     expect(said()).toEqual([]);
   });
 
+  it('sends what is still to scroll when a key or text comes, once', () => {
+    const { pointer, said } = setup();
+    pointer.wheel({ deltaX: 0, deltaY: 10 }, at(0.1));
+    pointer.wheel({ deltaX: 0, deltaY: 20 }, at(0.1));
+    pointer.flush();
+    expect(said()).toEqual(['scroll 10 at 0.1', 'scroll 20 at 0.1']);
+    pointer.flush();
+    vi.advanceTimersByTime(200);
+    expect(said()).toEqual([]);
+  });
+
   it('drags while the button is down, and lets go once, at the last place', () => {
     const { pointer, said } = setup();
     pointer.move(at(0.1));

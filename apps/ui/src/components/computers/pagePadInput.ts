@@ -52,11 +52,15 @@ export class PadPointer {
 
   press(place: Place, clicks: number): void {
     this.moves.cancel();
-    // What was scrolled goes first, or the press lands on something else.
-    this.scrolls.cancel();
-    this.scroll();
+    this.flush();
     this.down = true;
     this.act({ mouse: 'down', ...place, clicks: Math.min(clicks || 1, 3) });
+  }
+
+  /** What was scrolled goes now, before a press or a key: else that lands on something else. */
+  flush(): void {
+    this.scrolls.cancel();
+    this.scroll();
   }
 
   release(place: Place, clicks: number): void {

@@ -47,6 +47,8 @@ const REPAINT_MS = 250;
 const NETWORK_BUFFER = { maxTotalBufferSize: 50 * 1024 * 1024, maxResourceBufferSize: 10 * 1024 * 1024 };
 
 const fail = (text: string): BrowserToolResult => ({ text, error: true });
+/** Text goes into a page by another path than keys and clicks, and overtakes one sent just before it. A millisecond was enough when measured. */
+const TEXT_AFTER_MS = 5;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: BrowserToolRequest): Promise<BrowserToolResult> } {
@@ -261,7 +263,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     const page = stream.page as WebContents;
     for (const event of pageEvents(input, stream.view)) page.sendInputEvent(event);
     // A page that hangs or goes away meanwhile doesn't hold up what comes after, such as giving it back.
-    if ('text' in input) await within(page.insertText(input.text), 2_000).catch(() => {});
+    if ('text' in input) await within(wait(TEXT_AFTER_MS).then(() => page.insertText(input.text)), 2_000).catch(() => {});
     if ('key' in input && input.key === 'SelectAll') page.selectAll();
     return { text: '' };
   };

@@ -53,7 +53,11 @@ export function AgentPagePad({ label, onAct, onGiveBack }: AgentPagePadProps) {
     area.current?.focus({ preventScroll: true });
     if (event.button === 0) pointer.press(placeOf(event), event.detail);
   };
-  const type = (composing: boolean) => takeTyped(area.current!, composing).forEach(act);
+  const type = (composing: boolean) => {
+    const typed = takeTyped(area.current!, composing);
+    if (typed.length) pointer.flush();
+    typed.forEach(act);
+  };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
     const back = matches(event.nativeEvent, 'agent-page.give-back');
@@ -61,8 +65,9 @@ export function AgentPagePad({ label, onAct, onGiveBack }: AgentPagePadProps) {
     if (!back && !key) return;
     event.preventDefault();
     event.stopPropagation();
-    if (back) onGiveBack();
-    else act(key!);
+    if (back) return onGiveBack();
+    pointer.flush();
+    act(key!);
   };
 
   return (
