@@ -910,6 +910,9 @@ const demoGitCall = async (method: SharedGitMethod, sessionId: string, params: R
       return {};
   }
 };
+const demoAgentPage = (sessionId: string) =>
+  sessionId === 'a0000000-0000-4000-8000-000000000005' ? { data: readFileSync(new URL('../apps/browser-extension/store/screenshot-2-console.jpg', import.meta.url)).toString('base64'), mimeType: 'image/jpeg' as const, url: 'https://portal.example/webhooks' } : null;
+
 const hub: RemoteHub = new RemoteHub({
   db: cache.db,
   appState,
@@ -1070,8 +1073,13 @@ const hub: RemoteHub = new RemoteHub({
   diff: async () => ({ diff: DIFF, truncated: false }),
   git: demoGitCall as SharedGit,
   // The finished session's agent has a page open; the others have none.
-  agentPage: async (sessionId) =>
-    sessionId === 'a0000000-0000-4000-8000-000000000005' ? { data: readFileSync(new URL('../apps/browser-extension/store/screenshot-2-console.jpg', import.meta.url)).toString('base64'), mimeType: 'image/jpeg', url: 'https://portal.example/webhooks' } : null,
+  agentPage: async (sessionId) => demoAgentPage(sessionId),
+  // Live after three seconds in which it can't be, so both show. It never changes.
+  nextAgentPage: async (sessionId, after) => {
+    if (after) await new Promise((resolve) => setTimeout(resolve, 3_000));
+    if (!after) return { at: 1, line: { stopped: 'The page did not draw a picture. Its window can be minimized, or that computer locked.' } };
+    return { at: 2, line: { page: demoAgentPage(sessionId) } };
+  },
   // Not a git checkout: the engine's own scan.
   files: { list: (folder) => new FileIndex().listAll(folder), grep: (cwd, query, _searchId, skip) => grep({ cwd, ...query, limit: REMOTE_GREP_LIMIT, git: false, files: () => new FileIndex().list(cwd), skip }) },
   commit: async (_sessionId, message) => {

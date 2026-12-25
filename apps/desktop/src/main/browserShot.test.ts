@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { onWhite, shotAttempts, shotFailure, shotFailureText, shotRefusal } from './browserShot.ts';
+import { shotAttempts, shotFailure, shotFailureText, shotRefusal } from './browserShot.ts';
 
 const onScreen = { onScreen: true, windowHidden: false };
 const parked = { onScreen: false, windowHidden: false };
@@ -11,14 +11,6 @@ describe('shotAttempts', () => {
 
   it('asks DevTools for a new frame first for a page behind its panel or a hidden window', () => {
     for (const place of [parked, { onScreen: true, windowHidden: true }, { onScreen: null, windowHidden: false }]) expect(shotAttempts(place)).toEqual(['devtools', 'capture']);
-  });
-});
-
-describe('onWhite', () => {
-  it('makes a transparent page white, leaves a solid one and mixes what is between', () => {
-    const pixels = Uint8Array.from([0, 0, 0, 0, 10, 20, 30, 255, 0, 0, 100, 100]);
-    onWhite(pixels);
-    expect([...pixels]).toEqual([255, 255, 255, 255, 10, 20, 30, 255, 155, 155, 255, 255]);
   });
 });
 

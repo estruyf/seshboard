@@ -6,7 +6,9 @@ import { isBrowserSession } from './webPreview.ts';
 import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, nameScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
-import { onWhite, shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
+import { PageDebuggers } from './pageDebugger.ts';
+import { NOT_DRAWN, PageWatches } from './pageWatches.ts';
+import { shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
 
 /*
  * Browser control (docs/browser.md): the engine hands each browser tool call to main, which drives the session's
@@ -67,6 +69,8 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     contents.once('destroyed', () => consoles.delete(id));
   });
 
+  // Each page's one DevTools connection, for what here uses it.
+  const debuggers = new PageDebuggers();
   // `evaluate`'s last result on each page, so a long one is read on in parts without running the script again.
   const evaluated = new Map<number, { script: string; url: string; result: EvaluateResult }>();
   // `network`: each page's requests, from the first call on it (the debugger attaches then), until the page goes.
@@ -75,10 +79,10 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     const known = networks.get(page.id);
     if (known && !known.stopped) return { log: known.log, started: false };
     const again = known?.stopped ? ` (it stopped listening before: ${known.stopped})` : '';
+    let release: (() => void) | null;
     try {
       // Someone else's debugger on the page (the person's developer tools in some versions) would clash: say so.
-      if (page.debugger.isAttached()) throw new Error('another debugger is attached to the page');
-      page.debugger.attach('1.3');
+      if (!(release = debuggers.take(page))) throw new Error('another debugger is attached to the page');
     } catch (error) {
       return { error: `Seshboard can’t listen to this page’s requests: ${(error as Error).message}${again}. Close the page’s developer tools and try again.` };
     }
@@ -93,7 +97,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       await page.debugger.sendCommand('Network.enable', NETWORK_BUFFER);
     } catch (error) {
       networks.delete(page.id);
-      if (page.debugger.isAttached()) page.debugger.detach();
+      release();
       return { error: `Seshboard can’t listen to this page’s requests: ${(error as Error).message}.` };
     }
     return { log: state.log, started: true };
@@ -181,18 +185,16 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         const image = await within(page.capturePage(), SHOT_MS);
         return image.isEmpty() ? 'empty' : image;
       }
-      // DevTools asks the page for a new frame and keeps it visible while it copies. The debugger `network` attached
-      // is used as it is; someone else's (the page's developer tools) is left alone.
-      const ours = networks.get(page.id);
-      const attached = page.debugger.isAttached();
-      if (attached && !(ours && !ours.stopped)) return 'debugger';
-      if (!attached) page.debugger.attach('1.3');
+      // DevTools asks the page for a new frame and keeps it visible while it copies. Someone else's
+      // debugger (the page's developer tools) is left alone.
+      const release = debuggers.take(page);
+      if (!release) return 'debugger';
       try {
         const shot = (await within(page.debugger.sendCommand('Page.captureScreenshot', { format: 'png', fromSurface: true }), SHOT_MS)) as { data?: string };
         const image = shot.data ? nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64')) : null;
         return image && !image.isEmpty() ? image : 'empty';
       } finally {
-        if (!attached && !page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach();
+        release();
       }
     } catch (error) {
       return page.isDestroyed() ? 'Frame Gone' : ((error as Error)?.message ?? String(error));
@@ -211,19 +213,14 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         continue;
       }
       const image = shot.getSize().width > SHOT_WIDTH ? shot.resize({ width: SHOT_WIDTH }) : shot;
-      const pixels = image.toBitmap();
-      onWhite(pixels);
-      return { data: nativeImage.createFromBitmap(pixels, image.getSize()).toJPEG(80).toString('base64'), mimeType: 'image/jpeg' };
+      return { data: image.toJPEG(80).toString('base64'), mimeType: 'image/jpeg' };
     }
     console.warn(`[browser] screenshot: ${errors.join(', ')} (on screen: ${place.onScreen}, window hidden: ${place.windowHidden})`);
     return { place, errors };
   };
 
-  /**
-   * Someone on another computer looks at the page a session's agent opened (docs/remote-access.md): its picture, nothing
-   * without an open page, or why there is none, in words for them. Nothing opens or moves on this screen.
-   */
-  const watch = async (sessionId: string): Promise<BrowserToolResult> => {
+  /** The page a session's agent opened, drawn wherever it is; or what someone who looks from another computer is told. */
+  const watchedPage = async (sessionId: string): Promise<{ win: BrowserWindow; page: WebContents; onScreen: boolean | null } | BrowserToolResult> => {
     if (!deps.enabled()) return fail('The browser is off there.');
     const win = deps.windowFor(sessionId);
     if (!win || win.isDestroyed()) return fail('No Seshboard window is open there.');
@@ -233,14 +230,30 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     if (found.url === null) return { text: '' };
     const page = pageOf(win, found.contentsId);
     if (!page) return fail('The page did not load there.');
+    // The agent can be done with it, and then only this keeps it running.
+    agentPages.keepAwake(page);
+    return { win, page, onScreen: found.onScreen ?? null };
+  };
+
+  /**
+   * Someone on another computer looks at the page a session's agent opened (docs/remote-access.md): its picture, nothing
+   * without an open page, or why there is none, in words for them. Nothing opens or moves on this screen.
+   */
+  const watch = async (sessionId: string): Promise<BrowserToolResult> => {
+    const found = await watchedPage(sessionId);
+    if (!('page' in found)) return found;
+    const { win, page } = found;
     // One that was dropped to save memory loads again first.
     if (page.isLoading()) await Promise.race([settled(page, null), wait(SHOT_MS)]);
-    const shot = await picture(win, page, found.onScreen ?? null);
-    if ('errors' in shot) return fail('The page did not draw a picture. Its window can be minimized, or that computer locked.');
+    const shot = await picture(win, page, found.onScreen);
+    if ('errors' in shot) return fail(NOT_DRAWN);
     return { text: '', image: shot, url: addressOf(page) };
   };
 
+  const watches = new PageWatches({ find: watchedPage, debuggers, addressOf: (page) => addressOf(page as WebContents) });
+
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
+    if (typeof request.watch === 'object') return watches.next(request.sessionId, request.watch.after);
     if (request.watch) return watch(request.sessionId);
     if (request.tool === 'shared_tabs' || request.tool === 'shared_script' || request.tool === 'shared_network' || 'sharedTab' in request.args) return fail('Shared tabs are only available through the browser extension.');
     if (!deps.enabled()) return blockedResult('browser-off');

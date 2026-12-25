@@ -596,6 +596,8 @@ export interface Engine {
    * read from. The steps are stand-in sessions there, and what each got is in `smoke-pipeline-starts.jsonl`.
    */
   smokePipelineTurn(turn: { sessionId: string; outcome: 'clean' | 'error' | 'stopped'; reply: string }): Promise<void>;
+  /** Smoke only: Remote's status as if this computer watched the session's agent's page (null: nobody does). */
+  smokeWatching(sessionId: string | null): void;
   /**
    * With `stubQueueStarts` only: messages in a stand-in session's conversation, as its agent would have written them
    * (the stand-in writes no transcript). Kept like a message held back, so the view shows them whenever it opens.
@@ -5243,6 +5245,12 @@ export function createEngine(options: EngineOptions): Engine {
         if (!shot || shot.error) throw new RpcError('UNAVAILABLE', shot?.text ?? 'The browser is off there.');
         return shot.image ? { data: shot.image.data, mimeType: 'image/jpeg', url: (shot.url ?? '').split(/[?#]/)[0]! } : null;
       },
+      nextAgentPage: async (sessionId, after) => {
+        const next = await options.browser?.({ sessionId, tool: 'screenshot', args: {}, watch: { after } });
+        if (next?.frame === undefined) throw new RpcError('UNAVAILABLE', next?.text ?? 'The browser is off there.');
+        if (next.error) return { at: next.frame, line: { stopped: next.text.slice(0, 1_000) } };
+        return { at: next.frame, line: { page: next.image ? { data: next.image.data, url: (next.url ?? '').split(/[?#]/)[0]!.slice(0, 4_096) } : null } };
+      },
       // The window's own requests, so their rules hold (a session at work, a fork). Each takes what it knows of these.
       git: (method, sessionId, params) => {
         const cwd = sessionCwd(sessionId);
@@ -8129,6 +8137,14 @@ export function createEngine(options: EngineOptions): Engine {
     'computers.call': async ({ computerId, method, params }) => (await requireComputers().call(computerId, method, params)) as JsonValue,
     'computers.servers': async ({ computerId, sessionId }) => ({ servers: await requireComputers().servers(computerId, sessionId) }),
     'computers.forward': async ({ computerId, sessionId }) => ({ servers: await requireComputers().forward(computerId, sessionId) }),
+    'computers.watchPage': ({ computerId, sessionId }, context) => {
+      requireComputers().pages.watch(remoteSessionKey(computerId, sessionId), context);
+      return {};
+    },
+    'computers.unwatchPage': ({ computerId, sessionId }, context) => {
+      computers?.pages.detach(remoteSessionKey(computerId, sessionId), context);
+      return {};
+    },
     'computers.terminals': async ({ computerId }) => ({ terminals: await requireComputers().listTerminals(computerId) }),
     'computers.unforward': ({ computerId, sessionId }) => {
       requireComputers().unforward(computerId, sessionId);
@@ -8307,6 +8323,9 @@ export function createEngine(options: EngineOptions): Engine {
       // New session reopens on the last folder it had (`DEFAULTS_KEY` in the UI): a throwaway one must not follow the next steps.
       const remembered = appState.get('newSession.defaults') as { cwd?: unknown } | null;
       if (remembered?.cwd === path) appState.set('newSession.defaults', { cwd: null });
+    },
+    smokeWatching: (sessionId) => {
+      if (options.stubQueueStarts && remote) broadcast('remote.changed', { ...remote.status(), watching: sessionId ? [{ sessionId, name: 'Smoke Mac' }] : [] });
     },
     smokeLive: ({ sessionId, messages }) => {
       if (!options.stubQueueStarts) return;

@@ -819,9 +819,14 @@ export type SessionServer = z.infer<typeof SessionServer>;
 
 /**
  * What a `stream` socket is for (#551): one connection to a server from `servers.list` (a port that isn't in the
- * session's list is refused), or one terminal from `terminals.list`.
+ * session's list is refused), one terminal from `terminals.list`, or the page a session's agent has open, live (only
+ * for a computer that sees those, as `browser.picture`).
  */
-export const RemoteStreamRequest = z.discriminatedUnion('kind', [z.object({ kind: z.literal('server'), sessionId: SessionId, port: SessionServer.shape.port }), z.object({ kind: z.literal('terminal'), id: z.string().max(100) })]);
+export const RemoteStreamRequest = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('server'), sessionId: SessionId, port: SessionServer.shape.port }),
+  z.object({ kind: z.literal('terminal'), id: z.string().max(100) }),
+  z.object({ kind: z.literal('page'), sessionId: SessionId }),
+]);
 export type RemoteStreamRequest = z.infer<typeof RemoteStreamRequest>;
 
 /** A line of a terminal's stream from the computer it runs on: its recent output, which replaces everything before it (first, and again when the reader fell behind), or what it printed since. */
@@ -831,6 +836,13 @@ export type TerminalOutput = z.infer<typeof TerminalOutput>;
 /** A line of a terminal's stream to that computer: what was typed, or the size it shows at. */
 export const TerminalInput = z.union([z.object({ write: z.string().max(1_000_000) }), z.object({ resize: z.object(TERMINAL_SIZE) })]);
 export type TerminalInput = z.infer<typeof TerminalInput>;
+
+/** The largest picture of an agent's page, in base64: at most 1280 pixels a side as a JPEG, which is far smaller. */
+export const REMOTE_PAGE_BYTES = 4 * 1024 * 1024;
+
+/** A line of an agent's page's stream: the page as it is now (a JPEG in base64; null: the agent has none open), or why there is no picture of it now. */
+export const AgentPageLine = z.union([z.object({ page: z.object({ data: z.string().max(REMOTE_PAGE_BYTES), url: z.string().max(4_096) }).nullable() }), z.object({ stopped: z.string().max(1_000) })]);
+export type AgentPageLine = z.infer<typeof AgentPageLine>;
 
 /** What the asking computer may do there. A level this version doesn't know (from a newer one) reads as the least. */
 const ReadAccess = z.enum(COMPUTER_ACCESS).catch('sessions');
@@ -1593,6 +1605,8 @@ export const RemoteStatus = z.object({
   /** The projects you added, by the ids a paired computer knows them by, for a computer's agents' projects (#419). */
   agentProjects: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
   connections: z.array(z.object({ deviceId: z.string(), name: z.string(), since: z.number() })),
+  /** The computers that watch the page a session's agent has open here now, for the sign in that session's browser. */
+  watching: z.array(z.object({ sessionId: z.string(), name: z.string() })).optional(),
   /**
    * Addresses that wait after refused handshakes (a revoked device, a used pairing link), until `until`; `attempts` failed
    * in a row. Behind one network every device shares its address, so a paired phone can wait too. Unblock clears them.

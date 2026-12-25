@@ -1,0 +1,81 @@
+import type { DebuggedPage, PageDebuggers } from './pageDebugger.ts';
+
+/** The slice of a page's `WebContents` this needs. */
+export interface StreamedPage extends DebuggedPage {
+  isCrashed(): boolean;
+  readonly debugger: DebuggedPage['debugger'] & {
+    sendCommand(method: string, params?: object): Promise<unknown>;
+    on(event: 'message', listener: (event: unknown, method: string, params: unknown) => void): unknown;
+    off(event: 'message', listener: (event: unknown, method: string, params: unknown) => void): unknown;
+    off(event: 'detach', listener: () => void): unknown;
+  };
+}
+
+/** The same size and quality as the agent's screenshots, about. */
+const CAST = { format: 'jpeg', quality: 70, maxWidth: 1280, maxHeight: 1280 };
+
+/**
+ * A page's pictures as it changes, for someone who watches it from another computer (docs/browser.md, Watching a page
+ * that isn't on screen). Chromium makes a few and waits until they are acknowledged, which `more` does once the last
+ * one was taken: a page that moves all the time costs no more than its reader can use.
+ */
+export class PageStream {
+  /** False once it stopped, or something else cut it off. */
+  live = true;
+  /** The pictures that came since the last `more`, by Chromium's number. */
+  private waiting: number[] = [];
+
+  /** Starts at once. Null while something else holds the page's DevTools connection. */
+  static start(page: StreamedPage, debuggers: PageDebuggers, onPicture: (jpeg: string) => void): PageStream | null {
+    const release = debuggers.take(page);
+    return release && new PageStream(page, release, onPicture);
+  }
+
+  private constructor(
+    readonly page: StreamedPage,
+    private readonly release: () => void,
+    private readonly onPicture: (jpeg: string) => void,
+  ) {
+    page.debugger.on('message', this.onMessage);
+    page.debugger.once('detach', this.onDetach);
+    this.send('Page.startScreencast', CAST);
+  }
+
+  /** The last picture was taken: the next one may come, as soon as the page changes. */
+  more(): void {
+    const taken = this.waiting;
+    this.waiting = [];
+    for (const sessionId of taken) this.send('Page.screencastFrameAck', { sessionId });
+    // Chromium drops what changes while several wait, also the last change before the page stands still. Starting again
+    // gives the page as it is now. Not without the stop: then now and then nothing comes.
+    if (taken.length < 2) return;
+    this.send('Page.stopScreencast');
+    this.send('Page.startScreencast', CAST);
+  }
+
+  stop(): void {
+    this.send('Page.stopScreencast');
+    this.live = false;
+    if (!this.page.isDestroyed()) {
+      this.page.debugger.off('message', this.onMessage);
+      this.page.debugger.off('detach', this.onDetach);
+    }
+    this.release();
+  }
+
+  private readonly onDetach = () => {
+    this.live = false;
+  };
+
+  private readonly onMessage = (_event: unknown, method: string, params: unknown) => {
+    if (method !== 'Page.screencastFrame') return;
+    const { data, sessionId } = params as { data: string; sessionId: number };
+    this.waiting.push(sessionId);
+    this.onPicture(data);
+  };
+
+  /** A page that goes away fails its commands: the stream ends by `live` then. */
+  private send(method: string, params?: object): void {
+    if (this.live && !this.page.isDestroyed()) this.page.debugger.sendCommand(method, params).catch(() => {});
+  }
+}

@@ -254,6 +254,12 @@ process.parentPort.on('message', (event) => {
     if (typeof companionId === 'string' && typeof event === 'string') void engine.smokeCompanionEvent({ companionId, event });
     return;
   }
+  // The smoke run's step of the agent's page: Remote's status as if this computer watched it.
+  if (data?.type === 'smokeWatching') {
+    const { sessionId } = data as { sessionId?: unknown };
+    engine.smokeWatching(typeof sessionId === 'string' ? sessionId : null);
+    return;
+  }
   // The smoke run's companions step: messages in a stand-in's conversation, as its agent would have written them.
   if (data?.type === 'smokeLive') {
     const { sessionId, messages } = data as { sessionId?: unknown; messages?: unknown };

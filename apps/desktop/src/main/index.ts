@@ -6974,14 +6974,18 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   const git = await remoteGit(win, view, (name) => shot(win, name));
   if (git) return git;
 
-  // The page its agent has open there: a picture, taken again on Refresh, apart from the session's own browser here.
+  // The page its agent has open there, apart from the session's own browser here: first not live, with the reason and a
+  // picture, then live (scripts/remote-demo.ts).
+  // It only watches while its window can be seen, and macOS says that late, or never, of one behind another app or a lock screen.
+  win.webContents.send(IpcChannel.windowShown, true);
   await click(`${view} [data-toggle-agent-page]`);
   const agentPage = `${view} [data-agent-page-panel]`;
   const drawn = `document.querySelector('${agentPage} [data-agent-page-picture]')?.naturalWidth > 0`;
   if (!(await waitInPage(win, `${drawn} && document.querySelector('${agentPage} header').innerText.includes('Smoke Mac')`, 5_000))) return `the agent's page there shows no picture (${await js(`document.querySelector('${agentPage}')?.innerText ?? 'no panel'`)})`;
   if (await js(`Boolean(document.querySelector('${view} [data-web-preview]'))`)) return 'the agent\'s page opened the session\'s own browser too';
-  await click(`${agentPage} [data-agent-page-refresh]`);
-  if (!(await waitInPage(win, `!document.querySelector('${agentPage} [aria-busy], ${agentPage} [data-agent-page-error]') && ${drawn}`, 5_000))) return 'Refresh took no new picture of the agent\'s page';
+  if (!(await js(`Boolean(document.querySelector('${agentPage} [data-agent-page-stopped]') && document.querySelector('${agentPage} [data-agent-page-refresh]'))`))) return 'the agent\'s page does not say why it is not live, or has no Refresh then';
+  await shot(win, 'computers-agent-page-stopped.png');
+  if (!(await waitInPage(win, `document.querySelector('${agentPage}').dataset.agentPagePanel === 'live' && !document.querySelector('${agentPage} [data-agent-page-refresh], ${agentPage} [data-agent-page-stopped]') && ${drawn}`, 8_000))) return `the agent's page did not go live (${await js(`document.querySelector('${agentPage}').innerText`)})`;
   await shot(win, 'computers-agent-page.png');
   await click(`${agentPage} [data-agent-page-close]`);
   if (!(await waitInPage(win, `!document.querySelector('${agentPage}')`, 3_000))) return 'the agent\'s page did not close';
@@ -22776,6 +22780,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     shot: bothSchemes,
     host: (sessionId, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd: app.getPath('userData'), state, ...(state === 'idle' ? { outcome: 'clean' } : {}) }),
     live: (sessionId, messages) => engine.send({ type: 'smokeLive', sessionId, messages }),
+    watched: (sessionId) => engine.send({ type: 'smokeWatching', sessionId }),
     sent: (sessionId) => {
       try {
         return readFileSync(join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { kind: string; sessionId: string; text?: string }).flatMap((e) => (e.kind === 'send' && e.sessionId === sessionId && e.text ? [e.text] : []));

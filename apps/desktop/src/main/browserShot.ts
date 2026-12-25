@@ -64,16 +64,3 @@ export function shotFailureText(place: ShotPlace, errors: readonly string[]): st
   if (other) return `The screenshot failed: ${other.trim()}. ${fallback}`;
   return `The page did not draw a picture just now. Try again in a moment, or bring Seshboard’s window to the front. ${fallback}`;
 }
-
-/**
- * Puts a picture on white, in place, as the panel shows the page: one without a background of its own is transparent,
- * which JPEG makes black. `pixels` are Electron's (four bytes each, the last its opacity, the colours multiplied by it).
- */
-export function onWhite(pixels: Uint8Array): void {
-  for (let i = 0; i < pixels.length; i += 4) {
-    const missing = 255 - pixels[i + 3]!;
-    if (missing === 0) continue;
-    for (let c = i; c < i + 3; c++) pixels[c] = Math.min(255, pixels[c]! + missing);
-    pixels[i + 3] = 255;
-  }
-}

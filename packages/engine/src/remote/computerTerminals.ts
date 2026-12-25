@@ -1,33 +1,11 @@
-import type { Duplex } from 'node:stream';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
-import { RpcError, TerminalOutput, type Contract, type HandlerContext, type RemoteStreamRequest, type TerminalInfo } from '@seshboard/protocol';
+import { RpcError, TerminalOutput, type TerminalInfo } from '@seshboard/protocol';
 import { parseRemoteKey, remoteSessionKey } from '../orchestrator/remoteStart.ts';
+import { ENDED, StreamViews, type View, type Viewer } from './streamViews.ts';
 import { MAX_WAITING, readLines, terminalLine } from './terminalStream.ts';
-
-type Viewer = Pick<HandlerContext<Contract>, 'emit' | 'onDispose'>;
-
-/** A window that shows a terminal there. `stream` is null while it is being opened (again). */
-interface View {
-  stream: Duplex | null;
-  closed: boolean;
-  /** Ends the wait before the next try. */
-  wake?: () => void;
-  /** Something was typed and nothing came back since, so a cut now can have lost it. */
-  typed: boolean;
-}
-
-export interface ComputerTerminalsOptions {
-  /** A stream to that computer. Rejects with its reason. */
-  open(computerId: string, request: RemoteStreamRequest): Promise<Duplex>;
-  /** How long to wait before a stream that was cut off is opened again (default 2 s). */
-  retryMs?: number;
-}
 
 /** How long to wait after each `MAX_WAITING` characters: a computer that never stops sending can't flood the window, and what waits there turns into the recent output. */
 const PAUSE_MS = 50;
-
-/** That computer said no for good: the terminal was closed, its session left the list, or Full access is gone. */
-const ENDED = new Set(['NOT_FOUND', 'FORBIDDEN', 'INVALID_PARAMS']);
 
 /**
  * A terminal there as this computer's windows know it: `remote:<computer>:<terminal>`, of the session's row. Throws for
@@ -47,23 +25,9 @@ export const terminalsHere = (computerId: string, terminals: readonly TerminalIn
  * for as long as the window shows the terminal, which starts over with the recent output (`terminal.data`'s `replay`).
  * So is one that couldn't be opened at first: `attach` rejects with the reason, and the view goes on trying.
  */
-export class ComputerTerminals {
-  private readonly views = new Map<Viewer, Map<string, View>>();
-
-  constructor(private readonly options: ComputerTerminalsOptions) {}
-
+export class ComputerTerminals extends StreamViews {
   async attach(key: string, viewer: Viewer): Promise<{ info: TerminalInfo; replay: string }> {
-    this.detach(key, viewer);
-    let shown = this.views.get(viewer);
-    if (!shown) {
-      this.views.set(viewer, (shown = new Map()));
-      viewer.onDispose(() => {
-        for (const view of this.views.get(viewer)?.values() ?? []) close(view);
-        this.views.delete(viewer);
-      });
-    }
-    const view: View = { stream: null, closed: false, typed: false };
-    shown.set(key, view);
+    const view = this.add(key, viewer);
     try {
       return await this.connect(key, view, viewer);
     } catch (error) {
@@ -71,17 +35,9 @@ export class ComputerTerminals {
         void this.reopen(key, view, viewer);
         throw error instanceof RpcError ? error : new RpcError('UNAVAILABLE', 'Couldn’t reach this terminal');
       }
-      if (shown.get(key) === view) shown.delete(key);
+      if (this.views.get(viewer)?.get(key) === view) this.detach(key, viewer);
       throw error;
     }
-  }
-
-  detach(key: string, viewer: Viewer): void {
-    const shown = this.views.get(viewer);
-    const view = shown?.get(key);
-    if (!view) return;
-    shown!.delete(key);
-    close(view);
   }
 
   /** Types into it. Rejects while it can't be reached. A connection that just dropped takes it until that shows (`terminal.notSent`). */
@@ -94,21 +50,6 @@ export class ComputerTerminals {
 
   resize(key: string, viewer: Viewer, cols: number, rows: number): void {
     this.views.get(viewer)?.get(key)?.stream?.write(terminalLine({ resize: { cols, rows } }));
-  }
-
-  /** Ends the views of a computer that was removed here. */
-  end(computerId: string): void {
-    for (const [viewer, shown] of this.views) for (const key of [...shown.keys()]) if (parseRemoteKey(key)?.computerId === computerId) this.detach(key, viewer);
-  }
-
-  /** That computer can be asked again (it is back, or gives Full access): the views that wait try now. */
-  retry(computerId: string): void {
-    for (const shown of this.views.values()) for (const [key, view] of shown) if (parseRemoteKey(key)?.computerId === computerId) view.wake?.();
-  }
-
-  stop(): void {
-    for (const shown of this.views.values()) for (const view of shown.values()) close(view);
-    this.views.clear();
   }
 
   /** Opens the stream; resolves with the recent output, and what follows goes to the window. */
@@ -164,11 +105,7 @@ export class ComputerTerminals {
     view.stream = null;
     view.typed = false;
     while (!view.closed) {
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, this.options.retryMs ?? 2_000);
-        timer.unref();
-        view.wake = () => (clearTimeout(timer), resolve());
-      });
+      await this.pause(view);
       if (view.closed) return;
       try {
         const { replay } = await this.connect(key, view, viewer);
@@ -178,11 +115,4 @@ export class ComputerTerminals {
       }
     }
   }
-}
-
-function close(view: View): void {
-  view.closed = true;
-  view.wake?.();
-  view.stream?.destroy();
-  view.stream = null;
 }
