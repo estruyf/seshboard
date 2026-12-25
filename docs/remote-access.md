@@ -238,7 +238,7 @@ A picture of the page a session's agent has open on another computer (#551), in 
 - **Only looking**, when the panel opens and on Refresh. A click on the picture does nothing.
 - **Never for an agent or a phone.**
 
-Limits: that computer needs a Seshboard window. After its window reloads or the app restarts, the agent's tab counts as yours until the agent opens a page again. A page the agent leads elsewhere, or one you sign in to in its tab, is shown like any other.
+Limits: that computer needs a Seshboard window. The agent's tab counts as yours until the agent opens a page again when its window reloads, the app restarts, the session's browser moves to a window of its own or back, or you switch the tab to another browser profile. A page the agent leads elsewhere, or one you sign in to in its tab, is shown like any other.
 
 ### Links
 
