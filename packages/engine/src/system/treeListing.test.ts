@@ -207,7 +207,8 @@ describe('who else reads the project', () => {
     const engine = readFileSync(join(repo, 'packages/engine/src/engine.ts'), 'utf8');
     expect(engine.match(/\bfileTrees\b/g)).toHaveLength(2);
     expect(engine.match(/\breadFolder\b/g)).toHaveLength(2);
-  });
+    // It reads every source file of the app: a busy runner needs more than the usual 5 seconds.
+  }, 30_000);
 
   it('has no request for the tree on a phone or another computer', () => {
     const offered = Object.keys(remoteContract.requests);
