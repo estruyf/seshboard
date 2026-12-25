@@ -147,7 +147,8 @@ A session's dev servers on another computer open on this one's `localhost` (#551
 
 - **There** (`sessionServers.ts`): the servers are what the session's running terminals and Claude Code's background commands printed, one per port. `servers.list` gives them, with Full access only. A stream names the session and the port, which has to be in that list at that moment. Remote's own port never is. Anything that prints a local address gets it listed, so the list is for convenience and Full access is the limit.
 - **Here** (`portForwards.ts`): forwarding a session opens a port for each of its servers, also for one that starts later, since a page often calls an API on another port. It is the same port when that is free here, else any, on `127.0.0.1` and `::1`, never on the network. A server already running here keeps its port.
-- **A port closes with its server.** The list is read again every 5 seconds. All ports of a session close when its computer stays away for a minute, and open again when it is back. Losing Full access, the session leaving that computer's list, or removing the computer ends the forwarding.
+- **A port closes with its server.** The list is read again every 5 seconds. All ports of a session close when its computer stays away for a minute, and open again when it is back. Losing Full access, the session leaving that computer's list, removing the computer, or **Close the ports** under the servers in an empty tab (`computers.unforward`) ends the forwarding. A link to one of the servers starts it again. After `/clear` there the ports go on under the new session (`session.idChanged`, which a computer with Full access gets for every session it is shown).
+- **That computer says which servers run**, so a session gets at most 32 ports here (`MAX_PORTS`). A server on a port under 1024, or on this computer's own Remote port, gets any free port.
 - **In the window** (`localPageThere.ts`): a `localhost` link in the conversation, a companion's job or a visual opens the page here, in the session's browser or the system's. An empty tab of the session's browser lists the servers (`useServersThere.ts`), read only while it shows. Ports open here on a click, never by looking. A toast says when the page got another port, or why it can't open, and then the link goes where it did before, to this computer's own `localhost`.
 - **Never for an agent**: `servers.list` is in neither `COMPUTER_METHODS` nor `AGENT_COMPUTER_METHODS`.
 
@@ -155,6 +156,7 @@ Limits:
 
 - Any program on this computer can open a forwarded port, as with a dev server that runs here. That includes an agent's browser.
 - Cookies belong to `localhost`, not to a port, so a forwarded page shares them with the pages of this computer's own servers.
+- A forwarded port is taken for as long as it is forwarded, also one that something here expects later, such as a dev server or a sign-in that comes back on a fixed port. A program that listens on every address (`0.0.0.0`) can start on it on a Mac, and `localhost` still shows the other computer's page. Close the ports first.
 - When the port here is another one, a page that calls `localhost:<port>` by its number doesn't find it.
 - A tab kept over a restart of Seshboard shows the page again once you open its server again, from the link or an empty tab. Until then its address is this computer's own.
 - An address you type is this computer's own, and the browser in a window of its own doesn't list the servers.

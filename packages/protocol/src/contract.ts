@@ -2364,6 +2364,8 @@ export const contract = {
     'computers.forward': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId }), result: z.object({ servers: z.array(ForwardedServer) }) },
     /** The terminals of the sessions on another computer (#551), with ids the `terminal.*` requests take (`remote:<computer>:<terminal>`). Needs Full access there. */
     'computers.terminals': { params: z.object({ computerId: z.string().min(1).max(100) }), result: z.object({ terminals: z.array(TerminalInfo) }) },
+    /** Closes those ports again, for a server of this computer's own. A link to one of them opens them again. */
+    'computers.unforward': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId }), result: z.object({}) },
     /**
      * Continues a session in an editor's Claude Code extension: stops it here and waits for its process to exit,
      * opens its folder in the editor, then the session in the extension (it only resumes sessions of the folder
