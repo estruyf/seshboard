@@ -515,8 +515,8 @@ const POLICY_SETTINGS: ReadonlySet<string> = new Set(['agents', 'agentMessagesPe
 
 export class RemoteHub {
   readonly devices: DeviceStore;
-  /** The pull requests being created for another computer, by job: which one hears how it goes (`git.pr`). */
-  private readonly prJobs = new Map<string, string>();
+  /** The pull requests being created for another computer, by job: which one hears how it goes (`git.pr`), by its own id for it. */
+  private readonly prJobs = new Map<string, { deviceId: string; jobId: string }>();
   /** The ports and terminals each connected computer opened a stream to, so the log names each once (#551). */
   private readonly reached = new Map<string, Set<number | string>>();
   /** Which device started each session from afar, for `startedBy`. */
@@ -1563,7 +1563,7 @@ export class RemoteHub {
     return folder;
   }
 
-  /** The files of that folder a device may know of: git leaves out the ignored ones, this what usually holds secrets. */
+  /** The files of that folder a device gets the names of: git leaves out the ignored ones, this what holds secrets by its name. */
   private async browsedFiles(device: { id: string }, sessionId: string): Promise<{ files: string[]; truncated: boolean }> {
     const { files, truncated } = await this.options.files.list(await this.browsed(device, sessionId));
     return { files: files.filter((path) => !usuallySecret(path)), truncated };
@@ -1676,7 +1676,7 @@ export class RemoteHub {
     const asked = this.prJobs.get(progress.jobId);
     if (!asked) return;
     if (progress.step === 'done' || progress.step === 'failed') this.prJobs.delete(progress.jobId);
-    if (this.devices.access(asked) === 'full') this.server.each((rpc, deviceId) => deviceId === asked && rpc.emit('git.pr', progress));
+    if (this.devices.access(asked.deviceId) === 'full') this.server.each((rpc, deviceId) => deviceId === asked.deviceId && rpc.emit('git.pr', { ...progress, jobId: asked.jobId }));
   }
 
   /** The `app.update.*` methods are for Seshboard on another computer only: a phone or a browser is refused. */
@@ -2236,9 +2236,11 @@ export class RemoteHub {
           device,
           sessionId,
           async (git) => {
-            this.prJobs.set(params.jobId, device.id);
-            return git('git.prCreate', sessionId, params).catch((error: unknown) => {
-              this.prJobs.delete(params.jobId);
+            // As a clone's: job ids are the device's own, so another device can't take over what this one hears.
+            const jobId = `remote:${device.id}:${params.jobId}`;
+            this.prJobs.set(jobId, { deviceId: device.id, jobId: params.jobId });
+            return git('git.prCreate', sessionId, { ...params, jobId }).catch((error: unknown) => {
+              this.prJobs.delete(jobId);
               throw error;
             });
           },

@@ -13,6 +13,7 @@ import { currentPlatform } from '../../lib/platform.ts';
 import { contextMenuPoint, isContextMenuKey, type ContextMenuPoint } from '../../lib/contextMenu.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
+import { showMessageBox } from '../../state/showMessageBox.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { clickOpensLink, fromPointer, inAppAddress, linkAddress, misleadingLink, PLAIN_LINK, shownText, wantsSystemBrowser, wholeAddress, type LinkRange, type TerminalLink } from './linkRules.ts';
@@ -67,8 +68,8 @@ export interface TerminalThere {
   name: string;
   /** It can't be reached (yet): what is typed would go nowhere. */
   away: boolean;
-  /** The message box the Claude items fill. */
-  draftKey: string;
+  /** The message box the Claude items fill; null when it has none (a read-only session). */
+  draftKey: string | null;
   /** Opens a link, one to that computer's localhost too. `system`: in the system browser. */
   openLink(address: string, system: boolean): void;
   /** New session from selection: on that computer. */
@@ -432,8 +433,11 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
 
   const copy = (text: string) => void navigator.clipboard.writeText(text).catch(() => {});
   const paste = () => void navigator.clipboard.readText().then((text) => text && termRef.current?.paste(text), () => {});
+  const messageBox = there ? there.draftKey : sessionId;
   const askClaude = (ask: 'explain' | 'fix', selection: string) => {
-    if (sessionId) useDrafts.getState().requestQuote(there?.draftKey ?? sessionId, terminalPrompt(ask, selection), { plain: true });
+    if (!messageBox || !sessionId) return;
+    showMessageBox(sessionId);
+    useDrafts.getState().requestQuote(messageBox, terminalPrompt(ask, selection), { plain: true });
   };
   const entries = (selection: string, link: TerminalLink | null): MenuEntry[] => {
     const has = selection.trim().length > 0;
@@ -454,8 +458,12 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
       ...(sessionId
         ? ([
             'separator',
-            { label: 'Explain with Claude', icon: <MessageSquareText size={14} />, disabled: !has, onSelect: () => askClaude('explain', selection) },
-            { label: 'Fix with Claude', icon: <Wrench size={14} />, disabled: !has, onSelect: () => askClaude('fix', selection) },
+            ...(messageBox
+              ? [
+                  { label: 'Explain with Claude', icon: <MessageSquareText size={14} />, disabled: !has, onSelect: () => askClaude('explain', selection) },
+                  { label: 'Fix with Claude', icon: <Wrench size={14} />, disabled: !has, onSelect: () => askClaude('fix', selection) },
+                ]
+              : []),
             { label: 'New session from selection', icon: <Plus size={14} />, disabled: !has, hint: formatKeys(keysFor('session.new-from-selection')), onSelect: () => newFromSelection(selection), data: { 'data-terminal-new-session': true } },
           ] satisfies MenuEntry[])
         : []),

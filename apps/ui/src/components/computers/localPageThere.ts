@@ -1,10 +1,10 @@
-import { localPreviewUrl, type Computer, type Contract, type ForwardedServer, type RpcClient } from '@seshboard/protocol/client';
+import { localPreviewUrl, REMOTE_FEATURE_SERVERS, type Computer, type Contract, type ForwardedServer, type RpcClient } from '@seshboard/protocol/client';
 import { toast, useToasts } from '../../state/toastStore.ts';
 
 /** A session on another computer, whose dev servers can open here (#551). */
 export interface SessionThere {
   client: RpcClient<Contract> | null;
-  computer: Pick<Computer, 'id' | 'name' | 'state' | 'access'>;
+  computer: Pick<Computer, 'id' | 'name' | 'state' | 'access' | 'features'>;
   sessionId: string;
 }
 
@@ -42,7 +42,9 @@ export async function forwardPage({ client, computer, sessionId }: SessionThere,
     return null;
   };
   if (!client || computer.state !== 'connected') return cannot(`It opens here once ${name} is connected.`);
-  if (!computer.access) return cannot(`Update Seshboard on ${name} to open its pages here.`);
+  if (!computer.features.includes(REMOTE_FEATURE_SERVERS)) return cannot(`Update Seshboard on ${name} to open its pages here.`);
+  // Just connected: it says a moment later what this computer may do there.
+  if (!computer.access) return cannot(`${name} has just connected. Try again in a moment.`);
   if (computer.access !== 'full') return cannot(`To open it here, give this computer Full access on ${name}, in Settings › Remote.`);
   let waiting: number | null = null;
   const slow = setTimeout(() => (waiting = toast(`Opening the page from ${name}…`, { icon: 'computer', durationMs: 60_000 })), SLOW_MS);
@@ -51,8 +53,9 @@ export async function forwardPage({ client, computer, sessionId }: SessionThere,
     const port = portOf(page);
     // Asked first: a link to a page nothing serves opens no ports here.
     const running = (await client.call('computers.servers', params)).servers.some((s) => s.port === port);
-    const here = running ? pageHere(page, (await client.call('computers.forward', params)).servers) : null;
-    if (!here) return cannot(`No dev server on port ${port} is running in this session.`);
+    if (!running) return cannot(`No dev server on port ${port} is running in this session.`);
+    const here = pageHere(page, (await client.call('computers.forward', params)).servers);
+    if (!here) return cannot(`Its dev server on port ${port} is running, but no port could be opened for it on this computer.`);
     if (portOf(here) !== port) toast(`Opened on port ${portOf(here)} here`, { icon: 'computer', body: `Port ${port} is taken on this computer. If the page asks localhost:${port} for something, this computer answers and not ${name}.`, durationMs: 12_000, data: { 'data-page-other-port': true } });
     return here;
   } catch (error) {

@@ -1,6 +1,7 @@
 import { joinPath, MAX_CONTEXT_ITEMS } from '@seshboard/protocol/client';
 import { useDiffComments } from '../../state/diffCommentsStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
+import { showMessageBox } from '../../state/showMessageBox.ts';
 import { toast } from '../../state/toastStore.ts';
 import { relativeTo } from '../composer/contextItems.ts';
 import { fromFolder, reviewDraft } from './diffComments.ts';
@@ -19,6 +20,7 @@ export function submitReview(sessionId: string, cwd: string | null): boolean {
     return false;
   }
   const draft = reviewDraft(comments, (comment) => relativeTo(joinPath(comment.root, comment.path), cwd));
+  showMessageBox(sessionId);
   drafts.addContext(sessionId, [draft.item]);
   drafts.requestQuote(sessionId, draft.text, { plain: true });
   useDiffComments.getState().clear(sessionId);
@@ -33,6 +35,7 @@ export function submitReviewThere(sessionId: string, draftKey: string, folder = 
   const comments = useDiffComments.getState().comments[sessionId] ?? [];
   if (comments.length === 0) return;
   const { text, item } = reviewDraft(comments, (comment) => fromFolder(comment.path, folder));
+  showMessageBox(sessionId);
   useDrafts.getState().requestQuote(draftKey, `${text}\n\n${item.text}`, { plain: true });
   useDiffComments.getState().clear(sessionId);
 }

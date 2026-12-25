@@ -24,12 +24,13 @@ import { useDrafts } from '../../state/draftsStore.ts';
 import { useSessionRequests } from '../../state/paletteBus.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useTerminals, waitForExit } from '../../state/terminalsStore.ts';
+import { showMessageBox } from '../../state/showMessageBox.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import { checksLine, checkTime, checkTitle, failedChecks, fixChecksDraft, MAX_FIX_CHECKS, MENU_CHECKS } from './checks.ts';
 import { promptWithContext } from '../composer/contextItems.ts';
 import { CommitDialog } from './CommitDialog.tsx';
-import { gitHere, gitThere, type GitThere } from './gitCalls.ts';
+import { gitHere, gitThere, keepsStatus, type GitThere } from './gitCalls.ts';
 import { gitSummary, planGit, showsViewPr, STEP_LABEL, stepCount, type GitStep, FORK_READ_ONLY } from './gitPlan.ts';
 import { PullRequestDialog, type CreatedPr } from './PullRequestDialog.tsx';
 import { ariaKeysFor, formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
@@ -144,8 +145,7 @@ export function GitButton({
       () => {
         git.call('git.status', {}).then(
           (result) => !cancelled && ((loaded.current = cwd), setStatus(result.status), setReadOnlyThere(result.readOnly)),
-          // A connection that drops takes nothing away: the button stays, with a dialog you are writing in.
-          () => !cancelled && !there && setStatus(null),
+          (error: unknown) => !cancelled && !keepsStatus(error, there !== undefined) && setStatus(null),
         );
       },
       loaded.current === cwd ? 500 : 0,
@@ -174,6 +174,9 @@ export function GitButton({
   // last few seconds is reused). While some run, the engine reads them again by itself and sends them here.
   const path = status?.path ?? null;
   const openPrNumber = pr?.state === 'open' ? pr.number : null;
+  /** The open pull request now, for an answer that comes after another one opened. */
+  const openPrNow = useRef(openPrNumber);
+  openPrNow.current = openPrNumber;
   useEffect(() => setChecks(null), [path, openPrNumber]);
   useEffect(() => {
     if (!git || !path || openPrNumber === null) return;
@@ -191,11 +194,15 @@ export function GitButton({
   const checksRun = checks?.summary === 'pending';
   useEffect(() => {
     if (!there || !git || openPrNumber === null) return;
+    let cancelled = false;
     const timer = setInterval(() => {
       if (!document.hasFocus() || !(checksRun || Date.now() < expectUntil.current)) return;
-      git.call('git.prChecks', {}).then((result) => setChecks(result.checks), () => {});
+      git.call('git.prChecks', {}).then((result) => !cancelled && setChecks(result.checks), () => {});
     }, THERE_POLL_MS);
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [there === undefined, git, openPrNumber, checksRun]);
   useEffect(() => {
     if (!client || there || !path || openPrNumber === null) return;
@@ -206,7 +213,7 @@ export function GitButton({
   const readChecksAfterPush = () => {
     expectUntil.current = Date.now() + THERE_AFTER_PUSH_MS;
     git?.call('git.prChecks', { afterPush: true }).then(
-      (result) => setChecks(result.checks),
+      (result) => openPrNow.current === openPrNumber && setChecks(result.checks),
       () => {},
     );
   };
@@ -303,6 +310,7 @@ export function GitButton({
       const { logs } = await git.call('git.prCheckLogs', { checks: picked.map(({ name, workflow, link }) => ({ name, workflow, link })) });
       const draft = fixChecksDraft(checks, picked, logs);
       const drafts = useDrafts.getState();
+      showMessageBox(sessionId);
       // A message box for another computer holds no items: the logs go in it as text.
       if (there) return void (there.draftKey && drafts.requestQuote(there.draftKey, promptWithContext(draft.text, draft.items, null), { plain: true }));
       if (draft.items.length) drafts.addContext(sessionId, draft.items);

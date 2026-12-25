@@ -77,8 +77,11 @@ export class ByteStream extends Duplex {
 
   override _destroy(error: Error | null, done: (error: Error | null) => void): void {
     // Everything was sent: let it arrive. Otherwise cut it off, so the other side doesn't take half for the whole.
-    if (this.writableFinished) this.ws.close();
-    else this.ws.terminate();
+    if (this.writableFinished) {
+      this.ws.close();
+      // A paused socket never reads the answer to that, and the other side would wait 30 seconds for the end.
+      if (this.ws.isPaused) this.ws.resume();
+    } else this.ws.terminate();
     done(error);
   }
 }

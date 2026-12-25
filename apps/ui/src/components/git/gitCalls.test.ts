@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Contract, RpcClient } from '@seshboard/protocol/client';
-import { gitHere, gitThere } from './gitCalls.ts';
+import { gitHere, gitThere, keepsStatus } from './gitCalls.ts';
 
 /** A client that notes what is asked, and can send an event. */
 function fake() {
@@ -38,5 +38,12 @@ describe('the git button’s requests', () => {
       ['git.prDraft', { base: 'main', sessionId: 's1', cwd: '/repo', projectBase: 'dev' }],
     ]);
     expect(git.terminal('t1')).toBe('t1');
+  });
+
+  it('leave the button as it is while its computer isn’t reached, not when git says no', () => {
+    expect(keepsStatus({ code: 'UNAVAILABLE' }, true)).toBe(true);
+    expect(keepsStatus({ code: 'TIMEOUT' }, true)).toBe(true);
+    expect(keepsStatus({ code: 'GIT_FAILED' }, true)).toBe(false);
+    expect(keepsStatus({ code: 'TIMEOUT' }, false)).toBe(false);
   });
 });
