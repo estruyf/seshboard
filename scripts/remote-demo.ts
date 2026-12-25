@@ -26,14 +26,14 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { accountTag, BUILT_IN_PIPELINES, costOf, REMOTE_GREP_LIMIT, RemotePermissionMode, RpcError, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type ProviderMode, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
+import { accountTag, BUILT_IN_PIPELINES, costOf, REMOTE_GREP_LIMIT, RemotePermissionMode, RpcError, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type ProviderMode, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PrChecks, type PrDraft, type WorktreeStatus, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
 import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
 import { NO_GLOBAL_MODEL } from '../packages/engine/src/remote/remoteView.ts';
 import { demoChartPng } from './demo-chart.ts';
 import { openCacheDatabase } from '../packages/engine/src/db/database.ts';
-import { RemoteHub, type RemotePipelines } from '../packages/engine/src/remote/remoteHub.ts';
+import { RemoteHub, type RemotePipelines, type SharedGit, type SharedGitMethod } from '../packages/engine/src/remote/remoteHub.ts';
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
 import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.ts';
 import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
@@ -868,6 +868,48 @@ const coachAnswered = (choice: string) => {
 let elsewhereId: string | null = null;
 const demoSeen: Record<string, number> = {};
 const demoRelays: import('@seshboard/protocol').CompanionRelay[] = [];
+const terminals = demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: () => void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 1_000)) });
+/** The git button of every session there: one commit to pull, two to push, and a pull request with a failing check once it is made. */
+const demoGit = { behind: 1, ahead: 2, pr: false };
+const DEMO_PR = { number: 214, url: 'https://github.com/acme/harbor-api/pull/214' };
+const demoGitCall = async (method: SharedGitMethod, sessionId: string, params: Record<string, unknown>): Promise<unknown> => {
+  switch (method) {
+    case 'worktree.status':
+      return { path: CHANGES.root, root: CHANGES.root, isWorktree: false, branch: CHANGES.branch, baseBranch: 'main', ahead: 2, behind: 0, uncommitted: committed ? 0 : CHANGES.files.length - reverted.size, upstream: `origin/${CHANGES.branch}`, unpushed: demoGit.ahead, behindUpstream: demoGit.behind, hasRemote: true, pushRemote: 'origin', mainCheckout: { branch: CHANGES.branch, dirty: true } } satisfies WorktreeStatus;
+    case 'github.origin':
+      return { origin: null };
+    case 'git.sync':
+      if (params.action === 'pull') demoGit.behind = 0;
+      if (params.action === 'push') demoGit.ahead = 0;
+      return { terminalId: terminals.ran(sessionId, params.action === 'pull' ? 'Pull' : params.action === 'push' ? 'Push' : 'Fetch') };
+    case 'git.commitMessage':
+      return { message: 'Limit webhook calls per customer' };
+    case 'git.commit':
+      committed = true;
+      return { terminalId: terminals.ran(sessionId, 'Commit') };
+    case 'git.prDraft':
+      return { path: CHANGES.root, branch: CHANGES.branch!, remote: 'origin', hasUpstream: true, ahead: demoGit.ahead, commits: ['Limit webhook calls per customer', 'Test the token bucket'], files: 5, additions: 120, deletions: 40, base: (params.base as string | undefined) ?? 'main', remoteDefault: 'main', branches: ['main', 'release/2.4'], repo: 'acme/harbor-api', templates: [], existingPr: null, gh: { installed: true, signedIn: true, host: 'github.com' } } satisfies PrDraft;
+    case 'git.prCreate': {
+      const progress = { jobId: params.jobId as string, cwd: CHANGES.root, pr: null, compareUrl: null, error: null };
+      setTimeout(() => hub.prProgress({ ...progress, step: 'create' }), 300);
+      setTimeout(() => {
+        Object.assign(demoGit, { ahead: 0, pr: true });
+        hub.prProgress({ ...progress, step: 'done', pr: { ...DEMO_PR, draft: false } });
+      }, 600);
+      return {};
+    }
+    case 'git.prFor':
+      return { pr: demoGit.pr ? { ...DEMO_PR, state: 'open', draft: false } : null };
+    case 'git.prChecks': {
+      const check = (name: string, bucket: 'pass' | 'fail', job: number) => ({ name, bucket, workflow: 'CI', description: '', link: `https://github.com/acme/harbor-api/actions/runs/4520/job/${job}`, startedAt: new Date(now - 4 * MINUTE).toISOString(), completedAt: new Date(now - MINUTE).toISOString() });
+      return { checks: demoGit.pr ? ({ path: CHANGES.root, branch: CHANGES.branch!, pr: DEMO_PR, checks: [check('test', 'fail', 1), check('lint', 'pass', 2)], summary: 'fail', error: null, at: Date.now() } satisfies PrChecks) : null };
+    }
+    case 'git.prCheckLogs':
+      return { logs: (params.checks as Array<{ name: string; workflow: string; link: string }>).map((c) => ({ ...c, log: 'FAIL src/webhooks/limit.test.ts\nexpected 429, got 200', note: null })) };
+    case 'git.prReady':
+      return {};
+  }
+};
 const hub: RemoteHub = new RemoteHub({
   db: cache.db,
   appState,
@@ -884,7 +926,7 @@ const hub: RemoteHub = new RemoteHub({
   readTranscript: async (sessionId) => transcript(sessionId),
   // `native`, as the engine resolves paths: on Windows the other one keeps a short name (`RUNNER~1`) in the temp folder.
   scratchpadRoots: async () => [realpathSync.native(dir)],
-  terminals: demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: () => void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 1_000)) }),
+  terminals,
   sessionFolder: () => projectDir,
   watchTranscript: (sessionId, listener) => {
     const set = watchers.get(sessionId) ?? new Set();
@@ -1026,6 +1068,7 @@ const hub: RemoteHub = new RemoteHub({
   },
   revert: async (_sessionId, paths) => paths.forEach((path) => reverted.add(path)),
   diff: async () => ({ diff: DIFF, truncated: false }),
+  git: demoGitCall as SharedGit,
   // Not a git checkout: the engine's own scan.
   files: { list: (folder) => new FileIndex().listAll(folder), grep: (cwd, query, _searchId, skip) => grep({ cwd, ...query, limit: REMOTE_GREP_LIMIT, git: false, files: () => new FileIndex().list(cwd), skip }) },
   commit: async (_sessionId, message) => {

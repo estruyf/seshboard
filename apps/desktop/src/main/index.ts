@@ -47,6 +47,7 @@ import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotify
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
 import { remoteFiles, runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
+import { remoteGit } from './remoteGitSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
 import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneSendTapStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
@@ -6961,6 +6962,8 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
 
   const files = await remoteFiles(win, view, (name) => shot(win, name));
   if (files) return files;
+  const git = await remoteGit(win, view, (name) => shot(win, name));
+  if (git) return git;
 
   // Ask: a question, answered there, in the panel on the right.
   await click(`${view} [data-toggle-ask]`);

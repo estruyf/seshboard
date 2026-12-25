@@ -27,21 +27,24 @@ describe('stagedCommits', () => {
     await fail('DISCONNECTED');
     await fail('SESSION_BUSY');
     await fail('TIMEOUT');
-    expect(asked).toEqual([false, false, false, true, true]);
+    // It looked there: nothing was staged.
+    await fail('NOTHING_TO_COMMIT');
+    await fail('TIMEOUT');
+    expect(asked).toEqual([false, false, false, true, true, true, false]);
   });
 });
 
 describe('commitListed', () => {
-  const read = async () => ({ files: [{ staged: true }] });
-  const commit = async (params: { staged?: boolean }) => params;
+  const read = async () => ({ files: [{ staged: true }], branch: 'read' });
+  const commit = async (params: { staged?: boolean; branch: string | null }) => params;
 
   it('goes by the list on screen, or reads it first without one', async () => {
-    expect(await commitListed(computer(), stagedCommits(), { files: [{ staged: false }] }, read, commit)).toEqual({ staged: false });
-    expect(await commitListed(computer(), stagedCommits(), null, read, commit)).toEqual({ staged: true });
+    expect(await commitListed(computer(), stagedCommits(), { files: [{ staged: false }], branch: 'shown' }, read, commit)).toEqual({ staged: false, branch: 'shown' });
+    expect(await commitListed(computer(), stagedCommits(), null, read, commit)).toEqual({ staged: true, branch: 'read' });
   });
 
   it('says nothing about staged files to an older Seshboard', async () => {
-    expect(await commitListed(computer({ features: [] }), stagedCommits(), null, read, commit)).toEqual({});
+    expect(await commitListed(computer({ features: [] }), stagedCommits(), null, read, commit)).toEqual({ branch: 'read' });
   });
 });
 

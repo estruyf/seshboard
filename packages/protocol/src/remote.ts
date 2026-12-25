@@ -9,7 +9,7 @@ import { CatchUp } from './catchUp.ts';
 import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
 import { COMPUTER_ACCESS } from './computerConstants.ts';
 import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
-import { ChangedFile } from './git.ts';
+import { ChangedFile, CheckLog, GitSyncAction, PrChecks, PrDraft, PrProgress, SeenCheckout, WorktreeStatus } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
 import { ApiRetry, ApprovalCard, ApprovalChoice, AutoTierSchema, BackgroundTask, Effort, ElicitationCard, ImageAttachment, LiveStepSchema, MidTurnReply, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
 import { Pipeline, PipelineRun, PipelineRunStep, PushPreview } from './pipelineSchema.ts';
@@ -30,6 +30,7 @@ import { TERMINAL_SIZE, TerminalInfo } from './terminal.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
 import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
+import { WorktreePullRequest } from './worktrees.ts';
 import { UsageBreakdown, UsageGroup, UsagePeriod, UsageRow, UsageSnapshot, WindowCost } from './usage.ts';
 
 /**
@@ -1224,10 +1225,47 @@ export const remoteContract = {
      * error: `output` has the last lines of what it printed. It never pushes. `staged` is whether the
      * window saw staged files (`REMOTE_FEATURE_CHANGES_EDIT`): true commits only what is staged, and fails when nothing
      * is any more. False commits as the computer's own Commit does: what is staged, or every change when nothing is.
+     * `branch` is the one `changes.get` gave: CHANGED when another one is checked out now.
      */
     'changes.commit': {
-      params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000), staged: z.boolean().optional() }),
+      params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000), staged: z.boolean().optional(), branch: z.string().max(1_000).nullable().optional() }),
       result: z.discriminatedUnion('ok', [z.object({ ok: z.literal(true), sha: z.string() }), z.object({ ok: z.literal(false), output: z.string() })]),
+    },
+    /**
+     * The git button of a session (#551), for a computer with Full access; FORBIDDEN for anyone else. Each is the app's own
+     * request with that name, for the checkout the session works in, which this computer picks: with its git, its gh and
+     * their logins. With `REMOTE_FEATURE_GIT`. This one is `worktree.status`; `readOnly` for a fork's pull request
+     * Seshboard can't push to.
+     */
+    'git.status': { params: z.object({ sessionId: SessionId }), result: z.object({ status: WorktreeStatus, readOnly: z.boolean() }) },
+    /** Runs in a terminal of the session, which `terminals.list` has. */
+    'git.sync': { params: z.object({ sessionId: SessionId, action: GitSyncAction, seen: SeenCheckout.optional() }), result: z.object({ terminalId: z.string() }) },
+    'git.commitMessage': { params: z.object({ sessionId: SessionId }), result: z.object({ message: z.string() }) },
+    /** As `git.sync`, in a terminal; `changes.commit` is the one without, and says what `staged` is for. */
+    'git.commit': { params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000), staged: z.boolean().optional(), seen: SeenCheckout.optional() }), result: z.object({ terminalId: z.string() }) },
+    /** `base` left out: the default branch the project has there. */
+    'git.prDraft': { params: z.object({ sessionId: SessionId, base: z.string().min(1).max(250).optional() }), result: PrDraft },
+    /** Returns once it has started; `git.pr` reports to this computer. */
+    'git.prCreate': {
+      params: z.object({
+        sessionId: SessionId,
+        seen: SeenCheckout.optional(),
+        jobId: z.string().min(1).max(100),
+        title: z.string().trim().min(1).max(1_000),
+        body: z.string().max(2_000_000),
+        base: z.string().min(1).max(250),
+        draft: z.boolean().default(false),
+        web: z.boolean().default(false),
+      }),
+      result: z.object({}),
+    },
+    'git.prFor': { params: z.object({ sessionId: SessionId }), result: z.object({ pr: WorktreePullRequest.nullable() }) },
+    'git.prReady': { params: z.object({ sessionId: SessionId, number: z.number().int().positive() }), result: z.object({}) },
+    /** There is no event for a new read: while some run, the asking computer asks again. */
+    'git.prChecks': { params: z.object({ sessionId: SessionId, afterPush: z.boolean().default(false) }), result: z.object({ checks: PrChecks.nullable() }) },
+    'git.prCheckLogs': {
+      params: z.object({ sessionId: SessionId, checks: z.array(z.object({ name: z.string().max(500), workflow: z.string().max(500), link: z.string().max(2_000) })).min(1).max(50) }),
+      result: z.object({ logs: z.array(CheckLog) }),
     },
     /**
      * Clone from GitHub on the computer, in its own Clone into folder (`REMOTE_FEATURE_CLONE`): where it would go, and
@@ -1448,6 +1486,8 @@ export const remoteContract = {
     'access.changed': z.object({ access: ReadAccess }),
     /** The full list whenever a terminal starts, exits or closes (`terminals.list`); to computers with Full access only. */
     'terminals.changed': z.object({ terminals: z.array(TerminalInfo) }),
+    /** A pull request this computer asked for (`git.prCreate`) moved on; to that computer only. */
+    'git.pr': PrProgress,
   },
 } as const satisfies ContractShape;
 export type RemoteContract = typeof remoteContract;

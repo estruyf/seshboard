@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PR_BODY_LIMIT, type PrDraft } from '@seshboard/protocol/client';
-import { commitList, counterText, defaultSource, defaultTitle, draftProblem, noticeFor, overLimit, pushLine, readableBranch, saveDraft, savedDraft, sourceLabel, sourceText, statsText } from './pullRequest.ts';
+import { commitList, counterText, defaultSource, defaultTitle, draftProblem, droppedError, noticeFor, overLimit, pushLine, readableBranch, saveDraft, savedDraft, sourceLabel, sourceText, statsText } from './pullRequest.ts';
 
 const draft = (patch: Partial<PrDraft> = {}): PrDraft => ({
   path: '/work/app',
@@ -84,6 +84,14 @@ describe('footer and header', () => {
   });
 });
 
+describe('droppedError', () => {
+  it('is said only while one is being created and the connection is gone', () => {
+    expect(droppedError(true, true)).toBeNull();
+    expect(droppedError(false, false)).toBeNull();
+    expect(droppedError(false, true)?.message).toContain('Look on GitHub before you try again');
+  });
+});
+
 describe('problems', () => {
   it('reads what will go wrong from the draft, the most blocking first', () => {
     expect(draftProblem(draft())).toBeNull();
@@ -97,6 +105,8 @@ describe('problems', () => {
   it('says what to do next for each failure', () => {
     expect(noticeFor({ code: 'GH_MISSING', message: '', output: null, pr: null }, 'b')).toMatchObject({ tone: 'warn', actions: ['install', 'web'] });
     expect(noticeFor({ code: 'GH_AUTH', message: '', output: 'x', pr: null }, 'b')).toMatchObject({ tone: 'warn', actions: ['sign-in'] });
+    // Which computer has no gh, or no login, for a session on another one.
+    expect(noticeFor({ code: 'GH_MISSING', message: '', output: null, pr: null }, 'b', 'Studio Mac').title).toBe("GitHub CLI isn't installed on Studio Mac.");
     expect(noticeFor({ code: 'PUSH_REJECTED', message: "origin has 2 commits this branch doesn't have.", output: '! [rejected]', pr: null }, 'b')).toEqual({
       tone: 'error',
       title: 'Push rejected.',

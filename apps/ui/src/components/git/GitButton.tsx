@@ -17,17 +17,20 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { PrCheck, PrChecks, GitSyncAction, WorktreePullRequest, WorktreeStatus } from '@seshboard/protocol/client';
+import type { PrCheck, PrChecks, WorktreePullRequest, WorktreeStatus } from '@seshboard/protocol/client';
 import { useReadOnlyFork } from '../../state/githubOriginStore.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useSessionRequests } from '../../state/paletteBus.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useTerminals, waitForExit } from '../../state/terminalsStore.ts';
+import { showMessageBox } from '../../state/showMessageBox.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import { checksLine, checkTime, checkTitle, failedChecks, fixChecksDraft, MAX_FIX_CHECKS, MENU_CHECKS } from './checks.ts';
+import { promptWithContext } from '../composer/contextItems.ts';
 import { CommitDialog } from './CommitDialog.tsx';
+import { checksOfNow, gitHere, gitThere, keepsStatus, type GitThere } from './gitCalls.ts';
 import { gitSummary, planGit, showsViewPr, STEP_LABEL, stepCount, type GitStep, FORK_READ_ONLY } from './gitPlan.ts';
 import { PullRequestDialog, type CreatedPr } from './PullRequestDialog.tsx';
 import { ariaKeysFor, formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
@@ -42,6 +45,9 @@ const COUNT: Partial<Record<GitStep, { prefix: string }>> = {
   commit: { prefix: '' },
 };
 const MENU_WIDTH = 280;
+/** How often the checks of a session on another computer are read again: while some run, and for this long after a push. */
+const THERE_POLL_MS = 30_000;
+const THERE_AFTER_PUSH_MS = 2 * 60_000;
 const pullShortcut = () => formatKeys(keysFor('git.pull'));
 
 /** A check's state as an icon in its status colour: passed, failed, running (spinning), skipped or cancelled. */
@@ -63,6 +69,8 @@ function CheckIcon({ bucket, size = 13 }: { bucket: PrCheck['bucket'] | 'none'; 
  * and as a Checks group in the menu, where failed ones can be handed to Claude with their logs.
  * `activity` changes when the session's turn starts or ends or the branch changes, so the status follows along;
  * `uncommitted`, the count of changed files from the session's live git status, keeps that count current in between.
+ * With `there` the session is on another computer: the same steps run there, and what needs its folder here (switching
+ * branch, worktrees) is left out.
  */
 export function GitButton({
   sessionId,
@@ -75,6 +83,7 @@ export function GitButton({
   projectBase,
   onBranchMenu,
   onNewWorktree,
+  there,
 }: {
   sessionId: string;
   cwd: string;
@@ -88,11 +97,16 @@ export function GitButton({
   /** The project's default branch, where a pull request goes into first. */
   projectBase: string | null;
   /** Opens the branch menu (or, in a worktree, the worktree's merge and remove menu). */
-  onBranchMenu(): void;
-  onNewWorktree(): void;
+  onBranchMenu?(): void;
+  onNewWorktree?(): void;
+  there?: GitThere;
 }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
+  const git = useMemo(
+    () => (!client ? null : !there ? gitHere(client, sessionId, cwd, projectBase) : there.ready ? gitThere(client, there) : null),
+    [client, sessionId, cwd, projectBase, there?.computerId, there?.sessionId, there?.ready],
+  );
   const togglePanel = useTerminals((s) => s.togglePanel);
   const setActive = useTerminals((s) => s.setActive);
   // A git command finishing in this session's terminal changes where the branch stands.
@@ -102,6 +116,7 @@ export function GitButton({
   const [read, setStatus] = useState<WorktreeStatus | null>(null);
   // The branch's state as read, with the live count of changed files.
   const status = useMemo(() => (read && uncommitted !== null && uncommitted !== read.uncommitted ? { ...read, uncommitted } : read), [read, uncommitted]);
+  const [readOnlyThere, setReadOnlyThere] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const [committing, setCommitting] = useState(false);
@@ -122,15 +137,15 @@ export function GitButton({
   const loaded = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!client) return;
+    if (!git) return;
     let cancelled = false;
     // Debounced like the Changes panel: a busy turn changes `activity` often. The first read is
     // immediate, so the button is there as soon as the pane opens.
     const timer = setTimeout(
       () => {
-        client.call('worktree.status', { cwd }).then(
-          (result) => !cancelled && ((loaded.current = cwd), setStatus(result)),
-          () => !cancelled && setStatus(null),
+        git.call('git.status', {}).then(
+          (result) => !cancelled && ((loaded.current = cwd), setStatus(result.status), setReadOnlyThere(result.readOnly)),
+          (error: unknown) => !cancelled && !keepsStatus(error, there !== undefined) && setStatus(null),
         );
       },
       loaded.current === cwd ? 500 : 0,
@@ -139,43 +154,69 @@ export function GitButton({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [client, cwd, activity, exited, version]);
+  }, [git, cwd, activity, exited, version]);
   // The branch's pull request: gh keeps a list for a few minutes, read again when the branch changes or the window comes back.
   const branch = status?.branch ?? null;
   useEffect(() => {
+    if (!git) return;
     setPr(null);
-    if (!client || !branch) return;
+    if (!branch) return;
     let cancelled = false;
-    client.call('git.prFor', { cwd }).then(
+    git.call('git.prFor', {}).then(
       (result) => !cancelled && setPr(result.pr),
       () => {},
     );
     return () => {
       cancelled = true;
     };
-  }, [client, cwd, branch, version]);
+  }, [git, branch, version]);
   // The open pull request's checks: read when the pane opens, the window comes back or the menu opens (a read from the
   // last few seconds is reused). While some run, the engine reads them again by itself and sends them here.
   const path = status?.path ?? null;
   const openPrNumber = pr?.state === 'open' ? pr.number : null;
+  /** The open pull request now, for an answer that comes after another one opened. */
+  const openPrNow = useRef(openPrNumber);
+  openPrNow.current = openPrNumber;
   useEffect(() => setChecks(null), [path, openPrNumber]);
   useEffect(() => {
-    if (!client || !path || openPrNumber === null) return;
+    if (!git || !path || openPrNumber === null) return;
     let cancelled = false;
-    client.call('git.prChecks', { cwd, sessionId }).then(
+    git.call('git.prChecks', {}).then(
       (result) => !cancelled && setChecks(result.checks),
       () => {},
     );
     return () => {
       cancelled = true;
     };
-  }, [client, cwd, sessionId, path, openPrNumber, version]);
+  }, [git, path, openPrNumber, version]);
+  // Another computer sends no new reads, and reads slowly itself while nobody is at it: ask while checks run.
+  const expectUntil = useRef(0);
+  const checksRun = checks?.summary === 'pending';
   useEffect(() => {
-    if (!client || !path || openPrNumber === null) return;
+    if (!there || !git || openPrNumber === null) return;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      if (!document.hasFocus() || !(checksRun || Date.now() < expectUntil.current)) return;
+      git.call('git.prChecks', {}).then((result) => !cancelled && setChecks(result.checks), () => {});
+    }, THERE_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [there === undefined, git, openPrNumber, checksRun]);
+  useEffect(() => {
+    if (!client || there || !path || openPrNumber === null) return;
     return client.on('git.checks', (next) => {
       if (next.path === path && next.pr.number === openPrNumber) setChecks(next);
     });
-  }, [client, path, openPrNumber]);
+  }, [client, there === undefined, path, openPrNumber]);
+  const readChecksAfterPush = () => {
+    expectUntil.current = Date.now() + THERE_AFTER_PUSH_MS;
+    git?.call('git.prChecks', { afterPush: true }).then(
+      (result) => checksOfNow(result.checks?.pr.number ?? null, openPrNumber, openPrNow.current) && setChecks(result.checks),
+      () => {},
+    );
+  };
   // A push (from the menu, a terminal or Claude) starts new checks: look for them while GitHub starts them.
   const unpushed = status?.unpushed ?? null;
   const lastUnpushed = useRef<{ key: string; count: number | null } | null>(null);
@@ -183,12 +224,9 @@ export function GitButton({
     const key = `${path}\n${branch}`;
     const before = lastUnpushed.current?.key === key ? lastUnpushed.current.count : null;
     lastUnpushed.current = { key, count: unpushed };
-    if (!client || openPrNumber === null || before === null || !(before > 0 && unpushed === 0)) return;
-    client.call('git.prChecks', { cwd, sessionId, afterPush: true }).then(
-      (result) => setChecks(result.checks),
-      () => {},
-    );
-  }, [client, cwd, sessionId, path, branch, unpushed, openPrNumber]);
+    if (openPrNumber === null || before === null || !(before > 0 && unpushed === 0)) return;
+    readChecksAfterPush();
+  }, [git, path, branch, unpushed, openPrNumber]);
   useEffect(() => {
     const onFocus = () => setVersion((v) => v + 1);
     window.addEventListener('focus', onFocus);
@@ -196,12 +234,30 @@ export function GitButton({
   }, []);
 
   // A fork's pull request Seshboard can't push back: push and Create PR are off here.
-  const readOnly = useReadOnlyFork(sessionId);
+  const readOnlyHere = useReadOnlyFork(there ? null : sessionId);
+  const readOnly = there ? readOnlyThere : readOnlyHere;
   const plan = status ? planGit(status, busy, readOnly) : null;
+  /** A computer that is away: what is shown stays, and nothing can be started. */
+  const away = there && !there.ready ? `${there.name} isn’t connected` : null;
   const openTerminal = (terminalId: string) => {
     togglePanel(sessionId, true);
     setActive(sessionId, terminalId);
   };
+  /** A git command that runs in a terminal tab: shows the tab, and gives its id here. */
+  const inTerminal = async (started: Promise<{ terminalId: string }>) => {
+    const { terminalId } = await started.catch((error: unknown) => {
+      // Another branch is checked out than the button shows: read it again.
+      if ((error as { code?: string }).code === 'CHANGED') setVersion((v) => v + 1);
+      throw error;
+    });
+    const id = git!.terminal(terminalId);
+    openTerminal(id);
+    return id;
+  };
+  /** What the button showed when you clicked: a step for another branch or folder than that is refused. */
+  const seen = status ? { path: status.path, branch: status.branch } : undefined;
+  const commit = (message: string) =>
+    inTerminal(there ? there.commits([], (staged) => git!.call('git.commit', { message, seen, ...(staged ? { staged } : {}) })) : git!.call('git.commit', { message, seen }));
   /** Shows why a git step failed: a toast (the button's tooltip alone is easy to miss), and the tooltip keeps it until the next try. */
   const fail = (what: string, e: unknown) => {
     const message = `Couldn't ${what}: ${e instanceof Error ? e.message : String(e)}`;
@@ -211,7 +267,7 @@ export function GitButton({
   const run = async (step: GitStep) => {
     setError(null);
     if (step === 'pr') return setCreatingPr(true);
-    if (!client || pendingRef.current) return;
+    if (!git || pendingRef.current) return;
     pendingRef.current = true;
     setPending(true);
     try {
@@ -219,13 +275,11 @@ export function GitButton({
         // Haiku writes the message from the change alone, in a call of its own: sending the session "commit this"
         // would have the model read the whole conversation again.
         setWriting(true);
-        const { message } = await client.call('git.commitMessage', { sessionId, cwd }).finally(() => setWriting(false));
-        const { terminalId } = await client.call('git.commit', { sessionId, cwd, message });
-        openTerminal(terminalId);
+        const { message } = await git.call('git.commitMessage', {}).finally(() => setWriting(false));
+        await commit(message);
         return;
       }
-      const { terminalId } = await client.call('git.sync', { sessionId, cwd, action: step satisfies GitSyncAction });
-      openTerminal(terminalId);
+      await inTerminal(git.call('git.sync', { action: step, seen }));
     } catch (e) {
       fail(STEP_LABEL[step].toLowerCase(), e);
     } finally {
@@ -257,14 +311,18 @@ export function GitButton({
    * naming the checks. Nothing is sent: you can add to it, and sending while Claude works queues it like any message.
    */
   const fixChecks = async (failed: readonly PrCheck[]) => {
-    if (!client || !checks || fixing || failed.length === 0) return;
+    if (!git || !checks || fixing || failed.length === 0) return;
     setFixing(true);
     setError(null);
+    // At the click, not once the logs are there: by then you can be somewhere else.
+    showMessageBox(sessionId);
     try {
       const picked = failed.slice(0, MAX_FIX_CHECKS);
-      const { logs } = await client.call('git.prCheckLogs', { cwd, checks: picked.map(({ name, workflow, link }) => ({ name, workflow, link })) });
+      const { logs } = await git.call('git.prCheckLogs', { checks: picked.map(({ name, workflow, link }) => ({ name, workflow, link })) });
       const draft = fixChecksDraft(checks, picked, logs);
       const drafts = useDrafts.getState();
+      // A message box for another computer holds no items: the logs go in it as text.
+      if (there) return void (there.draftKey && drafts.requestQuote(there.draftKey, promptWithContext(draft.text, draft.items, null), { plain: true }));
       if (draft.items.length) drafts.addContext(sessionId, draft.items);
       drafts.requestQuote(sessionId, draft.text, { plain: true });
     } catch (e) {
@@ -299,10 +357,7 @@ export function GitButton({
     setPr({ number: made.number, url: made.url, state: 'open', draft: made.draft });
     setVersion((v) => v + 1);
     // The branch was just pushed: its checks are about to start.
-    client?.call('git.prChecks', { cwd, sessionId, afterPush: true }).then(
-      (result) => setChecks(result.checks),
-      () => {},
-    );
+    readChecksAfterPush();
     toast(`Pull request #${made.number} created`, {
       icon: 'pull-request',
       actions: [
@@ -314,20 +369,24 @@ export function GitButton({
   };
   // The push was turned down: pull in a terminal tab (merging what the remote has), then the dialog again with your text.
   const pullThenRetry = async () => {
-    if (!client) return;
+    if (!git) return;
     try {
-      const { terminalId } = await client.call('git.sync', { sessionId, cwd, action: 'pull' });
-      openTerminal(terminalId);
+      const terminalId = await inTerminal(git.call('git.sync', { action: 'pull', seen }));
       if ((await waitForExit(terminalId, 10 * 60_000)) && useTerminals.getState().terminals.get(terminalId)?.exitCode === 0) setCreatingPr(true);
     } catch (e) {
       fail('pull', e);
     }
   };
+  // Read again: it may have closed because another branch is checked out now.
+  const closePr = () => {
+    setCreatingPr(false);
+    setVersion((v) => v + 1);
+  };
   const markReady = async () => {
-    if (!client || !openPr) return;
+    if (!git || !openPr) return;
     setReadying(true);
     try {
-      await client.call('git.prReady', { cwd, number: openPr.number });
+      await git.call('git.prReady', { number: openPr.number });
       setPr({ ...openPr, draft: false });
     } catch (e) {
       fail(`mark #${openPr.number} ready`, e);
@@ -337,6 +396,7 @@ export function GitButton({
   };
 
   const tooltipFor = (step: GitStep): string => {
+    if (away) return away;
     const blocked = plan.blocked[step];
     if (blocked) return blocked;
     if (step === 'commit') return `Ask Claude to commit ${status.uncommitted === 1 ? 'the changed file' : `the ${status.uncommitted} changed files`}. Haiku writes the message from the changes`;
@@ -349,7 +409,7 @@ export function GitButton({
   const face = plan.primary;
   const FaceIcon = ICON[face];
   // While a step is starting, the face waits (the reason is only for its tooltip).
-  const faceBlocked = plan.blocked[face] ?? (writing ? 'Writing the commit message…' : pending ? 'Starting…' : null);
+  const faceBlocked = away ?? plan.blocked[face] ?? (writing ? 'Writing the commit message…' : pending ? 'Starting…' : null);
   // The step you clicked is under way (Haiku writing the message, then the terminal opening): say so on the button itself.
   const starting = pending && plan.blocked[face] === null;
   const startingLabel = writing ? 'Writing message…' : 'Starting…';
@@ -359,7 +419,7 @@ export function GitButton({
   const primary = face !== 'fetch' && faceBlocked === null;
   const step = (s: GitStep, label: string, extra: Partial<Extract<MenuEntry, { label: string }>> = {}): MenuEntry => ({
     label,
-    disabled: plan.blocked[s] !== null || pending,
+    disabled: away !== null || plan.blocked[s] !== null || pending,
     onSelect: () => void run(s),
     data: { 'data-git-step': s },
     // The menu says why push and Create PR are off on a fork's pull request; a tooltip alone isn't seen in a menu.
@@ -376,7 +436,7 @@ export function GitButton({
       label: 'Commit…',
       icon: <GitCommitHorizontal size={13} />,
       hint: status.uncommitted ? `${status.uncommitted} ${status.uncommitted === 1 ? 'file' : 'files'}` : undefined,
-      disabled: plan.blocked.commit !== null,
+      disabled: away !== null || plan.blocked.commit !== null,
       onSelect: () => setCommitting(true),
       data: { 'data-git-step': 'commit-dialog' },
     },
@@ -385,13 +445,14 @@ export function GitButton({
     ...(openPr
       ? [
           { label: `View PR #${openPr.number}`, icon: <ExternalLink size={13} />, hint: openPr.draft ? 'Draft' : 'Open', onSelect: () => openUrl(openPr.url), data: { 'data-git-step': 'view-pr' } } satisfies MenuEntry,
-          ...(openPr.draft ? [{ label: 'Mark ready for review', icon: <CheckCheck size={13} />, disabled: readying, onSelect: () => void markReady(), data: { 'data-git-step': 'pr-ready' } } satisfies MenuEntry] : []),
+          ...(openPr.draft ? [{ label: 'Mark ready for review', icon: <CheckCheck size={13} />, disabled: readying || away !== null, onSelect: () => void markReady(), data: { 'data-git-step': 'pr-ready' } } satisfies MenuEntry] : []),
         ]
       : [step('pr', 'Create PR…', { icon: <GitPullRequest size={13} /> })]),
   ];
   // The open pull request's checks, failed ones first (the engine sorts them).
   const prChecks = openPr && checks?.pr.number === openPr.number ? checks : null;
   const failed = prChecks ? failedChecks(prChecks.checks) : [];
+  const canFix = !there || there.draftKey !== null;
   if (prChecks) {
     entries.push('separator', { heading: 'Checks' });
     if (prChecks.error) entries.push({ note: prChecks.error.message });
@@ -406,30 +467,31 @@ export function GitButton({
         disabled: !check.link,
         onSelect: () => openUrl(check.link),
         data: { 'data-check': check.bucket },
-        ...(check.bucket === 'fail'
+        ...(check.bucket === 'fail' && canFix
           ? { action: { label: `Fix ${checkTitle(check)} with Claude`, icon: <Wrench size={13} aria-hidden />, onSelect: () => void fixChecks([check]), data: { 'data-check-fix': true } } }
           : {}),
       });
     }
     const more = prChecks.checks.length - MENU_CHECKS;
     if (more > 0) entries.push({ label: `${more} more on GitHub`, icon: <ExternalLink size={13} />, onSelect: () => openUrl(`${prChecks.pr.url}/checks`), data: { 'data-checks-more': true } });
-    if (failed.length) {
+    if (failed.length && canFix) {
       entries.push({
         label: fixing ? 'Reading the logs…' : 'Fix failing checks with Claude',
         icon: <Wrench size={13} />,
-        disabled: fixing,
+        disabled: fixing || away !== null,
         onSelect: () => void fixChecks(failed),
         data: { 'data-git-step': 'fix-checks' },
       });
     }
   }
   if (plan.note) entries.push({ note: plan.note, tone: 'warn' });
-  entries.push(
+  // Those two menus are about folders on this computer.
+  if (!there) entries.push(
     'separator',
     isWorktree
-      ? { label: 'Merge or remove worktree…', icon: <GitBranch size={13} />, onSelect: onBranchMenu, data: { 'data-git-step': 'worktree' } }
-      : { label: 'Switch branch…', icon: <GitBranch size={13} />, disabled: busy, onSelect: onBranchMenu, data: { 'data-git-step': 'switch' } },
-    { label: 'New worktree…', icon: <GitBranchPlus size={13} />, onSelect: onNewWorktree, data: { 'data-git-step': 'worktree-new' } },
+      ? { label: 'Merge or remove worktree…', icon: <GitBranch size={13} />, onSelect: () => onBranchMenu?.(), data: { 'data-git-step': 'worktree' } }
+      : { label: 'Switch branch…', icon: <GitBranch size={13} />, disabled: busy, onSelect: () => onBranchMenu?.(), data: { 'data-git-step': 'switch' } },
+    { label: 'New worktree…', icon: <GitBranchPlus size={13} />, onSelect: () => onNewWorktree?.(), data: { 'data-git-step': 'worktree-new' } },
   );
 
   // gh not there or signed out: no icon (the menu's Checks group says why), and none for a pull request without checks.
@@ -515,15 +577,14 @@ export function GitButton({
           branch={status.branch}
           files={status.uncommitted}
           onCommit={async (message) => {
-            if (!client) throw new Error('Not connected to the engine');
-            const { terminalId } = await client.call('git.commit', { sessionId, cwd, message });
-            openTerminal(terminalId);
+            if (!git) throw new Error(away ?? 'Not connected to the engine');
+            await commit(message);
           }}
           onClose={() => setCommitting(false)}
         />
       )}
       {creatingPr && (
-        <PullRequestDialog sessionId={sessionId} cwd={cwd} projectBase={projectBase} onClose={() => setCreatingPr(false)} onCreated={created} onPullFirst={() => void pullThenRetry()} />
+        <PullRequestDialog sessionId={sessionId} cwd={cwd} git={git} there={there} projectBase={projectBase} onClose={closePr} onCreated={created} onPullFirst={() => void pullThenRetry()} />
       )}
     </div>
   );

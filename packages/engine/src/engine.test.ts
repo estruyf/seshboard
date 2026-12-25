@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
+import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -2957,9 +2957,9 @@ describe('a session whose folder was removed', () => {
     return { repo, worktree, source, remove: () => git(repo, ['worktree', 'remove', worktree]) };
   }
   /** Terminals that only record where they would start. */
-  const recordingPty = (cwds: string[]): EngineOptions['spawnPty'] => async () => (_file, _args, options) => {
+  const recordingPty = (cwds: string[], ends: Array<() => void> = []): EngineOptions['spawnPty'] => async () => (_file, _args, options) => {
     cwds.push(options.cwd);
-    return { pid: 999_997_000 + cwds.length, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write() {}, resize() {}, kill() {} };
+    return { pid: 999_997_000 + cwds.length, onData: () => ({ dispose() {} }), onExit: (listener) => (ends.push(() => listener({ exitCode: 0 })), { dispose() {} }), write() {}, resize() {}, kill() {} };
   };
   const indexed = (client: RpcClient<Contract>) => until(async () => (await client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID));
   const notices = async (client: RpcClient<Contract>) => (await client.call('transcript.get', { sessionId: SESSION_ID })).messages.filter((m) => m.role === 'system').map((m) => m.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('\n'));
@@ -2981,6 +2981,77 @@ describe('a session whose folder was removed', () => {
     expect(shellTab.cwd).toBe(repo);
     expect(await notices(client)).toHaveLength(1);
   });
+
+  it('pulls, pushes and makes a pull request in the checkout of a session on another computer (#551)', async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-git-there-')));
+    cleanups.push(() => rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    const [repo, bare] = [join(base, 'repo'), join(base, 'remote.git')];
+    await git(base, ['init', '-q', '--bare', '-b', 'main', bare]);
+    await git(base, ['init', '-q', '-b', 'main', repo]);
+    for (const [key, value] of [['user.name', 'Test'], ['user.email', 'test@example.com'], ['commit.gpgsign', 'false']] as const) await git(repo, ['config', key, value]);
+    await git(repo, ['remote', 'add', 'origin', bare]);
+    await git(repo, ['commit', '-q', '--allow-empty', '-m', 'First']);
+    await git(repo, ['push', '-q', '-u', 'origin', 'main']);
+    await git(repo, ['switch', '-q', '-c', 'feat/there']);
+    await git(repo, ['commit', '-q', '--allow-empty', '-m', 'Made there']);
+    // Never the machine's own gh.
+    vi.stubEnv('SESHBOARD_GH', join(base, 'no-gh'));
+    cleanups.push(() => vi.unstubAllEnvs());
+
+    const cwds: string[] = [];
+    const ends: Array<() => void> = [];
+    const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] };
+    const host = connect({ remote: testRemote(), source, spawnPty: recordingPty(cwds, ends), path: process.env.PATH });
+    const mine = connect({ remote: testRemote() });
+    await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
+    await until(async () => (await host.client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID && s.cwd === repo), WAIT);
+    const { id: computerId } = await pairEngines(host, mine);
+    const ask = (method: ComputerMethod, params: object = {}) => mine.client.call('computers.call', { computerId, method, params: { sessionId: SESSION_ID, ...params } });
+    await expect(ask('git.status')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await host.client.call('remote.setAccess', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, access: 'full' });
+
+    expect(await ask('git.status')).toMatchObject({ status: { branch: 'feat/there', ahead: 1, upstream: null, hasRemote: true }, readOnly: false });
+    // In a terminal of that session, in its folder there.
+    const { terminalId } = (await ask('git.sync', { action: 'push' })) as { terminalId: string };
+    expect((await mine.client.call('computers.terminals', { computerId })).terminals).toEqual([expect.objectContaining({ id: `remote:${computerId}:${terminalId}`, sessionId: `remote:${computerId}:${SESSION_ID}`, title: 'Push' })]);
+    expect(cwds).toEqual([repo]);
+    expect(await ask('git.prDraft')).toMatchObject({ branch: 'feat/there', base: 'main', commits: ['Made there'], gh: { installed: false } });
+
+    // The branch is pushed there, and this computer hears each step, up to the gh that isn't there.
+    const steps: string[] = [];
+    mine.client.on('computers.event', (event) => void (event.name === 'git.pr' && steps.push((event.payload as { step: string }).step)));
+    await ask('git.prCreate', { jobId: 'job', title: 'Made there', body: '', base: 'main' });
+    await until(async () => steps.includes('failed'), WAIT);
+    expect(steps[0]).toBe('push');
+    expect((await git(bare, ['branch', '--list', 'feat/there'])).trim()).toBe('feat/there');
+
+    // Files lists again once a terminal there ends (a pull), not half a minute later.
+    const listed = async () => ((await ask('files.list')) as { files: string[] }).files;
+    expect(await listed()).toEqual([]);
+    writeFileSync(join(repo, 'pulled.txt'), 'x');
+    ends[0]!();
+    expect(await listed()).toEqual(['pulled.txt']);
+
+    // Another branch is checked out there than the window shows: nothing of it is committed or leaves that computer.
+    const { status } = (await ask('git.status')) as { status: { path: string; branch: string } };
+    const seen = { path: status.path, branch: status.branch };
+    await git(repo, ['switch', '-q', '-c', 'wip/private']);
+    await git(repo, ['commit', '-q', '--allow-empty', '-m', 'Not for others']);
+    const changed = { code: 'CHANGED', message: expect.stringContaining('on wip/private now, not on feat/there') };
+    await expect(ask('git.prCreate', { jobId: 'job-2', title: 'Made there', body: '', base: 'main', seen })).rejects.toMatchObject(changed);
+    await expect(ask('git.sync', { action: 'push', seen })).rejects.toMatchObject(changed);
+    await expect(ask('git.commit', { message: 'Mine', seen })).rejects.toMatchObject(changed);
+    expect(cwds).toEqual([repo]);
+    expect((await git(bare, ['branch', '--format=%(refname:short)'])).trim().split('\n')).toEqual(['feat/there', 'main']);
+    // A fetch changes nothing there, and the same branch in another folder is another checkout too.
+    await ask('git.sync', { action: 'fetch', seen });
+    await expect(ask('git.sync', { action: 'push', seen: { path: '/elsewhere', branch: 'wip/private' } })).rejects.toMatchObject({ code: 'CHANGED' });
+    // After a commit whose answer got lost: what isn't staged stays out.
+    await expect(ask('changes.commit', { message: 'Mine', branch: 'feat/there' })).rejects.toMatchObject(changed);
+    await expect(ask('git.commit', { message: 'Again', staged: true })).rejects.toMatchObject({ code: 'NOTHING_TO_COMMIT', message: expect.stringContaining('Nothing is staged any more') });
+    expect(await git(repo, ['diff', '--cached', '--name-only'])).toBe('');
+    expect(await ask('changes.commit', { message: 'Pulled', branch: 'wip/private' })).toMatchObject({ ok: true });
+  }, 120_000);
 
   it('sends a terminal of another computer there, and never opens or types into one here instead (#551)', async () => {
     const cwds: string[] = [];

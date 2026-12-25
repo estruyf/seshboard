@@ -2,7 +2,10 @@ import { Check, ChevronDown, ExternalLink, FileText, GitPullRequest, Info, Trian
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { PrDraft, PrError } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
+import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { openTerminal } from '../../state/terminalsStore.ts';
+import { toast } from '../../state/toastStore.ts';
+import { ComputerChip } from '../computers/ComputerChip.tsx';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -11,11 +14,13 @@ import { Dialog } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Popover } from '../ui/Popover.tsx';
 import { filterBranches } from '../worktree/branchMenu.ts';
+import type { GitCalls, GitThere } from './gitCalls.ts';
 import {
   counterText,
   defaultSource,
   defaultTitle,
   draftProblem,
+  droppedError,
   noticeFor,
   overLimit,
   pushLine,
@@ -51,6 +56,8 @@ export interface CreatedPr {
 export function PullRequestDialog({
   sessionId,
   cwd,
+  git,
+  there,
   projectBase,
   onClose,
   onCreated,
@@ -58,6 +65,10 @@ export function PullRequestDialog({
 }: {
   sessionId: string;
   cwd: string;
+  /** What it asks git and gh; null while that can't be reached. */
+  git: GitCalls | null;
+  /** The session is on that computer: `cwd` is empty, and the branch, gh and its login are there. */
+  there?: GitThere;
   /** The project's default branch (Project › Settings), which the base starts on when the remote has it. */
   projectBase: string | null;
   onClose(): void;
@@ -92,20 +103,27 @@ export function PullRequestDialog({
   const titleId = useId();
   const bodyId = useId();
   const busy = phase !== 'idle';
+  /** Your text is kept per checkout; one there is known by its session. */
+  const place = there ? sessionId : cwd;
+  /** The fields are filled in once: a connection that comes back never replaces what you typed. */
+  const filled = useRef(false);
+  const [reads, setReads] = useState(0);
 
   useEffect(() => () => unlisten.current?.(), []);
 
   useEffect(() => {
-    if (!client) return;
+    if (!git || filled.current) return;
     let cancelled = false;
-    client.call('git.prDraft', { cwd, projectBase }).then(
+    setLoadError(null);
+    git.call('git.prDraft', {}).then(
       async (read) => {
         if (cancelled) return;
-        const kept = savedDraft(cwd, read.branch);
+        const kept = savedDraft(place, read.branch);
         let loaded = read;
         // A base picked last time: read the commits and diff against it.
-        if (kept && kept.base !== read.base) loaded = await client.call('git.prDraft', { cwd, base: kept.base, projectBase }).catch(() => read);
+        if (kept && kept.base !== read.base) loaded = await git.call('git.prDraft', { base: kept.base }).catch(() => read);
         if (cancelled) return;
+        filled.current = true;
         const start = defaultSource(loaded.templates);
         const fresh = { title: defaultTitle(loaded.commits, loaded.branch), body: sourceText(start, loaded.templates, loaded.commits) };
         prefill.current = fresh;
@@ -121,7 +139,17 @@ export function PullRequestDialog({
     return () => {
       cancelled = true;
     };
-  }, [client, cwd, projectBase]);
+  }, [git, place, reads]);
+
+  // Nothing says how it went once the connection is gone: say so, rather than wait for good.
+  useEffect(() => {
+    const dropped = droppedError(git !== null, busy);
+    if (!dropped) return;
+    unlisten.current?.();
+    unlisten.current = null;
+    setPhase('idle');
+    setError(dropped);
+  }, [git, busy]);
 
   // Ready to type: the title, all selected, so typing replaces it.
   const ready = draft !== null;
@@ -133,7 +161,7 @@ export function PullRequestDialog({
 
   const edited = title !== prefill.current.title || body !== prefill.current.body;
   const keep = () => {
-    if (draft) saveDraft(cwd, draft.branch, edited || base !== draft.base || isDraft ? { title, body, source, base, draft: isDraft } : null);
+    if (draft) saveDraft(place, draft.branch, edited || base !== draft.base || isDraft ? { title, body, source, base, draft: isDraft } : null);
   };
   const close = () => {
     // Nothing stops gh halfway: the dialog stays until it has finished.
@@ -146,23 +174,31 @@ export function PullRequestDialog({
   const problem = draft ? draftProblem(draft) : null;
   const shown = error ?? problem;
   const blocked = shown?.code === 'GH_MISSING' || shown?.code === 'PR_EXISTS';
-  const canCreate = !!client && !!draft && !busy && title.trim() !== '' && over === 0 && !blocked;
+  const canCreate = !!git && !!draft && !busy && title.trim() !== '' && over === 0 && !blocked;
+
+  /** Another branch is checked out now: your text is kept for the one it was for, and the fields are filled in again. */
+  const fillAgain = useStableCallback(() => {
+    keep();
+    filled.current = false;
+    setDraft(null);
+    setReads((n) => n + 1);
+  });
 
   const create = async (web = false) => {
-    if (!client || !draft || busy || !title.trim() || over > 0 || (!web && blocked)) return;
+    if (!git || !draft || busy || !title.trim() || over > 0 || (!web && blocked)) return;
     const jobId = crypto.randomUUID();
     setError(null);
     setShowOutput(false);
     setPhase('push');
     unlisten.current?.();
-    const off = client.on('git.pr', (progress) => {
+    const off = git.onPr((progress) => {
       if (progress.jobId !== jobId) return;
       if (progress.step === 'push' || progress.step === 'create') return setPhase(progress.step);
       off();
       unlisten.current = null;
       setPhase('idle');
       if (progress.step === 'failed') return setError(progress.error);
-      saveDraft(cwd, draft.branch, null);
+      saveDraft(place, draft.branch, null);
       if (progress.compareUrl) {
         onClose();
         openWebLink(progress.compareUrl, sessionId);
@@ -170,12 +206,13 @@ export function PullRequestDialog({
     });
     unlisten.current = off;
     try {
-      await client.call('git.prCreate', { jobId, cwd, title: title.trim(), body, base, draft: isDraft, web });
+      await git.call('git.prCreate', { jobId, seen: { path: draft.path, branch: draft.branch }, title: title.trim(), body, base, draft: isDraft, web });
     } catch (e) {
       off();
       unlisten.current = null;
       setPhase('idle');
       setError({ code: 'UNKNOWN', message: e instanceof Error ? e.message : String(e), output: null, pr: null });
+      if ((e as { code?: string }).code === 'CHANGED') fillAgain();
     }
   };
 
@@ -183,11 +220,15 @@ export function PullRequestDialog({
     setBaseMenu(null);
     setQuery('');
     baseButton.current?.focus();
-    if (!client || !draft || next === base) return;
+    if (!git || !draft || next === base) return;
     setBase(next);
     // The commits and the diff are against the base: read them again, and follow them where you haven't typed.
-    client.call('git.prDraft', { cwd, base: next, projectBase }).then(
+    git.call('git.prDraft', { base: next }).then(
       (read) => {
+        if (read.branch !== draft.branch || read.path !== draft.path) {
+          setError({ code: 'UNKNOWN', message: `${read.branch ?? 'No branch'} is checked out now, not ${draft.branch ?? 'no branch'}. What you wrote is kept for that one.`, output: null, pr: null });
+          return fillAgain();
+        }
         setDraft(read);
         const fresh = { title: defaultTitle(read.commits, read.branch), body: sourceText(source, read.templates, read.commits) };
         if (title === prefill.current.title) setTitle(fresh.title);
@@ -216,7 +257,9 @@ export function PullRequestDialog({
     if (!client) return;
     keep();
     onClose();
-    const id = await openTerminal(client, sessionId, cwd, 'shell');
+    const id = await openTerminal(client, sessionId, there ? null : cwd, 'shell');
+    // A shell there can't say when it is ready to be typed in.
+    if (there) return void (id && toast(`Run gh auth login in this terminal`, { icon: 'computer', body: `It signs in to GitHub on ${there.name}.`, data: { 'data-pr-sign-in-there': true } }));
     // Typed, not run: you press Return when you're ready. Only once the new shell has started, or its config can drop it.
     if (id) await client.call('terminal.write', { id, data: 'gh auth login', whenReady: true });
   };
@@ -246,7 +289,7 @@ export function PullRequestDialog({
       ]
     : [];
 
-  const notice = shown && draft ? noticeFor(shown, draft.branch) : null;
+  const notice = shown && draft ? noticeFor(shown, draft.branch, there?.name) : null;
   const action = (kind: NoticeAction) => {
     switch (kind) {
       case 'install':
@@ -327,11 +370,14 @@ export function PullRequestDialog({
       title="Create pull request"
       icon={<GitPullRequest size={16} className="text-muted" aria-hidden />}
       headerActions={
-        draft?.repo ? (
-          <span className="mr-1 font-mono text-meta text-muted" data-pr-repo>
-            {draft.repo}
-          </span>
-        ) : undefined
+        <>
+          {draft?.repo && (
+            <span className="mr-1 font-mono text-meta text-muted" data-pr-repo>
+              {draft.repo}
+            </span>
+          )}
+          {there && <ComputerChip name={there.name} computerId={there.computerId} offline={!git} className="mr-1" />}
+        </>
       }
       onClose={close}
       onSubmit={() => void create()}

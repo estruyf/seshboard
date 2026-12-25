@@ -3,7 +3,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { generateKeyPair, pairingCode, pskFromSecret, RpcError, type FrameSocket, type RemoteContract, type RemotePairContract } from '@seshboard/protocol';
+import { generateKeyPair, pairingCode, pskFromSecret, RpcError, type FrameSocket, type Handlers, type RemoteContract, type RemotePairContract } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { DeviceStore } from './devices.ts';
 import { Pairing, PAIRING_MAX_FAILURES, type PairingState } from './pairing.ts';
@@ -110,6 +110,14 @@ async function setup(options: { backoff?: Backoff; onBlocked?: () => void } = {}
       'files.list': () => ({ files: [], truncated: false }),
       'files.search': () => ({ files: [] }),
       'files.grep': () => ({ matches: [], files: 0, truncated: false }),
+      ...(Object.fromEntries(
+        ['status', 'sync', 'commitMessage', 'commit', 'prDraft', 'prCreate', 'prFor', 'prReady', 'prChecks', 'prCheckLogs'].map((name) => [
+          `git.${name}`,
+          () => {
+            throw new RpcError('NOT_FOUND', 'No git here');
+          },
+        ]),
+      ) as unknown as Pick<Handlers<RemoteContract>, Extract<keyof Handlers<RemoteContract>, `git.${string}`>>),
       'projects.clonePlan': () => ({ state: 'off', repo: { owner: 'o', name: 'n', branch: null }, name: 'n', where: '' }),
       'projects.clone': () => ({}),
       'projects.cancelClone': () => ({}),

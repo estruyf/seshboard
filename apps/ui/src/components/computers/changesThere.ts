@@ -9,7 +9,7 @@ export const knowsStaged = (computer: Access): boolean => computer.features.incl
 export const editsChanges = (computer: Access): boolean => computer.state === 'connected' && computer.access === 'full' && knowsStaged(computer);
 
 /** The errors that say no commit ran: it was refused, or never sent. After any other one it may have gone through. */
-const REFUSED = new Set(['SESSION_BUSY', 'NOT_FOUND', 'NOT_A_REPO', 'FORBIDDEN', 'UNAVAILABLE', 'INVALID_PARAMS']);
+const REFUSED = new Set(['SESSION_BUSY', 'NOT_FOUND', 'NOT_A_REPO', 'CHANGED', 'FORBIDDEN', 'UNAVAILABLE', 'INVALID_PARAMS']);
 
 /**
  * Tells each commit there whether staged files were seen (`changes.commit`'s `staged`). After one whose answer never
@@ -27,7 +27,10 @@ export function stagedCommits() {
       unsure = false;
       return result;
     } catch (error) {
-      if (REFUSED.has((error as { code?: string }).code ?? '')) unsure = before;
+      const { code = '' } = error as { code?: string };
+      if (REFUSED.has(code)) unsure = before;
+      // The git button's Commit: it looked, and said so.
+      if (code === 'NOTHING_TO_COMMIT') unsure = false;
       throw error;
     }
   };
@@ -37,11 +40,11 @@ export type StagedCommits = ReturnType<typeof stagedCommits>;
 type Files = ReadonlyArray<{ staged?: boolean }>;
 /**
  * Commit there: `shown` is the list an open panel keeps up to date. Without it (the catch-up's Commit) the list is read
- * first. An older Seshboard there doesn't know `staged` and commits everything.
+ * first. An older Seshboard there doesn't know `staged` and commits everything, or `branch` and commits on any.
  */
-export async function commitListed<T>(computer: Access, commitStaged: StagedCommits, shown: { files: Files } | null, read: () => Promise<{ files: Files }>, commit: (params: { staged?: boolean }) => Promise<T>): Promise<T> {
-  const { files } = shown ?? (await read());
-  return commitStaged(files.map((f) => ({ staged: f.staged ?? false })), (staged) => commit(knowsStaged(computer) ? { staged } : {}));
+export async function commitListed<T>(computer: Access, commitStaged: StagedCommits, shown: { files: Files; branch: string | null } | null, read: () => Promise<{ files: Files; branch: string | null }>, commit: (params: { staged?: boolean; branch: string | null }) => Promise<T>): Promise<T> {
+  const { files, branch } = shown ?? (await read());
+  return commitStaged(files.map((f) => ({ staged: f.staged ?? false })), (staged) => commit({ ...(knowsStaged(computer) ? { staged } : {}), branch }));
 }
 
 /** Passes on only the newest question's answer, so a slow one never comes over what was asked after it. */

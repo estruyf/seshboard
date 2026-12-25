@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { remoteOnlyBranches, type ChangedFile, type ChangesBase, type GitChanges, type GitSyncAction, type WorktreeStatus } from '@seshboard/protocol';
+import { remoteOnlyBranches, RpcError, type ChangedFile, type ChangesBase, type GitChanges, type GitSyncAction, type SeenCheckout, type WorktreeStatus } from '@seshboard/protocol';
 import { programPath } from '../system/program.ts';
 import { withRepoLock } from './repoLock.ts';
 
@@ -494,6 +494,13 @@ export function syncCommand(status: WorktreeStatus, action: GitSyncAction, quote
   return { command: status.upstream ? 'git push' : `git push -u ${quote(status.pushRemote)} ${quote(status.branch)}` };
 }
 
+/** Refuses (CHANGED) what was asked for another checkout or branch than the session is on now: a window can show what it was. */
+export function checkSeen(status: SeenCheckout, seen: SeenCheckout | undefined): void {
+  if (!seen || (status.path === seen.path && status.branch === seen.branch)) return;
+  const on = (branch: string | null) => branch ?? 'no branch';
+  throw new RpcError('CHANGED', `This session is on ${on(status.branch)}${status.path === seen.path ? '' : ` in ${status.path}`} now, not on ${on(seen.branch)}. Nothing was done.`);
+}
+
 /** A pull that can't fast-forward: the branch and its upstream both have commits the other lacks. */
 export class DivergedError extends GitError {}
 
@@ -519,15 +526,19 @@ export async function updateCheckout(cwd: string, action: 'fetch' | 'pull', env:
 
 /**
  * Gets a checkout ready for `git commit`: what is staged is committed, and with nothing staged every
- * change is staged first (like VS Code's smart commit). Returns how many files the commit takes.
+ * change is staged first (like VS Code's smart commit), but never with `staged` true. Returns how many files the commit
+ * takes.
  */
-export async function stageForCommit(cwd: string): Promise<number> {
+export async function stageForCommit(cwd: string, staged?: boolean): Promise<number> {
   const root = await topLevel(cwd);
   const already = await countStaged(root);
-  if (already > 0) return already;
+  if (already > 0 || staged) return already;
   await git(root, ['add', '-A']);
   return countStaged(root);
 }
+
+/** Why a commit took no files. */
+export const nothingToCommit = (staged?: boolean): string => (staged ? 'Nothing is staged any more. Look at the changes again: an earlier commit may have gone through.' : 'There is nothing to commit.');
 
 const countStaged = async (root: string): Promise<number> => (await git(root, ['diff', '--cached', '--name-only', '-z'])).split('\0').filter(Boolean).length;
 
@@ -544,8 +555,8 @@ const COMMIT_OUTPUT_LINES = 20;
 export async function commitAll(cwd: string, message: string, env: Record<string, string>, staged?: boolean): Promise<{ ok: true; sha: string; files: number } | { ok: false; output: string }> {
   const root = await topLevel(cwd);
   if (staged === undefined) await git(root, ['add', '-A']);
-  const files = staged === false ? await stageForCommit(root) : await countStaged(root);
-  if (files === 0) return { ok: false, output: staged ? 'Nothing is staged any more. Look at the changes again: an earlier commit may have gone through.' : 'There is nothing to commit.' };
+  const files = await stageForCommit(root, staged);
+  if (files === 0) return { ok: false, output: nothingToCommit(staged) };
   const commitEnv = { ...process.env, ...env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
   const file = gitProgram(commitEnv);
   if (!file) return { ok: false, output: GIT_MISSING };

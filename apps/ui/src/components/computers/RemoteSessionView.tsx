@@ -22,7 +22,8 @@ import { useTerminalDock, useTerminalFront } from '../terminal/useTerminalDock.t
 import type { TerminalThere } from '../terminal/XTerm.tsx';
 import { useTerminals } from '../../state/terminalsStore.ts';
 import { useHeight } from '../ui/useHeight.ts';
-import { givesTerminals, refusesTerminals, whyNotThere } from './terminalThere.ts';
+import { givesGit, givesTerminals, refusesTerminals, whyNotThere } from './terminalThere.ts';
+import { GitButton } from '../git/GitButton.tsx';
 import { givesFiles, type FilesPanelThere } from './filesThere.ts';
 import { FilesPanel } from '../files/FilesPanel.tsx';
 import { filesKey } from '../files/filesKeys.ts';
@@ -374,8 +375,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         { label: 'Simple chat', checkbox: true, checked: simple, detail: 'Just the conversation, without tools and details', onSelect: () => useSimpleChat.getState().setSession(rowId, !simple), data: { 'data-simple-chat-toggle': true } },
         'separator',
         { label: 'Open folder in editor', disabled: true, onSelect: () => {} },
-        { label: 'Create pull request…', disabled: true, onSelect: () => {} },
-        ...(givesFiles(computer) && (terminalAvailable || companion) ? [] : [{ note: whyNotThere(computer) }]),
+        ...(givesFiles(computer) && givesGit(computer) && (terminalAvailable || companion) ? [] : [{ note: whyNotThere(computer) }]),
       ],
     });
 
@@ -503,7 +503,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       commitStaged,
       changesOpen && changes && !changes.error ? changes : null,
       () => callComputer(client, id, 'changes.get', { sessionId: session.id }),
-      (staged) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...staged }),
+      (saw) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...saw }),
     ).finally(refreshChanges);
     if (!result.ok) throw new Error(result.output || `The commit did not go through on ${name}.`);
     if (catchUp) useCatchUp.getState().markCommitted(catchUp);
@@ -545,6 +545,13 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const terminalBlocked = rightBlocked(null, bodyWidth);
   const { dock: terminalDock, maximized: terminalMaximized, onRight: terminalOnRight } = useTerminalDock(rowId, terminalShown, terminalBlocked);
   const terminalCount = useTerminals((s) => [...s.terminals.values()].filter((t) => t.sessionId === rowId && t.exitCode === null).length);
+  // A command there ended (a commit, a pull): what Changes and Files show may be out of date.
+  const terminalsEnded = useTerminals((s) => [...s.terminals.values()].filter((t) => t.sessionId === rowId && t.exitCode !== null).length);
+  useEffect(() => {
+    if (!terminalsEnded) return;
+    if (changesOpen) refreshChanges();
+    setFilesVersion((v) => v + 1);
+  }, [terminalsEnded]);
   const filesReady = givesFiles(computer);
   const filesState = useSessionFiles(rowId);
   // Open, it stays while the computer is away, as its terminals do.
@@ -1053,6 +1060,21 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             on {name}
           </ComputerChip>
           </>}
+          {!companion && !refusesTerminals(computer) && (
+            <GitButton
+              key={rowId}
+              sessionId={rowId}
+              cwd=""
+              busy={working}
+              active={pane.active}
+              activity={`${working}:${session.branch ?? ''}:${changes?.files.length ?? ''}`}
+              // Not the list's count: nothing watches that folder from here, so the button's own newer read counts.
+              uncommitted={null}
+              isWorktree={false}
+              projectBase={null}
+              there={{ computerId: id, sessionId: session.id, name, ready: givesGit(computer), draftKey: session.readOnly ? null : draftKey, commits: commitStaged }}
+            />
+          )}
           <Button
             variant="quiet"
             iconOnly
