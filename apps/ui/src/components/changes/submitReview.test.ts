@@ -1,13 +1,19 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
 vi.hoisted(() => {
-  vi.stubGlobal('window', { addEventListener: () => {} });
+  vi.stubGlobal('window', { addEventListener: () => {}, innerWidth: 1280 });
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 });
 
-const { submitReviewThere } = await import('./submitReview.ts');
+const { submitReview, submitReviewThere } = await import('./submitReview.ts');
 const { useDiffComments } = await import('../../state/diffCommentsStore.ts');
 const { useDrafts } = await import('../../state/draftsStore.ts');
+
+const { useChangesLayout } = await import('./changesLayout.ts');
+const { useFilesPanel } = await import('../../state/filesPanelStore.ts');
+const { useRightPanel } = await import('../../state/rightPanelStore.ts');
+const { useTerminals } = await import('../../state/terminalsStore.ts');
+const { useWebPreview } = await import('../../state/webPreviewStore.ts');
 
 const ROW = 'remote:pc:s1';
 
@@ -25,4 +31,19 @@ it('Submit for a session there puts the comments in its box as text, with the fi
   expect(useDiffComments.getState().comments[ROW] ?? []).toEqual([]);
   submitReviewThere(ROW, 'draft', 'apps/ui');
   expect(quote).toHaveBeenCalledOnce();
+});
+
+it('Submit brings the message box back when a panel or the terminal fills the view', () => {
+  for (const submit of [() => submitReviewThere(ROW, 'draft'), () => submitReview(ROW, '/work/app')]) {
+    useDiffComments.getState().add(ROW, '/work/app', 'a.ts', { side: 'new', start: 3, end: 3, lines: [] } as never, 'Rename.');
+    useChangesLayout.getState().toggleExpanded(true);
+    useFilesPanel.getState().setFull(ROW, true);
+    useRightPanel.getState().setFull(ROW, true);
+    useTerminals.getState().setMaximized(ROW, true);
+    useWebPreview.getState().setFull(ROW, true);
+    let hidden: unknown;
+    useDrafts.setState({ requestQuote: () => void (hidden = [useChangesLayout.getState().expanded, useFilesPanel.getState().get(ROW).full, useRightPanel.getState().full.has(ROW), useTerminals.getState().maximizedFor.has(ROW), useWebPreview.getState().full.has(ROW)]) });
+    submit();
+    expect(hidden).toEqual([false, false, false, false, false]);
+  }
 });
