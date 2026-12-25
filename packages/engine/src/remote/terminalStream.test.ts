@@ -1,8 +1,8 @@
-import type { Duplex } from 'node:stream';
+import { Duplex } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RpcError, type TerminalInfo } from '@seshboard/protocol';
 import { ComputerTerminals, terminalHere, terminalsHere } from './computerTerminals.ts';
-import { MAX_WAITING, noTerminal, terminalStream, type SharedTerminals } from './terminalStream.ts';
+import { MAX_WAITING, noTerminal, terminalLine, terminalStream, type SharedTerminals } from './terminalStream.ts';
 
 const INFO: TerminalInfo = { id: 't1', sessionId: 's1', kind: 'shell', title: 'zsh', cwd: '/work', pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: 1 };
 
@@ -106,7 +106,7 @@ describe('ComputerTerminals', () => {
   function setup() {
     const { terminal, shared } = fakeTerminal();
     const streams: Duplex[] = [];
-    const state = { refuse: null as RpcError | null, opened: 0 };
+    const state = { refuse: null as Error | null, opened: 0 };
     const views = new ComputerTerminals({
       retryMs: 20,
       open: async (computerId, request) => {
@@ -121,8 +121,9 @@ describe('ComputerTerminals', () => {
     cleanups.push(() => views.stop());
     const viewer = () => {
       const heard: Array<{ id: string; data: string; replay?: true }> = [];
+      const notSent: string[] = [];
       const disposers: Array<() => void> = [];
-      return { heard, emit: ((_name: string, payload: (typeof heard)[number]) => void heard.push(payload)) as never, onDispose: (fn: () => void) => void disposers.push(fn), dispose: () => disposers.forEach((fn) => fn()) };
+      return { heard, notSent, emit: ((name: string, payload: (typeof heard)[number]) => void (name === 'terminal.notSent' ? notSent.push(payload.id) : heard.push(payload))) as never, onDispose: (fn: () => void) => void disposers.push(fn), dispose: () => disposers.forEach((fn) => fn()) };
     };
     return { terminal, streams, state, views, viewer };
   }
@@ -147,6 +148,70 @@ describe('ComputerTerminals', () => {
     views.write(KEY, window, 'ls\r');
     await until(() => terminal.written.length === 1);
     expect(terminal.written).toEqual(['ls\r']);
+  });
+
+  it('goes on trying when the first try fails, and says why', async () => {
+    const { terminal, state, views, viewer } = setup();
+    const window = viewer();
+    terminal.recent = '$ ';
+    state.refuse = new Error('HTTP 502');
+    await expect(views.attach(KEY, window)).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'Couldn’t reach this terminal' });
+    await until(() => state.opened > 2);
+    expect(() => views.write(KEY, window, 'x')).toThrow(/Not connected/);
+    state.refuse = null;
+    await until(() => window.heard.length === 1);
+    expect(window.heard).toEqual([{ id: KEY, data: '$ ', replay: true }]);
+    views.write(KEY, window, 'ls');
+    await until(() => terminal.written.length === 1);
+    // Hidden while it waits: no more tries.
+    state.refuse = new Error('timeout');
+    await expect(views.attach(KEY, window)).rejects.toThrow();
+    views.detach(KEY, window);
+    const { opened } = state;
+    await new Promise((r) => setTimeout(r, 80));
+    expect(state.opened).toBe(opened);
+  });
+
+  it('says that computer may not have got what was typed, only when it never answered', async () => {
+    const { terminal, streams, views, viewer } = setup();
+    const window = viewer();
+    await views.attach(KEY, window);
+    views.write(KEY, window, 'l');
+    await until(() => terminal.written.length === 1);
+    terminal.print('l');
+    await until(() => window.heard.length === 1);
+    streams[0]!.destroy();
+    await until(() => window.heard.length === 2);
+    expect(window.notSent).toEqual([]);
+    views.write(KEY, window, 's');
+    streams[1]!.destroy();
+    await until(() => window.heard.length === 3);
+    expect(window.notSent).toEqual([KEY]);
+    // Hiding it is no cut.
+    views.write(KEY, window, 'x');
+    views.detach(KEY, window);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(window.notSent).toEqual([KEY]);
+  });
+
+  it('takes output from a computer that never stops sending only so fast', async () => {
+    const line = terminalLine({ data: 'x'.repeat(64_000) });
+    let first = true;
+    const flood = new Duplex({
+      read() {
+        this.push(first ? terminalLine({ replay: '', info: INFO }) : line);
+        first = false;
+      },
+      write: (_chunk, _encoding, done) => done(),
+    });
+    const views = new ComputerTerminals({ open: async () => flood });
+    cleanups.push(() => views.stop());
+    let characters = 0;
+    await views.attach(KEY, { emit: ((_name: string, { data }: { data: string }) => void (characters += data.length)) as never, onDispose: () => {} });
+    const started = Date.now();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(characters).toBeGreaterThan(MAX_WAITING);
+    expect(characters).toBeLessThan((MAX_WAITING + 64_000) * ((Date.now() - started) / 50 + 2));
   });
 
   it('keeps to one try at a time when what comes back is no terminal of a session', async () => {

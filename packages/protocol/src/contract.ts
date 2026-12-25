@@ -2686,6 +2686,8 @@ export const contract = {
     'session.permissionResolved': z.object({ requestId: z.string(), sessionId: z.string() }),
     /** Output for an attached terminal (batched). `replay`: recent output that replaces everything shown so far (one on another computer, after a gap). */
     'terminal.data': z.object({ id: z.string(), data: z.string(), replay: z.literal(true).optional() }),
+    /** The connection to an attached terminal on another computer dropped after something was typed that it never answered: it may not have got it. */
+    'terminal.notSent': z.object({ id: z.string() }),
     'usage.changed': z.object({ profileId: z.string(), usage: UsageSnapshot.nullable() }),
     /**
      * New token numbers were read from transcripts for the profiles in `profileIds` (all that share the config folder
