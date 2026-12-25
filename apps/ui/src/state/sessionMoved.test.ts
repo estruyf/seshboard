@@ -1,0 +1,46 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NO_TABS, ownerTabs } from '../components/webPreview/browserTabs.ts';
+import { useDiffComments } from './diffCommentsStore.ts';
+import { usePreferences } from './preferencesStore.ts';
+import { moveSessionState } from './sessionMoved.ts';
+import { readSessionView } from './sessionView.ts';
+import { useWebPreview } from './webPreviewStore.ts';
+
+// The stores read the window as they load.
+vi.hoisted(() => vi.stubGlobal('window', { addEventListener: () => {}, location: { search: '' } }));
+
+const web = () => useWebPreview.getState();
+const urls = (owner: string) => ownerTabs(web(), owner).map((t) => t.url);
+
+beforeEach(() => {
+  usePreferences.setState((s) => ({ prefs: { ...s.prefs, browserEnabled: true, webPreview: true } }));
+  useWebPreview.setState({ ...NO_TABS, panels: new Set(), full: new Set(), closed: [], confirming: null });
+  useDiffComments.setState({ comments: {} });
+});
+
+describe('a session that goes on under another id', () => {
+  it.each([
+    ['here', 's1', 's2'],
+    ['on another computer', 'remote:mac:s1', 'remote:mac:s2'],
+  ])('keeps its browser open on the same tabs, %s', (_where, from, to) => {
+    web().open(from, 'http://localhost:3000/');
+    web().openTab(from, 'http://localhost:4000/');
+    const view = readSessionView(from);
+    expect(view.web).not.toBeNull();
+    moveSessionState(from, to);
+    expect(urls(to)).toEqual(['http://localhost:3000/', 'http://localhost:4000/']);
+    expect(urls(from)).toEqual([]);
+    expect(web().panels.has(to)).toBe(true);
+    expect(readSessionView(to)).toEqual(view);
+  });
+
+  it('keeps tabs behind a closed panel, and its review comments', () => {
+    web().open('s1', 'http://localhost:3000/');
+    web().hide('s1');
+    useDiffComments.getState().add('s1', '/work/app', 'a.ts', { side: 'new', start: 1, end: 1 } as never, 'why?');
+    moveSessionState('s1', 's2');
+    expect(urls('s2')).toEqual(['http://localhost:3000/']);
+    expect(web().panels.has('s2')).toBe(false);
+    expect(Object.entries(useDiffComments.getState().comments).map(([id, list]) => [id, list.map((c) => c.body)])).toEqual([['s2', ['why?']]]);
+  });
+});
