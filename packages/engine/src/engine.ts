@@ -5257,13 +5257,18 @@ export function createEngine(options: EngineOptions): Engine {
         if (!cwd) throw new RpcError('NOT_FOUND', 'This session has no folder');
         return callRpc!(method, { ...params, sessionId, cwd, projectBase: projectPrBase(projects.defaultsOf(resolver.resolve(cwd).root)) } as never);
       },
-      commit: async (sessionId, message, staged) => {
+      commit: async (sessionId, message, staged, branch) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd || !resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
         await assertCheckoutIdle(cwd);
         try {
+          if (branch !== undefined) {
+            const now = await checkoutFacts(cwd);
+            checkSeen({ path: now.root, branch: now.branch }, { path: now.root, branch });
+          }
           return await commitAll(cwd, message, (await shell.ready).env, staged);
         } catch (error) {
+          if (error instanceof RpcError) throw error;
           throw new RpcError('GIT_FAILED', (error as Error).message);
         } finally {
           filesChanged(cwd);

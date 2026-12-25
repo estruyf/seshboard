@@ -3048,8 +3048,10 @@ describe('a session whose folder was removed', () => {
     await ask('git.sync', { action: 'fetch', seen });
     await expect(ask('git.sync', { action: 'push', seen: { path: '/elsewhere', branch: 'wip/private' } })).rejects.toMatchObject({ code: 'CHANGED' });
     // After a commit whose answer got lost: what isn't staged stays out.
+    await expect(ask('changes.commit', { message: 'Mine', branch: 'feat/there' })).rejects.toMatchObject(changed);
     await expect(ask('git.commit', { message: 'Again', staged: true })).rejects.toMatchObject({ code: 'NOTHING_TO_COMMIT', message: expect.stringContaining('Nothing is staged any more') });
     expect(await git(repo, ['diff', '--cached', '--name-only'])).toBe('');
+    expect(await ask('changes.commit', { message: 'Pulled', branch: 'wip/private' })).toMatchObject({ ok: true });
   }, 120_000);
 
   it('takes a picture of the page an agent has open there, by the session alone, without the address’s query (#551)', async () => {
