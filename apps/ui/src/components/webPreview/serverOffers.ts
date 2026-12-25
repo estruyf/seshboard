@@ -1,11 +1,16 @@
 import type { TerminalInfo } from '@seshboard/protocol/client';
 
-/** A dev server a session's terminal started, offered for the web preview. */
+/** A dev server a session runs, offered for the web preview. */
 export interface ServerOffer {
   url: string;
   /** The terminal's tab title (the action's name, or the shell's). */
   title: string;
-  terminalId: string;
+  /** The terminal that started it; left out for a session on another computer. */
+  terminalId?: string;
+  /** Opens it in the tab, for one that has to be brought here first (a session on another computer). Left out, the tab goes to `url`. */
+  open?(tabId: string): Promise<void>;
+  /** Closes the ports the session's servers have on this computer; only while they have them (a session on another computer). */
+  closeHere?(): Promise<void>;
 }
 
 /**

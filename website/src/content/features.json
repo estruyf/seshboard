@@ -2502,6 +2502,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:computers-dev-servers",
+      "name": "Other computers: open a session's dev server here, from a localhost link or an empty browser tab, once that computer gives this one Full access in Settings › Remote",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:computers-ask-catchup",
       "name": "Other computers: Ask about this session, and the catch-up of a finished turn",
       "page": "other-computers"

@@ -1,4 +1,4 @@
-import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Globe, History, Link, LogOut, Pencil, Pin, Plus, RotateCw, Search, Smartphone, SquareDashedMousePointer, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Globe, History, Link, LoaderCircle, LogOut, Pencil, Pin, Plus, RotateCw, Search, Smartphone, SquareDashedMousePointer, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type RefObject, type MouseEvent, type ReactNode } from 'react';
 import { browserNavigation, searchEngineName, copiedAddress, siteActionsFor, type BrowserHistoryEntry, loadErrorText, shortUrl, type SiteAction, webPageUrl, WEB_PREVIEW_PHONE_WIDTH } from '@seshboard/protocol/client';
 import { ariaKeysFor, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
@@ -13,6 +13,7 @@ import { searchHistory } from '../../state/browserHistory.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
+import { toast } from '../../state/toastStore.ts';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Kbd } from '../ui/Kbd.tsx';
@@ -881,6 +882,16 @@ function EmptyTab({ tabId, owner, offers, browser }: { tabId: string; owner: str
   };
   // A tile picked takes the page away with the focus in it, and no blur says so.
   useEffect(() => () => hold(false), []);
+  // The server on its way from another computer.
+  const [opening, setOpening] = useState<string | null>(null);
+  const openOffer = (offer: ServerOffer) => {
+    if (!offer.open) return useWebPreview.getState().navigate(tabId, offer.url);
+    if (opening) return;
+    setOpening(offer.url);
+    void offer.open(tabId).finally(() => setOpening(null));
+  };
+  const closeHere = offers.find((offer) => offer.closeHere)?.closeHere;
+  const [closing, setClosing] = useState(false);
   return (
     <div
       tabIndex={-1}
@@ -897,12 +908,34 @@ function EmptyTab({ tabId, owner, offers, browser }: { tabId: string; owner: str
           <p className="text-ui text-muted">Running in this session:</p>
           <div className="flex flex-col items-stretch gap-1.5">
             {offers.map((offer) => (
-              <Button key={offer.url} size="sm" onClick={() => useWebPreview.getState().navigate(tabId, offer.url)} data-web-preview-offer={offer.url}>
+              <Button key={offer.url} size="sm" icon={opening === offer.url ? <LoaderCircle size={12} className="animate-spin" aria-hidden /> : undefined} aria-busy={opening === offer.url || undefined} onClick={() => openOffer(offer)} data-web-preview-offer={offer.url}>
                 <span className="font-mono">{shortUrl(offer.url)}</span>
-                <span className="text-muted">{offer.title}</span>
+                <span className="text-muted">{opening === offer.url ? 'Opening…' : offer.title}</span>
               </Button>
             ))}
           </div>
+          {closeHere && (
+            <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-meta text-muted">
+              They use ports on this computer too.
+              <Button
+                size="sm"
+                variant="quiet"
+                icon={closing ? <LoaderCircle size={12} className="animate-spin" aria-hidden /> : undefined}
+                aria-busy={closing || undefined}
+                data-tooltip="Frees the ports for a server of this computer. A click on a server above opens them again."
+                onClick={() => {
+                  if (closing) return;
+                  setClosing(true);
+                  void closeHere()
+                    .catch((error: Error) => toast('The ports are still open', { tone: 'error', body: error.message }))
+                    .finally(() => setClosing(false));
+                }}
+                data-web-preview-close-ports=""
+              >
+                {closing ? 'Closing…' : 'Close the ports'}
+              </Button>
+            </p>
+          )}
         </>
       ) : (
         <p className="max-w-64 text-ui text-muted">
