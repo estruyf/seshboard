@@ -18,6 +18,7 @@ import {
   COMPANION_GREETING,
   companionMessageFrom,
   type AgentLevel,
+  REMOTE_GREP_LIMIT,
   type PipelineRun,
   COMPANIONS_FOLDER,
   writeStub,
@@ -310,7 +311,7 @@ import { readFolder, TreeListings } from './system/treeListing.ts';
 import { readPreview, readPreviewImage } from './system/filePreview.ts';
 import { writeFileContent } from './system/fileWrite.ts';
 import { IconThemes } from './system/iconThemes.ts';
-import { grep } from './system/grep.ts';
+import { grep, type GrepQuery } from './system/grep.ts';
 import { listFolders } from './system/folders.ts';
 import { ShellEnvironment } from './system/shellEnvironment.ts';
 import { detectTerminalFont } from './system/terminalFont.ts';
@@ -1347,6 +1348,19 @@ export function createEngine(options: EngineOptions): Engine {
   const fileTrees = new TreeListings();
   /** The search running for each `searchId` (one per window), so a newer one can cancel it. */
   const grepSearches = new Map<string, AbortController>();
+  const searchIn = async (cwd: string, query: GrepQuery & { limit: number }, searchId?: string, skip?: (path: string) => boolean) => {
+    // A newer search from the same window replaces this one: stop it rather than let two `git grep`s run.
+    const controller = new AbortController();
+    if (searchId) {
+      grepSearches.get(searchId)?.abort();
+      grepSearches.set(searchId, controller);
+    }
+    try {
+      return await grep({ cwd, ...query, git: resolver.resolve(cwd).gitDir !== null, files: () => files.list(cwd), signal: controller.signal, skip });
+    } finally {
+      if (searchId && grepSearches.get(searchId) === controller) grepSearches.delete(searchId);
+    }
+  };
   // VS Code's file icon themes for the Files tree, read from the editors' extensions folders.
   const iconThemes = new IconThemes();
   /**
@@ -5215,6 +5229,10 @@ export function createEngine(options: EngineOptions): Engine {
       // Through the engine's own requests, so new files go to the Trash behind the same guard.
       stage: async (cwd, paths, staged) => void (await callRpc!('git.stage', { cwd, paths, staged })),
       revert: async (cwd, paths) => void (await callRpc!('git.revert', { cwd, paths })),
+      files: {
+        list: (folder) => files.listAll(folder),
+        grep: (folder, query, searchId, skip) => searchIn(folder, { ...query, limit: REMOTE_GREP_LIMIT }, searchId, skip),
+      },
       commit: async (sessionId, message, staged) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd || !resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
@@ -6580,19 +6598,9 @@ export function createEngine(options: EngineOptions): Engine {
       assertKnownFolder(cwd);
       return readFolder(cwd, path);
     },
-    'files.grep': async ({ cwd, searchId, ...query }) => {
+    'files.grep': ({ cwd, searchId, ...query }) => {
       assertKnownFolder(cwd);
-      // A newer search from the same window replaces this one: stop it rather than let two `git grep`s run.
-      const controller = new AbortController();
-      if (searchId) {
-        grepSearches.get(searchId)?.abort();
-        grepSearches.set(searchId, controller);
-      }
-      try {
-        return await grep({ cwd, ...query, git: resolver.resolve(cwd).gitDir !== null, files: () => files.list(cwd), signal: controller.signal });
-      } finally {
-        if (searchId && grepSearches.get(searchId) === controller) grepSearches.delete(searchId);
-      }
+      return searchIn(cwd, query, searchId);
     },
     'files.image': ({ path }) => readPreviewImage(path),
     'files.write': (request) => writeFileContent(request, knownFolders()),

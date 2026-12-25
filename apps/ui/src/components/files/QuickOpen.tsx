@@ -3,14 +3,16 @@ import { FileText } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { modKey } from '../../lib/shortcuts.ts';
-import { useDrafts } from '../../state/draftsStore.ts';
 import { useFilePreview } from '../../state/filePreviewStore.ts';
 import { useFilesPanel, useTouched } from '../../state/filesPanelStore.ts';
 import { useQuickOpen, type QuickOpenTarget } from '../../state/quickOpenStore.ts';
+import { useTerminals } from '../../state/terminalsStore.ts';
+import { callComputer } from '../computers/callComputer.ts';
 import { PaletteFooter } from '../palette/PaletteFooter.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Kbd } from '../ui/Kbd.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
+import { addItems } from './FilesMenu.tsx';
 import { insideFolder } from './touchedFiles.ts';
 import { matchedLetters, parseQuickOpen } from './quickOpen.ts';
 
@@ -31,31 +33,34 @@ export function QuickOpenHost() {
 function QuickOpen({ target, onClose }: { target: QuickOpenTarget; onClose(): void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
-  const { sessionId, cwd } = target;
+  const { sessionId, cwd, there } = target;
+  const nothing = target.why ?? 'Open a session or pick a project first.';
   const touched = useTouched(sessionId);
   const files = useFilesPanel((s) => (sessionId ? s.sessions.get(sessionId) : undefined));
   const [text, setText] = useState('');
-  const [found, setFound] = useState<{ query: string; files: string[] } | null>(null);
+  const [found, setFound] = useState<{ query: string; files: string[]; error?: string } | null>(null);
   const [active, setActive] = useState(0);
   const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const { query, line } = parseQuickOpen(text);
 
   useEffect(() => {
-    if (!client || !cwd || !query) return;
+    if (!client || cwd === null || !query) return;
     let cancelled = false;
-    void client.call('files.search', { cwd, query, limit: 50 }).then(
+    void (there ? callComputer(client, there.computerId, 'files.search', { sessionId: there.sessionId, query, limit: 50 }) : client.call('files.search', { cwd, query, limit: 50 })).then(
       (result) => !cancelled && setFound({ query, files: result.files }),
-      () => !cancelled && setFound({ query, files: [] }),
+      (error: Error) => !cancelled && setFound({ query, files: [], error: error.message }),
     );
     return () => {
       cancelled = true;
     };
-  }, [client, cwd, query]);
+  }, [client, cwd, query, there]);
+
+  const failed = query && found?.query === query ? found.error : undefined;
 
   const rows = useMemo<Row[]>(() => {
     if (query) return found?.query === query ? found.files.map((path) => ({ path, group: 'match' })) : [];
-    if (!cwd) return [];
+    if (cwd === null) return [];
     // Nothing typed: this session's files (changed first), then the files opened lately, newest first.
     const session: Row[] = [...[...touched.changed].sort().map((path): Row => ({ path, group: 'session', note: 'changed' })), ...[...touched.read].sort().map((path): Row => ({ path, group: 'session', note: 'read' }))];
     const seen = new Set(session.map((r) => r.path));
@@ -74,13 +79,15 @@ function QuickOpen({ target, onClose }: { target: QuickOpenTarget; onClose(): vo
   }, [active]);
 
   const choose = (row: Row | undefined, how: 'open' | 'full' | 'mention') => {
-    if (!cwd) return;
+    if (cwd === null) return;
     // `:42` alone goes to a line of the file in front.
     const path = row ? joinPath(cwd, row.path) : null;
     if (!path) return;
     onClose();
-    if (how === 'mention' && sessionId) return useDrafts.getState().addContext(sessionId, [{ kind: 'file', path, directory: false }]);
+    if (how === 'mention' && sessionId) return addItems(sessionId, [{ kind: 'file', path, directory: false }], there);
     if (!sessionId) return useFilePreview.getState().openDialog(path, { line });
+    // A terminal that fills the view would keep the file out of sight.
+    useTerminals.getState().setMaximized(sessionId, false);
     useFilesPanel.getState().openFile(sessionId, path, { line, ...(how === 'full' ? { full: true } : {}) });
   };
 
@@ -118,21 +125,21 @@ function QuickOpen({ target, onClose }: { target: QuickOpenTarget; onClose(): vo
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={cwd ? 'Go to file' : 'Open a session or pick a project first.'}
-          disabled={!cwd}
+          placeholder={cwd === null ? nothing : 'Go to file'}
+          disabled={cwd === null}
           spellCheck={false}
           className="h-full min-w-0 flex-1 bg-transparent text-body text-text outline-none placeholder:text-faint"
           data-quick-open-input=""
         />
         <Kbd shortcut="files.quick-open" />
       </div>
-      {!cwd ? (
+      {cwd === null ? (
         <p className="px-4 py-6 text-center text-ui text-muted" data-quick-open-empty="">
-          Open a session or pick a project first.
+          {nothing}
         </p>
       ) : rows.length === 0 ? (
-        <p className="px-4 py-6 text-center text-ui text-muted" data-quick-open-empty="">
-          {query ? (found?.query === query ? 'No files match.' : 'Looking…') : 'Type part of a file name.'}
+        <p role={failed ? 'alert' : undefined} className={`px-4 py-6 text-center text-ui ${failed ? 'text-error' : 'text-muted'}`} data-quick-open-empty="">
+          {failed ? `Couldn’t look for files: ${failed}` : query ? (found?.query === query ? 'No files match.' : 'Looking…') : 'Type part of a file name.'}
         </p>
       ) : null}
       <div ref={listRef} id={listId} role="listbox" aria-label="Files" className={`min-h-0 flex-1 overflow-y-auto ${rows.length ? 'py-1.5' : ''}`}>
@@ -179,7 +186,7 @@ function QuickOpen({ target, onClose }: { target: QuickOpenTarget; onClose(): vo
         })}
       </div>
       <p className="sr-only" aria-live="polite">
-        {query && found?.query === query ? (rows.length === 0 ? 'No files match' : `${rows.length} ${rows.length === 1 ? 'file' : 'files'}`) : ''}
+        {query && found?.query === query && !failed ? (rows.length === 0 ? 'No files match' : `${rows.length} ${rows.length === 1 ? 'file' : 'files'}`) : ''}
       </p>
       <PaletteFooter
         keys={[
@@ -187,7 +194,7 @@ function QuickOpen({ target, onClose }: { target: QuickOpenTarget; onClose(): vo
           ...(sessionId
             ? [
                 { keys: '⌘↩', label: 'open full size' },
-                { keys: '⌥↩', label: 'add to message' },
+                ...(there?.draftKey === null ? [] : [{ keys: '⌥↩', label: 'add to message' }]),
               ]
             : []),
           { keys: ':42', label: 'go to line', prefix: true },

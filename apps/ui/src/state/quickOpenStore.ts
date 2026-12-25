@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { filesThereOf, type FilesThere } from '../components/computers/filesThere.ts';
 import { useProjectPage } from './projectPageStore.ts';
 import { useSessions } from './sessionsStore.ts';
 
@@ -7,6 +8,10 @@ export interface QuickOpenTarget {
   sessionId: string | null;
   /** The folder to search; null when there is none (no session, no project picked). */
   cwd: string | null;
+  /** The session is on another computer, which looks in its folder (`cwd` is empty). */
+  there?: FilesThere;
+  /** Why there is no folder, when it isn't that nothing is open. */
+  why?: string;
 }
 
 interface QuickOpenState {
@@ -20,6 +25,8 @@ interface QuickOpenState {
 export function quickOpenTarget(): QuickOpenTarget {
   const { view, selectedId, sessions, live } = useSessions.getState();
   if (view === 'session' && selectedId) {
+    const remote = filesThereOf(selectedId);
+    if (remote) return { sessionId: selectedId, cwd: 'there' in remote ? '' : null, ...remote };
     const cwd = sessions.get(selectedId)?.cwd ?? live.get(selectedId)?.cwd ?? null;
     return { sessionId: selectedId, cwd };
   }

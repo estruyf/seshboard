@@ -18,7 +18,8 @@ import { editKey, useFileEdits } from '../../state/fileEditsStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { FileEditor } from './editor/FileEditor.tsx';
 import type { FileEditorHandle } from './editor/monacoEditor.ts';
-import { addToMessage, type OpenFilesMenu } from './FilesMenu.tsx';
+import { pathThere, type FilesPanelThere } from '../computers/filesThere.ts';
+import { addItems, addToMessage, type OpenFilesMenu } from './FilesMenu.tsx';
 import { insideFolder } from './touchedFiles.ts';
 import { fenceLanguage, lineSpan, markdownOutline } from './viewerModel.ts';
 import { startFromSelection } from '../../state/startUnderStore.ts';
@@ -58,6 +59,8 @@ interface FileViewerProps {
    * doesn't run into the conversation, which has the same colour.
    */
   inset?: boolean;
+  /** The file is on another computer: read-only, and what goes in the message goes as text. */
+  there?: FilesPanelThere;
 }
 
 const FIND_OWNER = (sessionId: string) => `files-find:${sessionId}`;
@@ -111,8 +114,15 @@ function rangeInLine(row: Element, start: number, length: number): Range | null 
  * open files, Markdown rendered or as source with an outline, find in the file (⌘F), go to line (⌘⌥L), the lines
  * Claude changed marked in the gutter, and a selection of lines that goes into the message.
  */
-export function FileViewer({ sessionId, cwd, tab, tabs, changed, marks, onShowDiff, reloadKey, outline, onFolder, search, lead, onContextMenu, inset = false }: FileViewerProps) {
-  const target = useMemo(() => ({ path: tab.path, sessionId, seq: tab.seq, ...(tab.line ? { line: tab.line } : {}), ...(tab.endLine ? { endLine: tab.endLine } : {}) }), [tab, sessionId]);
+export function FileViewer({ sessionId, cwd, tab, tabs, changed, marks, onShowDiff, reloadKey, outline, onFolder, search, lead, onContextMenu, inset = false, there }: FileViewerProps) {
+  const computerId = there?.computerId;
+  const idThere = there?.sessionId;
+  const target = useMemo(
+    () => ({ ...(computerId && idThere ? { path: pathThere(tab.path), sessionId: idThere, computerId } : { path: tab.path, sessionId }), seq: tab.seq, ...(tab.line ? { line: tab.line } : {}), ...(tab.endLine ? { endLine: tab.endLine } : {}) }),
+    [tab, sessionId, computerId, idThere],
+  );
+  /** The session has a message box to add to. */
+  const canAdd = there?.draftKey !== null;
   const { name, kind, switcher, tools, body, text, showsSource, modified, reload } = useFilePreviewContent(target, { marks, reloadKey, renderedLabel: 'Rendered' });
   const wrap = useFilePreview((s) => s.wrap);
   const connection = useEngineConnection();
@@ -133,7 +143,7 @@ export function FileViewer({ sessionId, cwd, tab, tabs, changed, marks, onShowDi
   const [saving, setSaving] = useState(false);
   /** A tab with unsaved edits whose close asks first. */
   const [closing, setClosing] = useState<string | null>(null);
-  const canEdit = text !== null && modified !== null;
+  const canEdit = !there && text !== null && modified !== null;
   /**
    * The file's text as it is on disk, to edit: what the viewer read, except for HTML, which the viewer gets with a
    * policy and inlined images added, so it is read again raw.
@@ -350,12 +360,12 @@ export function FileViewer({ sessionId, cwd, tab, tabs, changed, marks, onShowDi
     return fileLinesItem(tab.path, { start: picked.start, end: picked.end }, linesOf(picked.start, picked.end), fenceLanguage(tab.path));
   };
   /** The file itself, when no lines are picked: as the companion's Add Selection does with nothing selected. */
-  const addFile = () => addToMessage(sessionId, [{ kind: 'file', path: tab.path, directory: false }], name);
+  const addFile = () => addToMessage(sessionId, [{ kind: 'file', path: tab.path, directory: false }], name, there);
   const addLines = (focus: boolean) => {
     const item = linesItem();
     if (!item) return;
-    useDrafts.getState().addContext(sessionId, [item]);
-    if (focus) useDrafts.getState().requestFocus(sessionId);
+    addItems(sessionId, [item], there);
+    if (focus && !there) useDrafts.getState().requestFocus(sessionId);
     else toast(`Added ${item.label} to the message`);
     setSelection(null);
     window.getSelection()?.removeAllRanges();
@@ -380,8 +390,9 @@ export function FileViewer({ sessionId, cwd, tab, tabs, changed, marks, onShowDi
       // New session from the selected text, with the file's path and the lines under it.
       event.preventDefault();
       const lines = pickedLines();
-      startFromSelection(selectedIn(bodyRef.current)!, { kind: 'file', sessionId, path: tab.path, lines: lines ? { start: lines.start, end: lines.end } : null }, { cwd, language: fenceLanguage(tab.path) });
-    } else if (matches(event, 'files.add-lines')) {
+      if (there) there.newSession(selectedIn(bodyRef.current)!);
+      else startFromSelection(selectedIn(bodyRef.current)!, { kind: 'file', sessionId, path: tab.path, lines: lines ? { start: lines.start, end: lines.end } : null }, { cwd, language: fenceLanguage(tab.path) });
+    } else if (canAdd && matches(event, 'files.add-lines')) {
       // In the editor too: the editor passes the app's shortcuts on.
       event.preventDefault();
       if (picked) addLines(false);
@@ -406,8 +417,8 @@ export function FileViewer({ sessionId, cwd, tab, tabs, changed, marks, onShowDi
   const addPicked = (lines: { start: number; end: number }, focus: boolean) => {
     if (text === null) return;
     const item = fileLinesItem(tab.path, lines, linesOf(lines.start, lines.end), fenceLanguage(tab.path));
-    useDrafts.getState().addContext(sessionId, [item]);
-    if (focus) useDrafts.getState().requestFocus(sessionId);
+    addItems(sessionId, [item], there);
+    if (focus && !there) useDrafts.getState().requestFocus(sessionId);
     else toast(`Added ${item.label} to the message`);
     setSelection(null);
   };
@@ -566,23 +577,25 @@ export function FileViewer({ sessionId, cwd, tab, tabs, changed, marks, onShowDi
             )
           )}
           {/* As the companion's button in an editor's title: the lines picked, or else the whole file. */}
-          <Button
-            variant="quiet"
-            size="sm"
-            iconOnly
-            icon={<MessageSquarePlus size={14} aria-hidden />}
-            aria-label={picked ? `Add ${lineSpan(picked.start, picked.end)} to message` : 'Add file to message'}
-            shortcut="files.add-lines"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => (picked ? addLines(false) : addFile())}
-            data-files-add-to-message=""
-          />
+          {canAdd && (
+            <Button
+              variant="quiet"
+              size="sm"
+              iconOnly
+              icon={<MessageSquarePlus size={14} aria-hidden />}
+              aria-label={picked ? `Add ${lineSpan(picked.start, picked.end)} to message` : 'Add file to message'}
+              shortcut="files.add-lines"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => (picked ? addLines(false) : addFile())}
+              data-files-add-to-message=""
+            />
+          )}
           <Button variant="quiet" size="sm" iconOnly icon={<Search size={14} aria-hidden />} aria-label="Find in file" shortcut="files.find" onClick={openFind} data-files-find-open="" />
           <Button variant="quiet" size="sm" onClick={() => setGoto('')} data-tooltip={`Go to line (${formatKeys(keysFor('files.go-to-line'))})`} data-files-goto-open="">
             Go to line
           </Button>
           {tools}
-          <Button variant="quiet" size="sm" iconOnly icon={<Maximize2 size={13} aria-hidden />} aria-label="Open in a dialog" data-file-preview-detach="" onClick={() => useFilePreview.getState().detach(sessionId)} />
+          <Button variant="quiet" size="sm" iconOnly icon={<Maximize2 size={13} aria-hidden />} aria-label="Open in a dialog" data-file-preview-detach="" onClick={() => (there ? useFilePreview.getState().openDialog(target.path, target) : useFilePreview.getState().detach(sessionId))} />
         </div>
       </div>
       <div ref={bodyRef} tabIndex={-1} className="relative flex min-h-0 flex-1 outline-none" onContextMenu={(e) => !(e.target as HTMLElement).closest('input, [role="toolbar"]') && openViewerMenu(e, e.currentTarget)} data-files-viewer-body="">
@@ -691,12 +704,16 @@ export function FileViewer({ sessionId, cwd, tab, tabs, changed, marks, onShowDi
         )}
         {selection && !isEditing && (
           <div role="toolbar" aria-label={`Selected ${lineSpan(selection.start, selection.end)}`} className="absolute z-10 flex items-center gap-0.5 rounded-lg p-1 overlay" style={{ left: selection.x, top: selection.y }} data-files-selection-bar="">
-            <Button variant="quiet" size="sm" onMouseDown={(e) => e.preventDefault()} onClick={() => addLines(true)} data-files-ask-lines="">
-              Ask about {lineSpan(selection.start, selection.end)}
-            </Button>
-            <Button variant="quiet" size="sm" shortcut="files.add-lines" onMouseDown={(e) => e.preventDefault()} onClick={() => addLines(false)} data-files-add-lines="">
-              Add to message
-            </Button>
+            {canAdd && (
+              <>
+                <Button variant="quiet" size="sm" onMouseDown={(e) => e.preventDefault()} onClick={() => addLines(true)} data-files-ask-lines="">
+                  Ask about {lineSpan(selection.start, selection.end)}
+                </Button>
+                <Button variant="quiet" size="sm" shortcut="files.add-lines" onMouseDown={(e) => e.preventDefault()} onClick={() => addLines(false)} data-files-add-lines="">
+                  Add to message
+                </Button>
+              </>
+            )}
             <Button variant="quiet" size="sm" onMouseDown={(e) => e.preventDefault()} onClick={copyLines}>
               Copy
             </Button>

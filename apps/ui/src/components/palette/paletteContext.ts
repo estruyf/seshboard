@@ -207,6 +207,8 @@ export interface PaletteContext {
   companions: Array<{ id: string; name: string }>;
   /** How many messages of the companion's chat on screen have something for you (Next thread with something new). */
   companionNews: number;
+  /** The session on screen is on another computer, which gives its files: they can be browsed from here. */
+  filesThere: boolean;
   /** Device sync on this device: `off`, `on`, or null before the engine has said (Sync now; Set up sync… while off). */
   sync: 'off' | 'on' | null;
 }

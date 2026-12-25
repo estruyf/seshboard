@@ -2502,6 +2502,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:computers-files",
+      "name": "Other computers: Files, Search in files and Quick open in a session's folder there with Full access, read-only",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:computers-rail",
       "name": "Other computers: the rail of tools with Changes, Browser and Ask; links in the conversation open in the session's browser here",
       "page": "other-computers"

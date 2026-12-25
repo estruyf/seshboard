@@ -31,6 +31,7 @@ function context(over: Partial<PaletteContext> = {}): PaletteContext {
     view: 'home',
     connected: true,
     session: null,
+    filesThere: false,
     git: null,
     terminal: { owner: null, cwd: null, open: false, maximized: false, dock: 'bottom', action: null },
     split: false,
@@ -449,6 +450,13 @@ describe('when(): git, actions, terminal, panes', () => {
     const given = context({ view: 'session', session: null, terminal: { ...there.terminal, owner: 'remote:pc:s1' } });
     expect(ids(given)).toEqual(expect.arrayContaining(['toggle-terminal', 'new-terminal-tab']));
     expect(ids(given)).not.toEqual(expect.arrayContaining(['toggle-app-terminal']));
+  });
+
+  it('offers Files and Search of a session on another computer only once that computer gives its files', () => {
+    const there = context({ view: 'session', session: null });
+    expect(ids(there)).not.toContain('toggle-files');
+    expect(ids({ ...there, filesThere: true })).toEqual(expect.arrayContaining(['toggle-files', 'search-in-files']));
+    expect(ids({ ...there, filesThere: true })).not.toContain('open-in-editor');
   });
 
   it("offers the window's own terminal outside a session", () => {

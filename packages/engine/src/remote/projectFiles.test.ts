@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { canSymlink } from '../util/canSymlink.ts';
-import { projectFiles } from './projectFiles.ts';
+import { fitAnswer, projectFiles, sharedRoot } from './projectFiles.ts';
 
 const cleanups: string[] = [];
 afterEach(() => {
@@ -139,5 +139,21 @@ describe('projectFiles', () => {
     expect(await opened(join(home, '.ssh'), home, 'notes.md')).toEqual([false]);
     expect(await projectFiles(['README.md'], null, home)).toEqual([null]);
     expect(await opened(join(home, 'gone'), home, 'README.md')).toEqual([false]);
+  });
+});
+
+describe('browsing a folder', () => {
+  it('shares no home folder, and no folder around it', async () => {
+    const { home, root } = project();
+    expect(await sharedRoot(root, home)).toBe(root);
+    expect(await sharedRoot(home, home)).toBeNull();
+    expect(await sharedRoot(dirname(home), home)).toBeNull();
+    expect(await sharedRoot(null, home)).toBeNull();
+  });
+
+  it('sends as many items as fit in one answer, and says when it cut', () => {
+    // Each is 3 characters of JSON and a comma.
+    expect(fitAnswer(['a', 'b', 'c'], 12)).toEqual({ items: ['a', 'b', 'c'], cut: false });
+    expect(fitAnswer(['a', 'b', 'c'], 11)).toEqual({ items: ['a', 'b'], cut: true });
   });
 });

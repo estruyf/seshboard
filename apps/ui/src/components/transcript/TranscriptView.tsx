@@ -220,6 +220,7 @@ import { FileLinksProvider } from './FileLink.tsx';
 import { Markdown, StreamingMarkdown } from './Markdown.tsx';
 import { AgentsPanel } from '../agents/AgentsPanel.tsx';
 import { FilesPanel } from '../files/FilesPanel.tsx';
+import { filesKey } from '../files/filesKeys.ts';
 import { touchedFiles } from '../files/touchedFiles.ts';
 import { frontTabOf, useFilesPanel, useSessionFiles } from '../../state/filesPanelStore.ts';
 import { placeForFile } from '../../state/companionTools.ts';
@@ -937,28 +938,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       event.preventDefault();
       toggleCommandsHere();
     }
-    if (active && cwd && isShortcut(event, 'files.toggle')) {
-      event.preventDefault();
-      toggleFilesHere();
-    }
-    // ⌘⌥F: Search in files, with the text selected in the viewer as the query.
-    if (active && cwd && isShortcut(event, 'files.search')) {
-      event.preventDefault();
-      const picked = window.getSelection();
-      const text = picked && !picked.isCollapsed && (picked.anchorNode?.parentElement?.closest('[data-files-viewer]') ?? null) ? picked.toString().trim() : '';
-      const files = useFilesPanel.getState();
-      if (text && !text.includes('\n')) files.setSearch(sessionId, { query: text });
-      files.setOpen(sessionId, true);
-      files.setMode(sessionId, 'search');
-      files.command(sessionId, 'search');
-    }
-    if (active && cwd && isShortcut(event, 'files.go-to-line') && showFiles && filesState.front) {
-      event.preventDefault();
-      const files = useFilesPanel.getState();
-      files.setOpen(sessionId, true);
-      files.setMode(sessionId, 'files');
-      files.command(sessionId, 'goto');
-    }
+    if (active && cwd) filesKey(event, sessionId, toggleFilesHere);
     if (active && isShortcut(event, 'web.toggle') && previewAllowed()) {
       event.preventDefault();
       toggleWebHere();

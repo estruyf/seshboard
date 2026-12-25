@@ -117,8 +117,12 @@ import type { SessionSources } from '../companion/companionSessions.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { DeviceStore, type RemoteDevice } from './devices.ts';
 import { checkAttachments, promptWithFiles, pruneRemoteFiles, saveRemoteFiles } from './remoteFiles.ts';
+import { fitAnswer, sharedMatches, sharedRoot } from './projectFiles.ts';
 import { folderIn, notShared, opensThere, scratchpadRoots, sessionFiles, sharesText, type SessionOfFiles, type SharedFile } from './sessionFiles.ts';
 import { readPreview, readPreviewImage } from '../system/filePreview.ts';
+import { bestMatches } from '../system/files.ts';
+import type { GrepQuery, GrepResult } from '../system/grep.ts';
+import { usuallySecret } from '../system/secretFiles.ts';
 import { Pairing } from './pairing.ts';
 import { noFullAccess, RemoteServer } from './remoteServer.ts';
 import { nextFreePort } from './freePort.ts';
@@ -440,6 +444,12 @@ export interface RemoteHubOptions {
   /** Stages or unstages files of a folder's checkout, and puts files back to HEAD, as Changes does on the computer. */
   stage(cwd: string, paths: string[], staged: boolean): Promise<void>;
   revert(cwd: string, paths: string[]): Promise<void>;
+  /** The files of a session's folder, and a search in them (`REMOTE_GREP_LIMIT` matches), as Files reads them on the computer. */
+  files: {
+    list(folder: string): Promise<{ files: string[]; truncated: boolean }>;
+    /** A newer search with the same `searchId` stops the one before. `skip`: files left out before their text is read. */
+    grep(folder: string, query: GrepQuery, searchId: string, skip: (path: string) => boolean): Promise<GrepResult>;
+  };
   /** Commits every change in the session's checkout, without a terminal; `staged`: whether staged files were seen (`commitAll`). */
   commit(sessionId: string, message: string, staged?: boolean): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
   /** Clone from GitHub, as `projects.clonePlan` on the computer (`off` while its setting is off). */
@@ -1543,6 +1553,21 @@ export class RemoteHub {
     return cwd;
   }
 
+  /** The folder to browse for a computer with Full access: only a project's, by the rules of `projectFiles.ts`. */
+  private async browsed(device: { id: string }, sessionId: string): Promise<string> {
+    if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
+    this.checkSession(sessionId);
+    const folder = this.options.sessionFolder(sessionId);
+    if (!folder || !(await sharedRoot(folder))) throw new RpcError('NOT_FOUND', 'This session’s folder can’t be opened from another computer');
+    return folder;
+  }
+
+  /** The files of that folder a device gets the names of: git leaves out the ignored ones, this what holds secrets by its name. */
+  private async browsedFiles(device: { id: string }, sessionId: string): Promise<{ files: string[]; truncated: boolean }> {
+    const { files, truncated } = await this.options.files.list(await this.browsed(device, sessionId));
+    return { files: files.filter((path) => !usuallySecret(path)), truncated };
+  }
+
   /** The session whose files a device asks for (`sessionFiles.ts`). */
   private filesOf(sessionId: string): SessionOfFiles {
     return {
@@ -2169,6 +2194,16 @@ export class RemoteHub {
         // A yes or no for each, decided as `files.read` decides: a device never learns more from this than from asking it.
         const shared = await sessionFiles(paths, this.filesOf(sessionId));
         return { opens: await Promise.all(shared.map((file) => (file ? opensThere(file) : false))) };
+      },
+      'files.list': async ({ sessionId }) => {
+        const { files, truncated } = await this.browsedFiles(device, sessionId);
+        const { items, cut } = fitAnswer(files);
+        return { files: items, truncated: truncated || cut };
+      },
+      'files.search': async ({ sessionId, query, limit }) => ({ files: bestMatches((await this.browsedFiles(device, sessionId)).files, query, limit) }),
+      'files.grep': async ({ sessionId, searchId, ...query }) => {
+        const folder = await this.browsed(device, sessionId);
+        return sharedMatches(await this.options.files.grep(folder, query, `${device.id}:${searchId}`, usuallySecret), folder);
       },
       'push.key': () => ({ publicKey: this.vapid().publicKey }),
       'push.subscribe': ({ subscription, needsYou, finished, reminders, onlyWhenAway, vapid, label, mutedCompanions }) => {
