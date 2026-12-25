@@ -19051,12 +19051,15 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-close-settings]')?.click()");
 
     // 5. The session of one that went: it says so, and makes it again on its branch.
-    // The runners now and then miss the one write of a new file, and the link then finds no session. It is written again
-    // until the engine has it, as Claude Code does all the time.
+    // The runners now and then miss the one write of a new file, and the link then finds no session. Setting its time
+    // again is one more change for the engine to see, as Claude Code's own writes are.
     let opened = false;
-    for (let attempt = 0; attempt < 4 && !opened; attempt++) {
-      if (attempt) utimesSync(file, old, old);
-      if (attempt) await new Promise((resolve) => setTimeout(resolve, 1_000));
+    let tries = 0;
+    while (tries < 4 && !opened) {
+      if (tries++) {
+        utimesSync(file, old, old);
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
       openDeepLink(`seshboard://session/${id}`);
       opened = await waitInPage(win, `!!document.querySelector('[data-current-session="${id}"]')`, 2_000);
     }
@@ -19069,7 +19072,7 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     if (!existsSync(join(tree('checkout-total'), 'README.md'))) return 'the worktree was not made again';
     const branch = execFileSync('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: tree('checkout-total'), encoding: 'utf8' }).trim();
     if (branch !== 'worktree-checkout-total') return `the worktree made again is on ${branch}`;
-    return 'ok: off by default; the preview named the two that go and why two stay, and removed nothing; the next run in Upcoming, skipped and put back; Clean up worktrees now asked, removed the two and listed them in the history; a session whose worktree went made it again on its branch';
+    return `ok: off by default; the preview named the two that go and why two stay, and removed nothing; the next run in Upcoming, skipped and put back; Clean up worktrees now asked, removed the two and listed them in the history; a session whose worktree went made it again on its branch${tries > 1 ? ` (its link at try ${tries})` : ''}`;
   } finally {
     // Off again as it was, the project off the lists, the session and the repository gone, the session later steps use.
     pressKey(win, 'Escape');
