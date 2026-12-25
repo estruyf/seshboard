@@ -32,7 +32,7 @@ import { useFilesPanel, useSessionFiles } from '../../state/filesPanelStore.ts';
 import { PanelLauncher } from '../transcript/PanelLauncher.tsx';
 import { launcherEntries, launcherPick, launcherShown } from '../transcript/panelLauncher.ts';
 import { closePanelLauncher, openPanelLauncher, usePanelLauncher } from '../../state/panelLauncherStore.ts';
-import { toggleWebPanel, useSessionWeb, useTabCount, useWebPreview } from '../../state/webPreviewStore.ts';
+import { showWebPanel, toggleWebPanel, useSessionWeb, useTabCount, useWebPreview } from '../../state/webPreviewStore.ts';
 import { useBrowserPopouts } from '../../state/popoutsStore.ts';
 import { useLayout } from '../../state/layoutStore.ts';
 import { WebPreviewPanel } from '../webPreview/WebPreviewPanel.tsx';
@@ -50,7 +50,7 @@ import { catchUpShow } from '../catchUp/catchUpModel.ts';
 import { turnKey, useCatchUp } from '../../state/catchUpStore.ts';
 import { ChangesPanel, useChangesLayout, type ChangesThere } from '../changes/ChangesPanel.tsx';
 import { submitReviewThere } from '../changes/submitReview.ts';
-import { editsChanges, knowsStaged, stagedCommits } from './changesThere.ts';
+import { editsChanges, knowsStaged, newestAnswer, stagedCommits } from './changesThere.ts';
 import { RemoteCommitForm } from './RemoteCommitForm.tsx';
 import { RemoteRunCard } from './RemoteRunCard.tsx';
 import { useComputers } from '../../state/computersStore.ts';
@@ -375,12 +375,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         { label: 'Simple chat', checkbox: true, checked: simple, detail: 'Just the conversation, without tools and details', onSelect: () => useSimpleChat.getState().setSession(rowId, !simple), data: { 'data-simple-chat-toggle': true } },
         'separator',
         { label: 'Open folder in editor', disabled: true, onSelect: () => {} },
-        ...(terminalAvailable && givesFiles(computer) && givesGit(computer) ? [] : [{ note: whyNotThere(computer) }]),
+        ...(givesFiles(computer) && givesGit(computer) && (terminalAvailable || companion) ? [] : [{ note: whyNotThere(computer) }]),
       ],
     });
-
-  // Its terminals, once that computer said this one has Full access.
-  const terminalAvailable = useTerminals((s) => s.loadedThere.has(id));
 
   const items = useMemo(() => remoteItems(messages), [messages]);
   // What it waits for that has no card here (an older Seshboard there, a web page to open): said, never silent.
@@ -388,6 +385,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const there = useMemo(() => waitingThere(session.id, status === 'needs-you', prompts.length, waitingList, items), [session.id, status, prompts.length, waitingList, items]);
   // A companion's chat there: its cards between the messages, by time, as in its chat there (#424, board 23).
   const companion = useRemoteCompanionOf(computer.id, session.id);
+  // Its terminals, once that computer said this one has Full access. Not in a companion's chat, whose folder is its own.
+  const terminalAvailable = useTerminals((s) => s.loadedThere.has(id)) && !companion;
   const starter = useComputers((s) => s.lists.get(id)?.companions?.find((c) => c.startedSessions?.some((job) => job.id === session.id)));
   const companionHeader = useRemoteCompanionHeader(client, computer, companion);
   const menuOwner = menu && connected && computer.features.includes(REMOTE_FEATURE_COMPANION_WORK) ? companion?.id : null;
@@ -469,21 +468,21 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     }),
     [client, id, session.id],
   );
-  // Changes: what is not committed in its checkout there, read when the panel opens, when a turn ends and on Refresh.
+  // Changes: what is not committed in its checkout there, read when the panel opens, when a turn ends, when you come back to the window and on Refresh.
   const [changesOpen, setChangesOpen] = useState(false);
-  const [changes, setChanges] = useState<GitChanges | null>(null);
-  const changesRead = useRef(0);
+  const [changes, setChanges] = useState<(GitChanges & { folder?: string }) | null>(null);
+  const [changesRead] = useState(newestAnswer);
   const refreshChanges = useStableCallback(() => {
     if (!connected) return;
-    const read = ++changesRead.current;
-    void callComputer(client, id, 'changes.get', { sessionId: session.id }).then(
-      (result) => read === changesRead.current && setChanges({ root: '', baseBranch: null, base: 'uncommitted', ...result, files: result.files.map((f) => ({ ...f, staged: f.staged ?? false })) }),
+    changesRead.ask(
+      callComputer(client, id, 'changes.get', { sessionId: session.id }),
+      (result) => setChanges({ root: '', baseBranch: null, base: 'uncommitted', ...result, files: result.files.map((f) => ({ ...f, staged: f.staged ?? false })) }),
       // The list stays when it can't be read again, with a comment you are writing in it.
-      (e: Error) => read === changesRead.current && setChanges((last) => ({ root: '', branch: null, baseBranch: null, base: 'uncommitted', files: last?.files ?? [], error: e.message })),
+      (e) => setChanges((last) => ({ ...last, root: '', branch: null, baseBranch: null, base: 'uncommitted', files: last?.files ?? [], error: e.message })),
     );
   });
   useEffect(() => {
-    changesRead.current++;
+    changesRead.drop();
     setChanges(null);
   }, [changesOpen, session.id]);
   useEffect(() => {
@@ -492,6 +491,11 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   useEffect(() => {
     if (changesOpen && !working) refreshChanges();
   }, [working]);
+  useEffect(() => {
+    if (!changesOpen) return;
+    window.addEventListener('focus', refreshChanges);
+    return () => window.removeEventListener('focus', refreshChanges);
+  }, [changesOpen, refreshChanges]);
   const [commitStaged] = useState(stagedCommits);
   const commitThere = async (message: string) => {
     // The catch-up's Commit works without the panel, and only an open panel keeps the list up to date.
@@ -510,18 +514,19 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     editable: editsChanges(computer),
     diff: diffThere,
     stage: (paths, staged) => callComputer(client, id, 'changes.stage', { sessionId: session.id, paths, staged }),
-    revert: (paths) => callComputer(client, id, 'changes.revert', { sessionId: session.id, paths }),
-    submit: session.readOnly ? null : () => submitReviewThere(rowId, draftKey),
+    revert: (files) => callComputer(client, id, 'changes.revert', { sessionId: session.id, files: files.map(({ path, additions, deletions }) => ({ path, additions, deletions })) }),
+    submit: session.readOnly ? null : () => submitReviewThere(rowId, draftKey, changes?.folder),
     footer: <RemoteCommitForm computer={computer} files={changes?.files.length ?? 0} onCommit={commitThere} />,
   };
   const changesExpanded = useChangesLayout((s) => s.expanded);
+  // While the terminal fills the view, a panel would open out of sight.
+  const uncover = () => useTerminals.getState().setMaximized(rowId, false);
   // Opened, Changes comes to the front of the side panel; Ask or the browser stay open behind it.
   const showChanges = (open: boolean) => {
     setChangesOpen(open);
     if (!open) return;
     useRightPanel.getState().setTab(rowId, 'changes');
-    // While the terminal fills the view, Changes would open out of sight.
-    useTerminals.getState().setMaximized(rowId, false);
+    uncover();
   };
 
   // The side panel and the rail of tools, as in a session here, with what works from this computer: Changes and Ask,
@@ -595,15 +600,27 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // At Full a panel takes the whole session area: the conversation stays mounted, hidden.
   const conversationHidden = (sharedFull && (showLauncher || rightShown === 'ask' || rightShown === 'agent-page')) || (rightShown === 'changes' && changesExpanded) || (rightShown === 'web' && browserOn && web?.full === true) || (rightShown === 'files' && filesState.full);
   const othersOpen = (tool: RailToolId) => right.open.some((tab) => tab !== tool);
+  // Docked below or filling the view, the terminal shows in front while it is open.
+  const railState = (tool: RailToolId) => (tool === 'terminal' && (!terminalOnRight || terminalMaximized) ? (terminalShown ? 'front' : 'closed') : railToolState(tool, right.open, rightShown));
   // A click on the rail (or its shortcut): a closed tool opens in front, one behind comes to the front, the one in front closes.
-  const toggleChangesHere = () => showChanges(railStep(railToolState('changes', right.open, right.tab), othersOpen('changes')) !== 'close');
+  // One behind a terminal that fills the view comes to the front too.
+  const toggleChangesHere = () => showChanges(railStep(railState('changes'), othersOpen('changes')) !== 'close');
   const toggleAskHere = () => {
-    if (railStep(railToolState('ask', right.open, right.tab), othersOpen('ask')) === 'close') closeAsk(rowId);
-    else void openAskThrough(connected ? askBackend : null, rowId);
+    if (railStep(railState('ask'), othersOpen('ask')) === 'close') return closeAsk(rowId);
+    uncover();
+    void openAskThrough(connected ? askBackend : null, rowId);
   };
-  const toggleAgentPageHere = () => showAgentPage(railStep(railToolState('agent-page', right.open, right.tab), othersOpen('agent-page')) !== 'close');
-  const toggleWebHere = () => toggleWebPanel(rowId, othersOpen('web'));
-  const toggleFilesHere = () => useFilesPanel.getState().setOpen(rowId, railStep(railToolState('files', right.open, right.tab), othersOpen('files')) !== 'close');
+  const toggleWebHere = () => {
+    if (browserAway || !terminalMaximized) return toggleWebPanel(rowId, othersOpen('web'));
+    uncover();
+    showWebPanel(rowId);
+  };
+  const toggleFilesHere = () => {
+    const open = railStep(railState('files'), othersOpen('files')) !== 'close';
+    if (open) uncover();
+    useFilesPanel.getState().setOpen(rowId, open);
+  };
+  const toggleAgentPageHere = () => showAgentPage(railStep(railState('agent-page'), othersOpen('agent-page')) !== 'close');
   const webTabs = useTabCount(rowId);
   const railCounts = { changes: changesOpen ? (changes?.files.length ?? 0) : 0, terminal: terminalCount, web: browserOn ? webTabs : 0 };
   const railOrder = usePreferences((s) => s.prefs.railOrder);
@@ -621,8 +638,6 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     mods: [],
     apps: [],
   };
-  // Docked below, the terminal shows in front while it is open.
-  const railState = (tool: RailToolId) => (tool === 'terminal' && !terminalOnRight ? (terminalShown ? 'front' : 'closed') : railToolState(tool, right.open, right.tab));
   const railName = (tool: RailToolId) => (tool === 'web' && browserAway ? 'Browser (own window)' : undefined);
   const railTool = (tool: RailToolId): RailButton => {
     const shortcut = tool === 'files' ? 'files.toggle' : tool === 'changes' ? 'changes.toggle' : tool === 'terminal' ? 'terminal.toggle' : tool === 'web' ? 'web.toggle' : null;
@@ -692,7 +707,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     away: !givesTerminals(computer),
     draftKey,
     openLink: (address, system) => {
-      const show = (url: string) => openTerminalLink(url, rowId, system);
+      const show = (url: string) => {
+        if (!system && browserOn) uncover();
+        openTerminalLink(url, rowId, system);
+      };
       if (!openThere(address, show)) show(address);
     },
     newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }),
@@ -714,6 +732,12 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       />
     </Suspense>
   );
+  // In reading mode and a companion's thread links go to the system browser; a localhost one is still on that computer.
+  const openLinkOutside = (event: ReactMouseEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.button !== 0) return;
+    const href = (event.target as HTMLElement).closest('a[href]')?.getAttribute('href') ?? '';
+    if (openThere(href, (url) => void window.open(url, '_blank'))) event.preventDefault();
+  };
   // A visual's `sendPrompt` and `openLink`, as Quote and a link in the text do: this session's box, and the browser here.
   const visualHost = useMemo<VisualHost>(
     () => ({
@@ -742,14 +766,15 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       event.preventDefault();
       toggleWebHere();
     } else if (railAvailable.files) {
-      filesKey(event, rowId, toggleFilesHere);
+      if (filesKey(event, rowId, toggleFilesHere)) uncover();
     } else if (matches(event, 'files.toggle')) {
       event.preventDefault();
       toast(`The files are on ${name}`, { icon: 'computer', body: whyNotThere(computer), data: { 'data-files-there': true } });
     }
     if (!terminalAvailable && matches(event, 'terminal.toggle')) {
       event.preventDefault();
-      toast(`The terminal is on ${name}`, { icon: 'computer', body: whyNotThere(computer), data: { 'data-terminal-there': true } });
+      if (companion) toast('No terminal in a companion’s chat', { icon: 'computer', body: `Open it in a session of the project, on ${name}.`, data: { 'data-terminal-there': true } });
+      else toast(`The terminal is on ${name}`, { icon: 'computer', body: whyNotThere(computer), data: { 'data-terminal-there': true } });
     }
   });
   useEffect(() => {
@@ -1052,7 +1077,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
               busy={working}
               active={pane.active}
               activity={`${working}:${session.branch ?? ''}:${changes?.files.length ?? ''}`}
-              uncommitted={changesOpen && changes && !changes.error ? changes.files.length : null}
+              // Not the list's count: nothing watches that folder from here, so the button's own newer read counts.
+              uncommitted={null}
               isWorktree={false}
               projectBase={null}
               there={{ computerId: id, sessionId: session.id, name, ready: givesGit(computer), draftKey: session.readOnly ? null : draftKey }}
@@ -1186,7 +1212,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         {inDetailed && loaded && detailed!.showChat && <NewsPill scroller={scroller} rowPlace={rowPlace} room={find.query === null ? 0 : FIND_ROOM} />}
         </div>
         {remember.overlay}
-        {readingReply && createPortal(<ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected ? askBackend : null, newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }) }} />, document.body)}
+        {readingReply && createPortal(<div className="contents" onClick={openLinkOutside}><ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected ? askBackend : null, newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }) }} /></div>, document.body)}
 
         <div className={`relative mx-auto w-full max-w-4xl shrink-0 grid-cols-[minmax(0,1fr)] gap-2 px-6 pb-3 @max-[860px]:px-4 ${terminalMaximized ? 'hidden' : 'grid'}`} data-composer-area>
           <div className="composer-fade absolute inset-x-0 bottom-full" aria-hidden data-composer-fade />
@@ -1255,12 +1281,16 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         </div>
         {!conversationHidden && !terminalMaximized && detailed?.pane && (
           <RemoteCardHandlers client={client} computerId={id} companionId={companion!.id}>
-            {detailed.pane}
+            <div className="contents" onClick={openLinkOutside}>
+              {detailed.pane}
+            </div>
           </RemoteCardHandlers>
         )}
         {!conversationHidden && !terminalMaximized && detailed?.view && (
           <RemoteCardHandlers client={client} computerId={id} companionId={companion!.id}>
-            {detailed.view}
+            <div className="contents" onClick={openLinkOutside}>
+              {detailed.view}
+            </div>
           </RemoteCardHandlers>
         )}
         </SimpleChatContext.Provider>

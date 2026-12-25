@@ -53,6 +53,13 @@ export function inScratchpad(real: string, sessionId: string, roots: readonly st
   });
 }
 
+/** A session's folder from the top of its checkout (git's, with links resolved), with `/`; null when it isn't inside. */
+export async function folderIn(top: string, folder: string | null): Promise<string | null> {
+  const real = folder && top ? await realpath(folder).catch(() => null) : null;
+  const rest = real === null ? null : relative(top, real);
+  return rest === null || rest.split(sep)[0] === '..' || isAbsolute(rest) ? null : rest.split(sep).join('/');
+}
+
 /** The temp folders Claude Code keeps scratchpads in, with their links resolved (`/tmp` is `/private/tmp` on a Mac). */
 export async function scratchpadRoots(): Promise<string[]> {
   const candidates = process.platform === 'win32' ? [tmpdir()] : ['/tmp', tmpdir()];
