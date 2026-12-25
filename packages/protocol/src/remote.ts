@@ -816,6 +816,9 @@ export type SessionServer = z.infer<typeof SessionServer>;
 export const RemoteStreamRequest = z.object({ kind: z.literal('server'), sessionId: SessionId, port: SessionServer.shape.port });
 export type RemoteStreamRequest = z.infer<typeof RemoteStreamRequest>;
 
+/** What the asking computer may do there. A level this version doesn't know (from a newer one) reads as the least. */
+const ReadAccess = z.enum(COMPUTER_ACCESS).catch('sessions');
+
 export const remoteContract = {
   requests: {
     /** The first request on a connection, after the handshake. */
@@ -1251,7 +1254,7 @@ export const remoteContract = {
      * What the calling computer may do here (`COMPUTER_ACCESS`), as Settings › Remote sets it on this one; always
      * `sessions` for a phone or a browser. `access.changed` follows each change. With `REMOTE_FEATURE_ACCESS`.
      */
-    'access.get': { params: z.object({}), result: z.object({ access: z.enum(COMPUTER_ACCESS) }) },
+    'access.get': { params: z.object({}), result: z.object({ access: ReadAccess }) },
     /** The dev servers a session runs now (#551), for a computer with Full access; FORBIDDEN for anyone else. With `REMOTE_FEATURE_SERVERS`. */
     'servers.list': { params: z.object({ sessionId: SessionId }), result: z.object({ servers: z.array(SessionServer) }) },
     /**
@@ -1369,7 +1372,7 @@ export const remoteContract = {
     /** Seshboard's updater there moved on (`app.update.get`); to paired computers only. */
     'app.update.changed': RemoteAppUpdate,
     /** What the paired computer that gets this may do here changed (`access.get`); to that computer only. */
-    'access.changed': z.object({ access: z.enum(COMPUTER_ACCESS) }),
+    'access.changed': z.object({ access: ReadAccess }),
   },
 } as const satisfies ContractShape;
 export type RemoteContract = typeof remoteContract;

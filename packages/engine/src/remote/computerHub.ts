@@ -31,7 +31,7 @@ import {
   type KeyPair,
   unreadableLine,
 } from '@seshboard/protocol';
-import { checkEvent, checkResult, type CheckedData } from './computerData.ts';
+import { checkEvent, checkResult, checkServers, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
 import { PortForwards } from './portForwards.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
@@ -62,6 +62,8 @@ export interface ComputerHubOptions {
   onEvent(event: ComputerEvent): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
   now?: () => number;
+  /** How long after a failed `access.get` it is asked again (tests pass their own). */
+  accessRetryMs?: number;
 }
 
 /**
@@ -83,7 +85,7 @@ export class ComputerHub {
   /** Dev servers of sessions there, on this computer's `localhost` (#551). */
   private readonly forwards = new PortForwards({
     list: (id, sessionId) => this.sessionServers(id, sessionId),
-    open: (id, sessionId, port) => this.linkOf(id).openStream({ kind: 'server', sessionId, port } satisfies RemoteStreamRequest),
+    open: async (id, sessionId, port) => this.linkOf(id).openStream({ kind: 'server', sessionId, port } satisfies RemoteStreamRequest),
     log: (level, message) => this.options.log(level, message),
     ownPort: () => this.options.remotePort?.() ?? null,
   });
@@ -166,6 +168,7 @@ export class ComputerHub {
           if (earlier.id === computer.id || !sameAddress(earlier.address, link.address)) continue;
           this.links.get(earlier.id)?.link.stop();
           this.links.delete(earlier.id);
+          this.forwards.end(earlier.id);
           this.store.remove(earlier.id);
           this.options.log('info', `Other computers: replaced the earlier pairing with ${earlier.address}, made for its old key`);
         }
@@ -276,9 +279,9 @@ export class ComputerHub {
     const link = this.linkOf(id);
     const { current } = link;
     if (current.kind === 'connected' && !current.features.includes(REMOTE_FEATURE_SERVERS)) throw new RpcError('UNAVAILABLE', `Update Seshboard on ${this.nameOf(id)} to open its dev servers here`);
-    const parsed = remoteContract.requests['servers.list'].result.safeParse(await link.call('servers.list', { sessionId }));
-    if (!parsed.success) throw new RpcError('UNREADABLE', unreadableLine(this.nameOf(id), null));
-    return parsed.data.servers;
+    const servers = checkServers(await link.call('servers.list', { sessionId }));
+    if (!servers) throw new RpcError('UNREADABLE', unreadableLine(this.nameOf(id), null));
+    return servers;
   }
 
   private linkOf(id: string): ComputerLink {
@@ -479,6 +482,7 @@ export class ComputerHub {
 
   /** Asks a computer that was just connected what this one may do there (#551); `access.changed` keeps it current. */
   private async readAccess(id: string, entry: LinkEntry): Promise<void> {
+    const { state } = entry;
     try {
       const parsed = remoteContract.requests['access.get'].result.safeParse(await entry.link.call('access.get', {}));
       if (!parsed.success || this.links.get(id) !== entry || entry.state.kind !== 'connected') return;
@@ -487,6 +491,11 @@ export class ComputerHub {
     } catch (error) {
       if (this.stopped) return;
       this.options.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} what this computer may do there: ${(error as Error).message}`);
+      // Asked again while this connection lasts: a new one asks by itself.
+      const again = setTimeout(() => {
+        if (!this.stopped && this.links.get(id) === entry && entry.state === state && entry.access === null) void this.readAccess(id, entry);
+      }, this.options.accessRetryMs ?? 10_000);
+      again.unref?.();
     }
   }
 

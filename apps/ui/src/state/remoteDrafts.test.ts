@@ -43,11 +43,12 @@ describe('remote drafts', () => {
     expect(parseRemoteDrafts(null)).toEqual({});
   });
 
-  it('keeps what you typed while the message was on its way', () => {
-    expect(draftAfterSend('Check the tests', 'Check the tests')).toBe('');
-    expect(draftAfterSend('Check the tests\nand the form', 'Check the tests')).toBe('and the form');
-    expect(draftAfterSend('Focus on the form', 'Check the tests')).toBe('Focus on the form');
-    // Only an image or a saved prompt was sent.
-    expect(draftAfterSend('Next', '')).toBe('Next');
+  it('keeps what you typed or picked while the message was on its way', () => {
+    expect(draftAfterSend({ text: 'Check the tests\nand the form' }, { text: 'Check the tests', fill: null })).toEqual({ text: 'and the form' });
+    // Storage gives back a copy of the saved prompt that was sent.
+    expect(draftAfterSend({ text: '', fill: structuredClone(fill) }, { text: '', fill })).toEqual({ text: '' });
+    expect(draftAfterSend({ text: '', fill }, { text: '', fill: null })).toEqual({ text: '', fill });
+    const filled = { ...fill, values: { pr: '12' } };
+    expect(draftAfterSend({ text: '', fill: filled }, { text: '', fill })).toEqual({ text: '', fill: filled });
   });
 });

@@ -182,6 +182,18 @@ describe('Streams between computers', () => {
     expect(opened).toBe(0);
   });
 
+  it('refuses a paired computer that asks for one without being connected', async () => {
+    let opened = 0;
+    const env = await computers(async () => (opened++, new PassThrough()));
+    env.link.stop();
+    await until(() => env.server.list().length === 0);
+    const { ws, session } = await handshake(env.port, 'stream', env.key, env.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN);
+    const answer = new Promise<Buffer>((resolve) => ws.once('message', resolve));
+    ws.send(session!.send.encrypt(new TextEncoder().encode('{}')));
+    expect(JSON.parse(new TextDecoder().decode(session!.receive.decrypt(await answer)))).toMatchObject({ error: { code: 'UNAVAILABLE' } });
+    expect(opened).toBe(0);
+  });
+
   it('never tries a computer that does not take them, so its address does not wait there', async () => {
     const { link, logs, server } = await computers(null);
     const before = logs.length;
@@ -199,7 +211,7 @@ describe('Streams between computers', () => {
 
   it('closes a computer’s streams with its access, its pairing or its connection', async () => {
     const targets: Duplex[] = [];
-    const { link, server, device } = await computers(async () => (targets.push(new PassThrough()), targets.at(-1)!));
+    const { link, server, device, state } = await computers(async () => (targets.push(new PassThrough()), targets.at(-1)!));
     const cut = async (how: () => void) => {
       const stream = await link.openStream({});
       const gone = closed(stream);
@@ -210,8 +222,10 @@ describe('Streams between computers', () => {
     await cut(() => server.closeStreams(device.id));
     // The connection itself is still there after that.
     await link.call('sessions.list', {});
+    // A new connection: the stream can be gone before the link knows it dropped.
+    const before = state();
     await cut(() => server.disconnect(device.id));
-    await until(() => link.current.kind === 'connected', 10_000);
+    await until(() => state() !== before && state().kind === 'connected', 10_000);
     await cut(() => link.stop());
   }, 20_000);
 
