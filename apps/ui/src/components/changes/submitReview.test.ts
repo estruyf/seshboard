@@ -36,6 +36,7 @@ it('Submit for a session there puts the comments in its box as text, with the fi
 it('Submit brings the message box back when a panel or the terminal fills the view', () => {
   for (const submit of [() => submitReviewThere(ROW, 'draft'), () => submitReview(ROW, '/work/app')]) {
     useDiffComments.getState().add(ROW, '/work/app', 'a.ts', { side: 'new', start: 3, end: 3, lines: [] } as never, 'Rename.');
+    useRightPanel.getState().setTab(ROW, 'changes');
     useChangesLayout.getState().toggleExpanded(true);
     useFilesPanel.getState().setFull(ROW, true);
     useRightPanel.getState().setFull(ROW, true);
@@ -46,4 +47,13 @@ it('Submit brings the message box back when a panel or the terminal fills the vi
     submit();
     expect(hidden).toEqual([false, false, false, false, false]);
   }
+});
+
+it('Submit leaves Changes of another session at Full', () => {
+  useDrafts.setState({ requestQuote: () => {} });
+  useDiffComments.getState().add('s2', '/work/app', 'a.ts', { side: 'new', start: 3, end: 3, lines: [] } as never, 'Rename.');
+  useRightPanel.getState().setTab('s2', 'files');
+  useChangesLayout.getState().toggleExpanded(true);
+  submitReview('s2', '/work/app');
+  expect(useChangesLayout.getState().expanded).toBe(true);
 });
