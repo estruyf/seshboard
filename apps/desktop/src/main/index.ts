@@ -8454,7 +8454,8 @@ function syncDriver(win: BrowserWindow) {
     await click('[data-sync-open-turn-off]');
     if (!(await wait(has('[data-sync-turn-off-dialog] [data-confirm]'), 2_000))) return false;
     await click('[data-sync-turn-off-dialog] [data-confirm]');
-    return wait(has('[data-sync-off]'), 10_000);
+    // Sync shows as off before the dialog is gone, and closing it would close the dialog a step opens in between.
+    return wait(`${has('[data-sync-off]')} && !${has('[data-sync-turn-off-dialog]')}`, 10_000);
   };
   /** Sets sync up, not encrypted, on `repo` through every step of the dialog; an error to report, or null. */
   const setUpPlain = async (repo: string): Promise<string | null> => {
