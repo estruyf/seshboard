@@ -30,8 +30,8 @@ type Access = Pick<Computer, 'state' | 'access' | 'features'>;
 /** A computer whose sessions' folders can be browsed from here now. */
 export const givesFiles = (computer: Access): boolean => computer.state === 'connected' && computer.access === 'full' && computer.features.includes(REMOTE_FEATURE_FILES_BROWSE);
 
-/** A path of the panel as that computer takes it: from the session's folder. */
-export const pathThere = (path: string): string => path.replace(/^\//, '');
+/** A path of the panel as that computer takes it: from the session's folder. `./` before a folder called `~`, which is not the home folder. */
+export const pathThere = (path: string): string => path.replace(/^\/(?=~)/, './').replace(/^\//, '');
 
 /** The files of a remote row's session, or why they can't be browsed. Null for a session here. */
 export function filesThereOf(rowId: string | null): { there: FilesThere } | { why: string } | null {

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
-import { isLocalAbsolutePath } from '@seshboard/protocol';
+import { isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol';
 import { GIT_SETTINGS, gitProgram } from '../git/gitChanges.ts';
 
 /** The most files a folder's listing holds. */
@@ -125,6 +125,11 @@ export class FileIndex {
     const files = gitFiles(cwd).then((git) => git ?? walk(cwd));
     this.cache.set(cwd, { at: Date.now(), files });
     return files;
+  }
+
+  /** Something changed in `path`: the lists it is in, or that are in it, are read again. */
+  forget(path: string): void {
+    for (const cwd of this.cache.keys()) if (isSameOrInside(path, cwd) || isSameOrInside(cwd, path)) this.cache.delete(cwd);
   }
 
   async search(cwd: string, query: string, limit: number): Promise<string[]> {

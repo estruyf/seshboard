@@ -3,14 +3,14 @@ import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestr
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
-import { agentName, apiRetryLine, triggerOriginOf, type Computer, type Contract, type GitChanges, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
+import { agentName, apiRetryLine, textAfterSend, triggerOriginOf, type Computer, type Contract, type GitChanges, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, modKey, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { draftAfterSend, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useMidTurnReplies } from '../../state/midTurnReplies.ts';
 import { askThrough, closeAsk, newAskThread, openAskThrough, pickAskThread, retryAskThrough, useAsk, useSessionAsk, type AskBackend } from '../../state/askStore.ts';
-import { toggleTerminalPanel, useRightPanel, useRightTab, useSidePanelFull } from '../../state/rightPanelStore.ts';
+import { toggleTerminalPanel, useRightPanel, useRightTab, useShownTab, useSidePanelFull } from '../../state/rightPanelStore.ts';
 import { panelWidthFor, rightPanel } from '../ask/askWidth.ts';
 import { CHAT_COLUMN, COMPANION_CHAT_INSET, COMPANION_SCROLL } from '../transcript/chatColumn.ts';
 import { ToolRail, useRailItems, type RailButton, type RailItem } from '../transcript/ToolRail.tsx';
@@ -51,7 +51,7 @@ import { turnKey, useCatchUp } from '../../state/catchUpStore.ts';
 import { useChangesLayout } from '../changes/changesLayout.ts';
 import { ChangesPanel, type ChangesThere } from '../changes/ChangesPanel.tsx';
 import { submitReviewThere } from '../changes/submitReview.ts';
-import { editsChanges, knowsStaged, newestAnswer, stagedCommits } from './changesThere.ts';
+import { commitListed, editsChanges, newestAnswer, stagedCommits } from './changesThere.ts';
 import { RemoteCommitForm } from './RemoteCommitForm.tsx';
 import { RemoteRunCard } from './RemoteRunCard.tsx';
 import { useComputers } from '../../state/computersStore.ts';
@@ -499,11 +499,12 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   }, [changesOpen, refreshChanges]);
   const [commitStaged] = useState(stagedCommits);
   const commitThere = async (message: string) => {
-    // The catch-up's Commit works without the panel, and only an open panel keeps the list up to date.
-    const { files } = changesOpen && changes && !changes.error ? changes : await callComputer(client, id, 'changes.get', { sessionId: session.id });
-    const result = await commitStaged(
-      files.map((f) => ({ staged: f.staged ?? false })),
-      (staged) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...(knowsStaged(computer) ? { staged } : {}) }),
+    const result = await commitListed(
+      computer,
+      commitStaged,
+      changesOpen && changes && !changes.error ? changes : null,
+      () => callComputer(client, id, 'changes.get', { sessionId: session.id }),
+      (staged) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...staged }),
     ).finally(refreshChanges);
     if (!result.ok) throw new Error(result.output || `The commit did not go through on ${name}.`);
     if (catchUp) useCatchUp.getState().markCommitted(catchUp);
@@ -581,6 +582,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   };
   const right = rightPanel({ 'agent-page': agentPageOpen, changes: changesOpen, ask: ask.open, web: web !== null, files: filesOpen, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
   useTerminalFront(rowId, terminalOnRight, right.tab, pane.active);
+  useShownTab(rowId, right.tab);
   /** What the right side shows: nothing beside a terminal that fills the view. */
   const rightShown = terminalMaximized ? null : right.tab;
   // The dev servers it runs there, for an empty tab of its browser.
@@ -1084,7 +1086,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
               uncommitted={null}
               isWorktree={false}
               projectBase={null}
-              there={{ computerId: id, sessionId: session.id, name, ready: givesGit(computer), draftKey: session.readOnly ? null : draftKey }}
+              there={{ computerId: id, sessionId: session.id, name, ready: givesGit(computer), draftKey: session.readOnly ? null : draftKey, commits: commitStaged }}
             />
           )}
           <Button
@@ -1513,8 +1515,8 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
           if (hint) onSent();
           // Also when you went to another session while it was sending.
           // A queued message needs no toast: it shows in Up next, right above the box (#372).
-          saveRemoteDraft(draftKey, { text: draftAfterSend(loadRemoteDraft(draftKey).text, sentDraft) });
-          setDraft((now) => draftAfterSend(now, sentDraft));
+          saveRemoteDraft(draftKey, draftAfterSend(loadRemoteDraft(draftKey), { text: sentDraft, fill: sentFill }));
+          setDraft((now) => textAfterSend(now, sentDraft));
           savedPrompts.sent(sentFill);
           quoting?.sent();
           attachments.items.forEach((item) => attachments.remove(item.id));

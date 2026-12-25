@@ -19,7 +19,7 @@ import { Menu, type MenuEntry } from '../Menu.tsx';
 import { clickOpensLink, fromPointer, inAppAddress, linkAddress, misleadingLink, PLAIN_LINK, shownText, wantsSystemBrowser, wholeAddress, type LinkRange, type TerminalLink } from './linkRules.ts';
 import { openTerminalLink } from './terminalLinks.ts';
 import { terminalPrompt } from './terminalPrompt.ts';
-import { attachFailed, replaced, takesKeys } from './terminalReplay.ts';
+import { attachFailed, isAnswer, replaced, takesKeys } from './terminalReplay.ts';
 import { releaseWebglContexts } from './releaseWebgl.ts';
 import { terminalFontFamily, type DetectedFont } from './terminalFont.ts';
 import { lettersSpread } from './letterSpacing.ts';
@@ -278,7 +278,8 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
 
     let disposed = false;
     // The replay holds queries (background color, cursor position) that programs asked long ago. xterm answers them again,
-    // and those answers must not reach the shell, which would show them as typed text.
+    // and those answers must not reach the shell, which would show them as typed text. What you type meanwhile does: a
+    // terminal on another computer that prints a lot is replayed again and again.
     let replaying = 0;
     const offData = client.on('terminal.data', (message) => {
       if (message.id !== id) return;
@@ -316,7 +317,7 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
     };
     if (!awayRef.current) attachRef.current();
     const input = term.onData((data) => {
-      if (!replaying) void client.call('terminal.write', { id, data }).catch(() => disposed || onNotSentRef.current?.());
+      if (!replaying || !isAnswer(data)) void client.call('terminal.write', { id, data }).catch(() => disposed || onNotSentRef.current?.());
     });
 
     // Follow the panel's size; tell the process its new dimensions (debounced while dragging).
