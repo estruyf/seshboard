@@ -1,5 +1,6 @@
 import type { Contract, EventPayload, ParamsOf, PrProgress, RemoteContract, ResultOf, RpcClient } from '@seshboard/protocol/client';
 import { remoteRowId, type RemoteRef } from '../../state/remoteSelection.ts';
+import type { StagedCommits } from '../computers/changesThere.ts';
 import { callComputer, onComputerEvent } from '../computers/callComputer.ts';
 
 /** A session on another computer whose git button works from here (#551): git and gh run there, with their logins there. */
@@ -10,6 +11,8 @@ export interface GitThere extends RemoteRef {
   ready: boolean;
   /** Its message box; null when it has none (a read-only session). */
   draftKey: string | null;
+  /** Shared with its Changes: a commit whose answer never came there counts for this button's too. */
+  commits: StagedCommits;
 }
 
 type GitMethod = Extract<keyof RemoteContract['requests'], `git.${string}`>;
@@ -39,6 +42,9 @@ export const gitHere = (client: RpcClient<Contract>, sessionId: string, cwd: str
   onPr: (listener) => client.on('git.pr', listener),
   terminal: (id) => id,
 });
+
+/** Whether checks read after a push still count: theirs is the pull request open now, not the one when it was asked. */
+export const checksOfNow = (of: number | null, asked: number | null, open: number | null): boolean => (of ?? asked) === open;
 
 /**
  * Whether what the button shows stays when its status couldn't be read. A computer that isn't reached takes nothing away,

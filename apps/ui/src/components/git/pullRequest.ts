@@ -106,6 +106,10 @@ export function draftProblem(draft: PrDraft): PrError | null {
   return null;
 }
 
+/** Nothing says how a pull request went once the connection to where it is made is gone. */
+export const droppedError = (connected: boolean, creating: boolean): PrError | null =>
+  connected || !creating ? null : { code: 'UNKNOWN', message: 'The connection dropped while it was being created. Look on GitHub before you try again.', output: null, pr: null };
+
 /** What you wrote in the dialog, kept when it closes without creating (Cancel, signing in, pulling first). */
 export interface SavedDraft {
   title: string;

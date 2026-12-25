@@ -9,7 +9,7 @@ import { CatchUp } from './catchUp.ts';
 import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
 import { COMPUTER_ACCESS } from './computerConstants.ts';
 import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
-import { ChangedFile, CheckLog, GitSyncAction, PrChecks, PrDraft, PrProgress, WorktreeStatus } from './git.ts';
+import { ChangedFile, CheckLog, GitSyncAction, PrChecks, PrDraft, PrProgress, SeenCheckout, WorktreeStatus } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
 import { ApiRetry, ApprovalCard, ApprovalChoice, AutoTierSchema, BackgroundTask, Effort, ElicitationCard, ImageAttachment, LiveStepSchema, MidTurnReply, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
 import { Pipeline, PipelineRun, PipelineRunStep, PushPreview } from './pipelineSchema.ts';
@@ -832,6 +832,9 @@ export type TerminalOutput = z.infer<typeof TerminalOutput>;
 export const TerminalInput = z.union([z.object({ write: z.string().max(1_000_000) }), z.object({ resize: z.object(TERMINAL_SIZE) })]);
 export type TerminalInput = z.infer<typeof TerminalInput>;
 
+/** What the asking computer may do there. A level this version doesn't know (from a newer one) reads as the least. */
+const ReadAccess = z.enum(COMPUTER_ACCESS).catch('sessions');
+
 export const remoteContract = {
   requests: {
     /** The first request on a connection, after the handshake. */
@@ -1235,16 +1238,17 @@ export const remoteContract = {
      */
     'git.status': { params: z.object({ sessionId: SessionId }), result: z.object({ status: WorktreeStatus, readOnly: z.boolean() }) },
     /** Runs in a terminal of the session, which `terminals.list` has. */
-    'git.sync': { params: z.object({ sessionId: SessionId, action: GitSyncAction }), result: z.object({ terminalId: z.string() }) },
+    'git.sync': { params: z.object({ sessionId: SessionId, action: GitSyncAction, seen: SeenCheckout.optional() }), result: z.object({ terminalId: z.string() }) },
     'git.commitMessage': { params: z.object({ sessionId: SessionId }), result: z.object({ message: z.string() }) },
-    /** As `git.sync`, in a terminal; `changes.commit` is the one without. */
-    'git.commit': { params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000) }), result: z.object({ terminalId: z.string() }) },
+    /** As `git.sync`, in a terminal; `changes.commit` is the one without, and says what `staged` is for. */
+    'git.commit': { params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000), staged: z.boolean().optional(), seen: SeenCheckout.optional() }), result: z.object({ terminalId: z.string() }) },
     /** `base` left out: the default branch the project has there. */
     'git.prDraft': { params: z.object({ sessionId: SessionId, base: z.string().min(1).max(250).optional() }), result: PrDraft },
     /** Returns once it has started; `git.pr` reports to this computer. */
     'git.prCreate': {
       params: z.object({
         sessionId: SessionId,
+        seen: SeenCheckout.optional(),
         jobId: z.string().min(1).max(100),
         title: z.string().trim().min(1).max(1_000),
         body: z.string().max(2_000_000),
@@ -1350,7 +1354,7 @@ export const remoteContract = {
      * `sessions` for a phone or a browser. `access.changed` follows each change. With `REMOTE_FEATURE_ACCESS`.
      * `browser`: whether it may ask for `browser.picture`; left out by a version without it.
      */
-    'access.get': { params: z.object({}), result: z.object({ access: z.enum(COMPUTER_ACCESS), browser: z.boolean().optional() }) },
+    'access.get': { params: z.object({}), result: z.object({ access: ReadAccess, browser: z.boolean().optional() }) },
     /**
      * A picture of the page the session's agent has open now (#551), for a computer that was given that apart from Full
      * access; FORBIDDEN for anyone else. Only the tab the agent opened itself, never one of yours: null when it has none.
@@ -1485,7 +1489,7 @@ export const remoteContract = {
     /** Seshboard's updater there moved on (`app.update.get`); to paired computers only. */
     'app.update.changed': RemoteAppUpdate,
     /** What the paired computer that gets this may do here changed (`access.get`); to that computer only. */
-    'access.changed': z.object({ access: z.enum(COMPUTER_ACCESS), browser: z.boolean().optional() }),
+    'access.changed': z.object({ access: ReadAccess, browser: z.boolean().optional() }),
     /** The full list whenever a terminal starts, exits or closes (`terminals.list`); to computers with Full access only. */
     'terminals.changed': z.object({ terminals: z.array(TerminalInfo) }),
     /** A pull request this computer asked for (`git.prCreate`) moved on; to that computer only. */

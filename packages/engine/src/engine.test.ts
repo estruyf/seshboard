@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -141,25 +142,30 @@ const until = async (check: () => Promise<boolean>, timeoutMs = 8_000) => {
   }
 };
 
-/** Remote for an engine in a test: a development remote app on this computer, so no tunnel, straight to the port. */
-function devRemote(): EngineOptions['remote'] {
-  const [identity, device] = [generateKeyPair().secretKey, generateKeyPair().secretKey];
-  return { appVersion: '1.0.0', appUrl: 'http://localhost:5199/remote/', identity: async () => identity, deviceKey: async () => device };
-}
+// A Windows runner can stall for half a minute (vitest.config).
+const WAIT = 40_000;
 
-/** Pairs `mine` with `host`, which allows every pairing, and waits until they are connected. */
-async function pairEngines(host: RpcClient<Contract>, mine: RpcClient<Contract>, waitMs: number) {
+/** Remote for an engine in a test. */
+const testRemote = (): EngineOptions['remote'] => {
+  const [identity, device] = [generateKeyPair().secretKey, generateKeyPair().secretKey];
+  // A development remote app on this computer: no tunnel, straight to the port.
+  return { appVersion: '1.0.0', appUrl: 'http://localhost:5199/remote/', identity: async () => identity, deviceKey: async () => device };
+};
+
+/** Turns Remote on in `host` and pairs `mine` with it. */
+async function pairEngines(host: ReturnType<typeof connect>, mine: ReturnType<typeof connect>) {
   const probe = createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
   const { port } = probe.address() as { port: number };
   await new Promise((done) => probe.close(done));
-  await host.call('remote.configure', { enabled: true, port });
-  await until(async () => (await host.call('remote.status', {})).address !== null, waitMs);
-  host.on('remote.changed', ({ pairing }) => void (pairing?.request && host.call('remote.pair.decide', { requestId: pairing.request.id, allow: true }).catch(() => {})));
-  await mine.call('computers.add', { link: (await host.call('remote.pair.start', {})).url });
-  const computer = async () => (await mine.call('computers.status', {})).computers[0];
-  await until(async () => (await computer())?.state === 'connected', waitMs);
-  return { computer };
+  await host.client.call('remote.configure', { enabled: true, port });
+  await until(async () => (await host.client.call('remote.status', {})).address !== null, WAIT);
+  host.client.on('remote.changed', ({ pairing }) => void (pairing?.request && host.client.call('remote.pair.decide', { requestId: pairing.request.id, allow: true }).catch(() => {})));
+  await mine.client.call('computers.add', { link: (await host.client.call('remote.pair.start', {})).url });
+  const computer = async () => (await mine.client.call('computers.status', {})).computers[0];
+  await until(async () => (await computer())?.state === 'connected', WAIT);
+  const { id } = (await computer())!;
+  return { id, computer };
 }
 
 describe('engine over a MessagePort', () => {
@@ -172,8 +178,6 @@ describe('engine over a MessagePort', () => {
   });
 
   it('names the other computer on a session here that it added to its own, and on what sits under it', async () => {
-    // A Windows runner can stall for half a minute (vitest.config).
-    const WAIT = 40_000;
     const FORK = '44444444-4444-4444-8444-444444444444';
     // Recent, so the host lists them for its paired computers.
     const at = Date.now();
@@ -181,14 +185,13 @@ describe('engine over a MessagePort', () => {
       writeFileSync(join(dataDir, 'claude', 'projects', '-work-parser', `${FORK}.jsonl`), `${JSON.stringify({ entrypoint: 'cli', forkedFrom: { sessionId: SESSION_ID } })}\n`);
       return { ...fakeSource, list: async () => [SESSION_ID, FORK].map((sessionId) => ({ sessionId, summary: 'Refactor parser', lastModified: at, cwd: PARSER })) };
     };
-    const host = connect({ remote: devRemote(), source });
-    const mine = connect({ remote: devRemote() });
+    const host = connect({ remote: testRemote(), source });
+    const mine = connect({ remote: testRemote() });
     // They ran in a terminal: All in the sidebar, so other computers get them too.
     await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
     const nameHere = async () => (await host.client.call('sessions.list', {})).sessions.filter((s) => s.id === SESSION_ID || s.id === FORK).map((s) => s.assignedTo);
     await until(async () => (await nameHere()).length === 2, WAIT);
-    const { computer } = await pairEngines(host.client, mine.client, WAIT);
-    const { id } = (await computer())!;
+    const { id, computer } = await pairEngines(host, mine);
     const name = (await host.client.call('remote.status', {})).devices[0]!.name;
     /** What the host's open windows were told last, by session. */
     const told = new Map<string, string | null | undefined>();
@@ -207,6 +210,33 @@ describe('engine over a MessagePort', () => {
     await mine.client.call('computers.setMine', { id, sessionId: SESSION_ID, mine: false });
     await rowsSay(null);
     expect(await nameHere()).toEqual([null, null]);
+  }, 120_000);
+
+  it('never reverts what another computer did not see, also right after a look at the changes (#551)', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'seshboard-there-'));
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: repo });
+    git('init', '-q');
+    writeFileSync(join(repo, 'a.txt'), 'one\n');
+    git('add', '.');
+    git('commit', '-qm', 'First');
+    writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+    const host = connect({ remote: testRemote(), source: () => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] }) });
+    const mine = connect({ remote: testRemote() });
+    await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
+    await until(async () => (await host.client.call('sessions.list', {})).sessions.length === 1, WAIT);
+    const { id } = await pairEngines(host, mine);
+    await host.client.call('remote.setAccess', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, access: 'full' });
+    const call = (method: 'changes.get' | 'changes.revert', params: Record<string, unknown> = {}) => mine.client.call('computers.call', { computerId: id, method, params: { sessionId: SESSION_ID, ...params } as never });
+    const { files } = (await call('changes.get')) as unknown as { files: Array<{ path: string; additions: number; deletions: number }> };
+    expect(files).toMatchObject([{ path: 'a.txt', additions: 1, deletions: 0 }]);
+    // An editor saves, within the second a list is kept.
+    writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n');
+    const seen = files.map(({ path, additions, deletions }) => ({ path, additions, deletions }));
+    await expect(call('changes.revert', { files: seen })).rejects.toMatchObject({ code: 'CHANGED' });
+    expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    await call('changes.revert', { files: [{ ...seen[0]!, additions: 2 }] });
+    expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\n');
   }, 120_000);
 
   it('reports system info', async () => {
@@ -2928,9 +2958,9 @@ describe('a session whose folder was removed', () => {
     return { repo, worktree, source, remove: () => git(repo, ['worktree', 'remove', worktree]) };
   }
   /** Terminals that only record where they would start. */
-  const recordingPty = (cwds: string[]): EngineOptions['spawnPty'] => async () => (_file, _args, options) => {
+  const recordingPty = (cwds: string[], ends: Array<() => void> = []): EngineOptions['spawnPty'] => async () => (_file, _args, options) => {
     cwds.push(options.cwd);
-    return { pid: 999_997_000 + cwds.length, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write() {}, resize() {}, kill() {} };
+    return { pid: 999_997_000 + cwds.length, onData: () => ({ dispose() {} }), onExit: (listener) => (ends.push(() => listener({ exitCode: 0 })), { dispose() {} }), write() {}, resize() {}, kill() {} };
   };
   const indexed = (client: RpcClient<Contract>) => until(async () => (await client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID));
   const notices = async (client: RpcClient<Contract>) => (await client.call('transcript.get', { sessionId: SESSION_ID })).messages.filter((m) => m.role === 'system').map((m) => m.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('\n'));
@@ -2954,7 +2984,6 @@ describe('a session whose folder was removed', () => {
   });
 
   it('pulls, pushes and makes a pull request in the checkout of a session on another computer (#551)', async () => {
-    const WAIT = 40_000;
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-git-there-')));
     cleanups.push(() => rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
     const [repo, bare] = [join(base, 'repo'), join(base, 'remote.git')];
@@ -2971,13 +3000,13 @@ describe('a session whose folder was removed', () => {
     cleanups.push(() => vi.unstubAllEnvs());
 
     const cwds: string[] = [];
+    const ends: Array<() => void> = [];
     const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] };
-    const host = connect({ remote: devRemote(), source, spawnPty: recordingPty(cwds), path: process.env.PATH });
-    const mine = connect({ remote: devRemote() });
+    const host = connect({ remote: testRemote(), source, spawnPty: recordingPty(cwds, ends), path: process.env.PATH });
+    const mine = connect({ remote: testRemote() });
     await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
     await until(async () => (await host.client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID && s.cwd === repo), WAIT);
-    const { computer } = await pairEngines(host.client, mine.client, WAIT);
-    const { id: computerId } = (await computer())!;
+    const { id: computerId } = await pairEngines(host, mine);
     const ask = (method: ComputerMethod, params: object = {}) => mine.client.call('computers.call', { computerId, method, params: { sessionId: SESSION_ID, ...params } });
     await expect(ask('git.status')).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await host.client.call('remote.setAccess', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, access: 'full' });
@@ -2996,27 +3025,50 @@ describe('a session whose folder was removed', () => {
     await until(async () => steps.includes('failed'), WAIT);
     expect(steps[0]).toBe('push');
     expect((await git(bare, ['branch', '--list', 'feat/there'])).trim()).toBe('feat/there');
+
+    // Files lists again once a terminal there ends (a pull), not half a minute later.
+    const listed = async () => ((await ask('files.list')) as { files: string[] }).files;
+    expect(await listed()).toEqual([]);
+    writeFileSync(join(repo, 'pulled.txt'), 'x');
+    ends[0]!();
+    expect(await listed()).toEqual(['pulled.txt']);
+
+    // Another branch is checked out there than the window shows: nothing of it is committed or leaves that computer.
+    const { status } = (await ask('git.status')) as { status: { path: string; branch: string } };
+    const seen = { path: status.path, branch: status.branch };
+    await git(repo, ['switch', '-q', '-c', 'wip/private']);
+    await git(repo, ['commit', '-q', '--allow-empty', '-m', 'Not for others']);
+    const changed = { code: 'CHANGED', message: expect.stringContaining('on wip/private now, not on feat/there') };
+    await expect(ask('git.prCreate', { jobId: 'job-2', title: 'Made there', body: '', base: 'main', seen })).rejects.toMatchObject(changed);
+    await expect(ask('git.sync', { action: 'push', seen })).rejects.toMatchObject(changed);
+    await expect(ask('git.commit', { message: 'Mine', seen })).rejects.toMatchObject(changed);
+    expect(cwds).toEqual([repo]);
+    expect((await git(bare, ['branch', '--format=%(refname:short)'])).trim().split('\n')).toEqual(['feat/there', 'main']);
+    // A fetch changes nothing there, and the same branch in another folder is another checkout too.
+    await ask('git.sync', { action: 'fetch', seen });
+    await expect(ask('git.sync', { action: 'push', seen: { path: '/elsewhere', branch: 'wip/private' } })).rejects.toMatchObject({ code: 'CHANGED' });
+    // After a commit whose answer got lost: what isn't staged stays out.
+    await expect(ask('git.commit', { message: 'Again', staged: true })).rejects.toMatchObject({ code: 'NOTHING_TO_COMMIT', message: expect.stringContaining('Nothing is staged any more') });
+    expect(await git(repo, ['diff', '--cached', '--name-only'])).toBe('');
   }, 120_000);
 
   it('takes a picture of the page an agent has open there, by the session alone, without the address’s query (#551)', async () => {
-    const WAIT = 40_000;
     const asked: unknown[] = [];
     let answer: BrowserToolResult = { text: '', image: { data: 'anBn', mimeType: 'image/jpeg' }, url: 'https://portal.example/apps?code=secret#token' };
     // Recent, so the host lists it for its paired computers.
     const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: PARSER }] };
     const host = connect({
-      remote: devRemote(),
+      remote: testRemote(),
       source,
       browser: async (request) => {
         asked.push(request);
         return answer;
       },
     });
-    const mine = connect({ remote: devRemote() });
+    const mine = connect({ remote: testRemote() });
     await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
     await until(async () => (await host.client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID), WAIT);
-    const { computer } = await pairEngines(host.client, mine.client, WAIT);
-    const { id: computerId } = (await computer())!;
+    const { id: computerId, computer } = await pairEngines(host, mine);
     const look = () => mine.client.call('computers.call', { computerId, method: 'browser.picture', params: { sessionId: SESSION_ID } });
     const deviceId = (await host.client.call('remote.status', {})).devices[0]!.id;
     await host.client.call('remote.setAccess', { deviceId, access: 'full' });
