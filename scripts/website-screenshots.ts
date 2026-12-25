@@ -2027,7 +2027,7 @@ const screens: Screen[] = [
   {
     name: 'mods',
     async take(t) {
-      for (const end = Date.now() + 45_000; !existsSync(modsStarted) && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 200));
+      for (const end = Date.now() + 45_000; !(existsSync(modsStarted) && readFileSync(modsStarted, 'utf8')) && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 200));
       if (!existsSync(modsStarted)) throw new Error('the mods session did not start');
       const started = JSON.parse(readFileSync(modsStarted, 'utf8')) as { sessionId?: string; supported?: boolean };
       if (!started.sessionId || !started.supported) throw new Error("the mods session didn't start, or this Claude Code doesn't draw mods");
