@@ -334,6 +334,11 @@ export interface BrowserAgentTargetRequest {
    * as `open`'s does.
    */
   acts?: boolean;
+  /**
+   * Someone on another computer looks (#551): only the tab the agent opened itself, never the one in front. A page
+   * dropped to save memory loads again in place, so nothing changes on this screen.
+   */
+  watch?: boolean;
 }
 
 /** The page's contents id (null: no page yet), the address its tab shows and its browser profile; `error` when the window can't. */

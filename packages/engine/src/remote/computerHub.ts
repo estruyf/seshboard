@@ -446,7 +446,7 @@ export class ComputerHub {
             this.changed();
           }
           if (name === 'access.changed') {
-            entry.access = (value as { access: ComputerAccess }).access;
+            this.setAccess(entry, value as { access: ComputerAccess; browser?: boolean });
             if (entry.access !== 'full') this.forwards.end(computer.id);
             this.changed();
             if (entry.access === 'full') this.terminals.retry(computer.id);
@@ -470,7 +470,7 @@ export class ComputerHub {
     const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, agents: this.agentAccess.get('out', computer.id).level, mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
     switch (state.kind) {
       case 'connected':
-        return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, access: entry?.access ?? null, lastSeen: null, peer: entry?.peer ?? null };
+        return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, access: entry?.access ?? null, browser: entry?.browser ?? false, lastSeen: null, peer: entry?.peer ?? null };
       case 'connecting':
         return { ...base, state: 'connecting', message: null, retryAt: null, version: null, features: [], update: null, access: null, peer: entry?.peer ?? null };
       case 'offline':
@@ -531,7 +531,7 @@ export class ComputerHub {
     try {
       const parsed = remoteContract.requests['access.get'].result.safeParse(await entry.link.call('access.get', {}));
       if (!parsed.success || this.links.get(id) !== entry || entry.state.kind !== 'connected') return;
-      entry.access = parsed.data.access;
+      this.setAccess(entry, parsed.data);
       this.changed();
       if (entry.access === 'full') this.terminals.retry(id);
     } catch (error) {
@@ -543,6 +543,11 @@ export class ComputerHub {
       }, this.options.accessRetryMs ?? 10_000);
       again.unref?.();
     }
+  }
+
+  private setAccess(entry: LinkEntry, { access, browser }: { access: ComputerAccess; browser?: boolean | undefined }): void {
+    entry.access = access;
+    entry.browser = access === 'full' && browser === true;
   }
 
   private setPairing(pairing: ComputerPairing): void {
@@ -575,6 +580,8 @@ interface LinkEntry {
   update: RemoteAppUpdate | null;
   /** What it lets this computer do, while connected (`REMOTE_FEATURE_ACCESS`). */
   access: ComputerAccess | null;
+  /** It shows this one the pages its agents open; read only while connected, as `access`. */
+  browser?: boolean;
 }
 
 /**

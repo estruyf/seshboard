@@ -1,7 +1,10 @@
+import type { Ref } from 'react';
+
 /** An on/off switch (`role="switch"`). Pass `label` for its accessible name when it has no visible label. */
-export function Switch({ checked, onChange, disabled, label, dataAttrs }: { checked: boolean; onChange(checked: boolean): void; disabled?: boolean; label?: string; dataAttrs?: Record<`data-${string}`, string | boolean | undefined> }) {
+export function Switch({ checked, onChange, disabled, label, dataAttrs, ref }: { ref?: Ref<HTMLButtonElement>; checked: boolean; onChange(checked: boolean): void; disabled?: boolean; label?: string; dataAttrs?: Record<`data-${string}`, string | boolean | undefined> }) {
   return (
     <button
+      ref={ref}
       type="button"
       role="switch"
       aria-checked={checked}

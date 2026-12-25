@@ -1069,6 +1069,9 @@ const hub: RemoteHub = new RemoteHub({
   revert: async (_sessionId, paths) => paths.forEach((path) => reverted.add(path)),
   diff: async () => ({ diff: DIFF, truncated: false }),
   git: demoGitCall as SharedGit,
+  // The finished session's agent has a page open; the others have none.
+  agentPage: async (sessionId) =>
+    sessionId === 'a0000000-0000-4000-8000-000000000005' ? { data: readFileSync(new URL('../apps/browser-extension/store/screenshot-2-console.jpg', import.meta.url)).toString('base64'), mimeType: 'image/jpeg', url: 'https://portal.example/webhooks' } : null,
   // Not a git checkout: the engine's own scan.
   files: { list: (folder) => new FileIndex().listAll(folder), grep: (cwd, query, _searchId, skip) => grep({ cwd, ...query, limit: REMOTE_GREP_LIMIT, git: false, files: () => new FileIndex().list(cwd), skip }) },
   commit: async (_sessionId, message) => {
@@ -1259,8 +1262,13 @@ const allow = setInterval(() => {
     hub.sessionsChanged();
   }
   void followElsewhere();
-  // Every Seshboard that paired may open the dev server and use the terminals.
-  if (SITE) for (const device of hub.status().devices) if (device.kind === 'computer' && device.access !== 'full') hub.setAccess(device.id, 'full');
+  // Every Seshboard that paired may open the dev server, use the terminals and see the agents' pages.
+  if (SITE)
+    for (const device of hub.status().devices)
+      if (device.kind === 'computer' && device.access !== 'full') {
+        hub.setAccess(device.id, 'full');
+        hub.setBrowser(device.id, true);
+      }
   const asked = hub.status().pairing.request;
   if (asked) {
     hub.decidePairing(asked.id, true);

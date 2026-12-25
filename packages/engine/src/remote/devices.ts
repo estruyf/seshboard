@@ -47,7 +47,7 @@ interface Row {
  * key is refused, and can't be paired again by accident under its old id) but leaves the list.
  */
 export class DeviceStore {
-  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'touch' | 'rename' | 'access' | 'setAccess' | 'revoke' | 'retireKey', StatementSync>;
+  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'touch' | 'rename' | 'access' | 'setAccess' | 'browser' | 'setBrowser' | 'revoke' | 'retireKey', StatementSync>;
 
   constructor(
     db: DatabaseSync,
@@ -60,7 +60,9 @@ export class DeviceStore {
       touch: db.prepare('UPDATE remote_devices SET last_seen_at = ?, last_address = COALESCE(?, last_address) WHERE id = ? AND revoked_at IS NULL'),
       rename: db.prepare('UPDATE remote_devices SET name = ? WHERE id = ? AND revoked_at IS NULL'),
       access: db.prepare('SELECT access FROM remote_devices WHERE id = ? AND kind = ? AND revoked_at IS NULL'),
-      setAccess: db.prepare('UPDATE remote_devices SET access = ? WHERE id = ? AND kind = ? AND revoked_at IS NULL'),
+      setAccess: db.prepare("UPDATE remote_devices SET access = ?1, browser = CASE WHEN ?1 = 'full' THEN browser ELSE 0 END WHERE id = ?2 AND kind = 'computer' AND revoked_at IS NULL"),
+      browser: db.prepare("SELECT 1 FROM remote_devices WHERE id = ? AND browser = 1 AND access = 'full' AND kind = 'computer' AND revoked_at IS NULL"),
+      setBrowser: db.prepare("UPDATE remote_devices SET browser = ? WHERE id = ? AND access = 'full' AND kind = 'computer' AND revoked_at IS NULL"),
       revoke: db.prepare('UPDATE remote_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL'),
       retireKey: db.prepare("UPDATE remote_devices SET public_key = public_key || ':revoked:' || id WHERE id = ?"),
     };
@@ -119,9 +121,19 @@ export class DeviceStore {
     return row?.access === 'full' ? 'full' : 'sessions';
   }
 
-  /** True when the device is a paired computer and now has this access. */
+  /** True when the device is a paired computer and now has this access. Without Full access it no longer sees the agents' pages either. */
   setAccess(id: string, access: ComputerAccess): boolean {
-    return Number(this.statements.setAccess.run(access, id, 'computer').changes) > 0;
+    return Number(this.statements.setAccess.run(access, id).changes) > 0;
+  }
+
+  /** Whether a device sees the pages agents open here (#551), read each time as `access`: only a computer with Full access. */
+  browser(id: string): boolean {
+    return this.statements.browser.get(id) !== undefined;
+  }
+
+  /** True when the device is a paired computer with Full access and now has this. */
+  setBrowser(id: string, on: boolean): boolean {
+    return Number(this.statements.setBrowser.run(on ? 1 : 0, id).changes) > 0;
   }
 
   /** True when the device was paired and is now revoked. */

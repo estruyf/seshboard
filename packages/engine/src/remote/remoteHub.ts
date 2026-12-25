@@ -460,6 +460,8 @@ export interface RemoteHubOptions {
     grep(folder: string, query: GrepQuery, searchId: string, skip: (path: string) => boolean): Promise<GrepResult>;
   };
   git: SharedGit;
+  /** A picture of the page a session's agent opened, as it is now; null when it has none open. Throws with the reason there is no picture. */
+  agentPage(sessionId: string): Promise<ResultOf<RemoteContract, 'browser.picture'>['picture']>;
   /** Commits every change in the session's checkout, without a terminal; `staged`: whether staged files were seen (`commitAll`). */
   commit(sessionId: string, message: string, staged?: boolean, branch?: string | null): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
   /** Clone from GitHub, as `projects.clonePlan` on the computer (`off` while its setting is off). */
@@ -679,7 +681,7 @@ export class RemoteHub {
       tools: { cloudflare: find('cloudflare') !== null, ngrok: find('ngrok') !== null, tailscale: find('tailscale') !== null },
       problem: this.problem,
       // A computer's row says what it (#551) and its agents (#419) may do here, with the projects to pick from.
-      devices: this.devices.list().map((d) => (d.kind === 'computer' ? { ...d, agents: this.agentAccess.get('in', d.id), access: this.devices.access(d.id) } : d)),
+      devices: this.devices.list().map((d) => (d.kind === 'computer' ? { ...d, agents: this.agentAccess.get('in', d.id), access: this.devices.access(d.id), browser: this.devices.browser(d.id) } : d)),
       agentProjects: this.yourProjects().map((p) => ({ id: projectIdOf(p.root), name: p.name })),
       connections: this.server.list(),
       blocked: this.server.blocked(),
@@ -1406,7 +1408,21 @@ export class RemoteHub {
     if (!this.devices.setAccess(deviceId, access)) throw new RpcError('INVALID_PARAMS', 'Only a computer can have Full access');
     this.log('info', `Remote: ${device.name} now has ${access === 'full' ? 'Full access' : 'access to sessions only'} here`);
     if (access !== 'full') this.server.closeStreams(deviceId);
-    this.server.each((rpc, id) => id === deviceId && rpc.emit('access.changed', { access }));
+    this.accessChanged(deviceId);
+  }
+
+  /** Settings › Remote: whether a computer with Full access also sees the pages agents open here (#551). */
+  setBrowser(deviceId: string, on: boolean): void {
+    const device = this.devices.list().find((d) => d.id === deviceId);
+    if (!device) throw new RpcError('NOT_FOUND', 'No such device');
+    if (!this.devices.setBrowser(deviceId, on)) throw new RpcError('INVALID_PARAMS', 'Only a computer with Full access can see the pages agents open');
+    this.log('info', `Remote: ${device.name} ${on ? 'can now' : 'can no longer'} see the pages agents open here`);
+    this.accessChanged(deviceId);
+  }
+
+  private accessChanged(deviceId: string): void {
+    const now = { access: this.devices.access(deviceId), browser: this.devices.browser(deviceId) };
+    this.server.each((rpc, id) => id === deviceId && rpc.emit('access.changed', now));
     this.statusChanged();
   }
 
@@ -2473,7 +2489,16 @@ export class RemoteHub {
         this.log('info', `Remote: ${device.name} turned ${what === 'triggers' ? 'all triggers' : 'all schedules'} ${on ? 'on' : off === 'hour' ? 'off for 1 hour' : off === 'tomorrow' ? 'off until tomorrow morning' : 'off until turned on'}`);
         return {};
       },
-      'access.get': () => ({ access: this.devices.access(device.id) }),
+      'access.get': () => ({ access: this.devices.access(device.id), browser: this.devices.browser(device.id) }),
+      'browser.picture': async ({ sessionId }) => {
+        if (!this.devices.browser(device.id)) throw new RpcError('FORBIDDEN', `${this.server.computerName()} doesn't show this computer the pages its agents open`);
+        this.checkSession(sessionId);
+        this.log('info', `Remote: ${device.name} looked at the page the agent has open in session ${sessionId}`);
+        const picture = await this.options.agentPage(sessionId);
+        // It was taken away while the picture was made.
+        if (!this.devices.browser(device.id)) throw new RpcError('FORBIDDEN', `${this.server.computerName()} doesn't show this computer the pages its agents open`);
+        return { picture };
+      },
       'servers.list': async ({ sessionId }) => {
         if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
         return { servers: await this.serversOf(sessionId) };

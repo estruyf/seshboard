@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useEngineConnection } from '../engine/useEngine.ts';
+import { moveAgentTabs } from '../components/webPreview/browserAgentTarget.ts';
 import { useDiffComments } from './diffCommentsStore.ts';
 import { popoutSessionMoved } from './popoutsStore.ts';
 import { remoteMoved } from './remoteSelection.ts';
@@ -16,6 +17,7 @@ export function moveSessionState(from: string, to: string): void {
   // Read before the tabs move: a view without its browser panel would close the tabs under the new id.
   const view = readSessionView(from);
   useWebPreview.getState().moveOwner(from, to);
+  moveAgentTabs(from, to);
   writeSessionView(to, view);
   useDiffComments.getState().moveSession(from, to);
 }

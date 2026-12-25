@@ -65,6 +65,8 @@ export const Computer = z.object({
   update: RemoteAppUpdate.nullable().default(null),
   /** What this computer may do there, by that computer's own setting (`REMOTE_FEATURE_ACCESS`), while connected; null before it said, or from an older version. */
   access: z.enum(COMPUTER_ACCESS).nullable().optional(),
+  /** It shows this computer the pages its agents open (`browser.picture`), by its own switch; only with Full access. */
+  browser: z.boolean().optional(),
   /**
    * What it said about agents (#419, `REMOTE_FEATURE_AGENTS_PEER`), kept while it is away: which of this computer's
    * paired devices it is (`deviceId`, null when it doesn't reach this one), what it lets agents here do there (`in`),

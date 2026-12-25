@@ -17,6 +17,18 @@ const agentTabs = new Map<string, string>();
 const currentTabs = new Map<string, string>();
 const agentKey = (sessionId: string, profileId: string | null) => `${sessionId}\0${profileId ?? ''}`;
 
+/** A session went on under another id (/clear), and its tabs with it: the agent's stay the agent's. */
+export function moveAgentTabs(from: string, to: string): void {
+  const current = currentTabs.get(from);
+  if (current) currentTabs.set(to, current);
+  currentTabs.delete(from);
+  for (const [key, id] of agentTabs) {
+    if (!key.startsWith(`${from}\0`)) continue;
+    agentTabs.delete(key);
+    agentTabs.set(to + key.slice(from.length), id);
+  }
+}
+
 /** How long a new tab's page may take to attach. */
 const ATTACH_MS = 5_000;
 
@@ -45,7 +57,8 @@ export async function browserAgentTarget(request: BrowserAgentTargetRequest): Pr
       markAgentOpen(own!);
       store.navigate(own!, request.open);
     } else {
-      const id = store.openTab(sessionId, request.open, { profileId });
+      // Never one of yours on that address: another computer may see and use the agent's tab.
+      const id = store.openTab(sessionId, request.open, { profileId, fresh: true });
       markAgentOpen(id);
       agentTabs.set(key, id);
     }
@@ -54,13 +67,17 @@ export async function browserAgentTarget(request: BrowserAgentTargetRequest): Pr
     useWebPreview.getState().open(sessionId);
   }
   const own = currentTabs.get(sessionId);
-  const tab = tabExists(own) ? useWebPreview.getState().tabs.find((t) => t.id === own) : frontTab(useWebPreview.getState(), sessionId);
+  // Someone who watches from another computer sees only the agent's own tab, never yours.
+  const tab = tabExists(own) ? useWebPreview.getState().tabs.find((t) => t.id === own) : request.watch ? undefined : frontTab(useWebPreview.getState(), sessionId);
   if (!tab) return { contentsId: null, url: null };
   // A click, a key or a script may lead the page elsewhere: what it lands on is the agent's (`markAgentOpen`).
   if (request.acts) markAgentOpen(tab.id);
   let contentsId = previewPage(tab.id)?.contentsId() ?? null;
   // A page dropped to save memory (`livePages`) comes back when its tab is shown.
-  if (contentsId === null && request.ensure) {
+  if (contentsId === null && request.watch) {
+    useWebPreview.getState().wakeTab(tab.id);
+    contentsId = await contentsOf(tab.id);
+  } else if (contentsId === null && request.ensure) {
     useWebPreview.getState().selectTab(tab.id);
     useWebPreview.getState().open(sessionId);
     contentsId = await contentsOf(tab.id);

@@ -114,6 +114,7 @@ export const COMPUTER_METHODS = [
   'git.prReady',
   'git.prChecks',
   'git.prCheckLogs',
+  'browser.picture',
   'projects.clonePlan',
   'projects.clone',
   'projects.cancelClone',

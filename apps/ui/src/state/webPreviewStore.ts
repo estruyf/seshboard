@@ -86,10 +86,12 @@ interface WebPreviewState extends TabsState {
    * Opens `url` (null: an empty tab) for an owner, or shows the tab it has on that address. `favoriteId`: the
    * favourite's own tab, wherever it browsed; `profileId`: the browser profile of a new tab (null: Default). The tab's id.
    */
-  openTab(owner: string, url: string | null, options?: { focus?: boolean; favoriteId?: string | null; profileId?: string | null }): string;
+  openTab(owner: string, url: string | null, options?: { focus?: boolean; favoriteId?: string | null; profileId?: string | null; fresh?: boolean }): string;
   /** A tab becomes a favourite's (shown in its tile), or a plain tab again (null). */
   linkFavorite(id: string, favoriteId: string | null): void;
   selectTab(id: string): void;
+  /** Gives a tab whose page was dropped to save memory its page back, without bringing it to the front. */
+  wakeTab(id: string): void;
   /**
    * Closes a tab. A session's last one leaves a New tab in its open panel (`closePanelTab`, which takes the options);
    * only the panel's own × and its toggle close the panel.
@@ -211,13 +213,14 @@ export const useWebPreview = create<WebPreviewState>()((set, get) => {
     openTab: (owner, url, options = {}) => {
       let id = '';
       tabs((s) => {
-        const result = openTab(s, owner, url, { id: newId(), now: Date.now(), seq: ++seq, focus: options.focus, favoriteId: options.favoriteId, profileId: options.profileId });
+        const result = openTab(s, owner, url, { id: newId(), now: Date.now(), seq: ++seq, focus: options.focus, favoriteId: options.favoriteId, profileId: options.profileId, fresh: options.fresh });
         id = result.id;
         return result.state;
       });
       return id;
     },
     selectTab: (id) => tabs((s) => showTab(s, id, Date.now())),
+    wakeTab: (id) => tabs((s) => updateTab(s, id, { lastShownAt: Date.now() })),
     closeTab: (id, options = {}) => {
       const tab = get().tabs.find((t) => t.id === id);
       if (!tab) return;

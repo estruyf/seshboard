@@ -408,6 +408,10 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     deps.setPrefs({ browserEnabled: true, browserControl: true, browserScripts: false });
     deps.host(sessionId, 'idle');
     if (!(await show())) return 'the stand-in session did not open';
+    // Someone on another computer who looks (#551) gets no page until the agent opened one.
+    const watch = () => deps.run({ sessionId, tool: 'screenshot', args: {}, watch: true });
+    const early = await watch();
+    if (early.error || early.image) return `a look before the agent opened a page: ${early.text || 'a picture'}`;
     const opened = await run('open', { url });
     if (opened.error || !opened.text.includes('Smoke dialog')) return `open: ${opened.text}`;
 
@@ -448,6 +452,12 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
       if (cut) return `${where} is larger than its window`;
       if (await js("!!document.querySelector('[data-current-session]') || !document.querySelector('[data-web-preview-page][data-web-preview-faint]')")) return `${where} was not drawn out of sight`;
     }
+
+    const seen = await watch();
+    if (seen.error || !seen.image || seen.url !== url) return `a look at the hidden page from another computer: ${seen.text || seen.url}`;
+    const wrongSeen = pictureWrong(seen.image.data);
+    if (wrongSeen) return `the picture for another computer ${wrongSeen}`;
+    if (await js("!!document.querySelector('[data-current-session]')")) return 'a look from another computer opened the session';
 
     write('user', 'Check the tenant in the browser.');
     for (const script of ['document.title', 'await fetch("/_api/web")']) {

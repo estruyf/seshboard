@@ -1,0 +1,94 @@
+import { LoaderCircle, RefreshCw, ScanEye, X } from 'lucide-react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { clockTime, shortUrl, type Contract, type RpcClient } from '@seshboard/protocol/client';
+import { useStableCallback } from '../../lib/useStableCallback.ts';
+import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
+import { Button } from '../ui/Button.tsx';
+import { Notice } from '../ui/Notice.tsx';
+import { callComputer } from './callComputer.ts';
+
+interface AgentPagePanelProps {
+  client: RpcClient<Contract>;
+  computerId: string;
+  sessionId: string;
+  /** That computer's name. */
+  name: string;
+  /** It shows its agents' pages now: connected, and not turned off there. */
+  ready: boolean;
+  width: number;
+  onWidth(width: number): void;
+  full: boolean;
+  onFull(full: boolean): void;
+  onClose(): void;
+}
+
+/**
+ * The page the agent of a session on another computer has open there (#551), apart from the session's own Browser, whose
+ * pages run here: a picture, taken when the panel opens and on Refresh. Only looking: a click here does nothing there.
+ */
+export function AgentPagePanel({ client, computerId, sessionId, name, ready, width, onWidth, full, onFull, onClose }: AgentPagePanelProps) {
+  /** The last answer: `page` is null while the agent has none open. */
+  const [shown, setShown] = useState<{ page: { src: string; url: string } | null; at: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const asking = useRef(false);
+  const refresh = useStableCallback(async () => {
+    if (asking.current || !ready) return;
+    asking.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const { picture } = await callComputer(client, computerId, 'browser.picture', { sessionId });
+      setShown({ page: picture && { src: `data:${picture.mimeType};base64,${picture.data}`, url: picture.url }, at: Date.now() });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      asking.current = false;
+      setBusy(false);
+    }
+  });
+  useEffect(() => void refresh(), [ready]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role=menu], [role=dialog], [role=alertdialog]')) return;
+    event.preventDefault();
+    onClose();
+  };
+  const page = shown?.page ?? null;
+  return (
+    <aside aria-label={`The agent's page on ${name}`} tabIndex={-1} onKeyDown={onKeyDown} className={sidePanelClass(full)} style={full ? undefined : { width }} data-agent-page-panel>
+      {!full && <PanelResizeEdge width={width} onWidth={onWidth} label="Agent's page panel width" />}
+      <header className="@container/toolbar flex shrink-0 items-start gap-1 px-3 pt-2.5 pb-2">
+        <ScanEye size={16} aria-hidden className="mt-0.5 mr-1 shrink-0 text-remote" />
+        <div className="grid min-w-0 flex-1">
+          <h2 className="truncate text-ui font-semibold text-text">Agent's page</h2>
+          <span className="truncate text-meta text-muted" data-agent-page-at>
+            {shown ? `From ${clockTime(shown.at, Date.now())}, on ${name}` : `On ${name}`}
+          </span>
+        </div>
+        <Button variant="quiet" size="sm" icon={busy ? <LoaderCircle size={13} aria-hidden className="animate-spin" /> : <RefreshCw size={13} aria-hidden />} aria-busy={busy || undefined} disabled={!ready} onClick={() => void refresh()} data-agent-page-refresh>
+          {busy ? 'Taking a picture…' : 'Refresh'}
+        </Button>
+        <PanelSize full={full} onChange={onFull} />
+        <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label="Close the agent's page" onClick={onClose} data-agent-page-close />
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
+        {!ready && <Notice>{`${name} is not connected.`}</Notice>}
+        {error && (
+          <Notice tone="error" data-agent-page-error>
+            {`No new picture: ${error}`}
+          </Notice>
+        )}
+        {shown && !page && <Notice data-agent-page-empty>The agent has no page open in this session. Refresh once it opened one.</Notice>}
+        {page && (
+          <>
+            <p className="truncate font-mono text-meta text-muted select-text" data-tooltip={page.url} data-agent-page-url>
+              {shortUrl(page.url)}
+            </p>
+            <img src={page.src} alt={`The page the agent has open on ${name}: ${shortUrl(page.url)}`} className="h-auto w-full rounded-lg" data-agent-page-picture />
+          </>
+        )}
+      </div>
+    </aside>
+  );
+}

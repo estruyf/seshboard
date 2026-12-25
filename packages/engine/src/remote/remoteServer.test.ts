@@ -169,6 +169,7 @@ async function setup(options: { backoff?: Backoff; onBlocked?: () => void } = {}
       'app.update.install': () => ({}),
       'app.update.cancel': () => ({}),
       'servers.list': () => ({ servers: [] }),
+      'browser.picture': () => ({ picture: null }),
       'terminals.list': () => ({ terminals: [] }),
       'terminals.open': () => Promise.reject(new RpcError('NOT_FOUND', 'No such session')),
       'terminals.restart': () => Promise.reject(new RpcError('NOT_FOUND', 'This terminal is gone')),

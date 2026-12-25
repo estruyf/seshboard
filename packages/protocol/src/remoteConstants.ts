@@ -321,6 +321,9 @@ export const REMOTE_GREP_LIMIT = 2_000;
 /** In `hello`'s `features`: the `git.*` methods, to pull, commit, push and make a pull request in a session's checkout (#551). */
 export const REMOTE_FEATURE_GIT = 'git';
 
+/** In `hello`'s `features`: `browser.picture`, and `browser` in `access.get`: a picture of the page a session's agent has open (#551). */
+export const REMOTE_FEATURE_AGENT_BROWSER = 'agent.browser';
+
 /**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.

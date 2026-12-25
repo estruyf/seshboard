@@ -22,7 +22,8 @@ import { useTerminalDock, useTerminalFront } from '../terminal/useTerminalDock.t
 import type { TerminalThere } from '../terminal/XTerm.tsx';
 import { useTerminals } from '../../state/terminalsStore.ts';
 import { useHeight } from '../ui/useHeight.ts';
-import { givesGit, givesTerminals, refusesTerminals, whyNotThere } from './terminalThere.ts';
+import { givesAgentPages, givesGit, givesTerminals, refusesTerminals, whyNotThere } from './terminalThere.ts';
+import { AgentPagePanel } from './AgentPagePanel.tsx';
 import { GitButton } from '../git/GitButton.tsx';
 import { givesFiles, type FilesPanelThere } from './filesThere.ts';
 import { FilesPanel } from '../files/FilesPanel.tsx';
@@ -569,7 +570,17 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     version: filesVersion,
     newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }),
   };
-  const right = rightPanel({ changes: changesOpen, ask: ask.open, web: web !== null, files: filesOpen, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
+  // The page its agent has open there. As Files, it stays open while that computer is away, and goes when it is turned off there.
+  const [agentPageAsked, setAgentPageAsked] = useState(false);
+  const agentPageReady = givesAgentPages(computer);
+  const agentPageOpen = agentPageAsked && (agentPageReady || !connected || !computer.access);
+  const showAgentPage = (open: boolean) => {
+    setAgentPageAsked(open);
+    if (!open) return;
+    useRightPanel.getState().setTab(rowId, 'agent-page');
+    uncover();
+  };
+  const right = rightPanel({ 'agent-page': agentPageOpen, changes: changesOpen, ask: ask.open, web: web !== null, files: filesOpen, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
   useTerminalFront(rowId, terminalOnRight, right.tab, pane.active);
   useShownTab(rowId, right.tab);
   /** What the right side shows: nothing beside a terminal that fills the view. */
@@ -592,7 +603,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const sharedFull = useSidePanelFull(rowId);
   const setSharedFull = useCallback((full: boolean) => useRightPanel.getState().setFull(rowId, full), [rowId]);
   // At Full a panel takes the whole session area: the conversation stays mounted, hidden.
-  const conversationHidden = (sharedFull && (showLauncher || rightShown === 'ask')) || (rightShown === 'changes' && changesExpanded) || (rightShown === 'web' && browserOn && web?.full === true) || (rightShown === 'files' && filesState.full);
+  const conversationHidden = (sharedFull && (showLauncher || rightShown === 'ask' || rightShown === 'agent-page')) || (rightShown === 'changes' && changesExpanded) || (rightShown === 'web' && browserOn && web?.full === true) || (rightShown === 'files' && filesState.full);
   const othersOpen = (tool: RailToolId) => right.open.some((tab) => tab !== tool);
   // Docked below or filling the view, the terminal shows in front while it is open.
   const railState = (tool: RailToolId) => (tool === 'terminal' && (!terminalOnRight || terminalMaximized) ? (terminalShown ? 'front' : 'closed') : railToolState(tool, right.open, rightShown));
@@ -614,6 +625,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     if (open) uncover();
     useFilesPanel.getState().setOpen(rowId, open);
   };
+  const toggleAgentPageHere = () => showAgentPage(railStep(railState('agent-page'), othersOpen('agent-page')) !== 'close');
   const webTabs = useTabCount(rowId);
   const railCounts = { changes: changesOpen ? (changes?.files.length ?? 0) : 0, terminal: terminalCount, web: browserOn ? webTabs : 0 };
   const railOrder = usePreferences((s) => s.prefs.railOrder);
@@ -623,6 +635,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     changes: true,
     terminal: terminalAvailable,
     web: browserOn || web !== null || browserAway,
+    agentPage: agentPageReady || agentPageOpen,
     ask: true,
     agents: false,
     commands: false,
@@ -646,7 +659,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       state: railState(tool),
       // `data-remote-changes`: the hook the Changes button had in the header.
       data: { [`data-toggle-${tool}`]: true, ...(tool === 'changes' ? { 'data-remote-changes': true } : {}), ...(tool === 'web' && browserAway ? { 'data-browser-away': true } : {}) },
-      onClick: () => (tool === 'files' ? toggleFilesHere() : tool === 'changes' ? toggleChangesHere() : tool === 'ask' ? toggleAskHere() : tool === 'terminal' ? toggleTerminalPanel(rowId) : toggleWebHere()),
+      onClick: () => (tool === 'files' ? toggleFilesHere() : tool === 'changes' ? toggleChangesHere() : tool === 'ask' ? toggleAskHere() : tool === 'terminal' ? toggleTerminalPanel(rowId) : tool === 'agent-page' ? toggleAgentPageHere() : toggleWebHere()),
     };
   };
   const railItems = useRailItems(railEntries(railAvailable, railHidden, railOrder).map((entry): RailItem => (entry.kind === 'tool' ? railTool(entry.id) : 'divider')));
@@ -668,6 +681,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     closePanelLauncher(rowId);
     useRightPanel.getState().setFull(rowId, false);
     setChangesOpen(false);
+    setAgentPageAsked(false);
     if (ask.open) closeAsk(rowId);
     if (filesOpen) useFilesPanel.getState().setOpen(rowId, false);
     if (web) useWebPreview.getState().hide(rowId);
@@ -1325,6 +1339,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             onClose={() => closeAsk(rowId)}
             disabledReason={connected ? null : `${name} is not connected`}
           />
+        )}
+        {rightShown === 'agent-page' && (
+          <AgentPagePanel key={rowId} client={client} computerId={id} sessionId={session.id} name={name} ready={agentPageReady} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} onClose={() => showAgentPage(false)} />
         )}
         {/* Its pages run on this computer (webPreviewPages.ts), kept under the row's id, so they stay while another tab is in front. */}
         {rightShown === 'web' && web && <WebPreviewPanel sessionId={rowId} web={web} offers={offers} width={panelWidth} onWidth={setRightWidth} />}
