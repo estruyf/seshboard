@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseRemoteDrafts, remoteNewDraftKey, remoteSessionDraftKey, withRemoteDraft } from './remoteDrafts.ts';
+import { draftAfterSend, parseRemoteDrafts, remoteNewDraftKey, remoteSessionDraftKey, withRemoteDraft } from './remoteDrafts.ts';
 
 const fill = { prompt: { id: 'p1', name: 'Review', scope: { kind: 'global' as const } }, text: 'Review {{pr}}', values: {}, displays: {} };
 
@@ -23,5 +23,13 @@ describe('remote drafts', () => {
     expect(parseRemoteDrafts('not json')).toEqual({});
     expect(parseRemoteDrafts('[1]')).toEqual({});
     expect(parseRemoteDrafts(null)).toEqual({});
+  });
+
+  it('keeps what you typed while the message was on its way', () => {
+    expect(draftAfterSend('Check the tests', 'Check the tests')).toBe('');
+    expect(draftAfterSend('Check the tests\nand the form', 'Check the tests')).toBe('and the form');
+    expect(draftAfterSend('Focus on the form', 'Check the tests')).toBe('Focus on the form');
+    // Only an image or a saved prompt was sent.
+    expect(draftAfterSend('Next', '')).toBe('Next');
   });
 });

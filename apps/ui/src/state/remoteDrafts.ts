@@ -82,6 +82,9 @@ export function saveRemoteDraft(key: string, draft: RemoteDraft): void {
 
 export const clearRemoteDraft = (key: string) => saveRemoteDraft(key, { text: '' });
 
+/** What stays in the box once `sent` arrived there: the box is open meanwhile, so what you typed since is kept. */
+export const draftAfterSend = (now: string, sent: string): string => (now.startsWith(sent) ? now.slice(sent.length).trimStart() : now);
+
 /**
  * New session from selection, for another computer: the prompt its New session's box takes (after what it holds), once
  * New session shows that computer.
