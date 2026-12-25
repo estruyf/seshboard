@@ -463,7 +463,7 @@ export interface RemoteHubOptions {
   /** A picture of the page a session's agent opened, as it is now; null when it has none open. Throws with the reason there is no picture. */
   agentPage(sessionId: string): Promise<ResultOf<RemoteContract, 'browser.picture'>['picture']>;
   /** Commits every change in the session's checkout, without a terminal; `staged`: whether staged files were seen (`commitAll`). */
-  commit(sessionId: string, message: string, staged?: boolean): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
+  commit(sessionId: string, message: string, staged?: boolean, branch?: string | null): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
   /** Clone from GitHub, as `projects.clonePlan` on the computer (`off` while its setting is off). */
   clonePlan(url: string, name: string | undefined): Promise<ClonePlan>;
   /** Starts a clone, as `projects.clone` on the computer; its progress goes to `onProgress` too. */
@@ -2566,9 +2566,9 @@ export class RemoteHub {
         else this.visible.delete(phone);
         return {};
       },
-      'changes.commit': async ({ sessionId, message, staged }) => {
+      'changes.commit': async ({ sessionId, message, staged, branch }) => {
         this.checkSession(sessionId);
-        const result = await this.options.commit(sessionId, message, staged);
+        const result = await this.options.commit(sessionId, message, staged, branch);
         if (result.ok) this.log('info', `Remote: ${device.name} committed ${result.sha.slice(0, 7)} in session ${sessionId}`);
         return result;
       },
