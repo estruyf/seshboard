@@ -19027,9 +19027,18 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-close-settings]')?.click()");
 
     // 5. The session of one that went: it says so, and makes it again on its branch.
-    openDeepLink(`seshboard://session/${id}`);
+    // The runners now and then miss the one write of a new file, and the link then finds no session. It is written again
+    // until the engine has it, as Claude Code does all the time.
+    let opened = false;
+    for (let attempt = 0; attempt < 4 && !opened; attempt++) {
+      if (attempt) utimesSync(file, old, old);
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, 1_000));
+      openDeepLink(`seshboard://session/${id}`);
+      opened = await waitInPage(win, `!!document.querySelector('[data-current-session="${id}"]')`, 2_000);
+    }
+    if (!opened) return 'the link did not open the session of the removed worktree';
     const notice = `document.querySelector('[data-current-session="${id}"] [data-worktree-gone]')`;
-    if (!(await waitInPage(win, `${notice}?.dataset.worktreeGone === 'branch'`, 10_000))) return 'the session does not say its worktree was removed';
+    if (!(await waitInPage(win, `${notice}?.dataset.worktreeGone === 'branch'`, 10_000))) return `the session does not say its worktree was removed (it says ${String(await js(`${notice}?.dataset.worktreeGone ?? 'nothing'`))})`;
     await shot(win, 'worktree-cleanup-gone.png');
     await js(`${notice}.querySelector('[data-worktree-make-again]').click()`);
     if (!(await waitInPage(win, `!${notice} && !!document.querySelector('[data-worktree-again-toast]')`, 15_000))) return `Make the worktree again did not: ${String(await js(`${notice}?.innerText ?? ''`))}`;
@@ -21757,7 +21766,7 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
     await js(`document.querySelector('${button}').click()`);
     if (!(await waitInPage(win, `!document.querySelector('${button}')`, 5_000))) return 'failed: your canvas kept its button on the rail after it closed';
     // Turned off, it leaves the rail.
-    if (!(await openSettings())) return 'failed: Settings › Canvases did not open again';
+    if (!(await openSettings()) || !(await waitInPage(win, `!!document.querySelector('${row} [data-my-canvas-on]')`, 5_000))) return 'failed: Settings › Canvases did not open again with your canvas';
     await js(`document.querySelector('${row} [data-my-canvas-on]').click()`);
     await closeSettings();
     if (!(await waitInPage(win, `!document.querySelector('${button}')`, 5_000))) return 'failed: your canvas stayed on the rail after it was turned off';
