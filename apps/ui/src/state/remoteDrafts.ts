@@ -92,6 +92,9 @@ export function moveRemoteDraft(from: RemoteRef, to: RemoteRef): void {
   clearRemoteDraft(old);
 }
 
+/** What stays in the box once `sent` arrived there: the box is open meanwhile, so what you typed since is kept. */
+export const draftAfterSend = (now: string, sent: string): string => (now.startsWith(sent) ? now.slice(sent.length).trimStart() : now);
+
 /**
  * New session from selection, for another computer: the prompt its New session's box takes (after what it holds), once
  * New session shows that computer.
