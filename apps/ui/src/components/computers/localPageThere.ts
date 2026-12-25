@@ -53,8 +53,10 @@ export async function forwardPage({ client, computer, sessionId }: SessionThere,
     const port = portOf(page);
     // Asked first: a link to a page nothing serves opens no ports here.
     const running = (await client.call('computers.servers', params)).servers.some((s) => s.port === port);
-    if (!running) return cannot(`No dev server on port ${port} is running in this session.`);
-    const here = pageHere(page, (await client.call('computers.forward', params)).servers);
+    const forwarded = running ? (await client.call('computers.forward', params)).servers : [];
+    // It can have stopped since it was asked for.
+    if (!forwarded.some((s) => s.port === port)) return cannot(`No dev server on port ${port} is running in this session.`);
+    const here = pageHere(page, forwarded);
     if (!here) return cannot(`Its dev server on port ${port} is running, but no port could be opened for it on this computer.`);
     if (portOf(here) !== port) toast(`Opened on port ${portOf(here)} here`, { icon: 'computer', body: `Port ${port} is taken on this computer. If the page asks localhost:${port} for something, this computer answers and not ${name}.`, durationMs: 12_000, data: { 'data-page-other-port': true } });
     return here;
