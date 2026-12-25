@@ -6,6 +6,9 @@ import { toast } from './toastStore.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { useComputers } from './computersStore.ts';
 import { doneKey } from './remoteRows.ts';
+import { remoteMoved } from './remoteSelection.ts';
+import { moveSessionState } from './sessionMoved.ts';
+import { useSessions } from './sessionsStore.ts';
 
 /**
  * Mirrors the paired computers and the session list of each connected one, for the dock and the Computer view. After
@@ -43,8 +46,17 @@ export function useComputersSync(): void {
     const offs = [
       client.on('computers.changed', setStatus),
       // The engine checked it against the remote contract (`computerData.ts`).
-      client.on('computers.event', ({ computerId, name, payload }) => {
+      client.on('computers.event', (event) => {
+        const { computerId, name, payload } = event;
         if (name === 'sessions.changed') store().setList(computerId, payload as unknown as RemoteSessions);
+        // /clear there: its pane and panels follow, once the list here has the new session to show.
+        remoteMoved(event, (from, to) => {
+          const follow = () => {
+            useSessions.getState().followSession(from, to);
+            moveSessionState(from, to);
+          };
+          void callComputer(client, computerId, 'sessions.list', {}).then((list) => (store().setList(computerId, list), follow()), follow);
+        });
       }),
     ];
     void client.call('computers.status', {}).then(setStatus, () => {});

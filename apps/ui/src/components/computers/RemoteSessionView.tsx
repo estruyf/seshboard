@@ -643,6 +643,12 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       />
     </Suspense>
   );
+  // In reading mode and a companion's thread links go to the system browser; a localhost one is still on that computer.
+  const openLinkOutside = (event: ReactMouseEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.button !== 0) return;
+    const href = (event.target as HTMLElement).closest('a[href]')?.getAttribute('href') ?? '';
+    if (openThere(href, (url) => void window.open(url, '_blank'))) event.preventDefault();
+  };
   // A visual's `sendPrompt` and `openLink`, as Quote and a link in the text do: this session's box, and the browser here.
   const visualHost = useMemo<VisualHost>(
     () => ({
@@ -1095,7 +1101,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         {inDetailed && loaded && detailed!.showChat && <NewsPill scroller={scroller} rowPlace={rowPlace} room={find.query === null ? 0 : FIND_ROOM} />}
         </div>
         {remember.overlay}
-        {readingReply && createPortal(<ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected ? askBackend : null, newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }) }} />, document.body)}
+        {readingReply && createPortal(<div className="contents" onClick={openLinkOutside}><ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected ? askBackend : null, newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }) }} /></div>, document.body)}
 
         <div className={`relative mx-auto w-full max-w-4xl shrink-0 grid-cols-[minmax(0,1fr)] gap-2 px-6 pb-3 @max-[860px]:px-4 ${terminalMaximized ? 'hidden' : 'grid'}`} data-composer-area>
           <div className="composer-fade absolute inset-x-0 bottom-full" aria-hidden data-composer-fade />
@@ -1164,12 +1170,16 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         </div>
         {!conversationHidden && !terminalMaximized && detailed?.pane && (
           <RemoteCardHandlers client={client} computerId={id} companionId={companion!.id}>
-            {detailed.pane}
+            <div className="contents" onClick={openLinkOutside}>
+              {detailed.pane}
+            </div>
           </RemoteCardHandlers>
         )}
         {!conversationHidden && !terminalMaximized && detailed?.view && (
           <RemoteCardHandlers client={client} computerId={id} companionId={companion!.id}>
-            {detailed.view}
+            <div className="contents" onClick={openLinkOutside}>
+              {detailed.view}
+            </div>
           </RemoteCardHandlers>
         )}
         </SimpleChatContext.Provider>

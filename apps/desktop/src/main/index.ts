@@ -8031,6 +8031,10 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-remote-session] [data-web-preview] [data-browser-new-tab]')?.click()");
     if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview-offer]')?.innerText.includes('npm run docs')", 8_000))) return 'an empty tab of a remote session does not list its dev server';
     await shot(win, 'computers-dev-server-offer.png');
+    // The link opened its port here: it can be closed again, and a click on the server opens another.
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview-close-ports]')", 8_000))) return 'an empty tab of a remote session does not offer to close the ports here';
+    await click('[data-remote-session] [data-web-preview-close-ports]');
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-session] [data-web-preview-close-ports]')", 5_000))) return 'the ports of a remote session here did not close';
     await click('[data-remote-session] [data-web-preview-offer]');
     if (!(await waitInPage(win, `!document.querySelector('[data-remote-session] [data-web-preview-empty]') && (${page}).includes('localhost')`, 10_000))) return 'the dev server in an empty tab did not open';
     if (!(await loaded('Home'))) return 'the dev server opened from an empty tab did not load';
