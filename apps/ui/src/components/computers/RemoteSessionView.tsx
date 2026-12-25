@@ -6,7 +6,7 @@ import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsi
 import { agentName, apiRetryLine, triggerOriginOf, type Computer, type Contract, type GitChanges, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, modKey, shortcutGlyphs } from '../../lib/shortcuts.ts';
-import { clearRemoteDraft, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
+import { draftAfterSend, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useMidTurnReplies } from '../../state/midTurnReplies.ts';
 import { askThrough, closeAsk, newAskThread, openAskThrough, pickAskThread, retryAskThrough, useAsk, useSessionAsk, type AskBackend } from '../../state/askStore.ts';
@@ -1495,6 +1495,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
   const escapeStop = useEscapeStop(working && connected, onStop);
   const send = (mode: SendMode = whileWorking) => {
     const sentFill = fillState;
+    const sentDraft = draft;
     const text = savedPrompts.message();
     if (text === null) return;
     if ((!text && !attachedOnly) || sending || attachments.reading || !connected) return;
@@ -1512,11 +1513,11 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
           if (hint) onSent();
           // Also when you went to another session while it was sending.
           // A queued message needs no toast: it shows in Up next, right above the box (#372).
-          clearRemoteDraft(draftKey);
-          setDraft('');
+          saveRemoteDraft(draftKey, { text: draftAfterSend(loadRemoteDraft(draftKey).text, sentDraft) });
+          setDraft((now) => draftAfterSend(now, sentDraft));
           savedPrompts.sent(sentFill);
           quoting?.sent();
-          attachments.clear();
+          attachments.items.forEach((item) => attachments.remove(item.id));
         },
         (e: Error) => toast(e.message),
       )
