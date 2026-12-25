@@ -54,6 +54,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **What you type while a message goes to another computer stays.** The message box there emptied itself once the message arrived, also of what you typed or attached since.
 - **A session you start quickly also adds its folder to your projects.** When you pressed Start before New session had looked at the folder, the folder wasn't added.
 - **Add to my sessions shows your name on the other computer too.** Its sidebar now names your device on that session, as it does for one you started there. **Remove from my sessions** takes the name off again. Both computers need this version, and the other one has to be connected.
 - **`sesh .` works again after the rename.** The shell commands that Switchboard installed still opened Switchboard.app, and Settings said they belonged to another program. **Settings › General › Shell command** now offers to update them so they open Seshboard.
