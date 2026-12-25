@@ -21452,7 +21452,8 @@ async function runModsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const text = (selector: string) => `(document.querySelector('${selector}')?.innerText ?? '')`;
   engine.sendStanding({ type: 'smokeMods' });
-  if (!(await until(() => existsSync(spec.out), 45_000))) return 'failed: the engine never started the mods session';
+  // The file is there a moment before what is in it.
+  if (!(await until(() => existsSync(spec.out) && readFileSync(spec.out, 'utf8') !== '', 45_000))) return 'failed: the engine never started the mods session';
   const started = JSON.parse(readFileSync(spec.out, 'utf8')) as { sessionId?: string; supported?: boolean; error?: string };
   if (started.error || !started.sessionId) return `failed: starting the mods session: ${started.error ?? 'no session id'}`;
   if (!started.supported) return "ok: skipped, this Claude Code doesn't report ui_surface_v1 (no mod support)";
