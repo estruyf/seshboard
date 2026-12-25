@@ -140,10 +140,14 @@ function withList(s: TerminalsState, list: TerminalInfo[], replaced: (terminal: 
   return { terminals: new Map(all.map((t) => [t.id, t])), runs: trackRuns(s.runs, s.terminals, all, Date.now()) };
 }
 
-/** The session on another computer in a pane, when its terminals can be used from here: its panel is kept under its row's id. */
+/**
+ * The session on another computer in a pane, when its terminals can be used from here: its panel is kept under its row's
+ * id. Not a companion's chat, whose folder is the companion's own.
+ */
 export function terminalOwnerThere(selectedId: string | null): string | null {
   const there = selectedId ? parseRemoteRowId(selectedId) : null;
-  return there && useTerminals.getState().loadedThere.has(there.computerId) ? selectedId : null;
+  if (!there || !useTerminals.getState().loadedThere.has(there.computerId)) return null;
+  return useComputers.getState().lists.get(there.computerId)?.companions?.some((c) => c.sessionId === there.sessionId) ? null : selectedId;
 }
 
 /**

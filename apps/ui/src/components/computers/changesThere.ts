@@ -24,6 +24,22 @@ export function stagedCommits() {
   };
 }
 
+/** Passes on only the newest question's answer, so a slow one never comes over what was asked after it. */
+export function newestAnswer() {
+  let asked = 0;
+  return {
+    /** The one on its way doesn't count any more. */
+    drop: () => void asked++,
+    ask: <T>(answer: Promise<T>, got: (result: T) => void, failed: (error: Error) => void): void => {
+      const mine = ++asked;
+      void answer.then(
+        (result) => mine === asked && got(result),
+        (error: Error) => mine === asked && failed(error),
+      );
+    },
+  };
+}
+
 /** What Commit takes there, under the message. */
 export const commitNote = (computer: Access): string =>
   knowsStaged(computer) ? `Commits what is staged on ${computer.name}, or every change when nothing is. It doesn’t push.` : `Commits every change on ${computer.name}. It doesn’t push.`;

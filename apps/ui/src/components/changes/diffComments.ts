@@ -106,6 +106,15 @@ export function reviewSummary(comments: readonly Pick<DiffComment, 'path'>[]): s
   return `${count(comments.length, 'comment', 'comments')} on ${count(files, 'file', 'files')}`;
 }
 
+/** A path from the top of the checkout as one from `folder` in it: `apps/ui/src/a.ts` from `apps/web` is `../ui/src/a.ts`. */
+export function fromFolder(path: string, folder: string): string {
+  const from = folder.split('/').filter(Boolean);
+  const to = path.split('/');
+  let same = 0;
+  while (same < from.length && from[same] === to[same]) same++;
+  return [...from.slice(same).map(() => '..'), ...to.slice(same)].join('/');
+}
+
 /**
  * What Submit puts in the message box: a short prompt, and every comment in one text item (one chip per comment
  * would run into the box's limit of chips), each with its file, its lines and the code it quotes. `pathFor` writes a
