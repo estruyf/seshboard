@@ -182,6 +182,18 @@ describe('Streams between computers', () => {
     expect(opened).toBe(0);
   });
 
+  it('refuses a paired computer that asks for one without being connected', async () => {
+    let opened = 0;
+    const env = await computers(async () => (opened++, new PassThrough()));
+    env.link.stop();
+    await until(() => env.server.list().length === 0);
+    const { ws, session } = await handshake(env.port, 'stream', env.key, env.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN);
+    const answer = new Promise<Buffer>((resolve) => ws.once('message', resolve));
+    ws.send(session!.send.encrypt(new TextEncoder().encode('{}')));
+    expect(JSON.parse(new TextDecoder().decode(session!.receive.decrypt(await answer)))).toMatchObject({ error: { code: 'UNAVAILABLE' } });
+    expect(opened).toBe(0);
+  });
+
   it('never tries a computer that does not take them, so its address does not wait there', async () => {
     const { link, logs, server } = await computers(null);
     const before = logs.length;
