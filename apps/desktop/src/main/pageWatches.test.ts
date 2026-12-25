@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserToolResult } from '@seshboard/protocol/bridge';
 import { PageDebuggers } from './pageDebugger.ts';
 import type { StreamedPage } from './pageStream.ts';
-import { NOT_DRAWN, PageWatches } from './pageWatches.ts';
+import { CRASHED, NOT_DRAWN, PageWatches } from './pageWatches.ts';
 
 /** A page that gives a picture when a stream starts, as Chromium does, and at each `change` while one runs. */
 function fakePage(url: string, draws = true) {
   let attached = false;
   let casting = false;
   let shown = 0;
+  const state = { crashed: false };
   const devtools = Object.assign(new EventEmitter(), {
     isAttached: () => attached,
     attach: () => void (attached = true),
@@ -21,7 +22,7 @@ function fakePage(url: string, draws = true) {
     },
   });
   const change = () => void (casting && devtools.emit('message', {}, 'Page.screencastFrame', { data: `${url} ${++shown}`, sessionId: shown, metadata: { deviceWidth: 800, deviceHeight: 600 } }));
-  return { page: { url, isDestroyed: () => false, debugger: devtools } as unknown as StreamedPage & { url: string }, change, devtools, casting: () => casting };
+  return { page: { url, isDestroyed: () => false, isCrashed: () => state.crashed, debugger: devtools } as unknown as StreamedPage & { url: string }, change, devtools, state, casting: () => casting };
 }
 
 const setup = (first: { page: StreamedPage } | BrowserToolResult) => {
@@ -83,6 +84,16 @@ describe('PageWatches', () => {
     const inspected = fakePage('https://inspected/');
     inspected.devtools.attach();
     expect(await setup(inspected).next(0)).toMatchObject({ error: true, text: expect.stringContaining('developer tools') });
+  });
+
+  it('says when the page crashed, and goes on once it is loaded again', async () => {
+    const a = fakePage('https://a/');
+    const { next } = setup(a);
+    await next(0);
+    a.state.crashed = true;
+    expect(await next(1, 2_200)).toMatchObject({ frame: 2, error: true, text: CRASHED });
+    a.state.crashed = false;
+    expect(await next(2, 2_200)).toMatchObject({ frame: 3, image: { data: 'https://a/ 2' } });
   });
 
   it('stops when nobody asks any more, and a new watcher right after that keeps its pictures', async () => {

@@ -124,7 +124,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -224,7 +224,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     sessionFolder: () => options.folder ?? null,
     ...(options.takenIdleMs ? { takenIdleMs: options.takenIdleMs } : {}),
     // No scratchpads: the tests of `sessionFiles.ts` cover them.
-    scratchpadRoots: async () => [],
+    scratchpadRoots: async () => (options.scratchpads ? [options.scratchpads] : []),
     terminals: Array.isArray(options.terminals) ? ({ list: () => options.terminals } as unknown as SharedTerminals) : options.terminals,
     watchTranscript: (sessionId, listener) => (watching.add(sessionId), transcriptListeners.set(sessionId, listener), () => void watching.delete(sessionId)),
     send: async (_id, text, _mode, images) => (sent.push(text), sentImages.push(images), { messageUuid: 'm1', queued: false }),
@@ -331,6 +331,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
     agentMessage: async (sessionId, text) => void calls.push(`agent message to ${sessionId}: ${text}`),
     followedSession: (id) => options.followed?.[id] ?? id,
+    earlierSessions: (id) => Object.keys(options.followed ?? {}).filter((from) => options.followed![from] === id),
     lastReply: async () => 'myapp://auth/callback',
     ...(options.links ? { links: () => options.links! } : {}),
     pairBack: async (link) => (calls.push(`pair back ${link}`), link !== 'known'),
@@ -356,9 +357,14 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       options.changesRead?.();
       return list;
     },
+    changesNow: async (cwd) => {
+      const list = await listChanges(cwd, 'uncommitted');
+      options.changesRead?.();
+      return list;
+    },
     diff: async (_id, path) => fileDiff(repo, 'uncommitted', path),
-    stage: async (_id, paths, staged) => stage(repo, paths, staged),
-    revert: async (_id, paths) => void (await revert(repo, paths)).untracked.forEach((path) => rmSync(path)),
+    stage: async (cwd, paths, staged) => stage(cwd, paths, staged),
+    revert: async (cwd, paths) => void (await revert(cwd, paths)).untracked.forEach((path) => rmSync(path)),
     commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
     agentPage: async (sessionId) => {
       calls.push(`agentPage ${sessionId}`);
@@ -1183,7 +1189,11 @@ describe('Remote hub', () => {
     cleanups.push(() => (site.closeAllConnections(), site.close()));
     const sitePort = (site.address() as AddressInfo).port;
     const terminals = [{ id: 't', sessionId: SESSION, kind: 'shell', title: 'npm run dev', cwd: ROOT, pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: 1, urls: [`http://localhost:${sitePort}/`] }] as TerminalInfo[];
-    const { hub, port, on, late, dir: logs } = await setup({ terminals });
+    const cleared = '33333333-3333-4333-8333-333333333333';
+    const host = { sessionId: cleared, cwd: ROOT, state: 'idle', model: null, effort: null, permissionMode: 'default', profileId: null, backgroundTasks: [{ taskId: 'b1', type: 'local_bash', description: 'npm run dev in the background', startedAt: 1 }] } as unknown as SessionHostInfo;
+    const scratchpads = mkdtempSync(join(tmpdir(), 'seshboard-scratchpads-'));
+    cleanups.push(() => rmSync(scratchpads, { recursive: true, force: true }));
+    const { hub, port, on, late, dir: logs } = await setup({ terminals, scratchpads, hosts: [host], followed: { [SESSION]: cleared } });
     const events: Array<{ name: string; payload: unknown }> = [];
     await on();
     // Remote's own port is never offered, whatever printed it.
@@ -1224,13 +1234,18 @@ describe('Remote hub', () => {
     hub.setAccess(device, 'full');
     await until(() => here.status().computers[0]?.access === 'full');
     const again = new URL((await here.forward(id, SESSION))[0]!.localUrl!);
-    const cleared = '33333333-3333-4333-8333-333333333333';
     terminals[0]!.sessionId = cleared;
     late.push(summary(cleared, true));
     hub.sessionIdChanged(SESSION, cleared);
     await until(() => events.some((e) => e.name === 'session.idChanged'));
     expect((await here.servers(id, cleared)).map((s) => s.localUrl)).toEqual([again.href]);
     expect(await (await fetch(again)).text()).toBe(`hello ${again.host}`);
+    // Started by a background command, it still prints under the id the session had.
+    terminals[0]!.exitCode = 0;
+    const tasks = join(scratchpads, 'claude', '-work-web', SESSION, 'tasks');
+    mkdirSync(tasks, { recursive: true });
+    writeFileSync(join(tasks, 'b1.output'), `http://localhost:${sitePort}/`);
+    expect((await here.servers(id, cleared)).map((s) => [s.title, s.localUrl])).toEqual([['npm run dev in the background', again.href]]);
     here.forget(id);
     await expect.poll(() => refusal(Number(again.port))).toBe('ECONNREFUSED');
   });
@@ -1239,6 +1254,7 @@ describe('Remote hub', () => {
     const options: Parameters<typeof setup>[0] = {};
     const { hub, port, on, repo, dir: logs } = await setup(options);
     await on();
+    options.folder = repo;
     const { here, id, device } = await pairComputerHere(hub, port, () => {});
     type Listed = { path: string; staged: boolean; additions: number; deletions: number };
     const list = async () => (await here.call(id, 'changes.get', { sessionId: SESSION })) as { files: Listed[]; folder?: string };
@@ -1283,8 +1299,6 @@ describe('Remote hub', () => {
     expect(await files()).toEqual([]);
 
     // Where the session works in the checkout, for the paths in review comments.
-    expect((await list()).folder).toBeUndefined();
-    options.folder = repo;
     expect((await list()).folder).toBe('');
     mkdirSync(join(repo, 'apps', 'ui'), { recursive: true });
     options.folder = join(repo, 'apps', 'ui');

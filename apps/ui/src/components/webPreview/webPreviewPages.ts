@@ -72,7 +72,8 @@ const ERR_ABORTED = -3;
 const NOTE_MS = 300;
 
 /** Where a page goes while its slot isn't on show: still running, out of sight. */
-const PARKED = { left: '-100000px', top: '0px', width: '800px', height: '600px' };
+// Never larger than the window: Chromium draws only the part in it, so a small one's picture would be cut off (`draw`).
+const PARKED = { left: '-100000px', top: '0px', width: 'min(800px, 100vw)', height: 'min(600px, 100vh)' };
 
 export const usePreviewPages = create<{ pages: ReadonlyMap<string, PageState> }>()(() => ({ pages: new Map() }));
 

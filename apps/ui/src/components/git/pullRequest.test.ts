@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PR_BODY_LIMIT, type PrDraft } from '@seshboard/protocol/client';
-import { commitList, counterText, defaultSource, defaultTitle, draftProblem, noticeFor, overLimit, pushLine, readableBranch, saveDraft, savedDraft, sourceLabel, sourceText, statsText } from './pullRequest.ts';
+import { commitList, counterText, defaultSource, defaultTitle, draftProblem, droppedError, noticeFor, overLimit, pushLine, readableBranch, saveDraft, savedDraft, sourceLabel, sourceText, statsText } from './pullRequest.ts';
 
 const draft = (patch: Partial<PrDraft> = {}): PrDraft => ({
   path: '/work/app',
@@ -81,6 +81,14 @@ describe('footer and header', () => {
     expect(pushLine(draft({ ahead: 0, hasUpstream: false }))).toBe('Publishes feat/sessions-archive to origin first');
     expect(statsText(draft())).toBe('3 commits · 9 files');
     expect(statsText(draft({ commits: ['a'], files: 1 }))).toBe('1 commit · 1 file');
+  });
+});
+
+describe('droppedError', () => {
+  it('is said only while one is being created and the connection is gone', () => {
+    expect(droppedError(true, true)).toBeNull();
+    expect(droppedError(false, false)).toBeNull();
+    expect(droppedError(false, true)?.message).toContain('Look on GitHub before you try again');
   });
 });
 

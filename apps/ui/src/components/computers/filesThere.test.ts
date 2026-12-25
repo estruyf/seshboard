@@ -18,6 +18,9 @@ describe('the files of another computer', () => {
 
   it('are asked for by a path from the session’s folder', () => {
     expect(pathThere('/src/a.ts')).toBe('src/a.ts');
+    // A folder of the project called `~`, never the home folder there.
+    expect(pathThere('/~/a.ts')).toBe('./~/a.ts');
+    expect(pathThere('/src/~/a.ts')).toBe('src/~/a.ts');
     // What the panel shows as its folder is empty.
     expect(insideFolder('/src/a.ts', '')).toBe('src/a.ts');
   });

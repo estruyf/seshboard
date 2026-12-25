@@ -30,7 +30,7 @@ import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import { checksLine, checkTime, checkTitle, failedChecks, fixChecksDraft, MAX_FIX_CHECKS, MENU_CHECKS } from './checks.ts';
 import { promptWithContext } from '../composer/contextItems.ts';
 import { CommitDialog } from './CommitDialog.tsx';
-import { gitHere, gitThere, keepsStatus, type GitThere } from './gitCalls.ts';
+import { checksOfNow, gitHere, gitThere, keepsStatus, type GitThere } from './gitCalls.ts';
 import { gitSummary, planGit, showsViewPr, STEP_LABEL, stepCount, type GitStep, FORK_READ_ONLY } from './gitPlan.ts';
 import { PullRequestDialog, type CreatedPr } from './PullRequestDialog.tsx';
 import { ariaKeysFor, formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
@@ -213,7 +213,7 @@ export function GitButton({
   const readChecksAfterPush = () => {
     expectUntil.current = Date.now() + THERE_AFTER_PUSH_MS;
     git?.call('git.prChecks', { afterPush: true }).then(
-      (result) => (result.checks?.pr.number ?? openPrNumber) === openPrNow.current && setChecks(result.checks),
+      (result) => checksOfNow(result.checks?.pr.number ?? null, openPrNumber, openPrNow.current) && setChecks(result.checks),
       () => {},
     );
   };
@@ -245,10 +245,19 @@ export function GitButton({
   };
   /** A git command that runs in a terminal tab: shows the tab, and gives its id here. */
   const inTerminal = async (started: Promise<{ terminalId: string }>) => {
-    const id = git!.terminal((await started).terminalId);
+    const { terminalId } = await started.catch((error: unknown) => {
+      // Another branch is checked out than the button shows: read it again.
+      if ((error as { code?: string }).code === 'CHANGED') setVersion((v) => v + 1);
+      throw error;
+    });
+    const id = git!.terminal(terminalId);
     openTerminal(id);
     return id;
   };
+  /** What the button showed when you clicked: a step for another branch or folder than that is refused. */
+  const seen = status ? { path: status.path, branch: status.branch } : undefined;
+  const commit = (message: string) =>
+    inTerminal(there ? there.commits([], (staged) => git!.call('git.commit', { message, seen, ...(staged ? { staged } : {}) })) : git!.call('git.commit', { message, seen }));
   /** Shows why a git step failed: a toast (the button's tooltip alone is easy to miss), and the tooltip keeps it until the next try. */
   const fail = (what: string, e: unknown) => {
     const message = `Couldn't ${what}: ${e instanceof Error ? e.message : String(e)}`;
@@ -267,10 +276,10 @@ export function GitButton({
         // would have the model read the whole conversation again.
         setWriting(true);
         const { message } = await git.call('git.commitMessage', {}).finally(() => setWriting(false));
-        await inTerminal(git.call('git.commit', { message }));
+        await commit(message);
         return;
       }
-      await inTerminal(git.call('git.sync', { action: step }));
+      await inTerminal(git.call('git.sync', { action: step, seen }));
     } catch (e) {
       fail(STEP_LABEL[step].toLowerCase(), e);
     } finally {
@@ -362,11 +371,16 @@ export function GitButton({
   const pullThenRetry = async () => {
     if (!git) return;
     try {
-      const terminalId = await inTerminal(git.call('git.sync', { action: 'pull' }));
+      const terminalId = await inTerminal(git.call('git.sync', { action: 'pull', seen }));
       if ((await waitForExit(terminalId, 10 * 60_000)) && useTerminals.getState().terminals.get(terminalId)?.exitCode === 0) setCreatingPr(true);
     } catch (e) {
       fail('pull', e);
     }
+  };
+  // Read again: it may have closed because another branch is checked out now.
+  const closePr = () => {
+    setCreatingPr(false);
+    setVersion((v) => v + 1);
   };
   const markReady = async () => {
     if (!git || !openPr) return;
@@ -564,13 +578,13 @@ export function GitButton({
           files={status.uncommitted}
           onCommit={async (message) => {
             if (!git) throw new Error(away ?? 'Not connected to the engine');
-            await inTerminal(git.call('git.commit', { message }));
+            await commit(message);
           }}
           onClose={() => setCommitting(false)}
         />
       )}
       {creatingPr && (
-        <PullRequestDialog sessionId={sessionId} cwd={cwd} git={git} there={there} projectBase={projectBase} onClose={() => setCreatingPr(false)} onCreated={created} onPullFirst={() => void pullThenRetry()} />
+        <PullRequestDialog sessionId={sessionId} cwd={cwd} git={git} there={there} projectBase={projectBase} onClose={closePr} onCreated={created} onPullFirst={() => void pullThenRetry()} />
       )}
     </div>
   );

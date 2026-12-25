@@ -2,6 +2,7 @@ import type { DebuggedPage, PageDebuggers } from './pageDebugger.ts';
 
 /** The slice of a page's `WebContents` this needs. */
 export interface StreamedPage extends DebuggedPage {
+  isCrashed(): boolean;
   readonly debugger: DebuggedPage['debugger'] & {
     sendCommand(method: string, params?: object): Promise<unknown>;
     on(event: 'message', listener: (event: unknown, method: string, params: unknown) => void): unknown;
