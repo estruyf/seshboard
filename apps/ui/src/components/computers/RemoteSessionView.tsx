@@ -48,7 +48,8 @@ import { AskPanel } from '../ask/AskPanel.tsx';
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
 import { catchUpShow } from '../catchUp/catchUpModel.ts';
 import { turnKey, useCatchUp } from '../../state/catchUpStore.ts';
-import { ChangesPanel, useChangesLayout, type ChangesThere } from '../changes/ChangesPanel.tsx';
+import { useChangesLayout } from '../changes/changesLayout.ts';
+import { ChangesPanel, type ChangesThere } from '../changes/ChangesPanel.tsx';
 import { submitReviewThere } from '../changes/submitReview.ts';
 import { editsChanges, knowsStaged, newestAnswer, stagedCommits } from './changesThere.ts';
 import { RemoteCommitForm } from './RemoteCommitForm.tsx';
@@ -707,7 +708,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const terminalThere: TerminalThere = {
     name,
     away: !givesTerminals(computer),
-    draftKey,
+    draftKey: session.readOnly ? null : draftKey,
     openLink: (address, system) => {
       const show = (url: string) => {
         if (!system && browserOn) uncover();

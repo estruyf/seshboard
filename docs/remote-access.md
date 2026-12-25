@@ -163,6 +163,7 @@ Limits:
 - An address you type is this computer's own, and the browser in a window of its own doesn't list the servers.
 - A computer that is away while a session there is cleared (`/clear`) is never told, so it goes on showing the old session: its browser tabs, its panels and the message you didn't send stay with that one.
 - Servers started by the background commands of other agents than Claude Code aren't found, only those in terminals.
+- With `CLAUDE_CODE_TMPDIR` set there, servers started by Claude Code's background commands aren't found either: their output is only looked for in the usual temp folders.
 
 ### Terminals
 
@@ -184,6 +185,8 @@ Limits:
 
 - A terminal has one size, also for the windows on its own computer: the last resize wins.
 - `terminal.write` with `whenReady` (a code block's Run) is refused for a terminal there.
+- Two windows that show the same terminal, also on two computers, both answer a program that asks the terminal something (where the cursor is, its colours). The second answer can end up as text at the prompt.
+- An action's running time counts from that computer's clock, so it is off by as much as the two clocks differ.
 
 ### Changes
 
@@ -202,7 +205,7 @@ Limits: no comparison with the base branch, an image shows as a binary file, and
 Files, Search in files and Quick open of a session on another computer (#551) are the local ones with `there` (`computers/filesThere.ts`), read-only. All three need Full access there.
 
 - **`files.list`, `files.search` and `files.grep`** take a session id, never a folder or an absolute path. The panel shows the session's folder as `/` and asks for paths from it. A file opens with `files.read` and `files.image`.
-- **The same rules as [the files of a session](#the-files-of-a-session)**: a file those refuse isn't named, and a search never shows its text. Files that usually hold secrets are skipped before the search reads them, so neither the count nor "the first 2,000 matches" says anything about them. Every other hit goes through `projectFiles` before it is sent.
+- **The same rules as [the files of a session](#the-files-of-a-session)**: a file those refuse can't be opened, and a search never shows its text. The names go by the name alone: a file that looks like it holds secrets isn't listed, but a link that leads outside the folder is, and so is a file with a private key under an ordinary name. Files that usually hold secrets are skipped before the search reads them, so neither the count nor "the first 2,000 matches" says anything about them. Every other hit goes through `projectFiles` before it is sent.
 - **A session in the home folder** has nothing to browse: `NOT_FOUND`, and the panel says so.
 - **Add to message** and Ask Claude about these results put text in the message box, as it holds no items: an `@` mention from the session's folder, or the lines under their path.
 - **Read again** when the panel opens, when a turn ends, when the window comes back and when the computer is connected again. While it is away, the panel keeps the list.
@@ -237,7 +240,7 @@ The page a session's agent has open on another computer (#551), live, in a panel
 - **Only looking.** A click on the picture does nothing, and whatever is sent on the stream ends it.
 - **Never for an agent or a phone.**
 
-Limits: that computer needs a Seshboard window. A picture that stands still can also mean that its screen is locked, which was not measured: the panel says when the last change came. After its window reloads or the app restarts, the agent's tab counts as yours until the agent opens a page again. After a `/clear` there the page goes on with the new session, and the panel of the old one shows it no longer. A page the agent leads elsewhere, or one you sign in to in its tab, is shown like any other.
+Limits: that computer needs a Seshboard window. A picture that stands still can also mean that its screen is locked, which was not measured: the panel says when the last change came. The agent's tab counts as yours until the agent opens a page again when its window reloads, the app restarts, the session's browser moves to a window of its own or back, or you switch the tab to another browser profile. After a `/clear` there the page goes on with the new session, and the panel of the old one shows it no longer. A page the agent leads elsewhere, or one you sign in to in its tab, is shown like any other.
 
 ### Links
 
