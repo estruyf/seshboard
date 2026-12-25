@@ -42,6 +42,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **An agent can take a picture of its page while the Browser panel is closed.** The panel no longer opens for it, and your tab stays in front. It also works with Seshboard's window hidden.
 - **Your companion's chat stays free for your next message.** It answers a quick question at once. Longer work, such as research, reading another repository or a review, goes to a session: your companion says in one line what is running, and gives you the answer when it is done. It no longer waits up to an hour for a session: 2 minutes at most, unless you ask it to wait. A companion in Simple chat, or one that may not start sessions, works in the chat and first says that it takes a while.
 - **One answer from your companion, not a pile of sessions.** It starts one session for a request, and more only when the parts are really separate. Then it tells you in one line which session checks what. When the last one is done, you get one combined answer with a numbered list of what it proposes. Reply "do 1 and 3" and it passes that on to the right sessions, so you never have to open one to carry on.
 - **Writing to a session in Done from your phone brings it back**, as it does on your computer. Before, the phone said "No such session" until you reopened it by hand.
@@ -56,6 +57,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **An agent's picture of a page without its own background is no longer black.** It is white now, as you see it in the Browser panel.
 - **The git button and Create pull request only push the branch they show.** When another branch was checked out meanwhile, that one was pushed. Now nothing happens, and you see which branch it is on.
 - **⌘⌥F puts the keyboard in the search field at once.** When Files was closed or showed a file, Search in files opened without it, and you had to click the field first.
 - **What you type while a message goes to another computer stays.** The message box there emptied itself once the message arrived, also of what you typed or attached since. The phone's message box did the same.

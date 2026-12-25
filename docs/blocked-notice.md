@@ -10,7 +10,7 @@ When a setting, a hidden panel, a login or another computer stops something, Ses
 |---|---|---|---|
 | `browser-off` | Allow browser or Allow Seshboard to control the browser is off | The switch. It turns on Allow browser too when that is off, and says so. | Card |
 | `scripts-off` | Allow scripts in pages is off | The switch, with the setting's warning | Card |
-| `browser-hidden` | A screenshot of a page that isn't on screen | **Show browser**: opens the session and its panel, and tells the agent to try again | Card |
+| `browser-hidden` | A screenshot of a page that isn't on screen and gave no picture | **Show browser**: opens the session and its panel, and tells the agent to try again | Card |
 | `agents-off` | Let agents work across computers is off here | The switch | Card, and the message box for `@companion@computer` |
 | `refused-there` | A setting on the other computer (`about.fix`, one of `THERE_FIXES`) | None from here: it names the computer and the setting there, with **Try again** | Card, and the message box |
 | `sign-in` | A provider profile isn't signed in | **Sign in**: the profile's own sign-in, in a terminal | Card, the message box and New session |

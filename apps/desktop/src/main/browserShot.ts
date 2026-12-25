@@ -6,10 +6,10 @@ import { BLOCKED, blockedResult, type BrowserToolResult } from '@seshboard/proto
  *
  * `capturePage` copies the page's last frame from the compositor. A page with nothing drawn has no frame to copy and
  * Electron rejects with the name of Chromium's copy error (`UnknownVizError`, `VizSentEmptyBitmap`) or gives an empty
- * image: the page is parked off screen (its panel is behind another one, or another session is in front), the window
- * is minimized or hidden, or the page has not painted since it was shown. The DevTools protocol's
- * `Page.captureScreenshot` asks the page for a new frame first and keeps it visible while it copies, so it is the
- * fallback. None of those error names is for the agent: it gets a sentence that says what to do.
+ * image: the page has not painted since it was shown, or the window is minimized or hidden. The DevTools protocol's
+ * `Page.captureScreenshot` asks the page for a new frame first and keeps it visible while it copies. So it is the
+ * fallback for a page on screen, and comes first for one that isn't, whose last frame may be an old one. None of those
+ * error names is for the agent: it gets a sentence that says what to do.
  */
 
 /** One way to take the picture. `repaint`: ask for a full repaint, wait for it, then `capture` again. */
@@ -20,7 +20,7 @@ export type ShotFailure = 'not-drawn' | 'gone' | 'busy' | 'other';
 
 /** Where the page is when the screenshot is asked for. */
 export interface ShotPlace {
-  /** The page is over its slot in the window (null: the window didn't say). */
+  /** The page is over its slot in the window, so not drawn too faint to see (null: the window didn't say). */
   onScreen: boolean | null;
   /** The window is minimized, or hidden. */
   windowHidden: boolean;
@@ -31,7 +31,7 @@ const NOT_DRAWN = new Set(['UnknownVizError', 'VizSentEmptyBitmap', 'EmbeddingTo
 
 /** The attempts for a page in `place`, in order. A page on screen may only need to paint once more. */
 export function shotAttempts(place: ShotPlace): ShotAttempt[] {
-  return place.onScreen && !place.windowHidden ? ['capture', 'repaint', 'devtools'] : ['capture', 'devtools'];
+  return place.onScreen && !place.windowHidden ? ['capture', 'repaint', 'devtools'] : ['devtools', 'capture'];
 }
 
 /**
@@ -63,4 +63,17 @@ export function shotFailureText(place: ShotPlace, errors: readonly string[]): st
   const other = errors.find((error) => shotFailure(error) === 'other');
   if (other) return `The screenshot failed: ${other.trim()}. ${fallback}`;
   return `The page did not draw a picture just now. Try again in a moment, or bring Seshboard’s window to the front. ${fallback}`;
+}
+
+/**
+ * Puts a picture on white, in place, as the panel shows the page: one without a background of its own is transparent,
+ * which JPEG makes black. `pixels` are Electron's (four bytes each, the last its opacity, the colours multiplied by it).
+ */
+export function onWhite(pixels: Uint8Array): void {
+  for (let i = 0; i < pixels.length; i += 4) {
+    const missing = 255 - pixels[i + 3]!;
+    if (missing === 0) continue;
+    for (let c = i; c < i + 3; c++) pixels[c] = Math.min(255, pixels[c]! + missing);
+    pixels[i + 3] = 255;
+  }
 }

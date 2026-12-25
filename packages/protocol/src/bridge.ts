@@ -325,10 +325,10 @@ export interface BrowserAgentTargetRequest {
    */
   profileId?: string | null;
   /**
-   * For a screenshot: bring the page's tab in front and the session's panel open, then answer once the page is placed
-   * (or a moment passed), so there is something drawn to capture.
+   * For a screenshot: how long (ms) the page stays drawn from now on. One that isn't over its slot is drawn too faint
+   * to see meanwhile, so nothing in the window changes; parked off screen it draws nothing to capture.
    */
-  show?: boolean;
+  draw?: number;
   /**
    * The tool acts on the page (click, type, press, evaluate): a page it leads to goes in the history as the agent's,
    * as `open`'s does.
@@ -342,7 +342,7 @@ export interface BrowserAgentTarget {
   url: string | null;
   /** The tab's browser profile, null for the Default one. */
   profileId?: string | null;
-  /** Whether the page is drawn over its slot in the window now (false: parked off screen, its panel not on show). */
+  /** Whether the page is drawn over its slot in the window now (false: its panel isn't on show). */
   onScreen?: boolean;
   error?: string;
 }
