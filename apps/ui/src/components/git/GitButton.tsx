@@ -213,7 +213,7 @@ export function GitButton({
   const readChecksAfterPush = () => {
     expectUntil.current = Date.now() + THERE_AFTER_PUSH_MS;
     git?.call('git.prChecks', { afterPush: true }).then(
-      (result) => openPrNow.current === openPrNumber && setChecks(result.checks),
+      (result) => (result.checks?.pr.number ?? openPrNumber) === openPrNow.current && setChecks(result.checks),
       () => {},
     );
   };
@@ -305,12 +305,13 @@ export function GitButton({
     if (!git || !checks || fixing || failed.length === 0) return;
     setFixing(true);
     setError(null);
+    // At the click, not once the logs are there: by then you can be somewhere else.
+    showMessageBox(sessionId);
     try {
       const picked = failed.slice(0, MAX_FIX_CHECKS);
       const { logs } = await git.call('git.prCheckLogs', { checks: picked.map(({ name, workflow, link }) => ({ name, workflow, link })) });
       const draft = fixChecksDraft(checks, picked, logs);
       const drafts = useDrafts.getState();
-      showMessageBox(sessionId);
       // A message box for another computer holds no items: the logs go in it as text.
       if (there) return void (there.draftKey && drafts.requestQuote(there.draftKey, promptWithContext(draft.text, draft.items, null), { plain: true }));
       if (draft.items.length) drafts.addContext(sessionId, draft.items);

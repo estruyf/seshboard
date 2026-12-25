@@ -42,6 +42,7 @@ export const gitHere = (client: RpcClient<Contract>, sessionId: string, cwd: str
 
 /**
  * Whether what the button shows stays when its status couldn't be read. A computer that isn't reached takes nothing away,
- * nor a dialog you are writing in. Git itself saying no does: the folder is gone, or no repository any more.
+ * nor a dialog you are writing in. Git itself saying no does, as for a session here: mostly the folder is gone, or no
+ * repository any more. So does a session without a folder.
  */
-export const keepsStatus = (error: unknown, there: boolean): boolean => there && (error as { code?: unknown } | null)?.code !== 'GIT_FAILED';
+export const keepsStatus = (error: unknown, there: boolean): boolean => there && !['GIT_FAILED', 'NOT_FOUND'].includes((error as { code?: string } | null)?.code ?? '');
