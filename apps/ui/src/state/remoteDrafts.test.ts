@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseRemoteDrafts, remoteNewDraftKey, remoteSessionDraftKey, withRemoteDraft } from './remoteDrafts.ts';
+import { draftAfterSend, parseRemoteDrafts, remoteNewDraftKey, remoteSessionDraftKey, withRemoteDraft } from './remoteDrafts.ts';
 
 const fill = { prompt: { id: 'p1', name: 'Review', scope: { kind: 'global' as const } }, text: 'Review {{pr}}', values: {}, displays: {} };
 
@@ -23,5 +23,14 @@ describe('remote drafts', () => {
     expect(parseRemoteDrafts('not json')).toEqual({});
     expect(parseRemoteDrafts('[1]')).toEqual({});
     expect(parseRemoteDrafts(null)).toEqual({});
+  });
+
+  it('keeps what you typed or picked while the message was on its way', () => {
+    expect(draftAfterSend({ text: 'Check the tests\nand the form' }, { text: 'Check the tests', fill: null })).toEqual({ text: 'and the form' });
+    // Storage gives back a copy of the saved prompt that was sent.
+    expect(draftAfterSend({ text: '', fill: structuredClone(fill) }, { text: '', fill })).toEqual({ text: '' });
+    expect(draftAfterSend({ text: '', fill }, { text: '', fill: null })).toEqual({ text: '', fill });
+    const filled = { ...fill, values: { pr: '12' } };
+    expect(draftAfterSend({ text: '', fill: filled }, { text: '', fill })).toEqual({ text: '', fill: filled });
   });
 });

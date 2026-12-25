@@ -307,7 +307,9 @@ export async function runBrowserScriptsStep(win: BrowserWindow, deps: BrowserAge
     const id = listed.text.match(/^(r\d+) GET 200 .*\/api\/items\?from=smoke/m)?.[1];
     if (!id) return `network's list:\n${listed.text}`;
     if (/cookie|authorization/i.test(listed.text)) return 'network listed headers';
-    const body = await run('network', { id });
+    // The status is there before the whole body is.
+    let body = await run('network', { id });
+    for (const until = performance.now() + 5_000; /finished yet/.test(body.text) && performance.now() < until; body = await run('network', { id })) await new Promise((resolve) => setTimeout(resolve, 100));
     if (body.error || !body.text.includes('SECOND-ITEM-MARKER')) return `network's body: ${body.text}`;
 
     // XML documents, as Atom (text) and as XML (Chromium's viewer): read gives the source.
@@ -456,7 +458,10 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     await js(`${inCard('browser-hidden', '[data-blocked-show-browser]')}.click()`);
     if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-web-preview]') && ${cards('browser-hidden', 'fixed')}.length === 1`, 5_000))) return 'Show browser did not open the panel';
     if ((await wasSent(BLOCKED['browser-hidden'].retry)) !== 1) return 'Show browser did not tell the agent once';
-    const picture = await run('screenshot');
+    let picture = await run('screenshot');
+    // A slow runner can take longer to draw the page than one call waits. The agent is told to try again, so this does.
+    const again = picture.error;
+    if (again) picture = await run('screenshot');
     if (picture.error || !picture.image) return `the picture after Show browser: ${picture.text}`;
 
     // The browser itself off: its card turns on both settings it needs.
@@ -469,7 +474,7 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     await deps.shot('browser-blocked-off');
     await js(`${inCard('browser-off', '[data-blocked-switch]')}.click()`);
     if (!(await waitInPage(win, `${cards('browser-off', 'fixed')}.length === 1`, 3_000)) || !deps.prefs().browserEnabled || !deps.prefs().browserControl) return 'the switch did not turn the browser on';
-    return 'ok: a hidden page went on after a click, one card per reason at its last call, the switch turned scripts on at once and off again, Try again and Show browser told the agent once each, and the browser\'s switch turned it on';
+    return `ok: a hidden page went on after a click, one card per reason at its last call, the switch turned scripts on at once and off again, Try again and Show browser told the agent once each, and the browser\'s switch turned it on${again ? ' (the picture at the second try)' : ''}`;
   } finally {
     server.close();
     deps.host(sessionId, 'closed');

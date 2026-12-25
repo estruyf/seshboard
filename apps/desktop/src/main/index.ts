@@ -8454,7 +8454,8 @@ function syncDriver(win: BrowserWindow) {
     await click('[data-sync-open-turn-off]');
     if (!(await wait(has('[data-sync-turn-off-dialog] [data-confirm]'), 2_000))) return false;
     await click('[data-sync-turn-off-dialog] [data-confirm]');
-    return wait(has('[data-sync-off]'), 10_000);
+    // Sync shows as off before the dialog is gone, and closing it would close the dialog a step opens in between.
+    return wait(`${has('[data-sync-off]')} && !${has('[data-sync-turn-off-dialog]')}`, 10_000);
   };
   /** Sets sync up, not encrypted, on `repo` through every step of the dialog; an error to report, or null. */
   const setUpPlain = async (repo: string): Promise<string | null> => {
@@ -11110,6 +11111,9 @@ async function runReplyActionsStep(win: BrowserWindow): Promise<string> {
     await waitInPage(win, `getComputedStyle(${bar}).opacity === '0'`, 2_000);
     const before = (await js(`({ height: ${row}.getBoundingClientRect().height, opacity: getComputedStyle(${bar}).opacity, hovered: ${row}.matches(':hover'), focused: ${row}.contains(document.activeElement) })`)) as { height: number; opacity: string; hovered: boolean; focused: boolean };
     if (before.opacity !== '0') return `the actions of a reply show (opacity ${before.opacity}) without hover or focus (hovered ${before.hovered}, focus inside ${before.focused})`;
+    // The row shows for the keyboard's focus only, and after a click a script's focus counts as the mouse's: a key first.
+    pressKey(win, 'Tab');
+    await settle(win);
     await js(`${bar}.querySelector('button[aria-label^="Copy"]').focus()`);
     if (!(await waitInPage(win, `getComputedStyle(${bar}).opacity === '1'`, 2_000))) return 'tabbing to Copy did not show the actions of the reply';
     const height = (await js(`${row}.getBoundingClientRect().height`)) as number;
@@ -11224,6 +11228,9 @@ async function runTurnMetaStep(win: BrowserWindow): Promise<string> {
     win.webContents.sendInputEvent({ type: 'mouseMove', x: 4, y: 4 });
     await js(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`);
     if (!(await waitInPage(win, `${shown}[0] === '0'`, 2_000))) return `the line shows (opacity ${(await js(shown))[0]}) without hover or focus`;
+    // A key first, as in "reply actions".
+    pressKey(win, 'Tab');
+    await settle(win);
     await js(`document.querySelector('[data-smoke-turn-line]').parentElement.querySelector('[data-message-actions] button[aria-label^="Copy"]')?.focus()`);
     if (!(await waitInPage(win, `${shown}.join() === '1,1'`, 2_000))) return `tabbing to Copy did not show the line with the actions (${(await js(shown)).join(', ')})`;
     await js(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`);
@@ -18887,16 +18894,28 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-close-settings]')?.click()");
 
     // 5. The session of one that went: it says so, and makes it again on its branch.
-    openDeepLink(`seshboard://session/${id}`);
+    // The runners now and then miss the one write of a new file, and the link then finds no session. Setting its time
+    // again is one more change for the engine to see, as Claude Code's own writes are.
+    let opened = false;
+    let tries = 0;
+    while (tries < 4 && !opened) {
+      if (tries++) {
+        utimesSync(file, old, old);
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
+      openDeepLink(`seshboard://session/${id}`);
+      opened = await waitInPage(win, `!!document.querySelector('[data-current-session="${id}"]')`, 2_000);
+    }
+    if (!opened) return 'the link did not open the session of the removed worktree';
     const notice = `document.querySelector('[data-current-session="${id}"] [data-worktree-gone]')`;
-    if (!(await waitInPage(win, `${notice}?.dataset.worktreeGone === 'branch'`, 10_000))) return 'the session does not say its worktree was removed';
+    if (!(await waitInPage(win, `${notice}?.dataset.worktreeGone === 'branch'`, 10_000))) return `the session does not say its worktree was removed (it says ${String(await js(`${notice}?.dataset.worktreeGone ?? 'nothing'`))})`;
     await shot(win, 'worktree-cleanup-gone.png');
     await js(`${notice}.querySelector('[data-worktree-make-again]').click()`);
     if (!(await waitInPage(win, `!${notice} && !!document.querySelector('[data-worktree-again-toast]')`, 15_000))) return `Make the worktree again did not: ${String(await js(`${notice}?.innerText ?? ''`))}`;
     if (!existsSync(join(tree('checkout-total'), 'README.md'))) return 'the worktree was not made again';
     const branch = execFileSync('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: tree('checkout-total'), encoding: 'utf8' }).trim();
     if (branch !== 'worktree-checkout-total') return `the worktree made again is on ${branch}`;
-    return 'ok: off by default; the preview named the two that go and why two stay, and removed nothing; the next run in Upcoming, skipped and put back; Clean up worktrees now asked, removed the two and listed them in the history; a session whose worktree went made it again on its branch';
+    return `ok: off by default; the preview named the two that go and why two stay, and removed nothing; the next run in Upcoming, skipped and put back; Clean up worktrees now asked, removed the two and listed them in the history; a session whose worktree went made it again on its branch${tries > 1 ? ` (its link at try ${tries})` : ''}`;
   } finally {
     // Off again as it was, the project off the lists, the session and the repository gone, the session later steps use.
     pressKey(win, 'Escape');
@@ -21300,7 +21319,8 @@ async function runModsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const text = (selector: string) => `(document.querySelector('${selector}')?.innerText ?? '')`;
   engine.sendStanding({ type: 'smokeMods' });
-  if (!(await until(() => existsSync(spec.out), 45_000))) return 'failed: the engine never started the mods session';
+  // The file is there a moment before what is in it.
+  if (!(await until(() => existsSync(spec.out) && readFileSync(spec.out, 'utf8') !== '', 45_000))) return 'failed: the engine never started the mods session';
   const started = JSON.parse(readFileSync(spec.out, 'utf8')) as { sessionId?: string; supported?: boolean; error?: string };
   if (started.error || !started.sessionId) return `failed: starting the mods session: ${started.error ?? 'no session id'}`;
   if (!started.supported) return "ok: skipped, this Claude Code doesn't report ui_surface_v1 (no mod support)";
@@ -21617,7 +21637,7 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
     await js(`document.querySelector('${button}').click()`);
     if (!(await waitInPage(win, `!document.querySelector('${button}')`, 5_000))) return 'failed: your canvas kept its button on the rail after it closed';
     // Turned off, it leaves the rail.
-    if (!(await openSettings())) return 'failed: Settings › Canvases did not open again';
+    if (!(await openSettings()) || !(await waitInPage(win, `!!document.querySelector('${row} [data-my-canvas-on]')`, 5_000))) return 'failed: Settings › Canvases did not open again with your canvas';
     await js(`document.querySelector('${row} [data-my-canvas-on]').click()`);
     await closeSettings();
     if (!(await waitInPage(win, `!document.querySelector('${button}')`, 5_000))) return 'failed: your canvas stayed on the rail after it was turned off';

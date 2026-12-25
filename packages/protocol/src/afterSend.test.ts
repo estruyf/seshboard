@@ -10,11 +10,17 @@ describe('textAfterSend', () => {
   it('keeps what was typed after the sent text', () => {
     expect(textAfterSend('fix the tests\nand the docs', 'fix the tests')).toBe('and the docs');
     expect(textAfterSend('fix the tests then lint', 'fix the tests')).toBe('then lint');
+    expect(textAfterSend('fix the tests then lint', 'fix the tests ')).toBe('then lint');
+    // Typed straight on, as in an empty box.
+    expect(textAfterSend('fix the testsand the docs', 'fix the tests')).toBe('and the docs');
+    expect(textAfterSend('fix the tests, and lint', 'fix the tests')).toBe(', and lint');
   });
 
   it('leaves an edited prompt alone', () => {
     expect(textAfterSend('fix all tests', 'fix the tests')).toBe('fix all tests');
     expect(textAfterSend('', 'fix the tests')).toBe('');
+    // Only an image or a saved prompt was sent.
+    expect(textAfterSend('Next', '')).toBe('Next');
   });
 });
 
