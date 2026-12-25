@@ -28,7 +28,8 @@ function remotePhone(): Promise<BrowserWindow | string> {
 async function openPhone(): Promise<BrowserWindow | string> {
   const linkFile = process.env.SESHBOARD_SMOKE_PHONE_LINK;
   if (!linkFile) return 'ok: skipped, no remote app to drive (run through npm run smoke)';
-  if (!(await until(() => existsSync(linkFile), 20_000))) return "the phone's computer wrote no pairing link";
+  // The file is there a moment before what is in it.
+  if (!(await until(() => existsSync(linkFile) && readFileSync(linkFile, 'utf8') !== '', 20_000))) return "the phone's computer wrote no pairing link";
   const win = new BrowserWindow({ width: 390, height: 844, show: false, webPreferences: { partition: `smoke-phone-${Date.now()}`, sandbox: true, contextIsolation: true, backgroundThrottling: false } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   try {
