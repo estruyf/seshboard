@@ -6,6 +6,7 @@ import { modKey } from '../../lib/shortcuts.ts';
 import { useFilePreview } from '../../state/filePreviewStore.ts';
 import { useFilesPanel, useTouched } from '../../state/filesPanelStore.ts';
 import { useQuickOpen, type QuickOpenTarget } from '../../state/quickOpenStore.ts';
+import { useTerminals } from '../../state/terminalsStore.ts';
 import { callComputer } from '../computers/callComputer.ts';
 import { PaletteFooter } from '../palette/PaletteFooter.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
@@ -83,6 +84,8 @@ function QuickOpen({ target, onClose }: { target: QuickOpenTarget; onClose(): vo
     onClose();
     if (how === 'mention' && sessionId) return addItems(sessionId, [{ kind: 'file', path, directory: false }], there);
     if (!sessionId) return useFilePreview.getState().openDialog(path, { line });
+    // A terminal that fills the view would keep the file out of sight.
+    useTerminals.getState().setMaximized(sessionId, false);
     useFilesPanel.getState().openFile(sessionId, path, { line, ...(how === 'full' ? { full: true } : {}) });
   };
 

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { blockedNotices } from '@seshboard/protocol/bridge';
 import type { CompanionRelay } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -102,6 +102,12 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
     const computer = remoteRef && computers?.find((c) => c.id === remoteRef.computerId);
     return !!computer && openPageThere({ client, computer, sessionId: remoteRef.sessionId }, url, (here) => openWebLink(here, null));
   });
+  // Its links too; any other opens as a link does.
+  const openLink = (event: ReactMouseEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.button !== 0) return;
+    const href = (event.target as HTMLElement).closest('a[href]')?.getAttribute('href');
+    if (href && openThere(href)) event.preventDefault();
+  };
   const visualHost = useMemo<VisualHost>(
     () => ({
       computer: remoteName,
@@ -165,7 +171,7 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
     <ThreadFileLinks cwd={cwd} remote={remoteRef}>
       {chip && <SelectionToolbar key={`${chip.first.left},${chip.first.top},${chip.text.length}`} anchor={chip} toolbarRef={toolbarRef} container={scrollRef} onClose={hide} hook="data-job-thread-selection" actions={selectionActions} />}
       {/* It scrolls at the edges of the thread's column, so its messages keep the column's own edges. */}
-      <div ref={scrollRef} onScroll={() => (onScroll(), hide())} className={`-mx-[var(--chat-inset)] min-h-0 flex-1 overflow-y-auto pr-[calc(var(--chat-inset)-var(--thread-gutter,0px))] pb-2 pl-[var(--chat-inset)] ${COMPANION_SCROLL}`} data-companion-thread-body data-job-thread-session={job} data-job-thread-source={source.kind} data-job-thread-at-end={atEnd || undefined} data-job-thread-read={summary?.unread === false || undefined}>
+      <div ref={scrollRef} onClick={openLink} onScroll={() => (onScroll(), hide())} className={`-mx-[var(--chat-inset)] min-h-0 flex-1 overflow-y-auto pr-[calc(var(--chat-inset)-var(--thread-gutter,0px))] pb-2 pl-[var(--chat-inset)] ${COMPANION_SCROLL}`} data-companion-thread-body data-job-thread-session={job} data-job-thread-source={source.kind} data-job-thread-at-end={atEnd || undefined} data-job-thread-read={summary?.unread === false || undefined}>
         <p className="pt-2 text-meta text-muted" data-job-thread-label>
           The session's own conversation · live
         </p>

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RpcError, type BackgroundTask, type SessionServer, type TerminalInfo } from '@seshboard/protocol';
-import { PortForwards } from './portForwards.ts';
+import { MAX_PORTS, PortForwards } from './portForwards.ts';
 import { connectLocal, sessionServers } from './sessionServers.ts';
 
 const cleanups: Array<() => void> = [];
@@ -38,8 +38,8 @@ async function freePort(): Promise<number> {
 const server = (port: number): SessionServer => ({ port, url: `http://localhost:${port}/docs`, title: 'dev' });
 
 /** Forwards of a computer whose servers are `state.servers`; a connection to one says "there <port>". */
-function forwards(options: { pollMs?: number; awayMs?: number } = {}) {
-  const state = { servers: [] as SessionServer[], error: null as Error | null, lists: 0 };
+function forwards(options: { pollMs?: number; awayMs?: number; ownPort?: number } = {}) {
+  const state = { servers: [] as SessionServer[], error: null as Error | null, lists: 0, opened: [] as string[], logs: [] as string[] };
   const there = says('there');
   const all = new PortForwards({
     list: async () => {
@@ -47,8 +47,9 @@ function forwards(options: { pollMs?: number; awayMs?: number } = {}) {
       if (state.error) throw state.error;
       return state.servers;
     },
-    open: async () => connectLocal(await there, 'http://localhost'),
-    log: () => {},
+    open: async (_id, sessionId) => (state.opened.push(sessionId), connectLocal(await there, 'http://localhost')),
+    log: (_level, message) => void state.logs.push(message),
+    ownPort: () => options.ownPort ?? null,
     pollMs: options.pollMs ?? 20,
     ...(options.awayMs !== undefined ? { awayMs: options.awayMs } : {}),
   });
@@ -109,6 +110,63 @@ describe('Dev servers of a session on another computer', () => {
     await until(async () => (await heard(site)) === null);
     state.error = null;
     await until(async () => (await heard(site)) === 'there');
+  });
+
+  it('opens only so many ports for a session, and says so once', async () => {
+    const { all, state } = forwards();
+    const first = await freePort();
+    state.servers = [server(first), ...Array.from({ length: 200 }, (_, i) => server(20_000 + i))];
+    const servers = await all.forward('mac', 's1');
+    expect(servers.filter((s) => s.localUrl)).toHaveLength(MAX_PORTS);
+    await all.servers('mac', 's1');
+    expect(state.logs.filter((line) => line.includes('servers'))).toHaveLength(1);
+    // A place that comes free goes to the next one.
+    state.servers = state.servers.slice(1);
+    expect((await all.servers('mac', 's1')).filter((s) => s.localUrl)).toHaveLength(MAX_PORTS);
+  });
+
+  it('never takes a port of the system, or the one Remote needs here', async () => {
+    const own = await freePort();
+    const { all, state } = forwards({ ownPort: own });
+    state.servers = [server(own), server(443)];
+    const ports = (await all.forward('mac', 's1')).map((s) => Number(new URL(s.localUrl!).port));
+    expect(ports[0]).not.toBe(own);
+    expect(ports[1]).toBeGreaterThan(1023);
+    expect(await heard(ports[0]!)).toBe('there');
+    expect(await heard(own)).toBeNull();
+  });
+
+  it('lets go of one session’s ports, until it is forwarded again', async () => {
+    const { all, state } = forwards();
+    const site = await freePort();
+    state.servers = [server(site)];
+    await all.forward('mac', 's1');
+    all.unforward('mac', 's2');
+    expect(await heard(site)).toBe('there');
+    all.unforward('mac', 's1');
+    expect(await heard(site)).toBeNull();
+    expect((await all.servers('mac', 's1')).map((s) => s.localUrl)).toEqual([null]);
+    await all.forward('mac', 's1');
+    expect(await heard(site)).toBe('there');
+  });
+
+  it('keeps the ports of a session that goes on under another id', async () => {
+    const { all, state } = forwards();
+    const site = await freePort();
+    state.servers = [server(site)];
+    await all.forward('mac', 's1');
+    // The old id still answers for a list on its way.
+    const old = all.servers('mac', 's1');
+    state.servers = [];
+    const late = all.servers('mac', 's1');
+    state.servers = [server(site)];
+    all.move('mac', 's1', 's2');
+    await Promise.all([old, late]);
+    expect(await heard(site)).toBe('there');
+    expect(state.opened.at(-1)).toBe('s2');
+    expect((await all.servers('mac', 's2')).map((s) => s.localUrl)).toEqual([`http://localhost:${site}/docs`]);
+    all.unforward('mac', 's2');
+    expect(await heard(site)).toBeNull();
   });
 
   it('ends when that computer says no, when it is removed here, and never starts when it said no at first', async () => {
