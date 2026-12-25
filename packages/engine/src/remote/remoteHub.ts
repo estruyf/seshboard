@@ -817,7 +817,8 @@ export class RemoteHub {
         this.lastSessions = json;
         this.server.each((rpc, _deviceId, features) => rpc.emit('sessions.changed', this.forClient(snapshot, features)));
       }
-      if (terminalsKey(this.sharedTerminals()) !== this.lastTerminals) this.terminalsChanged();
+      const terminals = this.sharedTerminals(listed);
+      if (terminalsKey(terminals) !== this.lastTerminals) this.terminalsChanged(terminals);
     }, 300);
     this.changeTimer.unref?.();
   }
@@ -1585,10 +1586,10 @@ export class RemoteHub {
   }
 
   /** The terminals of the sessions in the list a computer gets: never the window's own, or one of a hidden session. */
-  private sharedTerminals(): TerminalInfo[] {
+  private sharedTerminals(listed?: ReadonlySet<string>): TerminalInfo[] {
     const terminals = this.options.terminals?.list().filter((t) => t.sessionId) ?? [];
     if (!terminals.length) return [];
-    const listed = new Set(this.list().sessions.map((s) => s.id));
+    listed ??= new Set(this.list().sessions.map((s) => s.id));
     return terminals.filter((t) => listed.has(t.sessionId!));
   }
 
@@ -1601,9 +1602,9 @@ export class RemoteHub {
   }
 
   /** A terminal here started, exited or closed: computers with Full access get the list. */
-  terminalsChanged(): void {
+  terminalsChanged(shared?: TerminalInfo[]): void {
     if (!this.server.listening) return;
-    const terminals = this.sharedTerminals();
+    const terminals = shared ?? this.sharedTerminals();
     this.lastTerminals = terminalsKey(terminals);
     this.server.each((rpc, deviceId) => {
       if (this.devices.access(deviceId) === 'full') rpc.emit('terminals.changed', { terminals });
