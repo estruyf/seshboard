@@ -185,6 +185,8 @@ Limits:
 
 - A terminal has one size, also for the windows on its own computer: the last resize wins.
 - `terminal.write` with `whenReady` (a code block's Run) is refused for a terminal there.
+- Two windows that show the same terminal, also on two computers, both answer a program that asks the terminal something (where the cursor is, its colours). The second answer can end up as text at the prompt.
+- An action's running time counts from that computer's clock, so it is off by as much as the two clocks differ.
 
 ### Links
 

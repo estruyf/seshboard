@@ -625,7 +625,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const terminalThere: TerminalThere = {
     name,
     away: !givesTerminals(computer),
-    draftKey,
+    draftKey: session.readOnly ? null : draftKey,
     openLink: (address, system) => {
       const show = (url: string) => {
         if (!system && browserOn) uncover();
