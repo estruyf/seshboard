@@ -25,9 +25,9 @@ function fakePage(url: string, draws = true) {
 }
 
 const setup = (first: { page: StreamedPage } | BrowserToolResult) => {
-  const now = { found: first };
+  const now = { found: first, owner: 's1' };
   const debuggers = new PageDebuggers();
-  const watches = new PageWatches({ find: async () => now.found, debuggers, addressOf: (page) => (page as unknown as { url: string }).url });
+  const watches = new PageWatches({ find: async (sessionId) => (sessionId === now.owner ? now.found : { text: '' }), debuggers, addressOf: (page) => (page as unknown as { url: string }).url });
   /** The answer once enough time passed for it. */
   const next = async (after: number, ms = 200) => {
     const answer = watches.next('s1', after);
@@ -106,5 +106,22 @@ describe('PageWatches', () => {
     a.change();
     expect(await later).toMatchObject({ frame: 3 });
     expect(a.casting()).toBe(true);
+  });
+
+  it('keeps the picture after /clear, when the same page is watched under the new id and the old watching ends', async () => {
+    const a = fakePage('https://a/');
+    const { now, watches, next } = setup(a);
+    await next(0);
+    now.owner = 's2';
+    const moved = watches.next('s2', 0);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await moved).toMatchObject({ image: { data: 'https://a/ 2' } });
+    // Past the old watching's next look, which finds no page under its id any more.
+    const later = watches.next('s2', 2);
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(watches.stream('s1')).toBeNull();
+    expect(a.casting()).toBe(true);
+    a.change();
+    expect(await later).toMatchObject({ image: { data: 'https://a/ 3' } });
   });
 });

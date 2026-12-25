@@ -5,8 +5,9 @@ import { newProblems } from '../components/computers/computerSessions.ts';
 import { toast } from './toastStore.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { useComputers } from './computersStore.ts';
+import { moveRemoteDraft } from './remoteDrafts.ts';
 import { doneKey } from './remoteRows.ts';
-import { remoteMoved } from './remoteSelection.ts';
+import { parseRemoteRowId, remoteMoved } from './remoteSelection.ts';
 import { moveSessionState } from './sessionMoved.ts';
 import { useSessions } from './sessionsStore.ts';
 
@@ -52,6 +53,8 @@ export function useComputersSync(): void {
         // /clear there: its pane and panels follow, once the list here has the new session to show.
         remoteMoved(event, (from, to) => {
           const follow = () => {
+            // Before the pane follows: its message box reads the draft once, as it opens.
+            moveRemoteDraft(parseRemoteRowId(from)!, parseRemoteRowId(to)!);
             useSessions.getState().followSession(from, to);
             moveSessionState(from, to);
           };

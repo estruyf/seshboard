@@ -104,7 +104,8 @@ export class PageWatches {
       if (!('page' in found)) return drop(it), sayOnce(found);
       const { page } = found;
       if (it.stream?.page !== page || !it.stream.live) {
-        drop(it);
+        // After /clear the page is watched under the session's new id too: the old watching, ending later, would stop this picture.
+        for (const other of this.lives.values()) if (other === it || other.stream?.page === page) drop(other);
         it.startedAt = Date.now();
         it.drew = false;
         it.stream = PageStream.start(page, this.deps.debuggers, (data) => {
