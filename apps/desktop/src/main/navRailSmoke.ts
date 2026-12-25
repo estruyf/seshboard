@@ -343,8 +343,14 @@ export async function runNavRailPeekStep(win: BrowserWindow, deps: NavRailSmoke)
   try {
     if (!(await panelTo(win, 'closed'))) return 'the panel did not close';
     const at = (await js(win, `(() => { const r = ${item('sessions')}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
-    win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
-    if (!(await waitInPage(win, `${peek}?.getAttribute('role') === 'dialog' && ${peek}.getAttribute('aria-label') === 'Sessions'`, 3_000))) return 'resting on Sessions did not show the peek';
+    // On the Windows runners the pointer now and then doesn't stay on the button: it goes away and rests there again.
+    let shown = false;
+    for (let attempt = 0; attempt < 3 && !shown; attempt++) {
+      await away();
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+      shown = await waitInPage(win, `${peek}?.getAttribute('role') === 'dialog' && ${peek}.getAttribute('aria-label') === 'Sessions'`, 2_000);
+    }
+    if (!shown) return `resting on Sessions did not show the peek (the pointer is on it: ${await js(win, `${item('sessions')}.matches(':hover')`)})`;
     const rows = (await js(win, `${peek}.querySelectorAll('[data-peek-row]').length`)) as number;
     if (rows > 12) return `the peek lists ${rows} rows, more than 12`;
     await deps.shot('nav-rail-peek.png');
