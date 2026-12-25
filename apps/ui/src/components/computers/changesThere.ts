@@ -8,6 +8,9 @@ export const knowsStaged = (computer: Access): boolean => computer.features.incl
 /** A computer where files of a session's Changes can be staged and reverted from here now. */
 export const editsChanges = (computer: Access): boolean => computer.state === 'connected' && computer.access === 'full' && knowsStaged(computer);
 
+/** The errors that say no commit ran: it was refused, or never sent. After any other one it may have gone through. */
+const REFUSED = new Set(['SESSION_BUSY', 'NOT_FOUND', 'NOT_A_REPO', 'FORBIDDEN', 'UNAVAILABLE', 'INVALID_PARAMS']);
+
 /**
  * Tells each commit there whether staged files were seen (`changes.commit`'s `staged`). After one whose answer never
  * came, the next is of staged files only, whatever the list says: that one may have gone through, and pressing Commit
@@ -16,12 +19,29 @@ export const editsChanges = (computer: Access): boolean => computer.state === 'c
 export function stagedCommits() {
   let unsure = false;
   return async <T>(files: ReadonlyArray<{ staged: boolean }>, commit: (staged: boolean) => Promise<T>): Promise<T> => {
-    const staged = unsure || files.some((f) => f.staged);
+    const before = unsure;
+    const staged = before || files.some((f) => f.staged);
     unsure = true;
-    const result = await commit(staged);
-    unsure = false;
-    return result;
+    try {
+      const result = await commit(staged);
+      unsure = false;
+      return result;
+    } catch (error) {
+      if (REFUSED.has((error as { code?: string }).code ?? '')) unsure = before;
+      throw error;
+    }
   };
+}
+export type StagedCommits = ReturnType<typeof stagedCommits>;
+
+type Files = ReadonlyArray<{ staged?: boolean }>;
+/**
+ * Commit there: `shown` is the list an open panel keeps up to date. Without it (the catch-up's Commit) the list is read
+ * first. An older Seshboard there doesn't know `staged` and commits everything.
+ */
+export async function commitListed<T>(computer: Access, commitStaged: StagedCommits, shown: { files: Files } | null, read: () => Promise<{ files: Files }>, commit: (params: { staged?: boolean }) => Promise<T>): Promise<T> {
+  const { files } = shown ?? (await read());
+  return commitStaged(files.map((f) => ({ staged: f.staged ?? false })), (staged) => commit(knowsStaged(computer) ? { staged } : {}));
 }
 
 /** Passes on only the newest question's answer, so a slow one never comes over what was asked after it. */

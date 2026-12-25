@@ -238,7 +238,8 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
           currentBranch: gitBranches.current,
           checkedOutElsewhere: gitBranches.checkedOutElsewhere,
           profileId,
-          addProject: options.addAsProject && !isProject && !!inspection?.exists,
+          // Not looked at yet counts too, as in New session.
+          addProject: options.addAsProject && !isProject && inspection?.exists !== false,
           saveForLater: () => addToQueue(laterDraft(prompt)),
           autoEnabled: autoModel.enabled,
         },
