@@ -495,7 +495,7 @@ export function syncCommand(status: WorktreeStatus, action: GitSyncAction, quote
 }
 
 /** Refuses (CHANGED) what was asked for another checkout or branch than the session is on now: a window can show what it was. */
-export function checkSeen(status: WorktreeStatus, seen: SeenCheckout | undefined): void {
+export function checkSeen(status: SeenCheckout, seen: SeenCheckout | undefined): void {
   if (!seen || (status.path === seen.path && status.branch === seen.branch)) return;
   const on = (branch: string | null) => branch ?? 'no branch';
   throw new RpcError('CHANGED', `This session is on ${on(status.branch)}${status.path === seen.path ? '' : ` in ${status.path}`} now, not on ${on(seen.branch)}. Nothing was done.`);

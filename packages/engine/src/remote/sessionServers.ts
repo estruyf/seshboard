@@ -57,15 +57,16 @@ async function taskOutputFile(sessionIds: readonly string[], taskId: string, roo
 /**
  * Connects to a server on this computer. It may listen on only one of `127.0.0.1` and `::1` (Vite does), whatever address
  * it printed. `localhost` is `::1` first, as in a browser there: another project's server can have the port on `127.0.0.1`.
+ * The second address is tried once the first says no or after a moment: Windows takes 2 seconds to say no.
  */
 export async function connectLocal(port: number, url: string): Promise<Socket> {
-  const hosts = /^\[::1\]$|(^|\.)localhost$/.test(new URL(url).hostname) ? ['::1', '127.0.0.1'] : ['127.0.0.1', '::1'];
-  return dial(port, hosts[0]!).catch(() => dial(port, hosts[1]!));
-}
-
-function dial(port: number, host: string): Promise<Socket> {
+  const hosts = [
+    { address: '::1', family: 6 },
+    { address: '127.0.0.1', family: 4 },
+  ];
+  if (!/^\[::1\]$|(^|\.)localhost$/.test(new URL(url).hostname)) hosts.reverse();
   return new Promise((resolve, reject) => {
-    const socket = connect({ port, host, allowHalfOpen: true, noDelay: true });
+    const socket = connect({ port, host: 'localhost', lookup: (_host, _options, found) => found(null, hosts), autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 250, allowHalfOpen: true, noDelay: true });
     // Stays on: an error before whoever asked listens for it mustn't take the engine down.
     socket.on('error', reject);
     socket.once('connect', () => resolve(socket));
