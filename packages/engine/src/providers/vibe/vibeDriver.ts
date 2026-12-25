@@ -432,7 +432,9 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     planUsage: async (refresh, maxAgeMs, open) => {
       if (!refresh && !open) return account ? vibePlanUsage(account.read, account.at) : { usage: null, error: null };
       try {
-        return vibePlanUsage(await accountOf(maxAgeMs ?? (refresh ? ACCOUNT_REFRESH_MS : ACCOUNT_MAX_AGE_MS)));
+        const read = await accountOf(maxAgeMs ?? (refresh ? ACCOUNT_REFRESH_MS : ACCOUNT_MAX_AGE_MS));
+        // The time of the read, which can be an earlier one.
+        return vibePlanUsage(read, account?.at);
       } catch (error) {
         return { usage: account ? vibePlanUsage(account.read, account.at).usage : null, error: (error as Error).message };
       }

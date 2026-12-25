@@ -1245,7 +1245,8 @@ function LocalNewSession() {
         profileId,
         fromLink,
         skipGate,
-        addProject: !cloned && options.addAsProject && !isProject && addAsProject && !!inspection?.exists,
+        // Not looked at yet counts too: Start can be quicker, and the engine refuses a folder that is gone.
+        addProject: !cloned && options.addAsProject && !isProject && addAsProject && inspection?.exists !== false,
         saveForLater: () => parkInQueue(text, attachments, parts),
         autoEnabled: autoModel.enabled,
         github: fresh || noWorktree || noBranch ? undefined : githubStart(worktree),
