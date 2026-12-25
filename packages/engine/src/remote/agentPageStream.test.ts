@@ -1,6 +1,6 @@
 import { Duplex } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
-import { RpcError, type AgentPageLine } from '@seshboard/protocol';
+import { AgentPageLine, REMOTE_PAGE_BYTES, RpcError } from '@seshboard/protocol';
 import { agentPageStream } from './agentPageStream.ts';
 import { ComputerPages } from './computerPages.ts';
 
@@ -158,5 +158,29 @@ describe('ComputerPages', () => {
     await until(() => JSON.stringify(heard.at(-1)).includes('Turned off there'));
     await new Promise((r) => setTimeout(r, 60));
     expect(opened).toBe(3);
+  });
+
+  it('gives the window at most twenty pictures a second, however many that computer sends', async () => {
+    let sent = 0;
+    const flood = new Duplex({
+      read() {
+        // Always more, and never at once: the reader decides how much of it is taken.
+        setImmediate(() => this.push(`${JSON.stringify(picture(`n${++sent}`))}\n`));
+      },
+      write: (_chunk, _encoding, done) => done(),
+    });
+    const pages = new ComputerPages({ open: async () => flood });
+    cleanups.push(() => pages.stop());
+    let heard = 0;
+    pages.watch('remote:pc:s1', { emit: () => void heard++, onDispose: () => {} });
+    const started = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(heard).toBeGreaterThan(1);
+    expect(heard).toBeLessThan((Date.now() - started) / 50 + 2);
+  });
+
+  it('takes no line larger than a picture can be', () => {
+    expect(AgentPageLine.safeParse({ page: { data: 'x'.repeat(REMOTE_PAGE_BYTES), url: '' } }).success).toBe(true);
+    expect(AgentPageLine.safeParse({ page: { data: 'x'.repeat(REMOTE_PAGE_BYTES + 1), url: '' } }).success).toBe(false);
   });
 });

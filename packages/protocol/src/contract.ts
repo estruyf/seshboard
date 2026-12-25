@@ -2368,6 +2368,8 @@ export const contract = {
     'computers.forward': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId }), result: z.object({ servers: z.array(ForwardedServer) }) },
     /** The terminals of the sessions on another computer (#551), with ids the `terminal.*` requests take (`remote:<computer>:<terminal>`). Needs Full access there. */
     'computers.terminals': { params: z.object({ computerId: z.string().min(1).max(100) }), result: z.object({ terminals: z.array(TerminalInfo) }) },
+    /** Closes those ports again, for a server of this computer's own. A link to one of them opens them again. */
+    'computers.unforward': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId }), result: z.object({}) },
     /**
      * Watches the page the agent of a session on another computer has open there: `computers.page` brings each picture
      * to this window, until `computers.unwatchPage` or the window closes. A stream that is cut off starts again by itself.
@@ -2699,6 +2701,8 @@ export const contract = {
     'session.permissionResolved': z.object({ requestId: z.string(), sessionId: z.string() }),
     /** Output for an attached terminal (batched). `replay`: recent output that replaces everything shown so far (one on another computer, after a gap). */
     'terminal.data': z.object({ id: z.string(), data: z.string(), replay: z.literal(true).optional() }),
+    /** The connection to an attached terminal on another computer dropped after something was typed that it never answered: it may not have got it. */
+    'terminal.notSent': z.object({ id: z.string() }),
     'usage.changed': z.object({ profileId: z.string(), usage: UsageSnapshot.nullable() }),
     /**
      * New token numbers were read from transcripts for the profiles in `profileIds` (all that share the config folder

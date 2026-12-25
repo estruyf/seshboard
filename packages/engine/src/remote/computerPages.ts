@@ -1,7 +1,11 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { AgentPageLine, RpcError, type AgentPageInput } from '@seshboard/protocol';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { ENDED, StreamViews, type View, type Viewer } from './streamViews.ts';
 import { readLines } from './terminalStream.ts';
+
+/** The least time between two pictures: a computer that never stops sending can't flood the window, and has to wait itself. */
+const PAUSE_MS = 50;
 
 /**
  * The windows that watch the page an agent on another computer has open there (#551), by the session's
@@ -34,6 +38,7 @@ export class ComputerPages extends StreamViews {
         for await (const line of readLines(stream)) {
           if (view.closed) return;
           tell(AgentPageLine.parse(line));
+          await delay(PAUSE_MS, undefined, { ref: false });
         }
       } catch (error) {
         // Cut off, or a line this version can't read: it starts over below.

@@ -6,7 +6,7 @@ import { IpcChannel, type WebPreviewEvent, type WebPreviewKeys } from '@seshboar
 import { isBrowserPartition, isCanvasPartition, isLocalAbsolutePath, LOCAL_FILE_SCHEME, localPreviewUrl, opensInBrowser, siteActionsFor, webPageUrl, WEB_PREVIEW_PARTITION, type SiteAction, type StartFromPageRequest } from '@seshboard/protocol/client';
 import type { LocalFilePages } from './localFilePages.ts';
 import { cancelPick, elementAt, pickElement, PICKER_WORLD } from './pagePicker.ts';
-import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, faviconCap, partitionClearing, iconTooLarge, keyForWindow, CANVAS_CSS, needsCanvas, pageMenuEntries, type PageMenuEntryId, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, webviewAllowed } from './webPreviewRules.ts';
+import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, faviconCap, guardPreferences, partitionClearing, iconTooLarge, keyForWindow, CANVAS_CSS, needsCanvas, pageMenuEntries, type PageMenuEntryId, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, webviewAllowed } from './webPreviewRules.ts';
 
 /**
  * Pages whose keys go to their window (`keysToWindow`): the window's document took the focus from them, which Chromium
@@ -239,22 +239,11 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
         event.preventDefault();
         return;
       }
-      delete preferences.preload;
-      preferences.sandbox = true;
-      preferences.contextIsolation = true;
-      preferences.nodeIntegration = false;
-      preferences.nodeIntegrationInSubFrames = false;
-      preferences.webSecurity = true;
       // The tab's browser profile, checked by `webviewAllowed`; its session is guarded before the page's first request.
       const partition = isBrowserPartition(params.partition) || isCanvasPartition(params.partition) ? params.partition : WEB_PREVIEW_PARTITION;
       const pageSession = guardPartition(partition, deps);
       if (isCanvasPartition(partition)) canvasSessions.add(pageSession);
-      preferences.partition = partition;
-      // The browser's pages have a canvas of their own, as in a browser: white, or dark for a page that says it is dark.
-      // A see-through one (Electron's default) comes out black in a picture (pageStream.ts, browserShot.ts).
-      if (!isCanvasPartition(partition)) preferences.transparent = false;
-      // A video's full screen stays in the panel instead of taking the window.
-      preferences.disableHtmlFullscreenWindowResize = true;
+      guardPreferences(preferences, partition);
     });
     // A canvas's page is guarded as a preview with the browser off: it stays on this computer, and other links open in the browser.
     contents.on('did-attach-webview', (_event, guest) => guardPage(contents, guest, canvasSessions.has(guest.session) ? { ...deps, browser: () => false } : deps));

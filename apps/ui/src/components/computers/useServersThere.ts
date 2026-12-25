@@ -7,6 +7,12 @@ import { forwardPage, givesServers, type SessionThere } from './localPageThere.t
 /** How often the list is read again while an empty tab shows it. */
 const READ_MS = 5_000;
 
+/** Shows a page in the empty tab that asked for it, unless you went on meanwhile: the tab closed, or has an address now. */
+export function showInEmptyTab(tabId: string, url: string): void {
+  const { tabs, navigate } = useWebPreview.getState();
+  if (tabs.some((tab) => tab.id === tabId && tab.url === null)) navigate(tabId, url);
+}
+
 /**
  * The dev servers a session on another computer runs, for its browser's empty tab (#551). Read only while `shown`; a
  * click opens them on this computer (`forwardPage`), so looking at the list takes no ports here.
@@ -33,13 +39,21 @@ export function useServersThere({ client, computer, sessionId }: SessionThere, s
   }, [client, id, sessionId, reads]);
   return useMemo(
     () =>
-      servers.map(({ url, title }) => ({
+      servers.map(({ url, title, localUrl }) => ({
         url,
         title,
         open: async (tabId) => {
           const here = await forwardPage({ client, computer: { id, name, state, access }, sessionId }, url);
-          if (here) useWebPreview.getState().navigate(tabId, here);
+          if (here) showInEmptyTab(tabId, here);
         },
+        ...(localUrl && client
+          ? {
+              closeHere: async () => {
+                await client.call('computers.unforward', { computerId: id, sessionId });
+                setServers((all) => all.map((server) => ({ ...server, localUrl: null })));
+              },
+            }
+          : {}),
       })),
     [servers, client, id, name, state, access, sessionId],
   );

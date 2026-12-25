@@ -931,6 +931,8 @@ function EmptyTab({ tabId, owner, offers, browser }: { tabId: string; owner: str
     setOpening(offer.url);
     void offer.open(tabId).finally(() => setOpening(null));
   };
+  const closeHere = offers.find((offer) => offer.closeHere)?.closeHere;
+  const [closing, setClosing] = useState(false);
   return (
     <div
       tabIndex={-1}
@@ -953,6 +955,28 @@ function EmptyTab({ tabId, owner, offers, browser }: { tabId: string; owner: str
               </Button>
             ))}
           </div>
+          {closeHere && (
+            <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-meta text-muted">
+              They use ports on this computer too.
+              <Button
+                size="sm"
+                variant="quiet"
+                icon={closing ? <LoaderCircle size={12} className="animate-spin" aria-hidden /> : undefined}
+                aria-busy={closing || undefined}
+                data-tooltip="Frees the ports for a server of this computer. A click on a server above opens them again."
+                onClick={() => {
+                  if (closing) return;
+                  setClosing(true);
+                  void closeHere()
+                    .catch((error: Error) => toast('The ports are still open', { tone: 'error', body: error.message }))
+                    .finally(() => setClosing(false));
+                }}
+                data-web-preview-close-ports=""
+              >
+                {closing ? 'Closing…' : 'Close the ports'}
+              </Button>
+            </p>
+          )}
         </>
       ) : (
         <p className="max-w-64 text-ui text-muted">

@@ -18,15 +18,15 @@ function fakePage() {
 }
 
 describe('PageDebuggers', () => {
-  it('shares one connection, and closes it when the last use ends', () => {
+  it('shares one connection, and closes it when the last use ends, also with two of a kind', () => {
     const { page, devtools } = fakePage();
     const debuggers = new PageDebuggers();
-    expect(debuggers.take(page, 'network')).toBe(true);
-    expect(debuggers.take(page, 'stream')).toBe(true);
-    debuggers.give(page, 'stream');
-    debuggers.give(page, 'screenshot');
+    const first = debuggers.take(page)!;
+    const second = debuggers.take(page)!;
+    first();
+    first();
     expect(devtools.isAttached()).toBe(true);
-    debuggers.give(page, 'network');
+    second();
     expect(devtools.isAttached()).toBe(false);
   });
 
@@ -34,12 +34,16 @@ describe('PageDebuggers', () => {
     const { page, devtools } = fakePage();
     const debuggers = new PageDebuggers();
     devtools.attach();
-    expect(debuggers.take(page, 'network')).toBe(false);
+    expect(debuggers.take(page)).toBeNull();
     devtools.detach();
-    expect(debuggers.take(page, 'network')).toBe(true);
+    const before = debuggers.take(page)!;
     devtools.detach();
-    expect(debuggers.take(page, 'stream')).toBe(true);
+    const after = debuggers.take(page)!;
+    // The one that was cut off has nothing to close any more.
+    before();
     expect(devtools.isAttached()).toBe(true);
+    after();
+    expect(devtools.isAttached()).toBe(false);
   });
 });
 

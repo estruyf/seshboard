@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { moveAgentTabs } from '../components/webPreview/browserAgentTarget.ts';
 import { popoutSessionMoved } from './popoutsStore.ts';
+import { remoteMoved } from './remoteSelection.ts';
 import { readSessionView, writeSessionView } from './sessionView.ts';
 import { useWebPreview } from './webPreviewStore.ts';
 
@@ -17,13 +18,17 @@ export function moveSessionState(from: string, to: string): void {
   writeSessionView(to, readSessionView(from));
 }
 
-/** Calls `onMoved` when a session goes on under another id (/clear). */
+/** Calls `onMoved` when a session goes on under another id (/clear); one on another computer with its row ids. */
 export function useSessionIdChanged(onMoved: (from: string, to: string) => void): void {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const latest = useRef(onMoved);
   latest.current = onMoved;
-  useEffect(() => (client ? client.on('session.idChanged', ({ from, to }) => latest.current(from, to)) : undefined), [client]);
+  useEffect(() => {
+    if (!client) return;
+    const offs = [client.on('session.idChanged', ({ from, to }) => latest.current(from, to)), client.on('computers.event', (event) => remoteMoved(event, (from, to) => latest.current(from, to)))];
+    return () => offs.forEach((off) => off());
+  }, [client]);
 }
 
 /** A window's session id, which follows the session when it goes on under another id (a pop-out, a browser window). */
