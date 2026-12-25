@@ -44,6 +44,7 @@ describe('the git button’s requests', () => {
     expect(keepsStatus({ code: 'UNAVAILABLE' }, true)).toBe(true);
     expect(keepsStatus({ code: 'TIMEOUT' }, true)).toBe(true);
     expect(keepsStatus({ code: 'GIT_FAILED' }, true)).toBe(false);
+    expect(keepsStatus({ code: 'NOT_FOUND' }, true)).toBe(false);
     expect(keepsStatus({ code: 'TIMEOUT' }, false)).toBe(false);
   });
 });
