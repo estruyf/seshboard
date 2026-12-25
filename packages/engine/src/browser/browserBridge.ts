@@ -187,7 +187,9 @@ export class BrowserBridge {
     }
     // Taken over while the card waited for you.
     if (takenOver()) return fail(TAKEN_OVER);
-    return this.deps.run({ sessionId, tool, args });
+    const result = await this.deps.run({ sessionId, tool, args });
+    // Or while it ran: a script or a picture could hold what they type there.
+    return takenOver() ? fail(TAKEN_OVER) : result;
   }
 
   private allowForSession(sessionId: string, kind: BrowserAsk['kind'], site: string): void {

@@ -43,6 +43,15 @@ describe('BrowserBridge', () => {
     expect(runs).toHaveLength(1);
   });
 
+  it('keeps what a tool gives from the agent when someone took the page over while it ran', async () => {
+    let taken = false;
+    const { b } = bridge({ takenOver: () => taken, run: async () => ((taken = true), { text: 'hunter2' }) });
+    const t = token(await b.serverFor(BASE, () => 's1'));
+    const result = await b.handle({ id: 1, token: t, tool: 'snapshot', args: {} });
+    expect(result).toMatchObject({ error: true, text: expect.stringContaining('took over') });
+    expect(JSON.stringify(result)).not.toContain('hunter2');
+  });
+
   it('routes only approved reads to the sharing connection, never to the panel or another session', async () => {
     const tabs = new SharedTabs();
     const other: HandlerContext<CompanionContract> = { emit() {}, onDispose() {} };

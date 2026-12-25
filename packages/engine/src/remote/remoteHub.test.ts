@@ -124,7 +124,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -222,6 +222,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     }),
     readTranscript: async () => options.transcript ?? ['a', 'b', 'c'].map(message),
     sessionFolder: () => options.folder ?? null,
+    ...(options.takenIdleMs ? { takenIdleMs: options.takenIdleMs } : {}),
     // No scratchpads: the tests of `sessionFiles.ts` cover them.
     scratchpadRoots: async () => [],
     terminals: Array.isArray(options.terminals) ? ({ list: () => options.terminals } as unknown as SharedTerminals) : options.terminals,
@@ -1103,7 +1104,7 @@ describe('Remote hub', () => {
 
     // The session goes on under another id (/clear), and its agent in the same page: nobody has it under either.
     b.send({ control: true });
-    await until(() => hub.takenOver(SESSION));
+    await until(() => b.said().at(-1) === true);
     hub.sessionIdChanged(SESSION, 'next');
     await until(() => b.said().at(-1) === false);
     expect([hub.takenOver(SESSION), hub.takenOver('next')]).toEqual([false, false]);
@@ -1118,11 +1119,59 @@ describe('Remote hub', () => {
       }
     };
     await until(again);
-    await until(() => hub.takenOver(SESSION));
+    await until(() => b.said().at(-1) === true);
     hub.setBrowser(device, false);
     await until(() => !hub.takenOver(SESSION));
     await until(() => b.said().at(-1) === false);
     expect(acts()).toHaveLength(2);
+  });
+
+  it('lets go of the mouse button when a take over ends during a press, and ends one nobody uses (#551)', async () => {
+    const { hub, port, on, calls } = await setup({ takenIdleMs: 300 });
+    await on();
+    const { here, id, device } = await pairComputerHere(hub, port);
+    hub.setAccess(device, 'full');
+    hub.setBrowser(device, true);
+    const lines: Array<{ control?: boolean }> = [];
+    const viewer = { emit: (_name: string, payload: unknown) => void lines.push((payload as { line: { control?: boolean } }).line), onDispose: () => {} };
+    const key = `remote:${id}:${SESSION}`;
+    const send = (input: AgentPageInput) => here.pages.send(key, viewer, input);
+    const mouse = () => calls.filter((c) => c.startsWith('act ')).map((c) => JSON.parse(c.split(' ').slice(2).join(' ')) as { mouse: string; x: number });
+    here.pages.watch(key, viewer);
+    await until(() => lines.length === 1);
+
+    // A press that ends as it does: nothing more comes.
+    send({ control: true });
+    for (const act of ['down', 'drag', 'up'] as const) send({ mouse: act, x: 0.1, y: 0.1, clicks: 1 });
+    await until(() => mouse().length === 3);
+    hub.giveBack(SESSION);
+    // One that is still down when it is taken back, and when it is cut off: up, where it was last.
+    send({ control: true });
+    send({ mouse: 'down', x: 0.2, y: 0.5, clicks: 1 });
+    send({ mouse: 'drag', x: 0.4, y: 0.5, clicks: 1 });
+    await until(() => mouse().length === 5);
+    hub.giveBack(SESSION);
+    expect(mouse().slice(3)).toEqual([{ mouse: 'down', x: 0.2, y: 0.5, clicks: 1 }, { mouse: 'drag', x: 0.4, y: 0.5, clicks: 1 }, { mouse: 'up', x: 0.4, y: 0.5, clicks: 1 }]);
+    send({ control: true });
+    send({ mouse: 'down', x: 0.7, y: 0.5, clicks: 1 });
+    await until(() => mouse().length === 7);
+    here.pages.detach(key, viewer);
+    await until(() => mouse().length === 8);
+    expect(mouse()[7]).toMatchObject({ mouse: 'up', x: 0.7 });
+
+    // Taken over and left alone: the agent has it again, and that computer hears so. Using it keeps it.
+    lines.length = 0;
+    here.pages.watch(key, viewer);
+    await until(() => lines.length === 1);
+    send({ control: true });
+    await until(() => hub.takenOver(SESSION));
+    for (let i = 0; i < 4; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      send({ mouse: 'move', x: 0.1, y: 0.1, clicks: 1 });
+    }
+    expect(hub.takenOver(SESSION)).toBe(true);
+    await until(() => !hub.takenOver(SESSION));
+    await until(() => lines.at(-1)?.control === false);
   });
 
   it('forwards a session’s dev servers to a computer with Full access, page and WebSocket, until it loses it (#551)', async () => {

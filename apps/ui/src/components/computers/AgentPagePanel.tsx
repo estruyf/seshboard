@@ -8,6 +8,7 @@ import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { AgentPagePad } from './AgentPagePad.tsx';
 import { callComputer } from './callComputer.ts';
+import { NO_CONTROL, pageControl } from './pageControl.ts';
 
 interface AgentPagePanelProps {
   client: RpcClient<Contract>;
@@ -37,24 +38,20 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** You use the page: the agent's tools are refused there meanwhile. */
-  const [control, setControl] = useState<'off' | 'asking' | 'on'>('off');
-  /** Why you don't use it (any more), when that wasn't your own doing. */
-  const [lost, setLost] = useState<string | null>(null);
+  const [{ state: control, lost }, setControl] = useState(NO_CONTROL);
   const send = (input: AgentPageInput) => client.call('computers.pageInput', { computerId, sessionId, input });
   const panel = useRef<HTMLElement>(null);
   /** You give the page back: the text area over the picture goes, and the keys stay in this panel. */
   const leave = () => {
     if (panel.current?.contains(document.activeElement)) panel.current.focus();
-    setControl('off');
+    setControl((now) => pageControl(now, 'give-back'));
   };
   const takeOver = () => {
     if (control !== 'off') return;
-    setControl('asking');
-    setLost(null);
-    send({ control: true }).catch((e: Error) => {
-      setControl('off');
-      setLost(`Not taken over: ${e.message}`);
-    });
+    // The text area over the picture only takes the focus from here, and not every click brings it (a screen reader's).
+    if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
+    setControl((now) => pageControl(now, 'ask'));
+    send({ control: true }).catch((e: Error) => setControl((now) => pageControl(now, { failed: e.message })));
   };
   const giveBack = () => {
     leave();
@@ -62,11 +59,10 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
     send({ control: false }).catch(() => {});
   };
   const controlled = useStableCallback((on: boolean) => {
-    // A yes that comes after a no from someone there: you don't use the page, so its agent gets it back.
-    if (control === 'off') return on ? void send({ control: false }).catch(() => {}) : undefined;
     // Lost, the focus stays where it is: the text area holds on to what you still type (`holdTyping`).
-    setControl(on ? 'on' : 'off');
-    setLost(on ? null : control === 'on' ? 'You no longer use this page. Take over again to go on.' : 'Not taken over. Try again.');
+    const { giveBack: back, ...next } = pageControl({ state: control, lost }, { said: on });
+    setControl(next);
+    if (back) send({ control: false }).catch(() => {});
   });
   const asking = useRef(false);
   const refresh = useStableCallback(async () => {
@@ -108,7 +104,7 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
     return () => {
       off();
       setLive({ off: null });
-      setControl('off');
+      setControl(NO_CONTROL);
       client.call('computers.unwatchPage', ids).catch(() => {});
     };
   }, [client, computerId, sessionId, ready]);
@@ -152,7 +148,7 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
           </Notice>
         )}
         {lost && control === 'off' && (
-          <Notice onDismiss={() => setLost(null)} data-agent-page-lost>
+          <Notice onDismiss={() => setControl(NO_CONTROL)} data-agent-page-lost>
             {lost}
           </Notice>
         )}

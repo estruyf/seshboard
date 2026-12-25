@@ -21,6 +21,7 @@ export function throttled<T>(ms: number, run: (value: T) => void): { push(value:
     },
     cancel() {
       clearTimeout(timer);
+      timer = undefined;
       pending = null;
     },
   };
