@@ -482,7 +482,8 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     if ((await wasSent(BLOCKED['browser-hidden'].retry)) !== 1) return 'Show browser did not tell the agent once';
     let picture = await run('screenshot');
     // A slow runner can take longer to draw the page than one call waits. The agent is told to try again, so this does.
-    if (picture.error) picture = await run('screenshot');
+    const again = picture.error;
+    if (again) picture = await run('screenshot');
     if (picture.error || !picture.image) return `the picture after Show browser: ${picture.text}`;
 
     // The browser itself off: its card turns on both settings it needs.
@@ -495,7 +496,7 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     await deps.shot('browser-blocked-off');
     await js(`${inCard('browser-off', '[data-blocked-switch]')}.click()`);
     if (!(await waitInPage(win, `${cards('browser-off', 'fixed')}.length === 1`, 3_000)) || !deps.prefs().browserEnabled || !deps.prefs().browserControl) return 'the switch did not turn the browser on';
-    return 'ok: a hidden page went on after a click and gave its picture out of sight, also in a hidden window, one card per reason at its last call, the switch turned scripts on at once and off again, Try again and Show browser told the agent once each, and the browser\'s switch turned it on';
+    return `ok: a hidden page went on after a click and gave its picture out of sight, also in a hidden window, one card per reason at its last call, the switch turned scripts on at once and off again, Try again and Show browser told the agent once each, and the browser\'s switch turned it on${again ? ' (the picture after Show browser at the second try)' : ''}`;
   } finally {
     server.close();
     deps.host(sessionId, 'closed');

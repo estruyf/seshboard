@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Contract, RpcClient } from '@seshboard/protocol/client';
-import { gitHere, gitThere, keepsStatus } from './gitCalls.ts';
+import { checksOfNow, gitHere, gitThere, keepsStatus } from './gitCalls.ts';
 
 /** A client that notes what is asked, and can send an event. */
 function fake() {
@@ -12,6 +12,16 @@ function fake() {
   } as unknown as RpcClient<Contract>;
   return { asked, client, send: (payload: unknown) => send(payload) };
 }
+
+describe('checksOfNow', () => {
+  it('leaves out a late answer about the pull request before', () => {
+    expect(checksOfNow(8, 7, 8)).toBe(true);
+    expect(checksOfNow(7, 7, 8)).toBe(false);
+    // No checks yet: it is about the one that was asked for.
+    expect(checksOfNow(null, 7, 7)).toBe(true);
+    expect(checksOfNow(null, 7, 8)).toBe(false);
+  });
+});
 
 describe('the git button’s requests', () => {
   it('go to the session’s computer by its id, never with a folder', async () => {

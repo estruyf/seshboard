@@ -1,6 +1,6 @@
 import { useChangesLayout } from '../components/changes/changesLayout.ts';
 import { useFilesPanel } from './filesPanelStore.ts';
-import { frontTab, useRightPanel } from './rightPanelStore.ts';
+import { shownTab, useRightPanel } from './rightPanelStore.ts';
 import { useTerminals } from './terminalsStore.ts';
 import { useWebPreview } from './webPreviewStore.ts';
 
@@ -11,7 +11,7 @@ import { useWebPreview } from './webPreviewStore.ts';
 export function showMessageBox(sessionId: string): void {
   useTerminals.getState().setMaximized(sessionId, false);
   // Changes' Full is the window's, not a session's: that of another session, in a split view, stays.
-  if (frontTab(sessionId) === 'changes') useChangesLayout.getState().toggleExpanded(false);
+  if (shownTab(sessionId) === 'changes') useChangesLayout.getState().toggleExpanded(false);
   useRightPanel.getState().setFull(sessionId, false);
   if (useFilesPanel.getState().sessions.get(sessionId)?.full) useFilesPanel.getState().setFull(sessionId, false);
   if (useWebPreview.getState().full.has(sessionId)) useWebPreview.getState().setFull(sessionId, false);
