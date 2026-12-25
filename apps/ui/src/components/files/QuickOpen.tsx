@@ -38,7 +38,7 @@ function QuickOpen({ target, onClose }: { target: QuickOpenTarget; onClose(): vo
   const touched = useTouched(sessionId);
   const files = useFilesPanel((s) => (sessionId ? s.sessions.get(sessionId) : undefined));
   const [text, setText] = useState('');
-  const [found, setFound] = useState<{ query: string; files: string[] } | null>(null);
+  const [found, setFound] = useState<{ query: string; files: string[]; error?: string } | null>(null);
   const [active, setActive] = useState(0);
   const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
@@ -49,12 +49,14 @@ function QuickOpen({ target, onClose }: { target: QuickOpenTarget; onClose(): vo
     let cancelled = false;
     void (there ? callComputer(client, there.computerId, 'files.search', { sessionId: there.sessionId, query, limit: 50 }) : client.call('files.search', { cwd, query, limit: 50 })).then(
       (result) => !cancelled && setFound({ query, files: result.files }),
-      () => !cancelled && setFound({ query, files: [] }),
+      (error: Error) => !cancelled && setFound({ query, files: [], error: error.message }),
     );
     return () => {
       cancelled = true;
     };
   }, [client, cwd, query, there]);
+
+  const failed = query && found?.query === query ? found.error : undefined;
 
   const rows = useMemo<Row[]>(() => {
     if (query) return found?.query === query ? found.files.map((path) => ({ path, group: 'match' })) : [];
@@ -136,8 +138,8 @@ function QuickOpen({ target, onClose }: { target: QuickOpenTarget; onClose(): vo
           {nothing}
         </p>
       ) : rows.length === 0 ? (
-        <p className="px-4 py-6 text-center text-ui text-muted" data-quick-open-empty="">
-          {query ? (found?.query === query ? 'No files match.' : 'Looking…') : 'Type part of a file name.'}
+        <p role={failed ? 'alert' : undefined} className={`px-4 py-6 text-center text-ui ${failed ? 'text-error' : 'text-muted'}`} data-quick-open-empty="">
+          {failed ? `Couldn’t look for files: ${failed}` : query ? (found?.query === query ? 'No files match.' : 'Looking…') : 'Type part of a file name.'}
         </p>
       ) : null}
       <div ref={listRef} id={listId} role="listbox" aria-label="Files" className={`min-h-0 flex-1 overflow-y-auto ${rows.length ? 'py-1.5' : ''}`}>
@@ -184,7 +186,7 @@ function QuickOpen({ target, onClose }: { target: QuickOpenTarget; onClose(): vo
         })}
       </div>
       <p className="sr-only" aria-live="polite">
-        {query && found?.query === query ? (rows.length === 0 ? 'No files match' : `${rows.length} ${rows.length === 1 ? 'file' : 'files'}`) : ''}
+        {query && found?.query === query && !failed ? (rows.length === 0 ? 'No files match' : `${rows.length} ${rows.length === 1 ? 'file' : 'files'}`) : ''}
       </p>
       <PaletteFooter
         keys={[

@@ -7,12 +7,14 @@ import { fileManagerName } from '../../lib/platform.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useFilesPanel } from '../../state/filesPanelStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
+import { showMessageBox } from '../../state/showMessageBox.ts';
 import { startFromSelection } from '../../state/startUnderStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { useOpenIn } from '../OpenInButton.tsx';
 import { pathThere, type FilesPanelThere, type FilesThere } from '../computers/filesThere.ts';
 import { promptWithContext } from '../composer/contextItems.ts';
+import { openSearch } from './filesKeys.ts';
 import { filesActionLabel, filesMenu, filesMenuThere, type FilesAction, type FilesMenuTarget } from './filesMenu.ts';
 import { insideFolder } from './touchedFiles.ts';
 import { fenceLanguage } from './viewerModel.ts';
@@ -35,7 +37,7 @@ export function addItems(sessionId: string, items: ContextItem[], there?: FilesT
   if (!there.draftKey) return;
   const named = items.map((item) => ('path' in item && item.path ? { ...item, path: pathThere(item.path) } : item));
   // The text is typed in the box, so the box has to be on screen.
-  useFilesPanel.getState().setFull(sessionId, false);
+  showMessageBox(sessionId);
   useDrafts.getState().requestQuote(there.draftKey, promptWithContext('', named, null), { plain: true });
 }
 
@@ -106,8 +108,7 @@ export function useFilesMenu(sessionId: string, cwd: string, there?: FilesPanelT
       case 'search-folder': {
         const folder = target.kind === 'folder' ? target.path : null;
         files.setSearch(sessionId, { include: folder ? `${folder}/**` : '' });
-        files.setMode(sessionId, 'search');
-        return files.command(sessionId, 'search');
+        return openSearch(sessionId);
       }
       case 'find':
         return files.command(sessionId, 'find');

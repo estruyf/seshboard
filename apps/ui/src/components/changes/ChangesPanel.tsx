@@ -5,7 +5,6 @@ import { languageFromPath } from '../../lib/highlight.ts';
 import { useHighlightedLines } from '../transcript/useHighlightedLines.ts';
 import { ChevronRight, ExternalLink, FileText, MessageSquareText, RefreshCw, TriangleAlert, Undo2, WrapText, X } from 'lucide-react';
 import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
-import { create } from 'zustand';
 import { joinPath, sessionFileKind, type ChangedFile, type ChangesBase, type DiffImage, type GitChanges } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { claim, release } from '../../lib/inFlight.ts';
@@ -16,7 +15,6 @@ import { useDiffComments, useSessionComments } from '../../state/diffCommentsSto
 import { useFilesPanel } from '../../state/filesPanelStore.ts';
 import { useMemoryView } from '../../state/memoryStore.ts';
 import { useOverlay } from '../../state/overlayStore.ts';
-import { popoutSession } from '../../state/popoutsStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { useOpenIn } from '../OpenInButton.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -24,49 +22,12 @@ import { Checkbox } from '../ui/Checkbox.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { useScrollEdge } from '../ui/useScrollEdge.ts';
-import { CHANGES_DEFAULT_WIDTH, CHANGES_MAX_SHARE, CHANGES_MIN_WIDTH, changesWidthForKey, clampChangesWidth } from './changesWidth.ts';
+import { useChangesLayout } from './changesLayout.ts';
+import { CHANGES_MAX_SHARE, CHANGES_MIN_WIDTH, changesWidthForKey } from './changesWidth.ts';
 import { CommentCard, CommentEditor } from './DiffCommentParts.tsx';
 import { DiffImages } from './DiffImages.tsx';
 import { anchorOf, reviewSummary, targetFromRows, type CommentTarget, type DiffComment } from './diffComments.ts';
 import { submitReview } from './submitReview.ts';
-
-const WIDTH_KEY = 'ui.changesWidth';
-
-/** The panel's width (remembered in this browser profile) and whether it fills the session view. */
-interface ChangesLayout {
-  width: number;
-  /** The panel takes the whole session view (the conversation is hidden until it goes back). */
-  expanded: boolean;
-  setWidth(width: number): void;
-  toggleExpanded(expanded?: boolean): void;
-}
-
-const readWidth = () => {
-  try {
-    const stored = Number(localStorage.getItem(WIDTH_KEY));
-    return stored > 0 ? stored : CHANGES_DEFAULT_WIDTH;
-  } catch {
-    return CHANGES_DEFAULT_WIDTH;
-  }
-};
-
-export const useChangesLayout = create<ChangesLayout>()((set) => ({
-  width: readWidth(),
-  expanded: false,
-  setWidth: (width) => {
-    const next = clampChangesWidth(width, window.innerWidth);
-    // Remembered by the main window only: a pop-out is narrower, and its clamped width would shrink the next launch's.
-    if (!popoutSession) {
-      try {
-        localStorage.setItem(WIDTH_KEY, String(next));
-      } catch {
-        // Remembering the width is a convenience.
-      }
-    }
-    set({ width: next });
-  },
-  toggleExpanded: (expanded) => set((s) => ({ expanded: expanded ?? !s.expanded })),
-}));
 
 /** How a changed file shows: its letter, colour and name. */
 const STATUS: Record<ChangedFile['status'], { letter: string; tone: string; label: string }> = {
