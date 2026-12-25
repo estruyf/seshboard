@@ -15,6 +15,9 @@ import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, f
  */
 const keysToWindow = new Set<number>();
 
+/** The window took the focus back from a page main clicked in (`keepFocusScript`): what is typed goes there, until someone here uses the page. */
+export const sendKeysToWindow = (contentsId: number): void => void keysToWindow.add(contentsId);
+
 /** Pages of a session's tabs (`markSessionPage`), not the Browser view's: their menu sends to the session's message. Contents ids. */
 const sessionPages = new Set<number>();
 

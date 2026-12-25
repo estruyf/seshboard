@@ -19,12 +19,13 @@ export function sendToPage(page: Pick<WebContents, 'sendInputEvent'>, event: Mou
 /**
  * Runs in the window before a page of its is pressed for someone on another computer. Chromium gives a pressed page the
  * focus, and what someone types here would go on in that page. So what had the focus gets it back at once, and the
- * window hears none of it: no menu closes and no field thinks you left it. The page keeps its own field.
+ * window hears none of it: no menu closes and no field thinks you left it. The page keeps its own field. True when it
+ * does that: the keyboard itself can stay with the page (`keysToWindow`), so main sends its keys to the window.
  */
 export const keepFocusScript = (contentsId: number): string => `(() => {
   const pressed = (el) => { try { return el?.tagName === 'WEBVIEW' && el.getWebContentsId() === ${contentsId}; } catch { return false; } };
   const at = document.activeElement;
-  if (pressed(at)) return;
+  if (pressed(at)) return false;
   const quiet = (event) => (event.target === at || pressed(event.target)) && event.stopImmediatePropagation();
   const kinds = ['focus', 'blur', 'focusin', 'focusout'];
   for (const kind of kinds) addEventListener(kind, quiet, true);
@@ -37,6 +38,7 @@ export const keepFocusScript = (contentsId: number): string => `(() => {
     if (moved) at && at !== document.body && at.isConnected ? at.focus({ preventScroll: true }) : document.activeElement.blur();
     for (const kind of kinds) removeEventListener(kind, quiet, true);
   }, 4);
+  return true;
 })()`;
 
 /** Select all in the page, in the field you are in there. Electron's own `selectAll` does nothing in a page without the focus. */

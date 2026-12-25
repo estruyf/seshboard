@@ -484,8 +484,8 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     if (corner !== 'lime') return `the live page did not end as the page did: ${corner} after ${pictures} pictures`;
     // Taken over, still hidden, also at another zoom: a click, typed text, Select all, a key and the wheel land where the picture shows them.
     await page.executeJavaScript(`{ const pad = document.createElement('div'); pad.id = 'pad'; pad.innerHTML = '<input style="position:fixed;left:40%;top:40%;width:20%;height:10%"><button style="position:fixed;left:40%;top:60%;width:20%;height:10%">Go</button><a href="/dragged" style="position:fixed;left:10%;top:40%;width:20%;height:10%">Drag me</a><div id="drop" style="position:fixed;left:10%;top:60%;width:20%;height:10%"></div><div style="height:4000px"></div>'; document.body.append(pad); window.clicks = 0; pad.querySelector('button').onclick = () => window.clicks++; const drop = pad.querySelector('#drop'); drop.ondragover = (e) => e.preventDefault(); drop.ondrop = (e) => { e.preventDefault(); window.dropped = new URL(e.dataTransfer.getData('text/uri-list')).pathname; }; } 0`);
-    // Meanwhile someone types in this window, after a shortcut in the page took them out of it: the focus stays there, and nothing here closes.
-    await js(`{ const typing = document.createElement('textarea'); typing.dataset.smokeTyping = ''; document.body.append(typing); typing.focus(); window.smokeLeft = 0; typing.onblur = () => window.smokeLeft++; window.seshboard.keysToWindow(${page.id}); } 0`);
+    // Meanwhile someone types in this window: the focus and their keys stay there, also a key Chromium still gives the page, and nothing here closes.
+    await js(`{ const typing = document.createElement('textarea'); typing.dataset.smokeTyping = ''; document.body.append(typing); typing.focus(); window.smokeLeft = 0; typing.onblur = () => window.smokeLeft++; } 0`);
     const act = (what: AgentPageAct) => deps.run({ sessionId, tool: 'screenshot', args: {}, watch: { act: what } });
     const clickAt = async (x: number, y: number) => {
       for (const mouse of ['down', 'up'] as const) await act({ mouse, x, y, clicks: 1 });
@@ -517,6 +517,9 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
       for (const until = performance.now() + 3_000; now !== done && performance.now() < until; await new Promise((resolve) => setTimeout(resolve, 50))) now = await did();
       if (now !== done) return `what was done in the hidden page at zoom ${at}: ${now}`;
       if (!(await waitInPage(win, "document.activeElement?.matches('[data-smoke-typing]') && !window.smokeLeft && !document.querySelector('[data-smoke-typing]').value", 1_000))) return `what someone does in the page takes the keyboard here (zoom ${at}): ${await js("JSON.stringify([document.activeElement?.tagName, window.smokeLeft, document.querySelector('[data-smoke-typing]').value])")}`;
+      for (const type of ['keyDown', 'char', 'keyUp'] as const) page.sendInputEvent({ type, keyCode: 'k' });
+      if (!(await waitInPage(win, "document.querySelector('[data-smoke-typing]').value === 'k'", 1_000)) || (await did()) !== done) return `a key typed here after a click in the page (zoom ${at}): ${await js("document.querySelector('[data-smoke-typing]').value")}, in the page ${await did()}`;
+      await js("document.querySelector('[data-smoke-typing]').value = ''; 0");
     }
     page.setZoomFactor(zoom);
     await js("document.querySelector('[data-smoke-typing]').remove(); window.seshboard.keysToWindow(null); 0");

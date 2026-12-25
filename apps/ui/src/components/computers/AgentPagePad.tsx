@@ -67,8 +67,8 @@ export function AgentPagePad({ label, onAct, onGiveBack }: AgentPagePadProps) {
     if (event.nativeEvent.isComposing) return;
     const back = matches(event.nativeEvent, 'agent-page.give-back');
     const key = back ? null : pageKeyOf(event);
-    // Not with ⌥: on Windows that is how some characters are typed.
-    if (!back && !key && modKey(event) && !event.altKey) shortcutAt.current = performance.now();
+    // Not Ctrl+Alt: on Windows that is how some characters are typed.
+    if (!back && !key && modKey(event) && !(event.ctrlKey && event.altKey)) shortcutAt.current = performance.now();
     if (!back && !key) return;
     event.preventDefault();
     event.stopPropagation();

@@ -2,7 +2,7 @@ import { app, ipcMain, nativeImage, webContents, type BrowserWindow, type Native
 import { blockedResult, IpcChannel, isScriptTool, siteOf, type BrowserAgentTarget, type BrowserAgentTargetRequest, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
 import { isProfilePartition, browserProfilePartition, localFileInput, shortUrl, isLocalFilePage } from '@seshboard/protocol/client';
 import type { LocalFilePages } from './localFilePages.ts';
-import { isBrowserSession } from './webPreview.ts';
+import { isBrowserSession, sendKeysToWindow } from './webPreview.ts';
 import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, nameScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
@@ -262,13 +262,16 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     if (!deps.enabled() || !stream?.live || !stream.view.width || stream.page.isDestroyed()) return fail('No page is watched now.');
     const page = stream.page as WebContents;
     // A page that hangs or goes away meanwhile doesn't hold up what comes after, such as giving it back.
-    const soon = (work: Promise<unknown>) => within(work, 2_000).catch(() => {});
+    const soon = <T>(work: Promise<T>) => within(work, 2_000).catch(() => undefined);
     const events = pageEvents(input, stream.view);
     const last = (events.at(-1) ?? {}) as { x: number; y: number };
     // DevTools counts a drag in the page's own pixels, an input event in the window's.
     const at = { x: last.x / page.getZoomFactor(), y: last.y / page.getZoomFactor() };
     if ('mouse' in input && input.mouse === 'drag' && stream.drag.move(at)) return { text: '' };
-    if ('mouse' in input && input.mouse === 'down') await soon(Promise.all([stream.drag.press(at), page.hostWebContents?.executeJavaScript(keepFocusScript(page.id))]));
+    if ('mouse' in input && input.mouse === 'down') {
+      const [kept] = (await soon(Promise.all([page.hostWebContents?.executeJavaScript(keepFocusScript(page.id)), stream.drag.press(at)]))) ?? [];
+      if (kept === true) sendKeysToWindow(page.id);
+    }
     if ('mouse' in input && input.mouse === 'up') await soon(stream.drag.release(at));
     if (page.isDestroyed()) return fail('No page is watched now.');
     for (const event of events) sendToPage(page, event);
