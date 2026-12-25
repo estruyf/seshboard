@@ -1018,6 +1018,7 @@ const hub: RemoteHub = new RemoteHub({
     }),
   catchUp: (sessionId) => (sessionId === CATCH_UP.sessionId && !committed ? CATCH_UP : null),
   changes: async () => ({ ...CHANGES, files: committed ? [] : CHANGES.files.filter((f) => !reverted.has(f.path)) }),
+  changesNow: async () => ({ ...CHANGES, files: committed ? [] : CHANGES.files.filter((f) => !reverted.has(f.path)) }),
   stage: async (_sessionId, paths, staged) => {
     CHANGES.files = CHANGES.files.map((f) => (paths.includes(f.path) ? { ...f, staged } : f));
   },
