@@ -421,17 +421,31 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     let after = await run('snapshot');
     for (const until = performance.now() + 4_000; !after.text.includes('text: Went on') && performance.now() < until; after = await run('snapshot')) await new Promise((resolve) => setTimeout(resolve, 100));
     if (!after.text.includes('text: Went on')) return `the hidden page did not go on after the click:\n${after.text}`;
-    // Its picture too, on Home and with the window hidden: the page as it is now, white where it has no background, and
+    // Its picture too, on Home, with the window hidden and with it as small as a pop-out can be: the page as it is now, white where it has no background, and
     // nothing in the window moves for it.
-    for (const hidden of [false, true]) {
-      const focused = win.isFocused();
+    for (const window of ['', ' in a hidden window', ' in a small window']) {
+      const [hidden, small] = [window.includes('hidden'), window.includes('small')];
+      const [focused, size, least] = [win.isFocused(), win.getSize(), win.getMinimumSize()];
       if (hidden) win.hide();
+      if (small) {
+        win.setMinimumSize(480, 400);
+        win.setSize(480, 420);
+        await waitInPage(win, 'innerWidth < 600', 2_000);
+      }
       const shot = await run('screenshot');
+      // Chromium draws only what is in the window: a page past its edge gives half a picture.
+      const cut = await js("(() => { const page = document.querySelector('[data-web-preview-page]').getBoundingClientRect(); return page.width > innerWidth || page.height > innerHeight; })()");
       if (hidden) focused ? win.show() : win.showInactive();
-      const where = `the hidden page${hidden ? ' in a hidden window' : ''}`;
+      if (small) {
+        win.setSize(size[0]!, size[1]!);
+        win.setMinimumSize(least[0]!, least[1]!);
+        await waitInPage(win, 'innerWidth >= 600', 2_000);
+      }
+      const where = `the hidden page${window}`;
       if (shot.error || !shot.image) return `a picture of ${where}: ${shot.text}`;
       const wrong = pictureWrong(shot.image.data);
       if (wrong) return `the picture of ${where} ${wrong}`;
+      if (cut) return `${where} is larger than its window`;
       if (await js("!!document.querySelector('[data-current-session]') || !document.querySelector('[data-web-preview-page][data-web-preview-faint]')")) return `${where} was not drawn out of sight`;
     }
 
