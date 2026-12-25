@@ -18,7 +18,7 @@ import { Menu, type MenuEntry } from '../Menu.tsx';
 import { clickOpensLink, fromPointer, inAppAddress, linkAddress, misleadingLink, PLAIN_LINK, shownText, wantsSystemBrowser, wholeAddress, type LinkRange, type TerminalLink } from './linkRules.ts';
 import { openTerminalLink } from './terminalLinks.ts';
 import { terminalPrompt } from './terminalPrompt.ts';
-import { replaced } from './terminalReplay.ts';
+import { attachFailed, replaced, takesKeys } from './terminalReplay.ts';
 import { releaseWebglContexts } from './releaseWebgl.ts';
 import { terminalFontFamily, type DetectedFont } from './terminalFont.ts';
 import { lettersSpread } from './letterSpacing.ts';
@@ -284,6 +284,7 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
       if (message.replay) showRecent(message.data);
       else term.write(message.data);
     });
+    const offNotSent = client.on('terminal.notSent', (message) => message.id === id && onNotSentRef.current?.());
     // Everything shown makes way for the recent output. The reset goes through the same queue as the output, so what
     // was still waiting to be drawn can't come after it.
     const showRecent = (recent: string) => {
@@ -293,6 +294,8 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
       if (exitedRef.current) term.write(HIDE_CURSOR);
       shownRef.current = true;
       term.options.disableStdin = exitedRef.current;
+      // Hidden behind another tab it has no size of its own, and would give the terminal there a wrong one. It fits once it shows.
+      if (!host.offsetParent) return;
       fit.fit();
       void client.call('terminal.resize', { id, cols: term.cols, rows: term.rows }).catch(() => {});
     };
@@ -306,7 +309,7 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
         .then(({ replay }) => void (disposed || showRecent(replay)))
         .catch((error: Error) => {
           if (disposed) return;
-          term.write(`\r\n\x1b[31m${error.message}\x1b[0m\r\n`);
+          term.write(attachFailed(error, there !== undefined));
           attached = false;
         });
     };
@@ -392,6 +395,7 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
       offTheme();
       input.dispose();
       offData();
+      offNotSent();
       void client.call('terminal.detach', { id }).catch(() => {});
       // Disposing takes the WebGL canvas out of the host but leaves its context alive until garbage collection;
       // free it right after, or toggling the terminal fast runs into Chromium's limit on live contexts.
@@ -408,9 +412,9 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
     const term = termRef.current;
     if (!term) return;
     if (away) shownRef.current = false;
-    const waits = there !== undefined && !shownRef.current;
-    term.options.disableStdin = exited || waits;
-    term.write(exited || waits ? HIDE_CURSOR : SHOW_CURSOR);
+    const types = takesKeys({ exited, there: there !== undefined, shown: shownRef.current });
+    term.options.disableStdin = !types;
+    term.write(types ? SHOW_CURSOR : HIDE_CURSOR);
   }, [exited, away, client, id]);
 
   // Its computer is back: a terminal that couldn't be shown yet is now. One that was shown comes back by itself.

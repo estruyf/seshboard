@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REMOTE_FEATURE_CHANGES_EDIT, type Computer } from '@seshboard/protocol/client';
-import { commitNote, editsChanges, stagedCommits } from './changesThere.ts';
+import { commitNote, editsChanges, newestAnswer, stagedCommits } from './changesThere.ts';
 
 const computer = (over: Partial<Computer> = {}) => ({ name: 'Studio Mac', state: 'connected', access: 'full', features: [REMOTE_FEATURE_CHANGES_EDIT], ...over }) as Computer;
 
@@ -16,6 +16,31 @@ describe('stagedCommits', () => {
     await commit([{ staged: false }], answer);
     await commit([{ staged: false }], answer);
     expect(asked).toEqual([false, true, true, false, true, false]);
+  });
+});
+
+describe('newestAnswer', () => {
+  it('leaves out a slow answer to an earlier question, and any after drop', async () => {
+    const read = newestAnswer();
+    const got: string[] = [];
+    const ask = () => {
+      let resolve!: (text: string) => void, reject!: (error: Error) => void;
+      read.ask(new Promise<string>((res, rej) => ([resolve, reject] = [res, rej])), (text) => got.push(text), (e) => got.push(`failed: ${e.message}`));
+      return { resolve, reject };
+    };
+    const first = ask();
+    const second = ask();
+    second.resolve('second');
+    await new Promise((resolve) => setTimeout(resolve));
+    first.reject(new Error('first'));
+    const third = ask();
+    third.reject(new Error('third'));
+    await new Promise((resolve) => setTimeout(resolve));
+    const fourth = ask();
+    read.drop();
+    fourth.resolve('fourth');
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(got).toEqual(['second', 'failed: third']);
   });
 });
 
