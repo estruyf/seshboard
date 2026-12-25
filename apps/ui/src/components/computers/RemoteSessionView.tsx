@@ -747,7 +747,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       event.preventDefault();
       toggleWebHere();
     } else if (railAvailable.files) {
-      filesKey(event, rowId, toggleFilesHere);
+      if (filesKey(event, rowId, toggleFilesHere)) uncover();
     } else if (matches(event, 'files.toggle')) {
       event.preventDefault();
       toast(`The files are on ${name}`, { icon: 'computer', body: whyNotThere(computer), data: { 'data-files-there': true } });
