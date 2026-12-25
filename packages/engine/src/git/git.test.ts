@@ -346,6 +346,24 @@ describe('commitAll', () => {
     expect((await run('rev-parse', 'HEAD')).trim()).toBe(before);
   });
 
+  it('commits only what is staged when asked to, and never the rest once that is gone', async () => {
+    write('a.txt', 'one\nTWO\n');
+    write('new.txt', 'hello\n');
+    await stage(repo, ['a.txt'], true);
+    expect(await commitAll(repo, 'Only a', {}, true)).toMatchObject({ ok: true, files: 1 });
+    expect((await listChanges(repo, 'uncommitted')).files.map((f) => f.path)).toEqual(['new.txt']);
+    // Pressed again after an answer that never came: the first one went through.
+    expect(await commitAll(repo, 'Only a', {}, true)).toMatchObject({ ok: false, output: expect.stringContaining('Nothing is staged any more') });
+    expect((await listChanges(repo, 'uncommitted')).files).toMatchObject([{ path: 'new.txt', staged: false }]);
+    // Seen without staged files: part of one can be staged, which the list doesn't say, and then only that goes.
+    write('a.txt', 'ONE\nTWO\n');
+    await stage(repo, ['a.txt'], true);
+    write('a.txt', 'ONE\nTWO\nthree\n');
+    expect(await commitAll(repo, 'Part of a', {}, false)).toMatchObject({ ok: true, files: 1 });
+    expect((await listChanges(repo, 'uncommitted')).files.map((f) => f.path)).toEqual(['a.txt', 'new.txt']);
+    expect(await commitAll(repo, 'The rest', {}, false)).toMatchObject({ ok: true, files: 2 });
+  });
+
   it('says when there is nothing to commit', async () => {
     expect(await commitAll(repo, 'Nothing', {})).toEqual({ ok: false, output: 'There is nothing to commit.' });
   });

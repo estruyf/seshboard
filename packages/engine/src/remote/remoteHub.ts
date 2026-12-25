@@ -117,7 +117,7 @@ import type { SessionSources } from '../companion/companionSessions.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { DeviceStore, type RemoteDevice } from './devices.ts';
 import { checkAttachments, promptWithFiles, pruneRemoteFiles, saveRemoteFiles } from './remoteFiles.ts';
-import { notShared, opensThere, scratchpadRoots, sessionFiles, sharesText, type SessionOfFiles, type SharedFile } from './sessionFiles.ts';
+import { folderIn, notShared, opensThere, scratchpadRoots, sessionFiles, sharesText, type SessionOfFiles, type SharedFile } from './sessionFiles.ts';
 import { readPreview, readPreviewImage } from '../system/filePreview.ts';
 import { Pairing } from './pairing.ts';
 import { noFullAccess, RemoteServer } from './remoteServer.ts';
@@ -434,9 +434,14 @@ export interface RemoteHubOptions {
   askThreads(sessionId: string): AskThreadList;
   /** What changed in the session's checkout, uncommitted; null when it has no folder. */
   changes(sessionId: string): Promise<GitChanges | null>;
+  /** What changed in a folder's checkout at this moment, never a list of a moment ago: what a stage or a revert is checked against. */
+  changesNow(cwd: string): Promise<GitChanges>;
   diff(sessionId: string, path: string): Promise<{ diff: string; truncated: boolean }>;
-  /** Commits every change in the session's checkout, without a terminal. */
-  commit(sessionId: string, message: string): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
+  /** Stages or unstages files of a folder's checkout, and puts files back to HEAD, as Changes does on the computer. */
+  stage(cwd: string, paths: string[], staged: boolean): Promise<void>;
+  revert(cwd: string, paths: string[]): Promise<void>;
+  /** Commits every change in the session's checkout, without a terminal; `staged`: whether staged files were seen (`commitAll`). */
+  commit(sessionId: string, message: string, staged?: boolean): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
   /** Clone from GitHub, as `projects.clonePlan` on the computer (`off` while its setting is off). */
   clonePlan(url: string, name: string | undefined): Promise<ClonePlan>;
   /** Starts a clone, as `projects.clone` on the computer; its progress goes to `onProgress` too. */
@@ -1517,6 +1522,27 @@ export class RemoteHub {
     if (!this.list().sessions.some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
   }
 
+  /**
+   * Full access, and only files the change list has: the paths come from the other computer, so they may not name anything
+   * else. Returns the folder that was checked, for what follows: a session can move to another one meanwhile.
+   */
+  private async checkChanged(device: { id: string }, sessionId: string, files: ReadonlyArray<{ path: string; additions?: number; deletions?: number }>): Promise<string> {
+    const allowed = () => {
+      if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
+      this.checkSession(sessionId);
+    };
+    allowed();
+    const cwd = this.options.sessionFolder(sessionId);
+    if (!cwd) throw new RpcError('NOT_FOUND', 'This session has no folder');
+    const listed = new Map((await this.options.changesNow(cwd)).files.map((f) => [f.path, f]));
+    // Git can take seconds, and Full access can be gone by then.
+    allowed();
+    if (!files.every((f) => listed.has(f.path))) throw new RpcError('NOT_FOUND', files.length === 1 ? 'That file has no changes any more' : 'Some of those files have no changes any more');
+    const other = files.find((f) => f.additions !== undefined && (f.additions !== listed.get(f.path)!.additions || f.deletions !== listed.get(f.path)!.deletions));
+    if (other) throw new RpcError('CHANGED', `${other.path} changed again since you saw it. Close this and look at its changes first`);
+    return cwd;
+  }
+
   /** The session whose files a device asks for (`sessionFiles.ts`). */
   private filesOf(sessionId: string): SessionOfFiles {
     return {
@@ -2102,7 +2128,8 @@ export class RemoteHub {
         this.checkSession(sessionId);
         const changes = await this.options.changes(sessionId);
         if (!changes) return { branch: null, files: [], error: 'This session has no folder.' };
-        return { branch: changes.branch, error: changes.error, files: changes.files.map(({ path, status, additions, deletions }) => ({ path, status, additions, deletions })) };
+        const folder = await folderIn(changes.root, this.options.sessionFolder(sessionId));
+        return { ...(folder !== null ? { folder } : {}), branch: changes.branch, error: changes.error, files: changes.files.map(({ path, status, additions, deletions, staged }) => ({ path, status, additions, deletions, staged })) };
       },
       'changes.diff': async ({ sessionId, path }) => {
         this.checkSession(sessionId);
@@ -2110,6 +2137,19 @@ export class RemoteHub {
         const listed = (await this.options.changes(sessionId))?.files.some((f) => f.path === path);
         if (!listed) throw new RpcError('NOT_FOUND', 'That file has no changes');
         return capDiff(await this.options.diff(sessionId, path), REMOTE_DIFF_LINES);
+      },
+      'changes.stage': async ({ sessionId, paths, staged }) => {
+        const cwd = await this.checkChanged(device, sessionId, paths.map((path) => ({ path })));
+        await this.options.stage(cwd, paths, staged);
+        this.log('info', `Remote: ${device.name} ${staged ? 'staged' : 'unstaged'} ${paths.length} ${paths.length === 1 ? 'file' : 'files'} in session ${sessionId}`);
+        return {};
+      },
+      'changes.revert': async ({ sessionId, files }) => {
+        const cwd = await this.checkChanged(device, sessionId, files);
+        const paths = files.map((f) => f.path);
+        this.log('info', `Remote: ${device.name} reverted ${paths.length} ${paths.length === 1 ? 'file' : 'files'} in session ${sessionId}`);
+        await this.options.revert(cwd, paths);
+        return {};
       },
       'files.read': async ({ sessionId, path }) => {
         this.checkSession(sessionId);
@@ -2410,9 +2450,9 @@ export class RemoteHub {
         else this.visible.delete(phone);
         return {};
       },
-      'changes.commit': async ({ sessionId, message }) => {
+      'changes.commit': async ({ sessionId, message, staged }) => {
         this.checkSession(sessionId);
-        const result = await this.options.commit(sessionId, message);
+        const result = await this.options.commit(sessionId, message, staged);
         if (result.ok) this.log('info', `Remote: ${device.name} committed ${result.sha.slice(0, 7)} in session ${sessionId}`);
         return result;
       },

@@ -1,16 +1,15 @@
 import { useState } from 'react';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { archiveOpenSession } from '../sidebar/StopAndArchive.tsx';
-import type { CatchUp, Computer, Contract, RpcClient } from '@seshboard/protocol/client';
+import type { CatchUp, Computer, Contract, GitChanges, RpcClient } from '@seshboard/protocol/client';
 import { useCatchUp } from '../../state/catchUpStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { moveOn, passOrderNow } from '../../state/catchUpPass.ts';
 import { remoteRowId } from '../../state/remoteSelection.ts';
 import type { CatchUpActions } from '../catchUp/useCatchUpActions.tsx';
 import { CommitDialog } from '../git/CommitDialog.tsx';
-import { callComputer } from './callComputer.ts';
+import { commitNote } from './changesThere.ts';
 import { setRemoteFlags } from './remoteActions.ts';
-import type { RemoteChanges } from './RemoteChangesPanel.tsx';
 
 /**
  * What the catch-up's buttons and keys do in a session on another computer, as `useCatchUpActions` does here: Review
@@ -25,16 +24,17 @@ export function useRemoteCatchUpActions({
   changes,
   changesOpen,
   onChanges,
-  onCommitted,
+  onCommit,
 }: {
   card: CatchUp | null;
   client: RpcClient<Contract>;
-  computer: Pick<Computer, 'id' | 'name'>;
+  computer: Computer;
   draftKey: string;
-  changes: RemoteChanges | null;
+  changes: GitChanges | null;
   changesOpen: boolean;
   onChanges(open: boolean): void;
-  onCommitted(): void;
+  /** Commits there; rejects with what git or its hooks said. */
+  onCommit(message: string): Promise<void>;
 }): CatchUpActions {
   const [committing, setCommitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,12 +68,8 @@ export function useRemoteCatchUpActions({
       <CommitDialog
         branch={changes?.branch ?? null}
         files={changes?.files.length ?? card.signals.diff?.files ?? 0}
-        onCommit={async (message) => {
-          const result = await callComputer(client, computer.id, 'changes.commit', { sessionId, message });
-          if (!result.ok) throw new Error(result.output || `The commit did not go through on ${computer.name}.`);
-          useCatchUp.getState().markCommitted(card);
-          onCommitted();
-        }}
+        note={commitNote(computer)}
+        onCommit={onCommit}
         onClose={() => setCommitting(false)}
       />
     ) : null;

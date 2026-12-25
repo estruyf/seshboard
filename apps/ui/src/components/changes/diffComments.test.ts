@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseUnifiedDiff } from '../../lib/unifiedDiff.ts';
-import { anchorOf, MAX_QUOTED_LINES, reviewDraft, reviewSummary, targetFromRows, type DiffComment } from './diffComments.ts';
+import { anchorOf, fromFolder, MAX_QUOTED_LINES, reviewDraft, reviewSummary, targetFromRows, type DiffComment } from './diffComments.ts';
 
 const diff = ['@@ -10,4 +10,4 @@ function login()', ' const a = 1;', '-const b = 2;', '+const b = 3;', '+const c = 4;', ' return a;', '-old();'].join('\n');
 const rows = parseUnifiedDiff(diff);
@@ -60,6 +60,17 @@ describe('anchorOf', () => {
 
   it('takes an unchanged line for an added one, as in the diff against the base', () => {
     expect(anchorOf(target, parseUnifiedDiff('@@ -7,2 +7,2 @@\n const b = 3;\n const c = 4;'))).toMatchObject({ start: 7, end: 8 });
+  });
+});
+
+describe('fromFolder', () => {
+  it('writes a path of the checkout as Claude finds it from the session’s folder', () => {
+    expect(fromFolder('apps/ui/src/a.ts', '')).toBe('apps/ui/src/a.ts');
+    expect(fromFolder('apps/ui/src/a.ts', 'apps/ui')).toBe('src/a.ts');
+    expect(fromFolder('apps/ui/src/a.ts', 'apps/web')).toBe('../ui/src/a.ts');
+    expect(fromFolder('README.md', 'apps/ui')).toBe('../../README.md');
+    // A folder whose name only starts the same.
+    expect(fromFolder('apps/ui-kit/a.ts', 'apps/ui')).toBe('../ui-kit/a.ts');
   });
 });
 

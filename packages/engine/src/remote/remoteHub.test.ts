@@ -43,7 +43,7 @@ import {
 } from '@seshboard/protocol';
 import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
-import { commitAll, fileDiff, git, listChanges } from '../git/gitChanges.ts';
+import { commitAll, fileDiff, git, listChanges, revert, stage } from '../git/gitChanges.ts';
 import { openCacheDatabase } from '../db/database.ts';
 import { ComputerHub } from './computerHub.ts';
 import { dialWebSocket } from './computerLink.ts';
@@ -122,7 +122,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; scratchpads?: string; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -349,9 +349,20 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     agentWaits: (agentSessionId, sessionId, waits) => (calls.push(`waits ${agentSessionId} ${sessionId} ${waits}`), agentSessionId === 'stuck' ? 'That session is waiting for your reply. Finish your turn to answer it.' : null),
     ask: (sessionId, question, threadId) => (calls.push(`ask ${sessionId} ${question} ${threadId ?? 'new'}`), { threadId: threadId ?? 't1', id: `q${calls.length}`, at: 5 }),
     askThreads: () => ({ threads: [{ id: 't1', title: 'Why?', createdAt: 1, items: [{ id: 'q0', question: 'Why?', answer: 'Because.', at: 1 }] }] }),
-    changes: async () => listChanges(repo, 'uncommitted'),
+    changes: async () => {
+      const list = await listChanges(repo, 'uncommitted');
+      options.changesRead?.();
+      return list;
+    },
+    changesNow: async (cwd) => {
+      const list = await listChanges(cwd, 'uncommitted');
+      options.changesRead?.();
+      return list;
+    },
     diff: async (_id, path) => fileDiff(repo, 'uncommitted', path),
-    commit: async (_id, message) => commitAll(repo, message, {}),
+    stage: async (cwd, paths, staged) => stage(cwd, paths, staged),
+    revert: async (cwd, paths) => void (await revert(cwd, paths)).untracked.forEach((path) => rmSync(path)),
+    commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
     clonePlan: async (url, name) => ({ state: 'free', repo: { owner: 'o', name: 'n', branch: null, defaultBranch: null }, name: name ?? 'n', where: `~/Developer/${name ?? 'n'}` }),
     clone: async (jobId, url, name, onProgress) => {
       calls.push(`clone ${jobId} ${url} ${name}`);
@@ -1006,6 +1017,66 @@ describe('Remote hub', () => {
     expect((await here.servers(id, cleared)).map((s) => [s.title, s.localUrl])).toEqual([['npm run dev in the background', again.href]]);
     here.forget(id);
     await expect.poll(() => refusal(Number(again.port))).toBe('ECONNREFUSED');
+  });
+
+  it('lets a computer with Full access stage and revert files the change list has, and commit what is staged (#551)', async () => {
+    const options: Parameters<typeof setup>[0] = {};
+    const { hub, port, on, repo, dir: logs } = await setup(options);
+    await on();
+    options.folder = repo;
+    const { here, id, device } = await pairComputerHere(hub, port, () => {});
+    type Listed = { path: string; staged: boolean; additions: number; deletions: number };
+    const list = async () => (await here.call(id, 'changes.get', { sessionId: SESSION })) as { files: Listed[]; folder?: string };
+    const stage = (paths: string[], staged = true) => here.call(id, 'changes.stage', { sessionId: SESSION, paths, staged });
+    const seen = new Map((await list()).files.map((f) => [f.path, f]));
+    const revert = (paths: string[], sessionId = SESSION) => here.call(id, 'changes.revert', { sessionId, files: paths.map((path) => ({ path, additions: seen.get(path)?.additions ?? 1, deletions: seen.get(path)?.deletions ?? 0 })) });
+    const files = async () => (await list()).files.map((f) => [f.path, f.staged]);
+
+    // Sessions only: the list and the diffs, no changes to files. A phone never gets further, nor does an agent.
+    await expect(stage(['a.txt'])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(revert(['a.txt'])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const { remote } = await pair(hub, port);
+    await expect(remote.call('changes.revert', { sessionId: SESSION, files: [{ path: 'a.txt', additions: 1, deletions: 0 }] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    hub.setAccess(device, 'full');
+    await expect(here.callForAgent(id, 'changes.revert' as never, { sessionId: SESSION, files: [{ path: 'a.txt', additions: 1, deletions: 0 }] } as never)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    // Only files the list has, in a session it sees: nothing happens when one of them isn't.
+    for (const path of ['../../etc/passwd', '.git/config', 'committed.txt']) await expect(revert(['a.txt', path])).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(revert(['a.txt'], HIDDEN)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await files()).toEqual([['a.txt', false], ['big.txt', false]]);
+
+    await stage(['a.txt', 'big.txt']);
+    await stage(['big.txt'], false);
+    expect(await files()).toEqual([['a.txt', true], ['big.txt', false]]);
+    expect(await here.call(id, 'changes.commit', { sessionId: SESSION, message: 'Only a', staged: true })).toMatchObject({ ok: true });
+    // Again, after an answer that got lost: the other file isn't taken.
+    expect(await here.call(id, 'changes.commit', { sessionId: SESSION, message: 'Only a', staged: true })).toMatchObject({ ok: false });
+    expect((await git(repo, ['show', '--name-only', '--format=%s'])).trim().split(/\n+/)).toEqual(['Only a', 'a.txt']);
+    // More was written since the list was read: not reverted unseen.
+    const big = readFileSync(join(repo, 'big.txt'), 'utf8');
+    writeFileSync(join(repo, 'big.txt'), `${big}\nwritten later`);
+    await expect(revert(['big.txt'])).rejects.toMatchObject({ code: 'CHANGED' });
+    expect(readFileSync(join(repo, 'big.txt'), 'utf8')).toContain('written later');
+    writeFileSync(join(repo, 'big.txt'), big);
+    // Full access taken back while git reads the list: nothing happens either.
+    options.changesRead = () => hub.setAccess(device, 'sessions');
+    await expect(revert(['big.txt'])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    delete options.changesRead;
+    hub.setAccess(device, 'full');
+    expect(await files()).toEqual([['big.txt', false]]);
+    await revert(['big.txt']);
+    expect(await files()).toEqual([]);
+
+    // Where the session works in the checkout, for the paths in review comments.
+    expect((await list()).folder).toBe('');
+    mkdirSync(join(repo, 'apps', 'ui'), { recursive: true });
+    options.folder = join(repo, 'apps', 'ui');
+    expect((await list()).folder).toBe('apps/ui');
+    options.folder = tmpdir();
+    expect((await list()).folder).toBeUndefined();
+
+    const log = readFileSync(join(logs, 'remote.log'), 'utf8');
+    for (const said of ['staged 2 files in session', 'unstaged 1 file in session', 'reverted 1 file in session']) expect(log).toContain(said);
   });
 
   it('gives a computer with Full access the terminals of the sessions it sees, until it loses it (#551)', async () => {
@@ -1997,8 +2068,8 @@ describe('Remote hub', () => {
     const { remote } = await pair(hub, port);
     const changes = await remote.call('changes.get', { sessionId: SESSION });
     expect(changes.files).toEqual([
-      { path: 'a.txt', status: 'modified', additions: 1, deletions: 0 },
-      { path: 'big.txt', status: 'untracked', additions: 2_500, deletions: 0 },
+      { path: 'a.txt', status: 'modified', additions: 1, deletions: 0, staged: false },
+      { path: 'big.txt', status: 'untracked', additions: 2_500, deletions: 0, staged: false },
     ]);
     expect(JSON.stringify(changes)).not.toContain(repo);
     expect((await remote.call('changes.diff', { sessionId: SESSION, path: 'a.txt' })).diff).toContain('+two');

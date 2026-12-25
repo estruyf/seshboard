@@ -324,6 +324,8 @@ const models = new Map<string, string | null>();
 const modes = new Map<string, string>();
 const efforts = new Map<string, SessionHostInfo['effort']>();
 let committed = false;
+/** Reverted from another computer: gone from the list. */
+const reverted = new Set<string>();
 /** What the working session keeps running in the background; Stop takes a task away. */
 let background: SessionHostInfo['backgroundTasks'] = [{ taskId: 'demo-dev-server', type: 'local_bash', description: 'npm run dev', startedAt: now - 12 * MINUTE }];
 
@@ -1015,7 +1017,12 @@ const hub: RemoteHub = new RemoteHub({
       return { ...w, usd, partial: false };
     }),
   catchUp: (sessionId) => (sessionId === CATCH_UP.sessionId && !committed ? CATCH_UP : null),
-  changes: async () => (committed ? { ...CHANGES, files: [] } : CHANGES),
+  changes: async () => ({ ...CHANGES, files: committed ? [] : CHANGES.files.filter((f) => !reverted.has(f.path)) }),
+  changesNow: async () => ({ ...CHANGES, files: committed ? [] : CHANGES.files.filter((f) => !reverted.has(f.path)) }),
+  stage: async (_sessionId, paths, staged) => {
+    CHANGES.files = CHANGES.files.map((f) => (paths.includes(f.path) ? { ...f, staged } : f));
+  },
+  revert: async (_sessionId, paths) => paths.forEach((path) => reverted.add(path)),
   diff: async () => ({ diff: DIFF, truncated: false }),
   commit: async (_sessionId, message) => {
     if (/fail/i.test(message)) return { ok: false, output: 'husky - pre-commit hook\n> eslint src\n\nsrc/webhooks/limit.ts\n  12:5  error  Unexpected console statement  no-console\n\n1 problem (1 error, 0 warnings)\nhusky - pre-commit script failed (code 1)' };

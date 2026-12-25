@@ -3,14 +3,14 @@ import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestr
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
-import { agentName, apiRetryLine, textAfterSend, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
+import { agentName, apiRetryLine, textAfterSend, triggerOriginOf, type Computer, type Contract, type GitChanges, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, modKey, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { draftAfterSend, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useMidTurnReplies } from '../../state/midTurnReplies.ts';
 import { askThrough, closeAsk, newAskThread, openAskThrough, pickAskThread, retryAskThrough, useAsk, useSessionAsk, type AskBackend } from '../../state/askStore.ts';
-import { toggleTerminalPanel, useRightPanel, useRightTab, useSidePanelFull } from '../../state/rightPanelStore.ts';
+import { toggleTerminalPanel, useRightPanel, useRightTab, useShownTab, useSidePanelFull } from '../../state/rightPanelStore.ts';
 import { panelWidthFor, rightPanel } from '../ask/askWidth.ts';
 import { CHAT_COLUMN, COMPANION_CHAT_INSET, COMPANION_SCROLL } from '../transcript/chatColumn.ts';
 import { ToolRail, useRailItems, type RailButton, type RailItem } from '../transcript/ToolRail.tsx';
@@ -42,7 +42,11 @@ import { AskPanel } from '../ask/AskPanel.tsx';
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
 import { catchUpShow } from '../catchUp/catchUpModel.ts';
 import { turnKey, useCatchUp } from '../../state/catchUpStore.ts';
-import { RemoteChangesPanel, type RemoteChanges } from './RemoteChangesPanel.tsx';
+import { useChangesLayout } from '../changes/changesLayout.ts';
+import { ChangesPanel, type ChangesThere } from '../changes/ChangesPanel.tsx';
+import { submitReviewThere } from '../changes/submitReview.ts';
+import { commitListed, editsChanges, newestAnswer, stagedCommits } from './changesThere.ts';
+import { RemoteCommitForm } from './RemoteCommitForm.tsx';
 import { RemoteRunCard } from './RemoteRunCard.tsx';
 import { useComputers } from '../../state/computersStore.ts';
 import { pipelineMeta, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, runIsActive, runOfParent, runOfStep, type RemotePipeline, type RemoteRunState } from '@seshboard/protocol/client';
@@ -460,25 +464,58 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     }),
     [client, id, session.id],
   );
-  // Changes: what is not committed in its checkout there, read when the panel opens, when a turn ends and on Refresh.
+  // Changes: what is not committed in its checkout there, read when the panel opens, when a turn ends, when you come back to the window and on Refresh.
   const [changesOpen, setChangesOpen] = useState(false);
-  const [changes, setChanges] = useState<RemoteChanges | null>(null);
-  const changesRead = useRef(0);
-  const refreshChanges = () => {
+  const [changes, setChanges] = useState<(GitChanges & { folder?: string }) | null>(null);
+  const [changesRead] = useState(newestAnswer);
+  const refreshChanges = useStableCallback(() => {
     if (!connected) return;
-    const read = ++changesRead.current;
-    void callComputer(client, id, 'changes.get', { sessionId: session.id }).then(
-      (result) => read === changesRead.current && setChanges(result),
-      (e: Error) => read === changesRead.current && setChanges({ branch: null, files: [], error: e.message }),
+    changesRead.ask(
+      callComputer(client, id, 'changes.get', { sessionId: session.id }),
+      (result) => setChanges({ root: '', baseBranch: null, base: 'uncommitted', ...result, files: result.files.map((f) => ({ ...f, staged: f.staged ?? false })) }),
+      // The list stays when it can't be read again, with a comment you are writing in it.
+      (e) => setChanges((last) => ({ ...last, root: '', branch: null, baseBranch: null, base: 'uncommitted', files: last?.files ?? [], error: e.message })),
     );
-  };
+  });
   useEffect(() => {
+    changesRead.drop();
     setChanges(null);
+  }, [changesOpen, session.id]);
+  useEffect(() => {
     if (changesOpen) refreshChanges();
   }, [changesOpen, session.id, connected]);
   useEffect(() => {
     if (changesOpen && !working) refreshChanges();
   }, [working]);
+  useEffect(() => {
+    if (!changesOpen) return;
+    window.addEventListener('focus', refreshChanges);
+    return () => window.removeEventListener('focus', refreshChanges);
+  }, [changesOpen, refreshChanges]);
+  const [commitStaged] = useState(stagedCommits);
+  const commitThere = async (message: string) => {
+    const result = await commitListed(
+      computer,
+      commitStaged,
+      changesOpen && changes && !changes.error ? changes : null,
+      () => callComputer(client, id, 'changes.get', { sessionId: session.id }),
+      (staged) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...staged }),
+    ).finally(refreshChanges);
+    if (!result.ok) throw new Error(result.output || `The commit did not go through on ${name}.`);
+    if (catchUp) useCatchUp.getState().markCommitted(catchUp);
+    toast(`Committed on ${name}`);
+  };
+  const diffThere = useStableCallback((path: string) => callComputer(client, id, 'changes.diff', { sessionId: session.id, path }));
+  const changesThere: ChangesThere = {
+    name,
+    editable: editsChanges(computer),
+    diff: diffThere,
+    stage: (paths, staged) => callComputer(client, id, 'changes.stage', { sessionId: session.id, paths, staged }),
+    revert: (files) => callComputer(client, id, 'changes.revert', { sessionId: session.id, files: files.map(({ path, additions, deletions }) => ({ path, additions, deletions })) }),
+    submit: session.readOnly ? null : () => submitReviewThere(rowId, draftKey, changes?.folder),
+    footer: <RemoteCommitForm computer={computer} files={changes?.files.length ?? 0} onCommit={commitThere} />,
+  };
+  const changesExpanded = useChangesLayout((s) => s.expanded);
   // While the terminal fills the view, a panel would open out of sight.
   const uncover = () => useTerminals.getState().setMaximized(rowId, false);
   // Opened, Changes comes to the front of the side panel; Ask or the browser stay open behind it.
@@ -507,6 +544,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const terminalCount = useTerminals((s) => [...s.terminals.values()].filter((t) => t.sessionId === rowId && t.exitCode === null).length);
   const right = rightPanel({ changes: changesOpen, ask: ask.open, web: web !== null, files: false, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
   useTerminalFront(rowId, terminalOnRight, right.tab, pane.active);
+  useShownTab(rowId, right.tab);
   /** What the right side shows: nothing beside a terminal that fills the view. */
   const rightShown = terminalMaximized ? null : right.tab;
   // The dev servers it runs there, for an empty tab of its browser.
@@ -527,7 +565,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const sharedFull = useSidePanelFull(rowId);
   const setSharedFull = useCallback((full: boolean) => useRightPanel.getState().setFull(rowId, full), [rowId]);
   // At Full a panel takes the whole session area: the conversation stays mounted, hidden.
-  const conversationHidden = (sharedFull && (showLauncher || rightShown === 'ask')) || (rightShown === 'web' && browserOn && web?.full === true);
+  const conversationHidden = (sharedFull && (showLauncher || rightShown === 'ask')) || (rightShown === 'changes' && changesExpanded) || (rightShown === 'web' && browserOn && web?.full === true);
   const othersOpen = (tool: RailToolId) => right.open.some((tab) => tab !== tool);
   // Docked below or filling the view, the terminal shows in front while it is open.
   const railState = (tool: RailToolId) => (tool === 'terminal' && (!terminalOnRight || terminalMaximized) ? (terminalShown ? 'front' : 'closed') : railToolState(tool, right.open, rightShown));
@@ -708,7 +746,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     changes,
     changesOpen,
     onChanges: showChanges,
-    onCommitted: refreshChanges,
+    onCommit: commitThere,
   });
   const find = useRemoteFind(scroller, { active: pane.active, content: messages, resetKey: rowId });
   const remember = useRememberLayer({
@@ -1200,20 +1238,17 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         {terminalPanel && terminalDock === 'right' && <div className={!terminalOnRight || right.tab === 'terminal' ? 'contents' : 'hidden'}>{terminalPanel}</div>}
         {showLauncher && <PanelLauncher rows={launcherRows} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} quiet={launcherQuiet} onPick={pickFromLauncher} onClose={() => closePanelLauncher(rowId)} />}
         {rightShown === 'changes' && (
-          <RemoteChangesPanel
-            client={client}
-            computer={computer}
-            sessionId={session.id}
+          <ChangesPanel
+            key={rowId}
+            sessionId={rowId}
+            cwd=""
             changes={changes}
+            base="uncommitted"
+            onBase={() => {}}
             onRefresh={refreshChanges}
-            onCommitted={() => {
-              refreshChanges();
-              if (catchUp) useCatchUp.getState().markCommitted(catchUp);
-              toast(`Committed on ${name}`);
-            }}
             onClose={() => showChanges(false)}
-            width={panelWidth}
-            onWidth={setRightWidth}
+            shared={{ width: panelWidth, setWidth: setRightWidth }}
+            there={changesThere}
           />
         )}
         {rightShown === 'ask' && (
