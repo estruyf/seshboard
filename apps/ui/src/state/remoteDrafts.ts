@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { FillState } from '../components/savedPrompts/fillModel.ts';
+import type { RemoteRef } from './remoteSelection.ts';
 
 /**
  * What you typed for another computer and didn't send: a session's message box there, or New session with Run on set
@@ -81,6 +82,15 @@ export function saveRemoteDraft(key: string, draft: RemoteDraft): void {
 }
 
 export const clearRemoteDraft = (key: string) => saveRemoteDraft(key, { text: '' });
+
+/** A session there went on under another id (/clear): what you didn't send goes along, never over something typed there. */
+export function moveRemoteDraft(from: RemoteRef, to: RemoteRef): void {
+  const [old, next] = [remoteSessionDraftKey(from.computerId, from.sessionId), remoteSessionDraftKey(to.computerId, to.sessionId)];
+  const there = loadRemoteDraft(next);
+  if (old === next || there.text.trim() || there.fill) return;
+  saveRemoteDraft(next, loadRemoteDraft(old));
+  clearRemoteDraft(old);
+}
 
 /**
  * New session from selection, for another computer: the prompt its New session's box takes (after what it holds), once

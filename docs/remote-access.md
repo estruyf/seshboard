@@ -157,6 +157,7 @@ Limits:
 - Cookies belong to `localhost`, not to a port, so a forwarded page shares them with the pages of this computer's own servers.
 - A forwarded port is taken for as long as it is forwarded, also one that something here expects later, such as a dev server or a sign-in that comes back on a fixed port. A program that listens on every address (`0.0.0.0`) can start on it on a Mac, and `localhost` still shows the other computer's page. Stop the forwarding first.
 - When the port here is another one, a page that calls `localhost:<port>` by its number doesn't find it.
+- A computer that is away while a session there is cleared (`/clear`) is never told, so it goes on showing the old session: its browser tabs, its panels and the message you didn't send stay with that one.
 - Servers started by the background commands of other agents than Claude Code aren't found, only those in terminals.
 
 ### Links
