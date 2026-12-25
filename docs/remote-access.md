@@ -220,7 +220,7 @@ The git button of a session on another computer (#551) is the local one with `th
 
 - **`git.*`** are the app's own requests by those names, for the checkout the session works in. They take a session id, never a folder: that computer adds the folder and the project's base branch (`SharedGit`). Git and `gh` run there, with its logins.
 - **Commit, pull and push** run in a terminal of the session there, which opens in the panel here ([Terminals](#terminals)).
-- **Only the branch you saw.** The window sends the folder and branch it shows (`seen`) with a commit, pull, push or pull request. That computer refuses it (`CHANGED`) when another one is checked out there now (`checkSeen`), and the window reads the branch again. A session here does the same.
+- **Only the branch you saw.** The window sends the folder and branch it shows (`seen`) with a commit, pull, push or pull request, and Commit in Changes the branch. That computer refuses it (`CHANGED`) when another one is checked out there now (`checkSeen`), and the window reads the branch again. A session here does the same.
 - **Commit** knows, as Changes does (`stagedCommits`), when an earlier commit got no answer. It then takes staged files only.
 - **`git.prCreate`** returns once it has started. `git.pr` tells the computer that asked how it goes, for as long as it has Full access. If the connection drops meanwhile, the dialog says so, and to look on GitHub before trying again.
 - **Checks have no event.** The window asks again every 30 seconds while some run, and for 2 minutes after a push, only while it has the focus. Fix failing checks puts the logs in the message box as text.

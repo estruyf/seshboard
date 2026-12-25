@@ -2,6 +2,7 @@ import { Check, ChevronDown, ExternalLink, FileText, GitPullRequest, Info, Trian
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { PrDraft, PrError } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
+import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { openTerminal } from '../../state/terminalsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { ComputerChip } from '../computers/ComputerChip.tsx';
@@ -175,6 +176,14 @@ export function PullRequestDialog({
   const blocked = shown?.code === 'GH_MISSING' || shown?.code === 'PR_EXISTS';
   const canCreate = !!git && !!draft && !busy && title.trim() !== '' && over === 0 && !blocked;
 
+  /** Another branch is checked out now: your text is kept for the one it was for, and the fields are filled in again. */
+  const fillAgain = useStableCallback(() => {
+    keep();
+    filled.current = false;
+    setDraft(null);
+    setReads((n) => n + 1);
+  });
+
   const create = async (web = false) => {
     if (!git || !draft || busy || !title.trim() || over > 0 || (!web && blocked)) return;
     const jobId = crypto.randomUUID();
@@ -203,12 +212,7 @@ export function PullRequestDialog({
       unlisten.current = null;
       setPhase('idle');
       setError({ code: 'UNKNOWN', message: e instanceof Error ? e.message : String(e), output: null, pr: null });
-      if ((e as { code?: string }).code !== 'CHANGED') return;
-      // Another branch is checked out now: your text is kept for the one it was for, and the fields are filled in again.
-      keep();
-      filled.current = false;
-      setDraft(null);
-      setReads((n) => n + 1);
+      if ((e as { code?: string }).code === 'CHANGED') fillAgain();
     }
   };
 
@@ -221,6 +225,10 @@ export function PullRequestDialog({
     // The commits and the diff are against the base: read them again, and follow them where you haven't typed.
     git.call('git.prDraft', { base: next }).then(
       (read) => {
+        if (read.branch !== draft.branch || read.path !== draft.path) {
+          setError({ code: 'UNKNOWN', message: `${read.branch ?? 'No branch'} is checked out now, not ${draft.branch ?? 'no branch'}. What you wrote is kept for that one.`, output: null, pr: null });
+          return fillAgain();
+        }
         setDraft(read);
         const fresh = { title: defaultTitle(read.commits, read.branch), body: sourceText(source, read.templates, read.commits) };
         if (title === prefill.current.title) setTitle(fresh.title);
