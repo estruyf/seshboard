@@ -1042,8 +1042,9 @@ describe('Remote hub', () => {
     watch();
     await until(() => hub.status().watching!.length === 1);
     // And the session going on under another id (/clear), where the page goes too.
+    lines.length = 0;
     hub.sessionIdChanged(SESSION, 'next');
-    await until(() => last()?.stopped === null);
+    await until(() => lines.some((l) => (l as { stopped?: null }).stopped === null));
     here.pages.end(id);
     await until(() => hub.status().watching!.length === 0);
   });

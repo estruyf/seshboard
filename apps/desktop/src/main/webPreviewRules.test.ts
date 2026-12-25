@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { WEB_PREVIEW_PARTITION } from '@seshboard/protocol/client';
-import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, partitionClearing, faviconCap, FAVICON_MAX_SIDE, iconTooLarge, isAltGrCharacter, isEditingKey, keyForWindow, needsCanvas, pageMenuEntries, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, webviewAllowed, type PreviewKeyInput } from './webPreviewRules.ts';
+import { canvasPartition, WEB_PREVIEW_PARTITION } from '@seshboard/protocol/client';
+import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, partitionClearing, faviconCap, FAVICON_MAX_SIDE, guardPreferences, iconTooLarge, isAltGrCharacter, isEditingKey, keyForWindow, needsCanvas, pageMenuEntries, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, webviewAllowed, type PreviewKeyInput } from './webPreviewRules.ts';
 
 const key = (k: string, mods: Partial<PreviewKeyInput> = {}): PreviewKeyInput => ({ type: 'keyDown', key: k, meta: false, control: false, alt: false, shift: false, ...mods });
 
@@ -367,5 +367,18 @@ describe('needsCanvas', () => {
     expect(needsCanvas('image/png')).toBe(false);
     expect(needsCanvas('video/mp4')).toBe(false);
     expect(needsCanvas('application/pdf')).toBe(false);
+  });
+});
+
+describe('guardPreferences', () => {
+  it('gives a page no way to this app, and the browser’s an opaque canvas, unlike a canvas’s page', () => {
+    const page: Electron.WebPreferences = { preload: '/x.js', nodeIntegration: true, sandbox: false, webSecurity: false, transparent: true };
+    guardPreferences(page, WEB_PREVIEW_PARTITION);
+    expect(page).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, partition: WEB_PREVIEW_PARTITION, transparent: false });
+    expect(page.preload).toBeUndefined();
+    const canvas: Electron.WebPreferences = {};
+    guardPreferences(canvas, canvasPartition('a'.repeat(32)));
+    expect(canvas.sandbox).toBe(true);
+    expect(canvas.transparent).toBeUndefined();
   });
 });

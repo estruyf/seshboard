@@ -26,12 +26,13 @@ export class PageStream {
 
   /** Starts at once. Null while something else holds the page's DevTools connection. */
   static start(page: StreamedPage, debuggers: PageDebuggers, onPicture: (jpeg: string) => void): PageStream | null {
-    return debuggers.take(page, 'stream') ? new PageStream(page, debuggers, onPicture) : null;
+    const release = debuggers.take(page);
+    return release && new PageStream(page, release, onPicture);
   }
 
   private constructor(
     readonly page: StreamedPage,
-    private readonly debuggers: PageDebuggers,
+    private readonly release: () => void,
     private readonly onPicture: (jpeg: string) => void,
   ) {
     page.debugger.on('message', this.onMessage);
@@ -58,7 +59,7 @@ export class PageStream {
       this.page.debugger.off('message', this.onMessage);
       this.page.debugger.off('detach', this.onDetach);
     }
-    this.debuggers.give(this.page, 'stream');
+    this.release();
   }
 
   private readonly onDetach = () => {

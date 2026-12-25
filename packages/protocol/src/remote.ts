@@ -837,8 +837,11 @@ export type TerminalOutput = z.infer<typeof TerminalOutput>;
 export const TerminalInput = z.union([z.object({ write: z.string().max(1_000_000) }), z.object({ resize: z.object(TERMINAL_SIZE) })]);
 export type TerminalInput = z.infer<typeof TerminalInput>;
 
+/** The largest picture of an agent's page, in base64: at most 1280 pixels a side as a JPEG, which is far smaller. */
+export const REMOTE_PAGE_BYTES = 4 * 1024 * 1024;
+
 /** A line of an agent's page's stream: the page as it is now (a JPEG in base64; null: the agent has none open), or why there is no picture of it now. */
-export const AgentPageLine = z.union([z.object({ page: z.object({ data: z.string(), url: z.string() }).nullable() }), z.object({ stopped: z.string() })]);
+export const AgentPageLine = z.union([z.object({ page: z.object({ data: z.string().max(REMOTE_PAGE_BYTES), url: z.string().max(4_096) }).nullable() }), z.object({ stopped: z.string().max(1_000) })]);
 export type AgentPageLine = z.infer<typeof AgentPageLine>;
 
 export const remoteContract = {

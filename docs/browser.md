@@ -109,7 +109,7 @@ A parked page draws nothing to copy, at any speed. For a screenshot it moves int
 
 ### Watching a page that isn't on screen
 
-Measured for the agent's browser on another computer (#551), where nobody has the panel open. The agent's `screenshot` and the picture another computer asks for ([The agent's page](remote-access.md#the-agents-page)) use it, live (`main/pageStream.ts`) or as a picture. `scripts/offscreen-page-probe.mjs` puts a page in a small window and asks for its picture, a stream of frames (DevTools' `Page.startScreencast`), a click and a key. Electron 44.5.1, macOS on a Mac, Windows and Linux on GitHub's runners:
+Measured for the agent's browser on another computer (#551), where nobody has the panel open. The agent's `screenshot` and the picture another computer asks for ([The agent's page](remote-access.md#the-agents-page)) use it, live (`main/pageWatches.ts`, `main/pageStream.ts`) or as a picture. `scripts/offscreen-page-probe.mjs` puts a page in a small window and asks for its picture, a stream of frames (DevTools' `Page.startScreencast`), a click and a key. Electron 44.5.1, macOS on a Mac, Windows and Linux on GitHub's runners:
 
 | The page | The window | macOS | Windows | Linux |
 |---|---|---|---|---|
@@ -119,7 +119,7 @@ Measured for the agent's browser on another computer (#551), where nobody has th
 | The same | Minimised | Yes | Only with the window awake, first frame after 1 s | Not known (the runner has no window manager) |
 | The same | Hidden | Yes | Only with the window awake | Only with the window awake |
 
-- **Awake** is `setBackgroundThrottling(false)` on the window's own contents. On the page alone (`AgentPages`) it isn't enough on Windows and Linux.
+- **Awake** is `setBackgroundThrottling(false)` on the window's own contents. On the page alone (`AgentPages`) it isn't enough on Windows and Linux. In the rows with the window awake the page was awake too, so both stay so while someone watches.
 - **Yes** is a first frame in about 30 ms, then 17 of 18 changes in a second. A change mostly arrives within 30 ms, sometimes after 300 ms.
 - **Clicks and keys** reach the page in every case, parked too. The window never took the keyboard.
 - **Not behind the app** (`z-index: -1`): the app's own surface lets a page shine through. At 0.1% opacity it can't be seen, and `pointer-events: none` keeps it out of your clicks.
