@@ -2945,6 +2945,24 @@ describe('a session whose folder was removed', () => {
     expect(await notices(client)).toHaveLength(1);
   });
 
+  it('sends a terminal of another computer there, and never opens or types into one here instead (#551)', async () => {
+    const cwds: string[] = [];
+    const { client } = connect({ spawnPty: recordingPty(cwds), remote: { appVersion: '1.0.0', identity: async () => null, deviceKey: async () => null } });
+    const id = 'remote:pc:t1';
+    const gone = { code: 'NOT_FOUND', message: 'This computer isn’t paired' };
+    await expect(client.call('terminal.open', { sessionId: 'remote:pc:s1', kind: 'shell', cols: 80, rows: 24 })).rejects.toMatchObject(gone);
+    await expect(client.call('terminal.open', { sessionId: 'remote:pc:s1', kind: 'claude', cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    await expect(client.call('terminal.attach', { id })).rejects.toMatchObject(gone);
+    await expect(client.call('terminal.write', { id, data: 'x' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(client.call('terminal.write', { id, data: 'x', whenReady: true })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    for (const method of ['terminal.restart', 'terminal.stop', 'terminal.close'] as const) await expect(client.call(method, { id })).rejects.toMatchObject(gone);
+    await expect(client.call('computers.terminals', { computerId: 'pc' })).rejects.toMatchObject(gone);
+    // Leaving one that is gone is fine.
+    await client.call('terminal.resize', { id, cols: 90, rows: 30 });
+    await client.call('terminal.detach', { id });
+    expect(cwds).toEqual([]);
+  });
+
   it('starts Claude Code in the main checkout for the next message, and keeps it there after a restart of the app', async () => {
     const { repo, worktree, source, remove } = await worktreeSession();
     const created: Array<{ cwd?: string }> = [];

@@ -26,6 +26,7 @@ import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
 import { COLOR_PATTERN } from './color.ts';
 import { ActiveHours, AutomationSwitch } from './triggerSchema.ts';
+import { TERMINAL_SIZE, TerminalInfo } from './terminal.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
 import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
@@ -812,9 +813,20 @@ export type RemoteAutomation = z.infer<typeof RemoteAutomation>;
 export const SessionServer = z.object({ port: z.number().int().min(1).max(65_535), url: z.string().max(2_000), title: z.string() });
 export type SessionServer = z.infer<typeof SessionServer>;
 
-/** What a `stream` socket is for (#551): one connection to a server from `servers.list`. A port that isn't in the session's list is refused. */
-export const RemoteStreamRequest = z.object({ kind: z.literal('server'), sessionId: SessionId, port: SessionServer.shape.port });
+/**
+ * What a `stream` socket is for (#551): one connection to a server from `servers.list` (a port that isn't in the
+ * session's list is refused), or one terminal from `terminals.list`.
+ */
+export const RemoteStreamRequest = z.discriminatedUnion('kind', [z.object({ kind: z.literal('server'), sessionId: SessionId, port: SessionServer.shape.port }), z.object({ kind: z.literal('terminal'), id: z.string().max(100) })]);
 export type RemoteStreamRequest = z.infer<typeof RemoteStreamRequest>;
+
+/** A line of a terminal's stream from the computer it runs on: its recent output, which replaces everything before it (first, and again when the reader fell behind), or what it printed since. */
+export const TerminalOutput = z.union([z.object({ replay: z.string(), info: TerminalInfo }), z.object({ data: z.string() })]);
+export type TerminalOutput = z.infer<typeof TerminalOutput>;
+
+/** A line of a terminal's stream to that computer: what was typed, or the size it shows at. */
+export const TerminalInput = z.union([z.object({ write: z.string().max(1_000_000) }), z.object({ resize: z.object(TERMINAL_SIZE) })]);
+export type TerminalInput = z.infer<typeof TerminalInput>;
 
 /** What the asking computer may do there. A level this version doesn't know (from a newer one) reads as the least. */
 const ReadAccess = z.enum(COMPUTER_ACCESS).catch('sessions');
@@ -1258,6 +1270,17 @@ export const remoteContract = {
     /** The dev servers a session runs now (#551), for a computer with Full access; FORBIDDEN for anyone else. With `REMOTE_FEATURE_SERVERS`. */
     'servers.list': { params: z.object({ sessionId: SessionId }), result: z.object({ servers: z.array(SessionServer) }) },
     /**
+     * The terminals of the sessions in this computer's list (#551), for a computer with Full access; FORBIDDEN for anyone
+     * else. `terminals.changed` follows. A stream shows one and types into it. With `REMOTE_FEATURE_TERMINALS`.
+     */
+    'terminals.list': { params: z.object({}), result: z.object({ terminals: z.array(TerminalInfo) }) },
+    /** A shell in the session's folder, which this computer picks. */
+    'terminals.open': { params: z.object({ sessionId: SessionId, ...TERMINAL_SIZE }), result: TerminalInfo },
+    /** As `terminal.restart`, `terminal.stop` and `terminal.close` in the app's own contract. */
+    'terminals.restart': { params: z.object({ id: z.string().max(100) }), result: TerminalInfo },
+    'terminals.stop': { params: z.object({ id: z.string().max(100) }), result: z.object({}) },
+    'terminals.close': { params: z.object({ id: z.string().max(100) }), result: z.object({}) },
+    /**
      * Seshboard's updater there, for Seshboard on another paired computer; null where it can't be asked (a computer
      * without the app's main process). With `REMOTE_FEATURE_UPDATE`. The `app.update.*` methods answer FORBIDDEN to a
      * phone or a browser: only another computer may update this one, and each call is logged there with its name.
@@ -1373,6 +1396,8 @@ export const remoteContract = {
     'app.update.changed': RemoteAppUpdate,
     /** What the paired computer that gets this may do here changed (`access.get`); to that computer only. */
     'access.changed': z.object({ access: ReadAccess }),
+    /** The full list whenever a terminal starts, exits or closes (`terminals.list`); to computers with Full access only. */
+    'terminals.changed': z.object({ terminals: z.array(TerminalInfo) }),
   },
 } as const satisfies ContractShape;
 export type RemoteContract = typeof remoteContract;

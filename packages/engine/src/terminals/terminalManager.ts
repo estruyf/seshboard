@@ -78,6 +78,8 @@ interface Terminal {
   /** The current run's lines that may hold a server's address, and the unfinished line after them (`scanChunk`). */
   urlLines: string[];
   urlCarry: string;
+  /** Others than this computer's windows that follow its output (`watch`). */
+  watchers: Set<(data: string) => void>;
 }
 
 /**
@@ -216,6 +218,7 @@ export class TerminalManager {
       timer: undefined,
       urlLines: [],
       urlCarry: '',
+      watchers: new Set(),
     } as Partial<Terminal> as Terminal;
     await this.start(terminal);
     this.terminals.set(terminal.info.id, terminal);
@@ -370,6 +373,13 @@ export class TerminalManager {
     return { info: terminal.info, replay: terminal.replay.join('') };
   }
 
+  /** Hears a terminal's output from now on, as the windows do, until the returned function is called. */
+  watch(id: string, listener: (data: string) => void): () => void {
+    const { watchers } = this.require(id);
+    watchers.add(listener);
+    return () => watchers.delete(listener);
+  }
+
   /**
    * Resolves once a shell that just started is ready for typed input: it has printed something and then gone quiet for
    * `quietMs` (the prompt is up), or `maxMs` after it started, or once it exits or is closed. Typing into a shell while
@@ -464,6 +474,7 @@ export class TerminalManager {
       terminal.replayLength -= terminal.replay.shift()!.length;
     }
     this.options.onData(terminal.info.id, data);
+    for (const watcher of terminal.watchers) watcher(data);
     if (terminal.info.kind !== 'claude') this.findUrls(terminal, data);
   }
 

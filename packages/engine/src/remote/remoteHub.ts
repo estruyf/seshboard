@@ -129,6 +129,7 @@ import { IdleUpdate } from './idleUpdate.ts';
 import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type VapidKeys } from './webPush.ts';
 import { SessionOrigins } from './sessionOrigins.ts';
 import { connectLocal, sessionServers } from './sessionServers.ts';
+import { noTerminal, terminalStream, type SharedTerminals } from './terminalStream.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
 import { capDiff, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
@@ -248,8 +249,8 @@ export interface RemoteHubOptions {
    */
   identity(): Promise<Uint8Array | null>;
   sources(): SessionSources;
-  /** Every terminal here, for the dev servers a paired computer may forward (#551). Left out (tests): none. */
-  terminals?(): readonly TerminalInfo[];
+  /** The terminals here, for a paired computer with Full access: to use, and for the dev servers they run (#551). Left out (tests): none. */
+  terminals?: SharedTerminals;
   /** The sessions and runs triggers started, for the bolt and "Started by …" on the phone. */
   triggerSessions?(): readonly TriggerSession[];
   /**
@@ -472,6 +473,9 @@ export function remoteAppOrigins(appUrl: string, previewApp: boolean): string[] 
   return [...new Set(urls.map((url) => new URL(url).origin))];
 }
 
+/** Which terminals a list has, and whose. */
+const terminalsKey = (terminals: readonly TerminalInfo[]): string => terminals.map((t) => `${t.id} ${t.sessionId}`).join('\n');
+
 /** What a phone watches: one transcript at a time. */
 interface Watch {
   deviceId: string;
@@ -490,8 +494,8 @@ const POLICY_SETTINGS: ReadonlySet<string> = new Set(['agents', 'agentMessagesPe
 
 export class RemoteHub {
   readonly devices: DeviceStore;
-  /** The ports each connected computer opened a stream to, so the log names each once (#551). */
-  private readonly reached = new Map<string, Set<number>>();
+  /** The ports and terminals each connected computer opened a stream to, so the log names each once (#551). */
+  private readonly reached = new Map<string, Set<number | string>>();
   /** Which device started each session from afar, for `startedBy`. */
   private readonly origins: SessionOrigins;
   /** What agents on paired computers may do here, and agents here there (#419). */
@@ -531,6 +535,10 @@ export class RemoteHub {
   private readonly sentFrom = new Map<string, Map<string, string>>();
   /** Sessions that went on under another id (/clear), by the old id, until the new one is listed for the phones. */
   private readonly moved = new Map<string, { to: string; at: number }>();
+  /** The streams computers have open, with the session each is for: one ends when its session leaves the list. */
+  private readonly open = new Map<Duplex, string>();
+  /** The terminals computers saw last, to tell them when their sessions come or go. */
+  private lastTerminals = '';
   /**
    * Sessions and runs a phone archived, by which phone and when: that phone may take it back (Undo) for a while,
    * although an archived session has left its list and nothing else may touch it. Another phone may not.
@@ -801,10 +809,16 @@ export class RemoteHub {
         watch.stop();
         this.watches.delete(phone);
       }
+      // One that went on under another id is listed a moment later.
+      const moving = new Set([...this.moved.values()].map((move) => move.to));
+      for (const [stream, sessionId] of this.open) if (!listed.has(sessionId) && !moving.has(sessionId)) stream.destroy();
       const json = JSON.stringify(snapshot);
-      if (json === this.lastSessions) return;
-      this.lastSessions = json;
-      this.server.each((rpc, _deviceId, features) => rpc.emit('sessions.changed', this.forClient(snapshot, features)));
+      if (json !== this.lastSessions) {
+        this.lastSessions = json;
+        this.server.each((rpc, _deviceId, features) => rpc.emit('sessions.changed', this.forClient(snapshot, features)));
+      }
+      const terminals = this.sharedTerminals(listed);
+      if (terminalsKey(terminals) !== this.lastTerminals) this.terminalsChanged(terminals);
     }, 300);
     this.changeTimer.unref?.();
   }
@@ -832,6 +846,7 @@ export class RemoteHub {
       this.sentFrom.delete(from);
       this.sentFrom.set(to, labels);
     }
+    for (const [stream, sessionId] of this.open) if (sessionId === from) this.open.set(stream, to);
     // A second /clear before the phones heard of the first: they go to the last one.
     for (const entry of this.moved.values()) if (entry.to === from) entry.to = to;
     this.moved.set(from, { to, at: Date.now() });
@@ -1533,26 +1548,67 @@ export class RemoteHub {
   private async serversOf(sessionId: string): Promise<SessionServer[]> {
     const session = this.list().sessions.find((s) => s.id === sessionId);
     if (!session) throw new RpcError('NOT_FOUND', 'No such session');
-    const servers = await sessionServers(sessionId, this.options.earlierSessions?.(sessionId) ?? [], this.options.terminals?.() ?? [], session.background ?? [], await (this.options.scratchpadRoots ?? scratchpadRoots)());
+    const servers = await sessionServers(sessionId, this.options.earlierSessions?.(sessionId) ?? [], this.options.terminals?.list() ?? [], session.background ?? [], await (this.options.scratchpadRoots ?? scratchpadRoots)());
     return servers.filter((s) => s.port !== this.settings.port);
   }
 
-  /** A paired computer's stream (#551): `RemoteServer` checked its Full access. */
+  /** A paired computer's stream (#551): `RemoteServer` checked its Full access. It ends when its session leaves the list. */
   private async openStream(device: RemoteDevice, request: unknown): Promise<Duplex> {
+    const { stream, sessionId } = await this.streamFor(device, request);
+    this.open.set(stream, sessionId);
+    stream.once('close', () => this.open.delete(stream));
+    return stream;
+  }
+
+  private async streamFor(device: RemoteDevice, request: unknown): Promise<{ stream: Duplex; sessionId: string }> {
     const asked = RemoteStreamRequest.safeParse(request);
     if (!asked.success) throw new RpcError('INVALID_PARAMS', 'This version of Seshboard doesn’t know that stream');
+    // Once per connection of that computer: a page opens many, a window that comes back opens another.
+    const logOnce = (what: number | string, line: string) => {
+      const reached = this.reached.get(device.id) ?? new Set();
+      this.reached.set(device.id, reached);
+      if (!reached.has(what)) this.log('info', `Remote: ${device.name} ${line}`);
+      reached.add(what);
+    };
+    if (asked.data.kind === 'terminal') {
+      const { terminals, info } = this.terminalFor(device, asked.data.id);
+      logOnce(info.id, `opened the terminal "${info.title}" of session ${info.sessionId}`);
+      return { stream: terminalStream(terminals, info.id), sessionId: info.sessionId! };
+    }
     const { sessionId, port } = asked.data;
     const server = (await this.serversOf(sessionId)).find((s) => s.port === port);
     if (!server) throw new RpcError('NOT_FOUND', 'That server isn’t running any more');
     const socket = await connectLocal(port, server.url).catch(() => {
       throw new RpcError('UNAVAILABLE', 'That server doesn’t answer');
     });
-    // Once per connection of that computer: a page opens many.
-    const reached = this.reached.get(device.id) ?? new Set();
-    this.reached.set(device.id, reached);
-    if (!reached.has(port)) this.log('info', `Remote: ${device.name} opened port ${port} of session ${sessionId} (${server.title})`);
-    reached.add(port);
-    return socket;
+    logOnce(port, `opened port ${port} of session ${sessionId} (${server.title})`);
+    return { stream: socket, sessionId };
+  }
+
+  /** The terminals of the sessions in the list a computer gets: never the window's own, or one of a hidden session. */
+  private sharedTerminals(listed?: ReadonlySet<string>): TerminalInfo[] {
+    const terminals = this.options.terminals?.list().filter((t) => t.sessionId) ?? [];
+    if (!terminals.length) return [];
+    listed ??= new Set(this.list().sessions.map((s) => s.id));
+    return terminals.filter((t) => listed.has(t.sessionId!));
+  }
+
+  /** One of them, for a computer with Full access: checked for each request, as a phone can send any. */
+  private terminalFor(device: RemoteDevice, id: string): { terminals: SharedTerminals; info: TerminalInfo } {
+    if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
+    const info = this.sharedTerminals().find((t) => t.id === id);
+    if (!info) throw noTerminal();
+    return { terminals: this.options.terminals!, info };
+  }
+
+  /** A terminal here started, exited or closed: computers with Full access get the list. */
+  terminalsChanged(shared?: TerminalInfo[]): void {
+    if (!this.server.listening) return;
+    const terminals = shared ?? this.sharedTerminals();
+    this.lastTerminals = terminalsKey(terminals);
+    this.server.each((rpc, deviceId) => {
+      if (this.devices.access(deviceId) === 'full') rpc.emit('terminals.changed', { terminals });
+    });
   }
 
   /** The `app.update.*` methods are for Seshboard on another computer only: a phone or a browser is refused. */
@@ -2290,6 +2346,34 @@ export class RemoteHub {
       'servers.list': async ({ sessionId }) => {
         if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
         return { servers: await this.serversOf(sessionId) };
+      },
+      'terminals.list': () => {
+        if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
+        return { terminals: this.sharedTerminals() };
+      },
+      'terminals.open': async ({ sessionId, cols, rows }) => {
+        if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
+        if (!this.options.terminals || !this.list().sessions.some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
+        const info = await this.options.terminals.open(sessionId, cols, rows);
+        this.log('info', `Remote: ${device.name} started a terminal in session ${sessionId}`);
+        return info;
+      },
+      'terminals.restart': ({ id }) => {
+        const { terminals, info } = this.terminalFor(device, id);
+        this.log('info', `Remote: ${device.name} restarted the terminal "${info.title}" of session ${info.sessionId}`);
+        return terminals.restart(id);
+      },
+      'terminals.stop': async ({ id }) => {
+        const { terminals, info } = this.terminalFor(device, id);
+        this.log('info', `Remote: ${device.name} stopped the terminal "${info.title}" of session ${info.sessionId}`);
+        await terminals.stop(id);
+        return {};
+      },
+      'terminals.close': async ({ id }) => {
+        const { terminals, info } = this.terminalFor(device, id);
+        this.log('info', `Remote: ${device.name} closed the terminal "${info.title}" of session ${info.sessionId}`);
+        await terminals.close(id);
+        return {};
       },
       // Only Seshboard on another paired computer, never a phone or a browser (docs/remote-access.md, the threat model).
       // Each call is in the log with that computer's name, so whoever is on this one can see who updated it.
