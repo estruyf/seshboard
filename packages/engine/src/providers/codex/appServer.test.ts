@@ -341,8 +341,11 @@ describe('createAppServer', () => {
   it("aborts a request of Codex's once Codex resolved it itself, and it no longer keeps the process", async () => {
     const server = fakeServer({ idleMs: 50 });
     const signals: AbortSignal[] = [];
+    // Read as the request comes in: on a slow machine Codex can have resolved it by the time a check here would run.
+    let abortedAtStart: boolean | null = null;
     server.handleRequests((_request, signal) => {
       signals.push(signal);
+      abortedAtStart = signal.aborted;
       // Never answered: a card nobody looks at.
       return new Promise(() => {});
     });
@@ -350,7 +353,7 @@ describe('createAppServer', () => {
     server.onNotification((n) => notifications.push(n.method));
     await server.request('thread/read', { threadId: 'ask-resolved' });
     await until(() => signals.length === 1);
-    expect(signals[0]!.aborted).toBe(false);
+    expect(abortedAtStart).toBe(false);
     await until(() => notifications.includes('serverRequest/resolved'));
     expect(signals[0]!.aborted).toBe(true);
     await until(() => server.pid() === null);
