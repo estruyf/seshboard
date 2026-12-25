@@ -1,9 +1,11 @@
-import { ChevronDown, ChevronRight, Folder, Globe, Maximize2, Minimize2, PanelBottom, PanelRight, Plus, RotateCcw, Sparkles, Square, SquareTerminal, Timer, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Folder, Globe, LoaderCircle, Maximize2, Minimize2, PanelBottom, PanelRight, Plus, RotateCcw, Sparkles, Square, SquareTerminal, Timer, X } from 'lucide-react';
 import { PanelSize } from '../transcript/PanelSize.tsx';
-import { useEffect, useId, useMemo, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import type { TerminalInfo, TerminalKind } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename, tildify } from '../../lib/format.ts';
+import { runOnce } from '../../lib/inFlight.ts';
+import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { ENGINE_RESTARTED, openTerminal, restartTerminal, useTerminals } from '../../state/terminalsStore.ts';
 import { useProjectActionList } from '../actions/useActions.ts';
 import { useTicker } from '../transcript/ActivityGroup.tsx';
@@ -122,9 +124,21 @@ export function TerminalPanel({
     if (activeAction) reloadActions();
   }, [activeAction, reloadActions]);
 
+  // On another computer opening and closing take a round trip: the buttons say so, and a second click does nothing.
+  const pending = useRef(new Set<string>());
+  const [openingFor, setOpeningFor] = useState<string | null>(null);
+  const [closing, setClosing] = useState<string | null>(null);
+  const opening = openingFor === owner;
+  const start = useStableCallback((where: string | null, kind: TerminalKind, fork?: boolean) =>
+    runOnce(pending.current, owner, async () => {
+      if (!client) return;
+      setOpeningFor(owner);
+      await openTerminal(client, owner, where, kind, fork).finally(() => setOpeningFor(null));
+    }),
+  );
   const open = async (kind: TerminalKind, extra: { fork?: boolean } = {}) => {
     const where = kind === 'claude' && sessionCwd ? sessionCwd : cwd;
-    if (client && (canOpen || where)) await openTerminal(client, owner, where, kind, extra.fork ?? false);
+    if (canOpen || where) await start(where, kind, extra.fork ?? false);
   };
 
   // Opening the panel (Terminal button, ⌘J) on a session without terminals starts a shell right away.
@@ -136,8 +150,8 @@ export function TerminalPanel({
     // A companion's chat with no project picked yet: the shell waits for the pick.
     if (!canOpen && asks) return;
     store.clearShellWanted();
-    if (terminals.length === 0 && canOpen) void openTerminal(client, owner, cwd, 'shell');
-  }, [shellWanted, loaded, client, terminals.length, cwd, canOpen, owner, asks]);
+    if (terminals.length === 0 && canOpen) void start(cwd, 'shell');
+  }, [shellWanted, loaded, client, terminals.length, cwd, canOpen, owner, asks, start]);
 
   const stopAndOpen = async () => {
     if (!client || !sessionId) return;
@@ -150,10 +164,25 @@ export function TerminalPanel({
   /** Closing the last tab hides the panel too; the next ⌘J starts a fresh shell. */
   const closeTab = (terminal: TerminalInfo) => {
     const last = terminals.length === 1;
-    const closing = client?.call('terminal.close', { id: terminal.id });
-    // On another computer it can fail: the tab stays then, and the panel stays to say why.
-    if (there) return void closing?.then(() => last && togglePanel(false), (e: Error) => setError(`Couldn't close it: ${e.message}`));
-    if (last) togglePanel(false);
+    if (!there) {
+      void client?.call('terminal.close', { id: terminal.id });
+      if (last) togglePanel(false);
+      return;
+    }
+    // On another computer it can fail: the tab stays then, and the panel stays to say why. One that is gone there is closed.
+    void runOnce(pending.current, terminal.id, async () => {
+      setClosing(terminal.id);
+      try {
+        await client?.call('terminal.close', { id: terminal.id }).catch((e: Error & { code?: string }) => {
+          if (e.code !== 'NOT_FOUND') throw e;
+        });
+        if (last) togglePanel(false);
+      } catch (e) {
+        setError(`Couldn't close it: ${(e as Error).message}`);
+      } finally {
+        setClosing(null);
+      }
+    });
   };
 
   const stop = (terminal: TerminalInfo) => client?.call('terminal.stop', { id: terminal.id }).catch((e: Error) => setError(`Couldn't stop it: ${e.message}`));
@@ -357,18 +386,19 @@ export function TerminalPanel({
                         onClick={() => closeTab(t)}
                         tabIndex={selected ? 0 : -1}
                         className={`flex size-5 items-center justify-center rounded text-muted hover:bg-border/50 hover:text-text focus-visible:opacity-100 group-hover:opacity-100 ${selected ? '' : 'opacity-0'}`}
-                        aria-label={`Close ${label}`}
-                        data-tooltip={`Close ${label}`}
+                        aria-label={closing === t.id ? `Closing ${label}…` : `Close ${label}`}
+                        aria-busy={closing === t.id || undefined}
+                        data-tooltip={closing === t.id ? 'Closing…' : `Close ${label}`}
                         data-terminal-tab-close
                       >
-                        <X size={11} aria-hidden />
+                        {closing === t.id ? <LoaderCircle size={11} className="animate-spin" aria-hidden /> : <X size={11} aria-hidden />}
                       </button>
                     </div>
                   );
                 })}
               </div>
             )}
-            <Button variant="quiet" size="sm" iconOnly icon={<Plus size={13} />} data-new-terminal onClick={() => void open('shell')} disabled={!canOpen} aria-label="New terminal tab" className="shrink-0" />
+            <Button variant="quiet" size="sm" iconOnly icon={opening ? <LoaderCircle size={13} className="animate-spin" aria-hidden /> : <Plus size={13} />} data-new-terminal onClick={() => void open('shell')} disabled={!canOpen} aria-label={opening ? 'Starting a terminal…' : 'New terminal tab'} aria-busy={opening || undefined} className="shrink-0" />
           </div>
           {/* A shell that started a dev server offers its page here; an action's run strip offers it instead. */}
           {preview && active?.kind !== 'action' && (
@@ -433,12 +463,12 @@ export function TerminalPanel({
           ) : terminals.length === 0 ? (
             // Opening the panel starts a shell, so this shows only for a session switched to with the panel open, or without a folder.
             <div className="flex h-full items-center justify-center text-ui text-muted">
-              {canOpen ? <Button onClick={() => void open('shell')}>New terminal</Button> : <p>{there ? `A terminal opens here once ${there.name} is connected.` : 'This session has no folder to open a terminal in.'}</p>}
+              {canOpen ? <Button onClick={() => void open('shell')} icon={opening ? <LoaderCircle size={12} className="animate-spin" aria-hidden /> : undefined} aria-busy={opening || undefined}>{opening ? 'Starting…' : 'New terminal'}</Button> : <p>{there ? `A terminal opens here once ${there.name} is connected.` : 'This session has no folder to open a terminal in.'}</p>}
             </div>
           ) : (
             terminals.map((t) => (
               <div key={t.id} id={panelId(t)} role="tabpanel" aria-labelledby={tabId(t)} className={t.id === active?.id ? 'absolute inset-0' : 'hidden'}>
-                <XTerm id={t.id} sessionId={sessionId} active={t.id === active?.id} exited={t.exitCode !== null} onClose={() => closeTab(t)} there={there} onNotSent={there && (() => setError(`${there.name} didn't get what you typed. Check the line before you press Enter.`))} />
+                <XTerm id={t.id} sessionId={sessionId} active={t.id === active?.id} exited={t.exitCode !== null} onClose={() => closeTab(t)} there={there} onNotSent={there && (() => setError(`${there.name} may not have got the last thing you typed. Check the line before you press Enter.`))} />
               </div>
             ))
           )}

@@ -8,7 +8,7 @@ import { buffer } from 'node:stream/consumers';
 import { afterEach, describe, expect, it } from 'vitest';
 import { generateKeyPair, REMOTE_DESKTOP_ORIGIN, REMOTE_FEATURE_STREAMS, RpcError, type Handlers, type RemoteContract } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
-import { ComputerLink, dialWebSocket, type LinkState } from './computerLink.ts';
+import { ComputerLink, dialWebSocket, type Dial, type LinkState } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
 import { Pairing } from './pairing.ts';
 import { MAX_STREAMS, RemoteServer, type RemoteServerOptions } from './remoteServer.ts';
@@ -30,7 +30,7 @@ async function until(test: () => boolean, ms = 5_000): Promise<void> {
 type OnStream = NonNullable<RemoteServerOptions['onStream']>;
 
 /** Two computers: `server` is controlled, `link` is the other one's connection to it, with Full access unless `access` says otherwise. */
-async function computers(onStream: OnStream | null, options: { access?: 'sessions' | 'full'; kind?: 'computer' | 'phone' } = {}) {
+async function computers(onStream: OnStream | null, options: { access?: 'sessions' | 'full'; kind?: 'computer' | 'phone'; dial?: Dial } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'seshboard-streams-'));
   const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
   cleanups.push(() => (cache.close(), rmSync(dir, { recursive: true, force: true })));
@@ -54,7 +54,7 @@ async function computers(onStream: OnStream | null, options: { access?: 'session
   const { port } = await server.start(0);
   cleanups.push(() => server.stop());
   let state: LinkState = { kind: 'connecting' };
-  const link = new ComputerLink({ address: `http://127.0.0.1:${port}`, enginePublicKey: identity.publicKey, device: key, dial: dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN }), onState: (next) => void (state = next), onEvent: () => {} });
+  const link = new ComputerLink({ address: `http://127.0.0.1:${port}`, enginePublicKey: identity.publicKey, device: key, dial: options.dial ?? dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN }), onState: (next) => void (state = next), onEvent: () => {} });
   cleanups.push(() => link.stop());
   link.start();
   await until(() => state.kind === 'connected');
@@ -198,6 +198,70 @@ describe('Streams between computers', () => {
     await until(() => link.current.kind === 'connected', 10_000);
     await cut(() => link.stop());
   }, 20_000);
+
+  it('lets go of what a stream was for when its access went while that opened', async () => {
+    let open = (_target: Duplex) => {};
+    let asked = false;
+    const { link, server, device } = await computers(() => ((asked = true), new Promise<Duplex>((resolve) => (open = resolve))));
+    const stream = link.openStream({});
+    stream.catch(() => {});
+    await until(() => asked);
+    server.closeStreams(device.id);
+    await expect(stream).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    const target = new PassThrough();
+    open(target);
+    await until(() => target.destroyed);
+  });
+
+  it('closes the streams of a connection that dropped unseen once that computer connects again', async () => {
+    const targets: Duplex[] = [];
+    const { link, port, key, identity } = await computers(async () => (targets.push(new PassThrough()), targets.at(-1)!));
+    const gone = closed(await link.openStream({}));
+    // The old connection is still open as far as the server knows.
+    const again = new ComputerLink({ address: `http://127.0.0.1:${port}`, enginePublicKey: identity.publicKey, device: key, dial: dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN }), onState: () => {}, onEvent: () => {} });
+    cleanups.push(() => again.stop());
+    again.start();
+    await until(() => again.current.kind === 'connected');
+    expect(await gone).toBeInstanceOf(Error);
+    await until(() => targets[0]!.destroyed);
+  });
+
+  it('drops a stream whose handshake ends after its connection was replaced', async () => {
+    const dial = dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
+    let hold: Promise<void> | null = null;
+    let opened = 0;
+    const { link, port, state } = await computers(async () => (opened++, new PassThrough()), {
+      dial: async (address) => {
+        const wait = hold;
+        hold = null;
+        const socket = await dial(address);
+        await wait;
+        return socket;
+      },
+    });
+    let release = () => {};
+    hold = new Promise((resolve) => (release = resolve));
+    const stream = link.openStream({});
+    stream.catch(() => {});
+    link.setAddress(`http://127.0.0.1:${port}`);
+    await until(() => state().kind === 'connected');
+    release();
+    await expect(stream).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'The connection to this computer dropped' });
+    expect(opened).toBe(0);
+  });
+
+  it('keeps a stream whose reader is slower than the pings', async () => {
+    const size = 32 * 1024 * 1024;
+    // Only the stream is pinged that fast: its bytes keep this process too busy for the connection itself to answer in time.
+    let pingMs = 20_000;
+    const { link } = await computers(await tcp((socket) => socket.on('error', () => {}).end(Buffer.alloc(size, 7))), { dial: (address) => dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN, pingMs })(address) });
+    pingMs = 50;
+    const stream = await link.openStream({});
+    stream.end();
+    // Nobody reads for many pings: the pongs wait behind the bytes.
+    await new Promise((r) => setTimeout(r, 500));
+    expect((await buffer(stream)).length).toBe(size);
+  });
 
   it('passes on why it can’t, and hides what it didn’t expect', async () => {
     const { link, logs } = await computers(async (_device, request) => {

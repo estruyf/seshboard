@@ -5,6 +5,7 @@ vi.hoisted(() => vi.stubGlobal('window', { addEventListener: () => {} }));
 vi.mock('../engine/useEngine.ts', () => ({ useEngineConnection: () => ({ status: 'connecting' }) }));
 
 const { terminalOwnerThere, useTerminals } = await import('./terminalsStore.ts');
+const { useComputers } = await import('./computersStore.ts');
 
 const terminal = (id: string, sessionId: string, exitCode: number | null = null) => ({ id, sessionId, kind: 'shell', title: 'zsh', cwd: '/w', pid: 1, cols: 80, rows: 24, exitCode, startedAt: 5 }) as TerminalInfo;
 const HERE = terminal('t1', 's1');
@@ -38,5 +39,12 @@ describe('the terminals of other computers in the store', () => {
     useTerminals.getState().setTerminalsThere('pc', null);
     expect(terminalOwnerThere('remote:pc:s1')).toBeNull();
     expect(ids()).toEqual([OTHER.id, HERE.id].sort());
+  });
+
+  it('a companion’s chat there has none', () => {
+    useComputers.setState({ lists: new Map([['pc', { companions: [{ sessionId: 's1' }] } as never]]) });
+    expect(terminalOwnerThere('remote:pc:s1')).toBeNull();
+    expect(terminalOwnerThere('remote:pc:s2')).toBe('remote:pc:s2');
+    useComputers.setState({ lists: new Map() });
   });
 });
