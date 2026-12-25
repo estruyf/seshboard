@@ -2,6 +2,7 @@ import { LoaderCircle, RefreshCw, ScanEye, X } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { clockTime, shortUrl, type Contract, type RpcClient } from '@seshboard/protocol/client';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
+import { useWindowSeen } from '../../state/streamWatch.ts';
 import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -51,8 +52,10 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
     }
   });
   const pictured = useRef(false);
+  // Out of sight it stops: the page there is drawn, and its pictures sent, for whoever looks.
+  const seen = useWindowSeen();
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !seen) return;
     const ids = { computerId, sessionId };
     const off = client.on('computers.page', ({ line, ...of }) => {
       if (of.computerId !== computerId || of.sessionId !== sessionId) return;
@@ -75,7 +78,7 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
       setLive({ off: null });
       client.call('computers.unwatchPage', ids).catch(() => {});
     };
-  }, [client, computerId, sessionId, ready]);
+  }, [client, computerId, sessionId, ready, seen]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role=menu], [role=dialog], [role=alertdialog]')) return;

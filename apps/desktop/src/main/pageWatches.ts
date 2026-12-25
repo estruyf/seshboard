@@ -13,6 +13,8 @@ const NEXT_MS = 10_000;
 
 export const NOT_DRAWN = 'The page did not draw a picture. Its window can be minimized, or that computer locked.';
 
+export const CRASHED = 'The page crashed there.';
+
 const fail = (text: string): BrowserToolResult => ({ text, error: true });
 
 /** A page someone watches from another computer. */
@@ -103,6 +105,8 @@ export class PageWatches {
       if (this.lives.get(sessionId) !== it) return;
       if (!('page' in found)) return drop(it), sayOnce(found);
       const { page } = found;
+      // Its last picture would pass for live. Seshboard reloads a crashed page a few times, and then this goes on.
+      if (page.isCrashed()) return drop(it), sayOnce(fail(CRASHED));
       if (it.stream?.page !== page || !it.stream.live) {
         // After /clear the page is watched under the session's new id too: the old watching, ending later, would stop this picture.
         for (const other of this.lives.values()) if (other === it || other.stream?.page === page) drop(other);

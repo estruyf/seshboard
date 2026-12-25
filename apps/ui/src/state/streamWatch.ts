@@ -23,6 +23,9 @@ const subscribe = (listener: () => void) => {
 };
 const seenNow = () => canSee(bridge?.windowShown?.() ?? true, typeof document === 'undefined' ? 'visible' : document.visibilityState);
 
+/** Whether this window can be seen now, for what another process keeps up only for whoever looks. */
+export const useWindowSeen = (): boolean => useSyncExternalStore(subscribe, seenNow, () => true);
+
 /** The sessions each engine connection of this window watches the stream of. */
 const watching = new WeakMap<object, ReturnType<typeof createWatchCounts>>();
 const countsFor = (client: object) => {
@@ -43,7 +46,7 @@ export const watchesStream = (client: object, sessionId: string): boolean => wat
 export function useStreamWatch(sessionId: string | null): void {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
-  const visible = useSyncExternalStore(subscribe, seenNow, () => true);
+  const visible = useWindowSeen();
   useEffect(() => {
     if (!client || !sessionId || !visible) return;
     const counts = countsFor(client);

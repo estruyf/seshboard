@@ -596,12 +596,12 @@ export interface Engine {
    * read from. The steps are stand-in sessions there, and what each got is in `smoke-pipeline-starts.jsonl`.
    */
   smokePipelineTurn(turn: { sessionId: string; outcome: 'clean' | 'error' | 'stopped'; reply: string }): Promise<void>;
+  /** Smoke only: Remote's status as if this computer watched the session's agent's page (null: nobody does). */
+  smokeWatching(sessionId: string | null): void;
   /**
    * With `stubQueueStarts` only: messages in a stand-in session's conversation, as its agent would have written them
    * (the stand-in writes no transcript). Kept like a message held back, so the view shows them whenever it opens.
    */
-  /** Smoke only: Remote's status as if this computer watched the session's agent's page (null: nobody does). */
-  smokeWatching(sessionId: string | null): void;
   smokeLive(live: { sessionId: string; messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string; /** Claude Code's flag on a compaction's summary. */ isCompactSummary?: boolean }> }): void;
   /**
    * With `stubQueueStarts` only: a companion named `name`, made now (or removed with `remove`), that started `jobs`, such
