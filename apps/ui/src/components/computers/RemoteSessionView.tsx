@@ -3,7 +3,7 @@ import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestr
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
-import { agentName, apiRetryLine, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
+import { agentName, apiRetryLine, textAfterSend, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, modKey, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { draftAfterSend, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
@@ -1332,8 +1332,8 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
           if (hint) onSent();
           // Also when you went to another session while it was sending.
           // A queued message needs no toast: it shows in Up next, right above the box (#372).
-          saveRemoteDraft(draftKey, { text: draftAfterSend(loadRemoteDraft(draftKey).text, sentDraft) });
-          setDraft((now) => draftAfterSend(now, sentDraft));
+          saveRemoteDraft(draftKey, draftAfterSend(loadRemoteDraft(draftKey), { text: sentDraft, fill: sentFill }));
+          setDraft((now) => textAfterSend(now, sentDraft));
           savedPrompts.sent(sentFill);
           quoting?.sent();
           attachments.items.forEach((item) => attachments.remove(item.id));

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RpcError, type BackgroundTask, type SessionServer, type TerminalInfo } from '@seshboard/protocol';
+import { checkServers } from './computerData.ts';
 import { MAX_PORTS, PortForwards } from './portForwards.ts';
 import { connectLocal, sessionServers } from './sessionServers.ts';
 
@@ -207,6 +208,7 @@ describe('A session’s dev servers', () => {
     writeFileSync(join(tasks, 'a1.output'), 'an agent that read about http://localhost:9999/\n');
     const servers = await sessionServers(
       's1',
+      [],
       [
         terminal({ title: 'old', startedAt: 1, urls: ['http://localhost:5173/'] }),
         terminal({ title: 'new', startedAt: 2, urls: ['http://localhost:5173/app', 'http://127.0.0.1:5174/'] }),
@@ -222,6 +224,34 @@ describe('A session’s dev servers', () => {
       { port: 5174, url: 'http://127.0.0.1:5174/', title: 'new' },
       { port: 3000, url: 'http://localhost:3000/', title: 'run b1' },
     ]);
+  });
+
+  it('of a command that went on over /clear are still found under the id it started with', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'seshboard-servers-'));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const tasks = join(root, 'claude', '-work-web', 'before', 'tasks');
+    mkdirSync(tasks, { recursive: true });
+    writeFileSync(join(tasks, 'b1.output'), '  Local: http://localhost:3000/\n');
+    expect(await sessionServers('after', [], [], [task('b1')], [root])).toEqual([]);
+    expect(await sessionServers('after', ['first', 'before'], [], [task('b1')], [root])).toMatchObject([{ port: 3000 }]);
+  });
+
+  it('leave out an address that names no server, and cut one that is too long', async () => {
+    const long = `http://localhost:5174/callback?token=${'x'.repeat(2_000)}`;
+    const servers = await sessionServers('s1', [], [terminal({ title: 'web', urls: ['http://localhost:0/', long, 'http://localhost:5173/'] })], [], []);
+    expect(servers.map((s) => s.url)).toEqual(['http://localhost:5174', 'http://localhost:5173/']);
+    // The same on the asking side, for what a newer Seshboard there may send.
+    expect(checkServers({ servers: [{ port: 0, url: 'http://localhost:0/', title: 'web' }, servers[1]] })).toEqual([servers[1]]);
+    expect(checkServers([])).toBeNull();
+  });
+
+  it('are the one the address means when another project has its port on 127.0.0.1', async () => {
+    const port = await says('six', '::1');
+    await says('four', '127.0.0.1', port);
+    const said = async (url: string) => (await buffer(await connectLocal(port, url))).toString();
+    expect(await said(`http://localhost:${port}/`)).toBe('six');
+    expect(await said(`http://web.localhost:${port}/`)).toBe('six');
+    expect(await said(`http://127.0.0.1:${port}/`)).toBe('four');
   });
 
   it('are reached on the address they listen on, whichever they printed', async () => {

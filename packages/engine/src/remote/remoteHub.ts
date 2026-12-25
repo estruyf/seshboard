@@ -405,6 +405,8 @@ export interface RemoteHubOptions {
   agentMessage?(sessionId: string, text: string): Promise<void>;
   /** The session an id went on as after /clear (itself when it didn't): an agent elsewhere still messages the id its link knows. */
   followedSession?(sessionId: string): string;
+  /** The ids a session had before /clear: what a background command prints stays under the one it started with. */
+  earlierSessions?(sessionId: string): string[];
   /** A session's last reply (`session.reply`). */
   lastReply?(sessionId: string): Promise<string | null>;
   /**
@@ -1545,7 +1547,7 @@ export class RemoteHub {
   private async serversOf(sessionId: string): Promise<SessionServer[]> {
     const session = this.list().sessions.find((s) => s.id === sessionId);
     if (!session) throw new RpcError('NOT_FOUND', 'No such session');
-    const servers = await sessionServers(sessionId, this.options.terminals?.list() ?? [], session.background ?? [], await (this.options.scratchpadRoots ?? scratchpadRoots)());
+    const servers = await sessionServers(sessionId, this.options.earlierSessions?.(sessionId) ?? [], this.options.terminals?.list() ?? [], session.background ?? [], await (this.options.scratchpadRoots ?? scratchpadRoots)());
     return servers.filter((s) => s.port !== this.settings.port);
   }
 

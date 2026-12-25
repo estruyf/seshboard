@@ -111,6 +111,7 @@ export * from './remoteSessionsCheck.ts';
 export * from './triggerOrigin.ts';
 export * from './visuals.ts';
 export * from './skimMarks.ts';
+export * from './afterSend.ts';
 export * from './highlights.ts';
 export * from './webPreview.ts';
 export * from './localFiles.ts';
