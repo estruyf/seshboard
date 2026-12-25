@@ -55,6 +55,8 @@ export interface ComputerHubOptions {
   onEvent(event: ComputerEvent): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
   now?: () => number;
+  /** How long after a failed `access.get` it is asked again (tests pass their own). */
+  accessRetryMs?: number;
 }
 
 /**
@@ -430,6 +432,7 @@ export class ComputerHub {
 
   /** Asks a computer that was just connected what this one may do there (#551); `access.changed` keeps it current. */
   private async readAccess(id: string, entry: LinkEntry): Promise<void> {
+    const { state } = entry;
     try {
       const parsed = remoteContract.requests['access.get'].result.safeParse(await entry.link.call('access.get', {}));
       if (!parsed.success || this.links.get(id) !== entry || entry.state.kind !== 'connected') return;
@@ -438,6 +441,11 @@ export class ComputerHub {
     } catch (error) {
       if (this.stopped) return;
       this.options.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} what this computer may do there: ${(error as Error).message}`);
+      // Asked again while this connection lasts: a new one asks by itself.
+      const again = setTimeout(() => {
+        if (!this.stopped && this.links.get(id) === entry && entry.state === state && entry.access === null) void this.readAccess(id, entry);
+      }, this.options.accessRetryMs ?? 10_000);
+      again.unref?.();
     }
   }
 
