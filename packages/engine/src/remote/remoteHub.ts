@@ -1563,7 +1563,7 @@ export class RemoteHub {
     return folder;
   }
 
-  /** The files of that folder a device may know of: git leaves out the ignored ones, this what usually holds secrets. */
+  /** The files of that folder a device gets the names of: git leaves out the ignored ones, this what holds secrets by its name. */
   private async browsedFiles(device: { id: string }, sessionId: string): Promise<{ files: string[]; truncated: boolean }> {
     const { files, truncated } = await this.options.files.list(await this.browsed(device, sessionId));
     return { files: files.filter((path) => !usuallySecret(path)), truncated };
