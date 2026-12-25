@@ -211,7 +211,7 @@ describe('Streams between computers', () => {
 
   it('closes a computer’s streams with its access, its pairing or its connection', async () => {
     const targets: Duplex[] = [];
-    const { link, server, device } = await computers(async () => (targets.push(new PassThrough()), targets.at(-1)!));
+    const { link, server, device, state } = await computers(async () => (targets.push(new PassThrough()), targets.at(-1)!));
     const cut = async (how: () => void) => {
       const stream = await link.openStream({});
       const gone = closed(stream);
@@ -222,8 +222,10 @@ describe('Streams between computers', () => {
     await cut(() => server.closeStreams(device.id));
     // The connection itself is still there after that.
     await link.call('sessions.list', {});
+    // A new connection: the stream can be gone before the link knows it dropped.
+    const before = state();
     await cut(() => server.disconnect(device.id));
-    await until(() => link.current.kind === 'connected', 10_000);
+    await until(() => state() !== before && state().kind === 'connected', 10_000);
     await cut(() => link.stop());
   }, 20_000);
 
