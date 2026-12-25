@@ -160,6 +160,7 @@ Limits:
 - When the port here is another one, a page that calls `localhost:<port>` by its number doesn't find it.
 - A tab kept over a restart of Seshboard shows the page again once you open its server again, from the link or an empty tab. Until then its address is this computer's own.
 - An address you type is this computer's own, and the browser in a window of its own doesn't list the servers.
+- A computer that is away while a session there is cleared (`/clear`) is never told, so it goes on showing the old session: its browser tabs, its panels and the message you didn't send stay with that one.
 - Servers started by the background commands of other agents than Claude Code aren't found, only those in terminals.
 
 ### Links
