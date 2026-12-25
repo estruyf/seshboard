@@ -3,6 +3,7 @@ import {
   AGENT_COMPUTER_METHODS,
   REMOTE_FEATURE_ACCESS,
   REMOTE_FEATURE_SEND_REOPENS,
+  REMOTE_FEATURE_SERVERS,
   REMOTE_FEATURE_SET_MINE,
   REMOTE_FEATURE_AGENTS_PEER,
   fromBase64Url,
@@ -16,6 +17,9 @@ import {
   type RemoteAppUpdate,
   type Computer,
   type ComputerAccess,
+  type ForwardedServer,
+  type RemoteStreamRequest,
+  type SessionServer,
   type ComputerColor,
   type ComputerNotify,
   type RemoteSession,
@@ -27,8 +31,9 @@ import {
   type KeyPair,
   unreadableLine,
 } from '@seshboard/protocol';
-import { checkEvent, checkResult, type CheckedData } from './computerData.ts';
+import { checkEvent, checkResult, checkServers, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
+import { PortForwards } from './portForwards.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
@@ -42,6 +47,8 @@ export interface ComputerHubOptions {
   onPaired?(computerId: string): void;
   /** This computer's Remote key, so a computer can say which of its paired devices this one is (#419). Null while Remote is off. */
   engineKey?(): string | null;
+  /** The port Remote listens on here, which no server of a session there gets (`PortForwards`). */
+  remotePort?(): number | null;
   /**
    * This app's device key, which main keeps in the system's keychain: one key for every computer it pairs with, as
    * an SSH key. Asked for only once a computer is paired or pairing starts; null when the keychain can't be used.
@@ -75,6 +82,13 @@ export class ComputerHub {
   private pairingAbort: AbortController | null = null;
   private device: KeyPair | null = null;
   private stopped = false;
+  /** Dev servers of sessions there, on this computer's `localhost` (#551). */
+  private readonly forwards = new PortForwards({
+    list: (id, sessionId) => this.sessionServers(id, sessionId),
+    open: async (id, sessionId, port) => this.linkOf(id).openStream({ kind: 'server', sessionId, port } satisfies RemoteStreamRequest),
+    log: (level, message) => this.options.log(level, message),
+    ownPort: () => this.options.remotePort?.() ?? null,
+  });
 
   constructor(private readonly options: ComputerHubOptions) {
     this.store = new ComputerStore(options.db, options.now);
@@ -95,6 +109,7 @@ export class ComputerHub {
   stop(): void {
     this.stopped = true;
     this.pairingAbort?.abort();
+    this.forwards.stop();
     for (const { link } of this.links.values()) link.stop();
     this.links.clear();
   }
@@ -153,6 +168,7 @@ export class ComputerHub {
           if (earlier.id === computer.id || !sameAddress(earlier.address, link.address)) continue;
           this.links.get(earlier.id)?.link.stop();
           this.links.delete(earlier.id);
+          this.forwards.end(earlier.id);
           this.store.remove(earlier.id);
           this.options.log('info', `Other computers: replaced the earlier pairing with ${earlier.address}, made for its old key`);
         }
@@ -195,6 +211,7 @@ export class ComputerHub {
   forget(id: string): void {
     this.links.get(id)?.link.stop();
     this.links.delete(id);
+    this.forwards.end(id);
     this.agentAccess.remove('out', id);
     this.readState.forget(id);
     if (this.store.remove(id)) this.changed();
@@ -243,6 +260,34 @@ export class ComputerHub {
 
   retry(id: string): void {
     this.links.get(id)?.link.retryNow();
+  }
+
+  /** The dev servers a session there runs; `forward` also opens them on this computer (`PortForwards`). For a person's window only, never an agent. */
+  servers(id: string, sessionId: string): Promise<ForwardedServer[]> {
+    return this.forwards.servers(id, sessionId);
+  }
+
+  forward(id: string, sessionId: string): Promise<ForwardedServer[]> {
+    return this.forwards.forward(id, sessionId);
+  }
+
+  unforward(id: string, sessionId: string): void {
+    this.forwards.unforward(id, sessionId);
+  }
+
+  private async sessionServers(id: string, sessionId: string): Promise<SessionServer[]> {
+    const link = this.linkOf(id);
+    const { current } = link;
+    if (current.kind === 'connected' && !current.features.includes(REMOTE_FEATURE_SERVERS)) throw new RpcError('UNAVAILABLE', `Update Seshboard on ${this.nameOf(id)} to open its dev servers here`);
+    const servers = checkServers(await link.call('servers.list', { sessionId }));
+    if (!servers) throw new RpcError('UNREADABLE', unreadableLine(this.nameOf(id), null));
+    return servers;
+  }
+
+  private linkOf(id: string): ComputerLink {
+    const entry = this.links.get(id);
+    if (!entry) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
+    return entry.link;
   }
 
   /**
@@ -358,7 +403,12 @@ export class ComputerHub {
           }
           if (name === 'access.changed') {
             entry.access = (value as { access: ComputerAccess }).access;
+            if (entry.access !== 'full') this.forwards.end(computer.id);
             this.changed();
+          }
+          if (name === 'session.idChanged') {
+            const { from, to } = value as { from: string; to: string };
+            this.forwards.move(computer.id, from, to);
           }
           this.options.onEvent({ computerId: computer.id, name, payload: value as ComputerEvent['payload'] });
         },

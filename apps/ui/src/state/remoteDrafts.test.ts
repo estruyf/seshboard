@@ -1,9 +1,27 @@
-import { describe, expect, it } from 'vitest';
-import { draftAfterSend, parseRemoteDrafts, remoteNewDraftKey, remoteSessionDraftKey, withRemoteDraft } from './remoteDrafts.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { draftAfterSend, loadRemoteDraft, moveRemoteDraft, parseRemoteDrafts, remoteNewDraftKey, remoteSessionDraftKey, saveRemoteDraft, withRemoteDraft } from './remoteDrafts.ts';
 
 const fill = { prompt: { id: 'p1', name: 'Review', scope: { kind: 'global' as const } }, text: 'Review {{pr}}', values: {}, displays: {} };
 
 describe('remote drafts', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('takes what you did not send along after /clear, never over what is typed under the new session', () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value), removeItem: (key: string) => stored.delete(key) });
+    const ref = (sessionId: string) => ({ computerId: 'mac', sessionId });
+    const text = (sessionId: string) => loadRemoteDraft(remoteSessionDraftKey('mac', sessionId)).text;
+    saveRemoteDraft(remoteSessionDraftKey('mac', 's1'), { text: 'then the tests' });
+    moveRemoteDraft(ref('s1'), ref('s2'));
+    expect([text('s1'), text('s2')]).toEqual(['', 'then the tests']);
+    // A second window that hears of it finds nothing left to move.
+    moveRemoteDraft(ref('s1'), ref('s2'));
+    expect(text('s2')).toBe('then the tests');
+    saveRemoteDraft(remoteSessionDraftKey('mac', 's3'), { text: 'typed here' });
+    moveRemoteDraft(ref('s2'), ref('s3'));
+    expect([text('s2'), text('s3')]).toEqual(['then the tests', 'typed here']);
+  });
+
   it('keys a session and New session per computer', () => {
     expect(remoteSessionDraftKey('mystic', 's1')).toBe('mystic:session:s1');
     expect(remoteNewDraftKey('mystic')).toBe('mystic:new');

@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { createDecipheriv, createECDH, hkdfSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import http from 'node:http';
+import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket, WebSocketServer } from 'ws';
 import {
   APPROVAL_KINDS,
   BUILT_IN_PIPELINES,
@@ -27,6 +29,7 @@ import {
   REMOTE_MAX_IMAGES,
   REMOTE_PREVIEW_APP_URL,
   type CatchUp,
+  type ComputerEvent,
   type LiveSession,
   type PermissionRequest,
   type RemoteContract,
@@ -35,6 +38,7 @@ import {
   type RemoteSettings,
   type SessionHostInfo,
   type SessionSummary,
+  type TerminalInfo,
   type TranscriptMessage,
   writeStub,
 } from '@seshboard/protocol';
@@ -42,6 +46,8 @@ import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpda
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges } from '../git/gitChanges.ts';
 import { openCacheDatabase } from '../db/database.ts';
+import { ComputerHub } from './computerHub.ts';
+import { dialWebSocket } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
 import { RemoteHub, remoteAppOrigins, type RemoteFromDevice, type RemotePipelines } from './remoteHub.ts';
 import { autoOf, capDiff, projectIdOf, remoteCatchUp, remoteDefaults, remoteSessions, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type SessionChoice } from './remoteView.ts';
@@ -115,7 +121,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; terminals?: TerminalInfo[]; scratchpads?: string; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void> } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -214,7 +220,8 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     readTranscript: async () => options.transcript ?? ['a', 'b', 'c'].map(message),
     sessionFolder: () => options.folder ?? null,
     // No scratchpads: the tests of `sessionFiles.ts` cover them.
-    scratchpadRoots: async () => [],
+    scratchpadRoots: async () => (options.scratchpads ? [options.scratchpads] : []),
+    terminals: () => options.terminals ?? [],
     watchTranscript: (sessionId, listener) => (watching.add(sessionId), transcriptListeners.set(sessionId, listener), () => void watching.delete(sessionId)),
     send: async (_id, text, _mode, images) => (sent.push(text), sentImages.push(images), { messageUuid: 'm1', queued: false }),
     dequeue: (sessionId, id) => void calls.push(`dequeue ${sessionId} ${id}`),
@@ -320,6 +327,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
     agentMessage: async (sessionId, text) => void calls.push(`agent message to ${sessionId}: ${text}`),
     followedSession: (id) => options.followed?.[id] ?? id,
+    earlierSessions: (id) => Object.keys(options.followed ?? {}).filter((from) => options.followed![from] === id),
     lastReply: async () => 'myapp://auth/callback',
     ...(options.links ? { links: () => options.links! } : {}),
     pairBack: async (link) => (calls.push(`pair back ${link}`), link !== 'known'),
@@ -420,6 +428,13 @@ async function until(check: () => boolean, ms = 3_000) {
     await new Promise((r) => setTimeout(r, 10));
   }
 }
+
+/** Why a plain connection to a port here fails; null when something listens there. */
+const refusal = (port: number) =>
+  new Promise<string | null>((resolve) => {
+    const socket = connect({ port, host: '127.0.0.1' }, () => (socket.destroy(), resolve(null)));
+    socket.on('error', (error: NodeJS.ErrnoException) => resolve(error.code ?? 'failed'));
+  });
 
 describe('Remote hub', () => {
   it('starts the server and the tunnel only once it is on', async () => {
@@ -905,6 +920,87 @@ describe('Remote hub', () => {
     expect(() => hub.setAccess(id, 'full')).toThrow(/No such device/);
     const again = hub.devices.add('Studio Mac', keys.publicKey, 'computer');
     expect(hub.devices.access(again.id)).toBe('sessions');
+  });
+
+  it('forwards a session’s dev servers to a computer with Full access, page and WebSocket, until it loses it (#551)', async () => {
+    // The dev server there: a page, a larger file and hot reload's WebSocket.
+    const big = Buffer.alloc(3_000_000, 'x');
+    const site = http.createServer((request, response) => response.end(request.url === '/big' ? big : `hello ${request.headers.host}`));
+    new WebSocketServer({ server: site }).on('connection', (ws) => ws.on('message', (data) => ws.send(`echo ${data}`)));
+    await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => (site.closeAllConnections(), site.close()));
+    const sitePort = (site.address() as AddressInfo).port;
+    const terminals = [{ id: 't', sessionId: SESSION, kind: 'shell', title: 'npm run dev', cwd: ROOT, pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: 1, urls: [`http://localhost:${sitePort}/`] }] as TerminalInfo[];
+    const cleared = '33333333-3333-4333-8333-333333333333';
+    const host = { sessionId: cleared, cwd: ROOT, state: 'idle', model: null, effort: null, permissionMode: 'default', profileId: null, backgroundTasks: [{ taskId: 'b1', type: 'local_bash', description: 'npm run dev in the background', startedAt: 1 }] } as unknown as SessionHostInfo;
+    const scratchpads = mkdtempSync(join(tmpdir(), 'seshboard-scratchpads-'));
+    cleanups.push(() => rmSync(scratchpads, { recursive: true, force: true }));
+    const { hub, port, on, late, dir: logs } = await setup({ terminals, scratchpads, hosts: [host], followed: { [SESSION]: cleared } });
+    const events: ComputerEvent[] = [];
+    await on();
+    // Remote's own port is never offered, whatever printed it.
+    terminals[0]!.urls!.push(`http://localhost:${port}/`);
+
+    const dir = mkdtempSync(join(tmpdir(), 'seshboard-forward-'));
+    const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
+    const secret = generateKeyPair().secretKey;
+    const dial = dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
+    const here = new ComputerHub({ db: cache.db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: () => {}, onEvent: (event) => void events.push(event), log: () => {}, dial: () => dial(`http://127.0.0.1:${port}`) });
+    cleanups.push(() => (here.stop(), cache.close(), rmSync(dir, { recursive: true, force: true })));
+    await here.add(hub.startPairing().url);
+    await until(() => hub.status().pairing.request !== null);
+    hub.decidePairing(hub.status().pairing.request!.id, true);
+    await until(() => here.status().computers[0]?.state === 'connected');
+    const { id } = here.status().computers[0]!;
+    const device = hub.status().devices[0]!.id;
+
+    // Sessions only: not even the list.
+    await expect(here.servers(id, SESSION)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(here.forward(id, SESSION)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    // A window or an agent can't go around `computers.forward`.
+    await expect(here.callForAgent(id, 'servers.list' as never, { sessionId: SESSION })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    hub.setAccess(device, 'full');
+    expect(await here.servers(id, SESSION)).toEqual([{ port: sitePort, url: `http://localhost:${sitePort}/`, title: 'npm run dev', localUrl: null }]);
+    await expect(here.servers(id, HIDDEN)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const [server] = await here.forward(id, SESSION);
+    // Both computers are this one, so the server has its port here already.
+    const local = new URL(server!.localUrl!);
+    expect(local.port).not.toBe(String(sitePort));
+    expect(await (await fetch(local)).text()).toBe(`hello ${local.host}`);
+    expect((await (await fetch(new URL('/big', local))).arrayBuffer()).byteLength).toBe(big.length);
+    const ws = new WebSocket(`ws://${local.host}/`);
+    const answer = new Promise((resolve) => ws.once('message', (data) => resolve(String(data))));
+    ws.once('open', () => ws.send('hi'));
+    expect(await answer).toBe('echo hi');
+    expect(readFileSync(join(logs, 'remote.log'), 'utf8').match(/opened port/g)).toHaveLength(1);
+
+    // Back to Sessions: the open WebSocket goes, and so does the port here.
+    const gone = new Promise((resolve) => ws.once('close', resolve));
+    ws.on('error', () => {});
+    hub.setAccess(device, 'sessions');
+    await gone;
+    // Not only refused: nothing listens there any more.
+    await expect.poll(() => refusal(Number(local.port))).toBe('ECONNREFUSED');
+
+    // Allowed again, and /clear moves the session: its port here stays. Removing the computer closes it.
+    hub.setAccess(device, 'full');
+    await until(() => here.status().computers[0]?.access === 'full');
+    const again = new URL((await here.forward(id, SESSION))[0]!.localUrl!);
+    terminals[0]!.sessionId = cleared;
+    late.push(summary(cleared, true));
+    hub.sessionIdChanged(SESSION, cleared);
+    await until(() => events.some((e) => e.name === 'session.idChanged'));
+    expect((await here.servers(id, cleared)).map((s) => s.localUrl)).toEqual([again.href]);
+    expect(await (await fetch(again)).text()).toBe(`hello ${again.host}`);
+    // Started by a background command, it still prints under the id the session had.
+    terminals[0]!.exitCode = 0;
+    const tasks = join(scratchpads, 'claude', '-work-web', SESSION, 'tasks');
+    mkdirSync(tasks, { recursive: true });
+    writeFileSync(join(tasks, 'b1.output'), `http://localhost:${sitePort}/`);
+    expect((await here.servers(id, cleared)).map((s) => [s.title, s.localUrl])).toEqual([['npm run dev in the background', again.href]]);
+    here.forget(id);
+    await expect.poll(() => refusal(Number(again.port))).toBe('ECONNREFUSED');
   });
 
   it('takes a message from an agent there for a session it started here, at the Message level only (#419)', async () => {

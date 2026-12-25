@@ -9,6 +9,7 @@ import { cantSendThere, ComputerHub, mineOf, offlineMessage, pairingMessage, sam
 import { LinkError, retryDelay } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
 import { Pairing, type PairingState } from './pairing.ts';
+import { PortForwards } from './portForwards.ts';
 import { CLOSE, RemoteServer } from './remoteServer.ts';
 import { APP_ORIGIN } from './testPhone.ts';
 import { COMPUTER_STARTED_MAX, REMOTE_DESKTOP_ORIGIN, REMOTE_FEATURE_SEND_REOPENS } from '@seshboard/protocol';
@@ -502,11 +503,15 @@ describe('Other computers', () => {
     b.answerNext(true);
     await a.hub.add(b.pairLink());
     const first = await a.until((s) => s.computers[0]?.state === 'connected');
+    const ended = vi.spyOn(PortForwards.prototype, 'end');
+    cleanups.push(() => ended.mockRestore());
     b.newKey();
     b.answerNext(true);
     await a.hub.add(b.pairLink());
     const status = await a.until((s) => s.computers.length === 1 && s.computers[0]!.id !== first.computers[0]!.id && s.computers[0]!.state === 'connected');
     expect(status.computers[0]).toMatchObject({ address: b.address, state: 'connected' });
+    // Its dev servers' ports here go with it.
+    expect(ended).toHaveBeenCalledWith(first.computers[0]!.id);
   });
 
   it('keeps a computer at another address when one is paired', async () => {

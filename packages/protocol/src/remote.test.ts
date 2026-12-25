@@ -82,6 +82,7 @@ describe('the remote contracts', () => {
       'runs.skipStep',
       'runs.stop',
       'runs.write',
+      'servers.list',
       'session.approvalText',
       'session.ask',
       'session.askThreads',

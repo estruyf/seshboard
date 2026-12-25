@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { textAfterSend } from '@seshboard/protocol/client';
 import type { FillState } from '../components/savedPrompts/fillModel.ts';
+import type { RemoteRef } from './remoteSelection.ts';
 
 /**
  * What you typed for another computer and didn't send: a session's message box there, or New session with Run on set
@@ -82,6 +83,15 @@ export function saveRemoteDraft(key: string, draft: RemoteDraft): void {
 }
 
 export const clearRemoteDraft = (key: string) => saveRemoteDraft(key, { text: '' });
+
+/** A session there went on under another id (/clear): what you didn't send goes along, never over something typed there. */
+export function moveRemoteDraft(from: RemoteRef, to: RemoteRef): void {
+  const [old, next] = [remoteSessionDraftKey(from.computerId, from.sessionId), remoteSessionDraftKey(to.computerId, to.sessionId)];
+  const there = loadRemoteDraft(next);
+  if (old === next || there.text.trim() || there.fill) return;
+  saveRemoteDraft(next, loadRemoteDraft(old));
+  clearRemoteDraft(old);
+}
 
 /** What stays of a saved draft once `sent` arrived there. A saved prompt picked or changed since stays too (compared by its content: storage gives a copy). */
 export function draftAfterSend(now: RemoteDraft, sent: { text: string; fill: FillState | null }): RemoteDraft {
