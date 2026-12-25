@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ForwardedServer } from '@seshboard/protocol/client';
+import { REMOTE_FEATURE_SERVERS, type ForwardedServer } from '@seshboard/protocol/client';
 import { useToasts } from '../../state/toastStore.ts';
 import { forwardPage, openPageThere, pageHere, type SessionThere } from './localPageThere.ts';
 
@@ -12,7 +12,7 @@ function there(servers: ForwardedServer[], computer: Partial<SessionThere['compu
     calls.push(method);
     return { servers: method === 'computers.forward' ? servers : servers.map((s) => ({ ...s, localUrl: null })) };
   };
-  return { calls, session: { client: { call } as unknown as SessionThere['client'], computer: { id: 'mac', name: 'Studio Mac', state: 'connected', access: 'full', ...computer }, sessionId: 's1' } satisfies SessionThere };
+  return { calls, session: { client: { call } as unknown as SessionThere['client'], computer: { id: 'mac', name: 'Studio Mac', state: 'connected', access: 'full', features: [REMOTE_FEATURE_SERVERS], ...computer }, sessionId: 's1' } satisfies SessionThere };
 }
 
 const toasts = () => useToasts.getState().toasts.map((t) => `${t.message}. ${t.body ?? ''}`);
@@ -41,13 +41,25 @@ describe('A localhost link of a session on another computer', () => {
     const running = there([server(3000, 3000)]);
     expect(await forwardPage(running.session, 'http://localhost:5173/')).toBeNull();
     expect(running.calls).toEqual(['computers.servers']);
-    for (const computer of [{ access: 'sessions' }, { access: null }, { state: 'offline' }] as const) {
+    expect(toasts().at(-1)).toContain('No dev server on port 5173 is running in this session.');
+    const why: Array<[Partial<SessionThere['computer']>, string]> = [
+      [{ access: 'sessions' }, 'give this computer Full access on Studio Mac'],
+      [{ access: null }, 'Studio Mac has just connected.'],
+      [{ access: null, features: [] }, 'Update Seshboard on Studio Mac'],
+      [{ state: 'offline', features: [] }, 'once Studio Mac is connected'],
+    ];
+    for (const [computer, says] of why) {
       const { session, calls } = there([server(5173, 5173)], computer);
       expect(await forwardPage(session, 'http://localhost:5173/')).toBeNull();
       expect(calls).toEqual([]);
+      expect(toasts().at(-1)).toContain(says);
     }
-    expect(toasts()).toHaveLength(3);
-    expect(toasts()[0]).toContain('give this computer Full access on Studio Mac');
+  });
+
+  it('says that the port could not open here when the server does run', async () => {
+    const { session } = there([server(5173, null)]);
+    expect(await forwardPage(session, 'http://localhost:5173/')).toBeNull();
+    expect(toasts()).toEqual(['This page is on Studio Mac. Its dev server on port 5173 is running, but no port could be opened for it on this computer.']);
   });
 
   it('leaves other links alone, and shows the address as it was when it can’t open', async () => {

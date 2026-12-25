@@ -1373,16 +1373,21 @@ describe('Remote hub', () => {
     const heard = () => events.filter((e) => e.name === 'git.pr').map((e) => (e.payload as { jobId: string; step: string }).step);
     const progress = { cwd: '/x', pr: null, compareUrl: null, error: null };
     await here.call(id, 'git.prCreate', pullRequest);
-    hub.prProgress({ ...progress, jobId: 'someone-else', step: 'push' });
+    const job = (name: string) => `remote:${device}:${name}`;
+    expect(ran().at(-1)).toContain(`"jobId":"${job('job-1')}"`);
+    // A job of this computer's own, or another device's, with the same id.
     hub.prProgress({ ...progress, jobId: 'job-1', step: 'push' });
-    hub.prProgress({ ...progress, jobId: 'job-1', step: 'done' });
-    hub.prProgress({ ...progress, jobId: 'job-1', step: 'push' });
+    hub.prProgress({ ...progress, jobId: 'remote:someone-else:job-1', step: 'push' });
+    hub.prProgress({ ...progress, jobId: job('job-1'), step: 'push' });
+    hub.prProgress({ ...progress, jobId: job('job-1'), step: 'done' });
+    hub.prProgress({ ...progress, jobId: job('job-1'), step: 'push' });
     await until(() => heard().length >= 2);
     expect(heard()).toEqual(['push', 'done']);
+    expect(events.filter((e) => e.name === 'git.pr').map((e) => (e.payload as { jobId: string }).jobId)).toEqual(['job-1', 'job-1']);
     // Without Full access it hears nothing more.
     await here.call(id, 'git.prCreate', { ...pullRequest, jobId: 'job-2' });
     hub.setAccess(device, 'sessions');
-    hub.prProgress({ ...progress, jobId: 'job-2', step: 'done' });
+    hub.prProgress({ ...progress, jobId: job('job-2'), step: 'done' });
     await until(() => events.some((e) => e.name === 'access.changed' && (e.payload as { access: string }).access === 'sessions'));
     expect(heard()).toEqual(['push', 'done']);
   });
