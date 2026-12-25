@@ -354,9 +354,14 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       options.changesRead?.();
       return list;
     },
+    changesNow: async (cwd) => {
+      const list = await listChanges(cwd, 'uncommitted');
+      options.changesRead?.();
+      return list;
+    },
     diff: async (_id, path) => fileDiff(repo, 'uncommitted', path),
-    stage: async (_id, paths, staged) => stage(repo, paths, staged),
-    revert: async (_id, paths) => void (await revert(repo, paths)).untracked.forEach((path) => rmSync(path)),
+    stage: async (cwd, paths, staged) => stage(cwd, paths, staged),
+    revert: async (cwd, paths) => void (await revert(cwd, paths)).untracked.forEach((path) => rmSync(path)),
     commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
     clonePlan: async (url, name) => ({ state: 'free', repo: { owner: 'o', name: 'n', branch: null, defaultBranch: null }, name: name ?? 'n', where: `~/Developer/${name ?? 'n'}` }),
     clone: async (jobId, url, name, onProgress) => {
@@ -1018,6 +1023,7 @@ describe('Remote hub', () => {
     const options: Parameters<typeof setup>[0] = {};
     const { hub, port, on, repo, dir: logs } = await setup(options);
     await on();
+    options.folder = repo;
     const { here, id, device } = await pairComputerHere(hub, port, () => {});
     type Listed = { path: string; staged: boolean; additions: number; deletions: number };
     const list = async () => (await here.call(id, 'changes.get', { sessionId: SESSION })) as { files: Listed[]; folder?: string };
@@ -1062,8 +1068,6 @@ describe('Remote hub', () => {
     expect(await files()).toEqual([]);
 
     // Where the session works in the checkout, for the paths in review comments.
-    expect((await list()).folder).toBeUndefined();
-    options.folder = repo;
     expect((await list()).folder).toBe('');
     mkdirSync(join(repo, 'apps', 'ui'), { recursive: true });
     options.folder = join(repo, 'apps', 'ui');

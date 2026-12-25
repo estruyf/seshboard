@@ -5199,6 +5199,10 @@ export function createEngine(options: EngineOptions): Engine {
           throw new RpcError('GIT_FAILED', (error as Error).message);
         }
       },
+      changesNow: (cwd) =>
+        gitStatus.changes(cwd, 'uncommitted', 0).catch((error: Error) => {
+          throw new RpcError('GIT_FAILED', error.message);
+        }),
       diff: async (sessionId, path) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd) throw new RpcError('NOT_FOUND', 'This session has no folder');
@@ -5209,16 +5213,8 @@ export function createEngine(options: EngineOptions): Engine {
         }
       },
       // Through the engine's own requests, so new files go to the Trash behind the same guard.
-      stage: async (sessionId, paths, staged) => {
-        const cwd = sessionCwd(sessionId);
-        if (!cwd) throw new RpcError('NOT_FOUND', 'This session has no folder');
-        await callRpc!('git.stage', { cwd, paths, staged });
-      },
-      revert: async (sessionId, paths) => {
-        const cwd = sessionCwd(sessionId);
-        if (!cwd) throw new RpcError('NOT_FOUND', 'This session has no folder');
-        await callRpc!('git.revert', { cwd, paths });
-      },
+      stage: async (cwd, paths, staged) => void (await callRpc!('git.stage', { cwd, paths, staged })),
+      revert: async (cwd, paths) => void (await callRpc!('git.revert', { cwd, paths })),
       commit: async (sessionId, message, staged) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd || !resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');

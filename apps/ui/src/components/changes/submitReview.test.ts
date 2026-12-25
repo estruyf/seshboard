@@ -11,7 +11,7 @@ const { useDrafts } = await import('../../state/draftsStore.ts');
 
 const { useChangesLayout } = await import('./changesLayout.ts');
 const { useFilesPanel } = await import('../../state/filesPanelStore.ts');
-const { useRightPanel } = await import('../../state/rightPanelStore.ts');
+const { setShownTab, useRightPanel } = await import('../../state/rightPanelStore.ts');
 const { useTerminals } = await import('../../state/terminalsStore.ts');
 const { useWebPreview } = await import('../../state/webPreviewStore.ts');
 
@@ -36,7 +36,9 @@ it('Submit for a session there puts the comments in its box as text, with the fi
 it('Submit brings the message box back when a panel or the terminal fills the view', () => {
   for (const submit of [() => submitReviewThere(ROW, 'draft'), () => submitReview(ROW, '/work/app')]) {
     useDiffComments.getState().add(ROW, '/work/app', 'a.ts', { side: 'new', start: 3, end: 3, lines: [] } as never, 'Rename.');
-    useRightPanel.getState().setTab(ROW, 'changes');
+    // Ask was picked last and closed again: Changes shows, though its tab isn't the one picked.
+    useRightPanel.getState().setTab(ROW, 'ask');
+    setShownTab(ROW, 'changes');
     useChangesLayout.getState().toggleExpanded(true);
     useFilesPanel.getState().setFull(ROW, true);
     useRightPanel.getState().setFull(ROW, true);
@@ -52,7 +54,9 @@ it('Submit brings the message box back when a panel or the terminal fills the vi
 it('Submit leaves Changes of another session at Full', () => {
   useDrafts.setState({ requestQuote: () => {} });
   useDiffComments.getState().add('s2', '/work/app', 'a.ts', { side: 'new', start: 3, end: 3, lines: [] } as never, 'Rename.');
-  useRightPanel.getState().setTab('s2', 'files');
+  // Its last tab was Changes, which is closed.
+  useRightPanel.getState().setTab('s2', 'changes');
+  setShownTab('s2', 'files');
   useChangesLayout.getState().toggleExpanded(true);
   submitReview('s2', '/work/app');
   expect(useChangesLayout.getState().expanded).toBe(true);
