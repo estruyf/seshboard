@@ -10,6 +10,8 @@ export interface View {
   closed: boolean;
   /** Ends the wait before the next try. */
   wake?: () => void;
+  /** Something was typed in the terminal and nothing came back since, so a cut now can have lost it. */
+  typed?: boolean;
 }
 
 export interface StreamViewsOptions {

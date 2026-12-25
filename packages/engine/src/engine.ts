@@ -5309,6 +5309,7 @@ export function createEngine(options: EngineOptions): Engine {
       onPaired: (computerId) => void pairBackWanted.add(computerId),
       deviceKey: options.remote.deviceKey,
       engineKey: () => remote?.engineKey() ?? null,
+      remotePort: () => remote?.port ?? null,
       onStatus: (status) => {
         broadcast('computers.changed', status);
         // A companion's session on a computer that came or went: its panel on the phone shows it (#424).
@@ -8130,6 +8131,10 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'computers.terminals': async ({ computerId }) => ({ terminals: await requireComputers().listTerminals(computerId) }),
+    'computers.unforward': ({ computerId, sessionId }) => {
+      requireComputers().unforward(computerId, sessionId);
+      return {};
+    },
     'claudeUpdate.get': () => claudeUpdater.state,
     'claudeUpdate.check': () => {
       void claudeUpdater.check();

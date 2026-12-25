@@ -7152,6 +7152,12 @@ async function remoteTerminal(win: BrowserWindow): Promise<string | null> {
   const area = "document.querySelector('[data-remote-session] [data-composer-area]').checkVisibility()";
   if (!(await waitInPage(win, `!${area} && document.querySelector('${panel}').checkVisibility()`, 3_000))) return 'the other computer’s terminal did not fill the view';
   await shot(win, 'computers-terminal-maximized.png');
+  // Ask from the rail comes out from behind it, and closes again: the terminal gives the view back.
+  await click('[data-remote-session] [data-toggle-ask]');
+  if (!(await waitInPage(win, `${area} && document.querySelector('[data-remote-session] [data-ask-panel]')?.checkVisibility()`, 3_000))) return 'Ask opened out of sight, behind the other computer’s terminal';
+  await click('[data-remote-session] [data-toggle-ask]');
+  await click(`${panel} [data-terminal-maximize]`);
+  if (!(await waitInPage(win, `!${area}`, 3_000))) return 'the other computer’s terminal did not fill the view again';
   await js(`document.querySelector('${panel} [data-terminal-maximize]')?.click()`);
   if (!(await waitInPage(win, area, 3_000))) return 'the conversation did not come back after the terminal filled the view';
   // The connection drops for a moment: the panel says so and stays, and once that computer is back it takes keys again.
@@ -7163,6 +7169,8 @@ async function remoteTerminal(win: BrowserWindow): Promise<string | null> {
   await shot(win, 'computers-terminal-away.png');
   if (!(await waitInPage(win, `document.querySelector('${panel}') && !document.querySelector('${panel} [data-terminal-away]')`, 20_000))) return 'the terminal did not come back with the other computer';
   if (!(await waitInPage(win, `!${shown}.querySelector('textarea').readOnly`, 1_500))) return 'the terminal takes no keys right after the other computer came back';
+  // Whether "drop" itself got through is unknown, and the panel may say so. What is typed from here on does.
+  await click(`${panel} [data-terminal-notice] [aria-label="Dismiss"]`);
   await js(`${shown}.querySelector('textarea').focus()`);
   if (!(await typeInShell(win, 'back', () => readFileSync(typed, 'utf8').split('\n').includes('back')))) return 'what was typed after the other computer came back did not reach its shell';
   if (await js(`Boolean(document.querySelector('${panel} [data-terminal-notice]'))`)) return `keys were lost after the other computer came back: ${await js(`document.querySelector('${panel} [data-terminal-notice]').innerText`)}`;
@@ -8081,6 +8089,10 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-remote-session] [data-web-preview] [data-browser-new-tab]')?.click()");
     if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview-offer]')?.innerText.includes('npm run docs')", 8_000))) return 'an empty tab of a remote session does not list its dev server';
     await shot(win, 'computers-dev-server-offer.png');
+    // The link opened its port here: it can be closed again, and a click on the server opens another.
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview-close-ports]')", 8_000))) return 'an empty tab of a remote session does not offer to close the ports here';
+    await click('[data-remote-session] [data-web-preview-close-ports]');
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-session] [data-web-preview-close-ports]')", 5_000))) return 'the ports of a remote session here did not close';
     await click('[data-remote-session] [data-web-preview-offer]');
     if (!(await waitInPage(win, `!document.querySelector('[data-remote-session] [data-web-preview-empty]') && (${page}).includes('localhost')`, 10_000))) return 'the dev server in an empty tab did not open';
     if (!(await loaded('Home'))) return 'the dev server opened from an empty tab did not load';

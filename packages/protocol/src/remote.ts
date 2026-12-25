@@ -1153,16 +1153,21 @@ export const remoteContract = {
     /** What changed in the session's checkout (its worktree when it has one), not committed yet. */
     'changes.get': {
       params: z.object({ sessionId: SessionId }),
-      result: z.object({ branch: z.string().nullable(), files: z.array(RemoteChangedFile), error: z.string().nullable() }),
+      /** `folder`: the session's own folder from the top of the checkout, with `/`, empty for the top itself. The files' paths start at the top. */
+      result: z.object({ branch: z.string().nullable(), files: z.array(RemoteChangedFile), error: z.string().nullable(), folder: z.string().max(4096).optional() }),
     },
     /** One changed file's unified diff, at most `REMOTE_DIFF_LINES` lines. Only files `changes.get` lists. */
     'changes.diff': { params: z.object({ sessionId: SessionId, path: z.string().min(1).max(4096) }), result: z.object({ diff: z.string(), truncated: z.boolean() }) },
     /**
      * Stages or unstages files, and puts files back to HEAD (new ones go to the Trash there), for a computer with Full
-     * access; FORBIDDEN for anyone else (#551). Only files `changes.get` lists. With `REMOTE_FEATURE_CHANGES_EDIT`.
+     * access; FORBIDDEN for anyone else (#551). Only files `changes.get` lists. A revert names the lines added and deleted
+     * in each file as you saw them: CHANGED when one has others now. With `REMOTE_FEATURE_CHANGES_EDIT`.
      */
     'changes.stage': { params: z.object({ sessionId: SessionId, paths: z.array(z.string().min(1).max(4096)).min(1).max(5000), staged: z.boolean() }), result: z.object({}) },
-    'changes.revert': { params: z.object({ sessionId: SessionId, paths: z.array(z.string().min(1).max(4096)).min(1).max(5000) }), result: z.object({}) },
+    'changes.revert': {
+      params: z.object({ sessionId: SessionId, files: z.array(z.object({ path: z.string().min(1).max(4096), additions: z.number().int().min(0), deletions: z.number().int().min(0) })).min(1).max(5000) }),
+      result: z.object({}),
+    },
     /**
      * Reads a file of the session, to preview it: one Claude wrote with Write in this session, one in the session's
      * scratchpad, or (with `REMOTE_FEATURE_PROJECT_FILES`) one inside the session's own folder that git doesn't ignore

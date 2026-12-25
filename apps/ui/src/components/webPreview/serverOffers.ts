@@ -9,6 +9,8 @@ export interface ServerOffer {
   terminalId?: string;
   /** Opens it in the tab, for one that has to be brought here first (a session on another computer). Left out, the tab goes to `url`. */
   open?(tabId: string): Promise<void>;
+  /** Closes the ports the session's servers have on this computer; only while they have them (a session on another computer). */
+  closeHere?(): Promise<void>;
 }
 
 /**
