@@ -40,11 +40,11 @@ export type StagedCommits = ReturnType<typeof stagedCommits>;
 type Files = ReadonlyArray<{ staged?: boolean }>;
 /**
  * Commit there: `shown` is the list an open panel keeps up to date. Without it (the catch-up's Commit) the list is read
- * first. An older Seshboard there doesn't know `staged` and commits everything.
+ * first. An older Seshboard there doesn't know `staged` and commits everything, or `branch` and commits on any.
  */
-export async function commitListed<T>(computer: Access, commitStaged: StagedCommits, shown: { files: Files } | null, read: () => Promise<{ files: Files }>, commit: (params: { staged?: boolean }) => Promise<T>): Promise<T> {
-  const { files } = shown ?? (await read());
-  return commitStaged(files.map((f) => ({ staged: f.staged ?? false })), (staged) => commit(knowsStaged(computer) ? { staged } : {}));
+export async function commitListed<T>(computer: Access, commitStaged: StagedCommits, shown: { files: Files; branch: string | null } | null, read: () => Promise<{ files: Files; branch: string | null }>, commit: (params: { staged?: boolean; branch: string | null }) => Promise<T>): Promise<T> {
+  const { files, branch } = shown ?? (await read());
+  return commitStaged(files.map((f) => ({ staged: f.staged ?? false })), (staged) => commit({ ...(knowsStaged(computer) ? { staged } : {}), branch }));
 }
 
 /** Passes on only the newest question's answer, so a slow one never comes over what was asked after it. */
