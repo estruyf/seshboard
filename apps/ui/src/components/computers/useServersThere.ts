@@ -25,7 +25,7 @@ export function showInEmptyTab(tabId: string, url: string): void {
 export function useServersThere({ client, computer, sessionId }: SessionThere, shown: boolean): ServerOffer[] {
   const [servers, setServers] = useState<readonly ForwardedServer[]>([]);
   const reads = shown && client !== null && givesServers(computer);
-  const { id, name, state, access } = computer;
+  const { id, name, state, access, features } = computer;
   useEffect(() => {
     if (!reads || !client) return;
     let current = true;
@@ -48,7 +48,7 @@ export function useServersThere({ client, computer, sessionId }: SessionThere, s
         url,
         title,
         open: async (tabId) => {
-          const here = await forwardPage({ client, computer: { id, name, state, access }, sessionId }, url);
+          const here = await forwardPage({ client, computer: { id, name, state, access, features }, sessionId }, url);
           if (here) showInEmptyTab(tabId, here);
         },
         ...(localUrl && client
@@ -60,6 +60,6 @@ export function useServersThere({ client, computer, sessionId }: SessionThere, s
             }
           : {}),
       })),
-    [servers, client, id, name, state, access, sessionId],
+    [servers, client, id, name, state, access, features, sessionId],
   );
 }

@@ -285,6 +285,9 @@ export async function restartTerminal(client: EngineClient, terminal: TerminalIn
 /** How many sessions' open panels are remembered across launches. */
 const REMEMBER_OPEN = 50;
 
+/** How long until the terminals of another computer are asked for again, when they could not be read. */
+const THERE_RETRY_MS = 5_000;
+
 /** Keeps the terminal list current and remembers which sessions had the panel open, its size and dock. */
 export function useTerminalsSync(): void {
   const connection = useEngineConnection();
@@ -330,9 +333,17 @@ export function useTerminalsSync(): void {
     const ids = new Set(giving.split('\n'));
     const set = (id: string, terminals: TerminalInfo[]) => ids.has(id) && useTerminals.getState().setTerminalsThere(id, terminals);
     const off = client.on('computers.terminalsChanged', ({ computerId, terminals }) => set(computerId, terminals));
-    for (const id of ids) void client.call('computers.terminals', { computerId: id }).then(({ terminals }) => set(id, terminals), () => {});
+    const retries = new Map<string, ReturnType<typeof setTimeout>>();
+    // Asked again while it stays connected: without the list, its sessions have no terminal here.
+    const read = (id: string) =>
+      void client.call('computers.terminals', { computerId: id }).then(
+        ({ terminals }) => set(id, terminals),
+        () => ids.has(id) && retries.set(id, setTimeout(() => read(id), THERE_RETRY_MS)),
+      );
+    ids.forEach(read);
     return () => {
       ids.clear();
+      retries.forEach(clearTimeout);
       off();
     };
   }, [client, giving]);
