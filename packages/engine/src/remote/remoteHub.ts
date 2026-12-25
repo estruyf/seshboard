@@ -472,6 +472,7 @@ export function remoteAppOrigins(appUrl: string, previewApp: boolean): string[] 
 
 /** What a phone watches: one transcript at a time. */
 interface Watch {
+  deviceId: string;
   sessionId: string;
   job?: string | null;
   stop(): void;
@@ -662,6 +663,11 @@ export class RemoteHub {
     return seen.length > 0 && !seen.includes(this.address);
   }
 
+  /** The port Remote listens on, also while it is off. */
+  get port(): number {
+    return this.settings.port;
+  }
+
   /** This computer's Remote key (base64url) once Remote is on, so another computer can tell it from its Other computers (#419). */
   engineKey(): string | null {
     return this.identity ? toBase64Url(this.identity.publicKey) : null;
@@ -835,11 +841,13 @@ export class RemoteHub {
   /**
    * Tells the phones watching a session that went on under another id, once the new one is in their list: before that
    * they would ask for a session they can't see yet (NOT_FOUND). One that doesn't show up in a minute is dropped.
+   * A computer with Full access hears of every move: it can have the session's dev servers open without watching it.
    */
   private announceMoves(listed: ReadonlySet<string>): void {
     for (const [from, { to, at }] of this.moved) {
       if (listed.has(to)) {
-        for (const [phone, watch] of this.watches) if (watch.sessionId === from) phone.emit('session.idChanged', { from, to });
+        for (const [phone, watch] of this.watches) if (watch.sessionId === from && this.devices.access(watch.deviceId) !== 'full') phone.emit('session.idChanged', { from, to });
+        this.server.each((rpc, deviceId) => this.devices.access(deviceId) === 'full' && rpc.emit('session.idChanged', { from, to }));
         this.moved.delete(from);
       } else if (Date.now() - at > MOVE_WAIT_MS) this.moved.delete(from);
     }
@@ -1594,7 +1602,7 @@ export class RemoteHub {
           const mode = update.mode === 'append' ? 'append' : 'replace';
           phone.emit('transcript.updated', { sessionId, mode, messages: toRemote(sessionId, mode === 'append' ? update.messages : shown) });
         });
-        this.watches.set(phone, { sessionId, stop });
+        this.watches.set(phone, { deviceId: device.id, sessionId, stop });
         phone.emit('upNext.changed', { sessionId, queue: this.options.upNext(sessionId) });
         phone.emit('midTurnReplies.changed', { sessionId, replies: this.options.midTurnReplies?.(sessionId) ?? [] });
         phone.emit('limits.changed', { sessionId, limit: this.options.limit(sessionId) });

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createDecipheriv, createECDH, hkdfSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
-import { createServer, type AddressInfo } from 'node:net';
+import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -29,6 +29,7 @@ import {
   REMOTE_MAX_IMAGES,
   REMOTE_PREVIEW_APP_URL,
   type CatchUp,
+  type ComputerEvent,
   type LiveSession,
   type PermissionRequest,
   type RemoteContract,
@@ -426,6 +427,13 @@ async function until(check: () => boolean, ms = 3_000) {
     await new Promise((r) => setTimeout(r, 10));
   }
 }
+
+/** Why a plain connection to a port here fails; null when something listens there. */
+const refusal = (port: number) =>
+  new Promise<string | null>((resolve) => {
+    const socket = connect({ port, host: '127.0.0.1' }, () => (socket.destroy(), resolve(null)));
+    socket.on('error', (error: NodeJS.ErrnoException) => resolve(error.code ?? 'failed'));
+  });
 
 describe('Remote hub', () => {
   it('starts the server and the tunnel only once it is on', async () => {
@@ -922,7 +930,8 @@ describe('Remote hub', () => {
     cleanups.push(() => (site.closeAllConnections(), site.close()));
     const sitePort = (site.address() as AddressInfo).port;
     const terminals = [{ id: 't', sessionId: SESSION, kind: 'shell', title: 'npm run dev', cwd: ROOT, pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: 1, urls: [`http://localhost:${sitePort}/`] }] as TerminalInfo[];
-    const { hub, port, on, dir: logs } = await setup({ terminals });
+    const { hub, port, on, late, dir: logs } = await setup({ terminals });
+    const events: ComputerEvent[] = [];
     await on();
     // Remote's own port is never offered, whatever printed it.
     terminals[0]!.urls!.push(`http://localhost:${port}/`);
@@ -931,7 +940,7 @@ describe('Remote hub', () => {
     const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
     const secret = generateKeyPair().secretKey;
     const dial = dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
-    const here = new ComputerHub({ db: cache.db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: () => {}, onEvent: () => {}, log: () => {}, dial: () => dial(`http://127.0.0.1:${port}`) });
+    const here = new ComputerHub({ db: cache.db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: () => {}, onEvent: (event) => void events.push(event), log: () => {}, dial: () => dial(`http://127.0.0.1:${port}`) });
     cleanups.push(() => (here.stop(), cache.close(), rmSync(dir, { recursive: true, force: true })));
     await here.add(hub.startPairing().url);
     await until(() => hub.status().pairing.request !== null);
@@ -966,7 +975,22 @@ describe('Remote hub', () => {
     ws.on('error', () => {});
     hub.setAccess(device, 'sessions');
     await gone;
-    await expect(fetch(local)).rejects.toThrow();
+    // Not only refused: nothing listens there any more.
+    await expect.poll(() => refusal(Number(local.port))).toBe('ECONNREFUSED');
+
+    // Allowed again, and /clear moves the session: its port here stays. Removing the computer closes it.
+    hub.setAccess(device, 'full');
+    await until(() => here.status().computers[0]?.access === 'full');
+    const again = new URL((await here.forward(id, SESSION))[0]!.localUrl!);
+    const cleared = '33333333-3333-4333-8333-333333333333';
+    terminals[0]!.sessionId = cleared;
+    late.push(summary(cleared, true));
+    hub.sessionIdChanged(SESSION, cleared);
+    await until(() => events.some((e) => e.name === 'session.idChanged'));
+    expect((await here.servers(id, cleared)).map((s) => s.localUrl)).toEqual([again.href]);
+    expect(await (await fetch(again)).text()).toBe(`hello ${again.host}`);
+    here.forget(id);
+    await expect.poll(() => refusal(Number(again.port))).toBe('ECONNREFUSED');
   });
 
   it('takes a message from an agent there for a session it started here, at the Message level only (#419)', async () => {

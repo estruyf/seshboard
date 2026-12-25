@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { browserOwnerOf, isRemoteRowId, parseRemoteRowId, remoteRowId, sameRemote, selectionOf } from './remoteSelection.ts';
+import { browserOwnerOf, isRemoteRowId, parseRemoteRowId, remoteMoved, remoteRowId, sameRemote, selectionOf } from './remoteSelection.ts';
 
 describe('the selection', () => {
   it('keeps a remote session as its computer and id', () => {
@@ -27,6 +27,16 @@ describe('the selection', () => {
     expect(sameRemote({ computerId: 'c', sessionId: 's' }, { computerId: 'c', sessionId: 's' })).toBe(true);
     expect(sameRemote({ computerId: 'c', sessionId: 's' }, { computerId: 'd', sessionId: 's' })).toBe(false);
     expect(sameRemote(null, { computerId: 'c', sessionId: 's' })).toBe(false);
+  });
+});
+
+describe('a session there that went on under another id', () => {
+  it('is passed on as its row ids, and no other event is', () => {
+    const moved: string[] = [];
+    const note = (from: string, to: string) => void moved.push(`${from} > ${to}`);
+    remoteMoved({ computerId: 'mac', name: 'sessions.changed', payload: { sessions: [], prompts: [] } }, note);
+    remoteMoved({ computerId: 'mac', name: 'session.idChanged', payload: { from: 'a', to: 'b' } }, note);
+    expect(moved).toEqual(['remote:mac:a > remote:mac:b']);
   });
 });
 

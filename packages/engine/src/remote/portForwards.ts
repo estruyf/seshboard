@@ -9,6 +9,8 @@ export interface PortForwardsOptions {
   /** A connection to one of them. */
   open(computerId: string, sessionId: string, port: number): Promise<Duplex>;
   log(level: 'info' | 'warn', message: string): void;
+  /** A port this computer needs itself (Remote's own, also while Remote is off): never opened for a server there. */
+  ownPort?(): number | null;
   /** How often a forwarded session's servers are read again (default 5 s). */
   pollMs?: number;
   /** How long the ports stay open while that computer can't be reached (default a minute). */
@@ -32,7 +34,12 @@ interface Forward {
   work: Promise<void>;
   /** Being read again: a slow connection doesn't pile them up. */
   polling: boolean;
+  /** It runs more servers than `MAX_PORTS`, and the log said so. */
+  cut: boolean;
 }
+
+/** The most ports one session gets here: that computer says which servers run, so a wrong or hostile list can't take them all. */
+export const MAX_PORTS = 32;
 
 /** That computer said no for good: the session left its list, or this computer lost Full access or its pairing. */
 const ENDED = new Set(['NOT_FOUND', 'FORBIDDEN']);
@@ -52,7 +59,8 @@ export class PortForwards {
   async servers(computerId: string, sessionId: string): Promise<ForwardedServer[]> {
     const forward = this.forwards.get(keyOf(computerId, sessionId));
     const servers = await this.read(computerId, sessionId, forward);
-    if (forward) await this.match(forward, servers);
+    // Not when it went on under another id meanwhile: the old one has none any more.
+    if (forward?.sessionId === sessionId) await this.match(forward, servers);
     return servers.flatMap((server) => {
       const local = forward?.ports.get(server.port)?.port ?? null;
       const url = localPreviewUrl(server.url);
@@ -64,7 +72,7 @@ export class PortForwards {
   async forward(computerId: string, sessionId: string): Promise<ForwardedServer[]> {
     const key = keyOf(computerId, sessionId);
     if (this.forwards.has(key)) return this.servers(computerId, sessionId);
-    const forward: Forward = { computerId, sessionId, ports: new Map(), heard: Date.now(), work: Promise.resolve(), polling: false };
+    const forward: Forward = { computerId, sessionId, ports: new Map(), heard: Date.now(), work: Promise.resolve(), polling: false, cut: false };
     this.forwards.set(key, forward);
     this.timer ??= setInterval(() => this.poll(), this.options.pollMs ?? 5_000);
     this.timer.unref?.();
@@ -75,6 +83,22 @@ export class PortForwards {
       this.drop(forward);
       throw error;
     }
+  }
+
+  /** Ends one session's forwarding, for a port you need yourself. A link to a server of it starts it again. */
+  unforward(computerId: string, sessionId: string): void {
+    const forward = this.forwards.get(keyOf(computerId, sessionId));
+    if (forward) this.drop(forward);
+  }
+
+  /** A session there went on under another id (/clear), and its servers with it: the ports stay open. */
+  move(computerId: string, from: string, to: string): void {
+    const forward = this.forwards.get(keyOf(computerId, from));
+    if (!forward) return;
+    if (this.forwards.has(keyOf(computerId, to))) return this.drop(forward);
+    this.forwards.delete(keyOf(computerId, from));
+    forward.sessionId = to;
+    this.forwards.set(keyOf(computerId, to), forward);
   }
 
   /** Ends the forwarding of a computer's sessions: it was removed here, or took Full access back. */
@@ -103,8 +127,9 @@ export class PortForwards {
       if (forward) forward.heard = Date.now();
       return servers;
     } catch (error) {
-      if (forward && error instanceof RpcError && ENDED.has(error.code)) this.drop(forward);
-      else if (forward && Date.now() - forward.heard >= (this.options.awayMs ?? 60_000)) await this.match(forward, []);
+      if (forward?.sessionId !== sessionId) throw error;
+      if (error instanceof RpcError && ENDED.has(error.code)) this.drop(forward);
+      else if (Date.now() - forward.heard >= (this.options.awayMs ?? 60_000)) await this.match(forward, []);
       throw error;
     }
   }
@@ -119,8 +144,14 @@ export class PortForwards {
       }
       for (const { port } of servers) {
         if (forward.ports.has(port) || !this.active(forward)) continue;
+        if (forward.ports.size >= MAX_PORTS) {
+          if (!forward.cut) this.options.log('warn', `Other computers: a session there says it runs ${servers.length} servers. Only ${MAX_PORTS} are opened here`);
+          forward.cut = true;
+          break;
+        }
         try {
-          const local = await openPort(port, () => this.options.open(forward.computerId, forward.sessionId, port));
+          // A port for the system, or one this computer needs: any other instead.
+          const local = await openPort(port < 1024 || port === this.options.ownPort?.() ? 0 : port, () => this.options.open(forward.computerId, forward.sessionId, port));
           // Ended while it opened.
           if (!this.active(forward)) return local.close();
           forward.ports.set(port, local);
@@ -156,7 +187,7 @@ function withPort(url: string, port: number): string {
 
 /**
  * A port on this computer whose connections go to `open`: `wanted` when it is free, so a page that calls its API by
- * port finds it, else any. On `127.0.0.1` and `::1` both, since `localhost` can be either.
+ * port finds it, else any (`0` is any). On `127.0.0.1` and `::1` both, since `localhost` can be either.
  */
 async function openPort(wanted: number, open: () => Promise<Duplex>): Promise<LocalPort> {
   const sockets = new Set<Socket>();
@@ -190,7 +221,7 @@ async function openPort(wanted: number, open: () => Promise<Duplex>): Promise<Lo
     }
   };
   // Asked first: a server on every address (`0.0.0.0`) doesn't stop a second one on `127.0.0.1` on a Mac, which would hide it.
-  if (!(await answers(wanted))) {
+  if (wanted && !(await answers(wanted))) {
     try {
       return await listen(wanted);
     } catch {
