@@ -117,7 +117,7 @@ import type { SessionSources } from '../companion/companionSessions.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { DeviceStore, type RemoteDevice } from './devices.ts';
 import { checkAttachments, promptWithFiles, pruneRemoteFiles, saveRemoteFiles } from './remoteFiles.ts';
-import { notShared, opensThere, scratchpadRoots, sessionFiles, sharesText, type SessionOfFiles, type SharedFile } from './sessionFiles.ts';
+import { folderIn, notShared, opensThere, scratchpadRoots, sessionFiles, sharesText, type SessionOfFiles, type SharedFile } from './sessionFiles.ts';
 import { readPreview, readPreviewImage } from '../system/filePreview.ts';
 import { Pairing } from './pairing.ts';
 import { noFullAccess, RemoteServer } from './remoteServer.ts';
@@ -1518,11 +1518,18 @@ export class RemoteHub {
   }
 
   /** Full access, and only files the change list has: the paths come from the other computer, so they may not name anything else. */
-  private async checkChanged(device: { id: string }, sessionId: string, paths: readonly string[]): Promise<void> {
-    if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
-    this.checkSession(sessionId);
-    const listed = new Set((await this.options.changes(sessionId))?.files.map((f) => f.path));
-    if (!paths.every((path) => listed.has(path))) throw new RpcError('NOT_FOUND', paths.length === 1 ? 'That file has no changes any more' : 'Some of those files have no changes any more');
+  private async checkChanged(device: { id: string }, sessionId: string, files: ReadonlyArray<{ path: string; additions?: number; deletions?: number }>): Promise<void> {
+    const allowed = () => {
+      if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
+      this.checkSession(sessionId);
+    };
+    allowed();
+    const listed = new Map((await this.options.changes(sessionId))?.files.map((f) => [f.path, f]));
+    // Git can take seconds, and Full access can be gone by then.
+    allowed();
+    if (!files.every((f) => listed.has(f.path))) throw new RpcError('NOT_FOUND', files.length === 1 ? 'That file has no changes any more' : 'Some of those files have no changes any more');
+    const other = files.find((f) => f.additions !== undefined && (f.additions !== listed.get(f.path)!.additions || f.deletions !== listed.get(f.path)!.deletions));
+    if (other) throw new RpcError('CHANGED', `${other.path} changed again since you saw it. Close this and look at its changes first`);
   }
 
   /** The session whose files a device asks for (`sessionFiles.ts`). */
@@ -2110,7 +2117,8 @@ export class RemoteHub {
         this.checkSession(sessionId);
         const changes = await this.options.changes(sessionId);
         if (!changes) return { branch: null, files: [], error: 'This session has no folder.' };
-        return { branch: changes.branch, error: changes.error, files: changes.files.map(({ path, status, additions, deletions, staged }) => ({ path, status, additions, deletions, staged })) };
+        const folder = await folderIn(changes.root, this.options.sessionFolder(sessionId));
+        return { ...(folder !== null ? { folder } : {}), branch: changes.branch, error: changes.error, files: changes.files.map(({ path, status, additions, deletions, staged }) => ({ path, status, additions, deletions, staged })) };
       },
       'changes.diff': async ({ sessionId, path }) => {
         this.checkSession(sessionId);
@@ -2120,13 +2128,14 @@ export class RemoteHub {
         return capDiff(await this.options.diff(sessionId, path), REMOTE_DIFF_LINES);
       },
       'changes.stage': async ({ sessionId, paths, staged }) => {
-        await this.checkChanged(device, sessionId, paths);
+        await this.checkChanged(device, sessionId, paths.map((path) => ({ path })));
         await this.options.stage(sessionId, paths, staged);
         this.log('info', `Remote: ${device.name} ${staged ? 'staged' : 'unstaged'} ${paths.length} ${paths.length === 1 ? 'file' : 'files'} in session ${sessionId}`);
         return {};
       },
-      'changes.revert': async ({ sessionId, paths }) => {
-        await this.checkChanged(device, sessionId, paths);
+      'changes.revert': async ({ sessionId, files }) => {
+        await this.checkChanged(device, sessionId, files);
+        const paths = files.map((f) => f.path);
         this.log('info', `Remote: ${device.name} reverted ${paths.length} ${paths.length === 1 ? 'file' : 'files'} in session ${sessionId}`);
         await this.options.revert(sessionId, paths);
         return {};

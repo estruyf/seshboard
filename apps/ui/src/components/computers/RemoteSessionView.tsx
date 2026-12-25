@@ -44,7 +44,7 @@ import { catchUpShow } from '../catchUp/catchUpModel.ts';
 import { turnKey, useCatchUp } from '../../state/catchUpStore.ts';
 import { ChangesPanel, useChangesLayout, type ChangesThere } from '../changes/ChangesPanel.tsx';
 import { submitReviewThere } from '../changes/submitReview.ts';
-import { editsChanges, knowsStaged, stagedCommits } from './changesThere.ts';
+import { editsChanges, knowsStaged, newestAnswer, stagedCommits } from './changesThere.ts';
 import { RemoteCommitForm } from './RemoteCommitForm.tsx';
 import { RemoteRunCard } from './RemoteRunCard.tsx';
 import { useComputers } from '../../state/computersStore.ts';
@@ -463,21 +463,21 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     }),
     [client, id, session.id],
   );
-  // Changes: what is not committed in its checkout there, read when the panel opens, when a turn ends and on Refresh.
+  // Changes: what is not committed in its checkout there, read when the panel opens, when a turn ends, when you come back to the window and on Refresh.
   const [changesOpen, setChangesOpen] = useState(false);
-  const [changes, setChanges] = useState<GitChanges | null>(null);
-  const changesRead = useRef(0);
+  const [changes, setChanges] = useState<(GitChanges & { folder?: string }) | null>(null);
+  const [changesRead] = useState(newestAnswer);
   const refreshChanges = useStableCallback(() => {
     if (!connected) return;
-    const read = ++changesRead.current;
-    void callComputer(client, id, 'changes.get', { sessionId: session.id }).then(
-      (result) => read === changesRead.current && setChanges({ root: '', baseBranch: null, base: 'uncommitted', ...result, files: result.files.map((f) => ({ ...f, staged: f.staged ?? false })) }),
+    changesRead.ask(
+      callComputer(client, id, 'changes.get', { sessionId: session.id }),
+      (result) => setChanges({ root: '', baseBranch: null, base: 'uncommitted', ...result, files: result.files.map((f) => ({ ...f, staged: f.staged ?? false })) }),
       // The list stays when it can't be read again, with a comment you are writing in it.
-      (e: Error) => read === changesRead.current && setChanges((last) => ({ root: '', branch: null, baseBranch: null, base: 'uncommitted', files: last?.files ?? [], error: e.message })),
+      (e) => setChanges((last) => ({ ...last, root: '', branch: null, baseBranch: null, base: 'uncommitted', files: last?.files ?? [], error: e.message })),
     );
   });
   useEffect(() => {
-    changesRead.current++;
+    changesRead.drop();
     setChanges(null);
   }, [changesOpen, session.id]);
   useEffect(() => {
@@ -486,6 +486,11 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   useEffect(() => {
     if (changesOpen && !working) refreshChanges();
   }, [working]);
+  useEffect(() => {
+    if (!changesOpen) return;
+    window.addEventListener('focus', refreshChanges);
+    return () => window.removeEventListener('focus', refreshChanges);
+  }, [changesOpen, refreshChanges]);
   const [commitStaged] = useState(stagedCommits);
   const commitThere = async (message: string) => {
     // The catch-up's Commit works without the panel, and only an open panel keeps the list up to date.
@@ -504,8 +509,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     editable: editsChanges(computer),
     diff: diffThere,
     stage: (paths, staged) => callComputer(client, id, 'changes.stage', { sessionId: session.id, paths, staged }),
-    revert: (paths) => callComputer(client, id, 'changes.revert', { sessionId: session.id, paths }),
-    submit: session.readOnly ? null : () => submitReviewThere(rowId, draftKey),
+    revert: (files) => callComputer(client, id, 'changes.revert', { sessionId: session.id, files: files.map(({ path, additions, deletions }) => ({ path, additions, deletions })) }),
+    submit: session.readOnly ? null : () => submitReviewThere(rowId, draftKey, changes?.folder),
     footer: <RemoteCommitForm computer={computer} files={changes?.files.length ?? 0} onCommit={commitThere} />,
   };
   const changesExpanded = useChangesLayout((s) => s.expanded);

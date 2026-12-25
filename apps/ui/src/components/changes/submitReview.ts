@@ -3,7 +3,7 @@ import { useDiffComments } from '../../state/diffCommentsStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { relativeTo } from '../composer/contextItems.ts';
-import { reviewDraft } from './diffComments.ts';
+import { fromFolder, reviewDraft } from './diffComments.ts';
 
 /**
  * Submit in Changes (and the palette's Submit review comments): the session's comments go in its message box as one
@@ -25,11 +25,14 @@ export function submitReview(sessionId: string, cwd: string | null): boolean {
   return true;
 }
 
-/** Submit for a session on another computer: its message box has no items, so the comments go in it as text. */
-export function submitReviewThere(sessionId: string, draftKey: string): void {
+/**
+ * Submit for a session on another computer: its message box has no items, so the comments go in it as text. `folder` is
+ * the session's own in the checkout, where Claude there looks for the files (an older Seshboard doesn't say).
+ */
+export function submitReviewThere(sessionId: string, draftKey: string, folder = ''): void {
   const comments = useDiffComments.getState().comments[sessionId] ?? [];
   if (comments.length === 0) return;
-  const { text, item } = reviewDraft(comments);
+  const { text, item } = reviewDraft(comments, (comment) => fromFolder(comment.path, folder));
   useDrafts.getState().requestQuote(draftKey, `${text}\n\n${item.text}`, { plain: true });
   useDiffComments.getState().clear(sessionId);
 }

@@ -93,7 +93,8 @@ export interface ChangesThere {
   /** The same function every time: a new one reads open diffs again. */
   diff(path: string): Promise<{ diff: string; truncated: boolean }>;
   stage(paths: string[], staged: boolean): Promise<unknown>;
-  revert(paths: string[]): Promise<unknown>;
+  /** Refused when a file changed again since `files` was read. */
+  revert(files: ChangedFile[]): Promise<unknown>;
   /** Puts the comments in its message box; null when it has none. */
   submit: (() => void) | null;
   /** Commit there, at the bottom. */
@@ -372,7 +373,7 @@ export const ChangesPanel = memo(function ChangesPanel({
   const client = connection.status === 'connected' ? connection.client : null;
   const openIn = useOpenIn();
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const [reverting, setReverting] = useState<string[] | null>(null);
+  const [reverting, setReverting] = useState<ChangedFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const wrap = useOverlay((s) => s.diffWrap);
   const toggleWrap = useOverlay((s) => s.toggleDiffWrap);
@@ -640,7 +641,7 @@ export const ChangesPanel = memo(function ChangesPanel({
                       />
                     )}
                     {editable && (
-                      <Button variant="quiet" size="sm" iconOnly icon={<Undo2 size={12} />} data-tooltip="Revert this file…" aria-label={`Revert ${name}`} onClick={() => setReverting([file.path])} className="hover:text-error!" />
+                      <Button variant="quiet" size="sm" iconOnly icon={<Undo2 size={12} />} data-tooltip="Revert this file…" aria-label={`Revert ${name}`} onClick={() => setReverting([file])} className="hover:text-error!" />
                     )}
                   </span>
                 </div>
@@ -680,7 +681,7 @@ export const ChangesPanel = memo(function ChangesPanel({
             {allStaged ? 'Unstage all' : 'Stage all'}
           </Button>
           <span className="flex-1" />
-          <Button variant="danger" size="sm" onClick={() => setReverting(files.map((f) => f.path))}>
+          <Button variant="danger" size="sm" onClick={() => setReverting(files)}>
             Revert all…
           </Button>
         </div>
@@ -701,7 +702,7 @@ export const ChangesPanel = memo(function ChangesPanel({
 
       {reverting && client && (
         <ConfirmDialog
-          title={reverting.length === 1 ? `Revert ${reverting[0]}?` : `Revert ${reverting.length} files?`}
+          title={reverting.length === 1 ? `Revert ${reverting[0]!.path}?` : `Revert ${reverting.length} files?`}
           danger
           confirmLabel="Revert"
           body={
@@ -711,7 +712,7 @@ export const ChangesPanel = memo(function ChangesPanel({
           }
           onConfirm={async () => {
             try {
-              await (there ? there.revert(reverting) : client.call('git.revert', { cwd, paths: reverting }));
+              await (there ? there.revert(reverting) : client.call('git.revert', { cwd, paths: reverting.map((f) => f.path) }));
             } finally {
               onRefresh();
             }

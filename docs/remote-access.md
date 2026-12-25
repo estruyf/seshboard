@@ -188,10 +188,10 @@ Limits:
 
 Changes of a session on another computer (#551) is the local `ChangesPanel` with `there` (`ChangesThere`) for what differs: git runs there, the rest is here.
 
-- **Stage and revert** (`changes.stage`, `changes.revert`) need Full access. They take a session id and paths, and refuse the whole request when one of the paths isn't in the change list, so a path can't reach any other file. They run as `git.stage` and `git.revert` on that computer: a new file goes to the Trash there, behind the same guard.
-- **Comments on lines** work at Sessions too: they are kept here, and Submit puts them in the session's message box as text.
+- **Stage and revert** (`changes.stage`, `changes.revert`) need Full access. They take a session id and paths, and refuse the whole request when one of the paths isn't in the change list, so a path can't reach any other file. Full access is checked again after git read that list. They run as `git.stage` and `git.revert` on that computer: a new file goes to the Trash there, behind the same guard.
+- **Comments on lines** work at Sessions too: they are kept here, and Submit puts them in the session's message box as text, with the files' paths from the session's own folder (`folder` in `changes.get`).
 - **Commit** takes what is staged, or every change when nothing is, on a computer whose `hello` has `changes.edit`. The window says whether it saw staged files. When it did and none is staged there any more, the commit is refused, so pressing Commit again after a lost answer never takes the rest. An older one commits every change. The line under the message says which.
-- **The list is read** when the panel opens, when a turn ends, after an action and with Refresh. Nothing watches the folder from here.
+- **The list is read** when the panel opens, when a turn ends, after an action, when you come back to the window and with Refresh. Nothing watches the folder from here, so Revert sends the lines added and deleted that you saw, and that computer refuses it when a file has others now. An edit that keeps both numbers the same isn't noticed.
 - **Never for an agent**: neither method is in `AGENT_COMPUTER_METHODS`.
 
 Limits: no comparison with the base branch, an image shows as a binary file, and Open in Files and in the editor aren't there.
