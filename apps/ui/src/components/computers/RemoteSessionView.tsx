@@ -1065,7 +1065,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
               busy={working}
               active={pane.active}
               activity={`${working}:${session.branch ?? ''}:${changes?.files.length ?? ''}`}
-              uncommitted={changesOpen && changes && !changes.error ? changes.files.length : null}
+              // Not the list's count: nothing watches that folder from here, so the button's own newer read counts.
+              uncommitted={null}
               isWorktree={false}
               projectBase={null}
               there={{ computerId: id, sessionId: session.id, name, ready: givesGit(computer), draftKey: session.readOnly ? null : draftKey }}

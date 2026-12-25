@@ -218,6 +218,7 @@ The git button of a session on another computer (#551) is the local one with `th
 - **Commit, pull and push** run in a terminal of the session there, which opens in the panel here ([Terminals](#terminals)).
 - **`git.prCreate`** returns once it has started. `git.pr` tells the computer that asked how it goes, for as long as it has Full access. If the connection drops meanwhile, the dialog says so, and to look on GitHub before trying again.
 - **Checks have no event.** The window asks again every 30 seconds while some run, and for 2 minutes after a push, only while it has the focus. Fix failing checks puts the logs in the message box as text.
+- **What has started finishes.** Taking Full access back stops the next step, not a push or a pull request that is on its way.
 - **Never for an agent or a phone.**
 
 Limits: no switching branch and no worktrees there, no git commands in the palette, and no notification here when checks finish.
