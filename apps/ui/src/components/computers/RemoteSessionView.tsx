@@ -503,7 +503,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       commitStaged,
       changesOpen && changes && !changes.error ? changes : null,
       () => callComputer(client, id, 'changes.get', { sessionId: session.id }),
-      (staged) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...staged }),
+      (saw) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...saw }),
     ).finally(refreshChanges);
     if (!result.ok) throw new Error(result.output || `The commit did not go through on ${name}.`);
     if (catchUp) useCatchUp.getState().markCommitted(catchUp);

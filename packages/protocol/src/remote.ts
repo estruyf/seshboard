@@ -1225,9 +1225,10 @@ export const remoteContract = {
      * error: `output` has the last lines of what it printed. It never pushes. `staged` is whether the
      * window saw staged files (`REMOTE_FEATURE_CHANGES_EDIT`): true commits only what is staged, and fails when nothing
      * is any more. False commits as the computer's own Commit does: what is staged, or every change when nothing is.
+     * `branch` is the one `changes.get` gave: CHANGED when another one is checked out now.
      */
     'changes.commit': {
-      params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000), staged: z.boolean().optional() }),
+      params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000), staged: z.boolean().optional(), branch: z.string().max(1_000).nullable().optional() }),
       result: z.discriminatedUnion('ok', [z.object({ ok: z.literal(true), sha: z.string() }), z.object({ ok: z.literal(false), output: z.string() })]),
     },
     /**
