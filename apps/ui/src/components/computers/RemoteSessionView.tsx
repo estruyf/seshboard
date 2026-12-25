@@ -26,7 +26,7 @@ import { givesTerminals, whyNoTerminal } from './terminalThere.ts';
 import { PanelLauncher } from '../transcript/PanelLauncher.tsx';
 import { launcherEntries, launcherPick, launcherShown } from '../transcript/panelLauncher.ts';
 import { closePanelLauncher, openPanelLauncher, usePanelLauncher } from '../../state/panelLauncherStore.ts';
-import { toggleWebPanel, useSessionWeb, useTabCount, useWebPreview } from '../../state/webPreviewStore.ts';
+import { showWebPanel, toggleWebPanel, useSessionWeb, useTabCount, useWebPreview } from '../../state/webPreviewStore.ts';
 import { useBrowserPopouts } from '../../state/popoutsStore.ts';
 import { useLayout } from '../../state/layoutStore.ts';
 import { WebPreviewPanel } from '../webPreview/WebPreviewPanel.tsx';
@@ -367,12 +367,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         { label: 'Open folder in editor', disabled: true, onSelect: () => {} },
         { label: 'Create pull request…', disabled: true, onSelect: () => {} },
         { note: onlyThereLine('Files', name) },
-        ...(terminalAvailable ? [] : [{ note: whyNoTerminal(computer) }]),
+        ...(terminalAvailable || companion ? [] : [{ note: whyNoTerminal(computer) }]),
       ],
     });
-
-  // Its terminals, once that computer said this one has Full access.
-  const terminalAvailable = useTerminals((s) => s.loadedThere.has(id));
 
   const items = useMemo(() => remoteItems(messages), [messages]);
   // What it waits for that has no card here (an older Seshboard there, a web page to open): said, never silent.
@@ -380,6 +377,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const there = useMemo(() => waitingThere(session.id, status === 'needs-you', prompts.length, waitingList, items), [session.id, status, prompts.length, waitingList, items]);
   // A companion's chat there: its cards between the messages, by time, as in its chat there (#424, board 23).
   const companion = useRemoteCompanionOf(computer.id, session.id);
+  // Its terminals, once that computer said this one has Full access. Not in a companion's chat, whose folder is its own.
+  const terminalAvailable = useTerminals((s) => s.loadedThere.has(id)) && !companion;
   const starter = useComputers((s) => s.lists.get(id)?.companions?.find((c) => c.startedSessions?.some((job) => job.id === session.id)));
   const companionHeader = useRemoteCompanionHeader(client, computer, companion);
   const menuOwner = menu && connected && computer.features.includes(REMOTE_FEATURE_COMPANION_WORK) ? companion?.id : null;
@@ -480,13 +479,14 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   useEffect(() => {
     if (changesOpen && !working) refreshChanges();
   }, [working]);
+  // While the terminal fills the view, a panel would open out of sight.
+  const uncover = () => useTerminals.getState().setMaximized(rowId, false);
   // Opened, Changes comes to the front of the side panel; Ask or the browser stay open behind it.
   const showChanges = (open: boolean) => {
     setChangesOpen(open);
     if (!open) return;
     useRightPanel.getState().setTab(rowId, 'changes');
-    // While the terminal fills the view, Changes would open out of sight.
-    useTerminals.getState().setMaximized(rowId, false);
+    uncover();
   };
 
   // The side panel and the rail of tools, as in a session here, with what works from this computer: Changes and Ask,
@@ -529,13 +529,21 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // At Full a panel takes the whole session area: the conversation stays mounted, hidden.
   const conversationHidden = (sharedFull && (showLauncher || rightShown === 'ask')) || (rightShown === 'web' && browserOn && web?.full === true);
   const othersOpen = (tool: RailToolId) => right.open.some((tab) => tab !== tool);
+  // Docked below or filling the view, the terminal shows in front while it is open.
+  const railState = (tool: RailToolId) => (tool === 'terminal' && (!terminalOnRight || terminalMaximized) ? (terminalShown ? 'front' : 'closed') : railToolState(tool, right.open, rightShown));
   // A click on the rail (or its shortcut): a closed tool opens in front, one behind comes to the front, the one in front closes.
-  const toggleChangesHere = () => showChanges(railStep(railToolState('changes', right.open, right.tab), othersOpen('changes')) !== 'close');
+  // One behind a terminal that fills the view comes to the front too.
+  const toggleChangesHere = () => showChanges(railStep(railState('changes'), othersOpen('changes')) !== 'close');
   const toggleAskHere = () => {
-    if (railStep(railToolState('ask', right.open, right.tab), othersOpen('ask')) === 'close') closeAsk(rowId);
-    else void openAskThrough(connected ? askBackend : null, rowId);
+    if (railStep(railState('ask'), othersOpen('ask')) === 'close') return closeAsk(rowId);
+    uncover();
+    void openAskThrough(connected ? askBackend : null, rowId);
   };
-  const toggleWebHere = () => toggleWebPanel(rowId, othersOpen('web'));
+  const toggleWebHere = () => {
+    if (browserAway || !terminalMaximized) return toggleWebPanel(rowId, othersOpen('web'));
+    uncover();
+    showWebPanel(rowId);
+  };
   const webTabs = useTabCount(rowId);
   const railCounts = { changes: changesOpen ? (changes?.files.length ?? 0) : 0, terminal: terminalCount, web: browserOn ? webTabs : 0 };
   const railOrder = usePreferences((s) => s.prefs.railOrder);
@@ -552,8 +560,6 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     mods: [],
     apps: [],
   };
-  // Docked below, the terminal shows in front while it is open.
-  const railState = (tool: RailToolId) => (tool === 'terminal' && !terminalOnRight ? (terminalShown ? 'front' : 'closed') : railToolState(tool, right.open, right.tab));
   const railName = (tool: RailToolId) => (tool === 'web' && browserAway ? 'Browser (own window)' : undefined);
   const railTool = (tool: RailToolId): RailButton => {
     const shortcut = tool === 'changes' ? 'changes.toggle' : tool === 'terminal' ? 'terminal.toggle' : tool === 'web' ? 'web.toggle' : null;
@@ -621,7 +627,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     away: !givesTerminals(computer),
     draftKey,
     openLink: (address, system) => {
-      const show = (url: string) => openTerminalLink(url, rowId, system);
+      const show = (url: string) => {
+        if (!system && browserOn) uncover();
+        openTerminalLink(url, rowId, system);
+      };
       if (!openThere(address, show)) show(address);
     },
     newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }),
@@ -678,7 +687,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       toggleWebHere();
     } else if (!terminalAvailable && matches(event, 'terminal.toggle')) {
       event.preventDefault();
-      toast(`The terminal is on ${name}`, { icon: 'computer', body: whyNoTerminal(computer), data: { 'data-terminal-there': true } });
+      if (companion) toast('No terminal in a companion’s chat', { icon: 'computer', body: `Open it in a session of the project, on ${name}.`, data: { 'data-terminal-there': true } });
+      else toast(`The terminal is on ${name}`, { icon: 'computer', body: whyNoTerminal(computer), data: { 'data-terminal-there': true } });
     }
   });
   useEffect(() => {
