@@ -2957,9 +2957,9 @@ describe('a session whose folder was removed', () => {
     return { repo, worktree, source, remove: () => git(repo, ['worktree', 'remove', worktree]) };
   }
   /** Terminals that only record where they would start. */
-  const recordingPty = (cwds: string[]): EngineOptions['spawnPty'] => async () => (_file, _args, options) => {
+  const recordingPty = (cwds: string[], ends: Array<() => void> = []): EngineOptions['spawnPty'] => async () => (_file, _args, options) => {
     cwds.push(options.cwd);
-    return { pid: 999_997_000 + cwds.length, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write() {}, resize() {}, kill() {} };
+    return { pid: 999_997_000 + cwds.length, onData: () => ({ dispose() {} }), onExit: (listener) => (ends.push(() => listener({ exitCode: 0 })), { dispose() {} }), write() {}, resize() {}, kill() {} };
   };
   const indexed = (client: RpcClient<Contract>) => until(async () => (await client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID));
   const notices = async (client: RpcClient<Contract>) => (await client.call('transcript.get', { sessionId: SESSION_ID })).messages.filter((m) => m.role === 'system').map((m) => m.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('\n'));
@@ -2999,8 +2999,9 @@ describe('a session whose folder was removed', () => {
     cleanups.push(() => vi.unstubAllEnvs());
 
     const cwds: string[] = [];
+    const ends: Array<() => void> = [];
     const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] };
-    const host = connect({ remote: testRemote(), source, spawnPty: recordingPty(cwds), path: process.env.PATH });
+    const host = connect({ remote: testRemote(), source, spawnPty: recordingPty(cwds, ends), path: process.env.PATH });
     const mine = connect({ remote: testRemote() });
     await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
     await until(async () => (await host.client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID && s.cwd === repo), WAIT);
@@ -3023,6 +3024,31 @@ describe('a session whose folder was removed', () => {
     await until(async () => steps.includes('failed'), WAIT);
     expect(steps[0]).toBe('push');
     expect((await git(bare, ['branch', '--list', 'feat/there'])).trim()).toBe('feat/there');
+
+    // Files lists again once a terminal there ends (a pull), not half a minute later.
+    const listed = async () => ((await ask('files.list')) as { files: string[] }).files;
+    expect(await listed()).toEqual([]);
+    writeFileSync(join(repo, 'pulled.txt'), 'x');
+    ends[0]!();
+    expect(await listed()).toEqual(['pulled.txt']);
+
+    // Another branch is checked out there than the window shows: nothing of it is committed or leaves that computer.
+    const { status } = (await ask('git.status')) as { status: { path: string; branch: string } };
+    const seen = { path: status.path, branch: status.branch };
+    await git(repo, ['switch', '-q', '-c', 'wip/private']);
+    await git(repo, ['commit', '-q', '--allow-empty', '-m', 'Not for others']);
+    const changed = { code: 'CHANGED', message: expect.stringContaining('on wip/private now, not on feat/there') };
+    await expect(ask('git.prCreate', { jobId: 'job-2', title: 'Made there', body: '', base: 'main', seen })).rejects.toMatchObject(changed);
+    await expect(ask('git.sync', { action: 'push', seen })).rejects.toMatchObject(changed);
+    await expect(ask('git.commit', { message: 'Mine', seen })).rejects.toMatchObject(changed);
+    expect(cwds).toEqual([repo]);
+    expect((await git(bare, ['branch', '--format=%(refname:short)'])).trim().split('\n')).toEqual(['feat/there', 'main']);
+    // A fetch changes nothing there, and the same branch in another folder is another checkout too.
+    await ask('git.sync', { action: 'fetch', seen });
+    await expect(ask('git.sync', { action: 'push', seen: { path: '/elsewhere', branch: 'wip/private' } })).rejects.toMatchObject({ code: 'CHANGED' });
+    // After a commit whose answer got lost: what isn't staged stays out.
+    await expect(ask('git.commit', { message: 'Again', staged: true })).rejects.toMatchObject({ code: 'NOTHING_TO_COMMIT', message: expect.stringContaining('Nothing is staged any more') });
+    expect(await git(repo, ['diff', '--cached', '--name-only'])).toBe('');
   }, 120_000);
 
   it('sends a terminal of another computer there, and never opens or types into one here instead (#551)', async () => {

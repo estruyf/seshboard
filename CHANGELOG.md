@@ -56,6 +56,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **The git button and Create pull request only push the branch they show.** When another branch was checked out meanwhile, that one was pushed. Now nothing happens, and you see which branch it is on.
 - **⌘⌥F puts the keyboard in the search field at once.** When Files was closed or showed a file, Search in files opened without it, and you had to click the field first.
 - **What you type while a message goes to another computer stays.** The message box there emptied itself once the message arrived, also of what you typed or attached since. The phone's message box did the same.
 - **A session you start quickly also adds its folder to your projects.** When you pressed Start before New session had looked at the folder, the folder wasn't added. New session in the command palette too.

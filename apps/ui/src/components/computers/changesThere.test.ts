@@ -27,7 +27,10 @@ describe('stagedCommits', () => {
     await fail('DISCONNECTED');
     await fail('SESSION_BUSY');
     await fail('TIMEOUT');
-    expect(asked).toEqual([false, false, false, true, true]);
+    // It looked there: nothing was staged.
+    await fail('NOTHING_TO_COMMIT');
+    await fail('TIMEOUT');
+    expect(asked).toEqual([false, false, false, true, true, true, false]);
   });
 });
 

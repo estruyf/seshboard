@@ -2238,9 +2238,9 @@ export class RemoteHub {
           const [status, { origin }] = await Promise.all([git('worktree.status', sessionId, {}), git('github.origin', sessionId, {})]);
           return { status, readOnly: origin?.readOnly ?? false };
         }),
-      'git.sync': ({ sessionId, action }) => this.gitFor(device, sessionId, (git) => git('git.sync', sessionId, { action }), `started a git ${action}`),
+      'git.sync': ({ sessionId, ...params }) => this.gitFor(device, sessionId, (git) => git('git.sync', sessionId, params), `started a git ${params.action}`),
       'git.commitMessage': ({ sessionId }) => this.gitFor(device, sessionId, (git) => git('git.commitMessage', sessionId, {})),
-      'git.commit': ({ sessionId, message }) => this.gitFor(device, sessionId, (git) => git('git.commit', sessionId, { message }), 'started a commit'),
+      'git.commit': ({ sessionId, ...params }) => this.gitFor(device, sessionId, (git) => git('git.commit', sessionId, params), 'started a commit'),
       'git.prDraft': ({ sessionId, base }) => this.gitFor(device, sessionId, (git) => git('git.prDraft', sessionId, { base })),
       'git.prCreate': ({ sessionId, ...params }) =>
         this.gitFor(

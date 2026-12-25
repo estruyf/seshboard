@@ -9,7 +9,7 @@ import { CatchUp } from './catchUp.ts';
 import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
 import { COMPUTER_ACCESS } from './computerConstants.ts';
 import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
-import { ChangedFile, CheckLog, GitSyncAction, PrChecks, PrDraft, PrProgress, WorktreeStatus } from './git.ts';
+import { ChangedFile, CheckLog, GitSyncAction, PrChecks, PrDraft, PrProgress, SeenCheckout, WorktreeStatus } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
 import { ApiRetry, ApprovalCard, ApprovalChoice, AutoTierSchema, BackgroundTask, Effort, ElicitationCard, ImageAttachment, LiveStepSchema, MidTurnReply, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
 import { Pipeline, PipelineRun, PipelineRunStep, PushPreview } from './pipelineSchema.ts';
@@ -1238,16 +1238,17 @@ export const remoteContract = {
      */
     'git.status': { params: z.object({ sessionId: SessionId }), result: z.object({ status: WorktreeStatus, readOnly: z.boolean() }) },
     /** Runs in a terminal of the session, which `terminals.list` has. */
-    'git.sync': { params: z.object({ sessionId: SessionId, action: GitSyncAction }), result: z.object({ terminalId: z.string() }) },
+    'git.sync': { params: z.object({ sessionId: SessionId, action: GitSyncAction, seen: SeenCheckout.optional() }), result: z.object({ terminalId: z.string() }) },
     'git.commitMessage': { params: z.object({ sessionId: SessionId }), result: z.object({ message: z.string() }) },
-    /** As `git.sync`, in a terminal; `changes.commit` is the one without. */
-    'git.commit': { params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000) }), result: z.object({ terminalId: z.string() }) },
+    /** As `git.sync`, in a terminal; `changes.commit` is the one without, and says what `staged` is for. */
+    'git.commit': { params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000), staged: z.boolean().optional(), seen: SeenCheckout.optional() }), result: z.object({ terminalId: z.string() }) },
     /** `base` left out: the default branch the project has there. */
     'git.prDraft': { params: z.object({ sessionId: SessionId, base: z.string().min(1).max(250).optional() }), result: PrDraft },
     /** Returns once it has started; `git.pr` reports to this computer. */
     'git.prCreate': {
       params: z.object({
         sessionId: SessionId,
+        seen: SeenCheckout.optional(),
         jobId: z.string().min(1).max(100),
         title: z.string().trim().min(1).max(1_000),
         body: z.string().max(2_000_000),
