@@ -137,6 +137,22 @@ describe('Streams between computers', () => {
     }
   });
 
+  it('closes at once for the other side too when it is dropped while its reader waited', async () => {
+    let there: Socket | null = null;
+    const { link } = await computers(await tcp((socket) => {
+      there = socket;
+      socket.on('error', () => {});
+      const more = () => void (socket.destroyed || (socket.write(randomBytes(64 * 1024)) ? setImmediate(more) : socket.once('drain', more)));
+      more();
+    }));
+    const stream = await link.openStream({});
+    // This side has sent everything, and nobody reads what comes.
+    stream.end();
+    await until(() => stream.writableFinished && stream.readableLength >= stream.readableHighWaterMark);
+    stream.destroy();
+    await until(() => there!.destroyed, 3_000);
+  });
+
   it('says a stream that was cut off was cut off, not ended', async () => {
     const { link } = await computers(await tcp((socket) => (socket.write('half'), setTimeout(() => socket.resetAndDestroy(), 50))));
     const stream = await link.openStream({});

@@ -163,6 +163,7 @@ Limits:
 - An address you type is this computer's own, and the browser in a window of its own doesn't list the servers.
 - A computer that is away while a session there is cleared (`/clear`) is never told, so it goes on showing the old session: its browser tabs, its panels and the message you didn't send stay with that one.
 - Servers started by the background commands of other agents than Claude Code aren't found, only those in terminals.
+- With `CLAUDE_CODE_TMPDIR` set there, servers started by Claude Code's background commands aren't found either: their output is only looked for in the usual temp folders.
 
 ### Terminals
 
@@ -184,6 +185,8 @@ Limits:
 
 - A terminal has one size, also for the windows on its own computer: the last resize wins.
 - `terminal.write` with `whenReady` (a code block's Run) is refused for a terminal there.
+- Two windows that show the same terminal, also on two computers, both answer a program that asks the terminal something (where the cursor is, its colours). The second answer can end up as text at the prompt.
+- An action's running time counts from that computer's clock, so it is off by as much as the two clocks differ.
 
 ### Changes
 
