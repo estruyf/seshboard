@@ -42,7 +42,7 @@ The website (`website/`, published at https://seshboard.app/) documents every fe
 2. Update `website/src/content/features.json` (one entry per feature, with the page that covers it) and make sure the coverage test passes: `npx vitest run website` (it is part of `npm run check`). It fails when a palette command, a shortcut, a Settings section or a project tab has no entry, or when an entry points at a page that doesn't exist.
 3. On a Mac, run `npm run website:screenshots` and commit the changed images in `website/src/assets/screenshots/`. Look at them: demo data only, no real projects, paths or names. If a screen fails, its `data-*` hooks changed: fix `scripts/website-screenshots.ts` rather than skipping it.
 4. Check that `CHANGELOG.md` has the release section and that the Changelog page shows it (`npm run website:dev`, then `/changelog/`).
-5. Update the homepage (`website/src/content/docs/index.mdx`) for the release's highlights, and the `news` line in `website/src/components/overrides/Hero.astro`. A highlight gets a section of its own with a picture. Look at the page in light and dark, and at the width of a phone.
+5. Update the homepage (`website/src/content/docs/index.mdx`) for the release's highlights, and the `news` line in `website/src/components/overrides/Hero.astro`. The page makes one promise (see which agent needs you) in five sections: a highlight that serves it goes into one of those, any other gets a card under *When you want more*. Look at the page in light and dark, and at the width of a phone.
 6. Run `npm run website:build`. It validates every internal link (`starlight-links-validator`) and fails on a broken one or a missing screenshot; it must pass.
 7. A release is not done until the docs are updated.
 
