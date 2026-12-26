@@ -18826,10 +18826,11 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     const suggestion = `document.querySelector(${JSON.stringify(`[data-path-suggestion=${JSON.stringify(repo)}]`)})`;
     await setFieldValue(win, '[data-folder-list] input', repo);
     if (!(await waitInPage(win, suggestion, 5_000))) return 'the folder picker did not offer the throwaway repository';
-    await js(`${suggestion}.click()`);
+    // The pick asks for the message box to take the focus on the next frame, and the box can have it already. A frame
+    // asked for right after the pick comes after that one, so the palette opened later keeps the focus.
+    await js(`new Promise((resolve) => { ${suggestion}.click(); requestAnimationFrame(() => resolve(true)); })`);
     added = true;
     if (!(await waitInPage(win, `document.querySelector('[data-new-session-view] [data-folder-select]')?.dataset.value === ${JSON.stringify(repo)} && !document.querySelector('[data-new-session-view] [data-add-as-project]')`, 8_000))) return 'the throwaway repository was not added as a project';
-    // The pick puts the focus in the message box a frame later, which would take it from a palette opened before that.
     if (!(await waitInPage(win, "document.activeElement?.matches('[data-new-session-view] [data-composer]')", 3_000))) return 'picking the folder did not put the focus in the message box';
 
     // 1. Off by default. What would go now: two go, two stay with their reason, and nothing is removed.
