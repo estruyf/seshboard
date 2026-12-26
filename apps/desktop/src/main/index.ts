@@ -18852,6 +18852,11 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     // 2. On: the next run, in Settings and in Upcoming, skipped and put back.
     await js(`${enabled}.click()`);
     if (!(await waitInPage(win, `${enabled}.dataset.on === 'true' && /Next run: /.test(${section}.innerText)`, 5_000))) return 'turning it on did not show the next run';
+    // The steps before this one moved the engine's clock on by up to about two days, but the window's clock is the real
+    // one. On a weekend the engine can be past Monday's run already, and the one after it is beyond Upcoming's seven
+    // days. Four days from now is ahead on both clocks, and within them.
+    const day = String((new Date().getDay() + 4) % 7);
+    if (!(await chooseOption(win, '[data-cleanup-day]', day))) return 'the day of the clean-up could not be changed';
     await js(`${section}.querySelector('[data-cleanup-look]').click()`);
     await waitInPage(win, `!!${preview}`, 30_000);
     await js(`${section}.querySelector('[data-cleanup-stay]')?.click()`);
@@ -18920,6 +18925,7 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     // Off again as it was, the project off the lists, the session and the repository gone, the session later steps use.
     pressKey(win, 'Escape');
     if ((await toSettings()) && (await js(`${enabled}.dataset.on === 'true'`))) {
+      await chooseOption(win, '[data-cleanup-day]', '1');
       await js(`${enabled}.click()`);
       await waitInPage(win, `${enabled}.dataset.on === 'false'`, 3_000);
     }
