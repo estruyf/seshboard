@@ -1,4 +1,4 @@
-import { LOOK_TOOLS, RpcError, type ContextUsage, type ApprovalAnswer, type ApprovalAsk, type BrowserAnswer, type BrowserAsk, type Capabilities, type SessionStartAsk, type Effort, type ImageAttachment, type PermissionDecision, type PermissionMode, type PermissionRequest, type QueuedMessage, type RewindResult, type SendMode, type SessionHostInfo, type SlashCommand } from '@seshboard/protocol';
+import { LOOK_TOOLS, RpcError, type ContextUsage, type ApprovalAnswer, type ApprovalAsk, type BrowserAnswer, type BrowserAsk, type Capabilities, type SessionStartAsk, type SessionStartAnswer, type Effort, type ImageAttachment, type PermissionDecision, type PermissionMode, type PermissionRequest, type QueuedMessage, type RewindResult, type SendMode, type SessionHostInfo, type SlashCommand } from '@seshboard/protocol';
 import { HostManager } from '../host/hostManager.ts';
 import type { AskResult, AskText } from '../host/sideQuestions.ts';
 import type { ProviderHosts } from './providerHosts.ts';
@@ -75,7 +75,7 @@ export class RoutedHostManager extends HostManager {
     return other ? other.askApproval(sessionId, ask) : super.askApproval(sessionId, ask);
   }
 
-  override askStart(sessionId: string, ask: SessionStartAsk): Promise<boolean> {
+  override askStart(sessionId: string, ask: SessionStartAsk): Promise<SessionStartAnswer> {
     const other = this.providerRunning(sessionId);
     return other ? other.askStart(sessionId, ask) : super.askStart(sessionId, ask);
   }

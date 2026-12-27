@@ -1747,4 +1747,17 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (session_id, device_key)
   );
   `,
+  // v124: Always allow on an agent's start_session card for another computer: per paired computer (its
+  // `remote_computers` id) and project here, starts go without a card while it matches the same project there
+  // (`remote_project_id`, its id there) (`StartAllows`). Your choice: keep it.
+  `
+  CREATE TABLE remote_start_allows (
+    computer_id       TEXT NOT NULL,
+    project_root      TEXT NOT NULL,
+    remote_project_id TEXT NOT NULL,
+    project_name      TEXT NOT NULL,
+    allowed_at   INTEGER NOT NULL,
+    PRIMARY KEY (computer_id, project_root)
+  );
+  `,
 ];

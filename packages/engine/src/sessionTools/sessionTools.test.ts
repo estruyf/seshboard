@@ -95,7 +95,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
       return handler(params);
     }) as SessionToolsDeps['call'],
     ask: async (_id, ask) => (asks.push(ask), answer),
-    startChild: async (_s, args) => (started.push(args), { text: args.computer === 'mystic' ? 'The user allowed it. Started "x" on mystic.' : 'The user did not start it.' }),
+    startChild: async (_s, args, options) => (started.push(options ? { ...args, options } : args), { text: args.computer === 'mystic' ? 'The user allowed it. Started "x" on mystic.' : 'The user did not start it.' }),
     listComputers: async () => ({ text: 'computers' }),
     findOn: async (_s, computer, query, limit) => ({ text: `find on ${computer} ${query ?? '-'} ${limit}` }),
     readOn: async (_s, computer, id) => ({ text: `read ${id} on ${computer}` }),
@@ -665,6 +665,13 @@ describe('the helpers', () => {
     // Its own card is start_session's, there: none here.
     expect(asks).toEqual([]);
     expect((await tools.run('s1', 'hand_off', { brief: 'Goal: X.', computer: 'elsewhere' })).text).toBe('The user did not start it.');
+  });
+
+  it('lets only start_session’s own start use Always allow on another computer, not hand_off', async () => {
+    const { tools, started } = setup();
+    await tools.run('s1', 'start_session', { title: 'Smoke', prompt: 'Run it.', computer: 'mystic' });
+    await tools.run('s1', 'hand_off', { brief: 'Goal: X.', computer: 'mystic' });
+    expect(started.map((s) => (s as { options?: unknown }).options)).toEqual([{ allows: true }, undefined]);
   });
 
   it('switches to a checkout of the same repository without a card, and says when it takes effect', async () => {

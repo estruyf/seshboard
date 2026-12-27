@@ -812,6 +812,31 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it('offers Always allow on a start card for another computer, and says you picked it', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    const ask = { title: 'Smoke', prompt: 'Run it.', agent: null, workspace: null, computer: 'mystic', project: 'Work app', offerAlways: true };
+    const always = t.manager.askStart(id, ask);
+    await until(() => t.permissions.length === 1);
+    expect(t.permissions[0]).toMatchObject({ title: 'Claude Code wants to start a session on mystic: Work app', alwaysLabel: 'Allow starts on mystic in Work app', description: expect.stringContaining('until you take it back in Settings › Remote') });
+    expect(t.permissions[0]!.input).not.toHaveProperty('offerAlways');
+    t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow', always: true });
+    await expect(always).resolves.toBe('always');
+    const once = t.manager.askStart(id, ask);
+    await until(() => t.permissions.length === 2);
+    t.manager.respond(t.permissions[1]!.requestId, { behavior: 'allow' });
+    await expect(once).resolves.toBe(true);
+    // Always on a card that showed no Always allow (a phone or another computer can send it) is a plain Allow.
+    const { offerAlways: _offer, ...plainAsk } = ask;
+    const plain = t.manager.askStart(id, plainAsk);
+    await until(() => t.permissions.length === 3);
+    expect(t.permissions[2]!.alwaysLabel).toBeNull();
+    t.manager.respond(t.permissions[2]!.requestId, { behavior: 'allow', always: true });
+    await expect(plain).resolves.toBe(true);
+    t.manager.closeAll();
+  });
+
   it('takes an approval card’s defaults on a bare Allow, never the options the agent put in its arguments', async () => {
     const t = setup();
     const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });
