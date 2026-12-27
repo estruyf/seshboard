@@ -248,7 +248,24 @@ describe('ComputerTerminals', () => {
     one.dispose();
     await until(() => terminal.listeners.size === 0);
     state.refuse = noTerminal();
+    const tries = state.opened;
     await expect(views.attach(KEY, two)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(() => views.write(KEY, two, 'x')).toThrow(/Not connected/);
+    // Said no at once: no more tries, and nothing kept.
+    await new Promise((r) => setTimeout(r, 80));
+    expect(state.opened).toBe(tries + 1);
+    expect((views as unknown as { views: Map<unknown, Map<string, unknown>> }).views.get(two)?.size).toBe(0);
+  });
+
+  it('keeps one view when a window attaches to the same terminal again', async () => {
+    const { terminal, streams, views, viewer } = setup();
+    const window = viewer();
+    await views.attach(KEY, window);
+    await views.attach(KEY, window);
+    await until(() => streams[0]!.destroyed);
+    terminal.print('once');
+    await until(() => window.heard.length === 1);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(window.heard.map((h) => h.data)).toEqual(['once']);
   });
 });

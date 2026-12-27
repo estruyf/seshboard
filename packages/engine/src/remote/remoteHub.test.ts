@@ -1057,7 +1057,8 @@ describe('Remote hub', () => {
     // Sessions only: no list, no terminal, no stream, and nothing told.
     await expect(here.listTerminals(id)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(here.openTerminal(id, SESSION, 80, 24)).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    await expect(here.endTerminal(id, mine.id, 'close')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    for (const how of ['stop', 'close'] as const) await expect(here.endTerminal(id, mine.id, how)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(here.restartTerminal(id, mine.id)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(here.terminals.attach(key(mine.id), one)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(changes()).toEqual([]);
 
@@ -1067,8 +1068,10 @@ describe('Remote hub', () => {
     expect((await here.listTerminals(id)).map((t) => [t.id, t.sessionId])).toEqual([[key(mine.id), `remote:${id}:${SESSION}`]]);
     for (const other of [hidden, own]) {
       await expect(here.terminals.attach(key(other.id), one)).rejects.toMatchObject({ code: 'NOT_FOUND' });
-      await expect(here.endTerminal(id, other.id, 'close')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      for (const how of ['stop', 'close'] as const) await expect(here.endTerminal(id, other.id, how)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      await expect(here.restartTerminal(id, other.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     }
+    expect(stopped).toEqual([]);
     await expect(here.openTerminal(id, HIDDEN, 80, 24)).rejects.toMatchObject({ code: 'NOT_FOUND' });
 
     const opened = await here.openTerminal(id, SESSION, 100, 30);

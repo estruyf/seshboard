@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
+import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -199,6 +199,70 @@ describe('engine over a MessagePort', () => {
     await mine.client.call('computers.setMine', { id, sessionId: SESSION_ID, mine: false });
     await rowsSay(null);
     expect(await nameHere()).toEqual([null, null]);
+  }, 120_000);
+
+  it('uses a terminal of a session on another computer through the windows’ own requests (#551)', async () => {
+    const WAIT = 40_000;
+    const at = Date.now();
+    const folder = mkdtempSync(join(tmpdir(), 'seshboard-remote-terminal-'));
+    const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: at, cwd: folder }] };
+    type Pty = { file: string; cwd: string; written: string[]; sizes: number[][]; print: (data: string) => void };
+    const ptys: Pty[] = [];
+    const spawnPty: EngineOptions['spawnPty'] = async () => (file, _args, options) => {
+      const pty: Pty = { file, cwd: options.cwd, written: [], sizes: [], print: () => {} };
+      ptys.push(pty);
+      return { pid: 999_994_000 + ptys.length, onData: (listener) => ((pty.print = listener), { dispose() {} }), onExit: () => ({ dispose() {} }), write: (data) => void pty.written.push(data), resize: (cols, rows) => void pty.sizes.push([cols, rows]), kill() {} };
+    };
+    const remote = (): EngineOptions['remote'] => {
+      const [identity, device] = [generateKeyPair().secretKey, generateKeyPair().secretKey];
+      return { appVersion: '1.0.0', appUrl: 'http://localhost:5199/remote/', identity: async () => identity, deviceKey: async () => device };
+    };
+    const host = connect({ remote: remote(), source, spawnPty });
+    const mine = connect({ remote: remote() });
+    await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
+    await until(async () => (await host.client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID), WAIT);
+    const probe = createServer().listen(0, '127.0.0.1');
+    await once(probe, 'listening');
+    const { port } = probe.address() as { port: number };
+    await new Promise((done) => probe.close(done));
+    await host.client.call('remote.configure', { enabled: true, port });
+    await until(async () => (await host.client.call('remote.status', {})).address !== null, WAIT);
+    host.client.on('remote.changed', ({ pairing }) => void (pairing?.request && host.client.call('remote.pair.decide', { requestId: pairing.request.id, allow: true }).catch(() => {})));
+    await mine.client.call('computers.add', { link: (await host.client.call('remote.pair.start', {})).url });
+    const computer = async () => (await mine.client.call('computers.status', {})).computers[0];
+    await until(async () => (await computer())?.state === 'connected', WAIT);
+    const { id } = (await computer())!;
+    await host.client.call('remote.setAccess', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, access: 'full' });
+    const lists: TerminalInfo[][] = [];
+    mine.client.on('computers.terminalsChanged', ({ computerId, terminals }) => void (computerId === id && lists.push(terminals)));
+    const heard: string[] = [];
+    mine.client.on('terminal.data', ({ data }) => void heard.push(data));
+
+    // A shell in the session's folder there, never Claude Code, and the windows here hear of it by its id here.
+    await until(async () => (await computer())?.access === 'full', WAIT);
+    const opened = await mine.client.call('terminal.open', { sessionId: `remote:${id}:${SESSION_ID}`, kind: 'shell', cols: 100, rows: 30 });
+    expect([ptys.length, ptys[0]!.cwd, ptys[0]!.file.includes('claude')]).toEqual([1, folder, false]);
+    await until(async () => lists.at(-1)?.some((t) => t.id === opened.id) ?? false, WAIT);
+
+    await mine.client.call('terminal.attach', { id: opened.id });
+    ptys[0]!.print('hi');
+    await until(async () => heard.join('') === 'hi', WAIT);
+    await mine.client.call('terminal.write', { id: opened.id, data: 'ls\r' });
+    await mine.client.call('terminal.resize', { id: opened.id, cols: 120, rows: 40 });
+    await until(async () => ptys[0]!.written.includes('ls\r') && ptys[0]!.sizes.some(([cols]) => cols === 120), WAIT);
+    // Hidden here: nothing more comes.
+    await mine.client.call('terminal.detach', { id: opened.id });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    ptys[0]!.print('more');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(heard.join('')).toBe('hi');
+
+    // Stop keeps the tab, Close takes it away.
+    await mine.client.call('terminal.stop', { id: opened.id });
+    expect((await mine.client.call('computers.terminals', { computerId: id })).terminals.map((t) => t.id)).toEqual([opened.id]);
+    await mine.client.call('terminal.close', { id: opened.id });
+    await until(async () => lists.at(-1)?.length === 0, WAIT);
+    rmSync(folder, { recursive: true, force: true });
   }, 120_000);
 
   it('reports system info', async () => {
