@@ -18,6 +18,8 @@ export function AccessRow({ device, name, gives = null, client, onError }: { dev
   const button = useRef<HTMLButtonElement>(null);
   const [asking, setAsking] = useState(false);
   const access = device?.access;
+  // The question goes with what it asks about: a computer that no longer reaches this one, or isn't a row here, drops it.
+  if (asking && !access) setAsking(false);
   if (!access && !gives) return null;
   const set = (next: ComputerAccess) => device && void client?.call('remote.setAccess', { deviceId: device.id, access: next }).catch((e: Error) => onError(e.message));
   const pick = (next: ComputerAccess) => {
@@ -50,7 +52,7 @@ export function AccessRow({ device, name, gives = null, client, onError }: { dev
         )}
         {gives && <span data-computer-gives={gives}>{`${name} gives this computer: ${LABEL[gives]}`}</span>}
       </div>
-      {asking && (
+      {asking && access && (
         <ConfirmStrip
           question={`Give ${name} full access? Anyone who uses it can run anything on this computer as you, and read and change your files.`}
           action="Give full access"

@@ -4,8 +4,8 @@ import { toBase64Url, type ComputerAccess } from '@seshboard/protocol';
 
 /**
  * What a paired device is, for its icon in Settings › Remote: a phone's browser, a computer's browser, or Seshboard
- * on another computer (`REMOTE_DESKTOP_ORIGIN`). Told from the socket's origin and user agent when it paired: a label,
- * never what lets it in.
+ * on another computer (`REMOTE_DESKTOP_ORIGIN`). Told from the socket's origin and user agent when it paired. It never
+ * lets a device in, but only a `computer` may use the updater (`app.update.*`) or be given Full access (#551).
  */
 export type DeviceKind = 'phone' | 'browser' | 'computer';
 

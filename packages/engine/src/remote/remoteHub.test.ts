@@ -883,7 +883,8 @@ describe('Remote hub', () => {
     // A phone: sessions, and it can't get more, also when its row says so.
     expect(hub.status().devices[0]!.access).toBeUndefined();
     expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
-    expect(() => hub.setAccess(id, 'full')).toThrow(/Only a computer/);
+    expect(() => hub.setAccess(id, 'full')).toThrow(/Only a paired computer/);
+    expect(() => hub.setAccess(id, 'sessions')).toThrow(/Only a paired computer/);
     db.prepare("UPDATE remote_devices SET access = 'full' WHERE id = ?").run(id);
     expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
     db.prepare("UPDATE remote_devices SET access = 'sessions', kind = 'computer' WHERE id = ?").run(id);
@@ -898,11 +899,27 @@ describe('Remote hub', () => {
     expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
     expect(heard).toEqual(['full', 'sessions']);
 
+    // Another paired device hears nothing of it.
+    const other = await pair(hub, port);
+    const overheard: string[] = [];
+    other.remote.on('access.changed', ({ access }) => overheard.push(access));
+    hub.setAccess(id, 'full');
+    expect(await remote.call('access.get', {})).toEqual({ access: 'full' });
+    expect(await other.remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(overheard).toEqual([]);
+    expect(heard).toEqual(['full', 'sessions', 'full']);
+
+    // A level this version doesn't know, as a newer one may have stored, reads as Sessions.
+    db.prepare("UPDATE remote_devices SET access = 'everything' WHERE id = ?").run(id);
+    expect(hub.devices.access(id)).toBe('sessions');
+
     // Revoked with Full access: the same computer paired again starts at Sessions.
     hub.setAccess(id, 'full');
     hub.revoke(id);
     expect(hub.devices.access(id)).toBe('sessions');
     expect(() => hub.setAccess(id, 'full')).toThrow(/No such device/);
+    expect(hub.devices.setAccess(id, 'full')).toBe(false);
+    expect(hub.devices.access(id)).toBe('sessions');
     const again = hub.devices.add('Studio Mac', keys.publicKey, 'computer');
     expect(hub.devices.access(again.id)).toBe('sessions');
   });

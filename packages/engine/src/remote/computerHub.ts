@@ -55,7 +55,7 @@ export interface ComputerHubOptions {
   onEvent(event: ComputerEvent): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
   now?: () => number;
-  /** How long after a failed `access.get` it is asked again (tests pass their own). */
+  /** How long after a failed `access.get` it is asked again the first time, doubled each time after (tests pass their own). */
   accessRetryMs?: number;
 }
 
@@ -319,6 +319,7 @@ export class ComputerHub {
       listProblem: null,
       update: null,
       access: null,
+      accessChanges: 0,
       link: new ComputerLink({
         address: computer.address,
         enginePublicKey: computer.enginePublicKey,
@@ -358,6 +359,8 @@ export class ComputerHub {
           }
           if (name === 'access.changed') {
             entry.access = (value as { access: ComputerAccess }).access;
+            // Newer than any answer to an \`access.get\` still on its way (\`readAccess\`).
+            entry.accessChanges++;
             this.changed();
           }
           this.options.onEvent({ computerId: computer.id, name, payload: value as ComputerEvent['payload'] });
@@ -430,21 +433,28 @@ export class ComputerHub {
     }
   }
 
-  /** Asks a computer that was just connected what this one may do there (#551); `access.changed` keeps it current. */
-  private async readAccess(id: string, entry: LinkEntry): Promise<void> {
+  /**
+   * Asks a computer that was just connected what this one may do there (#551); `access.changed` keeps it current. When
+   * the answer doesn't come it asks again while this connection lasts, each time later (`attempt`), up to every 5 minutes.
+   */
+  private async readAccess(id: string, entry: LinkEntry, attempt = 0): Promise<void> {
     const { state } = entry;
+    const changes = entry.accessChanges;
+    // Still this connection: a new one asks by itself, and an answer or a retry for an older one is out of date.
+    const current = () => !this.stopped && this.links.get(id) === entry && entry.state === state;
     try {
       const parsed = remoteContract.requests['access.get'].result.safeParse(await entry.link.call('access.get', {}));
-      if (!parsed.success || this.links.get(id) !== entry || entry.state.kind !== 'connected') return;
+      // An `access.changed` that came while it asked is newer than this answer, which may arrive after it.
+      if (!parsed.success || !current() || entry.accessChanges !== changes) return;
       entry.access = parsed.data.access;
       this.changed();
     } catch (error) {
-      if (this.stopped) return;
+      if (!current()) return;
       this.options.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} what this computer may do there: ${(error as Error).message}`);
-      // Asked again while this connection lasts: a new one asks by itself.
+      const wait = Math.min((this.options.accessRetryMs ?? 10_000) * 2 ** attempt, ACCESS_RETRY_MAX_MS);
       const again = setTimeout(() => {
-        if (!this.stopped && this.links.get(id) === entry && entry.state === state && entry.access === null) void this.readAccess(id, entry);
-      }, this.options.accessRetryMs ?? 10_000);
+        if (current() && entry.accessChanges === changes) void this.readAccess(id, entry, attempt + 1);
+      }, wait);
       again.unref?.();
     }
   }
@@ -479,6 +489,8 @@ interface LinkEntry {
   update: RemoteAppUpdate | null;
   /** What it lets this computer do, while connected (`REMOTE_FEATURE_ACCESS`). */
   access: ComputerAccess | null;
+  /** How many `access.changed` it sent, so an older `access.get` answer can't overwrite a newer change. */
+  accessChanges: number;
 }
 
 /**
@@ -538,6 +550,9 @@ export function pairingMessage(error: unknown): string {
   }
   return error instanceof Error ? error.message : String(error);
 }
+
+/** The longest wait before `access.get` is asked again (`ComputerHub.readAccess`). */
+const ACCESS_RETRY_MAX_MS = 5 * 60_000;
 
 /** The requests from here that start a turn in a session there: its end is unread here (`RemoteReadState`). */
 const TURNS_FROM_HERE: ReadonlySet<ComputerMethod> = new Set<ComputerMethod>(['session.create', 'session.send', 'companion.relay', 'session.queue.sendNow', 'session.respond']);

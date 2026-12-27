@@ -37,6 +37,8 @@ async function otherComputer(name = 'Studio Mac') {
   let onRequest: (state: PairingState) => void = () => {};
   let created = 0;
   let accessFails = 0;
+  let accessAsked = 0;
+  let accessAnswer: () => unknown = () => ({ access: 'sessions' });
   const mine: string[] = [];
   const pairing = new Pairing((state) => state.request && onRequest(state));
   const server = new RemoteServer({
@@ -60,8 +62,9 @@ async function otherComputer(name = 'Studio Mac') {
         // Its updater, for the row in Settings › Remote there.
         'app.update.get': () => ({ update: { status: 'up-to-date', currentVersion: '9.9.9', availableVersion: null, downloadedVersion: null, downloadPercent: null, channel: 'stable', error: null, disabledReason: null, checkedAt: 1, whenIdle: false } }),
         'access.get': () => {
+          accessAsked++;
           if (accessFails-- > 0) throw new RpcError('TIMEOUT', 'No answer');
-          return { access: 'sessions' };
+          return accessAnswer();
         },
         // What agents on the calling computer may do here; with its Remote key, which device it is and the way back.
         'agents.policy': ({ engineKey }: { engineKey?: string }) => ({ enabled: true, level: 'read', projects: 'all', modeCap: 'none', ...(engineKey === 'KEY-A' ? { deviceId: 'me-there', out: 'message' } : {}) }),
@@ -86,6 +89,10 @@ async function otherComputer(name = 'Studio Mac') {
     address,
     /** The next `times` asks for what a computer may do here go wrong. */
     failAccess: (times: number) => (accessFails = times),
+    /** How it answers what a computer may do here, from now on (a promise holds the answer back). */
+    answerAccess: (answer: () => unknown) => (accessAnswer = answer),
+    /** How many times it was asked what a computer may do here. */
+    accessAsked: () => accessAsked,
     pairLink: () => `https://switchboard.example/remote/#${remoteLinkFragment({ kind: 'pair', enginePublicKey: identity.publicKey, secret: pairing.start().secret, address })}`,
     connectLink: (at = address) => `https://switchboard.example/remote/#${remoteLinkFragment({ kind: 'connect', enginePublicKey: identity.publicKey, address: at })}`,
     answerNext: (allow: boolean) => (onRequest = (state) => pairing.decide(state.request!.id, allow)),
@@ -104,11 +111,12 @@ async function olderComputerRefusing(): Promise<string> {
 }
 
 /** Computer A: the hub, with its own database and device key. */
-function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engineKey: string | null = null) {
+function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engineKey: string | null = null, accessRetryMs = 20) {
   const statuses: ComputersStatus[] = [];
+  const logged: string[] = [];
   const events: ComputerEvent[] = [];
   const paired: string[] = [];
-  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', accessRetryMs: 20, onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), engineKey: () => engineKey, log: () => {} });
+  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', accessRetryMs, onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), engineKey: () => engineKey, log: (_level, message) => void logged.push(message) });
   cleanups.push(() => hub.stop());
   const until = async (test: (status: ComputersStatus) => boolean, ms = 5_000): Promise<ComputersStatus> => {
     const end = Date.now() + ms;
@@ -119,7 +127,7 @@ function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engin
     }
     throw new Error(`Timed out; last status: ${JSON.stringify(hub.status())}`);
   };
-  return { hub, statuses, events, until, db, secret, paired };
+  return { hub, statuses, events, until, db, secret, paired, logged };
 }
 
 describe('Other computers', () => {
@@ -129,6 +137,72 @@ describe('Other computers', () => {
     b.failAccess(2);
     b.answerNext(true);
     await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers[0]?.access === 'sessions');
+  });
+
+  it('asks again later each time, and stops once the computer is removed (#551)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer(undefined, undefined, null, 40);
+    b.failAccess(1_000);
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { computers } = await a.until((s) => s.computers[0]?.state === 'connected');
+    // 40, 80, 160 ms: four asks by about 280 ms, where every 40 ms would be eight.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(b.accessAsked()).toBeGreaterThanOrEqual(2);
+    expect(b.accessAsked()).toBeLessThanOrEqual(5);
+    // Removed while it waits to ask again: no more asks.
+    a.hub.forget(computers[0]!.id);
+    const asked = b.accessAsked();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(b.accessAsked()).toBe(asked);
+  });
+
+  it('says nothing about an ask that a removed computer never answered (#551)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerAccess(() => new Promise(() => {}));
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { computers } = await a.until((s) => s.computers[0]?.state === 'connected' && b.accessAsked() === 1);
+    a.hub.forget(computers[0]!.id);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(a.logged.filter((line) => line.includes('may do there'))).toEqual([]);
+    expect(b.accessAsked()).toBe(1);
+  });
+
+  it('keeps a change it heard over an older answer that came after it (#551)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    // The answer was read before the change there, and arrives after its event.
+    b.answerAccess(() => {
+      b.server.each((rpc) => rpc.emit('access.changed', { access: 'full' }));
+      return { access: 'sessions' };
+    });
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers[0]?.access === 'full');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(a.hub.status().computers[0]!.access).toBe('full');
+  });
+
+  it('forgets what a computer allowed while it is away, and asks again when it is back (#551)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { computers } = await a.until((s) => s.computers[0]?.access === 'sessions');
+    b.server.each((rpc) => rpc.emit('access.changed', { access: 'full' }));
+    await a.until((s) => s.computers[0]?.access === 'full');
+    // Taken back while away; the answer when it is back takes a while.
+    let answer = (_value: unknown) => {};
+    b.answerAccess(() => new Promise((resolve) => (answer = resolve)));
+    b.server.disconnect(b.devices.list()[0]!.id);
+    await a.until((s) => s.computers[0]?.state !== 'connected');
+    a.hub.retry(computers[0]!.id);
+    await a.until((s) => s.computers[0]?.state === 'connected');
+    expect(a.hub.status().computers[0]!.access).toBeNull();
+    answer({ access: 'sessions' });
     await a.until((s) => s.computers[0]?.access === 'sessions');
   });
 

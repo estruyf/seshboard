@@ -1339,7 +1339,7 @@ export class RemoteHub {
   setAccess(deviceId: string, access: ComputerAccess): void {
     const device = this.devices.list().find((d) => d.id === deviceId);
     if (!device) throw new RpcError('NOT_FOUND', 'No such device');
-    if (!this.devices.setAccess(deviceId, access)) throw new RpcError('INVALID_PARAMS', 'Only a computer can have Full access');
+    if (!this.devices.setAccess(deviceId, access)) throw new RpcError('INVALID_PARAMS', 'Only a paired computer has this setting');
     this.log('info', `Remote: ${device.name} now has ${access === 'full' ? 'Full access' : 'access to sessions only'} here`);
     this.server.each((rpc, id) => id === deviceId && rpc.emit('access.changed', { access }));
     this.statusChanged();
