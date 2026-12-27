@@ -2,11 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WebSocketServer } from 'ws';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { generateKeyPair, remoteLinkFragment, RpcError, type ComputerEvent, type ComputersStatus, type RemoteContract, type Handlers } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
-import { cantSendThere, ComputerHub, mineOf, offlineMessage, pairingMessage, sameAddress } from './computerHub.ts';
-import { LinkError, retryDelay } from './computerLink.ts';
+import { cantSendThere, ComputerHub, type ComputerHubOptions, mineOf, offlineMessage, pairingMessage, sameAddress } from './computerHub.ts';
+import { dialWebSocket, LinkError, retryDelay, type Dial } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
 import { Pairing, type PairingState } from './pairing.ts';
 import { CLOSE, RemoteServer } from './remoteServer.ts';
@@ -30,7 +30,7 @@ function tempDb() {
 }
 
 /** Computer B: Remote with one session, which answers what the hub asks. */
-async function otherComputer(name = 'Studio Mac') {
+async function otherComputer(name = 'Studio Mac', more: Record<string, unknown> = {}) {
   const db = tempDb();
   let identity = generateKeyPair();
   const devices = new DeviceStore(db);
@@ -73,6 +73,7 @@ async function otherComputer(name = 'Studio Mac') {
           if (projectId === 'fedcba9876543210') return { sessionId: `started-${++created}` };
           throw new RpcError('NOT_FOUND', 'No such project');
         },
+        ...more,
       }) as unknown as Omit<Handlers<RemoteContract>, 'hello'>,
   });
   const { port } = await server.start(0);
@@ -101,6 +102,15 @@ async function otherComputer(name = 'Studio Mac') {
   };
 }
 
+/** Not Seshboard: it answers the handshake with a text frame. */
+async function textAnswering(): Promise<string> {
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+  server.on('connection', (ws) => ws.once('message', () => ws.send('nope')));
+  cleanups.push(() => server.close());
+  return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+}
+
 /** An older Seshboard there: it closes every socket with 4400 once it reads the hello, as when the key it got was for another one. */
 async function olderComputerRefusing(): Promise<string> {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
@@ -111,12 +121,12 @@ async function olderComputerRefusing(): Promise<string> {
 }
 
 /** Computer A: the hub, with its own database and device key. */
-function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engineKey: string | null = null, accessRetryMs = 20) {
+function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engineKey: string | null = null, extra: Partial<ComputerHubOptions> = {}) {
   const statuses: ComputersStatus[] = [];
-  const logged: string[] = [];
   const events: ComputerEvent[] = [];
   const paired: string[] = [];
-  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', accessRetryMs, onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), engineKey: () => engineKey, log: (_level, message) => void logged.push(message) });
+  const logs: string[] = [];
+  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', accessRetryMs: 20, onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), engineKey: () => engineKey, log: (level, message) => void logs.push(`${level} ${message}`), ...extra });
   cleanups.push(() => hub.stop());
   const until = async (test: (status: ComputersStatus) => boolean, ms = 5_000): Promise<ComputersStatus> => {
     const end = Date.now() + ms;
@@ -127,7 +137,7 @@ function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engin
     }
     throw new Error(`Timed out; last status: ${JSON.stringify(hub.status())}`);
   };
-  return { hub, statuses, events, until, db, secret, paired, logged };
+  return { hub, statuses, events, until, db, secret, paired, logs };
 }
 
 describe('Other computers', () => {
@@ -142,7 +152,7 @@ describe('Other computers', () => {
 
   it('asks again later each time, and stops once the computer is removed (#551)', async () => {
     const b = await otherComputer();
-    const a = thisComputer(undefined, undefined, null, 40);
+    const a = thisComputer(undefined, undefined, null, { accessRetryMs: 40 });
     b.failAccess(1_000);
     b.answerNext(true);
     await a.hub.add(b.pairLink());
@@ -170,7 +180,7 @@ describe('Other computers', () => {
     const { computers } = await a.until((s) => s.computers[0]?.state === 'connected' && b.accessAsked() === 1);
     a.hub.forget(computers[0]!.id);
     await new Promise((r) => setTimeout(r, 100));
-    expect(a.logged.filter((line) => line.includes('may do there'))).toEqual([]);
+    expect(a.logs.filter((line) => line.includes('may do there'))).toEqual([]);
     expect(b.accessAsked()).toBe(1);
   });
 
@@ -238,6 +248,121 @@ describe('Other computers', () => {
     b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [], prompts: [] }));
     await a.until(() => a.events.length > 0);
     expect(a.events[0]).toEqual({ computerId: id, name: 'sessions.changed', payload: { sessions: [], prompts: [] } });
+  });
+
+  it('logs why it closed a connection to a computer that sent what it can’t read, then connects again', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers[0]?.state === 'connected');
+    // Over the 8 MiB a line may have here: this side closes the socket, which that computer sees as 1005.
+    b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [], prompts: [], padding: 'x'.repeat(9 * 1024 * 1024) } as never));
+    await a.until(() => a.logs.some((line) => /^warn Other computers: Studio Mac: closed the connection after \d+ s: a message was too long$/.test(line)), 3_000);
+    await a.until((s) => s.computers[0]?.state === 'connected', 3_000);
+  });
+
+  /** Paired and connected, through `dial` when given; `sockets()` are B's sockets to A (its private map: tests only). */
+  async function connectedPair(extra: Partial<ComputerHubOptions> = {}, name?: string) {
+    const b = await otherComputer(name);
+    const a = thisComputer(undefined, undefined, null, extra);
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers[0]?.state === 'connected');
+    const sockets = () => [...(b.server as unknown as { connections: Map<WebSocket, unknown> }).connections.keys()];
+    const logged = (pattern: RegExp) => a.until(() => a.logs.some((line) => pattern.test(line)), 3_000);
+    return { a, b, sockets, logged };
+  }
+
+  it('names what this side refused: a text frame (not the ping after it), a frame over the size limit, no answer to pings', async () => {
+    // A text frame, then nothing read any more: the close is never answered and a ping goes unanswered, but the frame was first.
+    const text = await connectedPair({ dial: dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN, pingMs: 50 }) });
+    for (const ws of text.sockets()) (ws.send('hi'), ws.pause());
+    await text.logged(/^warn Other computers: Studio Mac: closed the connection after \d+ s: a frame was not binary$/);
+    expect(text.a.logs.some((line) => line.includes('no answer to a ping'))).toBe(false);
+
+    const big = await connectedPair();
+    for (const ws of big.sockets()) ws.send(new Uint8Array(70_000));
+    await big.logged(/^warn Other computers: Studio Mac: closed the connection after \d+ s: max payload size exceeded$/i);
+
+    const quiet = await connectedPair({ dial: dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN, pingMs: 50 }) });
+    for (const ws of quiet.sockets()) ws.pause();
+    await quiet.logged(/^warn Other computers: Studio Mac: closed the connection after \d+ s: no answer to a ping within 0.05 s$/);
+  });
+
+  it('keeps the cause of a close before hello answers, rather than only the timeout that follows', async () => {
+    const b = await otherComputer();
+    const first = thisComputer();
+    b.answerNext(true);
+    await first.hub.add(b.pairLink());
+    await first.until((s) => s.computers[0]?.state === 'connected');
+    first.hub.stop();
+    // Started again with every frame after the handshake garbled: the answer to hello doesn't decrypt.
+    const plain = dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
+    const garbled: Dial = async (address) => {
+      const socket = await plain(address);
+      return { ...socket, frames: { ...socket.frames, onFrame: (listener) => socket.frames.onFrame((frame) => listener(new Uint8Array(frame.length))) } };
+    };
+    const again = thisComputer(first.db, first.secret, null, { dial: garbled, callTimeoutMs: 300 });
+    await again.hub.start();
+    await again.until(() => again.logs.some((line) => /^warn Other computers: Studio Mac: the connection failed before it was ready: a message did not decrypt \(.+\)$/.test(line)), 3_000);
+  });
+
+  it('names what this side refused during the handshake', async () => {
+    const { a, b, logged } = await connectedPair();
+    await a.hub.add(b.connectLink(await textAnswering()));
+    await logged(/^warn Other computers: Studio Mac: closed the connection during the handshake: a frame was not binary$/);
+  });
+
+  it('says how the socket ended when it ends before hello answers: closed there, or a frame this side refused', async () => {
+    // Paired, then started again: the answer to hello never arrives, and that computer does `then` to the socket instead.
+    async function restarted(then: (ws: WebSocket) => void) {
+      const { a, sockets } = await connectedPair();
+      a.hub.stop();
+      const plain = dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
+      const answerLost: Dial = async (address) => {
+        const socket = await plain(address);
+        return { ...socket, frames: { ...socket.frames, onFrame: () => socket.frames.onFrame(() => sockets().forEach(then)) } };
+      };
+      const again = thisComputer(a.db, a.secret, null, { dial: answerLost, callTimeoutMs: 500 });
+      await again.hub.start();
+      return (pattern: RegExp) => again.until(() => again.logs.some((line) => pattern.test(line)), 3_000);
+    }
+    await (await restarted((ws) => ws.close(4000)))(/^warn Other computers: Studio Mac: the connection failed before it was ready: it closed \(4000\) \(.+\)$/);
+    await (await restarted((ws) => ws.send('hi')))(/^warn Other computers: Studio Mac: the connection failed before it was ready: a frame was not binary \(.+\)$/);
+  });
+
+  it('keeps each error another computer sent on one short line', async () => {
+    const evil = `No\n2026-12-27T00:00:00.000Z forged\u001b]0;x\u0007\u202e${'x'.repeat(5_000)}`;
+    const fail = () => {
+      throw new RpcError('INTERNAL', evil);
+    };
+    const b = await otherComputer('Studio Mac', { 'agents.policy': fail, 'app.update.get': fail, 'session.setMine': fail });
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const id = (await a.until((s) => s.computers[0]?.state === 'connected')).computers[0]!.id;
+    a.hub.setMine(id, 's1', true);
+    for (const what of ['about agents: No 2026', 'the updater of Studio Mac: No 2026', 'whose session it is: No 2026']) {
+      await a.until(() => a.logs.some((line) => line.includes(what)));
+      const line = a.logs.find((l) => l.includes(what))!;
+      expect(line).toMatch(/^warn Other computers: couldn't /);
+      expect(line).not.toMatch(/[\u0000-\u001f\u202e]/);
+      expect(line.length).toBeLessThanOrEqual(605);
+    }
+  });
+
+  it('logs a computer’s own name and what it sent on one short line', async () => {
+    const { a, b, logged } = await connectedPair({}, `${' \u200b\u0001'.repeat(30)}Evil\n2026-12-27T00:00:00.000Z forged\u001b]0;x\u0007${'x'.repeat(500)}`);
+    const shown = a.hub.status().computers[0]!.name;
+    expect(shown.length).toBeLessThanOrEqual(60);
+    expect(shown).toMatch(/^Evil 2026/);
+    expect(shown).not.toMatch(/[\u0000-\u001f]/);
+    b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [], prompts: [], padding: 'x'.repeat(9 * 1024 * 1024) } as never));
+    await logged(/closed the connection after \d+ s: a message was too long$/);
+    const line = a.logs.find((l) => l.includes('closed the connection'))!;
+    expect(line).not.toMatch(/[\u0000-\u001f]/);
+    expect(line.length).toBeLessThan(200);
   });
 
   it('carries the updater of a computer while it is connected, and follows its changes', async () => {
@@ -309,6 +434,9 @@ describe('Other computers', () => {
     expect(a.paired).toEqual([status.computers[0]!.id]);
     // Asked to pair back by a computer it has: nothing to do.
     expect(await a.hub.pairBack(b.pairLink())).toBe(false);
+    // A connect link would move that computer to another address on the asking computer's word: refused.
+    await expect(a.hub.pairBack(b.connectLink('http://127.0.0.1:1'))).rejects.toMatchObject({ code: 'INVALID_LINK' });
+    expect(a.hub.status().computers[0]!.address).toBe(b.address);
     const c = await otherComputer();
     c.answerNext(true);
     expect(await a.hub.pairBack(c.pairLink())).toBe(true);
@@ -559,6 +687,8 @@ describe('Other computers', () => {
     b.server.disconnect(device.id);
     const status = await a.until((s) => s.computers[0]?.state === 'unpaired');
     expect(status.computers[0]!.message).toBe('Studio Mac no longer knows this computer. Pair it again.');
+    // The socket went first, from the other side: a plain close, at info.
+    expect(a.logs).toContainEqual(expect.stringMatching(/^info Other computers: Studio Mac: the connection closed \(\d+\) after \d+ s$/));
     a.hub.forget(computers[0]!.id);
     expect(a.hub.status().computers).toEqual([]);
   });
@@ -586,6 +716,21 @@ describe('Other computers', () => {
     await a.hub.add(b.pairLink());
     const status = await a.until((s) => s.computers.length === 1 && s.computers[0]!.id !== first.computers[0]!.id && s.computers[0]!.state === 'connected');
     expect(status.computers[0]).toMatchObject({ address: b.address, state: 'connected' });
+  });
+
+  it('drops Always allow for agents\' starts when the earlier pairing is replaced', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const first = (await a.until((s) => s.computers[0]?.state === 'connected')).computers[0]!.id;
+    a.hub.allowStarts(first, '/work/app', 'p-app', 'app');
+    expect(a.hub.startAllowed(first, '/work/app', 'p-app')).toBe(true);
+    b.newKey();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers.length === 1 && s.computers[0]!.id !== first);
+    expect(a.db.prepare('SELECT COUNT(*) AS n FROM remote_start_allows').get()).toEqual({ n: 0 });
   });
 
   it('keeps a computer at another address when one is paired', async () => {
@@ -705,5 +850,52 @@ describe('the same address', () => {
     expect(sameAddress('https://mac.example.com', 'https://other.example.com')).toBe(false);
     expect(sameAddress('http://127.0.0.1:4000', 'http://127.0.0.1:4001')).toBe(false);
     expect(sameAddress('not a url', 'not a url')).toBe(true);
+  });
+});
+
+describe('Always allow for agents\' starts on another computer', () => {
+  function paired() {
+    const db = tempDb();
+    const computer = new ComputerStore(db).add({ name: 'mystic', enginePublicKey: generateKeyPair().publicKey, address: 'https://127.0.0.1:1', deviceId: 'd1' });
+    const a = thisComputer(db);
+    return { ...a, id: computer.id };
+  }
+
+  it('keeps it for a paired computer only, lists it in the status, and takes it back', () => {
+    const { hub, id, statuses } = paired();
+    hub.allowStarts('not-paired', '/work/app', 'p-app', 'app');
+    expect(hub.startAllowed('not-paired', '/work/app', 'p-app')).toBe(false);
+    expect(statuses).toHaveLength(0);
+    hub.allowStarts(id, '/work/app', 'p-app', 'app');
+    expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(true);
+    expect(hub.startAllowed(id, '/work/app', 'p-other')).toBe(false);
+    expect(hub.startAllowed(id, '/work/site', 'p-app')).toBe(false);
+    expect(statuses.at(-1)!.computers[0]!.startsAllowed).toEqual([{ root: '/work/app', name: 'app' }]);
+    hub.askStartsAgain(id, '/work/app');
+    expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(false);
+    expect(statuses.at(-1)!.computers[0]!.startsAllowed).toEqual([]);
+    // The name comes from that computer: a long one is cut.
+    hub.allowStarts(id, '/work/long', 'p-long', 'n'.repeat(300));
+    expect(statuses.at(-1)!.computers[0]!.startsAllowed![0]!.name).toHaveLength(200);
+  });
+
+  it('holds only while the computer is still paired', () => {
+    const { hub, id, db } = paired();
+    hub.allowStarts(id, '/work/app', 'p-app', 'app');
+    // A path that removes the pairing without Forget leaves the row, which then counts for nothing.
+    db.prepare('DELETE FROM remote_computers WHERE id = ?').run(id);
+    expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(false);
+  });
+
+  it('drops it when the computer is forgotten, and when the project is removed here', () => {
+    const { hub, id, db } = paired();
+    hub.allowStarts(id, '/work/app', 'p-app', 'app');
+    hub.allowStarts(id, '/work/site', 'p-site', 'site');
+    hub.forgetProject('/work/site');
+    expect(hub.startAllowed(id, '/work/site', 'p-site')).toBe(false);
+    expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(true);
+    hub.forget(id);
+    expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(false);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM remote_start_allows').get()).toEqual({ n: 0 });
   });
 });

@@ -598,6 +598,18 @@ export class SessionHost {
     return sent;
   }
 
+  /**
+   * An agent's message that must not wait for the turn to end (a Session update): Claude reads it at its next step, and
+   * an idle session starts a turn. It waits in Up next only behind Send now, which must have the next turn, and at a
+   * usage limit, where a turn would fail. Unlike `send`, it leaves a hold on Up next alone: an agent doesn't take charge
+   * of your queue.
+   */
+  steer(text: string, attachments: readonly ImageAttachment[] = []): { id: string; queued: boolean } {
+    if (!this.active) throw new Error('This session is not running');
+    if (this.nowPhase || this.events.limited?.()) return { id: this.enqueue(text, attachments), queued: true };
+    return { id: this.push(text, attachments), queued: false };
+  }
+
   /** After Claude Code failed before it started: the messages it never got, oldest first (`session.retry`). */
   get unsent(): readonly { uuid: UUID; text: string; attachments: readonly ImageAttachment[] }[] {
     return this.info.state === 'error' ? (this.early ?? []) : [];
