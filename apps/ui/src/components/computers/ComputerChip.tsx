@@ -4,10 +4,12 @@ import { useComputers } from '../../state/computersStore.ts';
 import { computerTint } from './computerColor.ts';
 
 const SIZE = {
-  /** On a session row's second line, in menus and in tiles. */
-  row: { box: 'h-[18px] gap-1 px-1.5 text-[10.5px] font-semibold', icon: 10 },
+  /** In menus and in tiles. */
+  row: { box: 'h-[18px] max-w-full shrink-0 gap-1 px-1.5 text-[10.5px] font-semibold', icon: 10 },
+  /** On a sidebar row, beside a name or a branch: at most 45% of the line, and less where the rest leaves less. */
+  sidebar: { box: 'h-[18px] max-w-[45%] min-w-0 gap-1 px-1.5 text-[10.5px] font-semibold', icon: 10 },
   /** In a session's header ("on mystic") and the message box. */
-  header: { box: 'h-[22px] gap-1.5 px-2 text-[11.5px] font-semibold', icon: 12 },
+  header: { box: 'h-[22px] max-w-full shrink-0 gap-1.5 px-2 text-[11.5px] font-semibold', icon: 12 },
 } as const;
 
 /**
@@ -40,7 +42,7 @@ export function ComputerChip({
   return (
     <span
       style={tint || style ? { ...tint, ...style } : undefined}
-      className={`inline-flex max-w-full shrink-0 items-center rounded-md whitespace-nowrap ${look.box} ${offline ? 'bg-border/60 text-faint' : 'bg-remote/13 text-remote'} ${className}`}
+      className={`inline-flex items-center rounded-md whitespace-nowrap ${look.box} ${offline ? 'bg-border/60 text-faint' : 'bg-remote/13 text-remote'} ${className}`}
       data-computer-chip={name}
       {...rest}
     >

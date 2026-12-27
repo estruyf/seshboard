@@ -518,12 +518,13 @@ export const SessionRow = memo(function SessionRow({
   // With quick actions the steps toggle is the toolbar's last button, in the chevron's place, so a click aimed at the
   // chevron never lands on Done. The chevron only shows while the pointer is elsewhere.
   const tree = expanded !== undefined && onToggleTree ? { open: expanded, count: childCount, onToggle: () => onToggleTree(data.id) } : undefined;
-  // A parent of sub-sessions (the Claude app's, start_session's) says how many it holds, before its state.
+  // A parent of sub-sessions (the Claude app's, start_session's) says how many it holds, before its state. Beside a
+  // computer's chip only the number, or the branch has no room left.
   const subCount =
     tree && tree.count > 0 ? (
       <span className="flex shrink-0 items-center gap-1" data-row-sub-sessions={tree.count}>
         <ListTree size={11} className="shrink-0 text-pipeline" aria-hidden />
-        {subSessionsWord(tree.count)} ·
+        {remote ? tree.count : subSessionsWord(tree.count)} ·
       </span>
     ) : null;
   const treeInActions = actions.length > 0 && tree !== undefined;
@@ -598,7 +599,7 @@ export const SessionRow = memo(function SessionRow({
     'data-attention': att?.state,
     // A session a companion started (#424): it turns unread to review like any other, without a notification of its own.
     'data-companion-started': data.summary?.startedByCompanion ? true : undefined,
-    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, extraLine?.label, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
+    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, extraLine?.label, remote ? `on ${remote.computerName}` : null, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
     onClick: (e: MouseEvent) => onClick(e, data),
     // A middle-click archives a finished session, as closing a tab would.
     onAuxClick: (e: MouseEvent) => {
@@ -642,8 +643,7 @@ export const SessionRow = memo(function SessionRow({
       .join('\n'),
   };
   // A remote session's computer, at the end of its second line. It gives way under the row's buttons, as the age does.
-  // The `!`s win from the chip's own `max-w-full shrink-0`, which come later in the stylesheet.
-  const chip = remote && <ComputerChip name={remote.computerName} offline={remote.offline} className={`ml-auto max-w-[45%]! min-w-0 shrink! ${hideForActions}`} />;
+  const chip = remote && <ComputerChip name={remote.computerName} size="sidebar" offline={remote.offline} className={`ml-auto ${hideForActions}`} />;
   const dim = away || (done?.kind === 'inactive' && !selected) ? 'opacity-55' : '';
   // Selection is a neutral fill (a yellow tint vanishes on the light sidebar). Picked rows sit on a
   // tinted block the list draws behind them, so they need no fill of their own.

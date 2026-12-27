@@ -248,7 +248,7 @@ function RemoteCompanionRow({ entry, place }: { entry: RemoteCompanionEntry; pla
             {state.unread && !entry.offline && <span className="size-2 shrink-0 rounded-full bg-unread" data-tooltip="New reply" aria-hidden />}
           </span>
           <span className="flex min-w-0 items-center gap-1 text-meta text-muted">
-            <ComputerChip name={entry.computerName} computerId={entry.computerId} offline={entry.offline} size="row">on {entry.computerName}</ComputerChip>
+            <ComputerChip name={entry.computerName} computerId={entry.computerId} offline={entry.offline} size="sidebar">on {entry.computerName}</ComputerChip>
             <span className="truncate">{line}</span>
           </span>
         </span>

@@ -365,7 +365,7 @@ export function ProjectFilter({
       >
         {filter ? <ProjectIcon project={current} root={filter} name={remoteCurrent?.name} remote={remoteCurrent?.computerId ?? false} /> : <Layers size={14} className="shrink-0" aria-hidden />}
         <span className="min-w-0 flex-1 truncate">{currentName}</span>
-        {remoteCurrent && <ComputerChip name={remoteCurrent.computerName} computerId={remoteCurrent.computerId} offline={remoteCurrent.offline} />}
+        {remoteCurrent && <ComputerChip name={remoteCurrent.computerName} size="sidebar" computerId={remoteCurrent.computerId} offline={remoteCurrent.offline} />}
         <ChevronDown size={13} className={`shrink-0 text-faint transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
       </button>
       {trail}
