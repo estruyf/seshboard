@@ -6594,6 +6594,12 @@ async function runRemoteSettingsStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `document.activeElement?.closest('${mac} [data-confirm-strip]')`, 3_000))) return 'Full access did not ask first with Cancel focused';
   await shot(win, 'remote-access-confirm.png');
   if (!(await js(`Boolean(document.querySelector('${mac} [data-remote-access="sessions"]'))`))) return 'Full access was given before it was confirmed';
+  // One question at a time in a row: Revoke takes the place of Full access's, and the other way round.
+  const onlyAsks = (action: string) => waitInPage(win, `[...document.querySelectorAll('${mac} [data-confirm]')].map((b) => b.innerText.trim()).join() === '${action}' && !!document.activeElement?.closest('[data-confirm-strip]')`, 3_000);
+  await click(`${mac} [data-remote-revoke]`);
+  if (!(await onlyAsks('Revoke'))) return 'Revoke did not take the place of the Full access question';
+  await pickAccess('full');
+  if (!(await onlyAsks('Give full access'))) return 'Full access did not take the place of the Revoke question';
   await click(`${mac} [data-confirm]`);
   if (!(await waitInPage(win, `document.querySelector('${mac} [data-remote-access="full"]') && !document.querySelector('[data-confirm-strip]')`, 5_000))) return 'Full access did not stick after the confirm';
   if (!(await pickAccess('sessions'))) return 'the access menu has no Sessions';
