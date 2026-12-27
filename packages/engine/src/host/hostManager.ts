@@ -40,6 +40,7 @@ import {
   ELICITATION_TOOL,
   type ElicitationCard,
   type SessionStartAsk,
+  type SessionStartAnswer,
 } from '@seshboard/protocol';
 import { clipJson } from '../claude/transcript.ts';
 import type { RawSessionMessage } from '../claude/transcript.ts';
@@ -506,15 +507,20 @@ export class HostManager {
    * Claude to read at its next step, `now` stops the turn first (and any message waiting in the queue stays queued).
    * A fork, or an idle session, just sends. `person`: you wrote it (the message box, a phone, a paired computer), so
    * Claude may answer it while it works; what an agent, a companion, a trigger or a pipeline sends never sets it.
+   * `agent` with `steer`: an agent's message that must not wait for the turn (`SessionHost.steer`).
    */
-  async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; fork: boolean; mode?: SendMode; person?: boolean }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
+  async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; fork: boolean; mode?: SendMode; person?: boolean; agent?: boolean }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
     if (!params.fork) await this.deps.ensureFolder?.(params.sessionId);
     if (!params.fork) await this.refreshSystem(params.sessionId);
     const [host] = await Promise.all([this.ensureHost(params.sessionId, params.fork, 'This session is open in another Claude Code window. Fork it to continue here.'), this.deps.links?.warm(params.text)]);
     const mode = params.mode ?? 'queue';
     let messageUuid: string;
     let queued = false;
-    if (!params.fork && host.busy && mode === 'queue') {
+    if (!params.fork && params.agent && mode === 'steer') {
+      const steered = host.steer(params.text, params.attachments);
+      messageUuid = steered.id;
+      queued = steered.queued;
+    } else if (!params.fork && host.busy && mode === 'queue') {
       messageUuid = host.enqueue(params.text, params.attachments, params.person);
       queued = true;
     } else if (!params.fork && host.busy && mode === 'now') {
@@ -1761,10 +1767,16 @@ export class HostManager {
 
   /**
    * The session asks to start another (start_session on its `seshboard` server): asks in its permission card, with
-   * Allow and Deny only. True when you allowed it.
+   * Allow and Deny, and Always allow for a start on another computer (`offerAlways`). True when you allowed it,
+   * `always` only when the card showed Always allow and you picked it.
    */
-  askStart(sessionId: string, ask: SessionStartAsk): Promise<boolean> {
-    return this.askOwn(sessionId, `${SESSION_TOOL_PREFIX}start_session`, { ...ask }, { ...sessionStartPromptText(this.asker(sessionId), ask), sessionAllow: false });
+  async askStart(sessionId: string, ask: SessionStartAsk): Promise<SessionStartAnswer> {
+    // Set by `respond` when you allow; TypeScript can't see the callback's assignment, hence the cast below.
+    let answer: BrowserAnswer = 'deny';
+    const { offerAlways: _offer, ...input } = ask;
+    const text = sessionStartPromptText(this.asker(sessionId), ask);
+    const allowed = await this.askOwn(sessionId, `${SESSION_TOOL_PREFIX}start_session`, input, { ...text, sessionAllow: false, answer: (picked) => (answer = picked) });
+    return allowed && text.alwaysLabel !== null && (answer as BrowserAnswer) === 'always' ? 'always' : allowed;
   }
 
   /**
