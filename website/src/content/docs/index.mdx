@@ -16,11 +16,32 @@ import Pill from '../../components/Pill.astro';
 import PromoVideo from '../../components/PromoVideo.astro';
 import Related from '../../components/Related.astro';
 
-<section class="sb-proof not-content" aria-label="Why it fits in">
-  <div>
-    <h2>Your own agents</h2>
-    <p>It runs the <code>claude</code>, <code>copilot</code>, <code>codex</code>, <code>agy</code> and <code>vibe</code> you already use, with your logins, settings, commands and skills. Nothing new to sign in to.</p>
+<section class="sb-why not-content" aria-labelledby="why-seshboard">
+  <h2 id="why-seshboard">Why Seshboard</h2>
+  <ul role="list">
+    <li>
+      <h3>One place for all your agents</h3>
+      <p>It runs the <code>claude</code>, <code>copilot</code>, <code>codex</code>, <code>agy</code> and <code>vibe</code> you already use, with your logins, settings, commands and skills. Nothing new to sign in to.</p>
+    </li>
+    <li>
+      <h3>Keep your focus</h3>
+      <p>You see at a glance which session needs you, which is working and which is done. No more checking one terminal after the other.</p>
+    </li>
+    <li>
+      <h3>Hand over the follow-up</h3>
+      <p>Tell a companion what has to happen. It starts the sessions, follows them and comes back to you when one needs an answer.</p>
+    </li>
+    <li>
+      <h3>Finish it in the same window</h3>
+      <p>Each task can have its own worktree. Review the changes, comment on lines, commit, and open the pull request without leaving the app.</p>
+    </li>
+  </ul>
+  <div class="sb-more-links">
+    <a class="sb-button secondary" href="/features/">See the features in action</a>
   </div>
+</section>
+
+<section class="sb-proof not-content" aria-label="Good to know">
   <div>
     <h2>Stays on your computer</h2>
     <p>Your prompts and sessions only go where your agent sends them. Remote runs only when you turn it on, encrypted from your phone to your computer. Sync goes to a Git repo of your own.</p>
@@ -127,11 +148,18 @@ import Related from '../../components/Related.astro';
 </section>
 
 <style>{`
-  .sb-proof { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); margin: 4rem 0 1rem; }
+  .sb-why { margin-top: 4rem; }
+  .sb-why > h2 { margin: 0; font-size: calc(var(--sb-text-hero) * 1.2); font-weight: 600; color: var(--sb-text); text-align: center; }
+  .sb-why ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 2rem 3rem; margin: 2rem 0 0; padding: 0; list-style: none; }
+  .sb-why li { margin: 0; padding-inline-start: 1.1rem; border-inline-start: 2px solid var(--sb-accent); }
+  .sb-why h3 { margin: 0; font-size: var(--sb-text-title); font-weight: 600; color: var(--sb-text); }
+  .sb-why p { margin: 0.4rem 0 0; line-height: 1.6; color: var(--sb-muted); }
+  .sb-why code { font-size: 0.9em; }
+  .sb-why .sb-more-links { margin: 2rem 0 0; }
+  .sb-proof { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); margin: 3rem 0 1rem; }
   .sb-proof > div { padding: 1.1rem 1.25rem; border: 1px solid var(--sb-border); border-radius: var(--sb-radius-card); background: color-mix(in srgb, var(--sb-card) 60%, transparent); }
   .sb-proof h2 { margin: 0; font-size: var(--sb-text-title); font-weight: 600; color: var(--sb-text); }
   .sb-proof p { margin: 0.4rem 0 0; font-size: var(--sb-text-ui); line-height: 1.55; color: var(--sb-muted); }
-  .sb-proof code { font-size: 0.9em; }
   .sb-keys, .sb-more, .sb-tour, .sb-cta { padding: 3.5rem 0; border-top: 1px solid var(--sb-border); text-align: center; }
   .sb-keys h2, .sb-more h2, .sb-tour h2, .sb-cta h2 { margin: 0; font-size: calc(var(--sb-text-hero) * 1.2); font-weight: 600; color: var(--sb-text); }
   .sb-keys > p, .sb-more > p, .sb-cta p { max-width: 42rem; margin: 0.75rem auto 0; color: var(--sb-muted); }
@@ -146,6 +174,8 @@ import Related from '../../components/Related.astro';
   .sb-cta-brew { margin-top: 1rem; max-width: 100%; }
   .sb-cta .sb-cta-linux { margin-top: 1rem; font-size: var(--sb-text-ui); }
   @media (max-width: 40rem) {
+    .sb-why { margin-top: 2.5rem; }
+    .sb-why ul { gap: 1.5rem; margin-top: 1.5rem; }
     .sb-proof { margin-top: 2.5rem; gap: 0.75rem; }
     .sb-proof > div { padding: 0.9rem 1rem; }
     .sb-keys, .sb-more, .sb-tour, .sb-cta { padding: 2.5rem 0; }

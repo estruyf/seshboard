@@ -11,6 +11,7 @@
  * text is checked for the real home folder and user name, and the run fails if either shows up.
  *
  * Usage: npm run website:screenshots [-- --only home,palette]   (--only takes the setup, then just those)
+ *        npm run website:clips [-- --only search] [-- --scheme dark]   (the features page's clips: website-clips.ts)
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -26,15 +27,21 @@ import { createDemoWorld, Transcript, writePipelineDemo, type DemoWorld, type Pi
 import { BUILT_IN_PIPELINES } from '../packages/protocol/src/pipelines.ts';
 import { migrations } from '../packages/engine/src/db/migrations.ts';
 import { x25519 } from '@noble/curves/ed25519.js';
+import { CLIP_SIZE, recordClips } from './website-clips.ts';
 
 const root = join(import.meta.dirname, '..');
 const appDir = join(root, 'apps', 'desktop');
 const outDir = join(root, 'website', 'src', 'assets', 'screenshots');
-const SIZE = { width: 1440, height: 900 };
+/** `--clips`: record the features page's clips instead of taking the screenshots. */
+const clipsOnly = process.argv.includes('--clips');
+const SIZE = clipsOnly ? CLIP_SIZE : { width: 1440, height: 900 };
 const SCALE = 2;
 
 const onlyArg = process.argv.find((arg, i) => process.argv[i - 1] === '--only' || arg.startsWith('--only='));
 const only = onlyArg ? new Set(onlyArg.replace(/^--only=/, '').split(',')) : null;
+
+const schemeArg = process.argv.find((_, i) => process.argv[i - 1] === '--scheme');
+const schemes = (['dark', 'light'] as const).filter((scheme) => !schemeArg || scheme === schemeArg);
 
 const realHome = homedir();
 const realUser = userInfo().username;
@@ -293,7 +300,7 @@ function realClaude(): string | null {
 // ---------------------------------------------------------------------------------------------------------
 // Driving the app.
 
-class Tour {
+export class Tour {
   readonly app: ElectronApplication;
   readonly page: Page;
   readonly world: DemoWorld;
@@ -3020,8 +3027,12 @@ try {
   writePersonalMemory(join(await app.evaluate(({ app }) => app.getPath('userData')), 'memory'));
   const tour = new Tour(app, page, world);
   await setUp(tour);
-  for (const scheme of ['dark', 'light'] as const) {
+  for (const scheme of schemes) {
     await tour.setScheme(scheme);
+    if (clipsOnly) {
+      if ((await recordClips(tour, { leaveOneToReview, openNewSession, openPipelineTree, withPipelineRun, githubOrigin }, only)).length) failed = true;
+      continue;
+    }
     for (const screen of screens) {
       if (only && !only.has(screen.name)) continue;
       // A screen that fails doesn't stop the rest: one run names them all, each with its own picture.
@@ -3038,7 +3049,7 @@ try {
       }
     }
   }
-  if (!only || only.has('remote-phone')) await phoneShots();
+  if (!clipsOnly && (!only || only.has('remote-phone'))) await phoneShots();
 } catch (error) {
   failed = true;
   console.error(`✗ ${(error as Error).message}`);
@@ -3065,4 +3076,4 @@ try {
   }
 }
 if (failed) process.exit(1);
-console.log(`✓ screenshots written to ${outDir}`);
+console.log(clipsOnly ? '✓ clips written to website/src/assets/clips' : `✓ screenshots written to ${outDir}`);
