@@ -17,6 +17,8 @@ export interface PortForwardsOptions {
   pollMs?: number;
   /** How long the ports stay open while that computer can't be reached (default a minute). */
   awayMs?: number;
+  /** How long a server here gets to say it has a port (default `ANSWER_MS`). */
+  answerMs?: number;
 }
 
 /** One server's port on this computer. */
@@ -163,7 +165,7 @@ export class PortForwards {
         }
         try {
           // A port for the system, one this computer needs, or one another forward has here: any other instead.
-          const local = await openPort(port < 1024 || port === this.options.ownPort?.() || this.holds(port) ? 0 : port, () => this.options.open(forward.computerId, forward.sessionId, port));
+          const local = await openPort(port < 1024 || port === this.options.ownPort?.() || this.holds(port) ? 0 : port, () => this.options.open(forward.computerId, forward.sessionId, port), this.options.answerMs ?? ANSWER_MS);
           // Ended while it opened.
           if (!this.active(forward)) return local.close();
           forward.ports.set(port, local);
@@ -219,7 +221,7 @@ function withPort(url: string, port: number): string {
  * A port on this computer whose connections go to `open`: `wanted` when it is free, so a page that calls its API by
  * port finds it, else any (`0` is any). On `127.0.0.1` and `::1` both, since `localhost` can be either.
  */
-async function openPort(wanted: number, open: () => Promise<Duplex>): Promise<LocalPort> {
+async function openPort(wanted: number, open: () => Promise<Duplex>, answerMs: number): Promise<LocalPort> {
   const sockets = new Set<Socket>();
   const accept = (socket: Socket) => {
     sockets.add(socket);
@@ -251,7 +253,7 @@ async function openPort(wanted: number, open: () => Promise<Duplex>): Promise<Lo
     }
   };
   // Asked first: a server on every address (`0.0.0.0`) doesn't stop a second one on `127.0.0.1` on a Mac, which would hide it.
-  if (wanted && !(await answers(wanted))) {
+  if (wanted && !(await answers(wanted, answerMs))) {
     try {
       return await listen(wanted);
     } catch {
@@ -265,14 +267,12 @@ async function openPort(wanted: number, open: () => Promise<Duplex>): Promise<Lo
 /** How long a server here gets to answer: on loopback it does at once, and Windows takes 2 seconds to say no. */
 const ANSWER_MS = 500;
 
-const answers = (port: number) =>
-  new Promise<boolean>((resolve) => {
-    const timer = setTimeout(() => resolve(false), ANSWER_MS);
-    connectLocal(port, 'http://localhost').then(
-      (socket) => (socket.destroy(), clearTimeout(timer), resolve(true)),
-      () => (clearTimeout(timer), resolve(false)),
-    );
-  });
+/** Whether a server here has `port`. A try that takes too long is called off, or it would reach the port this one opens next. */
+const answers = (port: number, ms: number) =>
+  connectLocal(port, 'http://localhost', AbortSignal.timeout(ms)).then(
+    (socket) => (socket.destroy(), true),
+    () => false,
+  );
 
 function listenOn(port: number, host: string, accept: (socket: Socket) => void): Promise<Server> {
   return new Promise((resolve, reject) => {

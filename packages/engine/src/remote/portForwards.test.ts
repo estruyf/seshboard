@@ -39,7 +39,7 @@ async function freePort(): Promise<number> {
 const server = (port: number): SessionServer => ({ port, url: `http://localhost:${port}/docs`, title: 'dev' });
 
 /** Forwards of a computer whose servers are `state.servers`; a connection to one says "there <port>". */
-function forwards(options: { pollMs?: number; awayMs?: number; ownPort?: number } = {}) {
+function forwards(options: { pollMs?: number; awayMs?: number; ownPort?: number; answerMs?: number } = {}) {
   const state = { servers: [] as SessionServer[], error: null as Error | null, lists: 0, opened: [] as string[], logs: [] as string[] };
   const there = says('there');
   const all = new PortForwards({
@@ -53,6 +53,7 @@ function forwards(options: { pollMs?: number; awayMs?: number; ownPort?: number 
     ownPort: () => options.ownPort ?? null,
     pollMs: options.pollMs ?? 20,
     ...(options.awayMs !== undefined ? { awayMs: options.awayMs } : {}),
+    ...(options.answerMs !== undefined ? { answerMs: options.answerMs } : {}),
   });
   cleanups.push(() => all.stop());
   return { all, state };
@@ -209,6 +210,9 @@ describe('Dev servers of a session on another computer', () => {
     state.servers = [server(site)];
     await all.forward('mac', 's1');
     const [own] = await all.forward('mac', 's2');
+    // A move to itself changes nothing.
+    all.move('mac', 's1', 's1');
+    expect(await heard(site)).toBe('there');
     all.move('mac', 's1', 's2');
     expect(await heard(site)).toBe('there');
     // The one it had under that id closes.
@@ -255,11 +259,11 @@ describe('Dev servers of a session on another computer', () => {
   });
 
   it('counts the minute away from the last answer, not from the start', async () => {
-    const { all, state } = forwards({ awayMs: 300 });
+    const { all, state } = forwards({ awayMs: 600 });
     const site = await freePort();
     state.servers = [server(site)];
     await all.forward('mac', 's1');
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 900));
     state.error = new RpcError('UNAVAILABLE', 'Not connected to this computer');
     const lists = state.lists;
     await until(async () => state.lists > lists + 1);
@@ -310,8 +314,17 @@ describe('Dev servers of a session on another computer', () => {
     const all = new PortForwards({ list: async () => [server(site)], open: () => Promise.reject(new RpcError('NOT_FOUND', 'That server isn’t running any more')), log: () => {}, pollMs: 60_000 });
     cleanups.push(() => all.stop());
     const site = await freePort();
-    await all.forward('mac', 's1');
+    expect((await all.forward('mac', 's1'))[0]!.localUrl).not.toBeNull();
     expect(['', null]).toContain(await heard(site));
+  });
+
+  it('calls off a check that takes too long, so it doesn’t reach the port it opens next (Windows takes 2 s to say no)', async () => {
+    const { all, state } = forwards({ answerMs: 1 });
+    const site = await freePort();
+    state.servers = [server(site)];
+    await all.forward('mac', 's1');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(state.opened).toEqual([]);
   });
 
   it('doesn’t knock on a port another computer’s server has here', async () => {
@@ -365,9 +378,17 @@ describe('A session’s dev servers', () => {
     mkdirSync(join(tasks, '..', '..', 's2', 'tasks'), { recursive: true });
     writeFileSync(join(tasks, '..', '..', 's2', 'tasks', 'b2.output'), 'http://localhost:7002/\n');
     writeFileSync(join(tasks, 'a1.output'), 'an agent that read about http://localhost:9999/\n');
-    // A link to a file that isn't a command's output is left out, and nothing else is.
+    // A link to a file that isn't a command's output is left out, and nothing else is. So is a linked folder. (Windows
+    // makes links only for an administrator.)
+    const links = process.platform !== 'win32';
     writeFileSync(join(root, 'notes.txt'), 'http://localhost:7000/\n');
-    symlinkSync(join(root, 'notes.txt'), join(tasks, 'l1.output'));
+    const elsewhere = join(root, 'store', 'claude-1');
+    mkdirSync(join(elsewhere, '-work-web', 's1', 'tasks'), { recursive: true });
+    writeFileSync(join(elsewhere, '-work-web', 's1', 'tasks', 'k1.output'), 'http://localhost:7003/\n');
+    if (links) {
+      symlinkSync(join(root, 'notes.txt'), join(tasks, 'l1.output'));
+      symlinkSync(elsewhere, join(root, 'claude'), 'dir');
+    }
     // Another user's, in a shared temp folder.
     const theirs = join(root, 'claude-99999', '-work-web', 's1', 'tasks');
     mkdirSync(theirs, { recursive: true });
@@ -382,7 +403,7 @@ describe('A session’s dev servers', () => {
         terminal({ title: 'other', sessionId: 's2', urls: ['http://localhost:4001/'] }),
         terminal({ title: 'none' }),
       ],
-      [task('l1'), task('b1'), task('a1', 'local_agent'), task('gone'), task('../../s2/tasks/b2'), ...(process.getuid ? [task('o1')] : [])],
+      [...(links ? [task('l1'), task('k1')] : []), task('b1'), task('a1', 'local_agent'), task('gone'), task('../../s2/tasks/b2'), ...(process.getuid ? [task('o1')] : [])],
       [root, join(root, 'missing')],
     );
     expect(servers).toEqual([
@@ -405,7 +426,9 @@ describe('A session’s dev servers', () => {
   it('have a short title on one line', async () => {
     const [shown] = await sessionServers('s1', [], [terminal({ title: `\u001b[31mnpm\nrun ${'dév '.repeat(100)}`, urls: ['http://localhost:5173/'] })], [], []);
     expect(shown!.title).toMatch(/^\[31mnpm run dév dév .*…$/);
-    expect([...shown!.title]).toHaveLength(120);
+    expect([...shown!.title]).toHaveLength(100);
+    const [emoji] = await sessionServers('s1', [], [terminal({ title: '🚀'.repeat(150), urls: ['http://localhost:5173/'] })], [], []);
+    expect([...emoji!.title]).toHaveLength(100);
   });
 
   it('leave out an address that names no server, and cut one that is too long', async () => {
@@ -415,6 +438,7 @@ describe('A session’s dev servers', () => {
     // The same on the asking side, for what a newer Seshboard there may send.
     expect(checkServers({ servers: [{ port: 0, url: 'http://localhost:0/', title: 'web' }, servers[1]] })).toEqual([servers[1]]);
     expect(checkServers([])).toBeNull();
+    expect(checkServers({ servers: [{ ...servers[1], title: 'x'.repeat(201) }, servers[1]] })).toEqual([servers[1]]);
   });
 
   it('are the one the address means when another project has its port on 127.0.0.1', async () => {

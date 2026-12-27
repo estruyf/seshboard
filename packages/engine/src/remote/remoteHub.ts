@@ -1553,7 +1553,7 @@ export class RemoteHub {
     // Once per connection of that computer: a page opens many.
     const reached = this.reached.get(device.id) ?? new Set();
     this.reached.set(device.id, reached);
-    if (!reached.has(port)) this.log('info', `Remote: ${device.name} opened port ${port} of session ${sessionId} (${server.title})`);
+    if (!reached.has(port)) this.log('info', `Remote: ${device.name} opened port ${port} of session ${this.options.followedSession?.(sessionId) ?? sessionId} (${server.title})`);
     reached.add(port);
     return socket;
   }

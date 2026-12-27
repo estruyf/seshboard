@@ -70,6 +70,10 @@ export interface ComputerHubOptions {
  * Other computers: the computers this app paired with, as a phone pairs with them, and a connection to each
  * (docs/remote-access.md). The app's windows see their sessions through `call` and the events passed on.
  */
+/** What a session id from another computer may look like: one short line. */
+// eslint-disable-next-line no-control-regex
+const sessionIdLike = (id: unknown) => typeof id === 'string' && /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]{1,200}$/.test(id);
+
 export class ComputerHub {
   private readonly store: ComputerStore;
   /** What agents here may do on each computer (#419, `agent_access`, direction `out`). */
@@ -413,7 +417,9 @@ export class ComputerHub {
           }
           if (name === 'session.idChanged') {
             const { from, to } = value as { from: string; to: string };
-            if (from && to) this.forwards.move(computer.id, from, to);
+            // An id that can't be a session's moves nothing, here or in a window: the forward's id reaches the log.
+            if (!sessionIdLike(from) || !sessionIdLike(to)) return;
+            this.forwards.move(computer.id, from, to);
           }
           this.options.onEvent({ computerId: computer.id, name, payload: value as ComputerEvent['payload'] });
         },

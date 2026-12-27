@@ -204,6 +204,17 @@ describe('Other computers', () => {
     await expect(a.hub.servers(computers[0]!.id, 's1')).rejects.toThrow('Update Seshboard on Studio Mac to open its dev servers here');
   });
 
+  it('passes on a session that went on under another id, never one without a proper id', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers[0]?.state === 'connected');
+    for (const to of ['', `s2\nforged`, 'x'.repeat(201), 's2']) b.server.each((rpc) => rpc.emit('session.idChanged', { from: 's1', to }));
+    await a.until(() => a.events.some((e) => e.name === 'session.idChanged'));
+    expect(a.events.filter((e) => e.name === 'session.idChanged').map((e) => e.payload)).toEqual([{ from: 's1', to: 's2' }]);
+  });
+
   it('passes on only what this version can read, and says what it left out', async () => {
     const b = await otherComputer();
     const a = thisComputer();

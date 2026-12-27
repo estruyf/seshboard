@@ -1,4 +1,4 @@
-import { readdir, stat } from 'node:fs/promises';
+import { lstat, readdir, stat } from 'node:fs/promises';
 import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { SessionServer, type BackgroundTask, type TerminalInfo } from '@seshboard/protocol';
@@ -40,8 +40,8 @@ function urlsIn(file: string): readonly string[] {
   }
 }
 
-/** The longest title a server gets: the log on that computer names it, and `SessionServer` takes a little more. */
-const TITLE_MAX = 120;
+/** The longest title a server gets, in characters: the log on that computer names it. Even in emoji (two units each) it fits `SessionServer`'s 200. */
+const TITLE_MAX = 100;
 
 /** A title for the list and the log: one line without control characters, cut between characters. */
 function shortTitle(title: string): string {
@@ -59,12 +59,13 @@ export function portOf(url: string): number {
 async function taskOutputFile(sessionIds: readonly string[], taskId: string, roots: readonly string[]): Promise<string | null> {
   if (!/^[\w-]+$/.test(taskId)) return null;
   const folders = (path: string) => readdir(path).catch(() => [] as string[]);
-  // Only this user's: a shared temp folder has other users' too.
+  // Only this user's: a shared temp folder has other users' too, under any name. A folder, never a link to one.
   const uid = process.getuid?.();
-  const mine = (name: string) => name === 'claude' || (uid === undefined ? /^claude-\d+$/.test(name) : name === `claude-${uid}`);
+  const named = (name: string) => name === 'claude' || (uid === undefined ? /^claude-\d+$/.test(name) : name === `claude-${uid}`);
+  const owned = (path: string) => lstat(path).then((s) => s.isDirectory() && (uid === undefined || s.uid === uid), () => false);
   for (const root of roots) {
     for (const claude of await folders(root)) {
-      if (!mine(claude)) continue;
+      if (!named(claude) || !(await owned(join(root, claude)))) continue;
       for (const project of await folders(join(root, claude))) {
         for (const sessionId of sessionIds) {
           const file = join(root, claude, project, sessionId, 'tasks', `${taskId}.output`);
@@ -81,14 +82,14 @@ async function taskOutputFile(sessionIds: readonly string[], taskId: string, roo
  * it printed. `localhost` is `::1` first, as in a browser there: another project's server can have the port on `127.0.0.1`.
  * The second address is tried once the first says no or after a moment: Windows takes 2 seconds to say no.
  */
-export async function connectLocal(port: number, url: string): Promise<Socket> {
+export async function connectLocal(port: number, url: string, signal?: AbortSignal): Promise<Socket> {
   const hosts = [
     { address: '::1', family: 6 },
     { address: '127.0.0.1', family: 4 },
   ];
   if (!/^\[::1\]$|(^|\.)localhost$/.test(new URL(url).hostname)) hosts.reverse();
   return new Promise((resolve, reject) => {
-    const socket = connect({ port, host: 'localhost', lookup: (_host, _options, found) => found(null, hosts), autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 250, allowHalfOpen: true, noDelay: true });
+    const socket = connect({ port, host: 'localhost', lookup: (_host, _options, found) => found(null, hosts), autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 250, allowHalfOpen: true, noDelay: true, ...(signal ? { signal } : {}) });
     // Stays on: an error before whoever asked listens for it mustn't take the engine down.
     socket.on('error', reject);
     socket.once('connect', () => resolve(socket));
