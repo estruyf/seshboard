@@ -205,6 +205,8 @@ describe('Other computers', () => {
     await a.hub.add(older.pairLink());
     const { computers } = await a.until((s) => s.computers[0]?.state === 'connected');
     await expect(a.hub.listTerminals(computers[0]!.id)).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'Update Seshboard on Studio Mac to use its terminals here' });
+    // A window that shows one of its terminals isn't left trying again for good.
+    await expect(a.hub.terminals.attach(`remote:${computers[0]!.id}:t1`, { emit: (() => {}) as never, onDispose: () => {} })).rejects.toMatchObject({ code: 'UNREADABLE', message: 'Update Seshboard on Studio Mac to use its terminals here' });
 
     let answer: unknown = { terminals: 'garbage' };
     const newer = await otherComputer('Mac mini', () => answer);

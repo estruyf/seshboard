@@ -97,7 +97,14 @@ export class ComputerHub {
     ownPort: () => this.options.remotePort?.() ?? null,
   });
   /** The windows' views of terminals there (#551). */
-  readonly terminals = new ComputerTerminals({ open: async (id, request) => this.linkOf(id).openStream(request) });
+  readonly terminals = new ComputerTerminals({
+    open: async (id, request) => {
+      const link = this.linkOf(id);
+      // An older Seshboard there would refuse each try alike: the view ends with the reason instead of trying again.
+      if (link.current.kind === 'connected' && !link.current.features.includes(REMOTE_FEATURE_TERMINALS)) throw new RpcError('UNREADABLE', `Update Seshboard on ${this.nameOf(id)} to use its terminals here`);
+      return link.openStream(request);
+    },
+  });
 
   constructor(private readonly options: ComputerHubOptions) {
     this.store = new ComputerStore(options.db, options.now);
