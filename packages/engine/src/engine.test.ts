@@ -1215,8 +1215,13 @@ describe('engine over a MessagePort', () => {
     await client.call('projects.add', { path: folder });
     const save = (cwd: string) => client.call('schedules.save', { schedule: { name: 'Standup summary', draft: { cwd, prompt: 'Write the standup summary' }, rule: { kind: 'daily', time: '09:00' }, missed: 'run', paused: false } });
     const { schedule } = await save(folder);
+    // Always allow for agents' starts on another computer in it goes too, so the folder added again asks again.
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    db.exec(`INSERT INTO remote_start_allows (computer_id, project_root, remote_project_id, project_name, allowed_at) VALUES ('c1', '${folder}', 'p1', 'web', 1), ('c1', '${join(dataDir, 'other')}', 'p2', 'other', 1)`);
     await client.call('projects.remove', { root: folder });
     expect((await client.call('schedules.list', {})).schedules[0]).toMatchObject({ id: schedule.id, paused: true, pausedReason: 'Project removed' });
+    expect(db.prepare('SELECT project_root FROM remote_start_allows').all()).toEqual([{ project_root: join(dataDir, 'other') }]);
+    db.close();
 
     const { schedule: gone } = await save(join(dataDir, 'missing'));
     const { run } = await client.call('schedules.runNow', { id: gone.id });

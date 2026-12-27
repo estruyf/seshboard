@@ -1,6 +1,7 @@
 ---
-title: All features
-description: Everything Seshboard can do, on one page, grouped by what you want to get done. Each card opens the page that covers it.
+title: Features
+description: What Seshboard does, with a short clip of each main feature, and every other feature grouped by what you want to get done.
+template: splash
 tableOfContents: false
 editUrl: false
 sidebar:
@@ -8,14 +9,14 @@ sidebar:
 ---
 
 import FeatureIndex from '../../components/FeatureIndex.astro';
-import NewFeatures from '../../components/NewFeatures.astro';
+import Showcase from '../../components/Showcase.astro';
 
-Seshboard does a lot more than list your sessions. Skim this page to find what you didn't know was there. To learn it step by step instead, start with [Install](/getting-started/install/) or one of the [guides](/guides/parallel-sessions/).
+The main features, each in a few seconds of the real app. Want everything? [Every feature](#every-feature) has its own page.
 
-<FeatureIndex skip={['Guides']}>
+<Showcase />
 
-## New lately
+## Every feature
 
-<NewFeatures />
+Skim this list to find what you didn't know was there. To learn it step by step instead, start with [Install](/getting-started/install/) or one of the [guides](/guides/parallel-sessions/).
 
-</FeatureIndex>
+<FeatureIndex skip={['Guides']} />

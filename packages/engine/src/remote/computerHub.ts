@@ -36,14 +36,17 @@ import {
   type ResultOf,
   type KeyPair,
   unreadableLine,
+  COMPUTER_NAME_MAX,
 } from '@seshboard/protocol';
 import { checkEvent, checkResult, checkServers, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
 import { ComputerTerminals, terminalHere, terminalsHere } from './computerTerminals.ts';
+import { peerLine } from './peerLine.ts';
 import { PortForwards } from './portForwards.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
+import { StartAllows } from './startAllows.ts';
 import { RemoteReadState } from './remoteReadState.ts';
 import type { CantSend } from './remoteView.ts';
 import { CLOSE } from './remoteServer.ts';
@@ -68,8 +71,10 @@ export interface ComputerHubOptions {
   onStatus(status: ComputersStatus): void;
   onEvent(event: ComputerEvent): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
+  /** How long a request to a computer waits for its answer (`ComputerLinkOptions.callTimeoutMs`); tests pass less. */
+  callTimeoutMs?: number;
   now?: () => number;
-  /** How long after a failed `access.get` it is asked again (tests pass their own). */
+  /** How long after a failed `access.get` it is asked again the first time, doubled each time after (tests pass their own). */
   accessRetryMs?: number;
 }
 
@@ -77,10 +82,16 @@ export interface ComputerHubOptions {
  * Other computers: the computers this app paired with, as a phone pairs with them, and a connection to each
  * (docs/remote-access.md). The app's windows see their sessions through `call` and the events passed on.
  */
+/** What a session id from another computer may look like: one short line. */
+// eslint-disable-next-line no-control-regex
+const sessionIdLike = (id: unknown) => typeof id === 'string' && /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]{1,200}$/.test(id);
+
 export class ComputerHub {
   private readonly store: ComputerStore;
   /** What agents here may do on each computer (#419, `agent_access`, direction `out`). */
   private readonly agentAccess: AgentAccess;
+  /** Where agents here start sessions on each computer without a card (Always allow, `remote_start_allows`). */
+  private readonly startAllows: StartAllows;
   private readonly dial: Dial;
   private readonly links = new Map<string, LinkEntry>();
   /** Which of their sessions are unread here, on top of what each computer says (`RemoteReadState`). */
@@ -93,7 +104,8 @@ export class ComputerHub {
   private readonly forwards = new PortForwards({
     list: (id, sessionId) => this.sessionServers(id, sessionId),
     open: async (id, sessionId, port) => this.linkOf(id).openStream({ kind: 'server', sessionId, port } satisfies RemoteStreamRequest),
-    log: (level, message) => this.options.log(level, message),
+    log: (level, message) => this.log(level, message),
+    nameOf: (id) => this.nameOf(id),
     ownPort: () => this.options.remotePort?.() ?? null,
   });
   /** The windows' views of terminals there (#551). */
@@ -109,6 +121,7 @@ export class ComputerHub {
   constructor(private readonly options: ComputerHubOptions) {
     this.store = new ComputerStore(options.db, options.now);
     this.agentAccess = new AgentAccess(options.db);
+    this.startAllows = new StartAllows(options.db, options.now);
     this.dial = options.dial ?? dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
   }
 
@@ -177,17 +190,15 @@ export class ComputerHub {
         if (abort.signal.aborted || this.stopped) return;
         this.pairingAbort = null;
         const computer = this.store.add({ name: new URL(link.address).hostname, enginePublicKey: link.enginePublicKey, address: link.address, deviceId });
-        this.options.log('info', `Other computers: paired with ${link.address}`);
+        this.log('info', `Other computers: paired with ${link.address}`);
         // Pairings are kept by the other computer's key, so pairing it again after its Remote key changed (the rename to
         // Seshboard made a new one) added a second entry. The old one dialed the old key forever, which there counts
         // against this network's address. The same address with another key is that computer: it replaces the old one.
         for (const earlier of this.store.list()) {
           if (earlier.id === computer.id || !sameAddress(earlier.address, link.address)) continue;
-          this.links.get(earlier.id)?.link.stop();
-          this.links.delete(earlier.id);
-          this.forwards.end(earlier.id);
-          this.store.remove(earlier.id);
-          this.options.log('info', `Other computers: replaced the earlier pairing with ${earlier.address}, made for its old key`);
+          // As Forget does: what was kept for the old entry (agents' access, Always allow, read state) goes with it.
+          this.forget(earlier.id);
+          this.log('info', `Other computers: replaced the earlier pairing with ${earlier.address}, made for its old key`);
         }
         this.links.get(computer.id)?.link.stop();
         this.links.delete(computer.id);
@@ -212,7 +223,9 @@ export class ComputerHub {
   async pairBack(text: string): Promise<boolean> {
     const hash = text.indexOf('#');
     const link = parseRemoteLink(hash >= 0 ? text.slice(hash + 1) : text);
-    if (link?.kind === 'pair' && this.store.find(link.enginePublicKey)) return false;
+    // Only a pair link: a connect link would move a computer paired here to another address, on that computer's word.
+    if (link?.kind !== 'pair') throw new RpcError('INVALID_LINK', 'Pairing back takes a link from Pair a device.');
+    if (this.store.find(link.enginePublicKey)) return false;
     await this.add(text);
     return true;
   }
@@ -232,18 +245,21 @@ export class ComputerHub {
     this.terminals.end(id);
     this.noTerminals(id);
     this.agentAccess.remove('out', id);
+    this.startAllows.forget(id);
     this.readState.forget(id);
     if (this.store.remove(id)) this.changed();
   }
 
-  /** Names or colours a computer here only, or picks which of its notifications show; an empty name goes back to its own. */
-  update(id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify; agents?: AgentLevel }): void {
+  /** What you set for a computer here only; an empty name goes back to its own. */
+  update(id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify; agents?: AgentLevel; opensServers?: boolean }): void {
     const computer = this.store.list().find((c) => c.id === id);
     if (!computer) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
     if (changes.name !== undefined) this.store.setLabel(id, changes.name.trim() === computer.name ? '' : changes.name);
     if (changes.color !== undefined) this.store.setColor(id, changes.color);
     if (changes.notify !== undefined) this.store.setNotify(id, changes.notify);
     if (changes.agents !== undefined) this.agentAccess.set('out', id, { ...this.agentAccess.get('out', id), level: changes.agents });
+    if (changes.opensServers !== undefined) this.store.setOpensServers(id, changes.opensServers);
+    if (changes.opensServers === false) this.forwards.end(id);
     this.changed();
   }
 
@@ -258,7 +274,7 @@ export class ComputerHub {
     // shortcut: a computer that is away (or older) never hears of it, keep it for its next connection when that is missed.
     if (entry?.state.kind !== 'connected' || !entry.state.features.includes(REMOTE_FEATURE_SET_MINE)) return;
     entry.link.call('session.setMine', { sessionId, mine }).catch((error: Error) => {
-      if (!this.stopped) this.options.log('warn', `Other computers: couldn't tell ${this.nameOf(id)} whose session it is: ${error.message}`);
+      if (!this.stopped) this.log('warn', `Other computers: couldn't tell ${this.nameOf(id)} whose session it is: ${error.message}`);
     });
   }
 
@@ -286,7 +302,9 @@ export class ComputerHub {
     return this.forwards.servers(id, sessionId);
   }
 
-  forward(id: string, sessionId: string): Promise<ForwardedServer[]> {
+  async forward(id: string, sessionId: string): Promise<ForwardedServer[]> {
+    // Its programs on this computer's `localhost`: only once you said yes for that computer. The window asks.
+    if (this.store.list().some((c) => c.id === id && !c.opensServers)) throw new RpcError('FORBIDDEN', `Dev servers from ${this.nameOf(id)} may not open on this computer yet`);
     return this.forwards.forward(id, sessionId);
   }
 
@@ -385,8 +403,8 @@ export class ComputerHub {
    */
   private checked(id: string, entry: LinkEntry, what: string, checked: CheckedData): CheckedData {
     const name = this.nameOf(id);
-    if (!checked.ok) this.options.log('warn', `Other computers: ${name} sent ${what} this version can’t read (${checked.issue})`);
-    else if (checked.dropped) this.options.log('warn', `Other computers: ${name} sent ${checked.dropped} entries in ${what} this version can’t read`);
+    if (!checked.ok) this.log('warn', `Other computers: ${name} sent ${what} this version can’t read (${checked.issue})`);
+    else if (checked.dropped) this.log('warn', `Other computers: ${name} sent ${checked.dropped} entries in ${what} this version can’t read`);
     const before = entry.listProblem ?? entry.problem;
     if (what === 'sessions.list' || what === 'sessions.changed') entry.listProblem = !checked.ok ? unreadableLine(name, null) : checked.dropped ? unreadableLine(name, checked.dropped) : null;
     else if (!checked.ok) entry.problem = unreadableLine(name, null);
@@ -398,6 +416,11 @@ export class ComputerHub {
   private listed(id: string, entry: LinkEntry, list: RemoteSessions): RemoteSessions {
     entry.rawList = list;
     return (entry.lastList = entry.seenList = this.readState.apply(id, list));
+  }
+
+  /** Every line about another computer goes through here: its name and what it sent are its own words, so the line stays one line, cut short. */
+  private log(level: 'info' | 'warn', message: string): void {
+    this.options.log(level, peerLine(message, 600));
   }
 
   private nameOf(id: string): string {
@@ -420,12 +443,16 @@ export class ComputerHub {
       listProblem: null,
       update: null,
       access: null,
+      accessChanges: 0,
       link: new ComputerLink({
         address: computer.address,
         enginePublicKey: computer.enginePublicKey,
         device,
         dial: this.dial,
         ...(this.options.now ? { now: this.options.now } : {}),
+        // Its name is its own words: cut to the length a name may have, so the link's reason still fits (`log` cuts the line).
+        log: (level, message) => this.log(level, `Other computers: ${peerLine(this.nameOf(computer.id), COMPUTER_NAME_MAX)}: ${message}`),
+        ...(this.options.callTimeoutMs ? { callTimeoutMs: this.options.callTimeoutMs } : {}),
         onState: (state) => {
           // Leaving a connection: when it was last there, for "Last seen 2h ago" while it is away.
           if (entry.state.kind === 'connected' && state.kind !== 'connected') entry.lastSeen = (this.options.now ?? Date.now)();
@@ -444,7 +471,11 @@ export class ComputerHub {
           // Which of this computer's devices it is, and what each side lets agents do (#419): one tile in Settings › Remote.
           if (state.kind === 'connected') void this.readPeer(computer.id, entry);
           if (state.kind === 'connected' && state.name && state.name !== this.store.find(computer.enginePublicKey)?.name) this.store.setName(computer.id, state.name);
-          if (state.kind === 'unpaired') this.options.log('info', `Other computers: ${computer.address} no longer knows this computer`);
+          if (state.kind === 'unpaired') {
+            this.log('info', `Other computers: ${computer.address} no longer knows this computer`);
+            // Revoked there: its servers can't be reached any more.
+            this.forwards.end(computer.id);
+          }
           this.changed();
         },
         onEvent: (name, payload) => {
@@ -459,6 +490,8 @@ export class ComputerHub {
           }
           if (name === 'access.changed') {
             entry.access = (value as { access: ComputerAccess }).access;
+            // Newer than any answer to an `access.get` still on its way (`readAccess`).
+            entry.accessChanges++;
             if (entry.access !== 'full') {
               this.forwards.end(computer.id);
               this.noTerminals(computer.id);
@@ -467,6 +500,8 @@ export class ComputerHub {
           }
           if (name === 'session.idChanged') {
             const { from, to } = value as { from: string; to: string };
+            // An id that can't be a session's moves nothing, here or in a window: the forward's id reaches the log.
+            if (!sessionIdLike(from) || !sessionIdLike(to)) return;
             this.forwards.move(computer.id, from, to);
           }
           this.options.onEvent({ computerId: computer.id, name, payload: value as ComputerEvent['payload'] });
@@ -481,7 +516,7 @@ export class ComputerHub {
     const entry = this.links.get(computer.id);
     const state = entry?.state ?? { kind: 'connecting' as const };
     const name = shownName(computer);
-    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, agents: this.agentAccess.get('out', computer.id).level, mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
+    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, opensServers: computer.opensServers, agents: this.agentAccess.get('out', computer.id).level, startsAllowed: this.startAllows.list(computer.id), mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
     switch (state.kind) {
       case 'connected':
         return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, access: entry?.access ?? null, lastSeen: null, peer: entry?.peer ?? null };
@@ -497,6 +532,39 @@ export class ComputerHub {
   /** What agents here may do on a paired computer, by this computer's own setting (`agent_access` `out`). */
   outLevel(id: string): AgentLevel {
     return this.agentAccess.get('out', id).level;
+  }
+
+  /**
+   * Agents here start sessions in this project (its folder here) on that computer without a card, while it matches the
+   * same project there (`projectId`, its id there) that you allowed. Only for a computer that is still paired.
+   */
+  startAllowed(id: string, root: string, projectId: string): boolean {
+    return this.store.list().some((c) => c.id === id) && this.startAllows.has(id, root, projectId);
+  }
+
+  /** Always allow on a start card: later starts in this project on that computer go without one, into that project there. */
+  allowStarts(id: string, root: string, projectId: string, name: string): void {
+    const computer = this.store.list().find((c) => c.id === id);
+    if (!computer) {
+      this.log('info', `Other computers: Always allow for ${root} not kept: that computer is no longer paired`);
+      return;
+    }
+    // The name comes from that computer: a long one is cut, as Settings shows it on one line.
+    this.startAllows.add(id, root, projectId, name.slice(0, 200));
+    this.log('info', `Other computers: agents here start sessions in ${root} on ${id} without asking (Always allow)`);
+    this.changed();
+  }
+
+  /** Takes an Always allow back (Settings › Remote): the next start there asks again. */
+  askStartsAgain(id: string, root: string): void {
+    if (!this.startAllows.remove(id, root)) return;
+    this.log('info', `Other computers: starts in ${root} on ${id} ask again`);
+    this.changed();
+  }
+
+  /** The project was removed here: its Always allow goes on every computer, so adding the folder again asks again. */
+  forgetProject(root: string): void {
+    if (this.startAllows.forgetRoot(root)) this.changed();
   }
 
   /** Asks every connected computer again what it allows (Settings › Remote opened): the other side may have changed it. */
@@ -521,7 +589,7 @@ export class ComputerHub {
       this.changed();
     } catch (error) {
       if (this.stopped) return;
-      this.options.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} about agents: ${(error as Error).message}`);
+      this.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} about agents: ${(error as Error).message}`);
     }
   }
 
@@ -535,25 +603,32 @@ export class ComputerHub {
     } catch (error) {
       // Stopping closes the link, which fails this call: the store may be closed by now, and nobody is waiting.
       if (this.stopped) return;
-      this.options.log('warn', `Other computers: couldn't read the updater of ${this.nameOf(id)}: ${(error as Error).message}`);
+      this.log('warn', `Other computers: couldn't read the updater of ${this.nameOf(id)}: ${(error as Error).message}`);
     }
   }
 
-  /** Asks a computer that was just connected what this one may do there (#551); `access.changed` keeps it current. */
-  private async readAccess(id: string, entry: LinkEntry): Promise<void> {
+  /**
+   * Asks a computer that was just connected what this one may do there (#551); `access.changed` keeps it current. When
+   * the answer doesn't come it asks again while this connection lasts, each time later (`attempt`), up to every 5 minutes.
+   */
+  private async readAccess(id: string, entry: LinkEntry, attempt = 0): Promise<void> {
     const { state } = entry;
+    const changes = entry.accessChanges;
+    // Still this connection: a new one asks by itself, and an answer or a retry for an older one is out of date.
+    const current = () => !this.stopped && this.links.get(id) === entry && entry.state === state;
     try {
       const parsed = remoteContract.requests['access.get'].result.safeParse(await entry.link.call('access.get', {}));
-      if (!parsed.success || this.links.get(id) !== entry || entry.state.kind !== 'connected') return;
+      // An `access.changed` that came while it asked is newer than this answer, which may arrive after it.
+      if (!parsed.success || !current() || entry.accessChanges !== changes) return;
       entry.access = parsed.data.access;
       this.changed();
     } catch (error) {
-      if (this.stopped) return;
-      this.options.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} what this computer may do there: ${(error as Error).message}`);
-      // Asked again while this connection lasts: a new one asks by itself.
+      if (!current()) return;
+      this.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} what this computer may do there: ${(error as Error).message}`);
+      const wait = Math.min((this.options.accessRetryMs ?? 10_000) * 2 ** attempt, ACCESS_RETRY_MAX_MS);
       const again = setTimeout(() => {
-        if (!this.stopped && this.links.get(id) === entry && entry.state === state && entry.access === null) void this.readAccess(id, entry);
-      }, this.options.accessRetryMs ?? 10_000);
+        if (current() && entry.accessChanges === changes) void this.readAccess(id, entry, attempt + 1);
+      }, wait);
       again.unref?.();
     }
   }
@@ -588,6 +663,8 @@ interface LinkEntry {
   update: RemoteAppUpdate | null;
   /** What it lets this computer do, while connected (`REMOTE_FEATURE_ACCESS`). */
   access: ComputerAccess | null;
+  /** How many `access.changed` it sent, so an older `access.get` answer can't overwrite a newer change. */
+  accessChanges: number;
 }
 
 /**
@@ -647,6 +724,9 @@ export function pairingMessage(error: unknown): string {
   }
   return error instanceof Error ? error.message : String(error);
 }
+
+/** The longest wait before `access.get` is asked again (`ComputerHub.readAccess`). */
+const ACCESS_RETRY_MAX_MS = 5 * 60_000;
 
 /** The requests from here that start a turn in a session there: its end is unread here (`RemoteReadState`). */
 const TURNS_FROM_HERE: ReadonlySet<ComputerMethod> = new Set<ComputerMethod>(['session.create', 'session.send', 'companion.relay', 'session.queue.sendNow', 'session.respond']);

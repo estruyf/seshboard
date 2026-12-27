@@ -37,7 +37,6 @@ export default defineConfig({
       description: 'A fast app for Mac, Windows and Linux that runs your Claude Code, GitHub Copilot and Codex sessions, with your issue tracker, pull requests and running app right next to them.',
       logo: { src: './src/assets/logo.svg', alt: 'Seshboard' },
       favicon: '/favicon.svg',
-      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/estruyf/seshboard' }],
       customCss: ['./src/styles/switchboard.css'],
       head: [
         // A preview must not compete with the real site in search results.
@@ -49,6 +48,8 @@ export default defineConfig({
         { tag: 'meta', attrs: { name: 'twitter:image', content: `${site}${prefix}/og.png` } },
       ],
       components: {
+        Header: './src/components/overrides/Header.astro',
+        Sidebar: './src/components/overrides/Sidebar.astro',
         ThemeProvider: './src/components/overrides/ThemeProvider.astro',
         ThemeSelect: './src/components/overrides/ThemeSelect.astro',
         Hero: './src/components/overrides/Hero.astro',

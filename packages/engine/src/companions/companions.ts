@@ -193,6 +193,7 @@ import { companionThereTarget, parseCompanionThere } from './companionsElsewhere
 import { findSkill, ghStatusOf, mcpStatus, serverToolsOf, skillDeps, skillStatus, writeKey, type SkillInfo } from './sources.ts';
 import type { StoredSource } from './companionStore.ts';
 import { automationFires, betaFires, ciTwiceFires, followUpFires, newPrFires, questionFires, type AutomationFailure, type BetaCount, type CiRun, type FollowUpJob, type PullRequestInfo } from './wakeEvents.ts';
+import { peerLine } from '../remote/peerLine.ts';
 
 /** Everything companions need from the engine, so tests run them without Claude Code. */
 /** How long a job without a state yet counts as live for its lane (a start the index hasn't listed). */
@@ -2573,7 +2574,7 @@ export class Companions {
       this.settleDoneQuestions(new Map(done.map((s) => [remoteSessionKey(computerId, s.id), s.archivedAt])));
     } catch (error) {
       for (const id of missing) this.goneJobs.delete(id);
-      this.deps.log('warn', `Companions: the Done list of another computer did not come: ${(error as Error).message}`);
+      this.deps.log('warn', `Companions: the Done list of another computer did not come: ${peerLine((error as Error).message, 500)}`);
     }
   }
 

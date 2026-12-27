@@ -810,7 +810,7 @@ export const RemoteAutomation = z.object({
 export type RemoteAutomation = z.infer<typeof RemoteAutomation>;
 
 /** A dev server a session runs on its computer: the address it printed, and what started it (a terminal's title, a command's description). */
-export const SessionServer = z.object({ port: z.number().int().min(1).max(65_535), url: z.string().max(2_000), title: z.string() });
+export const SessionServer = z.object({ port: z.number().int().min(1).max(65_535), url: z.string().max(2_000), title: z.string().max(200) });
 export type SessionServer = z.infer<typeof SessionServer>;
 
 /**
@@ -1369,7 +1369,10 @@ export const remoteContract = {
      * starts and after each change. An older phone or computer has no listener for it and shows nothing.
      */
     'midTurnReplies.changed': z.object({ sessionId: z.string(), replies: z.array(MidTurnReply) }),
-    /** The session the phone watches went on under another id (/clear starts a new transcript): the phone shows the new one, which is listed. */
+    /**
+     * A session went on under another id (/clear starts a new transcript), once the new one is listed: to the phones that
+     * watch it, and to every computer with Full access, for every session it is shown (its forwarded dev servers follow).
+     */
     'session.idChanged': z.object({ from: z.string(), to: z.string() }),
     /** An answer to Ask about this session coming in, and its end: for the session the phone watches, and for questions it asked. */
     'session.ask': AskEvent,

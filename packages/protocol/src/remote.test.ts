@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { contract } from './contract.ts';
+import { AGENT_COMPUTER_METHODS, COMPUTER_METHODS } from './computerConstants.ts';
 import { RemoteTheme, remoteContract, remotePairContract } from './remote.ts';
 
 describe('the remote contracts', () => {
@@ -132,6 +133,11 @@ describe('the remote contracts', () => {
     const terminal = { id: 't', sessionId: 's', kind: 'notebook', title: 'zsh', cwd: '/', pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: 1, urls: [] };
     expect(remoteContract.requests['terminals.list'].result.parse({ terminals: [terminal] }).terminals[0]!.kind).toBe('shell');
     expect(remoteContract.events['terminals.changed'].parse({ terminals: [{ ...terminal, kind: 'claude' }] }).terminals[0]!.kind).toBe('claude');
+  });
+
+  it('never let a window or an agent call a computer’s dev servers directly: only `computers.forward` does (#551)', () => {
+    expect((COMPUTER_METHODS as readonly string[]).includes('servers.list')).toBe(false);
+    expect([...AGENT_COMPUTER_METHODS]).not.toContain('servers.list');
   });
 
   it('are not the app\'s contract', () => {

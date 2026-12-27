@@ -112,6 +112,8 @@ export interface RemoteServerOptions {
   /**
    * What a paired computer with Full access gets on a `stream` socket (#551): the bytes `request` asks for, or an
    * `RpcError` it is told. `request` is what that computer sent, unchecked. Without it, `hello` offers no streams.
+   * The Duplex's writable side ends when that computer ends its side, while its readable side may go on: a socket needs
+   * `allowHalfOpen: true`. It must settle within `streamTimeoutMs`, or the stream is refused and what it gives later is destroyed.
    */
   onStream?(device: RemoteDevice, request: unknown): Promise<Duplex>;
   appVersion: string;
@@ -140,6 +142,8 @@ export interface RemoteServerOptions {
   onBlocked?(): void;
   /** How long a new socket may take to send its first frame (default 5 s). */
   helloTimeoutMs?: number;
+  /** How long `onStream` may take to give a stream (default 15 s): the other computer waits for it, and it holds one of `MAX_STREAMS`. */
+  streamTimeoutMs?: number;
   /** Failed handshakes per address (tests pass their own). */
   backoff?: Backoff;
 }
@@ -209,7 +213,7 @@ export class Backoff {
 
 /**
  * Remote's server: a WebSocket (`/ws`) on `127.0.0.1` only, which the tunnel forwards to; the remote app itself comes
- * from its own site. A socket must open with a Noise handshake (pair or connect, see docs/remote-access.md) before
+ * from its own site. A socket must open with a Noise handshake (pair, connect or stream, see docs/remote-access.md) before
  * anything it sends is read: an unknown or revoked device is refused at once, and every frame after the handshake is
  * encrypted, so the tunnel carries nothing it can read or change.
  */
@@ -220,6 +224,8 @@ export class RemoteServer {
   private readonly pending = new Set<WebSocket>();
   /** The `stream` sockets, each with its device; not connections, so nothing counts or shows them as one. */
   private readonly streams = new Map<WebSocket, string>();
+  /** When each device's refused stream was last logged, per reason: a view that retries doesn't fill the log. */
+  private readonly refusalsLogged = new Map<string, number>();
   /** The page each socket came from, so `closeRefused` can tell which aren't let in any more. */
   private readonly origins = new WeakMap<WebSocket, string>();
   private readonly backoff: Backoff;
@@ -255,6 +261,7 @@ export class RemoteServer {
     for (const socket of this.allSockets()) socket.terminate();
     this.pending.clear();
     this.streams.clear();
+    this.refusalsLogged.clear();
     const had = this.connections.size > 0;
     for (const connection of this.connections.values()) connection.rpc.dispose();
     this.connections.clear();
@@ -431,8 +438,6 @@ export class RemoteServer {
       ws.close(CLOSE.unknownDevice);
       return false;
     }
-    // While the address waits, its count stays: this device proved its own key, not the others' behind it.
-    if (!from.waiting) this.succeeded(from.address);
     this.pending.delete(ws);
     return true;
   }
@@ -452,20 +457,34 @@ export class RemoteServer {
       first: (request) => {
         clearTimeout(timer);
         if (!this.proven(ws, from, device, key)) return;
+        // A stream is a use too: a computer whose connection stays up for weeks doesn't expire while it uses them.
+        this.options.devices.touch(device.id, this.options.address?.() ?? null);
         this.streams.set(ws, device.id);
-        this.streamTarget(device, request).then(
-          (target) => {
-            // Cut off meanwhile (revoked, or no Full access any more).
-            if (ws.readyState !== ws.OPEN) return target.destroy();
-            stream.sendFirst({ ok: true });
-            pipeline(stream, target, stream, () => {});
-          },
-          (error: unknown) => {
-            if (!(error instanceof RpcError)) this.options.log('error', `Remote stream failed: ${error instanceof Error ? error.message : String(error)}`);
-            const { code, message } = error instanceof RpcError ? error : new RpcError('INTERNAL', 'Something went wrong on that computer');
-            if (ws.readyState === ws.OPEN) stream.sendFirst({ error: { code, message } }, () => ws.close());
-          },
-        );
+        let answered = false;
+        const refuse = (error: unknown) => {
+          if (answered) return;
+          answered = true;
+          clearTimeout(slow);
+          if (!(error instanceof RpcError)) this.options.log('error', `Remote stream failed: ${error instanceof Error ? error.message : String(error)}`);
+          const { code, message } = error instanceof RpcError ? error : new RpcError('INTERNAL', 'Something went wrong on that computer');
+          const said = `${device.id} ${message}`;
+          if (Date.now() - (this.refusalsLogged.get(said) ?? -Infinity) >= 60_000) {
+            this.refusalsLogged.set(said, Date.now());
+            this.options.log('info', `Remote: refused a stream from ${device.name}: ${message}`);
+          }
+          if (ws.readyState === ws.OPEN) stream.sendFirst({ error: { code, message } }, () => ws.close());
+        };
+        const slow = setTimeout(() => refuse(new RpcError('UNAVAILABLE', `${this.computerName()} took too long to open it`)), this.options.streamTimeoutMs ?? 15_000);
+        slow.unref?.();
+        ws.on('close', () => clearTimeout(slow));
+        this.streamTarget(device, request).then((target) => {
+          // Refused meanwhile (too slow), or cut off (revoked, or no Full access any more).
+          if (answered || ws.readyState !== ws.OPEN) return void target.destroy();
+          answered = true;
+          clearTimeout(slow);
+          stream.sendFirst({ ok: true });
+          pipeline(stream, target, stream, () => {});
+        }, refuse);
       },
     });
   }
@@ -496,6 +515,8 @@ export class RemoteServer {
       // The phone holds the device key only once a frame from it decrypts: until then it is nobody.
       onFirstFrame: () => {
         if (!this.proven(ws, from, known, key)) return false;
+        // While the address waits, its count stays: this device proved its own key, not the others' behind it.
+        if (!from.waiting) this.succeeded(address);
         this.options.log('info', `Remote: ${known.name} connected from ${address}${from.waiting ? ', which waits after refused attempts' : ''}`);
         this.options.devices.touch(known.id, this.options.address?.() ?? null);
         // Connected again: streams of a connection that dropped without this side noticing.
