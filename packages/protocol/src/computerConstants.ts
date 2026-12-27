@@ -178,3 +178,12 @@ export const AGENT_COMPUTER_METHODS: ReadonlySet<ComputerMethod> = new Set<Compu
   'sessions.find',
   'sessions.list',
 ]);
+
+/**
+ * Ports programs look for a service on: Docker, databases, queues, search, Kubernetes, Ollama. Never one a dev server
+ * for pages starts on by itself.
+ */
+const SERVICE_PORTS: ReadonlySet<number> = new Set([1433, 1521, 2375, 2376, 3306, 5432, 5672, 6379, 6443, 9200, 11211, 11434, 27017]);
+
+/** A server of another computer never gets this port here, also when it is free: a program here that looks for its own database would talk to that computer. */
+export const keptPort = (port: number): boolean => port < 1024 || SERVICE_PORTS.has(port);

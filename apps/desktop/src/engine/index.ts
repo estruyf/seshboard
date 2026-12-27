@@ -185,6 +185,12 @@ process.parentPort.on('message', (event) => {
     engine.smokeStubCreate((data as { on?: unknown }).on === true);
     return;
   }
+  // The smoke run's agents across computers step: Always allow on a project, as an agent's start card gives it.
+  if (data?.type === 'smokeAllowStart') {
+    const { root, name } = data as { root?: unknown; name?: unknown };
+    if (typeof root === 'string' && typeof name === 'string') engine.smokeAllowStart(root, name);
+    return;
+  }
   // The smoke run's quick start steps: a throwaway folder as a project, added and removed again.
   if (data?.type === 'smokeVibeProfile') {
     const { home, add } = data as { home?: unknown; add?: unknown };

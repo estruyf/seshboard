@@ -64,6 +64,8 @@ export function browserOwnerOf(id: string | null): string | null {
 /** Passes on that a session on another computer went on under another id, as its row ids; nothing for any other event. */
 export function remoteMoved(event: ComputerEvent, onMoved: (from: string, to: string) => void): void {
   if (event.name !== 'session.idChanged') return;
-  const { from, to } = event.payload as unknown as { from: string; to: string };
+  const { from, to } = event.payload as unknown as { from: unknown; to: unknown };
+  // A computer that sends no id moves nothing.
+  if (typeof from !== 'string' || typeof to !== 'string' || !from || !to) return;
   onMoved(remoteRowId({ computerId: event.computerId, sessionId: from }), remoteRowId({ computerId: event.computerId, sessionId: to }));
 }

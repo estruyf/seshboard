@@ -5,7 +5,7 @@ import http from 'node:http';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   APPROVAL_KINDS,
@@ -427,13 +427,12 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
 }
 
 /** Pairs a phone through the hub, as Settings › Remote and the phone would. */
-async function pair(hub: RemoteHub, port: number, origin = APP_ORIGIN) {
+async function pair(hub: RemoteHub, port: number, origin = APP_ORIGIN, phone = generateKeyPair()) {
   const { url } = hub.startPairing();
   expect(url.startsWith(`${APP_ORIGIN}/remote/#p.`)).toBe(true);
   const link = parseRemoteLink(new URL(url).hash);
   if (link?.kind !== 'pair') throw new Error('Not a pairing link');
   expect(link.address).toBe('https://quiet-river.trycloudflare.com');
-  const phone = generateKeyPair();
   const pairing = await handshake(port, 'pair', phone, link.enginePublicKey, pskFromSecret(link.secret), origin);
   const asked = client<RemotePairContract>(pairing.frames, pairing.session!).call('pair.request', { name: 'Phone' });
   await until(() => hub.status().pairing.request !== null);
@@ -948,7 +947,8 @@ describe('Remote hub', () => {
     // A phone: sessions, and it can't get more, also when its row says so.
     expect(hub.status().devices[0]!.access).toBeUndefined();
     expect(await remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
-    expect(() => hub.setAccess(id, 'full')).toThrow(/Only a computer/);
+    expect(() => hub.setAccess(id, 'full')).toThrow(/Only a paired computer/);
+    expect(() => hub.setAccess(id, 'sessions')).toThrow(/Only a paired computer/);
     db.prepare("UPDATE remote_devices SET access = 'full' WHERE id = ?").run(id);
     expect(await remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
     db.prepare("UPDATE remote_devices SET access = 'sessions', kind = 'computer' WHERE id = ?").run(id);
@@ -956,18 +956,46 @@ describe('Remote hub', () => {
     const heard: string[] = [];
     remote.on('access.changed', ({ access }) => heard.push(access));
     expect(hub.status().devices[0]!.access).toBe('sessions');
+    // Its streams go with Full access, and only then.
+    const cut = vi.spyOn((hub as unknown as { server: { closeStreams(id: string): void } }).server, 'closeStreams');
     hub.setAccess(id, 'full');
+    expect(cut).not.toHaveBeenCalled();
     // The connection it already had counts too.
     expect(await remote.call('access.get', {})).toEqual({ access: 'full', browser: false });
     hub.setAccess(id, 'sessions');
+    expect(cut).toHaveBeenCalledWith(id);
     expect(await remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
     expect(heard).toEqual(['full', 'sessions']);
 
-    // Revoked with Full access: the same computer paired again starts at Sessions.
+    // Another paired device hears nothing of it.
+    const other = await pair(hub, port);
+    const overheard: string[] = [];
+    other.remote.on('access.changed', ({ access }) => overheard.push(access));
     hub.setAccess(id, 'full');
+    expect(await remote.call('access.get', {})).toEqual({ access: 'full', browser: false });
+    expect(await other.remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
+    expect(overheard).toEqual([]);
+    expect(heard).toEqual(['full', 'sessions', 'full']);
+
+    // Allowed again without a revoke (paired again from there): a new pairing, so back at Sessions, and it hears so.
+    hub.setBrowser(id, true);
+    await pair(hub, port, APP_ORIGIN, keys);
+    expect(hub.status().devices.find((d) => d.id === id)?.access).toBe('sessions');
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
+    expect(heard).toEqual(['full', 'sessions', 'full', 'full', 'sessions']);
+
+    // A level this version doesn't know, as a newer one may have stored, reads as Sessions.
+    db.prepare("UPDATE remote_devices SET access = 'everything' WHERE id = ?").run(id);
+    expect(hub.devices.access(id)).toBe('sessions');
+
+    // Revoked with Full access: the same computer paired again starts at Sessions. The agents' pages went with the pairing.
+    hub.setAccess(id, 'full');
+    expect(hub.devices.browser(id)).toBe(false);
     hub.revoke(id);
     expect(hub.devices.access(id)).toBe('sessions');
     expect(() => hub.setAccess(id, 'full')).toThrow(/No such device/);
+    expect(hub.devices.setAccess(id, 'full')).toBe(false);
+    expect(hub.devices.access(id)).toBe('sessions');
     const again = hub.devices.add('Studio Mac', keys.publicKey, 'computer');
     expect(hub.devices.access(again.id)).toBe('sessions');
   });
@@ -1193,7 +1221,9 @@ describe('Remote hub', () => {
     const host = { sessionId: cleared, cwd: ROOT, state: 'idle', model: null, effort: null, permissionMode: 'default', profileId: null, backgroundTasks: [{ taskId: 'b1', type: 'local_bash', description: 'npm run dev in the background', startedAt: 1 }] } as unknown as SessionHostInfo;
     const scratchpads = mkdtempSync(join(tmpdir(), 'seshboard-scratchpads-'));
     cleanups.push(() => rmSync(scratchpads, { recursive: true, force: true }));
-    const { hub, port, on, late, dir: logs } = await setup({ terminals, scratchpads, hosts: [host], followed: { [SESSION]: cleared } });
+    // Filled at /clear, as the engine's `ContinuedSessions` is.
+    const followed: Record<string, string> = {};
+    const { hub, port, on, late, dir: logs } = await setup({ terminals, scratchpads, hosts: [host], followed });
     const events: Array<{ name: string; payload: unknown }> = [];
     await on();
     // Remote's own port is never offered, whatever printed it.
@@ -1208,8 +1238,15 @@ describe('Remote hub', () => {
     await expect(here.callForAgent(id, 'servers.list' as never, { sessionId: SESSION })).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
     hub.setAccess(device, 'full');
+    // A stream reaches only a port in the session's list: never Remote's own, nor any other.
+    const link = (here as unknown as { linkOf(id: string): { openStream(request: unknown): Promise<unknown> } }).linkOf(id);
+    for (const other of [port, await freePort()]) await expect(link.openStream({ kind: 'server', sessionId: SESSION, port: other })).rejects.toThrow('That server isn’t running any more');
     expect(await here.servers(id, SESSION)).toEqual([{ port: sitePort, url: `http://localhost:${sitePort}/`, title: 'npm run dev', localUrl: null }]);
     await expect(here.servers(id, HIDDEN)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    // Full access there is that computer's yes. This one gives its own, once.
+    await expect(here.forward(id, SESSION)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    here.update(id, { opensServers: true });
+    expect(here.status().computers[0]).toMatchObject({ opensServers: true });
     const [server] = await here.forward(id, SESSION);
     // Both computers are this one, so the server has its port here already.
     const local = new URL(server!.localUrl!);
@@ -1235,19 +1272,30 @@ describe('Remote hub', () => {
     await until(() => here.status().computers[0]?.access === 'full');
     const again = new URL((await here.forward(id, SESSION))[0]!.localUrl!);
     terminals[0]!.sessionId = cleared;
+    followed[SESSION] = cleared;
     late.push(summary(cleared, true));
+    // Asked under the old id before it hears of the move (or when it never does): the same server, the same port.
+    expect((await here.servers(id, SESSION)).map((s) => s.localUrl)).toEqual([again.href]);
     hub.sessionIdChanged(SESSION, cleared);
     await until(() => events.some((e) => e.name === 'session.idChanged'));
     expect((await here.servers(id, cleared)).map((s) => s.localUrl)).toEqual([again.href]);
     expect(await (await fetch(again)).text()).toBe(`hello ${again.host}`);
+    // Taken back here: the port closes, and it opens again only with a new yes.
+    here.update(id, { opensServers: false });
+    await expect.poll(() => refusal(Number(again.port))).toBe('ECONNREFUSED');
+    here.update(id, { opensServers: true });
+    again.href = (await here.forward(id, cleared))[0]!.localUrl!;
     // Started by a background command, it still prints under the id the session had.
     terminals[0]!.exitCode = 0;
     const tasks = join(scratchpads, 'claude', '-work-web', SESSION, 'tasks');
     mkdirSync(tasks, { recursive: true });
     writeFileSync(join(tasks, 'b1.output'), `http://localhost:${sitePort}/`);
     expect((await here.servers(id, cleared)).map((s) => [s.title, s.localUrl])).toEqual([['npm run dev in the background', again.href]]);
+    // Removed there: the port here closes once it hears so (it tries again in a second), not a minute later.
+    hub.revoke(device);
+    await until(() => here.status().computers[0]?.state === 'unpaired', 5_000);
+    expect(await refusal(Number(again.port))).toBe('ECONNREFUSED');
     here.forget(id);
-    await expect.poll(() => refusal(Number(again.port))).toBe('ECONNREFUSED');
   });
 
   it('lets a computer with Full access stage and revert files the change list has, and commit what is staged (#551)', async () => {
@@ -1455,7 +1503,8 @@ describe('Remote hub', () => {
     // Sessions only: no list, no terminal, no stream, and nothing told.
     await expect(here.listTerminals(id)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(here.openTerminal(id, SESSION, 80, 24)).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    await expect(here.endTerminal(id, mine.id, 'close')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    for (const how of ['stop', 'close'] as const) await expect(here.endTerminal(id, mine.id, how)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(here.restartTerminal(id, mine.id)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(here.terminals.attach(key(mine.id), one)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(changes()).toEqual([]);
 
@@ -1465,8 +1514,10 @@ describe('Remote hub', () => {
     expect((await here.listTerminals(id)).map((t) => [t.id, t.sessionId])).toEqual([[key(mine.id), `remote:${id}:${SESSION}`]]);
     for (const other of [hidden, own]) {
       await expect(here.terminals.attach(key(other.id), one)).rejects.toMatchObject({ code: 'NOT_FOUND' });
-      await expect(here.endTerminal(id, other.id, 'close')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      for (const how of ['stop', 'close'] as const) await expect(here.endTerminal(id, other.id, how)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      await expect(here.restartTerminal(id, other.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     }
+    expect(stopped).toEqual([]);
     await expect(here.openTerminal(id, HIDDEN, 80, 24)).rejects.toMatchObject({ code: 'NOT_FOUND' });
 
     const opened = await here.openTerminal(id, SESSION, 100, 30);
@@ -1533,6 +1584,7 @@ describe('Remote hub', () => {
     const window = { emit: (() => {}) as never, onDispose: () => {} };
     const key = `remote:${id}:t`;
     await here.terminals.attach(key, window);
+    here.update(id, { opensServers: true });
     const local = new URL((await here.forward(id, SESSION))[0]!.localUrl!);
     const ws = new WebSocket(`ws://${local.host}/`);
     let closed = false;
@@ -1570,6 +1622,149 @@ describe('Remote hub', () => {
     archived.delete(cleared);
     hub.sessionsChanged();
     await until(() => left().at(-1) === 1);
+  });
+
+  it('ends a terminal’s stream when it closes, keeps its terminals through /clear but never a hidden session’s, and starts only a shell, never a third computer’s (#551)', async () => {
+    let remoteHub: RemoteHub | undefined;
+    const manager = new TerminalManager({
+      spawn: async () => () => ({ pid: 999_995_000, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write: () => {}, resize: () => {}, kill() {} }),
+      env: async () => ({ PATH: '', SHELL: '/bin/sh' }),
+      claudePath: async () => undefined,
+      onData: () => {},
+      onChange: () => remoteHub?.terminalsChanged(),
+      log: () => {},
+    });
+    cleanups.push(() => manager.closeAll());
+    const shell = (sessionId: string | null) => manager.open({ sessionId, cwd: tmpdir(), kind: 'shell', cols: 80, rows: 24, fork: false });
+    // Some of them are a Claude terminal (Resume in terminal), another agent's CLI (an action without an id) or a project action.
+    const kinds = new Map<string, Pick<TerminalInfo, 'kind' | 'actionId'>>();
+    let lists = 0;
+    const opened: string[] = [];
+    const failing = new Set<string>();
+    const fails = (id: string) => {
+      if (failing.has(id)) throw new RpcError('TERMINAL_FAILED', 'No');
+    };
+    const terminals: SharedTerminals = {
+      list: () => (lists++, manager.list().map((t) => ({ ...t, ...kinds.get(t.id) }))),
+      open: async (sessionId) => (opened.push(sessionId), shell(sessionId)),
+      restart: (id) => manager.restart(id),
+      stop: async (id) => fails(id),
+      close: async (id) => (fails(id), manager.close(id)),
+      replay: (id) => manager.replay(id),
+      watch: (id, listener) => manager.watch(id, listener),
+      write: (id, data) => manager.write(id, data),
+      resize: (id, cols, rows) => manager.resize(id, cols, rows),
+    };
+    const archived = new Set<string>();
+    const { hub, port, on, late, dir: logs } = await setup({ terminals, archived });
+    remoteHub = hub;
+    await on();
+    const events: Array<{ name: string; payload: unknown }> = [];
+    const { here, id, device } = await pairComputerHere(hub, port, (event) => events.push(event));
+    const changes = () => events.filter((e) => e.name === 'terminals.changed').map((e) => (e.payload as { terminals: TerminalInfo[] }).terminals.length);
+    const key = (terminalId: string) => `remote:${id}:${terminalId}`;
+    const window = () => ({ emit: (() => {}) as never, onDispose: () => {} });
+    const shows = (terminalKey: string, viewer: ReturnType<typeof window>) => {
+      try {
+        here.terminals.write(terminalKey, viewer, '');
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // Without a computer with Full access the list isn't even built.
+    const first = await shell(SESSION);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(lists).toBe(0);
+    hub.setAccess(device, 'full');
+
+    // Closed there: its stream ends, and so does the view here, which tries no more.
+    const one = window();
+    await here.terminals.attach(key(first.id), one);
+    manager.close(first.id);
+    await until(() => !shows(key(first.id), one));
+    await until(() => changes().at(-1) === 0);
+
+    // /clear, in the engine's order: the terminals move, then the new id is named. It is listed a moment later.
+    const second = await shell(SESSION);
+    await until(() => changes().at(-1) === 1);
+    const two = window();
+    await here.terminals.attach(key(second.id), two);
+    const cleared = '44444444-4444-4444-8444-444444444444';
+    const sent = changes().length;
+    manager.moveSession(SESSION, cleared);
+    hub.sessionIdChanged(SESSION, cleared);
+    await until(() => changes().length > sent);
+    // Never sent without them, also not by the list's timer.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(changes().slice(sent)).not.toContain(0);
+    expect(changes().at(-1)).toBe(1);
+    expect(shows(key(second.id), two)).toBe(true);
+    await here.terminals.attach(key(second.id), window());
+    late.push(summary(cleared, true));
+
+    // A hidden session's terminals stay hidden through its /clear.
+    const secret = await shell(HIDDEN);
+    const hiddenCleared = '55555555-5555-4555-8555-555555555555';
+    manager.moveSession(HIDDEN, hiddenCleared);
+    hub.sessionIdChanged(HIDDEN, hiddenCleared);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect((await here.listTerminals(id)).map((t) => t.id)).toEqual([key(second.id)]);
+    await expect(here.terminals.attach(key(secret.id), window())).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    // Only a shell or a project action starts again from afar, and what failed or was refused is not logged as done.
+    await expect(here.restartTerminal(id, second.id)).rejects.toThrow(/still running/);
+    for (const other of [{ kind: 'claude' }, { kind: 'claude', actionId: 'dev' }, { kind: 'action' }] as const) {
+      kinds.set(second.id, other);
+      await expect(here.restartTerminal(id, second.id)).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    }
+    kinds.set(second.id, { kind: 'action', actionId: 'dev' });
+    await expect(here.restartTerminal(id, second.id)).rejects.toThrow(/still running/);
+    kinds.clear();
+    failing.add(second.id);
+    for (const how of ['stop', 'close'] as const) await expect(here.endTerminal(id, second.id, how)).rejects.toMatchObject({ code: 'TERMINAL_FAILED' });
+    failing.clear();
+    expect(readFileSync(join(logs, 'remote.log'), 'utf8')).not.toMatch(/(restarted|stopped|closed) the terminal/);
+    // Nor a shell in a session of a third computer, even one in the list.
+    late.push(summary('remote:pc3:s9', true));
+    await expect(here.openTerminal(id, 'remote:pc3:s9', 80, 24)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(opened).toEqual([]);
+
+    // Full access gone, or the computer forgotten: the windows hear that none are left.
+    const told = changes().length;
+    hub.setAccess(device, 'sessions');
+    await until(() => changes().length > told && changes().at(-1) === 0);
+    hub.setAccess(device, 'full');
+    await until(() => here.status().computers[0]?.state === 'connected');
+    const before = changes().length;
+    here.forget(id);
+    expect(changes().slice(before)).toEqual([0]);
+  });
+
+  it('tells a computer its terminals are gone, also when it only asked for the list before (#551)', async () => {
+    const info = { id: 't', sessionId: SESSION, kind: 'shell', title: 'zsh', cwd: ROOT, pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: 1 } as TerminalInfo;
+    let shown: TerminalInfo[] = [];
+    const terminals = { list: () => shown, replay: () => ({ info, replay: '$ ' }), watch: () => () => {}, write: () => {}, resize: () => {} } as unknown as SharedTerminals;
+    const archived = new Set<string>();
+    const { hub, port, on } = await setup({ terminals, archived });
+    await on();
+    const events: Array<{ name: string; payload: unknown }> = [];
+    const { here, id, device } = await pairComputerHere(hub, port, (event) => events.push(event));
+    hub.setAccess(device, 'full');
+    const lists = () => events.filter((e) => e.name === 'terminals.changed').length;
+    // The list's own timer has run, and the last list sent is empty.
+    await until(() => !(hub as unknown as { changeTimer?: unknown }).changeTimer);
+    const sent = lists();
+    hub.terminalsChanged();
+    await until(() => lists() > sent);
+    // A terminal it then only asks for, as after a reconnect.
+    shown = [info];
+    expect(await here.listTerminals(id)).toHaveLength(1);
+    const before = events.length;
+    archived.add(SESSION);
+    hub.sessionsChanged();
+    await until(() => events.slice(before).some((e) => e.name === 'terminals.changed' && (e.payload as { terminals: TerminalInfo[] }).terminals.length === 0));
   });
 
   it('takes a message from an agent there for a session it started here, at the Message level only (#419)', async () => {

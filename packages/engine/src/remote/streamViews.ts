@@ -21,8 +21,8 @@ export interface StreamViewsOptions {
   retryMs?: number;
 }
 
-/** That computer said no for good: what it showed or its session is gone, Full access is, or it doesn't know the request. */
-export const ENDED = new Set(['NOT_FOUND', 'FORBIDDEN', 'INVALID_PARAMS']);
+/** That computer said no for good: what it showed or its session is gone, Full access is, it doesn't know the request, or it sends what this version can't read. */
+export const ENDED = new Set(['NOT_FOUND', 'FORBIDDEN', 'INVALID_PARAMS', 'UNREADABLE']);
 
 /** What this computer's windows show of other computers over a stream each (#551), by `remote:<computer>:<id there>`. */
 export class StreamViews {
@@ -79,7 +79,7 @@ export class StreamViews {
   }
 }
 
-function close(view: View): void {
+export function close(view: View): void {
   view.closed = true;
   view.wake?.();
   view.stream?.destroy();

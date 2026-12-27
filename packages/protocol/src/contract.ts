@@ -2334,6 +2334,8 @@ export const contract = {
     'computers.cancelPairing': { params: z.object({}), result: z.object({}) },
     /** Forgets a paired computer here (that computer still lists this one until you revoke it there). */
     'computers.forget': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
+    /** Takes back Always allow for agents' starts in a project (its folder here) on a paired computer: the next one asks again. */
+    'computers.askStartsAgain': { params: z.object({ id: z.string().min(1).max(100), root: z.string().min(1).max(4096) }), result: z.object({}) },
     /** Asks each connected computer again what it allows agents here and its own agents (Settings › Remote opened, #419). */
     'computers.refreshPeers': { params: z.object({}), result: z.object({}) },
     /** Asks a paired computer to pair with this one too, so its agents can reach this one (#419); Allow is clicked here. */
@@ -2343,7 +2345,7 @@ export const contract = {
      * computer keeps its own name). An empty `name` goes back to what it calls itself; a field left out stays.
      */
     'computers.update': {
-      params: z.object({ id: z.string().min(1).max(100), name: ComputerNameSchema.optional(), color: ComputerColorSchema.optional(), notify: ComputerNotifySchema.optional(), agents: z.enum(AGENT_LEVELS).optional() }),
+      params: z.object({ id: z.string().min(1).max(100), name: ComputerNameSchema.optional(), color: ComputerColorSchema.optional(), notify: ComputerNotifySchema.optional(), agents: z.enum(AGENT_LEVELS).optional(), opensServers: z.boolean().optional() }),
       result: z.object({}),
     },
     /**

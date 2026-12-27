@@ -1747,11 +1747,28 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (session_id, device_key)
   );
   `,
-  // v124: what a paired computer may do here (#551): `sessions` as before, or `full`. A new pairing is a new row, so it starts there.
+  // v124: Always allow on an agent's start_session card for another computer: per paired computer (its
+  // `remote_computers` id) and project here, starts go without a card while it matches the same project there
+  // (`remote_project_id`, its id there) (`StartAllows`). Your choice: keep it.
+  `
+  CREATE TABLE remote_start_allows (
+    computer_id       TEXT NOT NULL,
+    project_root      TEXT NOT NULL,
+    remote_project_id TEXT NOT NULL,
+    project_name      TEXT NOT NULL,
+    allowed_at   INTEGER NOT NULL,
+    PRIMARY KEY (computer_id, project_root)
+  );
+  `,
+  // v125: what a paired computer may do here (#551): `sessions` as before, or `full`. Every new pairing starts there (`RemoteHub`, `onPaired`).
   `
   ALTER TABLE remote_devices ADD COLUMN access TEXT NOT NULL DEFAULT 'sessions';
   `,
-  // v125: whether a computer with Full access also sees the pages agents open here (#551). A new pairing starts without.
+  // v126: whether dev servers of a paired computer's sessions may open on this one, asked once (`ComputerHub.forward`, #551).
+  `
+  ALTER TABLE remote_computers ADD COLUMN opens_servers INTEGER NOT NULL DEFAULT 0;
+  `,
+  // v127: whether a computer with Full access also sees the pages agents open here (#551). A new pairing starts without.
   `
   ALTER TABLE remote_devices ADD COLUMN browser INTEGER NOT NULL DEFAULT 0;
   `,
