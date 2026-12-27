@@ -7967,14 +7967,16 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   // 3d. Someone else's session, sent a message from here, is mine: it stays when the computer goes back to Mine.
   const theirs = `[...document.querySelectorAll(${JSON.stringify(row)})].find((r) => r.innerText.includes('Explain the tile renderer'))`;
   // An old session, and the list is virtualised: with more sessions above it, as late in a full run, it has to be scrolled to.
-  const scrollToTheirs = async () => {
-    await js("document.querySelector('[data-session-list]').scrollTop = 0");
-    for (let i = 0; i < 12 && !(await js(`Boolean(${theirs})`)); i++) {
-      await js("document.querySelector('[data-session-list]').scrollTop += 200");
+  /** Finds the row and runs `act` on it in one go: the list moves it as it is read, sent to and added. */
+  const onTheirs = async (act: string) => {
+    for (let i = 0; i < 24; i++) {
+      if (await js(`(() => { const row = ${theirs}; if (row) { ${act} } return Boolean(row); })()`)) return true;
+      await js("(() => { const list = document.querySelector('[data-session-list]'); const end = list.scrollTop + list.clientHeight >= list.scrollHeight - 1; list.scrollTop = end ? 0 : list.scrollTop + 200; })()");
       await settle(win);
     }
+    return false;
   };
-  await scrollToTheirs();
+  await onTheirs('');
   if (!(await waitInPage(win, `Boolean(${theirs}?.querySelector('[data-row-started-by="other"]'))`, 5_000))) return 'the other computer’s own session does not say who started it';
   await js(`${theirs}.click()`);
   if (!(await waitInPage(win, "document.querySelector('[data-remote-composer] [data-computer-composer]') && !document.querySelector('[data-remote-composer] [data-computer-composer]').disabled", 5_000))) return 'someone else’s session on the other computer has no message box';
@@ -7994,9 +7996,8 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, sent, 5_000))) return 'the message sent to the other computer does not show in its conversation';
     openSession(smokeSessionId);
     if (!(await waitInPage(win, "!document.querySelector('[data-remote-session]')", 5_000))) return 'a session here did not open over the remote one';
-    await scrollToTheirs();
     await js(`window.__kept = { sent: false, loading: false }; window.__keptWatch = new MutationObserver(() => { window.__kept.sent ||= ${sent}; window.__kept.loading ||= Boolean(document.querySelector('[data-remote-loading]')); }); window.__keptWatch.observe(document.body, { childList: true, subtree: true }); true`);
-    await js(`${theirs}.click()`);
+    await onTheirs('row.click();');
     const answered = await waitInPage(win, `window.__kept.sent && Boolean(${talk}?.querySelector('[data-message-key]')) && !${sent}`, 5_000);
     const kept = (await js('window.__keptWatch.disconnect(); window.__kept')) as { sent: boolean; loading: boolean };
     if (kept.loading || !kept.sent) return 'a remote session opened again loads its conversation instead of showing what this window kept';
@@ -8006,9 +8007,7 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   }
   // Remove from my sessions, then Add to my sessions, from its menu: it says who started it again, then Me.
   const theirsMenu = async (entry: string) => {
-    // Its row moves in the list as it is read, sent to and added.
-    if (!(await js(`Boolean(${theirs})`))) await scrollToTheirs();
-    await js(`(() => { const row = ${theirs}; const r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 })); })()`);
+    await onTheirs("const r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 }));");
     if (!(await waitInPage(win, `document.querySelector('[role=menu] ${entry}')`, 3_000))) return false;
     await click(`[role=menu] ${entry}`);
     return true;
