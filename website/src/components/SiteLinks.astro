@@ -1,0 +1,71 @@
+---
+/** The site's main links: in a row in the header, or as a list (with Download) at the top of the phone menu. */
+import { currentOf, DOWNLOAD, siteLinks } from '../lib/siteNav.ts';
+
+interface Props {
+  layout: 'row' | 'menu';
+}
+const { layout } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const id = Astro.locals.starlightRoute.id;
+const href = (to: string) => (to.startsWith('/') ? `${base}${to}` : to);
+---
+
+<ul class:list={['sb-site-links', layout]} role="list">
+  {siteLinks.map((link) => <li><a href={href(link.href)} aria-current={currentOf(link, id)}>{link.label}</a></li>)}
+  {layout === 'menu' && <li><a class="sb-button primary" href={DOWNLOAD}>Download</a></li>}
+</ul>
+
+<style>
+  .sb-site-links {
+    display: flex;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  a:not(.sb-button) {
+    display: block;
+    border-radius: var(--sb-radius-control);
+    font-size: var(--sb-text-ui);
+    font-weight: 500;
+    color: var(--sb-muted);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  a:not(.sb-button):hover {
+    color: var(--sb-text);
+  }
+  a[aria-current] {
+    color: var(--sb-text);
+    font-weight: 600;
+  }
+  .row {
+    align-items: center;
+    gap: 0.15rem;
+  }
+  .row a {
+    padding: 0.4rem 0.6rem;
+  }
+  .row a:hover {
+    background: color-mix(in srgb, var(--sb-text) 6%, transparent);
+  }
+  .row a[aria-current] {
+    background: var(--sb-selected);
+  }
+  .menu {
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .menu a:not(.sb-button) {
+    padding: 0.7rem 0.75rem;
+    font-size: var(--sb-text-body);
+    color: var(--sb-text);
+  }
+  .menu a[aria-current] {
+    background: var(--sb-selected);
+  }
+  .menu .sb-button {
+    margin-top: 0.5rem;
+    height: 2.75rem;
+  }
+</style>

@@ -19,6 +19,8 @@ export interface PairedComputer {
   color: ComputerColor;
   /** Which of its notifications show here (`all` until you pick another). */
   notify: ComputerNotify;
+  /** You allowed its sessions' dev servers to open on this computer. */
+  opensServers: boolean;
 }
 
 /** The name a computer shows here: the one you gave it, else its own. */
@@ -34,6 +36,7 @@ interface Row {
   label: string | null;
   color: string | null;
   notify: string | null;
+  opens_servers: number;
 }
 
 /**
@@ -41,7 +44,7 @@ interface Row {
  * device key is in the system's keychain, so a copy of the database connects to nothing.
  */
 export class ComputerStore {
-  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'replace' | 'address' | 'name' | 'label' | 'color' | 'notify' | 'remove' | 'mine' | 'hasMine' | 'addMine' | 'trimMine' | 'removeMine' | 'dropMine', StatementSync>;
+  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'replace' | 'address' | 'name' | 'label' | 'color' | 'notify' | 'opensServers' | 'remove' | 'mine' | 'hasMine' | 'addMine' | 'trimMine' | 'removeMine' | 'dropMine', StatementSync>;
 
   constructor(
     db: DatabaseSync,
@@ -57,6 +60,7 @@ export class ComputerStore {
       label: db.prepare('UPDATE remote_computers SET label = ? WHERE id = ?'),
       color: db.prepare('UPDATE remote_computers SET color = ? WHERE id = ?'),
       notify: db.prepare('UPDATE remote_computers SET notify = ? WHERE id = ?'),
+      opensServers: db.prepare('UPDATE remote_computers SET opens_servers = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM remote_computers WHERE id = ?'),
       hasMine: db.prepare('SELECT 1 FROM remote_started_sessions WHERE computer_id = ? AND session_id = ?'),
       mine: db.prepare('SELECT session_id FROM remote_started_sessions WHERE computer_id = ? ORDER BY started_at, rowid'),
@@ -80,17 +84,17 @@ export class ComputerStore {
     return row ? toComputer(row) : null;
   }
 
-  /** Stores a computer after it allowed this one. Pairing again with one already here keeps its id, name, colour and notifications. */
-  add(computer: Omit<PairedComputer, 'id' | 'pairedAt' | 'label' | 'color' | 'notify'>): PairedComputer {
+  /** Stores a computer after it allowed this one. Pairing again with one already here keeps its id and what you set for it here. */
+  add(computer: Omit<PairedComputer, 'id' | 'pairedAt' | 'label' | 'color' | 'notify' | 'opensServers'>): PairedComputer {
     const at = this.now();
     const existing = this.find(computer.enginePublicKey);
     if (existing) {
       this.statements.replace.run(computer.name, computer.address, computer.deviceId, at, existing.id);
-      return { ...computer, id: existing.id, pairedAt: at, label: existing.label, color: existing.color, notify: existing.notify };
+      return { ...computer, id: existing.id, pairedAt: at, label: existing.label, color: existing.color, notify: existing.notify, opensServers: existing.opensServers };
     }
     const id = randomUUID();
     this.statements.insert.run(id, computer.name, toBase64Url(computer.enginePublicKey), computer.address, computer.deviceId, at);
-    return { ...computer, id, pairedAt: at, label: null, color: 'violet', notify: 'all' };
+    return { ...computer, id, pairedAt: at, label: null, color: 'violet', notify: 'all', opensServers: false };
   }
 
   setAddress(id: string, address: string): void {
@@ -112,6 +116,10 @@ export class ComputerStore {
 
   setNotify(id: string, notify: ComputerNotify): void {
     this.statements.notify.run(notify === 'all' ? null : notify, id);
+  }
+
+  setOpensServers(id: string, allowed: boolean): void {
+    this.statements.opensServers.run(allowed ? 1 : 0, id);
   }
 
   /**
@@ -147,7 +155,7 @@ export class ComputerStore {
 function toComputer(row: Row): PairedComputer | null {
   const enginePublicKey = fromBase64Url(row.engine_key);
   if (!enginePublicKey) return null;
-  return { id: row.id, name: row.name, enginePublicKey, address: row.address, deviceId: row.device_id, pairedAt: row.paired_at, label: row.label || null, color: toColor(row.color), notify: toNotify(row.notify) };
+  return { id: row.id, name: row.name, enginePublicKey, address: row.address, deviceId: row.device_id, pairedAt: row.paired_at, label: row.label || null, color: toColor(row.color), notify: toNotify(row.notify), opensServers: row.opens_servers === 1 };
 }
 
 // A colour a newer version saved, which this one doesn't know, shows as the default.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpCircle, Bell, BellDot, BellOff, BellRing, Bot, ChevronDown, Link2, LoaderCircle, Monitor, MoreHorizontal, Pencil, RefreshCw, RotateCw } from 'lucide-react';
+import { ArrowUpCircle, Bell, BellDot, BellOff, BellRing, Bot, ChevronDown, Link2, LoaderCircle, Monitor, MoreHorizontal, Pencil, RefreshCw, RotateCw, X } from 'lucide-react';
 import { AGENT_LEVELS, COMPUTER_COLORS, COMPUTER_NOTIFY, type AgentLevel, type Computer, type ComputerColor, type ComputerNotify, type Contract, type RemoteSessions, type RpcClient } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
 import { useRemote } from '../../state/remoteStore.ts';
@@ -274,7 +274,7 @@ export function ComputerRow({
           />
         </span>
       </div>
-      <AccessRow device={device} name={name} gives={computer.access} showsPages={computer.browser} client={client} onError={onError} />
+      <AccessRow device={device} name={name} gives={computer.access} showsPages={computer.browser} client={client} otherAsks={removing} onAsk={() => setRemoving(false)} onError={onError} />
       <div className="grid gap-1 px-4 pb-2.5 pl-11 text-meta text-muted" data-computer-access>
         <AccessLine label={`Agents here on ${name}`} theirs={computer.peer ? `${name} allows: ${AGENT_LEVEL_LABEL[computer.peer.in]}${stale}` : null} applied={applies(agents, computer.peer?.in)} mine={agents}>
           <Button
@@ -296,6 +296,43 @@ export function ComputerRow({
             <ChevronDown size={11} aria-hidden className="text-faint" />
           </Button>
         </AccessLine>
+        {/* Always allow on an agent's start card: starts in these projects there go without one, until you take it back. */}
+        {computer.startsAllowed && computer.startsAllowed.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5" data-computer-starts-allowed>
+            <span className="w-40 shrink-0 text-text/85 @max-[640px]:w-auto">Starts without asking</span>
+            {computer.startsAllowed.map((allow) => (
+              <Button
+                key={allow.root}
+                size="sm"
+                variant="quiet"
+                icon={<X size={12} aria-hidden />}
+                aria-label={`Ask again before agents start sessions in ${allow.name} on ${name}`}
+                data-tooltip={`Ask again before agents start sessions in ${allow.name} on ${name} (${allow.root} here)`}
+                onClick={() => void client.call('computers.askStartsAgain', { id: computer.id, root: allow.root }).catch((e: Error) => onError(e.message))}
+                data-computer-start-allowed={allow.root}
+              >
+                {allow.name}
+              </Button>
+            ))}
+          </div>
+        )}
+        {/* Asked once at the first dev server of a session there: they open here until you take it back. */}
+        {computer.opensServers && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="w-40 shrink-0 text-text/85 @max-[640px]:w-auto">Its dev servers here</span>
+            <Button
+              size="sm"
+              variant="quiet"
+              icon={<X size={12} aria-hidden />}
+              aria-label={`Ask again before dev servers from ${name} open on this computer`}
+              data-tooltip={`Close its ports here, and ask again before dev servers from ${name} open on this computer`}
+              onClick={() => void client.call('computers.update', { id: computer.id, opensServers: false }).catch((e: Error) => onError(e.message))}
+              data-computer-opens-servers
+            >
+              Allowed
+            </Button>
+          </div>
+        )}
         {incoming.kind === 'joined' && device?.agents ? (
           <AccessLine label={`Agents on ${name} here`} theirs={computer.peer?.out ? `${name} lets its agents: ${AGENT_LEVEL_LABEL[computer.peer.out]}${stale}` : null} applied={applies(device.agents.level, computer.peer?.out)} mine={device.agents.level}>
             <Button
