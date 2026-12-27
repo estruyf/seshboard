@@ -3,7 +3,7 @@ import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestr
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
-import { agentName, apiRetryLine, textAfterSend, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
+import { agentName, apiRetryLine, heldMessages, textAfterSend, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { draftAfterSend, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
@@ -84,7 +84,8 @@ import { ComputerPrompt } from './ComputerPrompt.tsx';
 import { CompanionCardView } from '../companions/CompanionCardView.tsx';
 import { cardCompanionOf, RemoteCardHandlers, useRemoteCompanionCards, useRemoteCompanionOf } from './RemoteCompanionCards.tsx';
 import { withCompanionCards } from './remoteCardRows.ts';
-import { applyStream, applyUpdate, awayBanner, inBackground, NOT_STREAMING, prependMessages, remoteDisplay, remoteItems, toolsSummary, type RemoteTool, type Streaming } from './computerSessions.ts';
+import { appendMessages, applyStream, applyUpdate, awayBanner, inBackground, NOT_STREAMING, prependMessages, remoteDisplay, remoteItems, toolsSummary, type RemoteTool, type Streaming } from './computerSessions.ts';
+import { keepTranscript, keptTranscript } from './keptTranscripts.ts';
 import { RemoteAttachButton, RemoteAttachmentList, useRemoteAttachments } from './RemoteAttachments.tsx';
 import { useRemoteOptions } from './RemoteChips.tsx';
 import { remoteModelChoice, remoteModelLabel, remoteTakesEffort } from './remoteNewSession.ts';
@@ -186,10 +187,14 @@ function useNow(active: boolean): number {
  * (`pane`): dragged by its title, beside local ones and other remote ones.
  */
 export function RemoteSessionView({ client, computer, session, prompts, pane }: { client: RpcClient<Contract>; computer: Computer; session: RemoteSession; prompts: RemotePrompt[]; pane: PaneProps }) {
-  const [messages, setMessages] = useState<RemoteMessage[]>([]);
-  const [hasMore, setHasMore] = useState(false);
+  // What it showed when you left it, at once; the watch below then adds only what came since.
+  const [kept] = useState(() => keptTranscript(computer.id, session.id));
+  const [messages, setMessages] = useState<RemoteMessage[]>(kept?.messages ?? []);
+  const [hasMore, setHasMore] = useState(kept?.hasMore ?? false);
   const [error, setError] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(kept !== null);
+  const shown = useRef({ messages, hasMore });
+  shown.current = { messages, hasMore };
   const [streaming, setStreaming] = useState<Streaming>(NOT_STREAMING);
   /** Its Up next and how it stands with its usage limit, kept up to date by the watch below. */
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
@@ -221,16 +226,27 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const rowId = remoteRowId({ computerId: id, sessionId: session.id });
   const handle = paneHandle(pane);
 
+  useEffect(() => () => keepTranscript(id, session.id, shown.current), [id, session.id]);
+
   useEffect(() => {
     if (!connected) return;
     let current = true;
+    /** An update came: the watch starts with all that is new, so a page landing after it has nothing to add. */
+    let updated = false;
+    const held = heldMessages(shown.current.messages);
     setError(null);
     setStreaming(NOT_STREAMING);
     setQueue([]);
     setLimit(null);
     setCatchUp(null);
     const offs = [
-      onComputerEvent(client, id, 'transcript.updated', (update) => update.sessionId === session.id && setMessages((m) => applyUpdate(m, update))),
+      onComputerEvent(client, id, 'transcript.updated', (update) => {
+        if (update.sessionId !== session.id) return;
+        updated = true;
+        if (update.mode === 'replace') setHasMore(update.hasMore ?? false);
+        setMessages((m) => applyUpdate(m, update));
+        setLoaded(true);
+      }),
       onComputerEvent(client, id, 'upNext.changed', (event) => event.sessionId === session.id && setQueue(event.queue)),
       onComputerEvent(client, id, 'midTurnReplies.changed', (event) => event.sessionId === session.id && useMidTurnReplies.getState().set(rowId, event.replies)),
       onComputerEvent(client, id, 'limits.changed', (event) => event.sessionId === session.id && setLimit(event.limit)),
@@ -239,18 +255,19 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       // Ask's answers, into the panel keyed by this row.
       onComputerEvent(client, id, 'session.ask', (event) => event.sessionId === session.id && useAsk.getState().receive({ ...event, sessionId: rowId })),
     ];
-    void callComputer(client, id, 'transcript.get', { sessionId: session.id, limit: PAGE }).then(
+    void callComputer(client, id, 'transcript.get', { sessionId: session.id, limit: PAGE, ...(held ? { after: held.last } : {}) }).then(
       (page) => {
-        if (!current) return;
-        atBottom.current = true;
-        setMessages(page.messages);
-        setHasMore(page.hasMore);
+        if (!current || updated) return;
+        const fresh = page.reset || !held;
+        if (fresh) atBottom.current = true;
+        setMessages((m) => (fresh ? page.messages : appendMessages(m, page.messages)));
+        if (fresh) setHasMore(page.hasMore);
         setLoaded(true);
       },
       (e: Error) => current && setError(e.message),
     );
     void callComputer(client, id, 'catchup.get', { sessionId: session.id }).then((r) => current && setCatchUp(r.catchUp), () => {});
-    void callComputer(client, id, 'transcript.watch', { sessionId: session.id }).catch(() => {});
+    void callComputer(client, id, 'transcript.watch', { sessionId: session.id, ...(held ? { held } : {}) }).catch(() => {});
     return () => {
       current = false;
       offs.forEach((off) => off());

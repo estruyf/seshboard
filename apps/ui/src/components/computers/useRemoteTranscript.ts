@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Contract, RemoteMessage, RpcClient } from '@seshboard/protocol/client';
+import { heldMessages, type Contract, type RemoteMessage, type RpcClient } from '@seshboard/protocol/client';
 import { callComputer, onComputerEvent } from './callComputer.ts';
 import { applyUpdate, appendMessages, prependMessages } from './computerSessions.ts';
+import { keepTranscript, keptTranscript } from './keptTranscripts.ts';
 
 /** How many messages a read asks for at a time, as the remote session's page does. */
 const PAGE = 100;
@@ -31,6 +32,8 @@ export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { c
   const sessionId = ref?.sessionId ?? null;
   const latest = useRef<RemoteMessage[]>([]);
   latest.current = messages;
+  const more = useRef(false);
+  more.current = hasMore;
 
   useEffect(() => {
     if (!client || !computerId || !sessionId) {
@@ -38,19 +41,29 @@ export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { c
       return;
     }
     let current = true;
-    setMessages([]);
-    setHasMore(false);
+    /** An update came: the watch starts with all that is new, so a page landing after it has nothing to add. */
+    let updated = false;
+    // What it showed when you left it, at once; what came since is added to it.
+    const kept = keptTranscript(computerId, sessionId);
+    const held = heldMessages(kept?.messages ?? []);
+    setMessages(kept?.messages ?? []);
+    setHasMore(kept?.hasMore ?? false);
     setError(null);
-    setStatus('loading');
+    setStatus(kept ? 'ready' : 'loading');
     const off = onComputerEvent(client, computerId, 'transcript.updated', (update) => {
-      if (current && update.sessionId === sessionId) setMessages((m) => applyUpdate(m, update));
+      if (!current || update.sessionId !== sessionId) return;
+      updated = true;
+      if (update.mode === 'replace') setHasMore(update.hasMore ?? false);
+      setMessages((m) => applyUpdate(m, update));
     });
-    void callComputer(client, computerId, 'transcript.get', { sessionId, limit: PAGE }).then(
+    void callComputer(client, computerId, 'transcript.get', { sessionId, limit: PAGE, ...(held ? { after: held.last } : {}) }).then(
       (page) => {
         if (!current) return;
-        setMessages(page.messages);
-        setHasMore(page.hasMore);
         setStatus('ready');
+        if (updated) return;
+        const fresh = page.reset || !held;
+        setMessages((m) => (fresh ? page.messages : appendMessages(m, page.messages)));
+        if (fresh) setHasMore(page.hasMore);
       },
       (e: Error & { code?: string }) => {
         if (!current) return;
@@ -59,10 +72,11 @@ export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { c
       },
     );
     // A companion on that computer needs the connection's one watch for its chat and relays.
-    if (watch) void callComputer(client, computerId, 'transcript.watch', { sessionId }).catch(() => {});
+    if (watch) void callComputer(client, computerId, 'transcript.watch', { sessionId, ...(held ? { held } : {}) }).catch(() => {});
     return () => {
       current = false;
       off();
+      keepTranscript(computerId, sessionId, { messages: latest.current, hasMore: more.current });
       if (watch) void callComputer(client, computerId, 'transcript.unwatch', { sessionId }).catch(() => {});
     };
   }, [client, computerId, sessionId, watch]);

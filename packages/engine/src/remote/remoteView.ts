@@ -51,6 +51,7 @@ import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenu
   VISUAL_TOOL,
   doneAtOf,
   followUpOf,
+  type RemoteHeldMessages,
   type SessionSummary,
 } from '@seshboard/protocol';
 import { companionSessions, doneSessions, promptsFor, sessionsFor, type SessionSources } from '../companion/companionSessions.ts';
@@ -613,6 +614,24 @@ export function leaveOutVisuals(messages: RemoteMessage[], max = REMOTE_VISUALS_
     out[i] = { ...message, blocks };
   }
   return out;
+}
+
+/** The most characters of messages one `transcript.updated` carries, under the 8 MB line (`MAX_LINE_BYTES`) past which the other side hangs up. */
+export const REMOTE_UPDATE_MAX = 6_000_000;
+
+/** The newest messages that fit in `max` characters as JSON: all of them for nearly every session. */
+export function newestThatFit(messages: RemoteMessage[], max = REMOTE_UPDATE_MAX): RemoteMessage[] {
+  let room = max;
+  let start = messages.length;
+  while (start > 0 && (room -= JSON.stringify(messages[start - 1]).length + 1) >= 0) start--;
+  return start === 0 ? messages : messages.slice(start);
+}
+
+/** What came after the messages the other side holds; null when they aren't in the transcript as one run any more (a rewind, a notice put in between). */
+export function afterHeld<T extends { uuid: string }>(messages: readonly T[], held: RemoteHeldMessages): T[] | null {
+  const first = messages.findIndex((m) => m.uuid === held.first);
+  const end = first + held.count;
+  return first !== -1 && messages[end - 1]?.uuid === held.last ? messages.slice(end) : null;
 }
 
 const tag = (text: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1]?.trim() ?? null;

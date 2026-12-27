@@ -558,10 +558,16 @@ export const RemoteMessage = z.object({
 });
 export type RemoteMessage = z.infer<typeof RemoteMessage>;
 
+/** The run of a transcript's messages the other side still has: its first and last message, and how many it is. */
+export const RemoteHeldMessages = z.object({ first: z.string().max(200), last: z.string().max(200), count: z.number().int().min(1) });
+export type RemoteHeldMessages = z.infer<typeof RemoteHeldMessages>;
+
 export const RemoteTranscriptUpdate = z.object({
   sessionId: z.string(),
   mode: z.enum(['append', 'replace']),
   messages: z.array(RemoteMessage),
+  /** On a `replace` that was too long to send whole: it has the newest messages, and `transcript.get` the ones before. */
+  hasMore: z.boolean().optional(),
 });
 export type RemoteTranscriptUpdate = z.infer<typeof RemoteTranscriptUpdate>;
 
@@ -852,8 +858,12 @@ export const remoteContract = {
       }),
       result: z.object({ messages: z.array(RemoteMessage), hasMore: z.boolean(), reset: z.boolean() }),
     },
-    /** From now on, `transcript.updated` for this session (one at a time per phone; watching another stops this one). */
-    'transcript.watch': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
+    /**
+     * From now on, `transcript.updated` for this session (one at a time per phone; watching another stops this one).
+     * It starts with the transcript, or with only what came after `held` while those messages are still in it as they
+     * were. An older computer ignores `held` and sends everything.
+     */
+    'transcript.watch': { params: z.object({ sessionId: SessionId, held: RemoteHeldMessages.optional() }), result: z.object({}) },
     'transcript.unwatch': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
     /**
      * A visual's call whole (`VISUAL_TOOL`), for one whose code a page or an update left out (`leaveOutVisuals`): a

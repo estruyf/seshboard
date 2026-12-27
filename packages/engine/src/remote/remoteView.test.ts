@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PIPELINES, defaultWork, checkRemoteSessions, RemoteSessions, type ApprovalCard, type ApprovalChoice, type NamedCompanion, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
-import { agentLinksOf, jobDoneAt, jobFollowUps, leaveOutVisuals, projectIdOf, providerModelLists, remoteArchived, remoteCompanions, remotePrompt, remoteMessage, remoteRuns, remoteSessions, REMOTE_SESSION_LIMIT, type LinkWithComputer } from './remoteView.ts';
+import { afterHeld, agentLinksOf, jobDoneAt, jobFollowUps, leaveOutVisuals, newestThatFit, projectIdOf, providerModelLists, remoteArchived, remoteCompanions, remotePrompt, remoteMessage, remoteRuns, remoteSessions, REMOTE_SESSION_LIMIT, type LinkWithComputer } from './remoteView.ts';
 
 const msg = (role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks']): TranscriptMessage => ({ uuid: 'm1', role, timestamp: 1, parentToolUseId: null, model: null, blocks });
 const user = (text: string) => remoteMessage(msg('user', [{ type: 'text', text }]));
@@ -33,6 +33,27 @@ describe('leaveOutVisuals', () => {
   it('leaves other calls alone', () => {
     const write = remoteMessage(msg('assistant', [{ type: 'tool_use', id: 'w', name: 'Write', input: { widget_code: 'x'.repeat(200) }, truncated: false }]));
     expect(leaveOutVisuals([write], 100)).toEqual([write]);
+  });
+});
+
+describe('a transcript update', () => {
+  const list = ['a', 'b', 'c', 'd'].map((uuid) => ({ ...user('x'.repeat(100)), uuid }));
+  const ids = (messages: { uuid: string }[] | null) => messages?.map((m) => m.uuid).join('') ?? null;
+
+  it('has the newest messages that fit, or all of them', () => {
+    const one = JSON.stringify(list[0]).length + 1;
+    expect(newestThatFit(list)).toBe(list);
+    expect(newestThatFit(list, 4 * one)).toBe(list);
+    expect(ids(newestThatFit(list, 4 * one - 1))).toBe('bcd');
+    expect(ids(newestThatFit(list, one))).toBe('d');
+  });
+
+  it('goes on after the messages held, only while they are still one run in it', () => {
+    expect(ids(afterHeld(list, { first: 'a', last: 'b', count: 2 }))).toBe('cd');
+    expect(ids(afterHeld(list, { first: 'b', last: 'd', count: 3 }))).toBe('');
+    expect(afterHeld(list, { first: 'a', last: 'c', count: 2 })).toBeNull();
+    expect(afterHeld(list, { first: 'z', last: 'b', count: 2 })).toBeNull();
+    expect(afterHeld(list, { first: 'c', last: 'z', count: 3 })).toBeNull();
   });
 });
 

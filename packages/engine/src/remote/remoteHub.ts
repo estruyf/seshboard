@@ -125,7 +125,7 @@ import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type Vapid
 import { SessionOrigins } from './sessionOrigins.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
-import { capDiff, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
+import { afterHeld, capDiff, lastSegment, leaveOutVisuals, newestThatFit, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
 
 const SETTINGS_KEY = 'remote.settings';
 /** The app's theme, kept so a phone that connects before a window opened gets it too. */
@@ -1532,17 +1532,25 @@ export class RemoteHub {
         const page = transcriptPage(await this.options.readTranscript(sessionId), { before, after, limit });
         return { ...page, messages: toRemote(sessionId, page.messages) };
       },
-      'transcript.watch': ({ sessionId }, phone) => {
+      'transcript.watch': ({ sessionId, held }, phone) => {
         this.checkSession(sessionId);
         if (this.watches.has(phone)) unwatch(phone);
         else phone.onDispose(() => unwatch(phone));
         // What this connection was sent, so a `splice` (which phones and other computers don't know) goes as the whole list.
         let shown: TranscriptMessage[] = [];
+        let first = true;
         const stop = this.options.watchTranscript(sessionId, (update) => {
           if (update.error) return;
           shown = update.mode === 'replace' ? update.messages : update.mode === 'splice' ? shown.slice(0, update.at ?? 0).concat(update.messages) : shown.concat(update.messages);
-          const mode = update.mode === 'append' ? 'append' : 'replace';
-          phone.emit('transcript.updated', { sessionId, mode, messages: toRemote(sessionId, mode === 'append' ? update.messages : shown) });
+          // The watch starts with the whole transcript: only what is new, when the other side kept the rest.
+          const fresh = first && held ? afterHeld(shown, held) : null;
+          first = false;
+          const append = update.mode === 'append' || fresh !== null;
+          const all = toRemote(sessionId, fresh ?? (append ? update.messages : shown));
+          const messages = newestThatFit(all);
+          const whole = messages.length === all.length;
+          // An append that doesn't fit would leave a gap: it starts the list again at its newest messages.
+          phone.emit('transcript.updated', { sessionId, mode: append && whole ? 'append' : 'replace', messages, ...(whole ? {} : { hasMore: true }) });
         });
         this.watches.set(phone, { sessionId, stop });
         phone.emit('upNext.changed', { sessionId, queue: this.options.upNext(sessionId) });

@@ -1,3 +1,5 @@
+import type { RemoteHeldMessages } from './remote.ts';
+
 /**
  * Remote's limits that the remote app needs as values too, without zod (see `remoteClient.ts`).
  *
@@ -303,3 +305,7 @@ export const REMOTE_FILE_PATHS = 100;
 
 /** The first version that can be updated from another computer (`REMOTE_FEATURE_UPDATE`), for "needs … or later". */
 export const REMOTE_UPDATE_SINCE = '1.3.0';
+
+/** What to say in `transcript.watch` about the messages kept here; undefined for none. */
+export const heldMessages = (messages: readonly { uuid: string }[]): RemoteHeldMessages | undefined =>
+  messages.length ? { first: messages[0]!.uuid, last: messages.at(-1)!.uuid, count: messages.length } : undefined;

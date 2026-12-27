@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
-import { agentName, apiRetryLine, blockedNotices, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_STOP_ON_DONE, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type PlainPlaces, type Effort, type RemoteModel, type RemotePermissionMode, type MidTurnReply, type QueuedMessage, type RemotePrompt, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { agentName, apiRetryLine, blockedNotices, heldMessages, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_STOP_ON_DONE, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type PlainPlaces, type Effort, type RemoteModel, type RemotePermissionMode, type MidTurnReply, type QueuedMessage, type RemotePrompt, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, doneQuestion, inBackground } from '../lib/background.ts';
 import { isAtEnd, scrolledUp } from '../lib/followEnd.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
@@ -274,36 +274,35 @@ export function SessionView({
   const fine = useFinePointer();
   // On an iPhone the view takes what the keyboard leaves, so the box stays above it (`lib/viewport.ts`).
   const frame = useVisualViewport(typing && !wide);
-  const lastUuid = useRef<string | undefined>(undefined);
-  lastUuid.current = messages.at(-1)?.uuid;
+  const latest = useRef(messages);
+  latest.current = messages;
 
   // Load (or resume) and watch whenever the connection is (re)made.
   useEffect(() => {
     if (!client) return;
     let live = true;
     /**
-     * The watch starts with the whole transcript (a `replace`), and the page asked for first can land after it: the
-     * page was read earlier, so it may miss what came since (your first message in a new session), and later updates
-     * only append. Once a replace is in, the page has nothing to add.
+     * The watch starts with the transcript (a `replace`, or what came after the messages still here), and the page
+     * asked for first can land after it: the page was read earlier, so it may miss what came since (your first message
+     * in a new session), and later updates only append. Once an update is in, the page has nothing to add.
      */
-    let whole = false;
-    const after = lastUuid.current;
+    let updated = false;
+    const held = heldMessages(latest.current);
+    const after = held?.last;
     void client
       .call('transcript.get', { sessionId, limit: PAGE, ...(after ? { after } : {}) })
       .then((page) => {
-        if (!live || whole) return;
+        if (!live || updated) return;
         setMessages((current) => (page.reset || !after ? page.messages : appendMessages(current, page.messages)));
         if (page.reset || !after) setHasMore(page.hasMore);
       })
       .catch((e: Error) => live && !lostConnection(e) && setError(e.message));
-    void client.call('transcript.watch', { sessionId }).catch(() => {});
+    void client.call('transcript.watch', { sessionId, ...(held ? { held } : {}) }).catch(() => {});
     const offs = [
       client.on('transcript.updated', (update) => {
         if (update.sessionId !== sessionId) return;
-        if (update.mode === 'replace') {
-          whole = true;
-          setHasMore(false);
-        }
+        updated = true;
+        if (update.mode === 'replace') setHasMore(update.hasMore ?? false);
         setMessages((current) => applyUpdate(current, update));
       }),
       client.on('session.stream', (delta) => delta.sessionId === sessionId && setStreaming((current) => applyStream(current, delta))),
