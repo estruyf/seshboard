@@ -128,6 +128,11 @@ describe('the remote contracts', () => {
     expect(Object.keys(remotePairContract.requests)).toEqual(['pair.request']);
   });
 
+  it('read a terminal of a kind a newer Seshboard has as a shell, so the rest still shows (#551)', () => {
+    const terminal = { id: 't', sessionId: 's', kind: 'notebook', title: 'zsh', cwd: '/', pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: 1, urls: [] };
+    expect(remoteContract.requests['terminals.list'].result.parse({ terminals: [terminal] }).terminals[0]!.kind).toBe('shell');
+    expect(remoteContract.events['terminals.changed'].parse({ terminals: [{ ...terminal, kind: 'claude' }] }).terminals[0]!.kind).toBe('claude');
+  });
   it('are not the app\'s contract', () => {
     expect(remoteContract.requests['session.send']).not.toBe(contract.requests['session.send']);
     expect(remoteContract.requests['session.create'].params.safeParse({ cwd: '/tmp', prompt: 'hi' }).success).toBe(false);

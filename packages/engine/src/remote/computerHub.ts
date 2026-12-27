@@ -223,6 +223,7 @@ export class ComputerHub {
     this.links.delete(id);
     this.forwards.end(id);
     this.terminals.end(id);
+    this.noTerminals(id);
     this.agentAccess.remove('out', id);
     this.readState.forget(id);
     if (this.store.remove(id)) this.changed();
@@ -325,6 +326,11 @@ export class ComputerHub {
     const { current } = link;
     if (current.kind === 'connected' && !current.features.includes(feature)) throw new RpcError('UNAVAILABLE', `Update Seshboard on ${this.nameOf(id)} to ${to}`);
     return link.call(method, params);
+  }
+
+  /** Its terminals are out of reach (Full access gone, or forgotten), and it no longer sends their list: the windows hear it from here. */
+  private noTerminals(id: string): void {
+    this.options.onEvent({ computerId: id, name: 'terminals.changed', payload: { terminals: [] } });
   }
 
   private linkOf(id: string): ComputerLink {
@@ -446,7 +452,10 @@ export class ComputerHub {
           }
           if (name === 'access.changed') {
             entry.access = (value as { access: ComputerAccess }).access;
-            if (entry.access !== 'full') this.forwards.end(computer.id);
+            if (entry.access !== 'full') {
+              this.forwards.end(computer.id);
+              this.noTerminals(computer.id);
+            }
             this.changed();
           }
           if (name === 'session.idChanged') {

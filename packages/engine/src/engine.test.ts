@@ -2957,6 +2957,12 @@ describe('a session whose folder was removed', () => {
     await expect(client.call('terminal.write', { id, data: 'x', whenReady: true })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     for (const method of ['terminal.restart', 'terminal.stop', 'terminal.close'] as const) await expect(client.call(method, { id })).rejects.toMatchObject(gone);
     await expect(client.call('computers.terminals', { computerId: 'pc' })).rejects.toMatchObject(gone);
+    // An id the windows take for one there, that doesn't read back as a key, never reaches a terminal here.
+    for (const bad of ['remote:pc:s1\n', 'remote:pc:s1 ', 'remote:pc:a\u2028b']) {
+      await expect(client.call('terminal.open', { sessionId: bad, kind: 'shell', cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+      for (const method of ['terminal.attach', 'terminal.restart', 'terminal.stop', 'terminal.close'] as const) await expect(client.call(method, { id: bad })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+      await expect(client.call('terminal.write', { id: bad, data: 'x' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    }
     // Leaving one that is gone is fine.
     await client.call('terminal.resize', { id, cols: 90, rows: 30 });
     await client.call('terminal.detach', { id });

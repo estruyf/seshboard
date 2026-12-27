@@ -214,14 +214,14 @@ describe('ComputerTerminals', () => {
     expect(characters).toBeLessThan((MAX_WAITING + 64_000) * ((Date.now() - started) / 50 + 2));
   });
 
-  it('keeps to one try at a time when what comes back is no terminal of a session', async () => {
+  it('stops trying when what comes back is no terminal of a session: it would come again', async () => {
     const { terminal, streams, state, views, viewer } = setup();
     await views.attach(KEY, viewer());
     terminal.info = { ...INFO, sessionId: null };
     streams[0]!.destroy();
-    await new Promise((r) => setTimeout(r, 250));
-    expect(state.opened).toBeGreaterThan(2);
-    expect(state.opened).toBeLessThan(15);
+    await until(() => state.opened === 2);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(state.opened).toBe(2);
   });
 
   it('stops trying when that computer says no, or the window no longer shows it', async () => {

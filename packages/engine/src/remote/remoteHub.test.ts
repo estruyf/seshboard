@@ -1174,6 +1174,103 @@ describe('Remote hub', () => {
     await until(() => left().at(-1) === 1);
   });
 
+  it('ends a terminal’s stream when it closes, keeps its terminals through /clear, and never starts Claude Code or a third computer’s shell (#551)', async () => {
+    let remoteHub: RemoteHub | undefined;
+    const manager = new TerminalManager({
+      spawn: async () => () => ({ pid: 999_995_000, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write: () => {}, resize: () => {}, kill() {} }),
+      env: async () => ({ PATH: '', SHELL: '/bin/sh' }),
+      claudePath: async () => undefined,
+      onData: () => {},
+      onChange: () => remoteHub?.terminalsChanged(),
+      log: () => {},
+    });
+    cleanups.push(() => manager.closeAll());
+    const shell = (sessionId: string | null) => manager.open({ sessionId, cwd: tmpdir(), kind: 'shell', cols: 80, rows: 24, fork: false });
+    let claudeId = '';
+    let lists = 0;
+    const opened: string[] = [];
+    const terminals: SharedTerminals = {
+      // One of them is a Claude terminal, as Resume in terminal opens.
+      list: () => (lists++, manager.list().map((t) => (t.id === claudeId ? { ...t, kind: 'claude' as const } : t))),
+      open: async (sessionId) => (opened.push(sessionId), shell(sessionId)),
+      restart: (id) => manager.restart(id),
+      stop: async () => {},
+      close: async (id) => manager.close(id),
+      replay: (id) => manager.replay(id),
+      watch: (id, listener) => manager.watch(id, listener),
+      write: (id, data) => manager.write(id, data),
+      resize: (id, cols, rows) => manager.resize(id, cols, rows),
+    };
+    const archived = new Set<string>();
+    const { hub, port, on, late, dir: logs } = await setup({ terminals, archived });
+    remoteHub = hub;
+    await on();
+    const events: Array<{ name: string; payload: unknown }> = [];
+    const { here, id, device } = await pairComputerHere(hub, port, (event) => events.push(event));
+    const changes = () => events.filter((e) => e.name === 'terminals.changed').map((e) => (e.payload as { terminals: TerminalInfo[] }).terminals.length);
+    const key = (terminalId: string) => `remote:${id}:${terminalId}`;
+    const window = () => ({ emit: (() => {}) as never, onDispose: () => {} });
+    const shows = (terminalKey: string, viewer: ReturnType<typeof window>) => {
+      try {
+        here.terminals.write(terminalKey, viewer, '');
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // Without a computer with Full access the list isn't even built.
+    const first = await shell(SESSION);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(lists).toBe(0);
+    hub.setAccess(device, 'full');
+
+    // Closed there: its stream ends, and so does the view here, which tries no more.
+    const one = window();
+    await here.terminals.attach(key(first.id), one);
+    manager.close(first.id);
+    await until(() => !shows(key(first.id), one));
+    await until(() => changes().at(-1) === 0);
+
+    // /clear, in the engine's order: the terminals move, then the new id is named. It is listed a moment later.
+    const second = await shell(SESSION);
+    await until(() => changes().at(-1) === 1);
+    const two = window();
+    await here.terminals.attach(key(second.id), two);
+    const cleared = '44444444-4444-4444-8444-444444444444';
+    const sent = changes().length;
+    archived.add(SESSION);
+    manager.moveSession(SESSION, cleared);
+    hub.sessionIdChanged(SESSION, cleared);
+    hub.sessionsChanged();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    // Never sent without them in between.
+    expect(changes().slice(sent)).not.toContain(0);
+    expect(changes().at(-1)).toBe(1);
+    expect(shows(key(second.id), two)).toBe(true);
+    await here.terminals.attach(key(second.id), window());
+    late.push(summary(cleared, true));
+
+    // Claude Code in a terminal is never started from afar, and nothing is logged for it.
+    claudeId = second.id;
+    await expect(here.restartTerminal(id, second.id)).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    expect(readFileSync(join(logs, 'remote.log'), 'utf8')).not.toMatch(/restarted the terminal/);
+    // Nor a shell in a session of a third computer, even one in the list.
+    late.push(summary('remote:pc3:s9', true));
+    await expect(here.openTerminal(id, 'remote:pc3:s9', 80, 24)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(opened).toEqual([]);
+
+    // Full access gone, or the computer forgotten: the windows hear that none are left.
+    const told = changes().length;
+    hub.setAccess(device, 'sessions');
+    await until(() => changes().length > told && changes().at(-1) === 0);
+    hub.setAccess(device, 'full');
+    await until(() => here.status().computers[0]?.state === 'connected');
+    const before = changes().length;
+    here.forget(id);
+    expect(changes().slice(before)).toEqual([0]);
+  });
+
   it('takes a message from an agent there for a session it started here, at the Message level only (#419)', async () => {
     const { hub, db, port, on, calls } = await setup();
     await on();

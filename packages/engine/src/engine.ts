@@ -302,7 +302,7 @@ import { readCiRuns, readPullRequests } from './companions/wakeEvents.ts';
 import { scanSkills, skillDirs } from './companions/sources.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
-import { terminalsHere } from './remote/computerTerminals.ts';
+import { terminalThere, terminalsHere } from './remote/computerTerminals.ts';
 import { SessionTools } from './sessionTools/sessionTools.ts';
 import { simpleCard } from './sessionTools/cards.ts';
 import { FileIndex } from './system/files.ts';
@@ -7741,7 +7741,7 @@ export function createEngine(options: EngineOptions): Engine {
       return { results };
     },
     'terminal.open': async (params) => {
-      const there = params.sessionId && parseRemoteKey(params.sessionId);
+      const there = params.sessionId && terminalThere(params.sessionId);
       if (there) {
         if (params.kind !== 'shell') throw new RpcError('INVALID_PARAMS', 'Only a shell opens on another computer');
         return requireComputers().openTerminal(there.computerId, there.sessionId, params.cols, params.rows);
@@ -7786,18 +7786,18 @@ export function createEngine(options: EngineOptions): Engine {
       return { fontFamily: fontFamilies[0] ?? null, fontFamilies, source: font?.source ?? null };
     },
     'terminal.attach': ({ id }, context) => {
-      if (parseRemoteKey(id)) return requireComputers().terminals.attach(id, context);
+      if (terminalThere(id)) return requireComputers().terminals.attach(id, context);
       const result = terminals.replay(id);
       viewTerminal(id, context, true);
       return result;
     },
     'terminal.detach': ({ id }, context) => {
-      if (parseRemoteKey(id)) computers?.terminals.detach(id, context);
+      if (terminalThere(id)) computers?.terminals.detach(id, context);
       else viewTerminal(id, context, false);
       return {};
     },
     'terminal.write': async ({ id, data, whenReady }, context) => {
-      if (parseRemoteKey(id)) {
+      if (terminalThere(id)) {
         if (whenReady) throw new RpcError('INVALID_PARAMS', 'A terminal on another computer can’t say when it is ready');
         requireComputers().terminals.write(id, context, data);
         return {};
@@ -7807,12 +7807,12 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'terminal.resize': ({ id, cols, rows }, context) => {
-      if (parseRemoteKey(id)) computers?.terminals.resize(id, context, cols, rows);
+      if (terminalThere(id)) computers?.terminals.resize(id, context, cols, rows);
       else terminals.resize(id, cols, rows);
       return {};
     },
     'terminal.close': async ({ id }) => {
-      const there = parseRemoteKey(id);
+      const there = terminalThere(id);
       if (there) {
         await requireComputers().endTerminal(there.computerId, there.sessionId, 'close');
         return {};
@@ -7825,7 +7825,7 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'terminal.stop': async ({ id }) => {
-      const there = parseRemoteKey(id);
+      const there = terminalThere(id);
       if (there) await requireComputers().endTerminal(there.computerId, there.sessionId, 'stop');
       else terminals.stop(id);
       return {};
@@ -8146,7 +8146,7 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'terminal.restart': async ({ id }) => {
-      const there = parseRemoteKey(id);
+      const there = terminalThere(id);
       if (there) return requireComputers().restartTerminal(there.computerId, there.sessionId);
       // An action is looked up again: it may have been edited, deleted or lost its approval since.
       const run = actionRuns.get(id);
