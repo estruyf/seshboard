@@ -99,6 +99,18 @@ describe('Noise handshakes', () => {
     expect(() => responderHandshake({ mode: 'connect', staticKey: engine }).readMessage1(phone.writeMessage1())).toThrow(NoiseError);
   });
 
+  it('keeps a connect handshake and a stream handshake apart, both ways', () => {
+    const engine = generateKeyPair();
+    const device = generateKeyPair();
+    const stream = initiatorHandshake({ mode: 'stream', staticKey: device, remoteStatic: engine.publicKey });
+    expect(() => responderHandshake({ mode: 'connect', staticKey: engine }).readMessage1(stream.writeMessage1())).toThrow(NoiseError);
+    const connect = initiatorHandshake({ mode: 'connect', staticKey: device, remoteStatic: engine.publicKey });
+    expect(() => responderHandshake({ mode: 'stream', staticKey: engine }).readMessage1(connect.writeMessage1())).toThrow(NoiseError);
+    // Each still works with its own.
+    const again = initiatorHandshake({ mode: 'stream', staticKey: device, remoteStatic: engine.publicKey });
+    expect(responderHandshake({ mode: 'stream', staticKey: engine }).readMessage1(again.writeMessage1()).remoteStatic).toEqual(device.publicKey);
+  });
+
   it('refuses a low-order public key', () => {
     const engine = generateKeyPair();
     const message = new Uint8Array(32 + 48 + 16);
