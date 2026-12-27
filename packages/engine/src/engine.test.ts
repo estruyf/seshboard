@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
+import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -236,6 +236,100 @@ describe('engine over a MessagePort', () => {
     expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
     await call('changes.revert', { files: [{ ...seen[0]!, additions: 2 }] });
     expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\n');
+  }, 120_000);
+
+  it('uses a terminal of a session on another computer through the windows’ own requests (#551)', async () => {
+    const at = Date.now();
+    const folder = mkdtempSync(join(tmpdir(), 'seshboard-remote-terminal-'));
+    const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: at, cwd: folder }] };
+    type Pty = { file: string; args: string[]; cwd: string; written: string[]; sizes: number[][]; print: (data: string) => void; exit: () => void };
+    const ptys: Pty[] = [];
+    const spawnPty: EngineOptions['spawnPty'] = async () => (file, args, options) => {
+      const pty: Pty = { file, args, cwd: options.cwd, written: [], sizes: [], print: () => {}, exit: () => {} };
+      ptys.push(pty);
+      return { pid: 999_994_000 + ptys.length, onData: (listener) => ((pty.print = listener), { dispose() {} }), onExit: (listener) => ((pty.exit = () => listener({ exitCode: 0 })), { dispose() {} }), write: (data) => void pty.written.push(data), resize: (cols, rows) => void pty.sizes.push([cols, rows]), kill() {} };
+    };
+    const host = connect({ remote: testRemote(), source, spawnPty });
+    const mine = connect({ remote: testRemote() });
+    await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
+    await until(async () => (await host.client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID), WAIT);
+    const { id, computer } = await pairEngines(host, mine);
+    await host.client.call('remote.setAccess', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, access: 'full' });
+    const lists: TerminalInfo[][] = [];
+    mine.client.on('computers.terminalsChanged', ({ computerId, terminals }) => void (computerId === id && lists.push(terminals)));
+    const heard: string[] = [];
+    mine.client.on('terminal.data', ({ data }) => void heard.push(data));
+
+    // A shell in the session's folder there, never Claude Code, and the windows here hear of it by its id here.
+    await until(async () => (await computer())?.access === 'full', WAIT);
+    const opened = await mine.client.call('terminal.open', { sessionId: `remote:${id}:${SESSION_ID}`, kind: 'shell', cols: 100, rows: 30 });
+    expect([ptys.length, ptys[0]!.cwd, ptys[0]!.file.includes('claude')]).toEqual([1, folder, false]);
+    await until(async () => lists.at(-1)?.some((t) => t.id === opened.id) ?? false, WAIT);
+
+    await mine.client.call('terminal.attach', { id: opened.id });
+    ptys[0]!.print('hi');
+    await until(async () => heard.join('') === 'hi', WAIT);
+    await mine.client.call('terminal.write', { id: opened.id, data: 'ls\r' });
+    await mine.client.call('terminal.resize', { id: opened.id, cols: 120, rows: 40 });
+    await until(async () => ptys[0]!.written.includes('ls\r') && ptys[0]!.sizes.some(([cols]) => cols === 120), WAIT);
+    // Hidden here: nothing more comes.
+    await mine.client.call('terminal.detach', { id: opened.id });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    ptys[0]!.print('more');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(heard.join('')).toBe('hi');
+
+    // Stop keeps the tab, Close takes it away.
+    await mine.client.call('terminal.stop', { id: opened.id });
+    expect((await mine.client.call('computers.terminals', { computerId: id })).terminals.map((t) => t.id)).toEqual([opened.id]);
+    await mine.client.call('terminal.close', { id: opened.id });
+    await until(async () => lists.at(-1)?.length === 0, WAIT);
+
+    // A project action there starts again from here, looked up again as there: an edit needs its approval first.
+    const action = (command: string) => writeFileSync(join(folder, '.seshboard.json'), JSON.stringify({ actions: [{ id: 'dev', name: 'Dev', command }] }));
+    const approve = (command: string) => host.client.call('actions.trust', { projectRoot: folder, id: 'dev', seen: { type: 'shell', command, runOnWorktreeCreate: false } });
+    action('npm run dev');
+    await approve('npm run dev');
+    const run = await host.client.call('actions.run', { sessionId: SESSION_ID, projectRoot: folder, cwd: folder, id: 'dev' });
+    if (run.kind !== 'terminal') throw new Error('expected a terminal');
+    const restart = (terminalId: string) => mine.client.call('terminal.restart', { id: `remote:${id}:${terminalId}` });
+    ptys.at(-1)!.exit();
+    expect(await restart(run.terminalId)).toMatchObject({ id: `remote:${id}:${run.terminalId}`, kind: 'action', title: 'Dev', exitCode: null });
+    expect([ptys.length, ptys.at(-1)!.args]).toEqual([3, shell.run('npm run dev')]);
+    ptys.at(-1)!.exit();
+    action('npm run dev -- --open');
+    await expect(restart(run.terminalId)).rejects.toMatchObject({ code: 'UNTRUSTED' });
+    expect(ptys).toHaveLength(3);
+    await approve('npm run dev -- --open');
+    await restart(run.terminalId);
+    expect([ptys.length, ptys.at(-1)!.args]).toEqual([4, shell.run('npm run dev -- --open')]);
+
+    // Another agent's CLI, a sign in and a code block are of kind `action` too, but no project action: they stay as they are.
+    const copilot = '77777777-7777-4777-8777-777777777777';
+    const copilotHome = join(host.dataDir, 'copilot');
+    mkdirSync(join(copilotHome, 'session-state', copilot), { recursive: true });
+    writeFileSync(join(copilotHome, 'session-state', copilot, 'events.jsonl'), [
+      { type: 'session.start', id: 'e1', timestamp: new Date(at).toISOString(), data: { context: { cwd: folder } } },
+      { type: 'user.message', id: 'e2', timestamp: new Date(at).toISOString(), data: { content: 'Fix the parser' } },
+    ].map((e) => JSON.stringify(e) + '\n').join(''));
+    const { id: profileId } = await host.client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotHome, provider: 'copilot' });
+    await host.client.call('sessions.refresh', {});
+    await until(async () => (await host.client.call('sessions.list', {})).sessions.some((s) => s.id === copilot), WAIT);
+    const others = [
+      await host.client.call('providers.openInCli', { sessionId: copilot }),
+      await host.client.call('providers.signIn', { profileId, sessionId: SESSION_ID }),
+      await host.client.call('signIn.start', { sessionId: SESSION_ID }),
+      await host.client.call('terminal.run', { sessionId: SESSION_ID, cwd: folder, command: 'npm test' }),
+    ];
+    await until(async () => others.every((o) => lists.at(-1)?.some((t) => t.id === `remote:${id}:${o.id}`)), WAIT);
+    ptys.forEach((pty) => pty.exit());
+    const started = ptys.length;
+    for (const other of others) {
+      expect(other.kind).toBe('action');
+      await expect(restart(other.id)).rejects.toMatchObject({ code: 'INVALID_PARAMS', message: 'Only a shell or a project action starts again from another computer' });
+    }
+    expect(ptys).toHaveLength(started);
+    rmSync(folder, { recursive: true, force: true });
   }, 120_000);
 
   it('reports system info', async () => {
@@ -1143,8 +1237,13 @@ describe('engine over a MessagePort', () => {
     await client.call('projects.add', { path: folder });
     const save = (cwd: string) => client.call('schedules.save', { schedule: { name: 'Standup summary', draft: { cwd, prompt: 'Write the standup summary' }, rule: { kind: 'daily', time: '09:00' }, missed: 'run', paused: false } });
     const { schedule } = await save(folder);
+    // Always allow for agents' starts on another computer in it goes too, so the folder added again asks again.
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    db.exec(`INSERT INTO remote_start_allows (computer_id, project_root, remote_project_id, project_name, allowed_at) VALUES ('c1', '${folder}', 'p1', 'web', 1), ('c1', '${join(dataDir, 'other')}', 'p2', 'other', 1)`);
     await client.call('projects.remove', { root: folder });
     expect((await client.call('schedules.list', {})).schedules[0]).toMatchObject({ id: schedule.id, paused: true, pausedReason: 'Project removed' });
+    expect(db.prepare('SELECT project_root FROM remote_start_allows').all()).toEqual([{ project_root: join(dataDir, 'other') }]);
+    db.close();
 
     const { schedule: gone } = await save(join(dataDir, 'missing'));
     const { run } = await client.call('schedules.runNow', { id: gone.id });
@@ -2994,6 +3093,16 @@ describe('a session whose folder was removed', () => {
     await expect(client.call('terminal.write', { id, data: 'x', whenReady: true })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     for (const method of ['terminal.restart', 'terminal.stop', 'terminal.close'] as const) await expect(client.call(method, { id })).rejects.toMatchObject(gone);
     await expect(client.call('computers.terminals', { computerId: 'pc' })).rejects.toMatchObject(gone);
+    // A code block of a session there doesn't run here.
+    await expect(client.call('terminal.run', { sessionId: 'remote:pc:s1', cwd: tmpdir(), command: 'ls' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    // An id the windows take for one there, that doesn't read back as a key, never reaches a terminal here.
+    for (const bad of ['remote:pc:s1\n', 'remote:pc:s1 ', 'remote:pc:a\u2028b']) {
+      await expect(client.call('terminal.open', { sessionId: bad, kind: 'shell', cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+      for (const method of ['terminal.attach', 'terminal.restart', 'terminal.stop', 'terminal.close'] as const) await expect(client.call(method, { id: bad })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+      await expect(client.call('terminal.write', { id: bad, data: 'x' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+      await expect(client.call('terminal.resize', { id: bad, cols: 90, rows: 30 })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+      await expect(client.call('terminal.detach', { id: bad })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    }
     // Leaving one that is gone is fine.
     await client.call('terminal.resize', { id, cols: 90, rows: 30 });
     await client.call('terminal.detach', { id });

@@ -8,6 +8,9 @@ import { holdRead } from '../../state/heldRead.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { callComputer } from '../computers/callComputer.ts';
 import { openPageThere } from '../computers/localPageThere.ts';
+import { linkTarget } from '../computers/linkTarget.ts';
+import { modKey } from '../../lib/shortcuts.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
 import { openWebLink } from '../../state/browserActions.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { COMPANION_SCROLL } from '../transcript/chatColumn.ts';
@@ -98,15 +101,17 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
   const remoteName = source.kind === 'remote' ? source.computerName : null;
   const prompt = useStableCallback(onPrompt);
   // A localhost page is on the computer the session runs on: its server opens here first.
-  const openThere = useStableCallback((url: string) => {
+  const openThere = useStableCallback((url: string, show: (here: string) => void) => {
     const computer = remoteRef && computers?.find((c) => c.id === remoteRef.computerId);
-    return !!computer && openPageThere({ client, computer, sessionId: remoteRef.sessionId }, url, (here) => openWebLink(here, null));
+    return !!computer && openPageThere({ client, computer, sessionId: remoteRef.sessionId }, url, show);
   });
-  // Its links too; any other opens as a link does.
+  // Its links too, as a remote session's own: ⌘, Shift, Alt, a middle click or the browser off go to the system
+  // browser. Any other link opens as a link does.
+  const browserOn = usePreferences((s) => s.prefs.browserEnabled);
   const openLink = (event: ReactMouseEvent<HTMLElement>) => {
-    if (event.defaultPrevented || event.button !== 0) return;
-    const href = (event.target as HTMLElement).closest('a[href]')?.getAttribute('href');
-    if (href && openThere(href)) event.preventDefault();
+    const target = linkTarget(event, modKey(event), browserOn);
+    const href = target && (event.target as HTMLElement).closest('a[href]')?.getAttribute('href');
+    if (href && openThere(href, (here) => (target === 'outside' ? void window.open(here, '_blank') : openWebLink(here, null)))) event.preventDefault();
   };
   const visualHost = useMemo<VisualHost>(
     () => ({
@@ -115,7 +120,7 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
       load: (toolUseId) => (client && remoteRef ? callComputer(client, remoteRef.computerId, 'session.visual', { sessionId: remoteRef.sessionId, toolUseId }) : Promise.reject(new Error('It is not connected'))),
       prompt,
       link: (url) => {
-        if (!openThere(url)) openWebLink(url, remoteName === null ? job : null);
+        if (!openThere(url, (here) => openWebLink(here, null))) openWebLink(url, remoteName === null ? job : null);
       },
       resized: () => {
         const el = scrollRef.current;
@@ -171,7 +176,7 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
     <ThreadFileLinks cwd={cwd} remote={remoteRef}>
       {chip && <SelectionToolbar key={`${chip.first.left},${chip.first.top},${chip.text.length}`} anchor={chip} toolbarRef={toolbarRef} container={scrollRef} onClose={hide} hook="data-job-thread-selection" actions={selectionActions} />}
       {/* It scrolls at the edges of the thread's column, so its messages keep the column's own edges. */}
-      <div ref={scrollRef} onClick={openLink} onScroll={() => (onScroll(), hide())} className={`-mx-[var(--chat-inset)] min-h-0 flex-1 overflow-y-auto pr-[calc(var(--chat-inset)-var(--thread-gutter,0px))] pb-2 pl-[var(--chat-inset)] ${COMPANION_SCROLL}`} data-companion-thread-body data-job-thread-session={job} data-job-thread-source={source.kind} data-job-thread-at-end={atEnd || undefined} data-job-thread-read={summary?.unread === false || undefined}>
+      <div ref={scrollRef} onClick={openLink} onAuxClick={openLink} onScroll={() => (onScroll(), hide())} className={`-mx-[var(--chat-inset)] min-h-0 flex-1 overflow-y-auto pr-[calc(var(--chat-inset)-var(--thread-gutter,0px))] pb-2 pl-[var(--chat-inset)] ${COMPANION_SCROLL}`} data-companion-thread-body data-job-thread-session={job} data-job-thread-source={source.kind} data-job-thread-at-end={atEnd || undefined} data-job-thread-read={summary?.unread === false || undefined}>
         <p className="pt-2 text-meta text-muted" data-job-thread-label>
           The session's own conversation · live
         </p>

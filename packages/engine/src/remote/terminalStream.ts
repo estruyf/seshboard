@@ -26,7 +26,10 @@ const MAX_LINE = 7_000_000;
 /** A line of a terminal's stream: JSON, so text is never cut inside a character. */
 export const terminalLine = (value: TerminalOutput | TerminalInput): string => `${JSON.stringify(value)}\n`;
 
-/** The JSON lines of a stream, or of one chunk after another (`lineReader`). Throws on one that is too long or no JSON. */
+/** A line of a terminal's stream that is too long, no JSON, or not what this version reads: it would come again. */
+export class UnreadableLine extends Error {}
+
+/** The JSON lines of a stream, or of one chunk after another (`lineReader`). Throws `UnreadableLine` on one that is too long or no JSON. */
 export async function* readLines(stream: Readable): AsyncGenerator<unknown> {
   const read = lineReader();
   for await (const chunk of stream) yield* read(chunk as Buffer);
@@ -36,10 +39,24 @@ function lineReader(): (chunk: Buffer) => unknown[] {
   const decoder = new StringDecoder('utf8');
   let rest = '';
   return (chunk) => {
-    const lines = (rest + decoder.write(chunk)).split('\n');
-    rest = lines.pop()!;
-    if (rest.length > MAX_LINE) throw new Error('A line of the terminal is too long');
-    return lines.map((line) => JSON.parse(line) as unknown);
+    // Only the new text is searched: a long line that comes in small pieces isn't read again for each one.
+    const text = decoder.write(chunk);
+    const end = text.lastIndexOf('\n');
+    if (end === -1) {
+      rest += text;
+      if (rest.length > MAX_LINE) throw new UnreadableLine('A line of the terminal is too long');
+      return [];
+    }
+    const lines = (rest + text.slice(0, end)).split('\n');
+    rest = text.slice(end + 1);
+    if (rest.length > MAX_LINE) throw new UnreadableLine('A line of the terminal is too long');
+    return lines.map((line) => {
+      try {
+        return JSON.parse(line) as unknown;
+      } catch {
+        throw new UnreadableLine('A line of the terminal is no JSON');
+      }
+    });
   };
 }
 
