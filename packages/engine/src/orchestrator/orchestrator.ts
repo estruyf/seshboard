@@ -114,7 +114,11 @@ export interface OrchestratorDeps {
   catchUp(sessionId: string): CatchUp | null;
   /** A brief of a session, as session linking writes it for `from`. */
   brief(from: string, sessionId: string, label: string): Promise<string>;
-  send(sessionId: string, text: string): Promise<void>;
+  /**
+   * Sends `text` to a session. Messages wait in Up next while it works; `steer` hands one to Claude at its next step
+   * instead (a Session update, which would otherwise wait behind the turn, or background tasks, it is meant to end).
+   */
+  send(sessionId: string, text: string, mode?: 'queue' | 'steer'): Promise<void>;
   /** Something the windows show changed. */
   changed(): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
@@ -1336,6 +1340,8 @@ export class Orchestrator {
 
   private report(parentId: string, sessionId: string, title: string, end: WorkerEnd, card: CatchUp | null, pr: string | null): void {
     const update = writeSessionUpdate({ sessionId, title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr, questions: this.deps.openQuestions?.(parentId, sessionId) ?? [], request: this.deps.requestOf?.(parentId, sessionId) ?? null });
-    void this.deps.send(parentId, update).catch((error: Error) => this.deps.log('warn', `Orchestrator ${parentId}: the update about ${sessionId} did not go: ${error.message}`));
+    // Steered, not queued: a parent that polls its session, or has background tasks running, never goes idle, so an
+    // update in Up next would wait for the very thing it reports. Claude reads it at its next step, or it starts a turn.
+    void this.deps.send(parentId, update, 'steer').catch((error: Error) => this.deps.log('warn', `Orchestrator ${parentId}: the update about ${sessionId} did not go: ${error.message}`));
   }
 }

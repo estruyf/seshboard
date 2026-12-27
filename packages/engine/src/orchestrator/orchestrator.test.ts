@@ -36,7 +36,7 @@ function setup(overrides: Partial<OrchestratorDeps> = {}) {
   const links = new AgentLinks(cache.db);
   const started: Array<{ draft: LaterDraft; title: string; instructions: string | null }> = [];
   const queued: LaterDraft[] = [];
-  const sent: Array<{ sessionId: string; text: string }> = [];
+  const sent: Array<{ sessionId: string; text: string; mode?: 'queue' | 'steer' }> = [];
   const parents = new Map<string, string>();
   const asks: Array<{ sessionId: string; ask: SessionStartAsk }> = [];
   let answer = true;
@@ -63,7 +63,7 @@ function setup(overrides: Partial<OrchestratorDeps> = {}) {
     pr: () => null,
     catchUp: () => null,
     brief: async (_from, id, label) => `brief of ${label} (${id})`,
-    send: async (sessionId, text) => void sent.push({ sessionId, text }),
+    send: async (sessionId, text, mode) => void sent.push({ sessionId, text, ...(mode ? { mode } : {}) }),
     changed: () => void changes++,
     log: () => {},
     ...overrides,
@@ -183,6 +183,7 @@ describe('Orchestrator: its sessions', () => {
     expect(await orchestrator.run('not-an-orchestrator', 'list_sessions', {})).toMatchObject({ error: true });
   });
 
+  // Steered: the parent reads it at its next step, also while it polls or its background tasks keep it from going idle.
   it('reports a started session’s turns to the session that started it, unless it said report_back: false (#419)', async () => {
     const { orchestrator, sent, asks } = setup();
     expect((await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' })).text).toContain('sends you a Session update each time its turn ends');
@@ -191,7 +192,7 @@ describe('Orchestrator: its sessions', () => {
     orchestrator.turnEnded('worker-1', 'clean', card('finished', ['Changed 2 files']));
     orchestrator.turnEnded('worker-1', 'stopped', null);
     orchestrator.turnEnded('worker-2', 'clean', card('finished'));
-    expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringContaining('"Fix login" (worker-1) finished its turn') }]);
+    expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringContaining('"Fix login" (worker-1) finished its turn'), mode: 'steer' }]);
   });
 
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -433,7 +434,7 @@ describe('Orchestrator: a session that asks to start another', () => {
     // Not an orchestrator's worker, but its turns report back by default.
     expect(store.workersOf('plain')).toEqual([]);
     orchestrator.turnEnded('worker-1', 'clean', null);
-    expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringContaining('"Fix lint" (worker-1) finished its turn') }]);
+    expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringContaining('"Fix lint" (worker-1) finished its turn'), mode: 'steer' }]);
     expect(orchestrator.systemTextFor('worker-1')).toBeNull();
   });
 
@@ -692,7 +693,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'working' }]);
     await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'unread' }]);
     expect(calls.at(-1)).toMatchObject({ method: 'catchup.get', params: { sessionId: 'remote-1' } });
-    expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringMatching(/^Session update .*"Windows smoke" \(remote:c1:remote-1\) finished its turn\.\n- Registered the callback/) }]);
+    expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringMatching(/^Session update .*"Windows smoke" \(remote:c1:remote-1\) finished its turn\.\n- Registered the callback/), mode: 'steer' }]);
   });
 
   it('names a companion’s open questions in the update of the session they are about (#424)', async () => {
@@ -725,7 +726,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     await orchestrator.run('orc', 'start_session', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
     await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'working' }]);
     await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'error' }]);
-    expect(sent).toEqual([{ sessionId: 'orc', text: expect.stringContaining('"Windows smoke" (remote:c1:remote-1) failed.') }]);
+    expect(sent).toEqual([{ sessionId: 'orc', text: expect.stringContaining('"Windows smoke" (remote:c1:remote-1) failed.'), mode: 'steer' }]);
   });
 
   it('messages a session it started there and waits for its reply there (#419)', async () => {
