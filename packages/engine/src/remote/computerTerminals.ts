@@ -24,6 +24,9 @@ export interface ComputerTerminalsOptions {
 /** How long to wait after each `MAX_WAITING` characters: a computer that never stops sending can't flood the window, and what waits there turns into the recent output. */
 const PAUSE_MS = 50;
 
+/** What a terminal says that this version can't follow. */
+const UPDATE = 'Update Seshboard to show this terminal';
+
 /** That computer said no for good: the terminal was closed, its session left the list, or Full access is gone. Or it sends what this version can't read. */
 const ENDED = new Set(['NOT_FOUND', 'FORBIDDEN', 'INVALID_PARAMS', 'UNREADABLE']);
 
@@ -149,7 +152,8 @@ export class ComputerTerminals {
       view.stream = null;
       stream.destroy();
       // What this version can't read comes again on each try (a newer Seshboard there): no more tries.
-      if (error instanceof UnreadableLine || (error instanceof RpcError && error.code === 'UNREADABLE')) throw new RpcError('UNREADABLE', 'Update Seshboard to show this terminal');
+      if (error instanceof UnreadableLine) throw new RpcError('UNREADABLE', UPDATE);
+      if (error instanceof RpcError && error.code === 'UNREADABLE') throw error;
       throw new RpcError('UNAVAILABLE', 'The connection to this terminal dropped');
     }
   }
@@ -173,7 +177,7 @@ export class ComputerTerminals {
       }
     } catch (error) {
       // A line this version can't read (from a newer Seshboard there) would come again after each start: the view ends.
-      if (error instanceof UnreadableLine) return this.ended(key, view, viewer);
+      if (error instanceof UnreadableLine) return this.unreadable(key, view, viewer);
       // Cut off: it starts over below.
     }
     if (view.closed) return;
@@ -193,9 +197,17 @@ export class ComputerTerminals {
         const { replay } = await this.connect(key, view, viewer);
         return viewer.emit('terminal.data', { id: key, data: replay, replay: true });
       } catch (error) {
+        if (error instanceof RpcError && error.code === 'UNREADABLE') return this.unreadable(key, view, viewer);
         if (error instanceof RpcError && ENDED.has(error.code)) return this.ended(key, view, viewer);
       }
     }
+  }
+
+  /** That computer sent what this version can't read: the view ends, and the terminal says why, as it stays in the list. */
+  private unreadable(key: string, view: View, viewer: Viewer): void {
+    if (view.closed) return;
+    this.ended(key, view, viewer);
+    viewer.emit('terminal.data', { id: key, data: `\r\n${UPDATE}\r\n` });
   }
 
   /** That computer said no for good: the view is forgotten. The window hears of it from the list (`computers.terminalsChanged`). */

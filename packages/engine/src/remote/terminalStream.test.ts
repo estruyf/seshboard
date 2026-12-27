@@ -241,6 +241,8 @@ describe('ComputerTerminals', () => {
     await until(() => state.opened === 3);
     await new Promise((r) => setTimeout(r, 80));
     expect(state.opened).toBe(3);
+    // Forgotten, not kept as a view that waits.
+    expect((views as unknown as { views: Map<unknown, Map<string, unknown>> }).views.get(two)?.size).toBe(0);
 
     // A window that closes takes its views along, and a failed first try leaves nothing behind.
     state.refuse = null;

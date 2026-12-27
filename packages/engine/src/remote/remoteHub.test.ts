@@ -1177,7 +1177,7 @@ describe('Remote hub', () => {
     await until(() => left().at(-1) === 1);
   });
 
-  it('ends a terminal’s stream when it closes, keeps its terminals through /clear, and never starts Claude Code or a third computer’s shell (#551)', async () => {
+  it('ends a terminal’s stream when it closes, keeps its terminals through /clear but never a hidden session’s, and starts only a shell, never a third computer’s (#551)', async () => {
     let remoteHub: RemoteHub | undefined;
     const manager = new TerminalManager({
       spawn: async () => () => ({ pid: 999_995_000, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write: () => {}, resize: () => {}, kill() {} }),
@@ -1189,16 +1189,20 @@ describe('Remote hub', () => {
     });
     cleanups.push(() => manager.closeAll());
     const shell = (sessionId: string | null) => manager.open({ sessionId, cwd: tmpdir(), kind: 'shell', cols: 80, rows: 24, fork: false });
-    let claudeId = '';
+    // Some of them are a Claude terminal (Resume in terminal) or another agent's CLI, which are actions.
+    const kinds = new Map<string, TerminalInfo['kind']>();
     let lists = 0;
     const opened: string[] = [];
+    const failing = new Set<string>();
+    const fails = (id: string) => {
+      if (failing.has(id)) throw new RpcError('TERMINAL_FAILED', 'No');
+    };
     const terminals: SharedTerminals = {
-      // One of them is a Claude terminal, as Resume in terminal opens.
-      list: () => (lists++, manager.list().map((t) => (t.id === claudeId ? { ...t, kind: 'claude' as const } : t))),
+      list: () => (lists++, manager.list().map((t) => ({ ...t, kind: kinds.get(t.id) ?? t.kind }))),
       open: async (sessionId) => (opened.push(sessionId), shell(sessionId)),
       restart: (id) => manager.restart(id),
-      stop: async () => {},
-      close: async (id) => manager.close(id),
+      stop: async (id) => fails(id),
+      close: async (id) => (fails(id), manager.close(id)),
       replay: (id) => manager.replay(id),
       watch: (id, listener) => manager.watch(id, listener),
       write: (id, data) => manager.write(id, data),
@@ -1242,22 +1246,37 @@ describe('Remote hub', () => {
     await here.terminals.attach(key(second.id), two);
     const cleared = '44444444-4444-4444-8444-444444444444';
     const sent = changes().length;
-    archived.add(SESSION);
     manager.moveSession(SESSION, cleared);
     hub.sessionIdChanged(SESSION, cleared);
-    hub.sessionsChanged();
+    await until(() => changes().length > sent);
+    // Never sent without them, also not by the list's timer.
     await new Promise((resolve) => setTimeout(resolve, 400));
-    // Never sent without them in between.
     expect(changes().slice(sent)).not.toContain(0);
     expect(changes().at(-1)).toBe(1);
     expect(shows(key(second.id), two)).toBe(true);
     await here.terminals.attach(key(second.id), window());
     late.push(summary(cleared, true));
 
-    // Claude Code in a terminal is never started from afar, and nothing is logged for it.
-    claudeId = second.id;
-    await expect(here.restartTerminal(id, second.id)).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
-    expect(readFileSync(join(logs, 'remote.log'), 'utf8')).not.toMatch(/restarted the terminal/);
+    // A hidden session's terminals stay hidden through its /clear.
+    const secret = await shell(HIDDEN);
+    const hiddenCleared = '55555555-5555-4555-8555-555555555555';
+    manager.moveSession(HIDDEN, hiddenCleared);
+    hub.sessionIdChanged(HIDDEN, hiddenCleared);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect((await here.listTerminals(id)).map((t) => t.id)).toEqual([key(second.id)]);
+    await expect(here.terminals.attach(key(secret.id), window())).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    // Only a shell starts again from afar, and what failed or was refused is not logged as done.
+    await expect(here.restartTerminal(id, second.id)).rejects.toThrow(/still running/);
+    for (const kind of ['claude', 'action'] as const) {
+      kinds.set(second.id, kind);
+      await expect(here.restartTerminal(id, second.id)).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    }
+    kinds.clear();
+    failing.add(second.id);
+    for (const how of ['stop', 'close'] as const) await expect(here.endTerminal(id, second.id, how)).rejects.toMatchObject({ code: 'TERMINAL_FAILED' });
+    failing.clear();
+    expect(readFileSync(join(logs, 'remote.log'), 'utf8')).not.toMatch(/(restarted|stopped|closed) the terminal/);
     // Nor a shell in a session of a third computer, even one in the list.
     late.push(summary('remote:pc3:s9', true));
     await expect(here.openTerminal(id, 'remote:pc3:s9', 80, 24)).rejects.toMatchObject({ code: 'NOT_FOUND' });

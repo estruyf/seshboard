@@ -3026,6 +3026,8 @@ describe('a session whose folder was removed', () => {
       await expect(client.call('terminal.open', { sessionId: bad, kind: 'shell', cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
       for (const method of ['terminal.attach', 'terminal.restart', 'terminal.stop', 'terminal.close'] as const) await expect(client.call(method, { id: bad })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
       await expect(client.call('terminal.write', { id: bad, data: 'x' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+      await expect(client.call('terminal.resize', { id: bad, cols: 90, rows: 30 })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+      await expect(client.call('terminal.detach', { id: bad })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     }
     // Leaving one that is gone is fine.
     await client.call('terminal.resize', { id, cols: 90, rows: 30 });

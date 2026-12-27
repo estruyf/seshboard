@@ -534,7 +534,7 @@ export class RemoteHub {
   /** Messages sent from a phone, by session, for the label (kept while the engine runs). */
   private readonly sentFrom = new Map<string, Map<string, string>>();
   /** Sessions that went on under another id (/clear), by the old id, until the new one is listed for the phones. */
-  private readonly moved = new Map<string, { to: string; at: number }>();
+  private readonly moved = new Map<string, { to: string; at: number; shared: boolean }>();
   /** The streams computers have open, with the session (and terminal) each is for: one ends when its session leaves the list, or its terminal. */
   private readonly open = new Map<Duplex, { sessionId: string; terminalId?: string }>();
   /** `terminalsChanged` waits for the step that changed the terminals to end: a /clear names the new id after it moves them. */
@@ -820,7 +820,6 @@ export class RemoteHub {
         this.server.each((rpc, _deviceId, features) => rpc.emit('sessions.changed', this.forClient(snapshot, features)));
       }
       const terminals = this.sharedTerminals(listed);
-      this.endGoneTerminals(terminals);
       if (terminalsKey(terminals) !== this.lastTerminals) this.sendTerminals(terminals);
     }, 300);
     this.changeTimer.unref?.();
@@ -850,10 +849,13 @@ export class RemoteHub {
       this.sentFrom.set(to, labels);
     }
     for (const target of this.open.values()) if (target.sessionId === from) target.sessionId = to;
+    const listed = new Set(this.list().sessions.map((s) => s.id));
+    // Its terminals stay with computers under the new id only when the session was in their list: never a hidden one's.
+    const shared = listed.has(from) || [...this.moved.values()].some((entry) => entry.to === from && entry.shared);
     // A second /clear before the phones heard of the first: they go to the last one.
     for (const entry of this.moved.values()) if (entry.to === from) entry.to = to;
-    this.moved.set(from, { to, at: Date.now() });
-    this.announceMoves(new Set(this.list().sessions.map((s) => s.id)));
+    this.moved.set(from, { to, at: Date.now(), shared });
+    this.announceMoves(listed);
     // The new transcript is listed a moment later: the phones hear then.
     this.sessionsChanged();
   }
@@ -1592,13 +1594,13 @@ export class RemoteHub {
 
   /**
    * The terminals of the sessions in the list a computer gets: never the window's own, or one of a hidden session. One
-   * that went on under another id (/clear) counts: the new id is listed a moment later.
+   * in that list that went on under another id (/clear) counts: the new id is listed a moment later.
    */
   private sharedTerminals(listed?: ReadonlySet<string>): TerminalInfo[] {
     const terminals = this.options.terminals?.list().filter((t) => t.sessionId) ?? [];
     if (!terminals.length) return [];
     listed ??= new Set(this.list().sessions.map((s) => s.id));
-    const moving = new Set([...this.moved.values()].map((move) => move.to));
+    const moving = new Set([...this.moved.values()].filter((move) => move.shared).map((move) => move.to));
     return terminals.filter((t) => listed.has(t.sessionId!) || moving.has(t.sessionId!));
   }
 
@@ -2396,8 +2398,8 @@ export class RemoteHub {
       // Logged once done, as `terminals.open`: a refused one did nothing.
       'terminals.restart': async ({ id }) => {
         const { terminals, info } = this.terminalFor(device, id);
-        // Only a shell starts from afar, as `terminals.open`: Claude Code there may already run the session.
-        if (info.kind === 'claude') throw new RpcError('INVALID_PARAMS', 'Claude Code in a terminal can’t be started from another computer');
+        // Only a shell starts from afar, as `terminals.open`: Claude Code or another agent there may already run the session.
+        if (info.kind !== 'shell') throw new RpcError('INVALID_PARAMS', 'Only a shell starts again from another computer');
         const restarted = await terminals.restart(id);
         this.log('info', `Remote: ${device.name} restarted the terminal "${info.title}" of session ${info.sessionId}`);
         return restarted;

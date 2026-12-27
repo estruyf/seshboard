@@ -41,7 +41,10 @@ describe('ComputerTerminals', () => {
     });
     return { terminals, opened };
   };
-  const window = () => ({ emit: (() => {}) as never, onDispose: () => {} });
+  const window = () => {
+    const heard: string[] = [];
+    return { heard, emit: ((_name: string, { data }: { data: string }) => void heard.push(data)) as never, onDispose: () => {} };
+  };
 
   it('ends a view, without trying again, when that computer sends a line this version can’t read', async () => {
     const { terminals, opened } = there((stream) => stream.write(terminalLine({ replay: '$ ', info: info('t1') })));
@@ -59,12 +62,13 @@ describe('ComputerTerminals', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(opened).toHaveLength(1);
-    // Forgotten, not kept as a view that waits.
+    // Forgotten, not kept as a view that waits, and the terminal says why.
     expect((terminals as unknown as { views: Map<unknown, Map<string, unknown>> }).views.get(viewer)?.size).toBe(0);
+    expect(viewer.heard.at(-1)).toBe('\r\nUpdate Seshboard to show this terminal\r\n');
   });
 
   it('gives up at once on a first line it can’t read', async () => {
-    for (const first of ['no json\n', `${JSON.stringify({ data: 'not the recent output' })}\n`, terminalLine({ replay: '', info: info('t\n') })]) {
+    for (const first of ['x'.repeat(7_000_001), 'no json\n', `${JSON.stringify({ data: 'not the recent output' })}\n`, terminalLine({ replay: '', info: info('t\n') })]) {
       const { terminals, opened } = there((stream) => stream.write(first));
       await expect(terminals.attach('remote:pc:t1', window())).rejects.toMatchObject({ code: 'UNREADABLE' });
       await new Promise((resolve) => setTimeout(resolve, 50));

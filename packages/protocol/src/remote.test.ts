@@ -133,6 +133,7 @@ describe('the remote contracts', () => {
     expect(remoteContract.requests['terminals.list'].result.parse({ terminals: [terminal] }).terminals[0]!.kind).toBe('shell');
     expect(remoteContract.events['terminals.changed'].parse({ terminals: [{ ...terminal, kind: 'claude' }] }).terminals[0]!.kind).toBe('claude');
   });
+
   it('are not the app\'s contract', () => {
     expect(remoteContract.requests['session.send']).not.toBe(contract.requests['session.send']);
     expect(remoteContract.requests['session.create'].params.safeParse({ cwd: '/tmp', prompt: 'hi' }).success).toBe(false);
