@@ -451,7 +451,8 @@ export function TerminalPanel({
             command={actionCommand(active.title, actions)}
             folder={tildify(active.cwd, home)}
             onStop={() => void stop(active)}
-            onRestart={() => void restart(active)}
+            // Another computer starts only its own project actions again, not a CLI or a sign in (`terminals.restart`).
+            onRestart={!there || active.actionId ? () => void restart(active) : null}
             preview={preview}
             onPreview={openPreview}
           />
@@ -503,7 +504,8 @@ function RunStrip({
   command: string;
   folder: string;
   onStop(): void;
-  onRestart(): void;
+  /** Null where it can't start again from here. */
+  onRestart: (() => void) | null;
   /** The address of the server it started, while it runs. */
   preview: string | null;
   onPreview(): void;
@@ -543,9 +545,11 @@ function RunStrip({
             Open preview
           </Button>
         )}
-        <Button size="sm" icon={<RotateCcw size={11} aria-hidden />} onClick={onRestart} data-tooltip={running ? 'Stop it and run it again' : 'Run it again'} data-terminal-restart>
-          Restart
-        </Button>
+        {onRestart && (
+          <Button size="sm" icon={<RotateCcw size={11} aria-hidden />} onClick={onRestart} data-tooltip={running ? 'Stop it and run it again' : 'Run it again'} data-terminal-restart>
+            Restart
+          </Button>
+        )}
         {running && (
           <Button variant="danger" size="sm" icon={<Square size={9} className="fill-current" aria-hidden />} shortcut="terminal.stop-action" onClick={onStop} data-tooltip={`Stop the command (${formatKeys(keysFor('terminal.stop-action'))} in the terminal)`} data-terminal-stop>
             Stop

@@ -1,17 +1,13 @@
 ---
 /**
- * One feature on the homepage: a small label, a heading, a short text and a link to its docs, next to a
- * screenshot. A list in the text (`- [Session states](/sessions/states/)`) shows as the related features under it,
- * so the links stay in Markdown, where the links validator checks them. Two or more `shots` sit side by side
- * (phone screens). On a phone the block reads heading, screenshot, text; a wide screenshot is cropped square
+ * One feature on the homepage: a heading, a short text and a link to its docs, next to a screenshot. Room keeps the
+ * features apart, not lines or labels. Two or more `shots` sit side by side (phone screens). On a phone the block reads heading, screenshot, text; a wide screenshot is cropped square
  * around `focus` there, so the part that matters is big enough to read (a tap opens it whole).
  */
 import Screenshot from './Screenshot.astro';
 
 interface Props {
   title: string;
-  /** A word or two over the heading, such as "Stay on top". */
-  eyebrow?: string;
   shot?: string;
   /** Several screenshots side by side, all with `alt`'s text plus their own. */
   shots?: Array<{ name: string; alt: string }>;
@@ -26,7 +22,7 @@ interface Props {
   /** Where the phone crop centres, as a CSS position such as `30% 20%`. Without it, the screenshot isn't cropped. */
   focus?: string;
 }
-const { title, eyebrow, shot, shots, alt = '', href, linkText = 'Read more', flip = false, shotWidth, focus } = Astro.props;
+const { title, shot, shots, alt = '', href, linkText = 'Read more', flip = false, shotWidth, focus } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const pictures = shots ?? (shot ? [{ name: shot, alt }] : []);
 ---
@@ -34,7 +30,6 @@ const pictures = shots ?? (shot ? [{ name: shot, alt }] : []);
 <section class:list={['sb-feature', 'not-content', { flip }]}>
   <div class="sb-feature-copy">
     <div class="sb-feature-head">
-      {eyebrow && <p class="sb-feature-eyebrow">{eyebrow}</p>}
       <h2>{title}</h2>
     </div>
     <div class="sb-feature-text"><slot /></div>
@@ -50,13 +45,12 @@ const pictures = shots ?? (shot ? [{ name: shot, alt }] : []);
     display: grid;
     gap: 1.5rem;
     align-items: center;
-    padding-block: 3.5rem;
-    border-top: 1px solid var(--sb-border);
+    margin-top: 8rem;
   }
   @media (min-width: 60rem) {
     .sb-feature {
       grid-template-columns: 5fr 8fr;
-      gap: 3.5rem;
+      gap: 5rem;
     }
     .sb-feature.flip {
       grid-template-columns: 8fr 5fr;
@@ -64,14 +58,6 @@ const pictures = shots ?? (shot ? [{ name: shot, alt }] : []);
     .sb-feature.flip .sb-feature-copy {
       order: 2;
     }
-  }
-  .sb-feature-eyebrow {
-    margin: 0 0 0.5rem;
-    font-size: var(--sb-text-meta);
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--sb-accent-ink);
   }
   h2 {
     margin: 0;
@@ -93,31 +79,6 @@ const pictures = shots ?? (shot ? [{ name: shot, alt }] : []);
     color: var(--sb-text);
     font-weight: 600;
   }
-  /* The related features: small links with an arrow, two to a row where there is room. */
-  .sb-feature-text :global(ul) {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
-    gap: 0.35rem 1rem;
-    margin: 1rem 0 1.1rem;
-    padding: 0.9rem 0 0;
-    border-top: 1px dashed var(--sb-border);
-    list-style: none;
-    font-size: var(--sb-text-ui);
-  }
-  .sb-feature-text :global(li) {
-    margin: 0;
-  }
-  .sb-feature-text :global(li a) {
-    color: var(--sb-text);
-    text-decoration: none;
-  }
-  .sb-feature-text :global(li a::before) {
-    content: '↳ ';
-    color: var(--sb-faint);
-  }
-  .sb-feature-text :global(li a:hover) {
-    color: var(--sb-accent-ink);
-  }
   .sb-feature-link {
     display: inline-block;
     font-size: var(--sb-text-ui);
@@ -130,6 +91,13 @@ const pictures = shots ?? (shot ? [{ name: shot, alt }] : []);
   }
   .sb-feature-shot :global(.sb-shot) {
     margin: 0 auto;
+  }
+  /* The window's edge, no harder than it has to be to tell a light window from a light page. */
+  .sb-feature-shot :global(.sb-shot-frame) {
+    border: 0;
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--sb-text) 10%, transparent),
+      0 24px 60px -24px rgb(0 0 0 / 0.3);
   }
   .sb-feature-shot.several {
     display: flex;
@@ -148,7 +116,7 @@ const pictures = shots ?? (shot ? [{ name: shot, alt }] : []);
   @media (max-width: 60rem) {
     .sb-feature {
       gap: 1.25rem;
-      padding-block: 2.5rem;
+      margin-top: 5rem;
     }
     .sb-feature-copy {
       display: contents;
@@ -165,11 +133,7 @@ const pictures = shots ?? (shot ? [{ name: shot, alt }] : []);
     }
     .sb-feature-link {
       order: 4;
-      margin-top: -0.75rem;
-    }
-    .sb-feature-text :global(ul) {
-      grid-template-columns: 1fr 1fr;
-      gap: 0.5rem 0.75rem;
+      margin-top: -0.5rem;
     }
     .sb-feature-shot.crop :global(.sb-shot-frame) {
       aspect-ratio: 1;

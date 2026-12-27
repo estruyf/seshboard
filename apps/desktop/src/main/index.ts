@@ -6595,6 +6595,12 @@ async function runRemoteSettingsStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `document.activeElement?.closest('${mac} [data-confirm-strip]')`, 3_000))) return 'Full access did not ask first with Cancel focused';
   await shot(win, 'remote-access-confirm.png');
   if (!(await js(`Boolean(document.querySelector('${mac} [data-remote-access="sessions"]'))`))) return 'Full access was given before it was confirmed';
+  // One question at a time in a row: Revoke takes the place of Full access's, and the other way round.
+  const onlyAsks = (action: string) => waitInPage(win, `[...document.querySelectorAll('${mac} [data-confirm]')].map((b) => b.innerText.trim()).join() === '${action}' && !!document.activeElement?.closest('[data-confirm-strip]')`, 3_000);
+  await click(`${mac} [data-remote-revoke]`);
+  if (!(await onlyAsks('Revoke'))) return 'Revoke did not take the place of the Full access question';
+  await pickAccess('full');
+  if (!(await onlyAsks('Give full access'))) return 'Full access did not take the place of the Revoke question';
   await click(`${mac} [data-confirm]`);
   if (!(await waitInPage(win, `document.querySelector('${mac} [data-remote-access="full"]') && !document.querySelector('[data-confirm-strip]')`, 5_000))) return 'Full access did not stick after the confirm';
   if (!(await pickAccess('sessions'))) return 'the access menu has no Sessions';
@@ -7331,7 +7337,13 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"][data-agents-off]')`, 5_000))) return 'the row does not keep Read, greyed, with agents across computers off';
     await click('[data-remote-agents-switch]');
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]:not([data-agents-off])')`, 5_000))) return 'the row did not show Read plainly again with the switch on';
-    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off kept Read greyed and on again plain`;
+    // Always allow on a start card: the row lists the project, and a click asks again next time.
+    engine.send({ type: 'smokeAllowStart', root: '/smoke/always-allow', name: 'Smoke project' });
+    const allowed = `${row} [data-computer-starts-allowed] [data-computer-start-allowed]`;
+    if (!(await waitInPage(win, `document.querySelector('${allowed}')?.innerText.includes('Smoke project')`, 5_000))) return 'the row does not list the project agents start in without asking';
+    await click(allowed);
+    if (!(await waitInPage(win, `!document.querySelector('${row} [data-computer-starts-allowed]')`, 5_000))) return 'a click on the project did not take it off the row';
+    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off kept Read greyed and on again plain, Starts without asking listed the project and a click took it back`;
   })();
   // Clean up: back to Start, the computer removed.
   await click(`${row} [data-computer-agents]`);
@@ -8058,12 +8070,16 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
       return false;
     };
     await click(local);
+    // Asked once per computer, before the first of its servers opens here.
+    if (!(await waitInPage(win, "document.querySelector('[data-servers-allow]')", 5_000))) return 'the first dev server of the other computer did not ask before it opened here';
+    if (((await js(page)) as string) !== '') return 'the browser opened before the dev servers of the other computer were allowed';
+    await click('[data-servers-allow]');
     if (!(await waitInPage(win, `(${page}).includes('/limits')`, 10_000))) return `the localhost link of a remote session did not open here: ${await js("document.querySelector('[data-page-there]')?.innerText ?? 'no toast'")}`;
     if (((await js(page)) as string).startsWith(new URL(there).host)) return `the page of a remote session has the address it has there: ${await js("[...document.querySelectorAll('[data-page-there], [data-page-other-port]')].map((t) => (t.closest('[role=status], [role=alert], li') ?? t.parentElement).innerText).join(' / ') || 'no toast'")}`;
     if (!(await waitInPage(win, "document.querySelector('[data-page-other-port]')", 3_000))) return 'no toast says the page is on another port here';
     if (!(await loaded('Rate limits'))) return 'the page of the other computer’s dev server did not load';
     await shot(win, 'computers-dev-server.png');
-    await js("document.querySelector('[data-remote-session] [data-web-preview] [data-browser-new-tab]')?.click()");
+    await click('[data-remote-session] [data-web-preview] [data-browser-new-tab]');
     if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview-offer]')?.innerText.includes('npm run docs')", 8_000))) return 'an empty tab of a remote session does not list its dev server';
     await shot(win, 'computers-dev-server-offer.png');
     // The link opened its port here: it can be closed again, and a click on the server opens another.
@@ -8073,6 +8089,11 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
     await click('[data-remote-session] [data-web-preview-offer]');
     if (!(await waitInPage(win, `!document.querySelector('[data-remote-session] [data-web-preview-empty]') && (${page}).includes('localhost')`, 10_000))) return 'the dev server in an empty tab did not open';
     if (!(await loaded('Home'))) return 'the dev server opened from an empty tab did not load';
+    // Its ports here close again, so none stay open after the step.
+    await click('[data-remote-session] [data-web-preview] [data-browser-new-tab]');
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview-close-ports]')", 8_000))) return 'an empty tab does not offer to close the ports the dev server opened';
+    await click('[data-remote-session] [data-web-preview-close-ports]');
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-session] [data-web-preview-close-ports]')", 5_000))) return 'the ports of a remote session here did not close at the end';
     await click('[data-remote-session] [data-web-preview-close]');
     if (!(await waitInPage(win, "!document.querySelector('[data-remote-session] [data-web-preview]')", 3_000))) return 'the browser of a remote session did not close after the dev server';
     const terminal = await remoteTerminal(win);
@@ -18986,10 +19007,11 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     const suggestion = `document.querySelector(${JSON.stringify(`[data-path-suggestion=${JSON.stringify(repo)}]`)})`;
     await setFieldValue(win, '[data-folder-list] input', repo);
     if (!(await waitInPage(win, suggestion, 5_000))) return 'the folder picker did not offer the throwaway repository';
-    await js(`${suggestion}.click()`);
+    // The pick asks for the message box to take the focus on the next frame, and the box can have it already. A frame
+    // asked for right after the pick comes after that one, so the palette opened later keeps the focus.
+    await js(`new Promise((resolve) => { ${suggestion}.click(); requestAnimationFrame(() => resolve(true)); })`);
     added = true;
     if (!(await waitInPage(win, `document.querySelector('[data-new-session-view] [data-folder-select]')?.dataset.value === ${JSON.stringify(repo)} && !document.querySelector('[data-new-session-view] [data-add-as-project]')`, 8_000))) return 'the throwaway repository was not added as a project';
-    // The pick puts the focus in the message box a frame later, which would take it from a palette opened before that.
     if (!(await waitInPage(win, "document.activeElement?.matches('[data-new-session-view] [data-composer]')", 3_000))) return 'picking the folder did not put the focus in the message box';
 
     // 1. Off by default. What would go now: two go, two stay with their reason, and nothing is removed.
@@ -19012,6 +19034,11 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     // 2. On: the next run, in Settings and in Upcoming, skipped and put back.
     await js(`${enabled}.click()`);
     if (!(await waitInPage(win, `${enabled}.dataset.on === 'true' && /Next run: /.test(${section}.innerText)`, 5_000))) return 'turning it on did not show the next run';
+    // The steps before this one moved the engine's clock on by up to about two days, but the window's clock is the real
+    // one. On a weekend the engine can be past Monday's run already, and the one after it is beyond Upcoming's seven
+    // days. Four days from now is ahead on both clocks, and within them.
+    const day = String((new Date().getDay() + 4) % 7);
+    if (!(await chooseOption(win, '[data-cleanup-day]', day))) return 'the day of the clean-up could not be changed';
     await js(`${section}.querySelector('[data-cleanup-look]').click()`);
     await waitInPage(win, `!!${preview}`, 30_000);
     await js(`${section}.querySelector('[data-cleanup-stay]')?.click()`);
@@ -19080,6 +19107,7 @@ async function runWorktreeCleanupStep(win: BrowserWindow): Promise<string> {
     // Off again as it was, the project off the lists, the session and the repository gone, the session later steps use.
     pressKey(win, 'Escape');
     if ((await toSettings()) && (await js(`${enabled}.dataset.on === 'true'`))) {
+      await chooseOption(win, '[data-cleanup-day]', '1');
       await js(`${enabled}.click()`);
       await waitInPage(win, `${enabled}.dataset.on === 'false'`, 3_000);
     }
@@ -22826,7 +22854,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
   await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 60_000 });
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });
-  await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
+  await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off, Starts without asking', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });
   await step('other computers: a schedule’s approval card of a session there shows whole, and Save answers it', () => runRemoteApprovalStep(win), { timeoutMs: 60_000 });
   await step('computers list: a row per computer, the summary, Show all and the rail’s mark, keys', () => runComputersStripStep(win), { timeoutMs: 75_000 });

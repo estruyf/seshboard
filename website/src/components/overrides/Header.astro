@@ -1,0 +1,157 @@
+---
+/**
+ * The bar on every page: the logo, the site's links, search, the platform and theme pickers, and Download. Under 50rem
+ * it keeps the logo, search and one menu button. On a docs page that is Starlight's own, which opens the docs sidebar
+ * (Sidebar.astro puts the site's links on top of it); a page without a sidebar gets the same button here, with a menu
+ * of its own.
+ */
+import MobileMenuToggle from '@astrojs/starlight/components/MobileMenuToggle.astro';
+import MobileMenuFooter from '@astrojs/starlight/components/MobileMenuFooter.astro';
+import Search from '@astrojs/starlight/components/Search.astro';
+import SiteTitle from '@astrojs/starlight/components/SiteTitle.astro';
+import ThemeSelect from './ThemeSelect.astro';
+import SiteLinks from '../SiteLinks.astro';
+import { DOWNLOAD } from '../../lib/siteNav.ts';
+
+const { hasSidebar } = Astro.locals.starlightRoute;
+---
+
+<div class="sb-bar">
+  <div class="sb-bar-title"><SiteTitle /></div>
+  <nav class="sb-bar-links" aria-label="Site"><SiteLinks layout="row" /></nav>
+  <div class="sb-bar-search print:hidden"><Search /></div>
+  <div class="sb-bar-end print:hidden">
+    <ThemeSelect />
+    <a class="sb-button primary sb-bar-download" href={DOWNLOAD}>Download</a>
+  </div>
+</div>
+{
+  !hasSidebar && (
+    <nav class="sb-menu" aria-label="Menu">
+      <MobileMenuToggle />
+      {/* Starlight's button opens the element with this id, which only its docs sidebar has otherwise. */}
+      <sb-site-menu popover="auto" id="starlight__sidebar" class="sb-menu-panel">
+        <SiteLinks layout="menu" />
+        <MobileMenuFooter />
+      </sb-site-menu>
+    </nav>
+  )
+}
+
+<script>
+  // The browser opens and closes the menu, also with Escape. As in Starlight's own, the page behind it is out of reach
+  // while it is open, and a window made wider closes it.
+  class SbSiteMenu extends HTMLElement {
+    connectedCallback() {
+      this.addEventListener('toggle', (event) => {
+        const open = (event as ToggleEvent).newState === 'open';
+        document.querySelectorAll('.main-frame, .sl-skip-link').forEach((el) => el.toggleAttribute('inert', open));
+      });
+      matchMedia('(min-width: 50em)').addEventListener('change', (wide) => {
+        if (wide.matches && this.matches(':popover-open')) this.hidePopover();
+      });
+    }
+  }
+  customElements.define('sb-site-menu', SbSiteMenu);
+</script>
+
+<style>
+  .sb-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    height: 100%;
+  }
+  .sb-bar-title {
+    /* A long title never covers the buttons; the padding keeps its focus ring whole. */
+    overflow: clip;
+    min-width: 0;
+    margin: -0.25rem;
+    padding: 0.25rem;
+  }
+  .sb-bar-links,
+  .sb-bar-end {
+    display: none;
+  }
+  .sb-bar-search {
+    margin-inline-start: auto;
+  }
+  /* A page without a sidebar has the menu button too: keep search clear of it, as Starlight does on the others. */
+  :global(html:not([data-has-sidebar])) .sb-bar {
+    padding-inline-end: calc(var(--sl-nav-gap) + var(--sl-menu-button-size));
+  }
+
+  .sb-menu-panel {
+    position: fixed;
+    inset: var(--sl-nav-height) 0 0;
+    width: 100%;
+    height: auto;
+    padding: 1rem var(--sl-nav-pad-x) 0;
+    border: 0;
+    background: var(--sb-bg);
+    color: var(--sb-text);
+    overflow-y: auto;
+  }
+  .sb-menu-panel :global(.mobile-preferences) {
+    margin-top: 1rem;
+  }
+
+  @media (min-width: 50rem) {
+    :global(html:not([data-has-sidebar])) .sb-bar {
+      padding-inline-end: 0;
+    }
+    .sb-bar-title {
+      flex: none;
+    }
+    .sb-bar-links {
+      display: block;
+    }
+    .sb-bar-end {
+      display: flex;
+      flex: none;
+      align-items: center;
+      gap: 1rem;
+    }
+    .sb-bar-download {
+      height: 2.1rem;
+      padding-inline: 0.9rem;
+    }
+    .sb-bar-search {
+      display: flex;
+      justify-content: flex-end;
+      flex: 1;
+      min-width: 0;
+    }
+    .sb-menu {
+      display: none;
+    }
+  }
+  /* Where the bar gets tight, the pickers show only their icon, and search only its glass. */
+  @media (min-width: 50rem) and (max-width: 71.99rem) {
+    .sb-bar-end {
+      gap: 0.75rem;
+    }
+    .sb-bar-end :global(.sb-pickers) {
+      gap: 0.5rem;
+    }
+    .sb-bar-end :global(.sb-pickers select) {
+      width: 3.1rem;
+      color: transparent;
+    }
+    .sb-bar-search :global(button[data-open-modal]) {
+      width: auto;
+      max-width: none;
+      border-color: transparent;
+      background: none;
+    }
+    .sb-bar-search :global(button[data-open-modal] > :not(svg)) {
+      display: none !important;
+    }
+  }
+  @media (min-width: 72rem) {
+    /* Lines the links up with the text beside the docs sidebar. */
+    :global([data-has-sidebar]) .sb-bar-title {
+      width: calc(var(--sl-sidebar-width) - var(--sl-nav-pad-x) - 1rem);
+    }
+  }
+</style>
