@@ -220,6 +220,8 @@ export interface ComputerLinkOptions {
   /** An event of the remote contract from the other computer. */
   onEvent(name: string, payload: unknown): void;
   now?: () => number;
+  /** How long `openStream` waits for that computer's answer (default 30 s, longer than it waits for its own `onStream`). */
+  streamTimeoutMs?: number;
 }
 
 /**
@@ -279,22 +281,34 @@ export class ComputerLink {
   }
 
   /**
-   * Raw bytes to and from that computer over a socket of their own; `request` says what they are for. Rejects with that
-   * computer's reason when it refuses. The stream is cut off when the connection drops.
+   * Raw bytes to and from that computer over a socket of their own; `request` says what they are for. Rejects with an
+   * `RpcError`: that computer's reason when it refuses, else UNAVAILABLE. The stream is cut off when the connection drops.
    */
   async openStream(request: unknown): Promise<Duplex> {
     const main = this.socket;
     if (!main || this.state.kind !== 'connected') throw new RpcError('UNAVAILABLE', 'Not connected to this computer');
     if (!this.state.features.includes(REMOTE_FEATURE_STREAMS)) throw new RpcError('UNAVAILABLE', 'Update Seshboard on that computer first');
     const { address, enginePublicKey, device, dial } = this.options;
-    const socket = await handshake(dial, address, 'stream', device, enginePublicKey);
+    let socket: Awaited<ReturnType<typeof handshake>>;
+    try {
+      socket = await handshake(dial, address, 'stream', device, enginePublicKey);
+    } catch (error) {
+      // The connection itself finds out what this means (pair again, or try later); the caller gets a reason it can show.
+      const unpaired = error instanceof LinkError && error.failure.kind === 'closed' && error.failure.code === CLOSE.unknownDevice;
+      throw new RpcError('UNAVAILABLE', unpaired ? 'That computer no longer knows this one' : 'Could not reach this computer');
+    }
     if (this.socket !== main) {
       socket.close();
       throw new RpcError('UNAVAILABLE', 'The connection to this computer dropped');
     }
     return new Promise((resolve, reject) => {
+      const slow = setTimeout(() => {
+        reject(new RpcError('UNAVAILABLE', 'That computer did not answer'));
+        stream.destroy();
+      }, this.options.streamTimeoutMs ?? 30_000);
       const stream = new ByteStream(socket.ws, socket.session, {
         first: (frame) => {
+          clearTimeout(slow);
           const answer = streamAnswer(frame);
           if (answer) {
             reject(answer);
@@ -306,6 +320,7 @@ export class ComputerLink {
       });
       this.streams.add(stream);
       stream.on('close', () => {
+        clearTimeout(slow);
         this.streams.delete(stream);
         // Nothing when it was answered.
         reject(new RpcError('UNAVAILABLE', 'The connection to this computer dropped'));
