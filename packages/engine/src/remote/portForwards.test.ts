@@ -1,5 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, connect, type AddressInfo } from 'node:net';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer, connect, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
@@ -39,7 +39,7 @@ async function freePort(): Promise<number> {
 const server = (port: number): SessionServer => ({ port, url: `http://localhost:${port}/docs`, title: 'dev' });
 
 /** Forwards of a computer whose servers are `state.servers`; a connection to one says "there <port>". */
-function forwards(options: { pollMs?: number; awayMs?: number; ownPort?: number } = {}) {
+function forwards(options: { pollMs?: number; awayMs?: number; ownPort?: number; answerMs?: number } = {}) {
   const state = { servers: [] as SessionServer[], error: null as Error | null, lists: 0, opened: [] as string[], logs: [] as string[] };
   const there = says('there');
   const all = new PortForwards({
@@ -53,6 +53,7 @@ function forwards(options: { pollMs?: number; awayMs?: number; ownPort?: number 
     ownPort: () => options.ownPort ?? null,
     pollMs: options.pollMs ?? 20,
     ...(options.awayMs !== undefined ? { awayMs: options.awayMs } : {}),
+    ...(options.answerMs !== undefined ? { answerMs: options.answerMs } : {}),
   });
   cleanups.push(() => all.stop());
   return { all, state };
@@ -126,13 +127,14 @@ describe('Dev servers of a session on another computer', () => {
     expect((await all.servers('mac', 's1')).filter((s) => s.localUrl)).toHaveLength(MAX_PORTS);
   });
 
-  it('never takes a port of the system, or the one Remote needs here', async () => {
+  it('never takes a port of the system or a well-known service, or the one Remote needs here', async () => {
     const own = await freePort();
     const { all, state } = forwards({ ownPort: own });
-    state.servers = [server(own), server(443)];
+    state.servers = [server(own), server(443), server(27017)];
     const ports = (await all.forward('mac', 's1')).map((s) => Number(new URL(s.localUrl!).port));
     expect(ports[0]).not.toBe(own);
     expect(ports[1]).toBeGreaterThan(1023);
+    expect(ports[2]).not.toBe(27017);
     expect(await heard(ports[0]!)).toBe('there');
     expect(await heard(own)).toBeNull();
   });
@@ -170,6 +172,174 @@ describe('Dev servers of a session on another computer', () => {
     expect(await heard(site)).toBeNull();
   });
 
+  it('opens a port only for what the window shows: a local address, on the port it names, once', async () => {
+    const { all, state } = forwards();
+    const [elsewhere, named, site] = [await freePort(), await freePort(), await freePort()];
+    state.servers = [
+      { port: elsewhere, url: 'https://example.com/', title: 'not here' },
+      { port: named, url: `http://localhost:${site}/`, title: 'another port' },
+      server(site),
+      { ...server(site), title: 'again' },
+    ];
+    expect((await all.forward('mac', 's1')).map((s) => [s.title, s.localUrl])).toEqual([['dev', `http://localhost:${site}/docs`]]);
+    expect(await heard(elsewhere)).toBeNull();
+    expect(await heard(named)).toBeNull();
+    expect(state.logs).toEqual([`Other computers: opened port ${site} here for port ${site} of session s1 on mac`]);
+  });
+
+  it('keeps a newer list when an older one comes in last', async () => {
+    const answers: Array<(servers: SessionServer[]) => void> = [];
+    const there = says('there');
+    const all = new PortForwards({ list: () => new Promise((resolve) => answers.push(resolve)), open: async () => connectLocal(await there, 'http://localhost'), log: () => {}, pollMs: 60_000 });
+    cleanups.push(() => all.stop());
+    const site = await freePort();
+    const started = all.forward('mac', 's1');
+    answers.shift()!([]);
+    await started;
+    const older = all.servers('mac', 's1');
+    const newer = all.servers('mac', 's1');
+    answers[1]!([server(site)]);
+    await newer;
+    answers[0]!([]);
+    await older;
+    expect(await heard(site)).toBe('there');
+  });
+
+  it('gives a session that goes on under an id with ports of its own the ports its tabs use', async () => {
+    const { all, state } = forwards();
+    const site = await freePort();
+    state.servers = [server(site)];
+    await all.forward('mac', 's1');
+    const [own] = await all.forward('mac', 's2');
+    // A move to itself changes nothing.
+    all.move('mac', 's1', 's1');
+    expect(await heard(site)).toBe('there');
+    all.move('mac', 's1', 's2');
+    expect(await heard(site)).toBe('there');
+    // The one it had under that id closes.
+    expect(await heard(Number(new URL(own!.localUrl!).port))).toBeNull();
+    expect((await all.servers('mac', 's2')).map((s) => s.localUrl)).toEqual([`http://localhost:${site}/docs`]);
+  });
+
+  it('keeps the ports of a moved session when a list for its old id fails late', async () => {
+    const answers: Array<{ resolve(servers: SessionServer[]): void; reject(error: Error): void }> = [];
+    const there = says('there');
+    const all = new PortForwards({ list: () => new Promise((resolve, reject) => answers.push({ resolve, reject })), open: async () => connectLocal(await there, 'http://localhost'), log: () => {}, pollMs: 60_000 });
+    cleanups.push(() => all.stop());
+    const site = await freePort();
+    const started = all.forward('mac', 's1');
+    answers[0]!.resolve([server(site)]);
+    await started;
+    const late = all.servers('mac', 's1').catch(() => {});
+    all.move('mac', 's1', 's2');
+    answers[1]!.reject(new RpcError('NOT_FOUND', 'No such session'));
+    await late;
+    expect(await heard(site)).toBe('there');
+  });
+
+  it('opens the ports once when a session is forwarded twice', async () => {
+    const { all, state } = forwards();
+    const site = await freePort();
+    state.servers = [server(site)];
+    await all.forward('mac', 's1');
+    expect((await all.forward('mac', 's1')).map((s) => s.localUrl)).toEqual([`http://localhost:${site}/docs`]);
+    all.unforward('mac', 's1');
+    expect(await heard(site)).toBeNull();
+  });
+
+  it('ends when the session is gone there', async () => {
+    const { all, state } = forwards();
+    const site = await freePort();
+    state.servers = [server(site)];
+    await all.forward('mac', 's1');
+    state.error = new RpcError('NOT_FOUND', 'No such session');
+    await until(async () => (await heard(site)) === null);
+    const lists = state.lists;
+    await new Promise((r) => setTimeout(r, 100));
+    expect(state.lists).toBe(lists);
+  });
+
+  it('counts the minute away from the last answer, not from the start', async () => {
+    const { all, state } = forwards({ awayMs: 600 });
+    const site = await freePort();
+    state.servers = [server(site)];
+    await all.forward('mac', 's1');
+    await new Promise((r) => setTimeout(r, 900));
+    state.error = new RpcError('UNAVAILABLE', 'Not connected to this computer');
+    const lists = state.lists;
+    await until(async () => state.lists > lists + 1);
+    expect(await heard(site)).toBe('there');
+  });
+
+  it('opens nothing for a session that ends while its ports open', async () => {
+    const [site, api] = [await freePort(), await freePort()];
+    let asked = 0;
+    const all: PortForwards = new PortForwards({
+      list: async () => [server(site), server(api)],
+      open: () => Promise.reject(new Error('none')),
+      log: () => {},
+      // Asked just before each port opens: it ends right then.
+      ownPort: () => (asked++, all.unforward('mac', 's1'), null),
+      pollMs: 60_000,
+    });
+    cleanups.push(() => all.stop());
+    await all.forward('mac', 's1');
+    expect([await heard(site), await heard(api), asked]).toEqual([null, null, 1]);
+    // Ended while that computer was asked: it doesn't even try.
+    asked = 0;
+    const ends: PortForwards = new PortForwards({ list: async () => (ends.unforward('mac', 's1'), [server(site)]), open: () => Promise.reject(new Error('none')), log: () => {}, ownPort: () => (asked++, null), pollMs: 60_000 });
+    cleanups.push(() => ends.stop());
+    await ends.forward('mac', 's1');
+    expect(asked).toBe(0);
+  });
+
+  it('closes the open connections of a port it closes', async () => {
+    // A server there that keeps every connection open, as hot reload's WebSocket does.
+    const kept = new Set<Socket>();
+    const holds = createServer((socket) => void kept.add(socket.on('error', () => {})));
+    await new Promise<void>((resolve) => holds.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => (kept.forEach((s) => s.destroy()), holds.close()));
+    const all = new PortForwards({ list: async () => [server(site)], open: () => connectLocal((holds.address() as AddressInfo).port, 'http://127.0.0.1'), log: () => {}, pollMs: 60_000 });
+    cleanups.push(() => all.stop());
+    const site = await freePort();
+    await all.forward('mac', 's1');
+    const socket: Socket = connect({ port: site, host: '127.0.0.1' }).on('error', () => {});
+    await until(async () => kept.size === 1);
+    expect(socket.destroyed).toBe(false);
+    const closed = new Promise((resolve) => socket.once('close', resolve));
+    all.unforward('mac', 's1');
+    await closed;
+  });
+
+  it('drops a browser’s connection at once when that computer refuses the stream', async () => {
+    const all = new PortForwards({ list: async () => [server(site)], open: () => Promise.reject(new RpcError('NOT_FOUND', 'That server isn’t running any more')), log: () => {}, pollMs: 60_000 });
+    cleanups.push(() => all.stop());
+    const site = await freePort();
+    expect((await all.forward('mac', 's1'))[0]!.localUrl).not.toBeNull();
+    expect(['', null]).toContain(await heard(site));
+  });
+
+  it('calls off a check that takes too long, so it doesn’t reach the port it opens next (Windows takes 2 s to say no)', async () => {
+    const { all, state } = forwards({ answerMs: 1 });
+    const site = await freePort();
+    state.servers = [server(site)];
+    await all.forward('mac', 's1');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(state.opened).toEqual([]);
+  });
+
+  it('doesn’t knock on a port another computer’s server has here', async () => {
+    const { all, state } = forwards();
+    const site = await freePort();
+    state.servers = [server(site)];
+    await all.forward('mac', 's1');
+    const [other] = await all.forward('pc', 's9');
+    expect(other!.localUrl).not.toBe(`http://localhost:${site}/docs`);
+    // A knock would reach the other computer's server a moment later: give it that moment.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(state.opened).toEqual([]);
+  });
+
   it('ends when that computer says no, when it is removed here, and never starts when it said no at first', async () => {
     const { all, state } = forwards();
     const site = await freePort();
@@ -202,10 +372,28 @@ describe('A session’s dev servers', () => {
   it('are those its running terminals and background commands printed, one per port', async () => {
     const root = mkdtempSync(join(tmpdir(), 'seshboard-servers-'));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-    const tasks = join(root, 'claude-501', '-work-web', 's1', 'tasks');
+    const tasks = join(root, `claude-${process.getuid?.() ?? 501}`, '-work-web', 's1', 'tasks');
     mkdirSync(tasks, { recursive: true });
     writeFileSync(join(tasks, 'b1.output'), '  Local: http://localhost:3000/\n');
+    // Another session's command, which a task id with a path would reach.
+    mkdirSync(join(tasks, '..', '..', 's2', 'tasks'), { recursive: true });
+    writeFileSync(join(tasks, '..', '..', 's2', 'tasks', 'b2.output'), 'http://localhost:7002/\n');
     writeFileSync(join(tasks, 'a1.output'), 'an agent that read about http://localhost:9999/\n');
+    // A link to a file that isn't a command's output is left out, and nothing else is. So is a linked folder. (Windows
+    // makes links only for an administrator.)
+    const links = process.platform !== 'win32';
+    writeFileSync(join(root, 'notes.txt'), 'http://localhost:7000/\n');
+    const elsewhere = join(root, 'store', 'claude-1');
+    mkdirSync(join(elsewhere, '-work-web', 's1', 'tasks'), { recursive: true });
+    writeFileSync(join(elsewhere, '-work-web', 's1', 'tasks', 'k1.output'), 'http://localhost:7003/\n');
+    if (links) {
+      symlinkSync(join(root, 'notes.txt'), join(tasks, 'l1.output'));
+      symlinkSync(elsewhere, join(root, 'claude'), 'dir');
+    }
+    // Another user's, in a shared temp folder.
+    const theirs = join(root, 'claude-99999', '-work-web', 's1', 'tasks');
+    mkdirSync(theirs, { recursive: true });
+    writeFileSync(join(theirs, 'o1.output'), 'http://localhost:7001/\n');
     const servers = await sessionServers(
       's1',
       [],
@@ -216,7 +404,7 @@ describe('A session’s dev servers', () => {
         terminal({ title: 'other', sessionId: 's2', urls: ['http://localhost:4001/'] }),
         terminal({ title: 'none' }),
       ],
-      [task('b1'), task('a1', 'local_agent'), task('gone'), task('../../s2/tasks/b2')],
+      [...(links ? [task('l1'), task('k1')] : []), task('b1'), task('a1', 'local_agent'), task('gone'), task('../../s2/tasks/b2'), ...(process.getuid ? [task('o1')] : [])],
       [root, join(root, 'missing')],
     );
     expect(servers).toEqual([
@@ -236,6 +424,14 @@ describe('A session’s dev servers', () => {
     expect(await sessionServers('after', ['first', 'before'], [], [task('b1')], [root])).toMatchObject([{ port: 3000 }]);
   });
 
+  it('have a short title on one line', async () => {
+    const [shown] = await sessionServers('s1', [], [terminal({ title: `\u001b[31mnpm\nrun ${'dév '.repeat(100)}`, urls: ['http://localhost:5173/'] })], [], []);
+    expect(shown!.title).toMatch(/^\[31mnpm run dév dév .*…$/);
+    expect([...shown!.title]).toHaveLength(100);
+    const [emoji] = await sessionServers('s1', [], [terminal({ title: '🚀'.repeat(150), urls: ['http://localhost:5173/'] })], [], []);
+    expect([...emoji!.title]).toHaveLength(100);
+  });
+
   it('leave out an address that names no server, and cut one that is too long', async () => {
     const long = `http://localhost:5174/callback?token=${'x'.repeat(2_000)}`;
     const servers = await sessionServers('s1', [], [terminal({ title: 'web', urls: ['http://localhost:0/', long, 'http://localhost:5173/'] })], [], []);
@@ -243,6 +439,7 @@ describe('A session’s dev servers', () => {
     // The same on the asking side, for what a newer Seshboard there may send.
     expect(checkServers({ servers: [{ port: 0, url: 'http://localhost:0/', title: 'web' }, servers[1]] })).toEqual([servers[1]]);
     expect(checkServers([])).toBeNull();
+    expect(checkServers({ servers: [{ ...servers[1], title: 'x'.repeat(201) }, servers[1]] })).toEqual([servers[1]]);
   });
 
   it('are the one the address means when another project has its port on 127.0.0.1', async () => {

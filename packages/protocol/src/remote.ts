@@ -26,7 +26,7 @@ import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
 import { COLOR_PATTERN } from './color.ts';
 import { ActiveHours, AutomationSwitch } from './triggerSchema.ts';
-import { TERMINAL_SIZE, TerminalInfo } from './terminal.ts';
+import { TERMINAL_SIZE, TerminalInfo as LocalTerminalInfo, TerminalKind } from './terminal.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
 import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
@@ -814,7 +814,7 @@ export const RemoteAutomation = z.object({
 export type RemoteAutomation = z.infer<typeof RemoteAutomation>;
 
 /** A dev server a session runs on its computer: the address it printed, and what started it (a terminal's title, a command's description). */
-export const SessionServer = z.object({ port: z.number().int().min(1).max(65_535), url: z.string().max(2_000), title: z.string() });
+export const SessionServer = z.object({ port: z.number().int().min(1).max(65_535), url: z.string().max(2_000), title: z.string().max(200) });
 export type SessionServer = z.infer<typeof SessionServer>;
 
 /**
@@ -828,6 +828,9 @@ export const RemoteStreamRequest = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('page'), sessionId: SessionId }),
 ]);
 export type RemoteStreamRequest = z.infer<typeof RemoteStreamRequest>;
+
+/** A terminal there (#551). A kind this version doesn't know (from a newer one) reads as a shell, so the rest still shows. */
+const TerminalInfo = LocalTerminalInfo.extend({ kind: TerminalKind.catch('shell') });
 
 /** A line of a terminal's stream from the computer it runs on: its recent output, which replaces everything before it (first, and again when the reader fell behind), or what it printed since. */
 export const TerminalOutput = z.union([z.object({ replay: z.string(), info: TerminalInfo }), z.object({ data: z.string() })]);
@@ -1473,7 +1476,10 @@ export const remoteContract = {
      * starts and after each change. An older phone or computer has no listener for it and shows nothing.
      */
     'midTurnReplies.changed': z.object({ sessionId: z.string(), replies: z.array(MidTurnReply) }),
-    /** The session the phone watches went on under another id (/clear starts a new transcript): the phone shows the new one, which is listed. */
+    /**
+     * A session went on under another id (/clear starts a new transcript), once the new one is listed: to the phones that
+     * watch it, and to every computer with Full access, for every session it is shown (its forwarded dev servers follow).
+     */
     'session.idChanged': z.object({ from: z.string(), to: z.string() }),
     /** An answer to Ask about this session coming in, and its end: for the session the phone watches, and for questions it asked. */
     'session.ask': AskEvent,

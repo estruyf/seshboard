@@ -1,11 +1,14 @@
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { RpcError, TerminalOutput, type TerminalInfo } from '@seshboard/protocol';
 import { parseRemoteKey, remoteSessionKey } from '../orchestrator/remoteStart.ts';
-import { ENDED, StreamViews, type View, type Viewer } from './streamViews.ts';
-import { MAX_WAITING, readLines, terminalLine } from './terminalStream.ts';
+import { close, ENDED, StreamViews, type View, type Viewer } from './streamViews.ts';
+import { MAX_WAITING, readLines, terminalLine, UnreadableLine } from './terminalStream.ts';
 
 /** How long to wait after each `MAX_WAITING` characters: a computer that never stops sending can't flood the window, and what waits there turns into the recent output. */
 const PAUSE_MS = 50;
+
+/** What a terminal says that this version can't follow. */
+const UPDATE = 'Update Seshboard to show this terminal';
 
 /**
  * A terminal there as this computer's windows know it: `remote:<computer>:<terminal>`, of the session's row. Throws for
@@ -13,11 +16,34 @@ const PAUSE_MS = 50;
  */
 export function terminalHere(computerId: string, info: TerminalInfo): TerminalInfo {
   if (!info.sessionId) throw new RpcError('UNREADABLE', 'That computer sent a terminal that belongs to no session');
+  if (!fitsKey(computerId, info.id, TERMINAL_ID_MAX) || !fitsKey(computerId, info.sessionId)) throw new RpcError('UNREADABLE', 'That computer sent a terminal id Seshboard can’t use');
   return { ...info, id: remoteSessionKey(computerId, info.id), sessionId: remoteSessionKey(computerId, info.sessionId) };
 }
 
 /** A computer's list of terminals, without what `terminalHere` refuses. */
-export const terminalsHere = (computerId: string, terminals: readonly TerminalInfo[]): TerminalInfo[] => terminals.filter((info) => info.sessionId).map((info) => terminalHere(computerId, info));
+export const terminalsHere = (computerId: string, terminals: readonly TerminalInfo[]): TerminalInfo[] =>
+  terminals.filter((info) => info.sessionId && fitsKey(computerId, info.id, TERMINAL_ID_MAX) && fitsKey(computerId, info.sessionId)).map((info) => terminalHere(computerId, info));
+
+/** The longest terminal id that computer takes back (`terminals.*`, a stream). */
+const TERMINAL_ID_MAX = 100;
+
+/** An id from there that reads back as itself in a key: a line break or a space at an end would make the key read as one here. */
+function fitsKey(computerId: string, id: string, max = Infinity): boolean {
+  const back = parseRemoteKey(remoteSessionKey(computerId, id));
+  return id.length <= max && back?.computerId === computerId && back.sessionId === id;
+}
+
+/**
+ * The computer and terminal (or session) of an id the windows sent; null for one here. The windows take every id that
+ * starts with `remote:` for one on another computer, so one that doesn't read back as a key is refused: it must never
+ * reach a terminal here, where what is typed would run on this computer.
+ */
+export function terminalThere(id: string): { computerId: string; sessionId: string } | null {
+  if (!id.startsWith('remote:')) return null;
+  const there = parseRemoteKey(id);
+  if (!there || remoteSessionKey(there.computerId, there.sessionId) !== id) throw new RpcError('INVALID_PARAMS', 'Seshboard doesn’t know that terminal');
+  return there;
+}
 
 /**
  * The windows' views of terminals on other computers (#551). A window attaches with the same `terminal.*` requests as
@@ -63,15 +89,20 @@ export class ComputerTerminals extends StreamViews {
     view.stream = stream;
     const lines = readLines(stream);
     try {
-      const { value } = await lines.next();
-      const first = TerminalOutput.parse(value);
-      if (!('replay' in first)) throw new Error('It did not start with the recent output');
-      const info = terminalHere(computerId, first.info);
+      const { value, done } = await lines.next();
+      if (done) throw new Error('Cut off before the recent output');
+      const first = TerminalOutput.safeParse(value);
+      if (!first.success || !('replay' in first.data)) throw new UnreadableLine('It did not start with the recent output');
+      if (first.data.info.id !== id) throw new RpcError('UNREADABLE', 'That computer sent another terminal than the one asked for');
+      const info = terminalHere(computerId, first.data.info);
       void this.follow(key, view, viewer, lines);
-      return { info, replay: first.replay };
-    } catch {
+      return { info, replay: first.data.replay };
+    } catch (error) {
       view.stream = null;
       stream.destroy();
+      // What this version can't read comes again on each try (a newer Seshboard there): no more tries.
+      if (error instanceof UnreadableLine) throw new RpcError('UNREADABLE', UPDATE);
+      if (error instanceof RpcError && error.code === 'UNREADABLE') throw error;
       throw new RpcError('UNAVAILABLE', 'The connection to this terminal dropped');
     }
   }
@@ -82,7 +113,9 @@ export class ComputerTerminals extends StreamViews {
     try {
       let sent = 0;
       for await (const line of lines) {
-        const output = TerminalOutput.parse(line);
+        const parsed = TerminalOutput.safeParse(line);
+        if (!parsed.success) throw new UnreadableLine('A line of the terminal isn’t one this version reads');
+        const output = parsed.data;
         if (view.closed) return;
         view.typed = false;
         viewer.emit('terminal.data', 'replay' in output ? { id: key, data: output.replay, replay: true } : { id: key, data: output.data });
@@ -91,8 +124,10 @@ export class ComputerTerminals extends StreamViews {
         sent = 0;
         await delay(PAUSE_MS, undefined, { ref: false });
       }
-    } catch {
-      // Cut off, or a line this version can't read: it starts over below.
+    } catch (error) {
+      // A line this version can't read (from a newer Seshboard there) would come again after each start: the view ends.
+      if (error instanceof UnreadableLine) return this.unreadable(key, view, viewer);
+      // Cut off: it starts over below.
     }
     if (view.closed) return;
     if (view.typed) viewer.emit('terminal.notSent', { id: key });
@@ -111,8 +146,23 @@ export class ComputerTerminals extends StreamViews {
         const { replay } = await this.connect(key, view, viewer);
         return viewer.emit('terminal.data', { id: key, data: replay, replay: true });
       } catch (error) {
-        if (error instanceof RpcError && ENDED.has(error.code)) return;
+        if (error instanceof RpcError && error.code === 'UNREADABLE') return this.unreadable(key, view, viewer);
+        if (error instanceof RpcError && ENDED.has(error.code)) return this.ended(key, view, viewer);
       }
     }
+  }
+
+  /** That computer sent what this version can't read: the view ends, and the terminal says why, as it stays in the list. */
+  private unreadable(key: string, view: View, viewer: Viewer): void {
+    if (view.closed) return;
+    this.ended(key, view, viewer);
+    viewer.emit('terminal.data', { id: key, data: `\r\n${UPDATE}\r\n` });
+  }
+
+  /** That computer said no for good: the view is forgotten. The window hears of it from the list (`computers.terminalsChanged`). */
+  private ended(key: string, view: View, viewer: Viewer): void {
+    close(view);
+    const shown = this.views.get(viewer);
+    if (shown?.get(key) === view) shown.delete(key);
   }
 }

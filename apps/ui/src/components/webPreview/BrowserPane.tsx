@@ -461,7 +461,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
           />
         )}
         {!tab && empty}
-        {tab && !tab.url && <EmptyTab tabId={tab.id} owner={tab.owner} offers={offers} browser={browser} />}
+        {tab && !tab.url && <EmptyTab key={tab.id} tabId={tab.id} owner={tab.owner} offers={offers} browser={browser} />}
         <div aria-live="polite" className="contents">
           {failure && !page.crashed && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-sidebar px-6 text-center" data-web-preview-unreachable="">
@@ -925,7 +925,7 @@ function EmptyTab({ tabId, owner, offers, browser }: { tabId: string; owner: str
           </div>
           {closeHere && (
             <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-meta text-muted">
-              They use ports on this computer too.
+              These servers also use ports on this computer.
               <Button
                 size="sm"
                 variant="quiet"

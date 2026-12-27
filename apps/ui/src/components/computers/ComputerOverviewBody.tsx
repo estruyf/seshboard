@@ -19,6 +19,7 @@ import { computerOverview, overviewSummary, type WaitingSession } from './comput
 import { inBackground } from './computerSessions.ts';
 import { ComputerPrompt } from './ComputerPrompt.tsx';
 import { approvalTextOf, respondRemote } from './remoteActions.ts';
+import { RemoteLinkArea } from './RemoteLinkArea.tsx';
 
 const SCOPE_LABEL: Record<ComputerScope, string> = { mine: 'Mine', all: 'All' };
 
@@ -147,7 +148,9 @@ function Waiting({ computer, waiting, client, now }: { computer: Computer; waiti
           </button>
           <span className="shrink-0 truncate text-meta text-muted">{where(session)}</span>
         </div>
-        <ComputerPrompt key={first.requestId} prompt={first} respond={(decision) => respondRemote(client, computer.id, first, decision)} agent={agentName(session.provider)} computerName={computer.name} loadText={approvalTextOf(client, computer.id, first.requestId)} />
+        <RemoteLinkArea computerId={computer.id} sessionId={first.sessionId}>
+          <ComputerPrompt key={first.requestId} prompt={first} respond={(decision) => respondRemote(client, computer.id, first, decision)} agent={agentName(session.provider)} computerName={computer.name} loadText={approvalTextOf(client, computer.id, first.requestId)} />
+        </RemoteLinkArea>
         {prompts.length > 1 && <p className="px-1 text-meta text-muted">{prompts.length - 1} more in the session.</p>}
       </div>
     );
