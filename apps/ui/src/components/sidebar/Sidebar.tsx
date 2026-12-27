@@ -641,8 +641,9 @@ export const SessionRow = memo(function SessionRow({
       .filter(Boolean)
       .join('\n'),
   };
-  // A remote session's computer, at the end of its second line.
-  const chip = remote && <ComputerChip name={remote.computerName} offline={remote.offline} className="ml-auto max-w-[45%]" />;
+  // A remote session's computer, at the end of its second line. It gives way under the row's buttons, as the age does.
+  // The `!`s win from the chip's own `max-w-full shrink-0`, which come later in the stylesheet.
+  const chip = remote && <ComputerChip name={remote.computerName} offline={remote.offline} className={`ml-auto max-w-[45%]! min-w-0 shrink! ${hideForActions}`} />;
   const dim = away || (done?.kind === 'inactive' && !selected) ? 'opacity-55' : '';
   // Selection is a neutral fill (a yellow tint vanishes on the light sidebar). Picked rows sit on a
   // tinted block the list draws behind them, so they need no fill of their own.
@@ -854,8 +855,9 @@ export const SessionRow = memo(function SessionRow({
           </span>
         ))}
         {/* The rail and the age's colour already say needs you, working and unread; the icon is for the rest. With no
-            status its empty slot gives way to the terminal and browser marks, so they end under the age. */}
-        {!statusRail && !look && (status || opened.length === 0) && <StatusIcon status={status} agent={agent} />}
+            status its empty slot gives way to the computer's chip and the terminal and browser marks, so they end under
+            the age. */}
+        {!statusRail && !look && (status || (opened.length === 0 && !chip)) && <StatusIcon status={status} agent={agent} />}
       </span>
       {extra('')}
     </span>
