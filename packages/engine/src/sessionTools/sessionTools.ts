@@ -76,8 +76,10 @@ export interface SessionToolsDeps {
   call<M extends MethodName<Contract>>(method: M, params: ParamsOf<Contract, M>): Promise<ResultOf<Contract, M>>;
   /** Asks you on an approval card in the session. */
   ask(sessionId: string, ask: ApprovalAsk): Promise<ApprovalAnswer>;
-  /** start_session and list_computers, which the orchestrator module answers. */
-  /** start_session; `allows` true only for its own start: Always allow on another computer covers it and comes from its card. */
+  /**
+   * start_session and list_computers, which the orchestrator module answers. `allows` true only for start_session's own
+   * start: Always allow on another computer covers it and comes from its card.
+   */
   startChild(sessionId: string, args: Record<string, unknown>, options?: { allows?: boolean }): Promise<OrchestratorToolResult>;
   listComputers(sessionId: string): Promise<OrchestratorToolResult>;
   /** find_sessions and read_session on another computer (#419), which the orchestrator module answers. */
