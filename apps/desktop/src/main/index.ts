@@ -7861,6 +7861,23 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (await js(`Boolean(document.querySelector('${rail} [data-toggle-terminal], ${rail} [data-toggle-files]'))`)) return 'the remote session’s rail offers the terminal or Files, which need its folder';
   await shot(win, 'computers-session.png');
 
+  // 3 bis. Left for a session here and opened again, its messages are there at once: it never says it is loading, and no
+  // message shows twice once that computer sent the conversation again.
+  if (smokeSessionId) {
+    const keys = "[...document.querySelectorAll('[data-remote-session] [data-transcript] [data-message-key]')].map((el) => el.dataset.messageKey)";
+    openSession(smokeSessionId);
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-session]')", 5_000))) return 'a session here did not open over the remote one';
+    await js("window.__remoteLoading = false; window.__remoteLoadingWatch = new MutationObserver(() => { if (document.querySelector('[data-remote-loading]')) window.__remoteLoading = true; }); window.__remoteLoadingWatch.observe(document.body, { childList: true, subtree: true }); true");
+    await js(`document.querySelector(${JSON.stringify(row)}).click()`);
+    const back = await waitInPage(win, "document.querySelector('[data-remote-session] [data-transcript] [data-prompt-bubble]')", 5_000);
+    await settle(win);
+    const loading = await js("window.__remoteLoadingWatch.disconnect(); window.__remoteLoading");
+    if (!back) return 'the remote conversation did not show again';
+    if (loading) return 'a remote session opened a second time loads its conversation again instead of showing it at once';
+    const shown = (await js(keys)) as string[];
+    if (new Set(shown).size !== shown.length) return 'a remote session opened a second time shows a message twice';
+  }
+
   // 3a. A path in the reply to a file Claude wrote there opens in the preview, read by that computer (`files.read`),
   // without Open in editor or Show in the file manager, which would act on this computer. Esc closes it.
   if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-session-file-link$=\"review.md\"]')", 5_000))) return 'the path of the file Claude wrote on the other computer is not a link';
