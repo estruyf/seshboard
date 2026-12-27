@@ -3021,6 +3021,8 @@ describe('a session whose folder was removed', () => {
     await expect(client.call('terminal.write', { id, data: 'x', whenReady: true })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     for (const method of ['terminal.restart', 'terminal.stop', 'terminal.close'] as const) await expect(client.call(method, { id })).rejects.toMatchObject(gone);
     await expect(client.call('computers.terminals', { computerId: 'pc' })).rejects.toMatchObject(gone);
+    // A code block of a session there doesn't run here.
+    await expect(client.call('terminal.run', { sessionId: 'remote:pc:s1', cwd: tmpdir(), command: 'ls' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     // An id the windows take for one there, that doesn't read back as a key, never reaches a terminal here.
     for (const bad of ['remote:pc:s1\n', 'remote:pc:s1 ', 'remote:pc:a\u2028b']) {
       await expect(client.call('terminal.open', { sessionId: bad, kind: 'shell', cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });

@@ -7766,6 +7766,8 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'terminal.run': async ({ sessionId, cwd: asked, command, sendOutput }) => {
+      // A code block of a session on another computer would run here, in a folder of that computer's.
+      if (sessionId.startsWith('remote:')) throw new RpcError('INVALID_PARAMS', 'A code block of a session on another computer can’t run here');
       // The run button of a session whose folder is gone runs where the session moved to (`moveIfGone`).
       const cwd = isFolder(asked) ? asked : ((await moveIfGone(sessionId)) ?? asked);
       const firstLine = command.split('\n')[0]!.trim();

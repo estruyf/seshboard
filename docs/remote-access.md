@@ -183,7 +183,7 @@ The terminals of a session on another computer (#551), each window's view of one
 Limits:
 
 - A terminal has one size, also for the windows on its own computer: the last resize wins.
-- `terminal.write` with `whenReady` (a code block's Run) is refused for a terminal there.
+- `terminal.write` with `whenReady` and `terminal.run` (a code block's Run) are refused for a terminal or session there.
 
 ### Links
 

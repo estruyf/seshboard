@@ -145,6 +145,7 @@ export class ComputerTerminals {
       if (done) throw new Error('Cut off before the recent output');
       const first = TerminalOutput.safeParse(value);
       if (!first.success || !('replay' in first.data)) throw new UnreadableLine('It did not start with the recent output');
+      if (first.data.info.id !== id) throw new RpcError('UNREADABLE', 'That computer sent another terminal than the one asked for');
       const info = terminalHere(computerId, first.data.info);
       void this.follow(key, view, viewer, lines);
       return { info, replay: first.data.replay };

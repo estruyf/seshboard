@@ -1293,6 +1293,31 @@ describe('Remote hub', () => {
     expect(changes().slice(before)).toEqual([0]);
   });
 
+  it('tells a computer its terminals are gone, also when it only asked for the list before (#551)', async () => {
+    const info = { id: 't', sessionId: SESSION, kind: 'shell', title: 'zsh', cwd: ROOT, pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: 1 } as TerminalInfo;
+    let shown: TerminalInfo[] = [];
+    const terminals = { list: () => shown, replay: () => ({ info, replay: '$ ' }), watch: () => () => {}, write: () => {}, resize: () => {} } as unknown as SharedTerminals;
+    const archived = new Set<string>();
+    const { hub, port, on } = await setup({ terminals, archived });
+    await on();
+    const events: Array<{ name: string; payload: unknown }> = [];
+    const { here, id, device } = await pairComputerHere(hub, port, (event) => events.push(event));
+    hub.setAccess(device, 'full');
+    const lists = () => events.filter((e) => e.name === 'terminals.changed').length;
+    // The list's own timer has run, and the last list sent is empty.
+    await until(() => !(hub as unknown as { changeTimer?: unknown }).changeTimer);
+    const sent = lists();
+    hub.terminalsChanged();
+    await until(() => lists() > sent);
+    // A terminal it then only asks for, as after a reconnect.
+    shown = [info];
+    expect(await here.listTerminals(id)).toHaveLength(1);
+    const before = events.length;
+    archived.add(SESSION);
+    hub.sessionsChanged();
+    await until(() => events.slice(before).some((e) => e.name === 'terminals.changed' && (e.payload as { terminals: TerminalInfo[] }).terminals.length === 0));
+  });
+
   it('takes a message from an agent there for a session it started here, at the Message level only (#419)', async () => {
     const { hub, db, port, on, calls } = await setup();
     await on();

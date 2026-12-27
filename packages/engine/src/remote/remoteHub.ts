@@ -539,7 +539,7 @@ export class RemoteHub {
   private readonly open = new Map<Duplex, { sessionId: string; terminalId?: string }>();
   /** `terminalsChanged` waits for the step that changed the terminals to end: a /clear names the new id after it moves them. */
   private terminalsSoon: NodeJS.Immediate | null = null;
-  /** The terminals computers saw last, to tell them when their sessions come or go. */
+  /** The terminals computers saw last, to tell them when their sessions come or go. Cleared when one asks for the list. */
   private lastTerminals = '';
   /**
    * Sessions and runs a phone archived, by which phone and when: that phone may take it back (Undo) for a while,
@@ -2385,6 +2385,8 @@ export class RemoteHub {
       },
       'terminals.list': () => {
         if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
+        // That computer has this list now, whatever was sent last: the next change is sent, also an empty list.
+        this.lastTerminals = '\0';
         return { terminals: this.sharedTerminals() };
       },
       'terminals.open': async ({ sessionId, cols, rows }) => {
