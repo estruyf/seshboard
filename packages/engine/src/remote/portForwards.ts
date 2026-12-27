@@ -1,7 +1,7 @@
 import { createServer, type Server, type Socket } from 'node:net';
 import { pipeline, type Duplex } from 'node:stream';
 import { localPreviewUrl, RpcError, type ForwardedServer, type SessionServer } from '@seshboard/protocol';
-import { connectLocal } from './sessionServers.ts';
+import { connectLocal, portOf } from './sessionServers.ts';
 
 export interface PortForwardsOptions {
   /** A session's servers on that computer. Rejects with that computer's reason. */
@@ -9,6 +9,8 @@ export interface PortForwardsOptions {
   /** A connection to one of them. */
   open(computerId: string, sessionId: string, port: number): Promise<Duplex>;
   log(level: 'info' | 'warn', message: string): void;
+  /** That computer's name, for the log. */
+  nameOf?(computerId: string): string;
   /** A port this computer needs itself (Remote's own, also while Remote is off): never opened for a server there. */
   ownPort?(): number | null;
   /** How often a forwarded session's servers are read again (default 5 s). */
@@ -36,6 +38,9 @@ interface Forward {
   polling: boolean;
   /** It runs more servers than `MAX_PORTS`, and the log said so. */
   cut: boolean;
+  /** Lists asked for and the newest one applied: an older answer that comes in last doesn't close a newer server's port. */
+  asked: number;
+  applied: number;
 }
 
 /** The most ports one session gets here: that computer says which servers run, so a wrong or hostile list can't take them all. */
@@ -58,13 +63,17 @@ export class PortForwards {
   /** A session's servers, with where each one is on this computer when they are forwarded. */
   async servers(computerId: string, sessionId: string): Promise<ForwardedServer[]> {
     const forward = this.forwards.get(keyOf(computerId, sessionId));
-    const servers = await this.read(computerId, sessionId, forward);
-    // Not when it went on under another id meanwhile: the old one has none any more.
-    if (forward?.sessionId === sessionId) await this.match(forward, servers);
-    return servers.flatMap((server) => {
+    const asked = forward ? ++forward.asked : 0;
+    // A port opens only for what the window shows: a local address, on the port it names, once.
+    const servers = shown(await this.read(computerId, sessionId, forward));
+    // Not when it went on under another id meanwhile (the old one has none any more), nor for an older list.
+    if (forward?.sessionId === sessionId && asked > forward.applied) {
+      forward.applied = asked;
+      await this.match(forward, servers);
+    }
+    return servers.map((server) => {
       const local = forward?.ports.get(server.port)?.port ?? null;
-      const url = localPreviewUrl(server.url);
-      return url ? [{ ...server, url, localUrl: local === null ? null : withPort(url, local) }] : [];
+      return { ...server, localUrl: local === null ? null : withPort(server.url, local) };
     });
   }
 
@@ -72,7 +81,7 @@ export class PortForwards {
   async forward(computerId: string, sessionId: string): Promise<ForwardedServer[]> {
     const key = keyOf(computerId, sessionId);
     if (this.forwards.has(key)) return this.servers(computerId, sessionId);
-    const forward: Forward = { computerId, sessionId, ports: new Map(), heard: Date.now(), work: Promise.resolve(), polling: false, cut: false };
+    const forward: Forward = { computerId, sessionId, ports: new Map(), heard: Date.now(), work: Promise.resolve(), polling: false, cut: false, asked: 0, applied: 0 };
     this.forwards.set(key, forward);
     this.timer ??= setInterval(() => this.poll(), this.options.pollMs ?? 5_000);
     this.timer.unref?.();
@@ -95,7 +104,9 @@ export class PortForwards {
   move(computerId: string, from: string, to: string): void {
     const forward = this.forwards.get(keyOf(computerId, from));
     if (!forward) return;
-    if (this.forwards.has(keyOf(computerId, to))) return this.drop(forward);
+    // The moved one keeps its ports: the tabs that follow it use them.
+    const there = this.forwards.get(keyOf(computerId, to));
+    if (there && there !== forward) this.drop(there);
     this.forwards.delete(keyOf(computerId, from));
     forward.sessionId = to;
     this.forwards.set(keyOf(computerId, to), forward);
@@ -136,7 +147,8 @@ export class PortForwards {
 
   /** Opens and closes ports until they are `servers`. */
   private match(forward: Forward, servers: readonly SessionServer[]): Promise<void> {
-    return (forward.work = forward.work.then(async () => {
+    // One step that fails doesn't stop the ones after it.
+    return (forward.work = forward.work.catch(() => {}).then(async () => {
       for (const [port, local] of forward.ports) {
         if (servers.some((s) => s.port === port)) continue;
         forward.ports.delete(port);
@@ -150,16 +162,23 @@ export class PortForwards {
           break;
         }
         try {
-          // A port for the system, or one this computer needs: any other instead.
-          const local = await openPort(port < 1024 || port === this.options.ownPort?.() ? 0 : port, () => this.options.open(forward.computerId, forward.sessionId, port));
+          // A port for the system, one this computer needs, or one another forward has here: any other instead.
+          const local = await openPort(port < 1024 || port === this.options.ownPort?.() || this.holds(port) ? 0 : port, () => this.options.open(forward.computerId, forward.sessionId, port));
           // Ended while it opened.
           if (!this.active(forward)) return local.close();
           forward.ports.set(port, local);
+          this.options.log('info', `Other computers: opened port ${local.port} here for port ${port} of session ${forward.sessionId} on ${this.options.nameOf?.(forward.computerId) ?? forward.computerId}`);
         } catch (error) {
           this.options.log('warn', `Other computers: couldn't open a port here for port ${port} there: ${(error as Error).message}`);
         }
       }
     }));
+  }
+
+  /** A port here that a forward listens on already. */
+  private holds(port: number): boolean {
+    for (const forward of this.forwards.values()) for (const local of forward.ports.values()) if (local.port === port) return true;
+    return false;
   }
 
   private active(forward: Forward): boolean {
@@ -178,6 +197,17 @@ export class PortForwards {
 }
 
 const keyOf = (computerId: string, sessionId: string) => `${computerId}\n${sessionId}`;
+
+/** The servers a window can open: a local address (as `localPreviewUrl` puts it) on the port it names, one per port. */
+function shown(servers: readonly SessionServer[]): SessionServer[] {
+  const ports = new Set<number>();
+  return servers.flatMap((server) => {
+    const url = localPreviewUrl(server.url);
+    if (!url || portOf(url) !== server.port || ports.has(server.port)) return [];
+    ports.add(server.port);
+    return [{ ...server, url }];
+  });
+}
 
 function withPort(url: string, port: number): string {
   const local = new URL(url);
@@ -232,16 +262,26 @@ async function openPort(wanted: number, open: () => Promise<Duplex>): Promise<Lo
   return listen(0).catch(() => listen(0));
 }
 
+/** How long a server here gets to answer: on loopback it does at once, and Windows takes 2 seconds to say no. */
+const ANSWER_MS = 500;
+
 const answers = (port: number) =>
-  connectLocal(port, 'http://localhost').then(
-    (socket) => (socket.destroy(), true),
-    () => false,
-  );
+  new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), ANSWER_MS);
+    connectLocal(port, 'http://localhost').then(
+      (socket) => (socket.destroy(), clearTimeout(timer), resolve(true)),
+      () => (clearTimeout(timer), resolve(false)),
+    );
+  });
 
 function listenOn(port: number, host: string, accept: (socket: Socket) => void): Promise<Server> {
   return new Promise((resolve, reject) => {
     const server = createServer({ allowHalfOpen: true, noDelay: true }, accept);
     server.once('error', reject);
-    server.listen({ port, host, exclusive: true }, () => resolve(server));
+    server.listen({ port, host, exclusive: true }, () => {
+      // Later errors (too many open files) mustn't land on a promise that settled.
+      server.off('error', reject).on('error', () => {});
+      resolve(server);
+    });
   });
 }

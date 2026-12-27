@@ -1530,7 +1530,10 @@ export class RemoteHub {
   }
 
   /** A session's dev servers, never Remote's own port: a socket there from this computer would say it came from anywhere. */
-  private async serversOf(sessionId: string): Promise<SessionServer[]> {
+  private async serversOf(asked: string): Promise<SessionServer[]> {
+    // The id it had before /clear means the session it went on as: a computer that missed `session.idChanged`, or asks
+    // before it arrives, keeps its ports.
+    const sessionId = this.options.followedSession?.(asked) ?? asked;
     const session = this.list().sessions.find((s) => s.id === sessionId);
     if (!session) throw new RpcError('NOT_FOUND', 'No such session');
     const servers = await sessionServers(sessionId, this.options.earlierSessions?.(sessionId) ?? [], this.options.terminals?.() ?? [], session.background ?? [], await (this.options.scratchpadRoots ?? scratchpadRoots)());

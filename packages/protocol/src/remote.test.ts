@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { contract } from './contract.ts';
+import { AGENT_COMPUTER_METHODS, COMPUTER_METHODS } from './computerConstants.ts';
 import { RemoteTheme, remoteContract, remotePairContract } from './remote.ts';
 
 describe('the remote contracts', () => {
@@ -121,6 +122,11 @@ describe('the remote contracts', () => {
     expect(Object.keys(remoteContract.events).sort()).toEqual(['access.changed', 'app.icon', 'app.update.changed', 'automation.changed', 'catchup.changed', 'companion.asks',
       'companion.cards', 'companion.relays', 'companion.seen', 'limits.changed', 'midTurnReplies.changed', 'projects.cloneProgress', 'session.ask', 'session.idChanged', 'session.stream', 'sessions.changed', 'theme.changed', 'transcript.updated', 'upNext.changed', 'usage.changed']);
     expect(Object.keys(remotePairContract.requests)).toEqual(['pair.request']);
+  });
+
+  it('never let a window or an agent call a computer’s dev servers directly: only `computers.forward` does (#551)', () => {
+    expect((COMPUTER_METHODS as readonly string[]).includes('servers.list')).toBe(false);
+    expect([...AGENT_COMPUTER_METHODS]).not.toContain('servers.list');
   });
 
   it('are not the app\'s contract', () => {

@@ -935,7 +935,9 @@ describe('Remote hub', () => {
     const host = { sessionId: cleared, cwd: ROOT, state: 'idle', model: null, effort: null, permissionMode: 'default', profileId: null, backgroundTasks: [{ taskId: 'b1', type: 'local_bash', description: 'npm run dev in the background', startedAt: 1 }] } as unknown as SessionHostInfo;
     const scratchpads = mkdtempSync(join(tmpdir(), 'seshboard-scratchpads-'));
     cleanups.push(() => rmSync(scratchpads, { recursive: true, force: true }));
-    const { hub, port, on, late, dir: logs } = await setup({ terminals, scratchpads, hosts: [host], followed: { [SESSION]: cleared } });
+    // Filled at /clear, as the engine's `ContinuedSessions` is.
+    const followed: Record<string, string> = {};
+    const { hub, port, on, late, dir: logs } = await setup({ terminals, scratchpads, hosts: [host], followed });
     const events: ComputerEvent[] = [];
     await on();
     // Remote's own port is never offered, whatever printed it.
@@ -961,6 +963,9 @@ describe('Remote hub', () => {
     await expect(here.callForAgent(id, 'servers.list' as never, { sessionId: SESSION })).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
     hub.setAccess(device, 'full');
+    // A stream reaches only a port in the session's list: never Remote's own, nor any other.
+    const link = (here as unknown as { linkOf(id: string): { openStream(request: unknown): Promise<unknown> } }).linkOf(id);
+    for (const other of [port, await freePort()]) await expect(link.openStream({ kind: 'server', sessionId: SESSION, port: other })).rejects.toThrow('That server isn’t running any more');
     expect(await here.servers(id, SESSION)).toEqual([{ port: sitePort, url: `http://localhost:${sitePort}/`, title: 'npm run dev', localUrl: null }]);
     await expect(here.servers(id, HIDDEN)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     const [server] = await here.forward(id, SESSION);
@@ -988,7 +993,10 @@ describe('Remote hub', () => {
     await until(() => here.status().computers[0]?.access === 'full');
     const again = new URL((await here.forward(id, SESSION))[0]!.localUrl!);
     terminals[0]!.sessionId = cleared;
+    followed[SESSION] = cleared;
     late.push(summary(cleared, true));
+    // Asked under the old id before it hears of the move (or when it never does): the same server, the same port.
+    expect((await here.servers(id, SESSION)).map((s) => s.localUrl)).toEqual([again.href]);
     hub.sessionIdChanged(SESSION, cleared);
     await until(() => events.some((e) => e.name === 'session.idChanged'));
     expect((await here.servers(id, cleared)).map((s) => s.localUrl)).toEqual([again.href]);
@@ -999,8 +1007,11 @@ describe('Remote hub', () => {
     mkdirSync(tasks, { recursive: true });
     writeFileSync(join(tasks, 'b1.output'), `http://localhost:${sitePort}/`);
     expect((await here.servers(id, cleared)).map((s) => [s.title, s.localUrl])).toEqual([['npm run dev in the background', again.href]]);
+    // Removed there: the port here closes once it hears so (it tries again in a second), not a minute later.
+    hub.revoke(device);
+    await until(() => here.status().computers[0]?.state === 'unpaired', 5_000);
+    expect(await refusal(Number(again.port))).toBe('ECONNREFUSED');
     here.forget(id);
-    await expect.poll(() => refusal(Number(again.port))).toBe('ECONNREFUSED');
   });
 
   it('takes a message from an agent there for a session it started here, at the Message level only (#419)', async () => {

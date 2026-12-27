@@ -87,6 +87,7 @@ export class ComputerHub {
     list: (id, sessionId) => this.sessionServers(id, sessionId),
     open: async (id, sessionId, port) => this.linkOf(id).openStream({ kind: 'server', sessionId, port } satisfies RemoteStreamRequest),
     log: (level, message) => this.options.log(level, message),
+    nameOf: (id) => this.nameOf(id),
     ownPort: () => this.options.remotePort?.() ?? null,
   });
 
@@ -388,7 +389,11 @@ export class ComputerHub {
           // Which of this computer's devices it is, and what each side lets agents do (#419): one tile in Settings › Remote.
           if (state.kind === 'connected') void this.readPeer(computer.id, entry);
           if (state.kind === 'connected' && state.name && state.name !== this.store.find(computer.enginePublicKey)?.name) this.store.setName(computer.id, state.name);
-          if (state.kind === 'unpaired') this.options.log('info', `Other computers: ${computer.address} no longer knows this computer`);
+          if (state.kind === 'unpaired') {
+            this.options.log('info', `Other computers: ${computer.address} no longer knows this computer`);
+            // Revoked there: its servers can't be reached any more.
+            this.forwards.end(computer.id);
+          }
           this.changed();
         },
         onEvent: (name, payload) => {
@@ -408,7 +413,7 @@ export class ComputerHub {
           }
           if (name === 'session.idChanged') {
             const { from, to } = value as { from: string; to: string };
-            this.forwards.move(computer.id, from, to);
+            if (from && to) this.forwards.move(computer.id, from, to);
           }
           this.options.onEvent({ computerId: computer.id, name, payload: value as ComputerEvent['payload'] });
         },

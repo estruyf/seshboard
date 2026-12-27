@@ -195,6 +195,15 @@ describe('Other computers', () => {
     expect(away.computers[0]!.access).toBeNull();
   });
 
+  it('says to update a computer without dev servers (#551)', async () => {
+    const older = await otherComputer();
+    const a = thisComputer();
+    older.answerNext(true);
+    await a.hub.add(older.pairLink());
+    const { computers } = await a.until((s) => s.computers[0]?.state === 'connected');
+    await expect(a.hub.servers(computers[0]!.id, 's1')).rejects.toThrow('Update Seshboard on Studio Mac to open its dev servers here');
+  });
+
   it('passes on only what this version can read, and says what it left out', async () => {
     const b = await otherComputer();
     const a = thisComputer();
