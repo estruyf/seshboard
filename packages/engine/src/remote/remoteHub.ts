@@ -1541,7 +1541,7 @@ export class RemoteHub {
         else phone.onDispose(() => unwatch(phone));
         // What this connection was sent: phones and other computers know no `splice`, and a long conversation is too much
         // to send again for each small change. So a change goes as an `append` from where it starts (a message they have
-        // moves to the new end), and as a `replace` only when one is gone.
+        // moves to the new end), and as a `replace` only when one is gone or the change is too long.
         let shown: TranscriptMessage[] = [];
         let first = true;
         const stop = this.options.watchTranscript(sessionId, (update) => {

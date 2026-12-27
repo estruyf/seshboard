@@ -256,9 +256,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       (page) => {
         if (!current) return;
         setLoaded(true);
-        if (replaced) return;
-        atBottom.current = true;
-        setConversation((c) => withNewest(c, page));
+        if (!replaced) setConversation((c) => withNewest(c, page));
       },
       (e: Error) => current && setError(e.message),
     );
@@ -274,9 +272,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // Looking at it reads it, as a session here: after the seconds set in Settings › Projects and sessions when you opened it unread,
   // only while this window is in front, and never just because the connection came back. Read while open, its row
   // keeps its section until you leave it. This computer keeps a turn you sent from here unread until then
-  // (`RemoteReadState`), whatever that computer says.
+  // (`RemoteReadState`), whatever that computer says. What this window kept doesn't count: the new reply isn't in it yet.
   useMarkRead(
-    connected ? client : null,
+    connected && loaded ? client : null,
     rowId,
     { unread: session.unread, updatedAt: session.updatedAt },
     () => holdRead(rowId),
@@ -824,7 +822,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // The reply the session waits on you with: its Decision can be answered from here (Highlights in replies).
   const lastSaid = useMemo(() => items.findLast((item) => item.kind === 'text' || item.kind === 'user'), [items]);
   const answerOnThere = useStableCallback((text: string) => callComputer(client, id, 'session.send', { sessionId: session.id, text, mode: 'queue', images: [] }).catch((e: Error) => toast(e.message)));
-  const latestReplyKey = !working && status !== 'needs-you' && prompts.length === 0 && lastSaid?.kind === 'text' ? lastSaid.key : null;
+  // Only once that computer sent the conversation: what this window kept may end in a question answered since.
+  const latestReplyKey = loaded && !working && status !== 'needs-you' && prompts.length === 0 && lastSaid?.kind === 'text' ? lastSaid.key : null;
   const latestReply = useMemo<LatestReply | null>(() => (latestReplyKey ? { replyKey: latestReplyKey, send: answerOnThere } : null), [latestReplyKey, answerOnThere]);
   const sendSimple = useStableCallback((text: string) => {
     atBottom.current = true;

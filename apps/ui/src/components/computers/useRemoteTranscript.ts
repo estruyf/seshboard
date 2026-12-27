@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { appendMessages, applyUpdate, NO_CONVERSATION, withEarlier, withNewest, type Contract, type RemoteConversation, type RemoteMessage, type RpcClient } from '@seshboard/protocol/client';
+import { appendMessages, applyUpdate, NO_CONVERSATION, readOn, withEarlier, withNewest, type Contract, type RemoteConversation, type RemoteMessage, type RpcClient } from '@seshboard/protocol/client';
 import { callComputer, onComputerEvent } from './callComputer.ts';
 import { forgetTranscript, keepTranscript, keptTranscript } from './keptTranscripts.ts';
 
@@ -84,14 +84,13 @@ export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { c
     if (!client || !computerId || !sessionId || status !== 'ready' || updatedAt === null) return;
     const last = latest.current.messages.at(-1);
     let current = true;
-    void callComputer(client, computerId, 'transcript.get', { sessionId, limit: PAGE, ...(last ? { after: last.uuid } : {}) }).then(
-      (page) => {
-        if (!current) return;
-        // `reset`: the message it resumed from is gone (a rewind or compaction): the page is the conversation's end.
-        setConversation((c) => (page.reset || !last ? page : { ...c, messages: appendMessages(c.messages, page.messages) }));
-      },
-      () => {},
-    );
+    const get = (after?: string) => callComputer(client, computerId, 'transcript.get', { sessionId, limit: PAGE, ...(after ? { after } : {}) });
+    const land = (page: Awaited<ReturnType<typeof get>>) => {
+      // `reset`: the message it resumed from is gone (a rewind or compaction): the page is the conversation's end.
+      if (current) setConversation((c) => (page.reset || !last ? page : { ...c, messages: appendMessages(c.messages, page.messages) }));
+      return current;
+    };
+    void (last ? readOn(get, last.uuid, land) : get().then(land)).catch(() => {});
     return () => {
       current = false;
     };

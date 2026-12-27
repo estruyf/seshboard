@@ -48,6 +48,9 @@ describe('a transcript update', () => {
     expect(ids(thatFit(list, 'oldest', 4 * one - 1))).toBe('abc');
     expect(ids(thatFit(list, 'newest', one))).toBe('d');
     expect(thatFit([], 'newest', 1)).toEqual([]);
+    // Bytes, not characters: a slow connection counts those.
+    const wide = list.map((m) => ({ ...m, blocks: [{ type: 'text' as const, text: '語'.repeat(100) }] }));
+    expect(ids(thatFit(wide, 'newest', 2 * (Buffer.byteLength(JSON.stringify(wide[0])) + 1)))).toBe('cd');
   });
 
   it('says so in place of a message that is too long by itself', () => {

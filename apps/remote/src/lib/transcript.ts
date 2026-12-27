@@ -1,8 +1,8 @@
 import type { RemoteMessage, StreamDelta } from '@seshboard/protocol/remote-client';
 
 /**
- * A session's conversation on the phone, kept as a list of messages by uuid. Pure functions, so the merging is easy
- * to check: pages from `transcript.get`, live updates from `transcript.updated`, and what Claude is writing now.
+ * What the phone shows of a session's conversation, and what Claude is writing now. Pure functions; pages and live
+ * updates are merged in `packages/protocol/src/remoteTranscript.ts`.
  */
 
 /** What Claude is writing right now, from `session.stream`. */

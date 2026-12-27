@@ -617,17 +617,17 @@ export function leaveOutVisuals(messages: RemoteMessage[], max = REMOTE_VISUALS_
 }
 
 /**
- * The most characters of messages in one answer or update. Past the 8 MB line (`MAX_LINE_BYTES`) the other side hangs
+ * The most bytes of messages in one answer or update. Past the 8 MB line (`MAX_LINE_BYTES`) the other side hangs
  * up, and well before it a slow connection has no room left to answer the ping in time (`dialWebSocket`).
  */
 export const REMOTE_MESSAGES_MAX = 2_000_000;
 
-/** The messages at one end that fit in `max` characters as JSON, at least one: it says so in place of one that is too long by itself. */
+/** The messages at one end that fit in `max` bytes as JSON, at least one: it says so in place of one that is too long by itself. */
 export function thatFit(messages: RemoteMessage[], end: 'newest' | 'oldest', max = REMOTE_MESSAGES_MAX): RemoteMessage[] {
   const from = end === 'newest' ? messages.toReversed() : messages;
   let room = max;
   let count = 0;
-  while (count < from.length && (room -= JSON.stringify(from[count]).length + 1) >= 0) count++;
+  while (count < from.length && (room -= Buffer.byteLength(JSON.stringify(from[count])) + 1) >= 0) count++;
   if (count === from.length) return messages;
   if (count === 0) return [{ ...from[0]!, blocks: [{ type: 'text', text: 'This message is too long to show here.' }] }];
   return end === 'newest' ? messages.slice(-count) : messages.slice(0, count);

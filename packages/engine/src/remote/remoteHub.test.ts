@@ -1328,12 +1328,17 @@ describe('Remote hub', () => {
     send({ sessionId: SESSION, mode: 'replace', messages: ['a', 'b', 's', 'c'].map(message) });
     send({ sessionId: SESSION, mode: 'replace', messages: ['a', 'b', 's', 'c', 'd'].map(message) });
     send({ sessionId: SESSION, mode: 'splice', at: 2, messages: ['d'].map(message) });
-    await until(() => updates.length === 5);
+    send({ sessionId: SESSION, mode: 'append', messages: ['e'].map(message) });
+    // One that came as an append can be gone too.
+    send({ sessionId: SESSION, mode: 'replace', messages: ['a', 'b', 'd'].map(message) });
+    await until(() => updates.length === 7);
     expect(updates.map((u) => [u.mode, u.messages.map((m) => m.uuid).join('')])).toEqual([
       ['replace', 'ab'],
       ['append', 'c'],
       ['append', 'sc'],
       ['append', 'd'],
+      ['replace', 'abd'],
+      ['append', 'e'],
       ['replace', 'abd'],
     ]);
   });
@@ -1358,11 +1363,12 @@ describe('Remote hub', () => {
       ['replace', true, long.slice(-10).map((m) => `${m.uuid}-2`)],
     ]);
     // Its pages too: the newest that fit, the ones before those, and after a message the ones that follow it.
-    const page = async (from: { before?: string; after?: string }) => {
+    const page = async (from: { before?: string; after?: string; limit?: number }) => {
       const { messages, hasMore } = await remote.call('transcript.get', { sessionId: SESSION, limit: 100, ...from });
       return [messages[0]?.uuid, messages.at(-1)?.uuid, hasMore];
     };
     expect(await page({})).toEqual(['m40', 'm49', true]);
+    expect(await page({ limit: 5 })).toEqual(['m45', 'm49', true]);
     expect(await page({ before: 'm40' })).toEqual(['m30', 'm39', true]);
     expect(await page({ before: 'm10' })).toEqual(['m0', 'm9', false]);
     expect(await page({ after: 'm4' })).toEqual(['m5', 'm14', true]);

@@ -6,7 +6,8 @@ import { buildTurns, type Turn } from '../transcript/turns.ts';
 
 /**
  * Another computer's sessions and conversations, as this app shows them (Other computers, docs/remote-access.md).
- * Pure functions, so the merging is easy to check; the same rules as the remote app's (apps/remote/src/lib/transcript.ts).
+ * Pure functions, the same rules as the remote app's (apps/remote/src/lib/transcript.ts); the merging of pages and
+ * updates is in `packages/protocol/src/remoteTranscript.ts`.
  */
 
 /** What Claude is writing right now, from `session.stream`. */

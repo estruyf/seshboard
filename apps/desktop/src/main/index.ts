@@ -7861,23 +7861,6 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (await js(`Boolean(document.querySelector('${rail} [data-toggle-terminal], ${rail} [data-toggle-files]'))`)) return 'the remote session’s rail offers the terminal or Files, which need its folder';
   await shot(win, 'computers-session.png');
 
-  // 3 bis. Left for a session here and opened again, its messages are there at once: it never says it is loading, and no
-  // message shows twice once that computer sent the conversation again.
-  if (smokeSessionId) {
-    const keys = "[...document.querySelectorAll('[data-remote-session] [data-transcript] [data-message-key]')].map((el) => el.dataset.messageKey)";
-    openSession(smokeSessionId);
-    if (!(await waitInPage(win, "!document.querySelector('[data-remote-session]')", 5_000))) return 'a session here did not open over the remote one';
-    await js("window.__remoteLoading = false; window.__remoteLoadingWatch = new MutationObserver(() => { if (document.querySelector('[data-remote-loading]')) window.__remoteLoading = true; }); window.__remoteLoadingWatch.observe(document.body, { childList: true, subtree: true }); true");
-    await js(`document.querySelector(${JSON.stringify(row)}).click()`);
-    const back = await waitInPage(win, "document.querySelector('[data-remote-session] [data-transcript] [data-prompt-bubble]')", 5_000);
-    await settle(win);
-    const loading = await js("window.__remoteLoadingWatch.disconnect(); window.__remoteLoading");
-    if (!back) return 'the remote conversation did not show again';
-    if (loading) return 'a remote session opened a second time loads its conversation again instead of showing it at once';
-    const shown = (await js(keys)) as string[];
-    if (new Set(shown).size !== shown.length) return 'a remote session opened a second time shows a message twice';
-  }
-
   // 3a. A path in the reply to a file Claude wrote there opens in the preview, read by that computer (`files.read`),
   // without Open in editor or Show in the file manager, which would act on this computer. Esc closes it.
   if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-session-file-link$=\"review.md\"]')", 5_000))) return 'the path of the file Claude wrote on the other computer is not a link';
@@ -7969,11 +7952,14 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   // 3d. Someone else's session, sent a message from here, is mine: it stays when the computer goes back to Mine.
   const theirs = `[...document.querySelectorAll(${JSON.stringify(row)})].find((r) => r.innerText.includes('Explain the tile renderer'))`;
   // An old session, and the list is virtualised: with more sessions above it, as late in a full run, it has to be scrolled to.
-  await js("document.querySelector('[data-session-list]').scrollTop = 0");
-  for (let i = 0; i < 12 && !(await js(`Boolean(${theirs})`)); i++) {
-    await js("document.querySelector('[data-session-list]').scrollTop += 200");
-    await settle(win);
-  }
+  const scrollToTheirs = async () => {
+    await js("document.querySelector('[data-session-list]').scrollTop = 0");
+    for (let i = 0; i < 12 && !(await js(`Boolean(${theirs})`)); i++) {
+      await js("document.querySelector('[data-session-list]').scrollTop += 200");
+      await settle(win);
+    }
+  };
+  await scrollToTheirs();
   if (!(await waitInPage(win, `Boolean(${theirs}?.querySelector('[data-row-started-by="other"]'))`, 5_000))) return 'the other computer’s own session does not say who started it';
   await js(`${theirs}.click()`);
   if (!(await waitInPage(win, "document.querySelector('[data-remote-composer] [data-computer-composer]') && !document.querySelector('[data-remote-composer] [data-computer-composer]').disabled", 5_000))) return 'someone else’s session on the other computer has no message box';
@@ -7985,8 +7971,28 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, "document.querySelector('[data-computer-send]') && !document.querySelector('[data-computer-send]').disabled", 3_000))) return 'Send stayed disabled in someone else’s session';
   await click('[data-computer-send]');
   if (!(await waitInPage(win, `${theirs}?.querySelector('[data-row-started-by]')?.dataset.rowStartedBy === 'me' && ${theirs}.querySelector('[data-row-started-by]').innerText === 'Me'`, 5_000))) return 'sending a message did not make someone else’s session mine (Me)';
+  // Left for a session here and opened again, it shows what this window kept at once: the message just sent, which the
+  // made-up computer doesn't have in its conversation. What that computer sends takes its place, with no message twice.
+  if (smokeSessionId) {
+    const talk = "document.querySelector('[data-remote-session] [data-transcript]')";
+    const sent = `Boolean(${talk}?.innerText.includes('what does the tile renderer cache?'))`;
+    if (!(await waitInPage(win, sent, 5_000))) return 'the message sent to the other computer does not show in its conversation';
+    openSession(smokeSessionId);
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-session]')", 5_000))) return 'a session here did not open over the remote one';
+    await scrollToTheirs();
+    await js(`window.__kept = { sent: false, loading: false }; window.__keptWatch = new MutationObserver(() => { window.__kept.sent ||= ${sent}; window.__kept.loading ||= Boolean(document.querySelector('[data-remote-loading]')); }); window.__keptWatch.observe(document.body, { childList: true, subtree: true }); true`);
+    await js(`${theirs}.click()`);
+    const answered = await waitInPage(win, `window.__kept.sent && Boolean(${talk}?.querySelector('[data-message-key]')) && !${sent}`, 5_000);
+    const kept = (await js('window.__keptWatch.disconnect(); window.__kept')) as { sent: boolean; loading: boolean };
+    if (kept.loading || !kept.sent) return 'a remote session opened again loads its conversation instead of showing what this window kept';
+    if (!answered) return 'a remote session opened again does not take what the other computer sends';
+    const keys = (await js(`[...${talk}.querySelectorAll('[data-message-key]')].map((el) => el.dataset.messageKey)`)) as string[];
+    if (new Set(keys).size !== keys.length) return 'a remote session opened again shows a message twice';
+  }
   // Remove from my sessions, then Add to my sessions, from its menu: it says who started it again, then Me.
   const theirsMenu = async (entry: string) => {
+    // Its row moves in the list as it is read, sent to and added.
+    if (!(await js(`Boolean(${theirs})`))) await scrollToTheirs();
     await js(`(() => { const row = ${theirs}; const r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 })); })()`);
     if (!(await waitInPage(win, `document.querySelector('[role=menu] ${entry}')`, 3_000))) return false;
     await click(`[role=menu] ${entry}`);
