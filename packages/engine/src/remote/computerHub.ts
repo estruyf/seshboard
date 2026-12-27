@@ -398,7 +398,8 @@ export class ComputerHub {
       this.options.log('info', `Other computers: Always allow for ${root} not kept: that computer is no longer paired`);
       return;
     }
-    this.startAllows.add(id, root, projectId, name);
+    // The name comes from that computer: a long one is cut, as Settings shows it on one line.
+    this.startAllows.add(id, root, projectId, name.slice(0, 200));
     this.options.log('info', `Other computers: agents here start sessions in ${root} on ${id} without asking (Always allow)`);
     this.changed();
   }

@@ -305,7 +305,7 @@ export function ComputerRow({
                 variant="quiet"
                 icon={<X size={12} aria-hidden />}
                 aria-label={`Ask again before agents start sessions in ${allow.name} on ${name}`}
-                data-tooltip={`Ask again before agents start sessions in ${allow.name} on ${name}`}
+                data-tooltip={`Ask again before agents start sessions in ${allow.name} on ${name} (${allow.root} here)`}
                 onClick={() => void client.call('computers.askStartsAgain', { id: computer.id, root: allow.root }).catch((e: Error) => onError(e.message))}
                 data-computer-start-allowed={allow.root}
               >

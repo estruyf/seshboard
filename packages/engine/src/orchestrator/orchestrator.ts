@@ -892,7 +892,7 @@ export class Orchestrator {
     if ('error' in args) return fail(args.error);
     const parent = this.deps.session(parentId);
     if (!parent?.projectRoot) return fail('Seshboard does not know this session’s project yet. Try again in a moment.');
-    if (args.computer) return this.startOn(parentId, parent.projectRoot, { ...args, computer: args.computer }, false, { allows: options.allows !== false });
+    if (args.computer) return this.startOn(parentId, parent.projectRoot, { ...args, computer: args.computer }, false, { allows: options.allows === true });
     const plan = this.plan(parent.profileId ?? null, parent.projectRoot, args);
     if ('error' in plan) return fail(plan.error);
     const { draft, agent, workspace } = plan;
@@ -1174,7 +1174,7 @@ export class Orchestrator {
     this.deps.links.add({ sessionId: parentId, peerSessionId: key, peerComputerId: computer.id, peerTitle: args.title, kind: 'started', createdBy: 'agent', reportBack: args.reportBack === true });
     if (how.nest === false) {
       this.deps.changed();
-      return { text: `${how.ask === false ? '' : 'The user allowed it. '}Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs on its own there, with that computer’s limits.`, key };
+      return { text: `${allowedText}Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs on its own there, with that computer’s limits.`, key };
     }
     this.deps.changed();
     return { text: `${allowedText}Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs on its own there, with that computer’s limits, under this session in the sidebar here.${reportsText(args.reportBack)}` };

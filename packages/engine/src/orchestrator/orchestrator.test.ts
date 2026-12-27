@@ -581,6 +581,9 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' })).toMatchObject({ error: true, text: expect.stringContaining('could not start on mystic: UNAVAILABLE') });
   });
 
+  /** start_session's own start: the one Always allow covers. */
+  const OWN = { allows: true };
+
   /** Always allow, as the hub keeps it: per computer id, project folder here and project id there. */
   function allowStore() {
     const allows = new Map<string, string>();
@@ -598,19 +601,20 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     const store = startAllows;
     const { orchestrator, asks, answer } = setup({ computers, localProject, startAllows: store });
     answer('always');
-    await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' });
+    const first = await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' }, OWN);
     expect(asks[0]!.ask).toMatchObject({ computer: 'mystic', project: 'Work app', offerAlways: true });
+    expect(first.text).toMatch(/^The user allowed it\. Started "A" on mystic/);
     expect([...allows]).toEqual([[`c1 ${ROOT}`, '0000000000000a02']]);
     expect(names.get(`c1 ${ROOT}`)).toBe('Work app');
     answer(false);
-    const second = await orchestrator.startChild('plain', { title: 'B', prompt: 'b', computer: 'mystic' });
+    const second = await orchestrator.startChild('plain', { title: 'B', prompt: 'b', computer: 'mystic' }, OWN);
     expect(asks).toHaveLength(1);
     expect(second.text).toMatch(/^The user picked Always allow for this project there, so no card asked\. Started "B" on mystic/);
     expect(calls.filter((c) => c.method === 'session.create')).toHaveLength(2);
     // Not there yet: the clone card asks again, and offers no Always allow.
     const cloning = remote({ projects: { projects: [] } });
     const other = setup({ computers: cloning.computers, localProject: cloning.localProject, startAllows: store });
-    await other.orchestrator.startChild('plain', { title: 'C', prompt: 'c', computer: 'mystic' });
+    await other.orchestrator.startChild('plain', { title: 'C', prompt: 'c', computer: 'mystic' }, OWN);
     expect(other.asks).toHaveLength(1);
     expect(other.asks[0]!.ask.offerAlways).toBeUndefined();
   });
@@ -619,11 +623,11 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     const { computers, localProject } = remote();
     const { allows, startAllows } = allowStore();
     const { orchestrator, asks } = setup({ computers, localProject, startAllows });
-    await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' });
+    await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' }, OWN);
     expect(allows.size).toBe(0);
     allows.set(`c2 ${ROOT}`, '0000000000000a02');
     allows.set('c1 /somewhere/else', '0000000000000a02');
-    await orchestrator.startChild('plain', { title: 'B', prompt: 'b', computer: 'mystic' });
+    await orchestrator.startChild('plain', { title: 'B', prompt: 'b', computer: 'mystic' }, OWN);
     expect(asks).toHaveLength(2);
   });
 
@@ -634,7 +638,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     allows.set(`c1 ${ROOT}`, '0000000000000a02');
     const { orchestrator, asks, answer } = setup({ computers: moved.computers, localProject: moved.localProject, startAllows });
     answer('always');
-    await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' });
+    await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' }, OWN);
     expect(asks).toHaveLength(1);
     expect(asks[0]!.ask).toMatchObject({ project: 'scratch copy', offerAlways: true });
     expect(allows.get(`c1 ${ROOT}`)).toBe('0000000000000a07');
@@ -642,19 +646,30 @@ describe('Orchestrator: a session that asks to start one on another computer', (
 
   it('leaves a companion to its own rules: its card offers no Always allow, and an allow from a session\'s card does not skip it', async () => {
     const { computers, localProject } = remote();
-    const { allows, startAllows } = allowStore();
+    const { allows, names, startAllows } = allowStore();
     allows.set('c1 /work/app', '0000000000000a02');
     const { orchestrator, asks, answer } = setup({ computers, localProject, startAllows });
     answer('always');
     await orchestrator.startOnFor('nova-chat', '/work/app', { title: 'Win fix', prompt: 'Go.', agent: null, model: null, workspace: null, computer: 'mystic' }, true);
     expect(asks).toHaveLength(1);
     expect(asks[0]!.ask.offerAlways).toBeUndefined();
-    expect(allows.get('c1 /work/app')).toBe('0000000000000a02');
-    // hand_off's start (allows false) asks the same way.
+    // Always on the companion's card keeps nothing.
+    expect(names.size).toBe(0);
+    // hand_off's start (no `allows`) asks the same way, and so would any new caller.
     allows.set(`c1 ${ROOT}`, '0000000000000a02');
-    await orchestrator.startChild('plain', { title: 'Handed', prompt: 'p', computer: 'mystic' }, { allows: false });
+    await orchestrator.startChild('plain', { title: 'Handed', prompt: 'p', computer: 'mystic' });
     expect(asks).toHaveLength(2);
     expect(asks[1]!.ask.offerAlways).toBeUndefined();
+  });
+
+  it('says no card asked when an always-allowed start fails there', async () => {
+    const failing = remote({ fail: 'session.create' });
+    const { allows, startAllows } = allowStore();
+    allows.set(`c1 ${ROOT}`, '0000000000000a02');
+    const { orchestrator, asks } = setup({ computers: failing.computers, localProject: failing.localProject, startAllows });
+    const result = await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' }, OWN);
+    expect(asks).toHaveLength(0);
+    expect(result).toMatchObject({ error: true, text: expect.stringMatching(/^No card asked \(Always allow\), but "A" could not start on mystic/) });
   });
 
   it('still refuses before the card when agents here may not start there, Always allow or not', async () => {

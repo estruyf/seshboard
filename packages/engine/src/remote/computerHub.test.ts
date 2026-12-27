@@ -632,6 +632,9 @@ describe('Always allow for agents\' starts on another computer', () => {
     hub.askStartsAgain(id, '/work/app');
     expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(false);
     expect(statuses.at(-1)!.computers[0]!.startsAllowed).toEqual([]);
+    // The name comes from that computer: a long one is cut.
+    hub.allowStarts(id, '/work/long', 'p-long', 'n'.repeat(300));
+    expect(statuses.at(-1)!.computers[0]!.startsAllowed![0]!.name).toHaveLength(200);
   });
 
   it('holds only while the computer is still paired', () => {
