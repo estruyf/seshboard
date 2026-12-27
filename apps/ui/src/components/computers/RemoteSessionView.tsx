@@ -37,6 +37,7 @@ import { VisualHostContext, type VisualHost } from '../transcript/visualHost.ts'
 import { usingLabel } from '../transcript/workingLabel.ts';
 import { openPageThere } from './localPageThere.ts';
 import { useServersThere } from './useServersThere.ts';
+import { linkTarget } from './linkTarget.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { AskPanel } from '../ask/AskPanel.tsx';
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
@@ -615,12 +616,13 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // A web link in the conversation opens in this session's browser, here. A localhost link is on that computer: its
   // server opens on this one first, for the system browser too (⌘-click, or the browser off).
   const openThere = useStableCallback((url: string, show: (url: string) => void) => openPageThere({ client, computer, sessionId: session.id }, url, show));
+  // A click and a middle click (`onAuxClick`) both: a middle click would open this computer's own localhost.
   const openLink = (event: ReactMouseEvent<HTMLElement>) => {
-    if (event.defaultPrevented || event.button !== 0) return;
+    const target = linkTarget(event, modKey(event), browserOn);
+    if (!target) return;
     const href = (event.target as HTMLElement).closest('a[href]')?.getAttribute('href') ?? '';
-    const outside = !browserOn || modKey(event) || event.shiftKey || event.altKey;
-    if (openThere(href, (url) => (outside ? void window.open(url, '_blank') : useWebPreview.getState().open(rowId, url)))) event.preventDefault();
-    else if (browserOn) openLinkInBrowser(event, rowId);
+    if (openThere(href, (url) => (target === 'outside' ? void window.open(url, '_blank') : useWebPreview.getState().open(rowId, url)))) event.preventDefault();
+    else if (target === 'here') openLinkInBrowser(event, rowId);
   };
   const terminalThere: TerminalThere = {
     name,
@@ -652,9 +654,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       />
     </Suspense>
   );
-  // In reading mode and a companion's thread links go to the system browser; a localhost one is still on that computer.
+  // Anywhere else in the view (reading mode, a companion's thread, the Ask panel, a plan's card) links go to the system
+  // browser; a localhost one is still on that computer. It sits on the view's root, so a new panel can't miss it.
   const openLinkOutside = (event: ReactMouseEvent<HTMLElement>) => {
-    if (event.defaultPrevented || event.button !== 0) return;
+    if (!linkTarget(event, false, false)) return;
     const href = (event.target as HTMLElement).closest('a[href]')?.getAttribute('href') ?? '';
     if (openThere(href, (url) => void window.open(url, '_blank'))) event.preventDefault();
   };
@@ -728,6 +731,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     // The session's browser is on this computer, under the row's id, as a click on a link opens it.
     onOpenInBrowser: (url) => {
       const show = (page: string) => useWebPreview.getState().open(rowId, page);
+      if (!openThere(url, show)) show(url);
+    },
+    onOpenOutside: (url) => {
+      const show = (page: string) => void window.open(page, '_blank');
       if (!openThere(url, show)) show(url);
     },
   });
@@ -944,7 +951,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     <VisualHostContext.Provider value={visualHost}>
     <RemoteFileContext.Provider value={fileSession}>
     <RemoteFileLinksProvider computerId={id} sessionId={session.id}>
-      <div className="flex h-full min-h-0" style={computerTint(computer.color)} data-current-session={rowId} data-remote-session={session.id} data-remote-computer={id} data-remote-unread={session.unread || undefined} data-drop-zone>
+      <div className="flex h-full min-h-0" onClick={openLinkOutside} onAuxClick={openLinkOutside} style={computerTint(computer.color)} data-current-session={rowId} data-remote-session={session.id} data-remote-computer={id} data-remote-unread={session.unread || undefined} data-drop-zone>
       {/* `@container`: the header compacts itself when the pane is narrow. The rail of tools sits beside it, as in a session here. */}
       <div className="@container flex min-w-0 flex-1 flex-col">
         <header className={`${companion ? COMPANION_HEADER : PANE_HEADER} ${remoteLine(pane)}`} data-companion-header={companion?.name} data-scrolled={!edge.atTop || undefined} data-remote-header {...paneHeader(pane)}>
@@ -1031,6 +1038,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           onContextMenu={remember.handlers.onContextMenu}
           onKeyDown={(event) => inDetailed && threadStepKey(event, detailed!.roots, detailed!.root, detailed!.openThread)}
           onClick={openLink}
+          onAuxClick={openLink}
           role="region"
           aria-label="Conversation"
           className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto ${detailed ? COMPANION_SCROLL : ''}`}
@@ -1111,7 +1119,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         {inDetailed && loaded && detailed!.showChat && <NewsPill scroller={scroller} rowPlace={rowPlace} room={find.query === null ? 0 : FIND_ROOM} />}
         </div>
         {remember.overlay}
-        {readingReply && createPortal(<div className="contents" onClick={openLinkOutside}><ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected ? askBackend : null, newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }) }} /></div>, document.body)}
+        {readingReply && createPortal(<ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected ? askBackend : null, newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }) }} />, document.body)}
 
         <div className={`relative mx-auto w-full max-w-4xl shrink-0 grid-cols-[minmax(0,1fr)] gap-2 px-6 pb-3 @max-[860px]:px-4 ${terminalMaximized ? 'hidden' : 'grid'}`} data-composer-area>
           <div className="composer-fade absolute inset-x-0 bottom-full" aria-hidden data-composer-fade />
@@ -1180,16 +1188,12 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         </div>
         {!conversationHidden && !terminalMaximized && detailed?.pane && (
           <RemoteCardHandlers client={client} computerId={id} companionId={companion!.id}>
-            <div className="contents" onClick={openLinkOutside}>
-              {detailed.pane}
-            </div>
+            {detailed.pane}
           </RemoteCardHandlers>
         )}
         {!conversationHidden && !terminalMaximized && detailed?.view && (
           <RemoteCardHandlers client={client} computerId={id} companionId={companion!.id}>
-            <div className="contents" onClick={openLinkOutside}>
-              {detailed.view}
-            </div>
+            {detailed.view}
           </RemoteCardHandlers>
         )}
         </SimpleChatContext.Provider>

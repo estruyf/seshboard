@@ -2,8 +2,7 @@
 /**
  * Every docs page as a card, grouped like the sidebar, for the All features page. Built from sidebar.mjs and each
  * page's frontmatter, so a new page shows up here once it is in the sidebar. The Guides group is left out
- * (`skip`), since the page lists features, not walkthroughs. What it wraps goes between the jump links and the
- * groups.
+ * (`skip`), since the page lists features, not walkthroughs.
  */
 import GithubSlugger from 'github-slugger';
 import { pageGroups } from '../lib/docsPages.ts';
@@ -20,8 +19,6 @@ const groups = (await pageGroups()).filter((group) => !skip.includes(group.label
 <nav class="sb-jump not-content" aria-label="Groups on this page">
   {groups.map((group) => <a href={`#${group.id}`}>{group.label}</a>)}
 </nav>
-
-<slot />
 
 {
   groups.map((group) => (
@@ -81,18 +78,15 @@ const groups = (await pageGroups()).filter((group) => !skip.includes(group.label
   }
   .sb-jump a {
     padding: 0.3rem 0.7rem;
-    border: 1px solid var(--sb-border);
     border-radius: 999px;
     font-size: var(--sb-text-meta);
     color: var(--sb-muted);
     text-decoration: none;
   }
   .sb-jump a:hover {
-    border-color: var(--sb-overlay-border);
     color: var(--sb-text);
   }
   .sb-jump a[aria-current] {
-    border-color: color-mix(in srgb, var(--sb-accent-ink) 55%, transparent);
     background: color-mix(in srgb, var(--sb-accent) 14%, var(--sb-bg));
     color: var(--sb-text);
   }
@@ -100,6 +94,6 @@ const groups = (await pageGroups()).filter((group) => !skip.includes(group.label
     scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + 4rem);
   }
   .sb-feature-group {
-    margin-top: 2.5rem;
+    margin-top: 4rem;
   }
 </style>

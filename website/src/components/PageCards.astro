@@ -77,8 +77,21 @@ const { pages, size = 'wide' } = Astro.props;
     line-height: 1.5;
     color: var(--sb-muted);
   }
+  /* A long list has no boxes: fifty of them are more to look at than what they say. */
+  .sb-cards.compact {
+    gap: 1.75rem 2.5rem;
+  }
   .compact .sb-card {
-    padding: 0.7rem 0.85rem;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .compact .sb-card:hover {
+    transform: none;
+  }
+  .compact .sb-card:hover .sb-card-title {
+    text-decoration: underline;
   }
   /* A phone: a long list stays scannable, each description cut to two lines. */
   @media (max-width: 30rem) {
