@@ -39,8 +39,16 @@ function lineReader(): (chunk: Buffer) => unknown[] {
   const decoder = new StringDecoder('utf8');
   let rest = '';
   return (chunk) => {
-    const lines = (rest + decoder.write(chunk)).split('\n');
-    rest = lines.pop()!;
+    // Only the new text is searched: a long line that comes in small pieces isn't read again for each one.
+    const text = decoder.write(chunk);
+    const end = text.lastIndexOf('\n');
+    if (end === -1) {
+      rest += text;
+      if (rest.length > MAX_LINE) throw new UnreadableLine('A line of the terminal is too long');
+      return [];
+    }
+    const lines = (rest + text.slice(0, end)).split('\n');
+    rest = text.slice(end + 1);
     if (rest.length > MAX_LINE) throw new UnreadableLine('A line of the terminal is too long');
     return lines.map((line) => {
       try {
