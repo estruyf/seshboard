@@ -384,13 +384,12 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
 }
 
 /** Pairs a phone through the hub, as Settings › Remote and the phone would. */
-async function pair(hub: RemoteHub, port: number, origin = APP_ORIGIN) {
+async function pair(hub: RemoteHub, port: number, origin = APP_ORIGIN, phone = generateKeyPair()) {
   const { url } = hub.startPairing();
   expect(url.startsWith(`${APP_ORIGIN}/remote/#p.`)).toBe(true);
   const link = parseRemoteLink(new URL(url).hash);
   if (link?.kind !== 'pair') throw new Error('Not a pairing link');
   expect(link.address).toBe('https://quiet-river.trycloudflare.com');
-  const phone = generateKeyPair();
   const pairing = await handshake(port, 'pair', phone, link.enginePublicKey, pskFromSecret(link.secret), origin);
   const asked = client<RemotePairContract>(pairing.frames, pairing.session!).call('pair.request', { name: 'Phone' });
   await until(() => hub.status().pairing.request !== null);
@@ -909,9 +908,11 @@ describe('Remote hub', () => {
     expect(overheard).toEqual([]);
     expect(heard).toEqual(['full', 'sessions', 'full']);
 
-    // Allowed again without a revoke (paired again from there): a new pairing, so back at Sessions.
-    expect(hub.devices.add('Studio Mac', keys.publicKey, 'computer').id).toBe(id);
-    expect(hub.devices.access(id)).toBe('sessions');
+    // Allowed again without a revoke (paired again from there): a new pairing, so back at Sessions, and it hears so.
+    await pair(hub, port, APP_ORIGIN, keys);
+    expect(hub.status().devices.find((d) => d.id === id)?.access).toBe('sessions');
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(heard).toEqual(['full', 'sessions', 'full', 'sessions']);
 
     // A level this version doesn't know, as a newer one may have stored, reads as Sessions.
     db.prepare("UPDATE remote_devices SET access = 'everything' WHERE id = ?").run(id);

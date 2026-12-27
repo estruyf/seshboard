@@ -602,7 +602,11 @@ export class RemoteHub {
       cloudflare: () => this.settings.tunnel === 'cloudflare',
       log: this.log,
       handlers: (device, features) => this.handlers(device, features),
-      onPaired: (deviceId) => this.assigneeChanged(deviceId),
+      onPaired: (deviceId) => {
+        // Allowed again for a key it already had: a new pairing starts at Sessions (#551), taken back as Settings does it.
+        if (this.devices.access(deviceId) !== 'sessions') this.setAccess(deviceId, 'sessions');
+        this.assigneeChanged(deviceId);
+      },
       onConnections: () => {
         // The last phone went away: the next one asks for the list (`automation.get`), so what was sent last says nothing.
         if (this.server.connectionCount() === 0) this.lastAutomation = '';
