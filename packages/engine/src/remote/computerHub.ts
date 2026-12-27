@@ -231,14 +231,16 @@ export class ComputerHub {
     if (this.store.remove(id)) this.changed();
   }
 
-  /** Names or colours a computer here only, or picks which of its notifications show; an empty name goes back to its own. */
-  update(id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify; agents?: AgentLevel }): void {
+  /** What you set for a computer here only; an empty name goes back to its own. */
+  update(id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify; agents?: AgentLevel; opensServers?: boolean }): void {
     const computer = this.store.list().find((c) => c.id === id);
     if (!computer) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
     if (changes.name !== undefined) this.store.setLabel(id, changes.name.trim() === computer.name ? '' : changes.name);
     if (changes.color !== undefined) this.store.setColor(id, changes.color);
     if (changes.notify !== undefined) this.store.setNotify(id, changes.notify);
     if (changes.agents !== undefined) this.agentAccess.set('out', id, { ...this.agentAccess.get('out', id), level: changes.agents });
+    if (changes.opensServers !== undefined) this.store.setOpensServers(id, changes.opensServers);
+    if (changes.opensServers === false) this.forwards.end(id);
     this.changed();
   }
 
@@ -281,7 +283,9 @@ export class ComputerHub {
     return this.forwards.servers(id, sessionId);
   }
 
-  forward(id: string, sessionId: string): Promise<ForwardedServer[]> {
+  async forward(id: string, sessionId: string): Promise<ForwardedServer[]> {
+    // Its programs on this computer's `localhost`: only once you said yes for that computer. The window asks.
+    if (this.store.list().some((c) => c.id === id && !c.opensServers)) throw new RpcError('FORBIDDEN', `Dev servers from ${this.nameOf(id)} may not open on this computer yet`);
     return this.forwards.forward(id, sessionId);
   }
 
@@ -453,7 +457,7 @@ export class ComputerHub {
     const entry = this.links.get(computer.id);
     const state = entry?.state ?? { kind: 'connecting' as const };
     const name = shownName(computer);
-    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, agents: this.agentAccess.get('out', computer.id).level, startsAllowed: this.startAllows.list(computer.id), mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
+    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, opensServers: computer.opensServers, agents: this.agentAccess.get('out', computer.id).level, startsAllowed: this.startAllows.list(computer.id), mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
     switch (state.kind) {
       case 'connected':
         return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, access: entry?.access ?? null, lastSeen: null, peer: entry?.peer ?? null };

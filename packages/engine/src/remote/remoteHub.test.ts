@@ -994,6 +994,10 @@ describe('Remote hub', () => {
     for (const other of [port, await freePort()]) await expect(link.openStream({ kind: 'server', sessionId: SESSION, port: other })).rejects.toThrow('That server isn’t running any more');
     expect(await here.servers(id, SESSION)).toEqual([{ port: sitePort, url: `http://localhost:${sitePort}/`, title: 'npm run dev', localUrl: null }]);
     await expect(here.servers(id, HIDDEN)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    // Full access there is that computer's yes. This one gives its own, once.
+    await expect(here.forward(id, SESSION)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    here.update(id, { opensServers: true });
+    expect(here.status().computers[0]).toMatchObject({ opensServers: true });
     const [server] = await here.forward(id, SESSION);
     // Both computers are this one, so the server has its port here already.
     const local = new URL(server!.localUrl!);
@@ -1027,6 +1031,11 @@ describe('Remote hub', () => {
     await until(() => events.some((e) => e.name === 'session.idChanged'));
     expect((await here.servers(id, cleared)).map((s) => s.localUrl)).toEqual([again.href]);
     expect(await (await fetch(again)).text()).toBe(`hello ${again.host}`);
+    // Taken back here: the port closes, and it opens again only with a new yes.
+    here.update(id, { opensServers: false });
+    await expect.poll(() => refusal(Number(again.port))).toBe('ECONNREFUSED');
+    here.update(id, { opensServers: true });
+    again.href = (await here.forward(id, cleared))[0]!.localUrl!;
     // Started by a background command, it still prints under the id the session had.
     terminals[0]!.exitCode = 0;
     const tasks = join(scratchpads, 'claude', '-work-web', SESSION, 'tasks');

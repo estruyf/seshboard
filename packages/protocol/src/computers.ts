@@ -47,6 +47,8 @@ export const Computer = z.object({
   agents: z.enum(AGENT_LEVELS).optional(),
   /** The projects here whose sessions agents here start there without a card (Always allow on the card), by folder here. */
   startsAllowed: z.array(z.object({ root: z.string(), name: z.string() })).optional(),
+  /** Dev servers of its sessions may open on this computer: asked once, before the first. Left out: not yet. */
+  opensServers: z.boolean().optional(),
   /**
    * The sessions that are mine there, the most recent last: started there from this computer (New session, Run on) or
    * acted on from here (a message, an answer, a resume). `isMine` reads it, for the sidebar's Mine filter and Only mine.

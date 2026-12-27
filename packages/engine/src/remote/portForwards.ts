@@ -1,6 +1,6 @@
 import { createServer, type Server, type Socket } from 'node:net';
 import { pipeline, type Duplex } from 'node:stream';
-import { localPreviewUrl, RpcError, type ForwardedServer, type SessionServer } from '@seshboard/protocol';
+import { keptPort, localPreviewUrl, RpcError, type ForwardedServer, type SessionServer } from '@seshboard/protocol';
 import { connectLocal, portOf } from './sessionServers.ts';
 
 export interface PortForwardsOptions {
@@ -164,8 +164,8 @@ export class PortForwards {
           break;
         }
         try {
-          // A port for the system, one this computer needs, or one another forward has here: any other instead.
-          const local = await openPort(port < 1024 || port === this.options.ownPort?.() || this.holds(port) ? 0 : port, () => this.options.open(forward.computerId, forward.sessionId, port), this.options.answerMs ?? ANSWER_MS);
+          // A port for the system or a well-known service, one this computer needs, or one another forward has here: any other instead.
+          const local = await openPort(keptPort(port) || port === this.options.ownPort?.() || this.holds(port) ? 0 : port, () => this.options.open(forward.computerId, forward.sessionId, port), this.options.answerMs ?? ANSWER_MS);
           // Ended while it opened.
           if (!this.active(forward)) return local.close();
           forward.ports.set(port, local);

@@ -1764,4 +1764,8 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE remote_devices ADD COLUMN access TEXT NOT NULL DEFAULT 'sessions';
   `,
+  // v126: whether dev servers of a paired computer's sessions may open on this one, asked once (`ComputerHub.forward`, #551).
+  `
+  ALTER TABLE remote_computers ADD COLUMN opens_servers INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

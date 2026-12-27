@@ -2337,7 +2337,7 @@ export const contract = {
      * computer keeps its own name). An empty `name` goes back to what it calls itself; a field left out stays.
      */
     'computers.update': {
-      params: z.object({ id: z.string().min(1).max(100), name: ComputerNameSchema.optional(), color: ComputerColorSchema.optional(), notify: ComputerNotifySchema.optional(), agents: z.enum(AGENT_LEVELS).optional() }),
+      params: z.object({ id: z.string().min(1).max(100), name: ComputerNameSchema.optional(), color: ComputerColorSchema.optional(), notify: ComputerNotifySchema.optional(), agents: z.enum(AGENT_LEVELS).optional(), opensServers: z.boolean().optional() }),
       result: z.object({}),
     },
     /**

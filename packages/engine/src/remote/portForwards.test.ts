@@ -127,13 +127,14 @@ describe('Dev servers of a session on another computer', () => {
     expect((await all.servers('mac', 's1')).filter((s) => s.localUrl)).toHaveLength(MAX_PORTS);
   });
 
-  it('never takes a port of the system, or the one Remote needs here', async () => {
+  it('never takes a port of the system or a well-known service, or the one Remote needs here', async () => {
     const own = await freePort();
     const { all, state } = forwards({ ownPort: own });
-    state.servers = [server(own), server(443)];
+    state.servers = [server(own), server(443), server(27017)];
     const ports = (await all.forward('mac', 's1')).map((s) => Number(new URL(s.localUrl!).port));
     expect(ports[0]).not.toBe(own);
     expect(ports[1]).toBeGreaterThan(1023);
+    expect(ports[2]).not.toBe(27017);
     expect(await heard(ports[0]!)).toBe('there');
     expect(await heard(own)).toBeNull();
   });

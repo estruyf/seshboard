@@ -8033,8 +8033,8 @@ export function createEngine(options: EngineOptions): Engine {
       requireComputers().askStartsAgain(id, root);
       return {};
     },
-    'computers.update': ({ id, name, color, notify, agents }) => {
-      requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}), ...(agents !== undefined ? { agents } : {}) });
+    'computers.update': ({ id, name, color, notify, agents, opensServers }) => {
+      requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}), ...(agents !== undefined ? { agents } : {}), ...(opensServers !== undefined ? { opensServers } : {}) });
       return {};
     },
     'computers.setMine': ({ id, sessionId, mine }) => {
