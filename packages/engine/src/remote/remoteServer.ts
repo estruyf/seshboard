@@ -298,6 +298,8 @@ export class RemoteServer {
     const path = decodePath(request.url ?? '');
     if (path !== '/ws' || !this.options.origins().includes(origin)) {
       this.options.log('warn', `Remote: refused a socket from ${address}: ${path !== '/ws' ? `path ${JSON.stringify(path ?? request.url)}` : `origin ${JSON.stringify(origin)} isn't the remote app's`}`);
+      // Node leaves an upgraded socket without a listener: a caller that is gone already mustn't throw here.
+      socket.on('error', () => {});
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -336,6 +338,8 @@ export class RemoteServer {
 
   private accept(ws: WebSocket, from: Caller): void {
     this.pending.add(ws);
+    // A frame `ws` refuses (too large, malformed): it closes the socket itself, and an error nobody hears is thrown.
+    ws.on('error', (error) => this.options.log('warn', `Remote: closed a socket from ${from.address}: ${error.message}`));
     const timeout = this.options.helloTimeoutMs ?? 5_000;
     const timer = setTimeout(() => {
       // Not counted: a slow network (or a computer too busy to answer) isn't someone guessing.
