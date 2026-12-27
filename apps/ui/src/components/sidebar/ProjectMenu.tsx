@@ -349,7 +349,7 @@ export function ProjectFilter({
         aria-haspopup="menu"
         aria-expanded={open !== null}
         aria-controls={open ? menuId : undefined}
-        aria-label={`Show sessions from: ${currentName}`}
+        aria-label={`Show sessions from: ${currentName}${remoteCurrent ? ` on ${remoteCurrent.computerName}` : ''}`}
         data-tooltip="Show one project’s sessions"
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
@@ -364,8 +364,9 @@ export function ProjectFilter({
         className={`no-drag flex h-7 min-w-0 items-center rounded-md px-1.5 text-left text-ui text-muted hover:bg-border/50 hover:text-text ${variant === 'header' ? 'gap-1.5' : 'flex-1 gap-2'}`}
       >
         {filter ? <ProjectIcon project={current} root={filter} name={remoteCurrent?.name} remote={remoteCurrent?.computerId ?? false} /> : <Layers size={14} className="shrink-0" aria-hidden />}
-        <span className="min-w-0 flex-1 truncate">{currentName}</span>
-        {remoteCurrent && <ComputerChip name={remoteCurrent.computerName} size="sidebar" computerId={remoteCurrent.computerId} offline={remoteCurrent.offline} />}
+        {/* The button is as wide as what is in it, so the name and the chip both give way, only when the room runs out. */}
+        <span className="min-w-0 flex-auto truncate">{currentName}</span>
+        {remoteCurrent && <ComputerChip name={remoteCurrent.computerName} className="min-w-0 shrink!" computerId={remoteCurrent.computerId} offline={remoteCurrent.offline} />}
         <ChevronDown size={13} className={`shrink-0 text-faint transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
       </button>
       {trail}

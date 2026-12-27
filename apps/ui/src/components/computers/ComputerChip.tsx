@@ -6,7 +6,7 @@ import { computerTint } from './computerColor.ts';
 const SIZE = {
   /** In menus and in tiles. */
   row: { box: 'h-[18px] max-w-full shrink-0 gap-1 px-1.5 text-[10.5px] font-semibold', icon: 10 },
-  /** On a sidebar row, beside a name or a branch: at most 45% of the line, and less where the rest leaves less. */
+  /** At the end of a session's or project's row in the sidebar: at most 45% of the line, and less where the rest leaves less. */
   sidebar: { box: 'h-[18px] max-w-[45%] min-w-0 gap-1 px-1.5 text-[10.5px] font-semibold', icon: 10 },
   /** In a session's header ("on mystic") and the message box. */
   header: { box: 'h-[22px] max-w-full shrink-0 gap-1.5 px-2 text-[11.5px] font-semibold', icon: 12 },
