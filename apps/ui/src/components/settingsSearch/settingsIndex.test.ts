@@ -67,6 +67,12 @@ describe('the settings index', () => {
     }
   });
 
+  it('finds what a paired computer may do here by the words people use for it', () => {
+    for (const query of ['full access', 'access', 'permission', 'trust']) {
+      expect(searchSettings(query, entries, (page) => page, 'darwin').map((match) => match.entry.id)).toContain('remote-access');
+    }
+  });
+
   it('finds the prompt outline by the words people use for it', () => {
     for (const query of ['outline', 'prompts', 'rail']) {
       expect(searchSettings(query, entries, (page) => page, 'darwin').map((match) => match.entry.id)).toContain('prompt-outline');

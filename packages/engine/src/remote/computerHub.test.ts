@@ -151,9 +151,12 @@ describe('Other computers', () => {
     await new Promise((r) => setTimeout(r, 300));
     expect(b.accessAsked()).toBeGreaterThanOrEqual(2);
     expect(b.accessAsked()).toBeLessThanOrEqual(5);
-    // Removed while it waits to ask again: no more asks.
+    // Removed while it waits to ask again, just after an ask (the next is 320 ms or more away): no more asks.
+    const before = b.accessAsked();
+    for (const end = Date.now() + 2_000; b.accessAsked() === before && Date.now() < end; ) await new Promise((r) => setTimeout(r, 2));
     a.hub.forget(computers[0]!.id);
     const asked = b.accessAsked();
+    expect(asked).toBe(before + 1);
     await new Promise((r) => setTimeout(r, 400));
     expect(b.accessAsked()).toBe(asked);
   });
@@ -197,10 +200,12 @@ describe('Other computers', () => {
     // Taken back while away; the answer when it is back takes a while.
     let answer = (_value: unknown) => {};
     b.answerAccess(() => new Promise((resolve) => (answer = resolve)));
+    const asked = b.accessAsked();
     b.server.disconnect(b.devices.list()[0]!.id);
     await a.until((s) => s.computers[0]?.state !== 'connected');
     a.hub.retry(computers[0]!.id);
-    await a.until((s) => s.computers[0]?.state === 'connected');
+    // Connected, and its ask is there, waiting for the answer.
+    await a.until((s) => s.computers[0]?.state === 'connected' && b.accessAsked() > asked);
     expect(a.hub.status().computers[0]!.access).toBeNull();
     answer({ access: 'sessions' });
     await a.until((s) => s.computers[0]?.access === 'sessions');

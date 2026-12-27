@@ -20,6 +20,7 @@ export function AccessRow({ device, name, gives = null, client, onError }: { dev
   const access = device?.access;
   // The question goes with what it asks about: a computer that no longer reaches this one, or isn't a row here, drops it.
   if (asking && !access) setAsking(false);
+  if (menu.at && !access) menu.close();
   if (!access && !gives) return null;
   const set = (next: ComputerAccess) => device && void client?.call('remote.setAccess', { deviceId: device.id, access: next }).catch((e: Error) => onError(e.message));
   const pick = (next: ComputerAccess) => {
