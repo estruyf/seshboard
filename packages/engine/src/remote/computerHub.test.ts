@@ -101,7 +101,8 @@ function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engin
   const statuses: ComputersStatus[] = [];
   const events: ComputerEvent[] = [];
   const paired: string[] = [];
-  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), engineKey: () => engineKey, log: () => {} });
+  const logs: string[] = [];
+  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), engineKey: () => engineKey, log: (level, message) => void logs.push(`${level} ${message}`) });
   cleanups.push(() => hub.stop());
   const until = async (test: (status: ComputersStatus) => boolean, ms = 5_000): Promise<ComputersStatus> => {
     const end = Date.now() + ms;
@@ -112,7 +113,7 @@ function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engin
     }
     throw new Error(`Timed out; last status: ${JSON.stringify(hub.status())}`);
   };
-  return { hub, statuses, events, until, db, secret, paired };
+  return { hub, statuses, events, until, db, secret, paired, logs };
 }
 
 describe('Other computers', () => {
@@ -143,6 +144,19 @@ describe('Other computers', () => {
     b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [], prompts: [] }));
     await a.until(() => a.events.length > 0);
     expect(a.events[0]).toEqual({ computerId: id, name: 'sessions.changed', payload: { sessions: [], prompts: [] } });
+  });
+
+  it('logs why it closed a connection to a computer that sent what it can’t read, then connects again', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers[0]?.state === 'connected');
+    // Over the 8 MiB a line may have here: this side closes the socket, which that computer sees as 1005.
+    b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [], prompts: [], padding: 'x'.repeat(9 * 1024 * 1024) } as never));
+    await a.until(() => a.logs.some((line) => line.startsWith('warn Other computers: Studio Mac: closed the connection after')));
+    expect(a.logs.find((line) => line.includes('closed the connection'))).toMatch(/after \d+ s: a message was too long$/);
+    await a.until((s) => s.computers[0]?.state === 'connected', 5_000);
   });
 
   it('carries the updater of a computer while it is connected, and follows its changes', async () => {

@@ -320,6 +320,7 @@ export class ComputerHub {
         device,
         dial: this.dial,
         ...(this.options.now ? { now: this.options.now } : {}),
+        log: (level, message) => this.options.log(level, `Other computers: ${this.nameOf(computer.id)}: ${message}`),
         onState: (state) => {
           // Leaving a connection: when it was last there, for "Last seen 2h ago" while it is away.
           if (entry.state.kind === 'connected' && state.kind !== 'connected') entry.lastSeen = (this.options.now ?? Date.now)();
