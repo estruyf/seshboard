@@ -1,8 +1,8 @@
-import { Duplex } from 'node:stream';
+import { Duplex, Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RpcError, type TerminalInfo } from '@seshboard/protocol';
 import { ComputerTerminals, terminalHere, terminalsHere } from './computerTerminals.ts';
-import { MAX_WAITING, noTerminal, terminalLine, terminalStream, type SharedTerminals } from './terminalStream.ts';
+import { MAX_WAITING, noTerminal, readLines, terminalLine, terminalStream, type SharedTerminals } from './terminalStream.ts';
 
 const INFO: TerminalInfo = { id: 't1', sessionId: 's1', kind: 'shell', title: 'zsh', cwd: '/work', pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: 1 };
 
@@ -89,6 +89,58 @@ describe('terminalStream', () => {
     // Only this view ended: the terminal has nobody left to tell, and goes on.
     expect(terminal.listeners.size).toBe(0);
     expect(terminal.written).toHaveLength(1);
+  });
+});
+
+describe('terminalStream, refusing', () => {
+  it('refuses typing that is too long and a size out of range, and ends', async () => {
+    for (const input of [{ write: 'x'.repeat(1_000_001) }, { resize: { cols: 5_000, rows: 30 } }, { resize: { cols: 80, rows: 0 } }]) {
+      const { terminal, shared } = fakeTerminal();
+      const stream = terminalStream(shared, 't1');
+      stream.resume();
+      const failed = new Promise((resolve) => stream.once('error', resolve));
+      stream.write(`${JSON.stringify(input)}\n`);
+      await failed;
+      expect([terminal.written, terminal.sizes]).toEqual([[], []]);
+    }
+  });
+
+  it('ends with the reason when its terminal is gone as it skips ahead, and never throws into the terminal', async () => {
+    const { terminal, shared } = fakeTerminal();
+    const stream = terminalStream(shared, 't1');
+    const lines = reading(stream);
+    await until(() => lines().length === 1);
+    const failed = new Promise((resolve) => stream.once('error', resolve));
+    terminal.gone = true;
+    // More than a reader that keeps up may wait for: it would get the recent output, which is gone.
+    expect(() => terminal.print('x'.repeat(MAX_WAITING + 1))).not.toThrow();
+    expect(await failed).toMatchObject({ code: 'NOT_FOUND' });
+    expect(stream.destroyed).toBe(true);
+  });
+});
+
+describe('readLines', () => {
+  /** One line of `length` characters, then a short one, in pieces of `size` bytes. */
+  const pieces = (length: number, size: number) => {
+    const text = Buffer.from(`"${'x'.repeat(length - 2)}"\n"end"\n`);
+    return Readable.from((function* () {
+      for (let at = 0; at < text.length; at += size) yield text.subarray(at, at + size);
+    })());
+  };
+
+  it('reads a long line that comes in small pieces without reading it again for each piece', async () => {
+    const started = Date.now();
+    const lines: unknown[] = [];
+    for await (const line of readLines(pieces(6_000_000, 512))) lines.push(line);
+    expect(lines.map((line) => (line as string).length)).toEqual([5_999_998, 3]);
+    // Reading what came before again for every piece took about 5 s here.
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('ends at a line that is too long, also before its end came', async () => {
+    await expect(async () => {
+      for await (const _ of readLines(pieces(7_100_000, 65_536))) void _;
+    }).rejects.toThrow('too long');
   });
 });
 
@@ -214,6 +266,15 @@ describe('ComputerTerminals', () => {
     expect(characters).toBeLessThan((MAX_WAITING + 64_000) * ((Date.now() - started) / 50 + 2));
   });
 
+  it('refuses a stream that sends another terminal than the one asked for, and stops trying', async () => {
+    const { terminal, streams, state, views, viewer } = setup();
+    terminal.info = { ...INFO, id: 't2' };
+    await expect(views.attach(KEY, viewer())).rejects.toMatchObject({ code: 'UNREADABLE' });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(state.opened).toBe(1);
+    expect(streams[0]!.destroyed).toBe(true);
+  });
+
   it('stops trying when what comes back is no terminal of a session: it would come again', async () => {
     const { terminal, streams, state, views, viewer } = setup();
     await views.attach(KEY, viewer());
@@ -269,5 +330,66 @@ describe('ComputerTerminals', () => {
     await until(() => window.heard.length === 1);
     await new Promise((r) => setTimeout(r, 50));
     expect(window.heard.map((h) => h.data)).toEqual(['once']);
+  });
+
+  it('lets go of a stream that opens after the window stopped showing the terminal', async () => {
+    const { shared } = fakeTerminal();
+    let opened!: (stream: Duplex) => void;
+    const views = new ComputerTerminals({ open: () => new Promise((resolve) => (opened = resolve)) });
+    cleanups.push(() => views.stop());
+    const window = { emit: (() => {}) as never, onDispose: () => {} };
+    const attached = views.attach(KEY, window);
+    views.detach(KEY, window);
+    const stream = terminalStream(shared, 't1');
+    opened(stream);
+    await expect(attached).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(stream.destroyed).toBe(true);
+  });
+
+  it('refuses typing while a try to reach it again ends before the recent output', async () => {
+    const { shared } = fakeTerminal();
+    const streams: Duplex[] = [];
+    const views = new ComputerTerminals({
+      retryMs: 20,
+      open: async () => {
+        // The first is a real one, every later one ends before it sends anything.
+        const stream = streams.length ? new Duplex({ read() { this.push(null); }, write: (_chunk, _encoding, done) => done() }) : terminalStream(shared, 't1');
+        streams.push(stream);
+        return stream;
+      },
+    });
+    cleanups.push(() => views.stop());
+    const window = { emit: (() => {}) as never, onDispose: () => {} };
+    await views.attach(KEY, window);
+    streams[0]!.destroy();
+    await until(() => streams.length >= 3);
+    expect(() => views.write(KEY, window, 'rm')).toThrow(/Not connected/);
+  });
+
+  it('passes on the recent output that comes again as such, so the window replaces what it shows', async () => {
+    const { viewer } = setup();
+    const stream = new Duplex({ read() {}, write: (_chunk, _encoding, done) => done() });
+    stream.push(terminalLine({ replay: '$ ', info: INFO }));
+    const views = new ComputerTerminals({ open: async () => stream });
+    cleanups.push(() => views.stop());
+    const window = viewer();
+    await views.attach(KEY, window);
+    stream.push(terminalLine({ data: 'a' }));
+    stream.push(terminalLine({ replay: 'only the last', info: INFO }));
+    await until(() => window.heard.length === 2);
+    expect(window.heard).toEqual([{ id: KEY, data: 'a' }, { id: KEY, data: 'only the last', replay: true }]);
+  });
+
+  it('says once that typing may be lost, not again at the next cut with nothing typed', async () => {
+    const { terminal, streams, views, viewer } = setup();
+    const window = viewer();
+    await views.attach(KEY, window);
+    views.write(KEY, window, 's');
+    await until(() => terminal.written.length === 1);
+    streams[0]!.destroy();
+    await until(() => window.notSent.length === 1 && window.heard.length === 1);
+    streams[1]!.destroy();
+    await until(() => window.heard.length === 2);
+    expect(window.notSent).toEqual([KEY]);
   });
 });
