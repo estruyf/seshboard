@@ -6,13 +6,13 @@ import { join } from 'node:path';
 import { Duplex, PassThrough } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { afterEach, describe, expect, it } from 'vitest';
-import { generateKeyPair, REMOTE_DESKTOP_ORIGIN, REMOTE_FEATURE_STREAMS, RpcError, type Handlers, type RemoteContract } from '@seshboard/protocol';
+import { generateKeyPair, MAX_FRAME_TEXT, REMOTE_DESKTOP_ORIGIN, REMOTE_FEATURE_STREAMS, RpcError, type Handlers, type RemoteContract } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { ComputerLink, dialWebSocket, type Dial, type LinkState } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
 import { Pairing } from './pairing.ts';
 import { MAX_STREAMS, RemoteServer, type RemoteServerOptions } from './remoteServer.ts';
-import { handshake } from './testPhone.ts';
+import { client, handshake } from './testPhone.ts';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -30,7 +30,7 @@ async function until(test: () => boolean, ms = 5_000): Promise<void> {
 type OnStream = NonNullable<RemoteServerOptions['onStream']>;
 
 /** Two computers: `server` is controlled, `link` is the other one's connection to it, with Full access unless `access` says otherwise. */
-async function computers(onStream: OnStream | null, options: { access?: 'sessions' | 'full'; kind?: 'computer' | 'phone'; dial?: Dial } = {}) {
+async function computers(onStream: OnStream | null, options: { access?: 'sessions' | 'full'; kind?: 'computer' | 'phone'; dial?: Dial; server?: Partial<RemoteServerOptions>; streamTimeoutMs?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'seshboard-streams-'));
   const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
   cleanups.push(() => (cache.close(), rmSync(dir, { recursive: true, force: true })));
@@ -50,11 +50,12 @@ async function computers(onStream: OnStream | null, options: { access?: 'session
     log: (_level, message) => void logs.push(message),
     handlers: () => ({ 'sessions.list': () => ({ sessions: [], prompts: [] }) }) as unknown as Omit<Handlers<RemoteContract>, 'hello'>,
     ...(onStream ? { onStream } : {}),
+    ...options.server,
   });
   const { port } = await server.start(0);
   cleanups.push(() => server.stop());
   let state: LinkState = { kind: 'connecting' };
-  const link = new ComputerLink({ address: `http://127.0.0.1:${port}`, enginePublicKey: identity.publicKey, device: key, dial: options.dial ?? dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN }), onState: (next) => void (state = next), onEvent: () => {} });
+  const link = new ComputerLink({ address: `http://127.0.0.1:${port}`, enginePublicKey: identity.publicKey, device: key, dial: options.dial ?? dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN }), onState: (next) => void (state = next), onEvent: () => {}, ...(options.streamTimeoutMs ? { streamTimeoutMs: options.streamTimeoutMs } : {}) });
   cleanups.push(() => link.stop());
   link.start();
   await until(() => state.kind === 'connected');
@@ -72,6 +73,17 @@ async function tcp(onSocket: (socket: Socket) => void): Promise<OnStream> {
       const socket = connect({ port, host: '127.0.0.1', allowHalfOpen: true });
       socket.once('connect', () => resolve(socket)).once('error', reject);
     });
+}
+
+/** A stream socket opened by hand, as a computer that ignores `features` could: what it asks, and what comes back. */
+async function rawStream(env: { port: number; key: ReturnType<typeof generateKeyPair>; identity: ReturnType<typeof generateKeyPair> }) {
+  const raw = await handshake(env.port, 'stream', env.key, env.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN);
+  const ask = async (frame: Uint8Array) => {
+    const answer = raw.next();
+    raw.ws.send(raw.session!.send.encrypt(frame));
+    return JSON.parse(new TextDecoder().decode(raw.session!.receive.decrypt(await answer))) as unknown;
+  };
+  return { ...raw, ask };
 }
 
 const closed = (stream: Duplex) => new Promise<Error | null>((resolve) => (stream.once('error', resolve), stream.once('close', () => resolve(null))));
@@ -195,11 +207,17 @@ describe('Streams between computers', () => {
   });
 
   it('never tries a computer that does not take them, so its address does not wait there', async () => {
-    const { link, logs, server } = await computers(null);
+    const dial = dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
+    let dials = 0;
+    const { link, logs, server, state } = await computers(null, { dial: (address) => (dials++, dial(address)) });
+    expect((state() as Extract<LinkState, { kind: 'connected' }>).features).not.toContain(REMOTE_FEATURE_STREAMS);
     const before = logs.length;
-    await expect(link.openStream({})).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(link.openStream({})).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'Update Seshboard on that computer first' });
+    expect(dials).toBe(1);
     expect(logs).toHaveLength(before);
     expect(server.blocked()).toEqual([]);
+    link.stop();
+    await expect(link.openStream({})).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'Not connected to this computer' });
   });
 
   it('refuses a key that is not paired, or was revoked', async () => {
@@ -226,7 +244,11 @@ describe('Streams between computers', () => {
     const before = state();
     await cut(() => server.disconnect(device.id));
     await until(() => state() !== before && state().kind === 'connected', 10_000);
-    await cut(() => link.stop());
+    // This side cuts it off itself, before the server says anything.
+    const stream = await link.openStream({});
+    const gone = closed(stream);
+    link.stop();
+    expect((await gone)?.message).toMatch(/dropped/);
   }, 20_000);
 
   it('lets go of what a stream was for when its access went while that opened', async () => {
@@ -245,7 +267,7 @@ describe('Streams between computers', () => {
 
   it('closes the streams of a connection that dropped unseen once that computer connects again', async () => {
     const targets: Duplex[] = [];
-    const { link, port, key, identity } = await computers(async () => (targets.push(new PassThrough()), targets.at(-1)!));
+    const { link, port, key, identity, server } = await computers(async () => (targets.push(new PassThrough()), targets.at(-1)!));
     const gone = closed(await link.openStream({}));
     // The old connection is still open as far as the server knows.
     const again = new ComputerLink({ address: `http://127.0.0.1:${port}`, enginePublicKey: identity.publicKey, device: key, dial: dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN }), onState: () => {}, onEvent: () => {} });
@@ -253,6 +275,28 @@ describe('Streams between computers', () => {
     again.start();
     await until(() => again.current.kind === 'connected');
     expect(await gone).toBeInstanceOf(Error);
+    await until(() => targets[0]!.destroyed);
+    // The old connection closing late leaves the new one's streams alone.
+    const kept = await again.openStream({});
+    link.stop();
+    await until(() => server.list().length === 1);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(kept.destroyed).toBe(false);
+    expect(targets.at(-1)!.destroyed).toBe(false);
+  });
+
+  it('closes the streams of the last connection that closes', async () => {
+    const targets: Duplex[] = [];
+    const env = await computers(async () => (targets.push(new PassThrough()), targets.at(-1)!));
+    env.link.stop();
+    await until(() => env.server.list().length === 0);
+    // Only the server can close these: nothing on this side does it for it.
+    const main = await handshake(env.port, 'connect', env.key, env.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN);
+    await client<RemoteContract>(main.frames, main.session!).call('hello', { client: { version: '1' } });
+    const raw = await rawStream(env);
+    expect(await raw.ask(new TextEncoder().encode('{}'))).toEqual({ ok: true });
+    main.ws.close();
+    await raw.closed;
     await until(() => targets[0]!.destroyed);
   });
 
@@ -291,7 +335,7 @@ describe('Streams between computers', () => {
     // Nobody reads for many pings: the pongs wait behind the bytes.
     await new Promise((r) => setTimeout(r, 500));
     expect((await buffer(stream)).length).toBe(size);
-  });
+  }, 30_000);
 
   it('passes on why it can’t, and hides what it didn’t expect', async () => {
     const { link, logs } = await computers(async (_device, request) => {
@@ -312,5 +356,109 @@ describe('Streams between computers', () => {
     let again: Duplex | null = null;
     for (let i = 0; i < 50 && !again; i++) again = await link.openStream({}).catch(() => null);
     expect(again).not.toBeNull();
+  });
+
+  it('keeps one computer’s streams apart from another’s', async () => {
+    const env = await computers(async () => new PassThrough());
+    const key = generateKeyPair();
+    const other = env.devices.add('Mac mini', key.publicKey, 'computer');
+    env.devices.setAccess(other.id, 'full');
+    const link = new ComputerLink({ address: `http://127.0.0.1:${env.port}`, enginePublicKey: env.identity.publicKey, device: key, dial: dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN }), onState: () => {}, onEvent: () => {} });
+    cleanups.push(() => link.stop());
+    link.start();
+    await until(() => link.current.kind === 'connected');
+    const full = await Promise.all(Array.from({ length: MAX_STREAMS }, () => env.link.openStream({})));
+    // The first one is full; the other one isn't.
+    const mine = await link.openStream({});
+    env.server.closeStreams(env.device.id);
+    await until(() => full.every((stream) => stream.destroyed));
+    // Its bytes still go both ways.
+    expect(mine.destroyed).toBe(false);
+    mine.end('still here');
+    expect(String(await buffer(mine))).toBe('still here');
+  });
+
+  it('carries a write of exactly one frame', async () => {
+    const { link } = await computers(async () => new PassThrough());
+    const stream = await link.openStream({});
+    stream.end(Buffer.alloc(MAX_FRAME_TEXT, 3));
+    expect((await buffer(stream)).length).toBe(MAX_FRAME_TEXT);
+  });
+
+  it('answers in time on both sides, and lets go of what came too late', async () => {
+    let open = (_target: Duplex) => {};
+    const slow: OnStream = () => new Promise<Duplex>((resolve) => (open = resolve));
+    const env = await computers(slow, { server: { streamTimeoutMs: 100 } });
+    await expect(env.link.openStream({})).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'Studio Mac took too long to open it' });
+    expect(env.logs).toContain('Remote: refused a stream from MacBook Air: Studio Mac took too long to open it');
+    const late = new PassThrough();
+    open(late);
+    await until(() => late.destroyed);
+    // A computer that never answers at all.
+    const silent = await computers(() => new Promise<Duplex>(() => {}), { server: { streamTimeoutMs: 60_000 }, streamTimeoutMs: 100 });
+    await expect(silent.link.openStream({})).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'That computer did not answer' });
+  });
+
+  it('gives a reason it can show when that computer turns the stream’s handshake away', async () => {
+    const { link, devices, device } = await computers(async () => new PassThrough());
+    // Revoked there, while this side's connection is still open.
+    devices.revoke(device.id);
+    const refused = await link.openStream({}).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(RpcError);
+    expect(refused).toMatchObject({ code: 'UNAVAILABLE', message: 'That computer no longer knows this one' });
+  });
+
+  it('counts a stream as a use of that computer, but not as a reason to forgive its address', async () => {
+    const env = await computers(async () => new PassThrough());
+    const before = env.devices.list().find((d) => d.id === env.device.id)!.lastSeenAt!;
+    await new Promise((r) => setTimeout(r, 20));
+    // Two refused attempts from the same address, a stream, then one more: the third makes it wait.
+    for (let i = 0; i < 2; i++) expect((await handshake(env.port, 'stream', generateKeyPair(), env.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN)).code).toBe(4403);
+    (await env.link.openStream({})).destroy();
+    expect(env.devices.list().find((d) => d.id === env.device.id)!.lastSeenAt!).toBeGreaterThan(before);
+    expect(env.server.blocked()).toEqual([]);
+    expect((await handshake(env.port, 'stream', generateKeyPair(), env.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN)).code).toBe(4403);
+    expect(env.server.blocked()).toHaveLength(1);
+  });
+
+  it('cuts off its streams when Remote stops or no longer lets computers in', async () => {
+    let origins = [REMOTE_DESKTOP_ORIGIN];
+    const env = await computers(async () => new PassThrough(), { server: { origins: () => origins } });
+    const one = closed(await env.link.openStream({}));
+    origins = [];
+    env.server.closeRefused();
+    expect(await one).toBeInstanceOf(Error);
+    // Stopped: the server cuts them itself (a computer that ignores its connection closing still loses them).
+    const targets: Duplex[] = [];
+    const fresh = await computers(async () => (targets.push(new PassThrough()), targets.at(-1)!));
+    fresh.link.stop();
+    await until(() => fresh.server.list().length === 0);
+    const main = await handshake(fresh.port, 'connect', fresh.key, fresh.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN);
+    await client<RemoteContract>(main.frames, main.session!).call('hello', { client: { version: '1' } });
+    const raw = await rawStream(fresh);
+    expect(await raw.ask(new TextEncoder().encode('{}'))).toEqual({ ok: true });
+    fresh.server.stop();
+    await raw.closed;
+    await until(() => targets[0]!.destroyed);
+  });
+
+  it('closes a stream socket that never says what it is for, but not one that did', async () => {
+    const env = await computers(async () => new PassThrough(), { server: { helloTimeoutMs: 300 } });
+    const opened = await env.link.openStream({});
+    const silent = await handshake(env.port, 'stream', env.key, env.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN);
+    await silent.closed;
+    expect(opened.destroyed).toBe(false);
+    opened.end('after the wait');
+    expect(String(await buffer(opened))).toBe('after the wait');
+  });
+
+  it('closes a stream whose frame does not decrypt, and counts it against its address', async () => {
+    const env = await computers(async () => new PassThrough());
+    const raw = await handshake(env.port, 'stream', env.key, env.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN);
+    raw.ws.send(new Uint8Array(64));
+    await raw.closed;
+    expect(env.logs.some((line) => line.includes('from MacBook Air didn\'t decrypt'))).toBe(true);
+    for (let i = 0; i < 2; i++) await handshake(env.port, 'stream', generateKeyPair(), env.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN);
+    expect(env.server.blocked()).toHaveLength(1);
   });
 });
