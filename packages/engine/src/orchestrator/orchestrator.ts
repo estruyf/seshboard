@@ -66,6 +66,7 @@ import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, wai
 import type { AgentOutbox } from './agentOutbox.ts';
 import type { AgentLink, AgentLinks } from './agentLinks.ts';
 import { bringsLines, findComputer, matchProjectFollowingRenames, NO_COMPUTERS, parseRemoteKey, readProfiles, readProjects, remoteSessionKey, writeComputerList, type ComputerLine, type LocalProject, type PairedComputer } from './remoteStart.ts';
+import { oneLine } from '../remote/oneLine.ts';
 
 /** A profile a started session can run with: Claude Code's or another provider's (Copilot, Codex). */
 export interface OrchestratorAgent {
@@ -328,7 +329,7 @@ export class Orchestrator {
   private tellPeer(link: AgentLink, method: 'links.update' | 'links.remove', params: Record<string, unknown>): void {
     const computer = link.peerComputerId ? this.deps.computers?.list().find((c) => c.id === link.peerComputerId && c.connected && c.features?.includes(REMOTE_FEATURE_AGENT_LINKS)) : null;
     if (!computer) return;
-    void this.deps.computers!.call(computer.id, method, { sessionId: link.peerRawId, peerSessionId: link.sessionId, ...params }).catch((error: Error) => this.deps.log('warn', `Orchestrator: ${computer.name} did not take ${method} for ${link.peerRawId}: ${error.message}`));
+    void this.deps.computers!.call(computer.id, method, { sessionId: link.peerRawId, peerSessionId: link.sessionId, ...params }).catch((error: Error) => this.deps.log('warn', `Orchestrator: ${computer.name} did not take ${method} for ${link.peerRawId}: ${oneLine(error.message, 500)}`));
   }
 
   /**

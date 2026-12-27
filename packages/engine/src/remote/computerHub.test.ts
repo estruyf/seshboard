@@ -30,7 +30,7 @@ function tempDb() {
 }
 
 /** Computer B: Remote with one session, which answers what the hub asks. */
-async function otherComputer(name = 'Studio Mac') {
+async function otherComputer(name = 'Studio Mac', more: Record<string, unknown> = {}) {
   const db = tempDb();
   let identity = generateKeyPair();
   const devices = new DeviceStore(db);
@@ -65,6 +65,7 @@ async function otherComputer(name = 'Studio Mac') {
           if (projectId === 'fedcba9876543210') return { sessionId: `started-${++created}` };
           throw new RpcError('NOT_FOUND', 'No such project');
         },
+        ...more,
       }) as unknown as Omit<Handlers<RemoteContract>, 'hello'>,
   });
   const { port } = await server.start(0);
@@ -85,6 +86,15 @@ async function otherComputer(name = 'Studio Mac') {
     /** Remote gets a new key there, as when the keychain lost the old one (the rename to Seshboard did). */
     newKey: () => void (identity = generateKeyPair()),
   };
+}
+
+/** Not Seshboard: it answers the handshake with a text frame. */
+async function textAnswering(): Promise<string> {
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+  server.on('connection', (ws) => ws.once('message', () => ws.send('nope')));
+  cleanups.push(() => server.close());
+  return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 }
 
 /** An older Seshboard there: it closes every socket with 4400 once it reads the hello, as when the key it got was for another one. */
@@ -204,10 +214,52 @@ describe('Other computers', () => {
     await again.until(() => again.logs.some((line) => /^warn Other computers: Studio Mac: the connection failed before it was ready: a message did not decrypt \(.+\)$/.test(line)), 3_000);
   });
 
+  it('names what this side refused during the handshake', async () => {
+    const { a, b, logged } = await connectedPair();
+    await a.hub.add(b.connectLink(await textAnswering()));
+    await logged(/^warn Other computers: Studio Mac: closed the connection during the handshake: a frame was not binary$/);
+  });
+
+  it('says how the socket ended when it ends before hello answers: closed there, or a frame this side refused', async () => {
+    // Paired, then started again: the answer to hello never arrives, and that computer does `then` to the socket instead.
+    async function restarted(then: (ws: WebSocket) => void) {
+      const { a, sockets } = await connectedPair();
+      a.hub.stop();
+      const plain = dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
+      const answerLost: Dial = async (address) => {
+        const socket = await plain(address);
+        return { ...socket, frames: { ...socket.frames, onFrame: () => socket.frames.onFrame(() => sockets().forEach(then)) } };
+      };
+      const again = thisComputer(a.db, a.secret, null, { dial: answerLost, callTimeoutMs: 500 });
+      await again.hub.start();
+      return (pattern: RegExp) => again.until(() => again.logs.some((line) => pattern.test(line)), 3_000);
+    }
+    await (await restarted((ws) => ws.close(4000)))(/^warn Other computers: Studio Mac: the connection failed before it was ready: it closed \(4000\) \(.+\)$/);
+    await (await restarted((ws) => ws.send('hi')))(/^warn Other computers: Studio Mac: the connection failed before it was ready: a frame was not binary \(.+\)$/);
+  });
+
+  it('keeps an error another computer sent on one short line', async () => {
+    const evil = `No\n2026-12-27T00:00:00.000Z forged\u001b]0;x\u0007\u202e${'x'.repeat(5_000)}`;
+    const b = await otherComputer('Studio Mac', {
+      'agents.policy': () => {
+        throw new RpcError('INTERNAL', evil);
+      },
+    });
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until(() => a.logs.some((line) => line.includes('about agents')));
+    const line = a.logs.find((l) => l.includes('about agents'))!;
+    expect(line).toMatch(/^warn Other computers: couldn't ask Studio Mac about agents: No 2026/);
+    expect(line).not.toMatch(/[\u0000-\u001f\u202e]/);
+    expect(line.length).toBeLessThanOrEqual(605);
+  });
+
   it('logs a computer’s own name and what it sent on one short line', async () => {
-    const { a, b, logged } = await connectedPair({}, `Evil\n2026-12-27T00:00:00.000Z forged\u001b]0;x\u0007${'x'.repeat(500)}`);
+    const { a, b, logged } = await connectedPair({}, `${' '.repeat(80)}Evil\n2026-12-27T00:00:00.000Z forged\u001b]0;x\u0007${'x'.repeat(500)}`);
     const shown = a.hub.status().computers[0]!.name;
     expect(shown.length).toBeLessThanOrEqual(60);
+    expect(shown).toMatch(/^Evil 2026/);
     expect(shown).not.toMatch(/[\u0000-\u001f]/);
     b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [], prompts: [], padding: 'x'.repeat(9 * 1024 * 1024) } as never));
     await logged(/closed the connection after \d+ s: a message was too long$/);

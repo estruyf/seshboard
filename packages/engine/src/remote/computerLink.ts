@@ -24,6 +24,7 @@ import {
   type RpcClient,
 } from '@seshboard/protocol';
 import { CLOSE } from './remoteServer.ts';
+import { oneLine } from './oneLine.ts';
 
 /**
  * This app's side of Remote on another computer: what the remote app does in a phone's browser
@@ -134,15 +135,6 @@ export function dialWebSocket(options: { origin: string; openTimeoutMs?: number;
 
 /** A reason as part of a log line: its first letter lowercased ("A message was not JSON" becomes "a message was not JSON"). */
 const sentence = (reason: string): string => reason.charAt(0).toLowerCase() + reason.slice(1);
-
-/**
- * Text from another computer (its name, an error it sent) on one line of this computer's log: control characters
- * become spaces, so it can't start a line of its own or send escape codes to a terminal, and it is cut at `max`.
- */
-export function oneLine(text: string, max = 200): string {
-  const flat = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ');
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
 
 function toBytes(data: unknown): Uint8Array {
   if (Array.isArray(data)) return new Uint8Array(Buffer.concat(data as Buffer[]));
@@ -331,7 +323,7 @@ export class ComputerLink {
       this.attempt = 0;
       // An older Seshboard there says no features.
       // Its name is its own word, kept and shown here: one line, at most the length a name may have.
-      this.set({ kind: 'connected', name: oneLine(String(hello.computer.name ?? ''), COMPUTER_NAME_MAX).trim(), version: hello.app.version, features: hello.features ?? [] });
+      this.set({ kind: 'connected', name: oneLine(String(hello.computer.name ?? '').trim(), COMPUTER_NAME_MAX).trim(), version: hello.app.version, features: hello.features ?? [] });
       const since = (this.options.now ?? Date.now)();
       const code = await opened.closed;
       if (!current()) return;

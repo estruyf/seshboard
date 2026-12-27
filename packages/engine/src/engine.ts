@@ -302,6 +302,7 @@ import { readCiRuns, readPullRequests } from './companions/wakeEvents.ts';
 import { scanSkills, skillDirs } from './companions/sources.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
+import { oneLine } from './remote/oneLine.ts';
 import { SessionTools } from './sessionTools/sessionTools.ts';
 import { simpleCard } from './sessionTools/cards.ts';
 import { FileIndex } from './system/files.ts';
@@ -758,7 +759,7 @@ export function createEngine(options: EngineOptions): Engine {
       const { started } = (await computers.call(computerId, 'pair.back', { link: url })) as { started: boolean };
       log('info', `Other computers: asked ${name} to pair back${started ? '' : ', which it is already'}`);
     } catch (error) {
-      log('warn', `Other computers: could not ask ${name} to pair back: ${(error as Error).message}`);
+      log('warn', `Other computers: could not ask ${name} to pair back: ${oneLine((error as Error).message, 500)}`);
     }
   };
   /** The tools wait for another computer's events (a clone's progress) here. */
@@ -5246,7 +5247,7 @@ export function createEngine(options: EngineOptions): Engine {
         // A companion's session on a computer that came or went: its panel on the phone shows it (#424).
         if (companionStartedOn(null)) remote?.sessionsChanged();
         // A computer that connected gets the agents' messages that waited for it (#419).
-        for (const computer of status.computers) if (computer.state === 'connected') void orchestrator.flushOutbox(computer.id).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
+        for (const computer of status.computers) if (computer.state === 'connected') void orchestrator.flushOutbox(computer.id).catch((error: Error) => log('warn', `Orchestrator: ${oneLine(error.message, 500)}`));
         // One just paired with "Also let it reach this computer": once connected, it is asked to pair back (#419).
         for (const computer of status.computers) if (computer.state === 'connected' && pairBackWanted.delete(computer.id)) void askPairBack(computer.id, computer.name, computer.features ?? []);
       },
@@ -5258,7 +5259,7 @@ export function createEngine(options: EngineOptions): Engine {
         if (event.name === 'sessions.changed' && companionStartedOn(event.computerId)) remote?.sessionsChanged();
         // A companion's job there that left the list for its Done: the questions about it are settled.
         if (event.name === 'sessions.changed') void companions.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions, async () => ((await computers!.call(event.computerId, 'sessions.archived', {})) as { sessions: RemoteArchivedSession[] }).sessions);
-        if (event.name === 'sessions.changed') void orchestrator.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
+        if (event.name === 'sessions.changed') void orchestrator.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions).catch((error: Error) => log('warn', `Orchestrator: ${oneLine(error.message, 500)}`));
       },
       log,
     });
