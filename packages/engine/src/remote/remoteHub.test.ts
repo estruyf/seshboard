@@ -909,6 +909,10 @@ describe('Remote hub', () => {
     expect(overheard).toEqual([]);
     expect(heard).toEqual(['full', 'sessions', 'full']);
 
+    // Allowed again without a revoke (paired again from there): a new pairing, so back at Sessions.
+    expect(hub.devices.add('Studio Mac', keys.publicKey, 'computer').id).toBe(id);
+    expect(hub.devices.access(id)).toBe('sessions');
+
     // A level this version doesn't know, as a newer one may have stored, reads as Sessions.
     db.prepare("UPDATE remote_devices SET access = 'everything' WHERE id = ?").run(id);
     expect(hub.devices.access(id)).toBe('sessions');

@@ -47,7 +47,7 @@ interface Row {
  * key is refused, and can't be paired again by accident under its old id) but leaves the list.
  */
 export class DeviceStore {
-  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'touch' | 'rename' | 'access' | 'setAccess' | 'revoke' | 'retireKey', StatementSync>;
+  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'touch' | 'rename' | 'access' | 'setAccess' | 'resetAccess' | 'revoke' | 'retireKey', StatementSync>;
 
   constructor(
     db: DatabaseSync,
@@ -61,6 +61,7 @@ export class DeviceStore {
       rename: db.prepare('UPDATE remote_devices SET name = ? WHERE id = ? AND revoked_at IS NULL'),
       access: db.prepare('SELECT access FROM remote_devices WHERE id = ? AND kind = ? AND revoked_at IS NULL'),
       setAccess: db.prepare('UPDATE remote_devices SET access = ? WHERE id = ? AND kind = ? AND revoked_at IS NULL'),
+      resetAccess: db.prepare("UPDATE remote_devices SET access = 'sessions' WHERE id = ?"),
       revoke: db.prepare('UPDATE remote_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL'),
       retireKey: db.prepare("UPDATE remote_devices SET public_key = public_key || ':revoked:' || id WHERE id = ?"),
     };
@@ -76,7 +77,11 @@ export class DeviceStore {
     const key = toBase64Url(publicKey);
     const existing = this.statements.byKey.get(key) as unknown as Row | undefined;
     const at = this.now();
-    if (existing && existing.revoked_at === null && !this.expire(existing)) return toDevice(existing);
+    if (existing && existing.revoked_at === null && !this.expire(existing)) {
+      // Allowed again: a new pairing, which starts at Sessions as every pairing does (#551).
+      this.statements.resetAccess.run(existing.id);
+      return toDevice(existing);
+    }
     if (existing) {
       // The UNIQUE key: a revoked row gives its key up to the new pairing.
       this.statements.revoke.run(at, existing.id);
