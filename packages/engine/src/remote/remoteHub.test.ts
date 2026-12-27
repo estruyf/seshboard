@@ -384,13 +384,12 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
 }
 
 /** Pairs a phone through the hub, as Settings › Remote and the phone would. */
-async function pair(hub: RemoteHub, port: number, origin = APP_ORIGIN) {
+async function pair(hub: RemoteHub, port: number, origin = APP_ORIGIN, phone = generateKeyPair()) {
   const { url } = hub.startPairing();
   expect(url.startsWith(`${APP_ORIGIN}/remote/#p.`)).toBe(true);
   const link = parseRemoteLink(new URL(url).hash);
   if (link?.kind !== 'pair') throw new Error('Not a pairing link');
   expect(link.address).toBe('https://quiet-river.trycloudflare.com');
-  const phone = generateKeyPair();
   const pairing = await handshake(port, 'pair', phone, link.enginePublicKey, pskFromSecret(link.secret), origin);
   const asked = client<RemotePairContract>(pairing.frames, pairing.session!).call('pair.request', { name: 'Phone' });
   await until(() => hub.status().pairing.request !== null);
@@ -883,7 +882,8 @@ describe('Remote hub', () => {
     // A phone: sessions, and it can't get more, also when its row says so.
     expect(hub.status().devices[0]!.access).toBeUndefined();
     expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
-    expect(() => hub.setAccess(id, 'full')).toThrow(/Only a computer/);
+    expect(() => hub.setAccess(id, 'full')).toThrow(/Only a paired computer/);
+    expect(() => hub.setAccess(id, 'sessions')).toThrow(/Only a paired computer/);
     db.prepare("UPDATE remote_devices SET access = 'full' WHERE id = ?").run(id);
     expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
     db.prepare("UPDATE remote_devices SET access = 'sessions', kind = 'computer' WHERE id = ?").run(id);
@@ -902,11 +902,33 @@ describe('Remote hub', () => {
     expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
     expect(heard).toEqual(['full', 'sessions']);
 
+    // Another paired device hears nothing of it.
+    const other = await pair(hub, port);
+    const overheard: string[] = [];
+    other.remote.on('access.changed', ({ access }) => overheard.push(access));
+    hub.setAccess(id, 'full');
+    expect(await remote.call('access.get', {})).toEqual({ access: 'full' });
+    expect(await other.remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(overheard).toEqual([]);
+    expect(heard).toEqual(['full', 'sessions', 'full']);
+
+    // Allowed again without a revoke (paired again from there): a new pairing, so back at Sessions, and it hears so.
+    await pair(hub, port, APP_ORIGIN, keys);
+    expect(hub.status().devices.find((d) => d.id === id)?.access).toBe('sessions');
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(heard).toEqual(['full', 'sessions', 'full', 'sessions']);
+
+    // A level this version doesn't know, as a newer one may have stored, reads as Sessions.
+    db.prepare("UPDATE remote_devices SET access = 'everything' WHERE id = ?").run(id);
+    expect(hub.devices.access(id)).toBe('sessions');
+
     // Revoked with Full access: the same computer paired again starts at Sessions.
     hub.setAccess(id, 'full');
     hub.revoke(id);
     expect(hub.devices.access(id)).toBe('sessions');
     expect(() => hub.setAccess(id, 'full')).toThrow(/No such device/);
+    expect(hub.devices.setAccess(id, 'full')).toBe(false);
+    expect(hub.devices.access(id)).toBe('sessions');
     const again = hub.devices.add('Studio Mac', keys.publicKey, 'computer');
     expect(hub.devices.access(again.id)).toBe('sessions');
   });

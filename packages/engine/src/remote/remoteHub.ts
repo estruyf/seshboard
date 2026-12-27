@@ -602,7 +602,11 @@ export class RemoteHub {
       cloudflare: () => this.settings.tunnel === 'cloudflare',
       log: this.log,
       handlers: (device, features) => this.handlers(device, features),
-      onPaired: (deviceId) => this.assigneeChanged(deviceId),
+      onPaired: (deviceId) => {
+        // Allowed again for a key it already had: a new pairing starts at Sessions (#551), taken back as Settings does it.
+        if (this.devices.access(deviceId) !== 'sessions') this.setAccess(deviceId, 'sessions');
+        this.assigneeChanged(deviceId);
+      },
       onConnections: () => {
         // The last phone went away: the next one asks for the list (`automation.get`), so what was sent last says nothing.
         if (this.server.connectionCount() === 0) this.lastAutomation = '';
@@ -1339,7 +1343,7 @@ export class RemoteHub {
   setAccess(deviceId: string, access: ComputerAccess): void {
     const device = this.devices.list().find((d) => d.id === deviceId);
     if (!device) throw new RpcError('NOT_FOUND', 'No such device');
-    if (!this.devices.setAccess(deviceId, access)) throw new RpcError('INVALID_PARAMS', 'Only a computer can have Full access');
+    if (!this.devices.setAccess(deviceId, access)) throw new RpcError('INVALID_PARAMS', 'Only a paired computer has this setting');
     this.log('info', `Remote: ${device.name} now has ${access === 'full' ? 'Full access' : 'access to sessions only'} here`);
     if (access !== 'full') this.server.closeStreams(deviceId);
     this.server.each((rpc, id) => id === deviceId && rpc.emit('access.changed', { access }));

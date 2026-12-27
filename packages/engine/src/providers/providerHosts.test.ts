@@ -273,6 +273,23 @@ describe('ProviderHosts: a session asks to start another', () => {
     void hosts.askStart(ID, { title: 'Fix the login', prompt: 'Fix it.', agent: null, workspace: 'worktree', project: 'acme-store' });
     expect(asked[0]!.title).toBe('Smokey wants to start a session in acme-store: Fix the login');
   });
+
+  it('answers always only on a card for another computer that offered Always allow, and keeps the offer out of the input', async () => {
+    const asked: PermissionRequest[] = [];
+    const { hosts } = setup([], { onPermission: (request) => void asked.push(request) });
+    await send(hosts, 'hello');
+    const ask = { title: 'Smoke', prompt: 'Run it.', agent: null, workspace: null, computer: 'mystic', project: 'Work app' };
+    const always = hosts.askStart(ID, { ...ask, offerAlways: true });
+    expect(asked[0]).toMatchObject({ alwaysLabel: 'Allow starts on mystic in Work app', input: ask });
+    expect(asked[0]!.input).not.toHaveProperty('offerAlways');
+    hosts.respond(asked[0]!.requestId, { behavior: 'allow', always: true });
+    await expect(always).resolves.toBe('always');
+    // Always on a card that showed no Always allow is a plain Allow.
+    const plain = hosts.askStart(ID, ask);
+    expect(asked[1]!.alwaysLabel).toBeNull();
+    hosts.respond(asked[1]!.requestId, { behavior: 'allow', always: true });
+    await expect(plain).resolves.toBe(true);
+  });
 });
 
 describe('ProviderHosts MCP Apps', () => {

@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Always allow an agent to start sessions on another computer.** When an agent starts a session on a paired computer, the card has **Always allow** for that computer and project, so later starts there go without asking. **Settings › Remote** lists them under the computer: click one to be asked again. Cloning a project there and handing off a session still ask, and companions keep their own rules.
 - **Don't ask is a permission mode you can pick.** It never shows a permission card: tools your settings allow and reads run, and the rest is refused, so an unattended run never waits for you. Pick it in New session, a session's mode menu, the palette, a project's defaults, triggers and pipeline steps. It works for Copilot, Codex, Antigravity and Vibe sessions too.
 - **Highlights in replies.** Turn it on in **Settings › Conversation** and agents put what matters in a block of its own: **Deleted**, **Decision**, **What I changed**, **Next step** and blocks you make yourself, each with its icon and colour, at most 2 per reply. Answer a Decision with a click or a number key. A session's row shows **Decide** while one waits for you, and how many things it deleted. Your own blocks can mark a session as Needs you, notify you or collect in **Collected this week**, where **Restore** brings a deleted file back from git when it can. Works for Claude Code, Copilot, Codex and Mistral Vibe, and for new Antigravity sessions. Terminals and VS Code still show the blocks as quotes.
 - **Livelier companion faces.** See idle, paused, working, looking, waiting, done and error states in the body picker, with motion on the desktop and phone that respects Reduce motion.
@@ -51,6 +52,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A session you started hears from it while it still works.** Its Session update no longer waits in Up next until its turn and background tasks end. Claude reads it at its next step, so a session that checks on another, or runs a dev server, gets the update.
 - **What you type while a message goes to another computer stays.** The message box there emptied itself once the message arrived, also of what you typed or attached since. The phone's message box did the same.
 - **A session you start quickly also adds its folder to your projects.** When you pressed Start before New session had looked at the folder, the folder wasn't added. New session in the command palette too.
 - **Add to my sessions shows your name on the other computer too.** Its sidebar now names your device on that session, as it does for one you started there. **Remove from my sessions** takes the name off again. Both computers need this version, and the other one has to be connected.
