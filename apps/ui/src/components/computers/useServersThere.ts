@@ -83,8 +83,11 @@ export function serverOffers(servers: readonly ForwardedServer[], { client, comp
     url,
     title,
     open: async (tabId) => {
-      const here = await forwardPage({ client, computer, sessionId }, url);
-      if (here) showInEmptyTab(tabId, here);
+      const show = async (there: SessionThere): Promise<void> => {
+        const here = await forwardPage(there, url, (allowed) => void show(allowed));
+        if (here) showInEmptyTab(tabId, here);
+      };
+      await show({ client, computer, sessionId });
     },
     ...(closeHere ? { closeHere } : {}),
   }));
@@ -98,7 +101,7 @@ export function useServersThere({ client, computer, sessionId }: SessionThere, s
   const [servers, setServers] = useState<readonly ForwardedServer[]>([]);
   const list = useRef<ReturnType<typeof serversList> | null>(null);
   const reads = shown && client !== null && givesServers(computer);
-  const { id, name, state, access, features } = computer;
+  const { id, name, state, access, features, opensServers } = computer;
   useEffect(() => {
     if (!reads || !client) return;
     const mine = serversList(async () => (await client.call('computers.servers', { computerId: id, sessionId })).servers, setServers);
@@ -113,7 +116,7 @@ export function useServersThere({ client, computer, sessionId }: SessionThere, s
   }, [client, id, sessionId, reads]);
   return useMemo(
     () =>
-      serverOffers(servers, { client, computer: { id, name, state, access, features }, sessionId }, () => list.current?.closed()),
-    [servers, client, id, name, state, access, features, sessionId],
+      serverOffers(servers, { client, computer: { id, name, state, access, features, opensServers }, sessionId }, () => list.current?.closed()),
+    [servers, client, id, name, state, access, features, opensServers, sessionId],
   );
 }

@@ -7974,6 +7974,10 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
       return false;
     };
     await click(local);
+    // Asked once per computer, before the first of its servers opens here.
+    if (!(await waitInPage(win, "document.querySelector('[data-servers-allow]')", 5_000))) return 'the first dev server of the other computer did not ask before it opened here';
+    if (((await js(page)) as string) !== '') return 'the browser opened before the dev servers of the other computer were allowed';
+    await click('[data-servers-allow]');
     if (!(await waitInPage(win, `(${page}).includes('/limits')`, 10_000))) return `the localhost link of a remote session did not open here: ${await js("document.querySelector('[data-page-there]')?.innerText ?? 'no toast'")}`;
     if (((await js(page)) as string).startsWith(new URL(there).host)) return `the page of a remote session has the address it has there: ${await js("[...document.querySelectorAll('[data-page-there], [data-page-other-port]')].map((t) => (t.closest('[role=status], [role=alert], li') ?? t.parentElement).innerText).join(' / ') || 'no toast'")}`;
     if (!(await waitInPage(win, "document.querySelector('[data-page-other-port]')", 3_000))) return 'no toast says the page is on another port here';

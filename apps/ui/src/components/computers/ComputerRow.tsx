@@ -316,6 +316,23 @@ export function ComputerRow({
             ))}
           </div>
         )}
+        {/* Asked once at the first dev server of a session there: they open here until you take it back. */}
+        {computer.opensServers && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="w-40 shrink-0 text-text/85 @max-[640px]:w-auto">Its dev servers here</span>
+            <Button
+              size="sm"
+              variant="quiet"
+              icon={<X size={12} aria-hidden />}
+              aria-label={`Ask again before dev servers from ${name} open on this computer`}
+              data-tooltip={`Close its ports here, and ask again before dev servers from ${name} open on this computer`}
+              onClick={() => void client.call('computers.update', { id: computer.id, opensServers: false }).catch((e: Error) => onError(e.message))}
+              data-computer-opens-servers
+            >
+              Allowed
+            </Button>
+          </div>
+        )}
         {incoming.kind === 'joined' && device?.agents ? (
           <AccessLine label={`Agents on ${name} here`} theirs={computer.peer?.out ? `${name} lets its agents: ${AGENT_LEVEL_LABEL[computer.peer.out]}${stale}` : null} applied={applies(device.agents.level, computer.peer?.out)} mine={device.agents.level}>
             <Button

@@ -45,7 +45,7 @@ describe('the servers of a session on another computer, offered in an empty tab'
   const servers = (local: boolean): ForwardedServer[] => [{ port: 3000, url: 'http://localhost:3000/', title: 'npm run dev', localUrl: local ? 'http://localhost:61000/' : null }];
   const session = (calls: string[], access: SessionThere['computer']['access'] = 'full'): SessionThere => ({
     client: { call: async (method: string) => (calls.push(method), method === 'computers.unforward' ? {} : { servers: servers(true) }) } as unknown as SessionThere['client'],
-    computer: { id: 'mac', name: 'Studio Mac', state: 'connected', access, features: [REMOTE_FEATURE_SERVERS] },
+    computer: { id: 'mac', name: 'Studio Mac', state: 'connected', access, features: [REMOTE_FEATURE_SERVERS], opensServers: true },
     sessionId: 's1',
   });
 
