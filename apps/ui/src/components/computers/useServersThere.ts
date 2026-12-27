@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { ForwardedServer } from '@seshboard/protocol/client';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
 import type { ServerOffer } from '../webPreview/serverOffers.ts';
@@ -19,17 +19,51 @@ export function showInEmptyTab(tabId: string, url: string): void {
 }
 
 /**
- * Answers to requests that can overlap (a read every 5 seconds over a slow link): `start` gives each request a check that
- * says whether its answer may still land, which only the latest one started may. `drop` turns away every answer on its way.
+ * Answers to requests that can overlap (a read every 5 seconds over a link slower than that): `start` gives each request
+ * a check that says whether its answer may land, and counts it as landed when it may. One lands unless a newer one
+ * already did, or `drop` came after it started. Only the latest one started would never land on a slow link.
  */
-export function latestOnly(): { start(): () => boolean; drop(): void } {
-  let last = 0;
+export function newerOnly(): { start(): () => boolean; drop(): void } {
+  let started = 0;
+  let landed = 0;
+  let dropped = 0;
   return {
     start: () => {
-      const mine = ++last;
-      return () => mine === last;
+      const mine = ++started;
+      return () => {
+        if (mine <= landed || mine <= dropped) return false;
+        landed = mine;
+        return true;
+      };
     },
-    drop: () => void last++,
+    drop: () => void (dropped = started),
+  };
+}
+
+/**
+ * The servers list of one read loop: `read` asks again, `closed` says the ports here closed (so no read from before
+ * lands, and no server has a port here any more), `stop` ends the loop and empties the list.
+ */
+export function serversList(ask: () => Promise<readonly ForwardedServer[]>, set: Dispatch<SetStateAction<readonly ForwardedServer[]>>): { read(): void; closed(): void; stop(): void } {
+  const answers = newerOnly();
+  let current = true;
+  return {
+    read: () => {
+      // An older read that lands late would bring back ports closed since, or a server gone since.
+      const fresh = answers.start();
+      void ask().then(
+        (servers) => current && fresh() && set(servers),
+        () => current && fresh() && set([]),
+      );
+    },
+    closed: () => {
+      answers.drop();
+      set((all) => all.map((server) => ({ ...server, localUrl: null })));
+    },
+    stop: () => {
+      current = false;
+      set([]);
+    },
   };
 }
 
@@ -62,34 +96,24 @@ export function serverOffers(servers: readonly ForwardedServer[], { client, comp
  */
 export function useServersThere({ client, computer, sessionId }: SessionThere, shown: boolean): ServerOffer[] {
   const [servers, setServers] = useState<readonly ForwardedServer[]>([]);
-  const answers = useRef(latestOnly());
+  const list = useRef<ReturnType<typeof serversList> | null>(null);
   const reads = shown && client !== null && givesServers(computer);
   const { id, name, state, access, features } = computer;
   useEffect(() => {
     if (!reads || !client) return;
-    let current = true;
-    const read = () => {
-      // An older read that lands late would bring back ports closed since, or a server gone since.
-      const fresh = answers.current.start();
-      void client.call('computers.servers', { computerId: id, sessionId }).then(
-        (r) => current && fresh() && setServers(r.servers),
-        () => current && fresh() && setServers([]),
-      );
-    };
-    read();
-    const timer = setInterval(read, READ_MS);
+    const mine = serversList(async () => (await client.call('computers.servers', { computerId: id, sessionId })).servers, setServers);
+    list.current = mine;
+    mine.read();
+    const timer = setInterval(mine.read, READ_MS);
     return () => {
-      current = false;
       clearInterval(timer);
-      setServers([]);
+      mine.stop();
+      if (list.current === mine) list.current = null;
     };
   }, [client, id, sessionId, reads]);
   return useMemo(
     () =>
-      serverOffers(servers, { client, computer: { id, name, state, access, features }, sessionId }, () => {
-        answers.current.drop();
-        setServers((all) => all.map((server) => ({ ...server, localUrl: null })));
-      }),
+      serverOffers(servers, { client, computer: { id, name, state, access, features }, sessionId }, () => list.current?.closed()),
     [servers, client, id, name, state, access, features, sessionId],
   );
 }

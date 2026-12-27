@@ -41,6 +41,10 @@ describe('A localhost link of a session on another computer', () => {
     expect(toasts()).toEqual([]);
     expect(await forwardPage(session, 'http://localhost:5173/')).toBe('http://localhost:60123/');
     expect(toasts()).toEqual(['Opened on port 60123 here. Port 5173 is taken on this computer. If the page asks localhost:5173 for something, this computer answers and not Studio Mac.']);
+    useToasts.setState({ toasts: [] });
+    const low = there([server(80, 6001)]);
+    expect(await forwardPage(low.session, 'http://localhost/')).toBe('http://localhost:6001/');
+    expect(toasts()).toEqual(['Opened on port 6001 here. A port under 1024 always gets another one here. If the page asks localhost:80 for something, this computer answers and not Studio Mac.']);
   });
 
   it('forwards nothing for a port no server there has, or without Full access, and says why', async () => {

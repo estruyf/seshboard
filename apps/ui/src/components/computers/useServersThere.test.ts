@@ -4,7 +4,7 @@ import { useWebPreview } from '../../state/webPreviewStore.ts';
 import { NO_TABS, ownerTabs } from '../webPreview/browserTabs.ts';
 import { REMOTE_FEATURE_SERVERS, type ForwardedServer } from '@seshboard/protocol/client';
 import type { SessionThere } from './localPageThere.ts';
-import { latestOnly, serverOffers, showInEmptyTab } from './useServersThere.ts';
+import { newerOnly, serverOffers, serversList, showInEmptyTab } from './useServersThere.ts';
 
 // The stores read the window as they load.
 vi.hoisted(() => vi.stubGlobal('window', { addEventListener: () => {} }));
@@ -72,14 +72,65 @@ describe('the servers of a session on another computer, offered in an empty tab'
     expect(urls()).toEqual(['http://localhost:61000/']);
   });
 
-  it('lets only the latest answer land, and none that was on its way when the ports closed', () => {
-    const answers = latestOnly();
+  it('lets an answer land unless a newer one did, or the ports closed after it started', () => {
+    const answers = newerOnly();
     const first = answers.start();
     const second = answers.start();
-    expect(first()).toBe(false);
+    // Over a slow link the next read starts before an answer comes back: that answer still lands.
+    expect(first()).toBe(true);
     expect(second()).toBe(true);
+    const third = answers.start();
+    const fourth = answers.start();
+    expect(fourth()).toBe(true);
+    expect(third()).toBe(false);
+    const fifth = answers.start();
     answers.drop();
-    expect(second()).toBe(false);
+    expect(fifth()).toBe(false);
     expect(answers.start()()).toBe(true);
+  });
+
+  it('keeps the list a read loop gives, without an older answer, one from before the ports closed, or one after it stopped', async () => {
+    let list: readonly ForwardedServer[] = [];
+    const set = (next: readonly ForwardedServer[] | ((all: readonly ForwardedServer[]) => readonly ForwardedServer[])) => void (list = typeof next === 'function' ? next(list) : next);
+    const answers: Array<(servers: ForwardedServer[] | Error) => void> = [];
+    const ask = () => new Promise<readonly ForwardedServer[]>((resolve, reject) => answers.push((r) => (r instanceof Error ? reject(r) : resolve(r))));
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const loop = serversList(ask, set);
+    loop.read();
+    loop.read();
+    answers[1]!(servers(true));
+    await settle();
+    expect(list).toEqual(servers(true));
+    // The older one lands after: it brings back nothing.
+    answers[0]!([]);
+    await settle();
+    expect(list).toEqual(servers(true));
+    loop.read();
+    loop.closed();
+    expect(list.map((s) => s.localUrl)).toEqual([null]);
+    answers[2]!(servers(true));
+    await settle();
+    expect(list.map((s) => s.localUrl)).toEqual([null]);
+    // A read that fails empties the list, unless a newer one already answered.
+    loop.read();
+    loop.read();
+    answers[4]!(servers(true));
+    answers[3]!(new Error('Studio Mac took too long to answer'));
+    await settle();
+    expect(list).toEqual(servers(true));
+    loop.read();
+    answers[5]!(new Error('Studio Mac took too long to answer'));
+    await settle();
+    expect(list).toEqual([]);
+    // Stopped: the list empties, and nothing on its way lands.
+    loop.read();
+    answers[6]!(servers(false));
+    await settle();
+    loop.read();
+    loop.stop();
+    expect(list).toEqual([]);
+    answers[7]!(servers(true));
+    await settle();
+    expect(list).toEqual([]);
   });
 });
