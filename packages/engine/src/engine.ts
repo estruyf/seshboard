@@ -1975,12 +1975,12 @@ export function createEngine(options: EngineOptions): Engine {
       await links.warm(id);
       return links.expand(from, writeStub(label, id));
     },
-    send: async (sessionId, text) => {
+    send: async (sessionId, text, mode = 'queue') => {
       if (options.stubQueueStarts) {
         appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text })}\n`);
         return;
       }
-      await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
+      await hosts.send({ sessionId, text, attachments: [], fork: false, mode, agent: true });
       sessions.wake(sessionId);
     },
     changed: orchestratorsChanged,
