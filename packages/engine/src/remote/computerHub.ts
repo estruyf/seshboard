@@ -28,7 +28,7 @@ import {
 } from '@seshboard/protocol';
 import { checkEvent, checkResult, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
-import { oneLine } from './oneLine.ts';
+import { peerLine } from './peerLine.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
@@ -303,7 +303,7 @@ export class ComputerHub {
 
   /** Every line about another computer goes through here: its name and what it sent are its own words, so the line stays one line, cut short. */
   private log(level: 'info' | 'warn', message: string): void {
-    this.options.log(level, oneLine(message, 600));
+    this.options.log(level, peerLine(message, 600));
   }
 
   private nameOf(id: string): string {
@@ -332,7 +332,7 @@ export class ComputerHub {
         dial: this.dial,
         ...(this.options.now ? { now: this.options.now } : {}),
         // Its name is its own words: cut to the length a name may have, so the link's reason still fits (`log` cuts the line).
-        log: (level, message) => this.log(level, `Other computers: ${oneLine(this.nameOf(computer.id), COMPUTER_NAME_MAX)}: ${message}`),
+        log: (level, message) => this.log(level, `Other computers: ${peerLine(this.nameOf(computer.id), COMPUTER_NAME_MAX)}: ${message}`),
         ...(this.options.callTimeoutMs ? { callTimeoutMs: this.options.callTimeoutMs } : {}),
         onState: (state) => {
           // Leaving a connection: when it was last there, for "Last seen 2h ago" while it is away.

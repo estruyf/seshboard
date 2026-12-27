@@ -24,7 +24,7 @@ import {
   type RpcClient,
 } from '@seshboard/protocol';
 import { CLOSE } from './remoteServer.ts';
-import { oneLine } from './oneLine.ts';
+import { peerLine } from './peerLine.ts';
 
 /**
  * This app's side of Remote on another computer: what the remote app does in a phone's browser
@@ -322,8 +322,9 @@ export class ComputerLink {
       if (!current()) return;
       this.attempt = 0;
       // An older Seshboard there says no features.
-      // Its name is its own word, kept and shown here: one line, at most the length a name may have.
-      this.set({ kind: 'connected', name: oneLine(String(hello.computer.name ?? '').trim(), COMPUTER_NAME_MAX).trim(), version: hello.app.version, features: hello.features ?? [] });
+      // Its name is its own word, kept and shown here: one line, at most the length a name may have. Flattened before
+      // the trim, so hidden characters at its start don't use up that length.
+      this.set({ kind: 'connected', name: peerLine(peerLine(String(hello.computer.name ?? ''), 1_000).trim(), COMPUTER_NAME_MAX).trim(), version: hello.app.version, features: hello.features ?? [] });
       const since = (this.options.now ?? Date.now)();
       const code = await opened.closed;
       if (!current()) return;

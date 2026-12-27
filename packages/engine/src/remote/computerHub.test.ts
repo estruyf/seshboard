@@ -238,25 +238,28 @@ describe('Other computers', () => {
     await (await restarted((ws) => ws.send('hi')))(/^warn Other computers: Studio Mac: the connection failed before it was ready: a frame was not binary \(.+\)$/);
   });
 
-  it('keeps an error another computer sent on one short line', async () => {
+  it('keeps each error another computer sent on one short line', async () => {
     const evil = `No\n2026-12-27T00:00:00.000Z forged\u001b]0;x\u0007\u202e${'x'.repeat(5_000)}`;
-    const b = await otherComputer('Studio Mac', {
-      'agents.policy': () => {
-        throw new RpcError('INTERNAL', evil);
-      },
-    });
+    const fail = () => {
+      throw new RpcError('INTERNAL', evil);
+    };
+    const b = await otherComputer('Studio Mac', { 'agents.policy': fail, 'app.update.get': fail, 'session.setMine': fail });
     const a = thisComputer();
     b.answerNext(true);
     await a.hub.add(b.pairLink());
-    await a.until(() => a.logs.some((line) => line.includes('about agents')));
-    const line = a.logs.find((l) => l.includes('about agents'))!;
-    expect(line).toMatch(/^warn Other computers: couldn't ask Studio Mac about agents: No 2026/);
-    expect(line).not.toMatch(/[\u0000-\u001f\u202e]/);
-    expect(line.length).toBeLessThanOrEqual(605);
+    const id = (await a.until((s) => s.computers[0]?.state === 'connected')).computers[0]!.id;
+    a.hub.setMine(id, 's1', true);
+    for (const what of ['about agents: No 2026', 'the updater of Studio Mac: No 2026', 'whose session it is: No 2026']) {
+      await a.until(() => a.logs.some((line) => line.includes(what)));
+      const line = a.logs.find((l) => l.includes(what))!;
+      expect(line).toMatch(/^warn Other computers: couldn't /);
+      expect(line).not.toMatch(/[\u0000-\u001f\u202e]/);
+      expect(line.length).toBeLessThanOrEqual(605);
+    }
   });
 
   it('logs a computer’s own name and what it sent on one short line', async () => {
-    const { a, b, logged } = await connectedPair({}, `${' '.repeat(80)}Evil\n2026-12-27T00:00:00.000Z forged\u001b]0;x\u0007${'x'.repeat(500)}`);
+    const { a, b, logged } = await connectedPair({}, `${' \u200b\u0001'.repeat(30)}Evil\n2026-12-27T00:00:00.000Z forged\u001b]0;x\u0007${'x'.repeat(500)}`);
     const shown = a.hub.status().computers[0]!.name;
     expect(shown.length).toBeLessThanOrEqual(60);
     expect(shown).toMatch(/^Evil 2026/);
