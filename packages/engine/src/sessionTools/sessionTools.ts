@@ -76,8 +76,11 @@ export interface SessionToolsDeps {
   call<M extends MethodName<Contract>>(method: M, params: ParamsOf<Contract, M>): Promise<ResultOf<Contract, M>>;
   /** Asks you on an approval card in the session. */
   ask(sessionId: string, ask: ApprovalAsk): Promise<ApprovalAnswer>;
-  /** start_session and list_computers, which the orchestrator module answers. */
-  startChild(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
+  /**
+   * start_session and list_computers, which the orchestrator module answers. `allows` true only for start_session's own
+   * start: Always allow on another computer covers it and comes from its card.
+   */
+  startChild(sessionId: string, args: Record<string, unknown>, options?: { allows?: boolean }): Promise<OrchestratorToolResult>;
   listComputers(sessionId: string): Promise<OrchestratorToolResult>;
   /** find_sessions and read_session on another computer (#419), which the orchestrator module answers. */
   findOn(sessionId: string, computer: string, query: string | null, limit: number): Promise<OrchestratorToolResult>;
@@ -254,7 +257,8 @@ export class SessionTools {
   private dispatch(sessionId: string, tool: SeshboardTool, args: Record<string, unknown>, orchestrator: boolean): Promise<OrchestratorToolResult> {
     switch (tool) {
       case 'start_session':
-        return this.deps.startChild(sessionId, args);
+        // Its own start: the one Always allow on another computer covers.
+        return this.deps.startChild(sessionId, args, { allows: true });
       case 'list_computers':
         return this.deps.listComputers(sessionId);
       case 'usage':
@@ -670,6 +674,7 @@ export class SessionTools {
       // On another computer it is a start there, on start_session's card that names the computer and its project. Its
       // transcript isn't there to link, so the brief says where it came from.
       const prompt = `${brief}\n\nThis continues the session "${session.title}" (${sessionId}) on another computer, which handed its work to this one.`;
+      // It always asks (no `allows`): Always allow is for start_session's own starts, not for moving this session's work there.
       const started = await this.deps.startChild(sessionId, { title, prompt, computer, workspace: 'current' });
       return started.error || !started.text.startsWith('The user allowed it.') ? started : { text: `${started.text} Stop here: tell the user in one line that the session on ${computer} has it.` };
     }

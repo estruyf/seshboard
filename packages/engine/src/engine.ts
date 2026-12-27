@@ -302,6 +302,8 @@ import { readCiRuns, readPullRequests } from './companions/wakeEvents.ts';
 import { scanSkills, skillDirs } from './companions/sources.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
+import { StartAllows } from './remote/startAllows.ts';
+import { peerLine } from './remote/peerLine.ts';
 import { SessionTools } from './sessionTools/sessionTools.ts';
 import { simpleCard } from './sessionTools/cards.ts';
 import { FileIndex } from './system/files.ts';
@@ -582,6 +584,8 @@ export interface Engine {
    * instead of Claude Code, and records what it got. For the menu bar's new work.
    */
   smokeStubCreate(on: boolean): void;
+  /** The smoke test (`stubQueueStarts` only): Always allow for agents' starts in this project on every paired computer, as the card's button does. */
+  smokeAllowStart(root: string, name: string): void;
   /** The smoke test (`stubQueueStarts` only): adds a throwaway folder as a project, or removes it again. For quick start. */
   smokeProject(path: string, add: boolean): void;
   /**
@@ -758,7 +762,7 @@ export function createEngine(options: EngineOptions): Engine {
       const { started } = (await computers.call(computerId, 'pair.back', { link: url })) as { started: boolean };
       log('info', `Other computers: asked ${name} to pair back${started ? '' : ', which it is already'}`);
     } catch (error) {
-      log('warn', `Other computers: could not ask ${name} to pair back: ${(error as Error).message}`);
+      log('warn', `Other computers: could not ask ${name} to pair back: ${peerLine((error as Error).message, 500)}`);
     }
   };
   /** The tools wait for another computer's events (a clone's progress) here. */
@@ -1971,12 +1975,12 @@ export function createEngine(options: EngineOptions): Engine {
       await links.warm(id);
       return links.expand(from, writeStub(label, id));
     },
-    send: async (sessionId, text) => {
+    send: async (sessionId, text, mode = 'queue') => {
       if (options.stubQueueStarts) {
         appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text })}\n`);
         return;
       }
-      await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
+      await hosts.send({ sessionId, text, attachments: [], fork: false, mode, agent: true });
       sessions.wake(sessionId);
     },
     changed: orchestratorsChanged,
@@ -2026,6 +2030,8 @@ export function createEngine(options: EngineOptions): Engine {
     },
     computerName,
     agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
+    // The hub's own methods, their arguments passed as they come: nothing here to get out of order.
+    startAllows: { has: (...args) => computers?.startAllowed(...args) ?? false, add: (...args) => computers?.allowStarts(...args) },
     // A companion's calls carry its name to the other computer: "Started by Nova on mystic" there (#424).
     agentTitle: (id) => companions.ofSession(id)?.name ?? null,
     agentCompanion: (id) => companions.ofSession(id) !== null,
@@ -2078,7 +2084,7 @@ export function createEngine(options: EngineOptions): Engine {
       return callRpc(method, params);
     },
     ask: (sessionId, ask) => hosts.askApproval(sessionId, ask),
-    startChild: (sessionId, args) => orchestrator.startChild(sessionId, args),
+    startChild: (sessionId, args, options) => orchestrator.startChild(sessionId, args, options),
     listComputers: (sessionId) => withCompanionsThere(orchestrator.listComputers(sessionId), sessionId),
     findOn: (sessionId, computer, query, limit) => withCompanionsThere(orchestrator.findOn(sessionId, computer, query, limit), sessionId, computer),
     readOn: (sessionId, computer, remoteId) => orchestrator.readOn(sessionId, computer, remoteId),
@@ -2182,7 +2188,7 @@ export function createEngine(options: EngineOptions): Engine {
     status: (id) => orchestratorStatus(id),
     plan: (profileId, root, args) => orchestrator.plan(profileId, root, args),
     severalAgents: (root) => orchestratorAgents(root).length > 1,
-    askStart: (sessionId, ask) => hosts.askStart(sessionId, ask),
+    askStart: async (sessionId, ask) => (await hosts.askStart(sessionId, ask)) !== false,
     hold: (draft) => scheduleHold(draft),
     queue: (draft) => queueHeld(draft),
     start: (draft, title) => startDraft(draft, title, null),
@@ -5249,7 +5255,7 @@ export function createEngine(options: EngineOptions): Engine {
         // A companion's session on a computer that came or went: its panel on the phone shows it (#424).
         if (companionStartedOn(null)) remote?.sessionsChanged();
         // A computer that connected gets the agents' messages that waited for it (#419).
-        for (const computer of status.computers) if (computer.state === 'connected') void orchestrator.flushOutbox(computer.id).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
+        for (const computer of status.computers) if (computer.state === 'connected') void orchestrator.flushOutbox(computer.id).catch((error: Error) => log('warn', `Orchestrator: ${peerLine(error.message, 500)}`));
         // One just paired with "Also let it reach this computer": once connected, it is asked to pair back (#419).
         for (const computer of status.computers) if (computer.state === 'connected' && pairBackWanted.delete(computer.id)) void askPairBack(computer.id, computer.name, computer.features ?? []);
       },
@@ -5261,7 +5267,7 @@ export function createEngine(options: EngineOptions): Engine {
         if (event.name === 'sessions.changed' && companionStartedOn(event.computerId)) remote?.sessionsChanged();
         // A companion's job there that left the list for its Done: the questions about it are settled.
         if (event.name === 'sessions.changed') void companions.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions, async () => ((await computers!.call(event.computerId, 'sessions.archived', {})) as { sessions: RemoteArchivedSession[] }).sessions);
-        if (event.name === 'sessions.changed') void orchestrator.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
+        if (event.name === 'sessions.changed') void orchestrator.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions).catch((error: Error) => log('warn', `Orchestrator: ${peerLine(error.message, 500)}`));
       },
       log,
     });
@@ -5922,6 +5928,9 @@ export function createEngine(options: EngineOptions): Engine {
       pauseSchedulesIn(root, 'Project removed');
       pauseTriggersIn(root, 'Project removed');
       automation.forgetProject(root);
+      // Always allow for agents' starts on other computers in it goes too (kept even while Remote is off).
+      if (computers) computers.forgetProject(root);
+      else new StartAllows(cache.db).forgetRoot(root);
       return {};
     },
     'projects.setIcon': ({ root, icon }) => {
@@ -8020,8 +8029,12 @@ export function createEngine(options: EngineOptions): Engine {
       orchestrator.peerGone({ computerId: id });
       return {};
     },
-    'computers.update': ({ id, name, color, notify, agents }) => {
-      requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}), ...(agents !== undefined ? { agents } : {}) });
+    'computers.askStartsAgain': ({ id, root }) => {
+      requireComputers().askStartsAgain(id, root);
+      return {};
+    },
+    'computers.update': ({ id, name, color, notify, agents, opensServers }) => {
+      requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}), ...(agents !== undefined ? { agents } : {}), ...(opensServers !== undefined ? { opensServers } : {}) });
       return {};
     },
     'computers.setMine': ({ id, sessionId, mine }) => {
@@ -8192,6 +8205,10 @@ export function createEngine(options: EngineOptions): Engine {
     },
     smokeStubCreate: (on) => {
       stubCreate = on;
+    },
+    smokeAllowStart: (root, name) => {
+      if (!options.stubQueueStarts) return;
+      for (const computer of computers?.status().computers ?? []) computers?.allowStarts(computer.id, root, 'smoke', name);
     },
     smokeVibeProfile: (home, add) => {
       if (!options.stubQueueStarts) return;
