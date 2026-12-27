@@ -1189,8 +1189,8 @@ describe('Remote hub', () => {
     });
     cleanups.push(() => manager.closeAll());
     const shell = (sessionId: string | null) => manager.open({ sessionId, cwd: tmpdir(), kind: 'shell', cols: 80, rows: 24, fork: false });
-    // Some of them are a Claude terminal (Resume in terminal) or another agent's CLI, which are actions.
-    const kinds = new Map<string, TerminalInfo['kind']>();
+    // Some of them are a Claude terminal (Resume in terminal), another agent's CLI (an action without an id) or a project action.
+    const kinds = new Map<string, Pick<TerminalInfo, 'kind' | 'actionId'>>();
     let lists = 0;
     const opened: string[] = [];
     const failing = new Set<string>();
@@ -1198,7 +1198,7 @@ describe('Remote hub', () => {
       if (failing.has(id)) throw new RpcError('TERMINAL_FAILED', 'No');
     };
     const terminals: SharedTerminals = {
-      list: () => (lists++, manager.list().map((t) => ({ ...t, kind: kinds.get(t.id) ?? t.kind }))),
+      list: () => (lists++, manager.list().map((t) => ({ ...t, ...kinds.get(t.id) }))),
       open: async (sessionId) => (opened.push(sessionId), shell(sessionId)),
       restart: (id) => manager.restart(id),
       stop: async (id) => fails(id),
@@ -1266,12 +1266,14 @@ describe('Remote hub', () => {
     expect((await here.listTerminals(id)).map((t) => t.id)).toEqual([key(second.id)]);
     await expect(here.terminals.attach(key(secret.id), window())).rejects.toMatchObject({ code: 'NOT_FOUND' });
 
-    // Only a shell starts again from afar, and what failed or was refused is not logged as done.
+    // Only a shell or a project action starts again from afar, and what failed or was refused is not logged as done.
     await expect(here.restartTerminal(id, second.id)).rejects.toThrow(/still running/);
-    for (const kind of ['claude', 'action'] as const) {
-      kinds.set(second.id, kind);
+    for (const other of [{ kind: 'claude' }, { kind: 'claude', actionId: 'dev' }, { kind: 'action' }] as const) {
+      kinds.set(second.id, other);
       await expect(here.restartTerminal(id, second.id)).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     }
+    kinds.set(second.id, { kind: 'action', actionId: 'dev' });
+    await expect(here.restartTerminal(id, second.id)).rejects.toThrow(/still running/);
     kinds.clear();
     failing.add(second.id);
     for (const how of ['stop', 'close'] as const) await expect(here.endTerminal(id, second.id, how)).rejects.toMatchObject({ code: 'TERMINAL_FAILED' });

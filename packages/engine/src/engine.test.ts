@@ -206,12 +206,12 @@ describe('engine over a MessagePort', () => {
     const at = Date.now();
     const folder = mkdtempSync(join(tmpdir(), 'seshboard-remote-terminal-'));
     const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: at, cwd: folder }] };
-    type Pty = { file: string; cwd: string; written: string[]; sizes: number[][]; print: (data: string) => void };
+    type Pty = { file: string; args: string[]; cwd: string; written: string[]; sizes: number[][]; print: (data: string) => void; exit: () => void };
     const ptys: Pty[] = [];
-    const spawnPty: EngineOptions['spawnPty'] = async () => (file, _args, options) => {
-      const pty: Pty = { file, cwd: options.cwd, written: [], sizes: [], print: () => {} };
+    const spawnPty: EngineOptions['spawnPty'] = async () => (file, args, options) => {
+      const pty: Pty = { file, args, cwd: options.cwd, written: [], sizes: [], print: () => {}, exit: () => {} };
       ptys.push(pty);
-      return { pid: 999_994_000 + ptys.length, onData: (listener) => ((pty.print = listener), { dispose() {} }), onExit: () => ({ dispose() {} }), write: (data) => void pty.written.push(data), resize: (cols, rows) => void pty.sizes.push([cols, rows]), kill() {} };
+      return { pid: 999_994_000 + ptys.length, onData: (listener) => ((pty.print = listener), { dispose() {} }), onExit: (listener) => ((pty.exit = () => listener({ exitCode: 0 })), { dispose() {} }), write: (data) => void pty.written.push(data), resize: (cols, rows) => void pty.sizes.push([cols, rows]), kill() {} };
     };
     const remote = (): EngineOptions['remote'] => {
       const [identity, device] = [generateKeyPair().secretKey, generateKeyPair().secretKey];
@@ -262,6 +262,51 @@ describe('engine over a MessagePort', () => {
     expect((await mine.client.call('computers.terminals', { computerId: id })).terminals.map((t) => t.id)).toEqual([opened.id]);
     await mine.client.call('terminal.close', { id: opened.id });
     await until(async () => lists.at(-1)?.length === 0, WAIT);
+
+    // A project action there starts again from here, looked up again as there: an edit needs its approval first.
+    const action = (command: string) => writeFileSync(join(folder, '.seshboard.json'), JSON.stringify({ actions: [{ id: 'dev', name: 'Dev', command }] }));
+    const approve = (command: string) => host.client.call('actions.trust', { projectRoot: folder, id: 'dev', seen: { type: 'shell', command, runOnWorktreeCreate: false } });
+    action('npm run dev');
+    await approve('npm run dev');
+    const run = await host.client.call('actions.run', { sessionId: SESSION_ID, projectRoot: folder, cwd: folder, id: 'dev' });
+    if (run.kind !== 'terminal') throw new Error('expected a terminal');
+    const restart = (terminalId: string) => mine.client.call('terminal.restart', { id: `remote:${id}:${terminalId}` });
+    ptys.at(-1)!.exit();
+    expect(await restart(run.terminalId)).toMatchObject({ id: `remote:${id}:${run.terminalId}`, kind: 'action', title: 'Dev', exitCode: null });
+    expect([ptys.length, ptys.at(-1)!.args]).toEqual([3, shell.run('npm run dev')]);
+    ptys.at(-1)!.exit();
+    action('npm run dev -- --open');
+    await expect(restart(run.terminalId)).rejects.toMatchObject({ code: 'UNTRUSTED' });
+    expect(ptys).toHaveLength(3);
+    await approve('npm run dev -- --open');
+    await restart(run.terminalId);
+    expect([ptys.length, ptys.at(-1)!.args]).toEqual([4, shell.run('npm run dev -- --open')]);
+
+    // Another agent's CLI, a sign in and a code block are of kind `action` too, but no project action: they stay as they are.
+    const copilot = '77777777-7777-4777-8777-777777777777';
+    const copilotHome = join(host.dataDir, 'copilot');
+    mkdirSync(join(copilotHome, 'session-state', copilot), { recursive: true });
+    writeFileSync(join(copilotHome, 'session-state', copilot, 'events.jsonl'), [
+      { type: 'session.start', id: 'e1', timestamp: new Date(at).toISOString(), data: { context: { cwd: folder } } },
+      { type: 'user.message', id: 'e2', timestamp: new Date(at).toISOString(), data: { content: 'Fix the parser' } },
+    ].map((e) => JSON.stringify(e) + '\n').join(''));
+    const { id: profileId } = await host.client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotHome, provider: 'copilot' });
+    await host.client.call('sessions.refresh', {});
+    await until(async () => (await host.client.call('sessions.list', {})).sessions.some((s) => s.id === copilot), WAIT);
+    const others = [
+      await host.client.call('providers.openInCli', { sessionId: copilot }),
+      await host.client.call('providers.signIn', { profileId, sessionId: SESSION_ID }),
+      await host.client.call('signIn.start', { sessionId: SESSION_ID }),
+      await host.client.call('terminal.run', { sessionId: SESSION_ID, cwd: folder, command: 'npm test' }),
+    ];
+    await until(async () => others.every((o) => lists.at(-1)?.some((t) => t.id === `remote:${id}:${o.id}`)), WAIT);
+    ptys.forEach((pty) => pty.exit());
+    const started = ptys.length;
+    for (const other of others) {
+      expect(other.kind).toBe('action');
+      await expect(restart(other.id)).rejects.toMatchObject({ code: 'INVALID_PARAMS', message: 'Only a shell or a project action starts again from another computer' });
+    }
+    expect(ptys).toHaveLength(started);
     rmSync(folder, { recursive: true, force: true });
   }, 120_000);
 

@@ -2400,8 +2400,9 @@ export class RemoteHub {
       // Logged once done, as `terminals.open`: a refused one did nothing.
       'terminals.restart': async ({ id }) => {
         const { terminals, info } = this.terminalFor(device, id);
-        // Only a shell starts from afar, as `terminals.open`: Claude Code or another agent there may already run the session.
-        if (info.kind !== 'shell') throw new RpcError('INVALID_PARAMS', 'Only a shell starts again from another computer');
+        // Never Claude Code or another agent's CLI: it may already run the session there. That CLI and a sign in are of
+        // kind `action` too, so a project action is told by its `actionId`. The restart there checks its approval again.
+        if (info.kind !== 'shell' && !(info.kind === 'action' && info.actionId)) throw new RpcError('INVALID_PARAMS', 'Only a shell or a project action starts again from another computer');
         const restarted = await terminals.restart(id);
         this.log('info', `Remote: ${device.name} restarted the terminal "${info.title}" of session ${info.sessionId}`);
         return restarted;
