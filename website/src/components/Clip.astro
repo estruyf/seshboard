@@ -1,0 +1,186 @@
+---
+/**
+ * A short, silent clip of the app in the site's theme (`src/assets/clips`, recorded by `npm run website:clips`). The
+ * poster shows first; the video loads and plays when it scrolls into view, and stops when it leaves. Someone who asked
+ * for less motion (or less data) gets the poster and a play button. The button always pauses and plays it.
+ */
+import type { ImageMetadata } from 'astro';
+import { Image } from 'astro:assets';
+
+interface Props {
+  name: string;
+  /** What it shows, for people who can't see it. */
+  alt: string;
+  /** The feature, for the button's name. */
+  title: string;
+  /** The first on the page: its poster loads straight away. */
+  eager?: boolean;
+}
+const { name, alt, title, eager = false } = Astro.props;
+const videos = import.meta.glob<string>('../assets/clips/*.mp4', { eager: true, query: '?url', import: 'default' });
+const posters = import.meta.glob<{ default: ImageMetadata }>('../assets/clips/*.webp', { eager: true });
+const pick = (scheme: 'dark' | 'light') => {
+  const video = videos[`../assets/clips/${name}-${scheme}.mp4`];
+  const poster = posters[`../assets/clips/${name}-${scheme}.webp`]?.default;
+  if (!video || !poster) throw new Error(`<Clip>: src/assets/clips/${name}-${scheme}.mp4 or .webp is missing; run npm run website:clips`);
+  return { video, poster };
+};
+const dark = pick('dark');
+const light = pick('light');
+const image = { alt, widths: [640, 1080, 1600], sizes: '(min-width: 72rem) 1080px, 100vw', loading: eager ? ('eager' as const) : ('lazy' as const) };
+---
+
+<sb-clip class="sb-clip" data-dark={dark.video} data-light={light.video} style={`aspect-ratio: ${dark.poster.width} / ${dark.poster.height}`}>
+  <Image src={dark.poster} class="sb-shot-dark" {...image} />
+  <Image src={light.poster} class="sb-shot-light" {...image} />
+  {/* The poster's text says what it shows. */}
+  <video muted loop playsinline disablepictureinpicture preload="none" width={dark.poster.width} height={dark.poster.height} aria-hidden="true" tabindex="-1"></video>
+  <button type="button" aria-label={`Play the clip: ${title}`} data-title={title} hidden>
+    <svg class="play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7Z" /></svg>
+    <svg class="pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z" /></svg>
+  </button>
+</sb-clip>
+<noscript><p><a href={dark.video}>Watch the clip: {title}</a></p></noscript>
+
+<script>
+  const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const saveData = () => Boolean((navigator as { connection?: { saveData?: boolean } }).connection?.saveData);
+
+  class SbClip extends HTMLElement {
+    video = this.querySelector('video')!;
+    button = this.querySelector('button')!;
+    /** What the reader chose with the button; until then, their motion setting decides. */
+    chosen: 'play' | 'pause' | null = null;
+    visible = false;
+
+    connectedCallback() {
+      this.button.hidden = false;
+      this.button.addEventListener('click', () => {
+        this.chosen = this.video.paused ? 'play' : 'pause';
+        this.update();
+      });
+      this.video.addEventListener('playing', () => this.classList.add('started'));
+      for (const event of ['play', 'pause']) this.video.addEventListener(event, () => this.label());
+      new IntersectionObserver(
+        ([entry]) => {
+          this.visible = entry!.isIntersecting;
+          this.update();
+        },
+        { threshold: 0.35 },
+      ).observe(this);
+      lessMotion.addEventListener('change', () => this.update());
+      // The other theme has a clip of its own: start over with that one, behind its poster.
+      new MutationObserver(() => {
+        if (!this.video.src || this.video.src === new URL(this.source(), location.href).href) return;
+        this.classList.remove('started');
+        this.video.removeAttribute('src');
+        this.video.load();
+        this.update();
+      }).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+      this.label();
+    }
+
+    source() {
+      return (document.documentElement.dataset.theme === 'light' ? this.dataset.light : this.dataset.dark)!;
+    }
+
+    update() {
+      const wanted = this.chosen ? this.chosen === 'play' : !lessMotion.matches && !saveData();
+      if (!this.visible || !wanted) return this.video.pause();
+      if (!this.video.getAttribute('src')) this.video.src = this.source();
+      // Refused (a phone that saves power): the poster and the play button stay.
+      this.video.play().catch(() => this.label());
+    }
+
+    label() {
+      const playing = !this.video.paused;
+      this.classList.toggle('playing', playing);
+      this.button.setAttribute('aria-label', `${playing ? 'Pause' : 'Play'} the clip: ${this.button.dataset.title}`);
+    }
+  }
+  customElements.define('sb-clip', SbClip);
+</script>
+
+<style>
+  .sb-clip {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    border: 1px solid var(--sb-overlay-border);
+    border-radius: var(--sb-radius-card);
+    background: var(--sb-bg);
+  }
+  .sb-clip :global(img),
+  video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+  }
+  video {
+    visibility: hidden;
+  }
+  .started video {
+    visibility: visible;
+  }
+  button {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: grid;
+    place-items: center;
+    width: 4rem;
+    height: 4rem;
+    padding: 0;
+    transform: translate(-50%, -50%);
+    border: 0;
+    border-radius: 50%;
+    background: var(--sb-accent);
+    color: var(--sb-on-accent);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+    cursor: pointer;
+  }
+  button[hidden] {
+    display: none;
+  }
+  button:focus-visible {
+    outline: 3px solid var(--sb-text);
+    outline-offset: 2px;
+  }
+  svg {
+    width: 1.75rem;
+    height: 1.75rem;
+    fill: currentColor;
+  }
+  .pause {
+    display: none;
+  }
+  /* While it plays the button is a small Pause in the corner. */
+  .playing button {
+    top: auto;
+    left: auto;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    width: 2.5rem;
+    height: 2.5rem;
+    transform: none;
+    background: var(--sb-popover);
+    color: var(--sb-text);
+    border: 1px solid var(--sb-overlay-border);
+    opacity: 0.75;
+  }
+  .playing button:is(:hover, :focus-visible) {
+    opacity: 1;
+  }
+  .playing svg {
+    width: 1.1rem;
+    height: 1.1rem;
+  }
+  .playing .pause {
+    display: block;
+  }
+  .playing .play {
+    display: none;
+  }
+</style>

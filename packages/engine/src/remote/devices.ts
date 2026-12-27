@@ -4,8 +4,9 @@ import { toBase64Url, type ComputerAccess } from '@seshboard/protocol';
 
 /**
  * What a paired device is, for its icon in Settings › Remote: a phone's browser, a computer's browser, or Seshboard
- * on another computer (`REMOTE_DESKTOP_ORIGIN`). Told from the socket's origin and user agent when it paired: a label,
- * never what lets it in.
+ * on another computer (`REMOTE_DESKTOP_ORIGIN`). Told from the socket's origin and user agent when it paired. It never
+ * lets a device in, but only a `computer` gets what is for Seshboard on another computer: the updater (`app.update.*`),
+ * agents, passing on approvals, session links, pair back and Full access (#551).
  */
 export type DeviceKind = 'phone' | 'browser' | 'computer';
 
@@ -76,6 +77,7 @@ export class DeviceStore {
     const key = toBase64Url(publicKey);
     const existing = this.statements.byKey.get(key) as unknown as Row | undefined;
     const at = this.now();
+    // Allowed again for a key it already has: the same row. Its access goes back to Sessions in `RemoteHub` (`onPaired`).
     if (existing && existing.revoked_at === null && !this.expire(existing)) return toDevice(existing);
     if (existing) {
       // The UNIQUE key: a revoked row gives its key up to the new pairing.

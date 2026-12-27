@@ -398,7 +398,7 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                 }
                 confirm={
                   <>
-                    <AccessRow device={device} name={device.name} client={client} onError={onError} />
+                    <AccessRow device={device} name={device.name} client={client} otherAsks={revoking === device.id} onAsk={() => setRevoking(null)} onError={onError} />
                     {revoking === device.id ? (
                       <ConfirmStrip
                         question={`Revoke ${device.name}? It disconnects now and has to pair again.`}
