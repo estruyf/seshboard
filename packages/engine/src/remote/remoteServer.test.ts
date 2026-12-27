@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -345,6 +346,32 @@ describe('Remote server', () => {
       request({ host: '127.0.0.1', port: env.port, path: '/' }, (res) => (res.resume(), resolve(res.statusCode!))).on('error', reject).end();
     });
     expect(status).toBe(404);
+  });
+
+  // An error nobody listens for is thrown: Vitest fails the run on it, as it would reach the engine.
+  it('closes a socket whose frame is too large, says why, and goes on', async () => {
+    const env = await setup();
+    const large = await open(env.port);
+    large.ws.send(new Uint8Array(70_000));
+    expect(await large.closed).toBe(1009);
+    expect(env.logs).toEqual(['Remote: closed a socket from 127.0.0.1: Max payload size exceeded']);
+    await pairPhone(env);
+  });
+
+  it('refuses a caller that is gone before it hears so', async () => {
+    const env = await setup();
+    const thrown: unknown[] = [];
+    const hear = (error: unknown) => void thrown.push(error);
+    process.on('uncaughtException', hear);
+    cleanups.push(() => process.off('uncaughtException', hear));
+    for (let i = 0; i < 20; i++) {
+      const socket = connect({ port: env.port, host: '127.0.0.1' });
+      await new Promise<void>((resolve) => socket.once('connect', resolve));
+      socket.write('GET /ws HTTP/1.1\r\nHost: x\r\nOrigin: https://evil.example\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n', () => socket.resetAndDestroy());
+      await new Promise<void>((resolve) => socket.once('close', () => resolve()));
+    }
+    await expect(open(env.port, 'https://evil.example')).rejects.toThrow('HTTP 403');
+    expect(thrown).toEqual([]);
   });
 });
 
