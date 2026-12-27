@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ForwardedServer } from '@seshboard/protocol/client';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
 import type { ServerOffer } from '../webPreview/serverOffers.ts';
@@ -19,21 +19,63 @@ export function showInEmptyTab(tabId: string, url: string): void {
 }
 
 /**
+ * Answers to requests that can overlap (a read every 5 seconds over a slow link): `start` gives each request a check that
+ * says whether its answer may still land, which only the latest one started may. `drop` turns away every answer on its way.
+ */
+export function latestOnly(): { start(): () => boolean; drop(): void } {
+  let last = 0;
+  return {
+    start: () => {
+      const mine = ++last;
+      return () => mine === last;
+    },
+    drop: () => void last++,
+  };
+}
+
+/**
+ * The offers for `servers`: a click opens one here (`forwardPage`) in the tab it was clicked in, and while they have
+ * ports here, **Close the ports** closes them and then calls `closed`.
+ */
+export function serverOffers(servers: readonly ForwardedServer[], { client, computer, sessionId }: SessionThere, closed: () => void): ServerOffer[] {
+  const closeHere =
+    client && servers.some((server) => server.localUrl)
+      ? async () => {
+          await client.call('computers.unforward', { computerId: computer.id, sessionId });
+          closed();
+        }
+      : null;
+  return servers.map(({ url, title }) => ({
+    url,
+    title,
+    open: async (tabId) => {
+      const here = await forwardPage({ client, computer, sessionId }, url);
+      if (here) showInEmptyTab(tabId, here);
+    },
+    ...(closeHere ? { closeHere } : {}),
+  }));
+}
+
+/**
  * The dev servers a session on another computer runs, for its browser's empty tab (#551). Read only while `shown`; a
  * click opens them on this computer (`forwardPage`), so looking at the list takes no ports here.
  */
 export function useServersThere({ client, computer, sessionId }: SessionThere, shown: boolean): ServerOffer[] {
   const [servers, setServers] = useState<readonly ForwardedServer[]>([]);
+  const answers = useRef(latestOnly());
   const reads = shown && client !== null && givesServers(computer);
   const { id, name, state, access, features } = computer;
   useEffect(() => {
     if (!reads || !client) return;
     let current = true;
-    const read = () =>
+    const read = () => {
+      // An older read that lands late would bring back ports closed since, or a server gone since.
+      const fresh = answers.current.start();
       void client.call('computers.servers', { computerId: id, sessionId }).then(
-        (r) => current && setServers(r.servers),
-        () => current && setServers([]),
+        (r) => current && fresh() && setServers(r.servers),
+        () => current && fresh() && setServers([]),
       );
+    };
     read();
     const timer = setInterval(read, READ_MS);
     return () => {
@@ -44,22 +86,10 @@ export function useServersThere({ client, computer, sessionId }: SessionThere, s
   }, [client, id, sessionId, reads]);
   return useMemo(
     () =>
-      servers.map(({ url, title, localUrl }) => ({
-        url,
-        title,
-        open: async (tabId) => {
-          const here = await forwardPage({ client, computer: { id, name, state, access, features }, sessionId }, url);
-          if (here) showInEmptyTab(tabId, here);
-        },
-        ...(localUrl && client
-          ? {
-              closeHere: async () => {
-                await client.call('computers.unforward', { computerId: id, sessionId });
-                setServers((all) => all.map((server) => ({ ...server, localUrl: null })));
-              },
-            }
-          : {}),
-      })),
+      serverOffers(servers, { client, computer: { id, name, state, access, features }, sessionId }, () => {
+        answers.current.drop();
+        setServers((all) => all.map((server) => ({ ...server, localUrl: null })));
+      }),
     [servers, client, id, name, state, access, features, sessionId],
   );
 }

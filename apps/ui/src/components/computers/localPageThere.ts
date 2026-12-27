@@ -8,8 +8,8 @@ export interface SessionThere {
   sessionId: string;
 }
 
-/** That computer lets this one open its sessions' dev servers. */
-export const givesServers = (computer: SessionThere['computer']): boolean => computer.state === 'connected' && computer.access === 'full';
+/** That computer lets this one open its sessions' dev servers, and is new enough to. */
+export const givesServers = (computer: SessionThere['computer']): boolean => computer.state === 'connected' && computer.access === 'full' && computer.features.includes(REMOTE_FEATURE_SERVERS);
 
 /** How long opening may take before a toast says it is going on. */
 const SLOW_MS = 300;
@@ -41,7 +41,9 @@ export async function forwardPage({ client, computer, sessionId }: SessionThere,
     toast(`This page is on ${name}`, { icon: 'computer', body, data: { 'data-page-there': true } });
     return null;
   };
-  if (!client || computer.state !== 'connected') return cannot(`It opens here once ${name} is connected.`);
+  // No engine here (it restarts): the other computer can be connected all along.
+  if (!client) return cannot('Seshboard is reconnecting. Try again in a moment.');
+  if (computer.state !== 'connected') return cannot(`It opens here once ${name} is connected.`);
   if (!computer.features.includes(REMOTE_FEATURE_SERVERS)) return cannot(`Update Seshboard on ${name} to open its pages here.`);
   // Just connected: it says a moment later what this computer may do there.
   if (!computer.access) return cannot(`${name} has just connected. Try again in a moment.`);
@@ -58,7 +60,7 @@ export async function forwardPage({ client, computer, sessionId }: SessionThere,
     if (!forwarded.some((s) => s.port === port)) return cannot(`No dev server on port ${port} is running in this session.`);
     const here = pageHere(page, forwarded);
     if (!here) return cannot(`Its dev server on port ${port} is running, but no port could be opened for it on this computer.`);
-    if (portOf(here) !== port) toast(`Opened on port ${portOf(here)} here`, { icon: 'computer', body: `Port ${port} is taken on this computer. If the page asks localhost:${port} for something, this computer answers and not ${name}.`, durationMs: 12_000, data: { 'data-page-other-port': true } });
+    if (portOf(here) !== port) toast(`Opened on port ${portOf(here)} here`, { icon: 'computer', body: `${otherPortReason(port)} If the page asks localhost:${port} for something, this computer answers and not ${name}.`, durationMs: 12_000, data: { 'data-page-other-port': true } });
     return here;
   } catch (error) {
     return cannot((error as Error).message);
@@ -75,6 +77,11 @@ export function pageHere(page: string, servers: readonly ForwardedServer[]): str
   const here = new URL(page);
   here.port = String(portOf(local));
   return here.href;
+}
+
+/** Why a server got another port here: a port under 1024 always does (`portForwards.ts`), any other one was taken. */
+export function otherPortReason(port: number): string {
+  return port < 1024 ? 'A port under 1024 always gets another one here.' : `Port ${port} is taken on this computer.`;
 }
 
 function portOf(url: string): number {
