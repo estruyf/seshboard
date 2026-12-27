@@ -2,11 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WebSocketServer } from 'ws';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { generateKeyPair, remoteLinkFragment, RpcError, type ComputerEvent, type ComputersStatus, type RemoteContract, type Handlers } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
-import { cantSendThere, ComputerHub, mineOf, offlineMessage, pairingMessage, sameAddress } from './computerHub.ts';
-import { LinkError, retryDelay } from './computerLink.ts';
+import { cantSendThere, ComputerHub, type ComputerHubOptions, mineOf, offlineMessage, pairingMessage, sameAddress } from './computerHub.ts';
+import { dialWebSocket, LinkError, retryDelay, type Dial } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
 import { Pairing, type PairingState } from './pairing.ts';
 import { CLOSE, RemoteServer } from './remoteServer.ts';
@@ -97,12 +97,12 @@ async function olderComputerRefusing(): Promise<string> {
 }
 
 /** Computer A: the hub, with its own database and device key. */
-function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engineKey: string | null = null) {
+function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engineKey: string | null = null, extra: Partial<ComputerHubOptions> = {}) {
   const statuses: ComputersStatus[] = [];
   const events: ComputerEvent[] = [];
   const paired: string[] = [];
   const logs: string[] = [];
-  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), engineKey: () => engineKey, log: (level, message) => void logs.push(`${level} ${message}`) });
+  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), engineKey: () => engineKey, log: (level, message) => void logs.push(`${level} ${message}`), ...extra });
   cleanups.push(() => hub.stop());
   const until = async (test: (status: ComputersStatus) => boolean, ms = 5_000): Promise<ComputersStatus> => {
     const end = Date.now() + ms;
@@ -154,9 +154,66 @@ describe('Other computers', () => {
     await a.until((s) => s.computers[0]?.state === 'connected');
     // Over the 8 MiB a line may have here: this side closes the socket, which that computer sees as 1005.
     b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [], prompts: [], padding: 'x'.repeat(9 * 1024 * 1024) } as never));
-    await a.until(() => a.logs.some((line) => line.startsWith('warn Other computers: Studio Mac: closed the connection after')));
-    expect(a.logs.find((line) => line.includes('closed the connection'))).toMatch(/after \d+ s: a message was too long$/);
-    await a.until((s) => s.computers[0]?.state === 'connected', 5_000);
+    await a.until(() => a.logs.some((line) => /^warn Other computers: Studio Mac: closed the connection after \d+ s: a message was too long$/.test(line)), 3_000);
+    await a.until((s) => s.computers[0]?.state === 'connected', 3_000);
+  });
+
+  /** Paired and connected, through `dial` when given; `sockets()` are B's sockets to A (its private map: tests only). */
+  async function connectedPair(extra: Partial<ComputerHubOptions> = {}, name?: string) {
+    const b = await otherComputer(name);
+    const a = thisComputer(undefined, undefined, null, extra);
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers[0]?.state === 'connected');
+    const sockets = () => [...(b.server as unknown as { connections: Map<WebSocket, unknown> }).connections.keys()];
+    const logged = (pattern: RegExp) => a.until(() => a.logs.some((line) => pattern.test(line)), 3_000);
+    return { a, b, sockets, logged };
+  }
+
+  it('names what this side refused: a text frame (not the ping after it), a frame over the size limit, no answer to pings', async () => {
+    // A text frame, then nothing read any more: the close is never answered and a ping goes unanswered, but the frame was first.
+    const text = await connectedPair({ dial: dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN, pingMs: 50 }) });
+    for (const ws of text.sockets()) (ws.send('hi'), ws.pause());
+    await text.logged(/^warn Other computers: Studio Mac: closed the connection after \d+ s: a frame was not binary$/);
+    expect(text.a.logs.some((line) => line.includes('no answer to a ping'))).toBe(false);
+
+    const big = await connectedPair();
+    for (const ws of big.sockets()) ws.send(new Uint8Array(70_000));
+    await big.logged(/^warn Other computers: Studio Mac: closed the connection after \d+ s: max payload size exceeded$/i);
+
+    const quiet = await connectedPair({ dial: dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN, pingMs: 50 }) });
+    for (const ws of quiet.sockets()) ws.pause();
+    await quiet.logged(/^warn Other computers: Studio Mac: closed the connection after \d+ s: no answer to a ping within 0.05 s$/);
+  });
+
+  it('keeps the cause of a close before hello answers, rather than only the timeout that follows', async () => {
+    const b = await otherComputer();
+    const first = thisComputer();
+    b.answerNext(true);
+    await first.hub.add(b.pairLink());
+    await first.until((s) => s.computers[0]?.state === 'connected');
+    first.hub.stop();
+    // Started again with every frame after the handshake garbled: the answer to hello doesn't decrypt.
+    const plain = dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
+    const garbled: Dial = async (address) => {
+      const socket = await plain(address);
+      return { ...socket, frames: { ...socket.frames, onFrame: (listener) => socket.frames.onFrame((frame) => listener(new Uint8Array(frame.length))) } };
+    };
+    const again = thisComputer(first.db, first.secret, null, { dial: garbled, callTimeoutMs: 300 });
+    await again.hub.start();
+    await again.until(() => again.logs.some((line) => /^warn Other computers: Studio Mac: the connection failed before it was ready: a message did not decrypt \(.+\)$/.test(line)), 3_000);
+  });
+
+  it('logs a computer’s own name and what it sent on one short line', async () => {
+    const { a, b, logged } = await connectedPair({}, `Evil\n2026-12-27T00:00:00.000Z forged\u001b]0;x\u0007${'x'.repeat(500)}`);
+    const shown = a.hub.status().computers[0]!.name;
+    expect(shown.length).toBeLessThanOrEqual(60);
+    expect(shown).not.toMatch(/[\u0000-\u001f]/);
+    b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [], prompts: [], padding: 'x'.repeat(9 * 1024 * 1024) } as never));
+    await logged(/closed the connection after \d+ s: a message was too long$/);
+    const line = a.logs.find((l) => l.includes('closed the connection'))!;
+    expect(line).not.toMatch(/[\u0000-\u001f]/);
+    expect(line.length).toBeLessThan(200);
   });
 
   it('carries the updater of a computer while it is connected, and follows its changes', async () => {
@@ -461,6 +518,8 @@ describe('Other computers', () => {
     b.server.disconnect(device.id);
     const status = await a.until((s) => s.computers[0]?.state === 'unpaired');
     expect(status.computers[0]!.message).toBe('Studio Mac no longer knows this computer. Pair it again.');
+    // The socket went first, from the other side: a plain close, at info.
+    expect(a.logs).toContainEqual(expect.stringMatching(/^info Other computers: Studio Mac: the connection closed \(\d+\) after \d+ s$/));
     a.hub.forget(computers[0]!.id);
     expect(a.hub.status().computers).toEqual([]);
   });

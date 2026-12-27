@@ -13,6 +13,7 @@ import {
   REMOTE_FEATURE_ELICITATION_FORMS,
   remoteContract,
   RpcError,
+  COMPUTER_NAME_MAX,
   type FrameSocket,
   type HandshakeMode,
   type KeyPair,
@@ -47,7 +48,11 @@ export interface OpenSocket {
 export type LinkFailure = { kind: 'timeout' } | { kind: 'refused' } | { kind: 'http'; status: number } | { kind: 'closed'; code: number } | { kind: 'dropped' };
 
 export class LinkError extends Error {
-  constructor(readonly failure: LinkFailure) {
+  /** `problem`: why this side closed the socket during the handshake (`OpenSocket.problem`), when it did. */
+  constructor(
+    readonly failure: LinkFailure,
+    readonly problem: string | null = null,
+  ) {
     super(failure.kind === 'closed' ? `Closed with ${failure.code}` : failure.kind === 'http' ? `HTTP ${failure.status}` : failure.kind);
   }
 }
@@ -79,10 +84,14 @@ export function dialWebSocket(options: { origin: string; openTimeoutMs?: number;
         ws.terminate();
       };
       ws.on('unexpected-response', (_request, response) => fail({ kind: 'http', status: response.statusCode ?? 0 }));
-      ws.on('error', (error: NodeJS.ErrnoException) => fail(/timed out/i.test(error.message) ? { kind: 'timeout' } : { kind: 'refused' }));
+      ws.on('error', (error: NodeJS.ErrnoException) => {
+        // Once open, `ws` closes the socket itself on a frame it refuses (over `maxPayload`, a bad opcode): keep why.
+        if (settled) return void (problem ??= sentence(error.message));
+        fail(/timed out/i.test(error.message) ? { kind: 'timeout' } : { kind: 'refused' });
+      });
       ws.on('message', (data, binary) => {
         if (!binary) {
-          problem = 'a frame was not binary';
+          problem ??= 'a frame was not binary';
           return ws.close();
         }
         const frame = toBytes(data);
@@ -99,7 +108,8 @@ export function dialWebSocket(options: { origin: string; openTimeoutMs?: number;
         ws.on('pong', () => (alive = true));
         const heartbeat = setInterval(() => {
           if (!alive) {
-            problem = `no answer to a ping within ${pingMs / 1000} s`;
+            // The first reason wins: a socket closing after a text frame stops answering pings too.
+            problem ??= `no answer to a ping within ${pingMs / 1000} s`;
             return ws.terminate();
           }
           alive = false;
@@ -122,6 +132,18 @@ export function dialWebSocket(options: { origin: string; openTimeoutMs?: number;
     });
 }
 
+/** A reason as part of a log line: its first letter lowercased ("A message was not JSON" becomes "a message was not JSON"). */
+const sentence = (reason: string): string => reason.charAt(0).toLowerCase() + reason.slice(1);
+
+/**
+ * Text from another computer (its name, an error it sent) on one line of this computer's log: control characters
+ * become spaces, so it can't start a line of its own or send escape codes to a terminal, and it is cut at `max`.
+ */
+export function oneLine(text: string, max = 200): string {
+  const flat = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ');
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
 function toBytes(data: unknown): Uint8Array {
   if (Array.isArray(data)) return new Uint8Array(Buffer.concat(data as Buffer[]));
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
@@ -140,7 +162,7 @@ async function handshake(dial: Dial, address: string, mode: HandshakeMode, devic
   const noise = initiatorHandshake({ mode, staticKey: device, remoteStatic: enginePublicKey, ...(psk ? { psk } : {}) });
   socket.frames.send(helloFrame(mode, noise.writeMessage1()));
   const answer = await Promise.race([socket.first, socket.closed]);
-  if (typeof answer === 'number') throw new LinkError({ kind: 'closed', code: mode === 'connect' && answer === CLOSE.refused ? CLOSE.unknownDevice : answer });
+  if (typeof answer === 'number') throw new LinkError({ kind: 'closed', code: mode === 'connect' && answer === CLOSE.refused ? CLOSE.unknownDevice : answer }, socket.problem?.() ?? null);
   try {
     return { ...socket, session: noise.readMessage2(answer).session };
   } catch {
@@ -210,6 +232,8 @@ export interface ComputerLinkOptions {
   onEvent(name: string, payload: unknown): void;
   /** Why a connection ended, in a line; the hub names the computer. Left out: nothing is logged (tests). */
   log?(level: 'info' | 'warn', message: string): void;
+  /** How long a request (`hello` too) waits for its answer: 30 s; tests pass less. */
+  callTimeoutMs?: number;
   now?: () => number;
 }
 
@@ -284,28 +308,34 @@ export class ComputerLink {
     const generation = ++this.generation;
     const current = () => !this.stopped && generation === this.generation;
     this.set({ kind: 'connecting' });
+    // This side closes without a word when the other sends what it can't read: say which, so a loop shows its cause.
+    // Kept outside the `try`: a close before `hello` answers ends in the catch, after `hello` waited for its timeout.
+    let socket: OpenSocket | null = null;
+    let problem: string | null = null;
+    let closedWith: number | null = null;
     try {
       const { address, enginePublicKey, device, dial } = this.options;
-      const socket = await handshake(dial, address, 'connect', device, enginePublicKey);
-      if (!current()) return socket.close();
-      // This side closes without a word when the other sends what it can't read: say which, so a loop shows its cause.
-      let problem: string | null = null;
+      const opened = await handshake(dial, address, 'connect', device, enginePublicKey);
+      if (!current()) return opened.close();
+      socket = opened;
+      void opened.closed.then((code) => (closedWith = code));
       const client = createRpcClient<RemoteContract>(
-        lineTransport(encryptedStream(socket.frames, socket.session, { onError: (reason) => (problem = `a frame did not decrypt (${reason})`) }), { onProtocolError: (reason) => (problem = reason.toLowerCase()) }),
-        { timeoutMs: 30_000 },
+        lineTransport(encryptedStream(opened.frames, opened.session, { onError: (reason) => (problem ??= sentence(reason)) }), { onProtocolError: (reason) => (problem ??= sentence(reason)) }),
+        { timeoutMs: this.options.callTimeoutMs ?? 30_000 },
       );
-      this.socket = socket;
+      this.socket = opened;
       this.client = client;
       for (const name of Object.keys(remoteContract.events)) client.on(name as keyof RemoteContract['events'], (payload) => this.options.onEvent(name, payload));
       const hello = await client.call('hello', { client: { version: CLIENT_VERSION, features: CLIENT_FEATURES } });
       if (!current()) return;
       this.attempt = 0;
       // An older Seshboard there says no features.
-      this.set({ kind: 'connected', name: hello.computer.name, version: hello.app.version, features: hello.features ?? [] });
+      // Its name is its own word, kept and shown here: one line, at most the length a name may have.
+      this.set({ kind: 'connected', name: oneLine(String(hello.computer.name ?? ''), COMPUTER_NAME_MAX).trim(), version: hello.app.version, features: hello.features ?? [] });
       const since = (this.options.now ?? Date.now)();
-      const code = await socket.closed;
+      const code = await opened.closed;
       if (!current()) return;
-      const why = problem ?? socket.problem?.() ?? null;
+      const why = problem ?? opened.problem?.() ?? null;
       const after = Math.round(((this.options.now ?? Date.now)() - since) / 1000);
       this.options.log?.(why ? 'warn' : 'info', why ? `closed the connection after ${after} s: ${why}` : `the connection closed (${code}) after ${after} s`);
       this.drop();
@@ -313,8 +343,15 @@ export class ComputerLink {
       this.retry({ kind: 'dropped' });
     } catch (error) {
       if (!current()) return;
-      // A refused or unreachable dial is the offline state's message; anything after the handshake (hello) is logged.
-      if (!(error instanceof LinkError)) this.options.log?.('warn', `the connection failed after the handshake: ${(error as Error).message}`);
+      // A refused or unreachable dial is the offline state's message. A handshake this side closed, and anything after
+      // it (`hello`), is logged, with what this side or the other did to the socket first.
+      if (error instanceof LinkError) {
+        if (error.problem) this.options.log?.('warn', `closed the connection during the handshake: ${error.problem}`);
+      } else {
+        const message = error instanceof Error ? error.message : String(error);
+        const why = problem ?? socket?.problem?.() ?? (closedWith !== null ? `it closed (${closedWith})` : null);
+        this.options.log?.('warn', `the connection failed before it was ready: ${why ? `${why} (${message})` : message}`);
+      }
       this.drop();
       const failure: LinkFailure = error instanceof LinkError ? error.failure : { kind: 'dropped' };
       if (failure.kind === 'closed' && failure.code === CLOSE.unknownDevice) return this.set({ kind: 'unpaired' });

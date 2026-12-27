@@ -24,9 +24,10 @@ import {
   type ComputersStatus,
   type KeyPair,
   unreadableLine,
+  COMPUTER_NAME_MAX,
 } from '@seshboard/protocol';
 import { checkEvent, checkResult, type CheckedData } from './computerData.ts';
-import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
+import { ComputerLink, dialWebSocket, LinkError, oneLine, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
@@ -52,6 +53,8 @@ export interface ComputerHubOptions {
   onStatus(status: ComputersStatus): void;
   onEvent(event: ComputerEvent): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
+  /** How long a request to a computer waits for its answer (`ComputerLinkOptions.callTimeoutMs`); tests pass less. */
+  callTimeoutMs?: number;
   now?: () => number;
 }
 
@@ -320,7 +323,9 @@ export class ComputerHub {
         device,
         dial: this.dial,
         ...(this.options.now ? { now: this.options.now } : {}),
-        log: (level, message) => this.options.log(level, `Other computers: ${this.nameOf(computer.id)}: ${message}`),
+        // Its name and what it sent are its own words: one line each, cut short (`oneLine`).
+        log: (level, message) => this.options.log(level, `Other computers: ${oneLine(this.nameOf(computer.id), COMPUTER_NAME_MAX)}: ${oneLine(message, 500)}`),
+        ...(this.options.callTimeoutMs ? { callTimeoutMs: this.options.callTimeoutMs } : {}),
         onState: (state) => {
           // Leaving a connection: when it was last there, for "Last seen 2h ago" while it is away.
           if (entry.state.kind === 'connected' && state.kind !== 'connected') entry.lastSeen = (this.options.now ?? Date.now)();
