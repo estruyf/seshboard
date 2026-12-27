@@ -268,6 +268,9 @@ describe('Other computers', () => {
     expect(a.paired).toEqual([status.computers[0]!.id]);
     // Asked to pair back by a computer it has: nothing to do.
     expect(await a.hub.pairBack(b.pairLink())).toBe(false);
+    // A connect link would move that computer to another address on the asking computer's word: refused.
+    await expect(a.hub.pairBack(b.connectLink('http://127.0.0.1:1'))).rejects.toMatchObject({ code: 'INVALID_LINK' });
+    expect(a.hub.status().computers[0]!.address).toBe(b.address);
     const c = await otherComputer();
     c.answerNext(true);
     expect(await a.hub.pairBack(c.pairLink())).toBe(true);

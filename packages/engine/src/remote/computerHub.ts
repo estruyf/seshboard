@@ -178,7 +178,9 @@ export class ComputerHub {
   async pairBack(text: string): Promise<boolean> {
     const hash = text.indexOf('#');
     const link = parseRemoteLink(hash >= 0 ? text.slice(hash + 1) : text);
-    if (link?.kind === 'pair' && this.store.find(link.enginePublicKey)) return false;
+    // Only a pair link: a connect link would move a computer paired here to another address, on that computer's word.
+    if (link?.kind !== 'pair') throw new RpcError('INVALID_LINK', 'Pairing back takes a link from Pair a device.');
+    if (this.store.find(link.enginePublicKey)) return false;
     await this.add(text);
     return true;
   }
