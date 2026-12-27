@@ -130,10 +130,11 @@ export interface OrchestratorDeps {
     next(computerId: string, name: string, match: (payload: unknown) => boolean, timeoutMs: number): Promise<unknown>;
   };
   /**
-   * Always allow on a start card for another computer, per computer id and project folder here: such starts go
-   * without a card. Left out: every start asks, and the card offers no Always allow.
+   * Always allow on a start card for another computer, per computer id and project folder here, pinned to the project
+   * there it matched (`projectId`, its id there): such starts go without a card while the match stays the same. Left
+   * out: every start asks, and the card offers no Always allow.
    */
-  startAllows?: { has(computerId: string, projectRoot: string): boolean; add(computerId: string, projectRoot: string, name: string): void };
+  startAllows?: { has(computerId: string, projectRoot: string, projectId: string): boolean; add(computerId: string, projectRoot: string, projectId: string, name: string): void };
   /** Asks on a card in the session whether to start in a clone that brings these (hooks, MCP servers): true when allowed. */
   askBrings?(sessionId: string, computer: string, repo: string, lines: Array<[string, string]>): Promise<boolean>;
   /** The project's name and the GitHub repositories its folder's remotes point at, to find it on another computer. */
@@ -886,12 +887,12 @@ export class Orchestrator {
    * in the queue) and goes under the session in the sidebar. It reports back to no one: the asking session has no tools
    * to follow it, and an update would cost it a turn.
    */
-  async startChild(parentId: string, raw: Record<string, unknown>): Promise<OrchestratorToolResult> {
+  async startChild(parentId: string, raw: Record<string, unknown>, options: { allows?: boolean } = {}): Promise<OrchestratorToolResult> {
     const args = readStartArgs(raw);
     if ('error' in args) return fail(args.error);
     const parent = this.deps.session(parentId);
     if (!parent?.projectRoot) return fail('Seshboard does not know this session’s project yet. Try again in a moment.');
-    if (args.computer) return this.startOn(parentId, parent.projectRoot, { ...args, computer: args.computer }, false);
+    if (args.computer) return this.startOn(parentId, parent.projectRoot, { ...args, computer: args.computer }, false, { allows: options.allows !== false });
     const plan = this.plan(parent.profileId ?? null, parent.projectRoot, args);
     if ('error' in plan) return fail(plan.error);
     const { draft, agent, workspace } = plan;
@@ -1076,10 +1077,11 @@ export class Orchestrator {
    * rule allowed it already; it doesn't nest under the companion's chat, which no list shows. The started key, when one did.
    */
   startOnFor(parentId: string, projectRoot: string, args: StartSessionArgs & { computer: string }, ask: boolean): Promise<OrchestratorToolResult & { key?: string }> {
-    return this.startOn(parentId, projectRoot, args, false, { ask, nest: false });
+    // A companion's own rules decide its starts: Always allow from a session's card neither covers nor comes from it.
+    return this.startOn(parentId, projectRoot, args, false, { ask, nest: false, allows: false });
   }
 
-  private async startOn(parentId: string, projectRoot: string, args: StartSessionArgs & { computer: string }, asOrchestrator: boolean, how: { ask?: boolean; nest?: boolean } = {}): Promise<OrchestratorToolResult & { key?: string }> {
+  private async startOn(parentId: string, projectRoot: string, args: StartSessionArgs & { computer: string }, asOrchestrator: boolean, how: { ask?: boolean; nest?: boolean; allows?: boolean } = {}): Promise<OrchestratorToolResult & { key?: string }> {
     const computers = this.deps.computers?.list() ?? [];
     if (!computers.length) return fail(NO_COMPUTERS);
     const computer = findComputer(computers, args.computer);
@@ -1118,16 +1120,22 @@ export class Orchestrator {
       profile = profiles.find((p) => p.name.toLowerCase() === wanted) ?? null;
       if (!profile) return fail(`${computer.name} has no agent called "${args.agent}". Pick one of: ${profiles.map((p) => p.name).join(', ')}, or leave it out.`);
     }
-    // Always allow covers a project that is there already: a clone still asks, as it brings its own settings.
-    const always = match !== null && (this.deps.startAllows?.has(computer.id, projectRoot) ?? false);
+    // Always allow (only start_session's own card, `how.allows`) covers a project that is there already, and only while
+    // this project matches the same one there: a clone still asks, as it brings its own settings, and so does a match
+    // that moved to another project there.
+    const allows = how.allows === true && match !== null && this.deps.startAllows !== undefined;
+    const always = allows && this.deps.startAllows!.has(computer.id, projectRoot, match!.project.id);
+    let asked = false;
     if (!asOrchestrator && how.ask !== false && always) this.deps.log('info', `Orchestrator: "${args.title}" starts on ${computer.name} without a card: Always allow for ${local.name}`);
     else if (!asOrchestrator && how.ask !== false) {
       const project = match ? match.project.name : `${clone!.name}, cloned there first${clone!.where ? ` into ${clone!.where}` : ''}`;
-      const offerAlways = match !== null && this.deps.startAllows !== undefined;
-      const allowed = await this.deps.askStart(parentId, { title: args.title, prompt: args.prompt, agent: profile?.name ?? null, workspace: args.workspace, computer: computer.name, project, ...(args.reportBack ? { reportBack: true } : {}), ...(offerAlways ? { offerAlways: true } : {}) });
+      const allowed = await this.deps.askStart(parentId, { title: args.title, prompt: args.prompt, agent: profile?.name ?? null, workspace: args.workspace, computer: computer.name, project, ...(args.reportBack ? { reportBack: true } : {}), ...(allows ? { offerAlways: true } : {}) });
       if (!allowed) return { text: `The user did not start "${args.title}" on ${computer.name}. Do not ask again for it; go on with your own task.` };
-      if (allowed === 'always') this.deps.startAllows?.add(computer.id, projectRoot, local.name);
+      if (allowed === 'always' && allows) this.deps.startAllows!.add(computer.id, projectRoot, match!.project.id, match!.project.name);
+      asked = true;
     }
+    // What the agent hears: a start without a card is not one the user just allowed.
+    const allowedText = asked ? 'The user allowed it. ' : always && !asOrchestrator && how.ask !== false ? 'The user picked Always allow for this project there, so no card asked. ' : '';
     let projectId = match?.project.id ?? null;
     let projectName = match?.project.name ?? clone?.name ?? '';
     if (clone) {
@@ -1152,7 +1160,7 @@ export class Orchestrator {
       if (typeof created?.sessionId !== 'string') throw new Error('it did not say which session');
       sessionId = created.sessionId;
     } catch (error) {
-      return fail(`${asOrchestrator ? '' : 'The user allowed it, but '}"${args.title}" could not start on ${computer.name}: ${(error as Error).message}`, await this.blockedThere(computer.id, 'start', projectId ? { projectId } : {}, error));
+      return fail(`${asOrchestrator ? '' : allowedText.startsWith('The user picked') ? 'No card asked (Always allow), but ' : 'The user allowed it, but '}"${args.title}" could not start on ${computer.name}: ${(error as Error).message}`, await this.blockedThere(computer.id, 'start', projectId ? { projectId } : {}, error));
     }
     this.deps.log('info', `Orchestrator: ${parentId} started "${args.title}" on ${computer.name} as ${sessionId}`);
     const key = remoteSessionKey(computer.id, sessionId);
@@ -1169,7 +1177,7 @@ export class Orchestrator {
       return { text: `${how.ask === false ? '' : 'The user allowed it. '}Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs on its own there, with that computer’s limits.`, key };
     }
     this.deps.changed();
-    return { text: `The user allowed it. Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs on its own there, with that computer’s limits, under this session in the sidebar here.${reportsText(args.reportBack)}` };
+    return { text: `${allowedText}Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs on its own there, with that computer’s limits, under this session in the sidebar here.${reportsText(args.reportBack)}` };
   }
 
   /** Clones a project on another computer and waits for it; asks again when the repository brings hooks or servers. */

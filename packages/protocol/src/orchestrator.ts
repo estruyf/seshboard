@@ -192,10 +192,13 @@ export function sessionStartPromptText(agent: string, ask: SessionStartAsk): { t
   const who = ask.agent ? ` with ${ask.agent}` : '';
   const reports = ask.reportBack ? ' It reports to this session when its turns end.' : '';
   if (ask.computer) {
+    // "Allow …" as Claude Code's labels: the desktop card reads it as "Always allow starts on mystic in app".
+    const always = ask.offerAlways && ask.project ? `Allow starts on ${ask.computer} in ${ask.project}` : null;
+    const covers = always ? ` Always allow lets agents in this project here start any session in ${ask.project} on ${ask.computer} without asking, until you take it back in Settings › Remote.` : '';
     return {
       title: `${agent} wants to start a session on ${ask.computer}: ${ask.project ?? ask.title}`,
-      description: `"${ask.title}" runs there${who}${where}, with that computer’s limits, under this session in the sidebar.${reports} Its prompt is in the details.`,
-      alwaysLabel: ask.offerAlways && ask.project ? `Always allow on ${ask.computer} in ${ask.project}` : null,
+      description: `"${ask.title}" runs there${who}${where}, with that computer’s limits, under this session in the sidebar.${reports} Its prompt is in the details.${covers}`,
+      alwaysLabel: always,
     };
   }
   // A companion's start: in one of its projects, with "Started by" in its header, not under the companion.

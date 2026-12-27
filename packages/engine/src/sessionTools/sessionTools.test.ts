@@ -95,7 +95,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
       return handler(params);
     }) as SessionToolsDeps['call'],
     ask: async (_id, ask) => (asks.push(ask), answer),
-    startChild: async (_s, args) => (started.push(args), { text: args.computer === 'mystic' ? 'The user allowed it. Started "x" on mystic.' : 'The user did not start it.' }),
+    startChild: async (_s, args, options) => (started.push(options ? { ...args, options } : args), { text: args.computer === 'mystic' ? 'The user allowed it. Started "x" on mystic.' : 'The user did not start it.' }),
     listComputers: async () => ({ text: 'computers' }),
     findOn: async (_s, computer, query, limit) => ({ text: `find on ${computer} ${query ?? '-'} ${limit}` }),
     readOn: async (_s, computer, id) => ({ text: `read ${id} on ${computer}` }),
@@ -660,7 +660,7 @@ describe('the helpers', () => {
   it('hands off to a session on another computer through start_session’s card there (#419)', async () => {
     const { tools, started, asks } = setup();
     const result = await tools.run('s1', 'hand_off', { brief: 'Goal: X.', computer: 'mystic' });
-    expect(started).toEqual([{ title: 'This one (continued)', prompt: expect.stringContaining('Goal: X.\n\nThis continues the session "This one" (s1) on another computer'), computer: 'mystic', workspace: 'current' }]);
+    expect(started).toEqual([{ title: 'This one (continued)', prompt: expect.stringContaining('Goal: X.\n\nThis continues the session "This one" (s1) on another computer'), computer: 'mystic', workspace: 'current', options: { allows: false } }]);
     expect(result.text).toContain('Stop here: tell the user in one line that the session on mystic has it.');
     // Its own card is start_session's, there: none here.
     expect(asks).toEqual([]);

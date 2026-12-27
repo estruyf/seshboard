@@ -28,7 +28,7 @@ How the engine runs Claude Code, its helper processes, browser control, the orch
 - Short-lived helper processes never get a prompt, except the ones listed there. Where a provider has no such helper, never fall back to Claude Code.
 - Anything that starts Claude Code gets the profile's environment (`envFor`); never set `CLAUDE_CONFIG_DIR` for the built-in profile.
 - A provider runs through its own CLI and login, never a credential of Seshboard's.
-- Whatever the `seshboard` tools save or start asks on an approval card first (`askApproval`), in every mode. One exception: a `start_session` on another computer, in a project you picked Always allow for on its card (`remote_start_allows`, taken back in Settings › Remote). A clone there still asks. Only an orchestrator gets the orchestrator's tools, and its starts go through `createSession`, never around the focus and usage limits.
+- Whatever the `seshboard` tools save or start asks on an approval card first (`askApproval`), in every mode. Exception: a session's own `start_session` on another computer, in a project you picked Always allow for on its card, while this project still matches the same project there (`remote_start_allows`, taken back in Settings › Remote). A clone there, `hand_off` and a companion's start still ask. Only an orchestrator gets the orchestrator's tools, and its starts go through `createSession`, never around the focus and usage limits.
 
 ## Development branch
 

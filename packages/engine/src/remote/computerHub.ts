@@ -151,9 +151,8 @@ export class ComputerHub {
         // against this network's address. The same address with another key is that computer: it replaces the old one.
         for (const earlier of this.store.list()) {
           if (earlier.id === computer.id || !sameAddress(earlier.address, link.address)) continue;
-          this.links.get(earlier.id)?.link.stop();
-          this.links.delete(earlier.id);
-          this.store.remove(earlier.id);
+          // As Forget does: what was kept for the old entry (agents' access, Always allow, read state) goes with it.
+          this.forget(earlier.id);
           this.options.log('info', `Other computers: replaced the earlier pairing with ${earlier.address}, made for its old key`);
         }
         this.links.get(computer.id)?.link.stop();
@@ -384,21 +383,36 @@ export class ComputerHub {
     return this.agentAccess.get('out', id).level;
   }
 
-  /** Agents here start sessions in this project (its folder here) on that computer without a card. */
-  startAllowed(id: string, root: string): boolean {
-    return this.startAllows.has(id, root);
+  /**
+   * Agents here start sessions in this project (its folder here) on that computer without a card, while it matches the
+   * same project there (`projectId`, its id there) that you allowed. Only for a computer that is still paired.
+   */
+  startAllowed(id: string, root: string, projectId: string): boolean {
+    return this.store.list().some((c) => c.id === id) && this.startAllows.has(id, root, projectId);
   }
 
-  /** Always allow on a start card: later starts in this project on that computer go without one. */
-  allowStarts(id: string, root: string, name: string): void {
-    if (!this.store.list().some((c) => c.id === id)) return;
-    this.startAllows.add(id, root, name);
+  /** Always allow on a start card: later starts in this project on that computer go without one, into that project there. */
+  allowStarts(id: string, root: string, projectId: string, name: string): void {
+    const computer = this.store.list().find((c) => c.id === id);
+    if (!computer) {
+      this.options.log('info', `Other computers: Always allow for ${root} not kept: that computer is no longer paired`);
+      return;
+    }
+    this.startAllows.add(id, root, projectId, name);
+    this.options.log('info', `Other computers: agents here start sessions in ${root} on ${id} without asking (Always allow)`);
     this.changed();
   }
 
   /** Takes an Always allow back (Settings › Remote): the next start there asks again. */
   askStartsAgain(id: string, root: string): void {
-    if (this.startAllows.remove(id, root)) this.changed();
+    if (!this.startAllows.remove(id, root)) return;
+    this.options.log('info', `Other computers: starts in ${root} on ${id} ask again`);
+    this.changed();
+  }
+
+  /** The project was removed here: its Always allow goes on every computer, so adding the folder again asks again. */
+  forgetProject(root: string): void {
+    if (this.startAllows.forgetRoot(root)) this.changed();
   }
 
   /** Asks every connected computer again what it allows (Settings › Remote opened): the other side may have changed it. */

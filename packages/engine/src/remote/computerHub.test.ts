@@ -476,6 +476,21 @@ describe('Other computers', () => {
     expect(status.computers[0]).toMatchObject({ address: b.address, state: 'connected' });
   });
 
+  it('drops Always allow for agents\' starts when the earlier pairing is replaced', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const first = (await a.until((s) => s.computers[0]?.state === 'connected')).computers[0]!.id;
+    a.hub.allowStarts(first, '/work/app', 'p-app', 'app');
+    expect(a.hub.startAllowed(first, '/work/app', 'p-app')).toBe(true);
+    b.newKey();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers.length === 1 && s.computers[0]!.id !== first);
+    expect(a.db.prepare('SELECT COUNT(*) AS n FROM remote_start_allows').get()).toEqual({ n: 0 });
+  });
+
   it('keeps a computer at another address when one is paired', async () => {
     const b = await otherComputer();
     const c = await otherComputer('Office Mac');
@@ -593,5 +608,49 @@ describe('the same address', () => {
     expect(sameAddress('https://mac.example.com', 'https://other.example.com')).toBe(false);
     expect(sameAddress('http://127.0.0.1:4000', 'http://127.0.0.1:4001')).toBe(false);
     expect(sameAddress('not a url', 'not a url')).toBe(true);
+  });
+});
+
+describe('Always allow for agents\' starts on another computer', () => {
+  function paired() {
+    const db = tempDb();
+    const computer = new ComputerStore(db).add({ name: 'mystic', enginePublicKey: generateKeyPair().publicKey, address: 'https://127.0.0.1:1', deviceId: 'd1' });
+    const a = thisComputer(db);
+    return { ...a, id: computer.id };
+  }
+
+  it('keeps it for a paired computer only, lists it in the status, and takes it back', () => {
+    const { hub, id, statuses } = paired();
+    hub.allowStarts('not-paired', '/work/app', 'p-app', 'app');
+    expect(hub.startAllowed('not-paired', '/work/app', 'p-app')).toBe(false);
+    expect(statuses).toHaveLength(0);
+    hub.allowStarts(id, '/work/app', 'p-app', 'app');
+    expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(true);
+    expect(hub.startAllowed(id, '/work/app', 'p-other')).toBe(false);
+    expect(hub.startAllowed(id, '/work/site', 'p-app')).toBe(false);
+    expect(statuses.at(-1)!.computers[0]!.startsAllowed).toEqual([{ root: '/work/app', name: 'app' }]);
+    hub.askStartsAgain(id, '/work/app');
+    expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(false);
+    expect(statuses.at(-1)!.computers[0]!.startsAllowed).toEqual([]);
+  });
+
+  it('holds only while the computer is still paired', () => {
+    const { hub, id, db } = paired();
+    hub.allowStarts(id, '/work/app', 'p-app', 'app');
+    // A path that removes the pairing without Forget leaves the row, which then counts for nothing.
+    db.prepare('DELETE FROM remote_computers WHERE id = ?').run(id);
+    expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(false);
+  });
+
+  it('drops it when the computer is forgotten, and when the project is removed here', () => {
+    const { hub, id, db } = paired();
+    hub.allowStarts(id, '/work/app', 'p-app', 'app');
+    hub.allowStarts(id, '/work/site', 'p-site', 'site');
+    hub.forgetProject('/work/site');
+    expect(hub.startAllowed(id, '/work/site', 'p-site')).toBe(false);
+    expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(true);
+    hub.forget(id);
+    expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(false);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM remote_start_allows').get()).toEqual({ n: 0 });
   });
 });
