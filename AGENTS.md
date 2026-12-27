@@ -52,6 +52,7 @@ npm run dev:remote   # the remote app at http://localhost:5199/remote/ (start th
 npm run website:dev  # the website and docs with hot reload
 npm run website:build          # build the website; fails on a broken internal link
 npm run website:screenshots    # retake the website's screenshots in a made-up demo home folder
+npm run website:clips          # record the features page's clips the same way (needs ffmpeg)
 npm run chaos -- --phase repro # chaos testing in a sandbox (macOS; docs/chaos-testing.md)
 npm run dist         # package the app for this OS: Seshboard.app and a .dmg, the Windows installer, or the Linux AppImage, .deb and .rpm
 ```

@@ -1,0 +1,20 @@
+---
+/** Starlight's docs sidebar. In the phone menu the site's links come first; from 50rem up they are in the header. */
+import Default from '@astrojs/starlight/components/Sidebar.astro';
+import SiteLinks from '../SiteLinks.astro';
+---
+
+<div class="sb-menu-links"><SiteLinks layout="menu" /></div>
+<Default />
+
+<style>
+  .sb-menu-links {
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--sb-border);
+  }
+  @media (min-width: 50rem) {
+    .sb-menu-links {
+      display: none;
+    }
+  }
+</style>

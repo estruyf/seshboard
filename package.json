@@ -29,6 +29,7 @@
     "website:dev": "npm run build -w @seshboard/remote && npm run dev -w @seshboard/website",
     "website:build": "npm run build -w @seshboard/remote && npm run build -w @seshboard/website",
     "website:screenshots": "node --run build && node scripts/website-screenshots.ts",
+    "website:clips": "node --run build && node scripts/website-screenshots.ts --clips",
     "chaos": "node --run build && node scripts/chaos/run.ts",
     "chaos:round": "node --run build && node scripts/chaos/round.ts",
     "dist": "npm run dist -w @seshboard/desktop",
