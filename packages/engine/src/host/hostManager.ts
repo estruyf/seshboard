@@ -40,6 +40,7 @@ import {
   ELICITATION_TOOL,
   type ElicitationCard,
   type SessionStartAsk,
+  type SessionStartAnswer,
 } from '@seshboard/protocol';
 import { clipJson } from '../claude/transcript.ts';
 import type { RawSessionMessage } from '../claude/transcript.ts';
@@ -1761,10 +1762,16 @@ export class HostManager {
 
   /**
    * The session asks to start another (start_session on its `seshboard` server): asks in its permission card, with
-   * Allow and Deny only. True when you allowed it.
+   * Allow and Deny, and Always allow for a start on another computer (`offerAlways`). True when you allowed it,
+   * `always` only when the card showed Always allow and you picked it.
    */
-  askStart(sessionId: string, ask: SessionStartAsk): Promise<boolean> {
-    return this.askOwn(sessionId, `${SESSION_TOOL_PREFIX}start_session`, { ...ask }, { ...sessionStartPromptText(this.asker(sessionId), ask), sessionAllow: false });
+  async askStart(sessionId: string, ask: SessionStartAsk): Promise<SessionStartAnswer> {
+    // Set by `respond` when you allow; TypeScript can't see the callback's assignment, hence the cast below.
+    let answer: BrowserAnswer = 'deny';
+    const { offerAlways: _offer, ...input } = ask;
+    const text = sessionStartPromptText(this.asker(sessionId), ask);
+    const allowed = await this.askOwn(sessionId, `${SESSION_TOOL_PREFIX}start_session`, input, { ...text, sessionAllow: false, answer: (picked) => (answer = picked) });
+    return allowed && text.alwaysLabel !== null && (answer as BrowserAnswer) === 'always' ? 'always' : allowed;
   }
 
   /**

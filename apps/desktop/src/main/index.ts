@@ -7207,7 +7207,13 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"][data-agents-off]')`, 5_000))) return 'the row does not keep Read, greyed, with agents across computers off';
     await click('[data-remote-agents-switch]');
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]:not([data-agents-off])')`, 5_000))) return 'the row did not show Read plainly again with the switch on';
-    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off kept Read greyed and on again plain`;
+    // Always allow on a start card: the row lists the project, and a click asks again next time.
+    engine.send({ type: 'smokeAllowStart', root: '/smoke/always-allow', name: 'Smoke project' });
+    const allowed = `${row} [data-computer-starts-allowed] [data-computer-start-allowed]`;
+    if (!(await waitInPage(win, `document.querySelector('${allowed}')?.innerText.includes('Smoke project')`, 5_000))) return 'the row does not list the project agents start in without asking';
+    await click(allowed);
+    if (!(await waitInPage(win, `!document.querySelector('${row} [data-computer-starts-allowed]')`, 5_000))) return 'a click on the project did not take it off the row';
+    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off kept Read greyed and on again plain, Starts without asking listed the project and a click took it back`;
   })();
   // Clean up: back to Start, the computer removed.
   await click(`${row} [data-computer-agents]`);
@@ -22673,7 +22679,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
   await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 60_000 });
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });
-  await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
+  await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off, Starts without asking', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });
   await step('other computers: a schedule’s approval card of a session there shows whole, and Save answers it', () => runRemoteApprovalStep(win), { timeoutMs: 60_000 });
   await step('computers list: a row per computer, the summary, Show all and the rail’s mark, keys', () => runComputersStripStep(win), { timeoutMs: 75_000 });

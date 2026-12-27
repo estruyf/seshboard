@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isSessionUpdate, parseAgentMessage, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, RpcError, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type ProfileDefaults, type ProjectDefaults, type RemoteAgentPolicy, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { isSessionUpdate, parseAgentMessage, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, RpcError, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type ProfileDefaults, type ProjectDefaults, type RemoteAgentPolicy, type SessionStartAnswer, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { Orchestrator, type OrchestratorDeps } from './orchestrator.ts';
 import { OrchestratorBridge } from './orchestratorBridge.ts';
@@ -39,7 +39,7 @@ function setup(overrides: Partial<OrchestratorDeps> = {}) {
   const sent: Array<{ sessionId: string; text: string }> = [];
   const parents = new Map<string, string>();
   const asks: Array<{ sessionId: string; ask: SessionStartAsk }> = [];
-  let answer = true;
+  let answer: SessionStartAnswer = true;
   const status = new Map<string, WorkerStatus>();
   let defaults = {} as ProjectDefaults;
   const profileDefaults = new Map<string, ProfileDefaults>();
@@ -70,7 +70,7 @@ function setup(overrides: Partial<OrchestratorDeps> = {}) {
   };
   const orchestrator = new Orchestrator(deps);
   orchestrator.mark('orc', ROOT);
-  return { orchestrator, deps, links, store, started, queued, sent, parents, asks, answer: (value: boolean) => (answer = value), status, changes: () => changes, setDefaults: (d: Partial<ProjectDefaults>) => (defaults = d as ProjectDefaults), setProfileDefaults: (id: string, d: Partial<ProfileDefaults>) => void profileDefaults.set(id, d as ProfileDefaults) };
+  return { orchestrator, deps, links, store, started, queued, sent, parents, asks, answer: (value: SessionStartAnswer) => (answer = value), status, changes: () => changes, setDefaults: (d: Partial<ProjectDefaults>) => (defaults = d as ProjectDefaults), setProfileDefaults: (id: string, d: Partial<ProfileDefaults>) => void profileDefaults.set(id, d as ProfileDefaults) };
 }
 
 describe('Orchestrator: start_session', () => {
@@ -579,6 +579,107 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(calls.map((c) => c.method)).toEqual(['projects.list']);
     answer(true);
     expect(await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' })).toMatchObject({ error: true, text: expect.stringContaining('could not start on mystic: UNAVAILABLE') });
+  });
+
+  /** start_session's own start: the one Always allow covers. */
+  const OWN = { allows: true };
+
+  /** Always allow, as the hub keeps it: per computer id, project folder here and project id there. */
+  function allowStore() {
+    const allows = new Map<string, string>();
+    const names = new Map<string, string>();
+    const add = (id: string, root: string, projectId: string, name: string) => {
+      allows.set(`${id} ${root}`, projectId);
+      names.set(`${id} ${root}`, name);
+    };
+    return { allows, names, startAllows: { has: (id: string, root: string, projectId: string) => allows.get(`${id} ${root}`) === projectId, add } };
+  }
+
+  it('remembers Always allow per computer and project, then starts there without a card; a clone still asks', async () => {
+    const { computers, calls, localProject } = remote();
+    const { allows, names, startAllows } = allowStore();
+    const store = startAllows;
+    const { orchestrator, asks, answer } = setup({ computers, localProject, startAllows: store });
+    answer('always');
+    const first = await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' }, OWN);
+    expect(asks[0]!.ask).toMatchObject({ computer: 'mystic', project: 'Work app', offerAlways: true });
+    expect(first.text).toMatch(/^The user allowed it\. Started "A" on mystic/);
+    expect([...allows]).toEqual([[`c1 ${ROOT}`, '0000000000000a02']]);
+    expect(names.get(`c1 ${ROOT}`)).toBe('Work app');
+    answer(false);
+    const second = await orchestrator.startChild('plain', { title: 'B', prompt: 'b', computer: 'mystic' }, OWN);
+    expect(asks).toHaveLength(1);
+    expect(second.text).toMatch(/^The user picked Always allow for this project there, so no card asked\. Started "B" on mystic/);
+    expect(calls.filter((c) => c.method === 'session.create')).toHaveLength(2);
+    // Not there yet: the clone card asks again, and offers no Always allow.
+    const cloning = remote({ projects: { projects: [] } });
+    const other = setup({ computers: cloning.computers, localProject: cloning.localProject, startAllows: store });
+    await other.orchestrator.startChild('plain', { title: 'C', prompt: 'c', computer: 'mystic' }, OWN);
+    expect(other.asks).toHaveLength(1);
+    expect(other.asks[0]!.ask.offerAlways).toBeUndefined();
+  });
+
+  it('keeps nothing on a plain Allow, and asks for another computer or project', async () => {
+    const { computers, localProject } = remote();
+    const { allows, startAllows } = allowStore();
+    const { orchestrator, asks } = setup({ computers, localProject, startAllows });
+    await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' }, OWN);
+    expect(allows.size).toBe(0);
+    allows.set(`c2 ${ROOT}`, '0000000000000a02');
+    allows.set('c1 /somewhere/else', '0000000000000a02');
+    await orchestrator.startChild('plain', { title: 'B', prompt: 'b', computer: 'mystic' }, OWN);
+    expect(asks).toHaveLength(2);
+  });
+
+  it('asks again, offering Always allow, when this project matches another project there than the one allowed', async () => {
+    // A second checkout of the repository there, listed first: the match moved from the one allowed.
+    const moved = remote({ projects: { projects: [{ id: '0000000000000a07', name: 'scratch copy', repo: 'me/app' }, ...PROJECTS.projects] } });
+    const { allows, startAllows } = allowStore();
+    allows.set(`c1 ${ROOT}`, '0000000000000a02');
+    const { orchestrator, asks, answer } = setup({ computers: moved.computers, localProject: moved.localProject, startAllows });
+    answer('always');
+    await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' }, OWN);
+    expect(asks).toHaveLength(1);
+    expect(asks[0]!.ask).toMatchObject({ project: 'scratch copy', offerAlways: true });
+    expect(allows.get(`c1 ${ROOT}`)).toBe('0000000000000a07');
+  });
+
+  it('leaves a companion to its own rules: its card offers no Always allow, and an allow from a session\'s card does not skip it', async () => {
+    const { computers, localProject } = remote();
+    const { allows, names, startAllows } = allowStore();
+    allows.set('c1 /work/app', '0000000000000a02');
+    const { orchestrator, asks, answer } = setup({ computers, localProject, startAllows });
+    answer('always');
+    await orchestrator.startOnFor('nova-chat', '/work/app', { title: 'Win fix', prompt: 'Go.', agent: null, model: null, workspace: null, computer: 'mystic' }, true);
+    expect(asks).toHaveLength(1);
+    expect(asks[0]!.ask.offerAlways).toBeUndefined();
+    // Always on the companion's card keeps nothing.
+    expect(names.size).toBe(0);
+    // hand_off's start (no `allows`) asks the same way, and so would any new caller.
+    allows.set(`c1 ${ROOT}`, '0000000000000a02');
+    await orchestrator.startChild('plain', { title: 'Handed', prompt: 'p', computer: 'mystic' });
+    expect(asks).toHaveLength(2);
+    expect(asks[1]!.ask.offerAlways).toBeUndefined();
+  });
+
+  it('says no card asked when an always-allowed start fails there', async () => {
+    const failing = remote({ fail: 'session.create' });
+    const { allows, startAllows } = allowStore();
+    allows.set(`c1 ${ROOT}`, '0000000000000a02');
+    const { orchestrator, asks } = setup({ computers: failing.computers, localProject: failing.localProject, startAllows });
+    const result = await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' }, OWN);
+    expect(asks).toHaveLength(0);
+    expect(result).toMatchObject({ error: true, text: expect.stringMatching(/^No card asked \(Always allow\), but "A" could not start on mystic/) });
+  });
+
+  it('still refuses before the card when agents here may not start there, Always allow or not', async () => {
+    const { computers, localProject } = remote();
+    const { allows, startAllows } = allowStore();
+    allows.set(`c1 ${ROOT}`, '0000000000000a02');
+    const { orchestrator, asks } = setup({ computers, localProject, startAllows, agentsOut: () => ({ enabled: true, level: 'off', projects: 'all', modeCap: 'acceptEdits' }) });
+    const result = await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' });
+    expect(result.error).toBe(true);
+    expect(asks).toHaveLength(0);
   });
 
   it('nests the new session under the asking one here, by its row id', async () => {

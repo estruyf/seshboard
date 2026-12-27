@@ -32,6 +32,7 @@ import { peerLine } from './peerLine.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
+import { StartAllows } from './startAllows.ts';
 import { RemoteReadState } from './remoteReadState.ts';
 import type { CantSend } from './remoteView.ts';
 import { CLOSE } from './remoteServer.ts';
@@ -67,6 +68,8 @@ export class ComputerHub {
   private readonly store: ComputerStore;
   /** What agents here may do on each computer (#419, `agent_access`, direction `out`). */
   private readonly agentAccess: AgentAccess;
+  /** Where agents here start sessions on each computer without a card (Always allow, `remote_start_allows`). */
+  private readonly startAllows: StartAllows;
   private readonly dial: Dial;
   private readonly links = new Map<string, LinkEntry>();
   /** Which of their sessions are unread here, on top of what each computer says (`RemoteReadState`). */
@@ -79,6 +82,7 @@ export class ComputerHub {
   constructor(private readonly options: ComputerHubOptions) {
     this.store = new ComputerStore(options.db, options.now);
     this.agentAccess = new AgentAccess(options.db);
+    this.startAllows = new StartAllows(options.db, options.now);
     this.dial = options.dial ?? dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
   }
 
@@ -151,9 +155,8 @@ export class ComputerHub {
         // against this network's address. The same address with another key is that computer: it replaces the old one.
         for (const earlier of this.store.list()) {
           if (earlier.id === computer.id || !sameAddress(earlier.address, link.address)) continue;
-          this.links.get(earlier.id)?.link.stop();
-          this.links.delete(earlier.id);
-          this.store.remove(earlier.id);
+          // As Forget does: what was kept for the old entry (agents' access, Always allow, read state) goes with it.
+          this.forget(earlier.id);
           this.log('info', `Other computers: replaced the earlier pairing with ${earlier.address}, made for its old key`);
         }
         this.links.get(computer.id)?.link.stop();
@@ -198,6 +201,7 @@ export class ComputerHub {
     this.links.get(id)?.link.stop();
     this.links.delete(id);
     this.agentAccess.remove('out', id);
+    this.startAllows.forget(id);
     this.readState.forget(id);
     if (this.store.remove(id)) this.changed();
   }
@@ -375,7 +379,7 @@ export class ComputerHub {
     const entry = this.links.get(computer.id);
     const state = entry?.state ?? { kind: 'connecting' as const };
     const name = shownName(computer);
-    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, agents: this.agentAccess.get('out', computer.id).level, mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
+    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, agents: this.agentAccess.get('out', computer.id).level, startsAllowed: this.startAllows.list(computer.id), mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
     switch (state.kind) {
       case 'connected':
         return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, lastSeen: null, peer: entry?.peer ?? null };
@@ -391,6 +395,39 @@ export class ComputerHub {
   /** What agents here may do on a paired computer, by this computer's own setting (`agent_access` `out`). */
   outLevel(id: string): AgentLevel {
     return this.agentAccess.get('out', id).level;
+  }
+
+  /**
+   * Agents here start sessions in this project (its folder here) on that computer without a card, while it matches the
+   * same project there (`projectId`, its id there) that you allowed. Only for a computer that is still paired.
+   */
+  startAllowed(id: string, root: string, projectId: string): boolean {
+    return this.store.list().some((c) => c.id === id) && this.startAllows.has(id, root, projectId);
+  }
+
+  /** Always allow on a start card: later starts in this project on that computer go without one, into that project there. */
+  allowStarts(id: string, root: string, projectId: string, name: string): void {
+    const computer = this.store.list().find((c) => c.id === id);
+    if (!computer) {
+      this.log('info', `Other computers: Always allow for ${root} not kept: that computer is no longer paired`);
+      return;
+    }
+    // The name comes from that computer: a long one is cut, as Settings shows it on one line.
+    this.startAllows.add(id, root, projectId, name.slice(0, 200));
+    this.log('info', `Other computers: agents here start sessions in ${root} on ${id} without asking (Always allow)`);
+    this.changed();
+  }
+
+  /** Takes an Always allow back (Settings › Remote): the next start there asks again. */
+  askStartsAgain(id: string, root: string): void {
+    if (!this.startAllows.remove(id, root)) return;
+    this.log('info', `Other computers: starts in ${root} on ${id} ask again`);
+    this.changed();
+  }
+
+  /** The project was removed here: its Always allow goes on every computer, so adding the folder again asks again. */
+  forgetProject(root: string): void {
+    if (this.startAllows.forgetRoot(root)) this.changed();
   }
 
   /** Asks every connected computer again what it allows (Settings › Remote opened): the other side may have changed it. */
