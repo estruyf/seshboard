@@ -7967,7 +7967,7 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "document.querySelector('[data-page-other-port]')", 3_000))) return 'no toast says the page is on another port here';
     if (!(await loaded('Rate limits'))) return 'the page of the other computer’s dev server did not load';
     await shot(win, 'computers-dev-server.png');
-    await js("document.querySelector('[data-remote-session] [data-web-preview] [data-browser-new-tab]')?.click()");
+    await click('[data-remote-session] [data-web-preview] [data-browser-new-tab]');
     if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview-offer]')?.innerText.includes('npm run docs')", 8_000))) return 'an empty tab of a remote session does not list its dev server';
     await shot(win, 'computers-dev-server-offer.png');
     // The link opened its port here: it can be closed again, and a click on the server opens another.
@@ -7977,6 +7977,11 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
     await click('[data-remote-session] [data-web-preview-offer]');
     if (!(await waitInPage(win, `!document.querySelector('[data-remote-session] [data-web-preview-empty]') && (${page}).includes('localhost')`, 10_000))) return 'the dev server in an empty tab did not open';
     if (!(await loaded('Home'))) return 'the dev server opened from an empty tab did not load';
+    // Its ports here close again, so none stay open after the step.
+    await click('[data-remote-session] [data-web-preview] [data-browser-new-tab]');
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview-close-ports]')", 8_000))) return 'an empty tab does not offer to close the ports the dev server opened';
+    await click('[data-remote-session] [data-web-preview-close-ports]');
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-session] [data-web-preview-close-ports]')", 5_000))) return 'the ports of a remote session here did not close at the end';
     await click('[data-remote-session] [data-web-preview-close]');
     if (!(await waitInPage(win, "!document.querySelector('[data-remote-session] [data-web-preview]')", 3_000))) return 'the browser of a remote session did not close after the dev server';
   } finally {
