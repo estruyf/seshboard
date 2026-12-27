@@ -1976,7 +1976,7 @@ export function createEngine(options: EngineOptions): Engine {
         appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text })}\n`);
         return;
       }
-      await hosts.send({ sessionId, text, attachments: [], fork: false, mode });
+      await hosts.send({ sessionId, text, attachments: [], fork: false, mode, agent: true });
       sessions.wake(sessionId);
     },
     changed: orchestratorsChanged,

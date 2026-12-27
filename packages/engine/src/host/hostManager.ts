@@ -506,15 +506,20 @@ export class HostManager {
    * Claude to read at its next step, `now` stops the turn first (and any message waiting in the queue stays queued).
    * A fork, or an idle session, just sends. `person`: you wrote it (the message box, a phone, a paired computer), so
    * Claude may answer it while it works; what an agent, a companion, a trigger or a pipeline sends never sets it.
+   * `agent` with `steer`: an agent's message that must not wait for the turn (`SessionHost.steer`).
    */
-  async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; fork: boolean; mode?: SendMode; person?: boolean }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
+  async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; fork: boolean; mode?: SendMode; person?: boolean; agent?: boolean }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
     if (!params.fork) await this.deps.ensureFolder?.(params.sessionId);
     if (!params.fork) await this.refreshSystem(params.sessionId);
     const [host] = await Promise.all([this.ensureHost(params.sessionId, params.fork, 'This session is open in another Claude Code window. Fork it to continue here.'), this.deps.links?.warm(params.text)]);
     const mode = params.mode ?? 'queue';
     let messageUuid: string;
     let queued = false;
-    if (!params.fork && host.busy && mode === 'queue') {
+    if (!params.fork && params.agent && mode === 'steer') {
+      const steered = host.steer(params.text, params.attachments);
+      messageUuid = steered.id;
+      queued = steered.queued;
+    } else if (!params.fork && host.busy && mode === 'queue') {
       messageUuid = host.enqueue(params.text, params.attachments, params.person);
       queued = true;
     } else if (!params.fork && host.busy && mode === 'now') {

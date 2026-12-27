@@ -668,6 +668,23 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it('keeps an agent’s steer in Up next at a usage limit, where a turn would fail, and sends it once the limit is cleared', async () => {
+    let limited = false;
+    const t = setup({ limits: { of: (profileId) => (limited ? { profileId, kind: null, resetsAt: null, since: 0, message: null, sessionIds: [] } : null), hit: () => {}, ok: () => {} } });
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    limited = true;
+    const sent = await t.manager.send({ sessionId: id, text: 'Session update', attachments: [], fork: false, mode: 'steer', agent: true });
+    expect(sent.queued).toBe(true);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(t.queries[0]!.received.map((r) => r.text)).toEqual(['hello']);
+    limited = false;
+    t.manager.limitChanged('default');
+    await until(() => t.queries[0]!.received.length === 2);
+    expect(t.queries[0]!.received.at(-1)!.text).toBe('Session update');
+    t.manager.closeAll();
+  });
+
   it('writes linked sessions\' briefs as each message goes to Claude Code, a queued one when it goes', async () => {
     let version = 1;
     const warmed: string[] = [];
@@ -1319,6 +1336,43 @@ describe('HostManager', () => {
       expect(queue(t, id)).toEqual([]);
       expect(inTranscript(t, 'Use tabs')).toBe(true);
       expect(t.queries[0]!.interrupts).toBe(0);
+      t.manager.closeAll();
+    });
+
+    // An agent's steer (a Session update) goes now, but never ahead of Send now, past a limit, or through a hold you set.
+    const report = (t: ReturnType<typeof setup>, id: string, text: string) => t.manager.send({ sessionId: id, text, attachments: [], fork: false, mode: 'steer', agent: true });
+
+    it('steers an agent’s message while Claude works, and leaves a held Up next held', async () => {
+      const t = setup();
+      const id = await busy(t);
+      await send(t, id, 'later');
+      await t.manager.interrupt(id);
+      await until(() => lastState(t.infos, id) === 'idle');
+      expect((await report(t, id, 'Session update')).queued).toBe(false);
+      await until(() => t.queries[0]!.received.some((r) => r.text === 'Session update') && lastState(t.infos, id) === 'idle');
+      await new Promise((r) => setTimeout(r, 30));
+      expect(t.infos.filter((i) => i.sessionId === id).at(-1)!.queueHold).toBe('stopped');
+      expect(t.queries[0]!.received.map((r) => r.text)).not.toContain('later');
+      t.manager.closeAll();
+    });
+
+    it('puts an agent’s steer behind Send now, which gets the next turn', async () => {
+      const t = setup();
+      const id = await busy(t);
+      const query = t.queries[0]!;
+      let release!: () => void;
+      query.interrupt = async () => {
+        query.interrupts++;
+        await new Promise<void>((resolve) => (release = resolve));
+      };
+      const now = send(t, id, 'Do this now', 'now');
+      await until(() => query.interrupts === 1);
+      expect((await report(t, id, 'Session update')).queued).toBe(true);
+      release();
+      await now;
+      await until(() => query.received.some((r) => r.text === 'Session update'));
+      const order = query.received.map((r) => r.text);
+      expect(order.indexOf('Do this now')).toBeLessThan(order.indexOf('Session update'));
       t.manager.closeAll();
     });
 
