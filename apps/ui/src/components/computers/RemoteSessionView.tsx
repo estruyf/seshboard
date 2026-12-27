@@ -30,6 +30,7 @@ import { VisualHostContext, type VisualHost } from '../transcript/visualHost.ts'
 import { usingLabel } from '../transcript/workingLabel.ts';
 import { openPageThere } from './localPageThere.ts';
 import { useServersThere } from './useServersThere.ts';
+import { linkTarget } from './linkTarget.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { AskPanel } from '../ask/AskPanel.tsx';
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
@@ -579,16 +580,17 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // A web link in the conversation opens in this session's browser, here. A localhost link is on that computer: its
   // server opens on this one first, for the system browser too (⌘-click, or the browser off).
   const openThere = useStableCallback((url: string, show: (url: string) => void) => openPageThere({ client, computer, sessionId: session.id }, url, show));
+  // A click and a middle click (`onAuxClick`) both: a middle click would open this computer's own localhost.
   const openLink = (event: ReactMouseEvent<HTMLElement>) => {
-    if (event.defaultPrevented || event.button !== 0) return;
+    const target = linkTarget(event, modKey(event), browserOn);
+    if (!target) return;
     const href = (event.target as HTMLElement).closest('a[href]')?.getAttribute('href') ?? '';
-    const outside = !browserOn || modKey(event) || event.shiftKey || event.altKey;
-    if (openThere(href, (url) => (outside ? void window.open(url, '_blank') : useWebPreview.getState().open(rowId, url)))) event.preventDefault();
-    else if (browserOn) openLinkInBrowser(event, rowId);
+    if (openThere(href, (url) => (target === 'outside' ? void window.open(url, '_blank') : useWebPreview.getState().open(rowId, url)))) event.preventDefault();
+    else if (target === 'here') openLinkInBrowser(event, rowId);
   };
-  // In reading mode and a companion's thread links go to the system browser; a localhost one is still on that computer.
+  // In reading mode, a companion's thread and the Ask panel links go to the system browser; a localhost one is still on that computer.
   const openLinkOutside = (event: ReactMouseEvent<HTMLElement>) => {
-    if (event.defaultPrevented || event.button !== 0) return;
+    if (!linkTarget(event, false, false)) return;
     const href = (event.target as HTMLElement).closest('a[href]')?.getAttribute('href') ?? '';
     if (openThere(href, (url) => void window.open(url, '_blank'))) event.preventDefault();
   };
@@ -657,6 +659,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     // The session's browser is on this computer, under the row's id, as a click on a link opens it.
     onOpenInBrowser: (url) => {
       const show = (page: string) => useWebPreview.getState().open(rowId, page);
+      if (!openThere(url, show)) show(url);
+    },
+    onOpenOutside: (url) => {
+      const show = (page: string) => void window.open(page, '_blank');
       if (!openThere(url, show)) show(url);
     },
   });
@@ -960,6 +966,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           onContextMenu={remember.handlers.onContextMenu}
           onKeyDown={(event) => inDetailed && threadStepKey(event, detailed!.roots, detailed!.root, detailed!.openThread)}
           onClick={openLink}
+          onAuxClick={openLink}
           role="region"
           aria-label="Conversation"
           className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto ${detailed ? COMPANION_SCROLL : ''}`}
@@ -1040,7 +1047,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         {inDetailed && loaded && detailed!.showChat && <NewsPill scroller={scroller} rowPlace={rowPlace} room={find.query === null ? 0 : FIND_ROOM} />}
         </div>
         {remember.overlay}
-        {readingReply && createPortal(<div className="contents" onClick={openLinkOutside}><ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected ? askBackend : null, newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }) }} /></div>, document.body)}
+        {readingReply && createPortal(<div className="contents" onClick={openLinkOutside} onAuxClick={openLinkOutside}><ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected ? askBackend : null, newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }) }} /></div>, document.body)}
 
         <div className="relative mx-auto grid w-full max-w-4xl shrink-0 grid-cols-[minmax(0,1fr)] gap-2 px-6 pb-3 @max-[860px]:px-4" data-composer-area>
           <div className="composer-fade absolute inset-x-0 bottom-full" aria-hidden data-composer-fade />
@@ -1108,14 +1115,14 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         </div>
         {!conversationHidden && detailed?.pane && (
           <RemoteCardHandlers client={client} computerId={id} companionId={companion!.id}>
-            <div className="contents" onClick={openLinkOutside}>
+            <div className="contents" onClick={openLinkOutside} onAuxClick={openLinkOutside}>
               {detailed.pane}
             </div>
           </RemoteCardHandlers>
         )}
         {!conversationHidden && detailed?.view && (
           <RemoteCardHandlers client={client} computerId={id} companionId={companion!.id}>
-            <div className="contents" onClick={openLinkOutside}>
+            <div className="contents" onClick={openLinkOutside} onAuxClick={openLinkOutside}>
               {detailed.view}
             </div>
           </RemoteCardHandlers>
@@ -1143,6 +1150,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           />
         )}
         {right.tab === 'ask' && (
+          <div className="contents" onClick={openLinkOutside} onAuxClick={openLinkOutside}>
           <AskPanel
             sessionId={rowId}
             state={ask}
@@ -1159,6 +1167,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             onClose={() => closeAsk(rowId)}
             disabledReason={connected ? null : `${name} is not connected`}
           />
+          </div>
         )}
         {/* Its pages run on this computer (webPreviewPages.ts), kept under the row's id, so they stay while another tab is in front. */}
         {right.tab === 'web' && web && <WebPreviewPanel sessionId={rowId} web={web} offers={offers} width={panelWidth} onWidth={setRightWidth} />}
