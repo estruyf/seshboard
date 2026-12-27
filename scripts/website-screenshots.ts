@@ -13,7 +13,7 @@
  * Usage: npm run website:screenshots [-- --only home,palette]   (--only takes the setup, then just those)
  *        npm run website:clips [-- --only search] [-- --scheme dark]   (the features page's clips: website-clips.ts)
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
@@ -27,7 +27,7 @@ import { createDemoWorld, Transcript, writePipelineDemo, type DemoWorld, type Pi
 import { BUILT_IN_PIPELINES } from '../packages/protocol/src/pipelines.ts';
 import { migrations } from '../packages/engine/src/db/migrations.ts';
 import { x25519 } from '@noble/curves/ed25519.js';
-import { CLIP_SIZE, recordClips } from './website-clips.ts';
+import { CLIP_SIZE, clipNames, recordClips } from './website-clips.ts';
 
 const root = join(import.meta.dirname, '..');
 const appDir = join(root, 'apps', 'desktop');
@@ -42,6 +42,16 @@ const only = onlyArg ? new Set(onlyArg.replace(/^--only=/, '').split(',')) : nul
 
 const schemeArg = process.argv.find((_, i) => process.argv[i - 1] === '--scheme');
 const schemes = (['dark', 'light'] as const).filter((scheme) => !schemeArg || scheme === schemeArg);
+
+// Nova is in the app from its start or not at all, so her clip gets a run of its own.
+if (clipsOnly) {
+  const wanted = clipNames.filter((name) => !only || only.has(name));
+  const parts = [wanted.filter((name) => name !== 'companions'), wanted.filter((name) => name === 'companions')].filter((part) => part.length);
+  if (parts.length > 1) {
+    const codes = parts.map((part) => spawnSync(process.execPath, [import.meta.filename, '--clips', '--only', part.join(','), ...(schemeArg ? ['--scheme', schemeArg] : [])], { stdio: 'inherit' }).status);
+    process.exit(codes.every((code) => code === 0) ? 0 : 1);
+  }
+}
 
 const realHome = homedir();
 const realUser = userInfo().username;
@@ -2466,7 +2476,9 @@ function demoUsage(world: DemoWorld): string {
     }
   };
   week('weekly_all', null, 58, 52, 71);
-  week('weekly_scoped', 'Opus', 80, 82, 97);
+  // Near the limit for the Usage pictures; a clip has no warning about it.
+  const opus = clipsOnly ? 34 : 82;
+  week('weekly_scoped', 'Opus', 80, opus, 97);
   // The 5-hour session over the last day: it fills while you work and comes back every five hours.
   for (let reset = sessionReset - 5 * 5 * HOUR; reset <= sessionReset; reset += 5 * HOUR) {
     const start = reset - 5 * HOUR;
@@ -2482,7 +2494,7 @@ function demoUsage(world: DemoWorld): string {
       profiles: [
         {
           configDir: join(home, '.claude'),
-          snapshot: { fetchedAt: now - 60_000, limits: [limit('session', 38, sessionReset), limit('weekly_all', 52, weeklyReset), limit('weekly_scoped', 82, weeklyReset, 'Opus')], extraUsage: null },
+          snapshot: { fetchedAt: now - 60_000, limits: [limit('session', 38, sessionReset), limit('weekly_all', 52, weeklyReset), limit('weekly_scoped', opus, weeklyReset, 'Opus')], extraUsage: null },
           history,
         },
         {
@@ -2892,6 +2904,12 @@ async function setUp(t: Tour): Promise<void> {
   await t.escape();
   await t.gone('[data-add-project-dialog]', 'the add project dialog did not close');
 
+  // A clip shows one feature: nothing pinned, queued, unsent or counted next to it.
+  if (clipsOnly) {
+    await t.home();
+    return dismissToasts(t);
+  }
+
   // Pin the session people come back to.
   await t.openSession('Refactor auth middleware');
   await t.command('pin', 'Pin');
@@ -2935,6 +2953,26 @@ async function setUp(t: Tour): Promise<void> {
   await dismissToasts(t);
 }
 
+/** The sessions the clips are about. The rest of the demo's history would only be more to look at. */
+function trimForClips(world: DemoWorld): void {
+  const { hero, working, needsYou } = world.sessions;
+  const keep = new Set([hero, working, needsYou, ...[CATCH_UP, LONG_REPLY, 'Write a getting started guide'].map((title) => world.history[title]!.id)]);
+  for (const path of transcripts(world.home).keys()) {
+    const id = /projects[\\/][^\\/]+[\\/]([^\\/]+)\.jsonl$/.exec(path)?.[1];
+    if (id && !keep.has(id)) rmSync(path);
+  }
+  // The project's action buttons and saved prompts.
+  rmSync(join(world.home, 'Developer', 'acme-store', '.seshboard.json'));
+}
+
+/** Shows the working session as one Seshboard runs, not one in a terminal (which has a notice about it); `false` undoes it. */
+async function runHere(t: Tour, on: boolean): Promise<void> {
+  const file = demoQueueHostFile(t.world);
+  writeFileSync(file, on ? JSON.stringify({ sessionId: t.world.sessions.working, cwd: join(t.world.home, 'Developer', 'payments-api') }) : 'null');
+  // The engine looks at the file every 200 ms.
+  await new Promise((resolve) => setTimeout(resolve, 600));
+}
+
 /** Toasts from the setup ("Added to the queue") would show in the pictures: hide the toast layer. */
 async function dismissToasts(t: Tour): Promise<void> {
   await t.page.evaluate(() => {
@@ -2951,6 +2989,7 @@ async function dismissToasts(t: Tour): Promise<void> {
 
 const world = createDemoWorld();
 extendWorld(world);
+if (clipsOnly) trimForClips(world);
 neutralShell(world.home);
 const claude = realClaude();
 if (claude) {
@@ -2980,7 +3019,8 @@ const electronPath = createRequire(join(appDir, 'package.json'))('electron') as 
 const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
 // The app's throwaway profile, named here so it can be removed once the app has exited.
 const profileDir = mkdtempSync(join(tmpdir(), 'seshboard-shots-profile-'));
-addCompanion(world, profileDir);
+// Nova only where she is the subject: her row and badges sit on top of the sidebar.
+if (!clipsOnly || only?.has('companions')) addCompanion(world, profileDir);
 const app = await _electron.launch({
   executablePath: electronPath,
   args: [appDir, `--force-device-scale-factor=${SCALE}`],
@@ -3000,7 +3040,7 @@ const app = await _electron.launch({
     SESHBOARD_STUB_CODEX: '1',
     SESHBOARD_STUB_AGY: '1',
     SESHBOARD_STUB_VIBE: '1',
-    SESHBOARD_SMOKE_MODS: JSON.stringify(modsSpec),
+    ...(clipsOnly ? {} : { SESHBOARD_SMOKE_MODS: JSON.stringify(modsSpec) }),
     SESHBOARD_GH: fakeGh(world.home),
     SESHBOARD_DEMO_USAGE: demoUsage(world),
     // No "Claude Code vX is available" in the pictures: the registry offers nothing newer.
@@ -3030,7 +3070,7 @@ try {
   for (const scheme of schemes) {
     await tour.setScheme(scheme);
     if (clipsOnly) {
-      if ((await recordClips(tour, { leaveOneToReview, openNewSession, openPipelineTree, withPipelineRun, githubOrigin }, only)).length) failed = true;
+      if ((await recordClips(tour, { leaveOneToReview, openNewSession, openPipelineTree, withPipelineRun, githubOrigin, runHere }, only)).length) failed = true;
       continue;
     }
     for (const screen of screens) {

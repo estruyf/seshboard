@@ -1,5 +1,5 @@
 ---
-/** The main features of lib/showcase.ts: links to each, the ones with a clip one under the other, the rest as cards. */
+/** The main features of lib/showcase.ts: the ones with a clip one under the other, the rest with a screenshot. */
 import { clipFeatures, shotFeatures } from '../lib/showcase.ts';
 import { pageCard } from '../lib/docsPages.ts';
 import Clip from './Clip.astro';
@@ -9,10 +9,6 @@ import Screenshot from './Screenshot.astro';
 const clips = await Promise.all(clipFeatures.map(async (feature) => ({ ...feature, ...{ href: (await pageCard(feature.page)).href } })));
 const shots = await Promise.all(shotFeatures.map(async (feature) => ({ ...feature, ...{ href: (await pageCard(feature.page)).href } })));
 ---
-
-<nav class="sb-show-links not-content" aria-label="Features with a clip">
-  {clips.map((feature) => <a href={`#${feature.id}`}>{feature.title}</a>)}
-</nav>
 
 {
   clips.map((feature, i) => (
@@ -42,26 +38,8 @@ const shots = await Promise.all(shotFeatures.map(async (feature) => ({ ...featur
 </section>
 
 <style>
-  .sb-show-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 1.5rem;
-  }
-  .sb-show-links a {
-    padding: 0.3rem 0.7rem;
-    border: 1px solid var(--sb-border);
-    border-radius: 999px;
-    font-size: var(--sb-text-meta);
-    color: var(--sb-muted);
-    text-decoration: none;
-  }
-  .sb-show-links a:hover {
-    border-color: var(--sb-overlay-border);
-    color: var(--sb-text);
-  }
   .sb-show {
-    margin-top: 4rem;
+    margin-top: 7rem;
   }
   .sb-show-text {
     margin-bottom: 1.25rem;
@@ -97,14 +75,12 @@ const shots = await Promise.all(shotFeatures.map(async (feature) => ({ ...featur
     text-decoration: underline;
   }
   .sb-show-more {
-    margin-top: 4.5rem;
-    padding-top: 3rem;
-    border-top: 1px solid var(--sb-border);
+    margin-top: 8rem;
   }
   .sb-show-more ul {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
-    gap: 2.5rem 1.5rem;
+    gap: 4rem 2.5rem;
     margin: 1.5rem 0 0;
     padding: 0;
     list-style: none;
@@ -130,21 +106,10 @@ const shots = await Promise.all(shotFeatures.map(async (feature) => ({ ...featur
   }
   @media (max-width: 40rem) {
     .sb-show {
-      margin-top: 2.75rem;
+      margin-top: 4rem;
     }
     h2 {
       font-size: var(--sb-text-hero);
-    }
-    /* One row to swipe, as for the groups further down. */
-    .sb-show-links {
-      flex-wrap: nowrap;
-      margin-inline: calc(-1 * var(--sl-content-pad-x, 1rem));
-      padding-inline: var(--sl-content-pad-x, 1rem);
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-    .sb-show-links a {
-      flex: none;
     }
   }
 </style>

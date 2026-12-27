@@ -9,7 +9,6 @@ sidebar:
 ---
 
 import FeatureIndex from '../../components/FeatureIndex.astro';
-import NewFeatures from '../../components/NewFeatures.astro';
 import Showcase from '../../components/Showcase.astro';
 
 The main features, each in a few seconds of the real app. Want everything? [Every feature](#every-feature) has its own page.
@@ -20,10 +19,4 @@ The main features, each in a few seconds of the real app. Want everything? [Ever
 
 Skim this list to find what you didn't know was there. To learn it step by step instead, start with [Install](/getting-started/install/) or one of the [guides](/guides/parallel-sessions/).
 
-<FeatureIndex skip={['Guides']}>
-
-### New lately
-
-<NewFeatures />
-
-</FeatureIndex>
+<FeatureIndex skip={['Guides']} />

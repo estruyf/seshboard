@@ -6,6 +6,8 @@
  * Run: npm run website:clips [-- --only search,split] [-- --scheme dark]. Needs ffmpeg on the PATH.
  *
  * A clip has a `setup` (not recorded), a `take` (recorded, 5 to 15 seconds) and a `reset` that leaves the app as it was.
+ * The app looks as it does after a new install, with only the sessions the clips need. Four clips also save a screenshot
+ * for the homepage (`still`, website/src/assets/screenshots/home-*.png).
  * The names must match the `clip` of the features in website/src/lib/showcase.ts (website/src/showcase.test.ts checks).
  */
 import { execFileSync } from 'node:child_process';
@@ -35,10 +37,17 @@ export interface ClipHelpers {
   withPipelineRun(t: Tour, take: (demo: PipelineDemo) => Promise<void>): Promise<void>;
   /** Makes acme-store's origin read as a GitHub repository, until the returned function runs. */
   githubOrigin(world: Tour['world']): () => void;
+  runHere(t: Tour, on: boolean): Promise<void>;
 }
 
 interface Clip {
   name: string;
+  /** The sidebar stays open: the clip uses it. Closed in the others, so the feature is all there is to look at. */
+  sidebar?: true;
+  /** The working session runs in Seshboard, not in a terminal. */
+  runsHere?: true;
+  /** Also a screenshot, for the homepage: of the opening frame or of how the clip ends. */
+  still?: { name: string; at: 'start' | 'end' };
   setup(t: Tour, h: ClipHelpers): Promise<void>;
   take(t: Tour, hand: Hand): Promise<void>;
   reset(t: Tour): Promise<void>;
@@ -201,6 +210,7 @@ const rowOf = async (t: Tour, title: string) => `[data-sidebar-state] [data-sess
 const clips: Clip[] = [
   {
     name: 'needs-you',
+    still: { name: 'home-needs-you', at: 'start' },
     async setup(t, h) {
       await t.home();
       await h.leaveOneToReview(t);
@@ -217,6 +227,7 @@ const clips: Clip[] = [
   },
   {
     name: 'catch-up',
+    still: { name: 'home-catch-up', at: 'end' },
     async setup(t) {
       await t.page.evaluate('window.seshboard.setPreferences({ catchUpSummaries: true })');
       await t.openSession(CATCH_UP);
@@ -240,6 +251,7 @@ const clips: Clip[] = [
   },
   {
     name: 'ask',
+    runsHere: true,
     async setup(t) {
       await t.openSession(WORKING);
     },
@@ -283,6 +295,9 @@ const clips: Clip[] = [
   },
   {
     name: 'split-view',
+    runsHere: true,
+    sidebar: true,
+    still: { name: 'home-split', at: 'end' },
     async setup(t) {
       await t.openSession(HERO);
     },
@@ -307,6 +322,7 @@ const clips: Clip[] = [
   },
   {
     name: 'changes',
+    still: { name: 'home-changes', at: 'end' },
     async setup(t, h) {
       restoreOrigin = h.githubOrigin(t.world);
       await t.openSession(HERO);
@@ -357,6 +373,7 @@ const clips: Clip[] = [
   },
   {
     name: 'pipelines',
+    sidebar: true,
     async setup() {},
     async take(t, hand) {
       const { parent, validate1 } = run!.sessions;
@@ -422,20 +439,43 @@ const clips: Clip[] = [
   },
 ];
 
+export const clipNames = clips.map((clip) => clip.name);
+
+async function showSidebar(t: Tour, open: boolean): Promise<void> {
+  const now = await t.page.locator('[data-sidebar-toggle]').first().getAttribute('data-sidebar-toggle');
+  if ((now === 'open') !== open) await t.click('[data-sidebar-toggle]');
+}
+
+/** A clip's screenshot, without the drawn pointer. */
+async function still(t: Tour, name: string): Promise<void> {
+  await t.page.addStyleTag({ content: '#clip-pointer { display: none; }' }).then(async (style) => {
+    // As the clip left it: a split pane fades when the pointer and the focus are gone.
+    await t.shot(name, { keepFocus: true, keepPointer: true });
+    await style.evaluate((el) => (el as HTMLElement).remove());
+  });
+}
+
 let restoreOrigin: (() => void) | null = null;
 let run: PipelineDemo | null = null;
 
 /** Records every clip (or the ones in `only`) in the scheme the app is in; returns the names that failed. */
 export async function recordClips(t: Tour, h: ClipHelpers, only: Set<string> | null): Promise<string[]> {
   mkdirSync(clipsDir, { recursive: true });
+  // What a new install starts with: a session is one line, and nothing is counted on the icons.
+  // No notice about a long conversation either: it is about another feature.
+  await t.page.evaluate('window.seshboard.setPreferences({ minimalMode: true, contextWarning: { enabled: false } })');
   const failed: string[] = [];
   for (const clip of clips) {
     if (only && !only.has(clip.name)) continue;
     const dir = mkdtempSync(join(tmpdir(), 'seshboard-clip-'));
     const film = async () => {
+      await showSidebar(t, true);
+      if (clip.runsHere) await h.runHere(t, true);
       await clip.setup(t, h);
+      if (!clip.sidebar) await showSidebar(t, false);
       const hand = new Hand(t);
       await prepare(t);
+      if (clip.still?.at === 'start') await still(t, clip.still.name);
       await hand.start();
       await t.settle();
       await pause(400);
@@ -444,7 +484,9 @@ export async function recordClips(t: Tour, h: ClipHelpers, only: Set<string> | n
       const seconds = (Date.now() - started) / 1000;
       const leaks = (await t.page.evaluate('window.clipLeaks.splice(0)')) as string[];
       if (leaks.length) throw new Error(`personal data on screen: ${leaks[0]}`);
+      if (clip.still?.at === 'end') await still(t, clip.still.name);
       await clip.reset(t);
+      await showSidebar(t, true);
       if (seconds < SECONDS.min || seconds > SECONDS.max) throw new Error(`${seconds.toFixed(1)}s long, not ${SECONDS.min} to ${SECONDS.max}`);
       const out = join(clipsDir, `${clip.name}-${t.scheme}`);
       await sharp(frames[0]!.file).resize(VIDEO.width, VIDEO.height, { fit: 'fill' }).webp({ quality: 84 }).toFile(`${out}.webp`);
@@ -469,9 +511,11 @@ export async function recordClips(t: Tour, h: ClipHelpers, only: Set<string> | n
       restoreOrigin?.();
       restoreOrigin = null;
       await t.escape(3).catch(() => {});
+      await showSidebar(t, true).catch(() => {});
       await t.home().catch(() => {});
       await t.showSessions().catch(() => {});
     } finally {
+      if (clip.runsHere) await h.runHere(t, false);
       rmSync(dir, { recursive: true, force: true });
     }
   }

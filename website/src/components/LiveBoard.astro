@@ -1,201 +1,72 @@
 ---
 /**
- * The homepage's moving picture: a small, scripted Seshboard window, laid out as the app is: the title bar across the
- * top, the rail at the left edge with Sessions picked, the sessions in the panel beside it, and the session with its rail
- * of tools at the right edge. Sessions of Claude Code, GitHub Copilot and
- * Codex go from Working to Needs you and back, a permission gets allowed, a queued prompt turns ready and starts,
- * and a finished session gets its catch-up, in the app's status colours. The session's ticket sits in a browser
- * beside the conversation, and the pull request opens there when Claude is done. Behind the window, patch cables carry a pulse in the colour of each
- * event (the switchboard the app is named after). It is drawn in HTML, not a video, so it follows the site's
- * theme; it only runs while it is on screen, and with reduced motion it shows one still moment.
+ * The homepage's moving picture: a small Seshboard window, drawn as a new install looks (Minimal mode: a session is one
+ * line, its state a shape). It tells one short story, once: a session asks for permission and goes to Waiting for you,
+ * you allow it, it works on, and it comes back finished with its catch-up. Then it rests. It is drawn in HTML, not a
+ * video, so it follows the site's theme; it starts when it is on screen, and with reduced motion it shows the moment
+ * the session needs you.
  */
-const projects = {
-  payments: { name: 'payments-api', tone: 'blue', icon: 'card' },
-  store: { name: 'acme-store', tone: 'yellow', icon: 'bag' },
-  docs: { name: 'docs-site', tone: 'purple', icon: 'page' },
-} as const;
-type ProjectKey = keyof typeof projects;
-/** The agent's mark on each row: simple glyphs in the agents' colours, not their logos. */
-const agents = {
-  claude: 'Claude Code',
-  copilot: 'GitHub Copilot',
-  codex: 'Codex',
-} as const;
-type AgentKey = keyof typeof agents;
-
 interface Row {
   id: string;
   title: string;
-  project: ProjectKey;
-  agent: AgentKey;
-  group: 'needs' | 'working' | 'queue' | 'today';
-  state: 'working' | 'needs' | 'waiting' | 'idle' | 'unread' | 'ready' | 'open';
-  sub: string;
+  group: 'waiting' | 'working' | 'open';
+  state: 'working' | 'needs' | 'finished' | 'idle';
   age: string;
 }
 
-/** The sessions at the start of the loop; the script moves them around and puts them back. */
+/** The sessions at the start of the story. */
 const rows: Row[] = [
-  { id: 'stripe', title: 'Upgrade Stripe SDK to v18', project: 'payments', agent: 'claude', group: 'working', state: 'working', sub: 'chore/stripe-18 · payments-api', age: 'now' },
-  { id: 'rounding', title: 'Fix rounding in invoice totals', project: 'payments', agent: 'copilot', group: 'working', state: 'working', sub: 'fix/invoice-rounding · payments-api', age: 'now' },
-  { id: 'dark', title: 'Add dark mode toggle to settings', project: 'store', agent: 'codex', group: 'working', state: 'working', sub: 'feat/dark-mode · acme-store', age: '4m' },
-  { id: 'search', title: 'Add product search with filters', project: 'store', agent: 'claude', group: 'queue', state: 'waiting', sub: 'Waits for acme-store to be free', age: '' },
-  { id: 'auth', title: 'Refactor auth middleware', project: 'store', agent: 'copilot', group: 'today', state: 'idle', sub: 'main · acme-store', age: '1h' },
-  { id: 'guide', title: 'Write a getting started guide', project: 'docs', agent: 'codex', group: 'today', state: 'idle', sub: 'main · docs-site', age: '4h' },
+  { id: 'stripe', title: 'Upgrade Stripe SDK to v18', group: 'working', state: 'working', age: 'now' },
+  { id: 'rounding', title: 'Fix rounding in invoice totals', group: 'working', state: 'working', age: 'now' },
+  { id: 'dark', title: 'Add dark mode toggle to settings', group: 'open', state: 'idle', age: '22m' },
+  { id: 'auth', title: 'Refactor auth middleware', group: 'open', state: 'idle', age: '2h' },
+  { id: 'guide', title: 'Write a getting started guide', group: 'open', state: 'idle', age: '5h' },
 ];
 const groups = [
-  { id: 'needs', label: 'Needs you', tone: 'needs' },
-  { id: 'working', label: 'Working', tone: 'working' },
-  { id: 'queue', label: 'Queue', tone: 'plain' },
-  { id: 'today', label: 'Today', tone: 'plain' },
+  { id: 'waiting', label: 'Waiting for you' },
+  { id: 'working', label: 'Working' },
+  { id: 'open', label: 'Open' },
 ] as const;
-/** The patch cords, from beyond the page's edge into a jack on the window's side (window x 448 to 1568, y in px). */
-const jacks = [
-  { id: 'l1', side: 'left', y: 150 },
-  { id: 'l2', side: 'left', y: 300 },
-  { id: 'l3', side: 'left', y: 440 },
-  { id: 'r1', side: 'right', y: 190 },
-  { id: 'r2', side: 'right', y: 340 },
-  { id: 'r3', side: 'right', y: 470 },
-] as const;
-const cords = [
-  { jack: 'l1', d: 'M0 40 C 220 40, 280 150, 442 150' },
-  { jack: 'l2', d: 'M0 330 C 200 330, 270 300, 442 300' },
-  { jack: 'l3', d: 'M60 604 C 160 470, 300 440, 442 440' },
-  { jack: 'r1', d: 'M2016 70 C 1796 70, 1736 190, 1574 190' },
-  { jack: 'r2', d: 'M2016 380 C 1816 380, 1746 340, 1574 340' },
-  { jack: 'r3', d: 'M1956 604 C 1856 490, 1716 470, 1574 470' },
-];
-const initial = JSON.stringify(rows.map(({ id, group, state, sub, age }) => ({ id, group, state, sub, age })));
 ---
 
 <div
   class="lb not-content"
   data-live-board
-  data-initial={initial}
   role="img"
-  aria-label="A Seshboard window in motion: Claude Code, Copilot and Codex sessions in one list. A session asks for permission and is allowed, another finishes, a queued prompt starts, and the finished session opens its pull request in the browser beside the conversation, next to its ticket."
+  aria-label="A Seshboard window with five sessions in one list. One asks for permission and moves to Waiting for you, it is allowed, and it comes back finished, with a short summary of what it did."
 >
-  <svg class="lb-cables" viewBox="0 0 2016 604" preserveAspectRatio="none" aria-hidden="true">
-    <defs>
-      <filter id="lb-glow" x="-20%" y="-20%" width="140%" height="140%">
-        <feGaussianBlur stdDeviation="3" result="blur" />
-        <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
-      </filter>
-    </defs>
-    {/* The window spans 448 to 1568 here; each cord ends at a jack on its edge. */}
-    <g class="lb-cords">
-      {cords.map((cord) => <path d={cord.d} data-jack={cord.jack} vector-effect="non-scaling-stroke" />)}
-    </g>
-    <g class="lb-pulses" filter="url(#lb-glow)"></g>
-  </svg>
-  {jacks.map((jack) => <span class="lb-jack" data-jack={jack.id} style={`top: ${jack.y}px; ${jack.side}: -6px`} />)}
-
   <div class="lb-window" aria-hidden="true">
-    {/* The title bar across the window: the traffic lights, Back and Forward, the search field that opens Go to, and the
-        layout's buttons, as in the app. */}
-    <div class="lb-titlebar">
-      <span class="lb-lights"><i></i><i></i><i></i></span>
-      <span class="lb-tb-icons"><svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7" /></svg><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7" /></svg></span>
-      <span class="lb-tb-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg><span>Search sessions and projects</span><kbd>⌘P</kbd></span>
-      <span class="lb-tb-icons lb-tb-right"><span class="on"><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /></svg></span><span><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M15 3v18" /></svg></span><span><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></svg></span></span>
-    </div>
+    <div class="lb-titlebar"><i></i><i></i><i></i></div>
     <div class="lb-frame">
-    {/* The rail at the window's left edge: New session, Home, the views (Sessions selected), Projects, Computers,
-        Running and Settings. */}
-    <nav class="lb-navrail">
-      <span class="lb-plus"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></span>
-      <span><svg viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></svg></span>
-      <i class="lb-rail-line"></i>
-      <span class="on"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" /></svg></span>
-      <span><svg viewBox="0 0 24 24"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5M16 2v4M8 2v4M3 10h5M17.5 17.5 16 16.3V14" /><circle cx="16" cy="16" r="6" /></svg></span>
-      <span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg></span>
-      <span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20" /></svg></span>
-      <i class="lb-rail-space"></i>
-      <span><svg viewBox="0 0 24 24"><path d="M10.5 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.7.9l.8 1.2a2 2 0 0 0 1.7.9H20a2 2 0 0 1 2 2v3" /><circle cx="18" cy="18" r="3" /></svg></span>
-      <span class="lb-rail-dot"><svg viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2" /><path d="M8 21h8M12 17v4" /></svg></span>
-      <span class="lb-running"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r="0.5" /></svg><b data-focus>3/3</b></span>
-      <span><svg viewBox="0 0 24 24"><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2Z" /><circle cx="12" cy="12" r="3" /></svg></span>
-    </nav>
-    <aside class="lb-side">
-      {/* The panel's header: the list's name, the project filter, the order and the filter's magnifier. */}
-      <div class="lb-panel-head">
-        <span class="lb-panel-title">Sessions</span>
-        <span class="lb-filter"><svg viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7Z" /><path d="m2 17 10 5 10-5M2 12l10 5 10-5" /></svg>All projects<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg></span>
-        <span class="lb-panel-icon"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg></span>
-      </div>
-      <div class="lb-list">
+      {/* The rail: New session, Home, Sessions (open in the panel), Upcoming, Automations, Activity, Projects, Settings. */}
+      <nav class="lb-rail">
+        <span class="lb-plus"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></span>
+        <span><svg viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></svg></span>
+        <span class="on"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" /></svg></span>
+        <span><svg viewBox="0 0 24 24"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5M16 2v4M8 2v4M3 10h5M17.5 17.5 16 16.3V14" /><circle cx="16" cy="16" r="6" /></svg></span>
+        <span><svg viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.8-1.6l9.9-10.2a.5.5 0 0 1 .9.5l-1.9 6A1 1 0 0 0 13 10h7a1 1 0 0 1 .8 1.6l-9.9 10.2a.5.5 0 0 1-.9-.5l1.9-6A1 1 0 0 0 11 14Z" /></svg></span>
+        <span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg></span>
+        <i></i>
+        <span><svg viewBox="0 0 24 24"><path d="M10.5 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.7.9l.8 1.2a2 2 0 0 0 1.7.9H20a2 2 0 0 1 2 2v3" /><circle cx="18" cy="18" r="3" /></svg></span>
+      </nav>
+
+      <aside class="lb-side">
+        <div class="lb-side-title">Sessions</div>
         {
           groups.map((group) => (
-            <section class="lb-group" data-group={group.id}>
-              <div class:list={['lb-head', `tone-${group.tone}`]}>
-                <span>{group.label}</span>
-                <span class="lb-count" data-count>
-                  0
-                </span>
-                {group.id === 'queue' && <span class="lb-head-note" data-queue-note />}
+            <section class="lb-group" data-group={group.id} hidden={!rows.some((row) => row.group === group.id)}>
+              <div class="lb-head">
+                {group.label} <span data-count>{rows.filter((row) => row.group === group.id).length}</span>
               </div>
-              <div class="lb-rows">
+              <div data-rows>
                 {rows
                   .filter((row) => row.group === group.id)
                   .map((row) => (
                     <div class="lb-row" data-row={row.id} data-state={row.state} data-selected={row.id === 'stripe' ? '' : undefined}>
-                      <span class="lb-rail" />
-                      <span class:list={['lb-picon', `tone-${projects[row.project].tone}`]} title={agents[row.agent]}>
-                        {projects[row.project].icon === 'card' && (
-                          <svg viewBox="0 0 24 24">
-                            <rect width="18" height="13" x="3" y="5.5" rx="2" />
-                            <path d="M3 10h18" />
-                          </svg>
-                        )}
-                        {projects[row.project].icon === 'bag' && (
-                          <svg viewBox="0 0 24 24">
-                            <path d="M6 3 4 6.5V20a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V6.5L18 3Z" />
-                            <path d="M4 6.5h16M15.5 10a3.5 3.5 0 0 1-7 0" />
-                          </svg>
-                        )}
-                        {projects[row.project].icon === 'page' && (
-                          <svg viewBox="0 0 24 24">
-                            <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8Z" />
-                            <path d="M14 3v5h5M9 13h6M9 17h6" />
-                          </svg>
-                        )}
-                        <span class:list={['lb-agent', `agent-${row.agent}`]}>
-                          {row.agent === 'claude' && (
-                            <svg viewBox="0 0 24 24">
-                              <path d="M12 4v16M4 12h16M6.3 6.3l11.4 11.4M17.7 6.3 6.3 17.7" />
-                            </svg>
-                          )}
-                          {row.agent === 'copilot' && (
-                            <svg viewBox="0 0 24 24">
-                              <circle cx="7.5" cy="13" r="3.5" />
-                              <circle cx="16.5" cy="13" r="3.5" />
-                            </svg>
-                          )}
-                          {row.agent === 'codex' && (
-                            <svg viewBox="0 0 24 24">
-                              <path d="m5 7 5 5-5 5M13 17h6" />
-                            </svg>
-                          )}
-                        </span>
-                      </span>
-                      <span class="lb-text">
-                        <span class="lb-title">{row.title}</span>
-                        <span class="lb-sub" data-sub>
-                          {row.sub}
-                        </span>
-                      </span>
-                      <span class="lb-meta">
-                        <span class="lb-age" data-age>
-                          {row.age}
-                        </span>
-                        <span class="lb-status" />
-                      </span>
-                      <span class="lb-start" data-start>
-                        <svg viewBox="0 0 24 24">
-                          <path d="M7 4.5v15l12-7.5Z" />
-                        </svg>
-                        Start
+                      <span class="lb-shape" />
+                      <span class="lb-title">{row.title}</span>
+                      <span class="lb-age" data-age>
+                        {row.age}
                       </span>
                     </div>
                   ))}
@@ -203,441 +74,127 @@ const initial = JSON.stringify(rows.map(({ id, group, state, sub, age }) => ({ i
             </section>
           ))
         }
-      </div>
-      <div class="lb-foot">
-        <span>6 sessions · 3 agents</span>
-      </div>
-    </aside>
+      </aside>
 
-    <main class="lb-main" data-main-state="working">
-      <header class="lb-header">
-        <span class="lb-picon tone-blue">
-          <svg viewBox="0 0 24 24"><rect width="18" height="13" x="3" y="5.5" rx="2" /><path d="M3 10h18" /></svg>
-        </span>
-        <span class="lb-header-text">
-          <span class="lb-header-title">Upgrade Stripe SDK to v18</span>
-          <span class="lb-header-status"><span class="lb-dot"></span><span data-status>Claude is working</span> · payments-api · chore/stripe-18</span>
-        </span>
-      </header>
-
-      <div class="lb-body">
-      <div class="lb-chat">
-      <div class="lb-convo">
-        <div class="lb-prompt">Upgrade the Stripe SDK to v18 and fix whatever breaks. Run the tests when you're done.</div>
-        <div class="lb-step" data-step="1"><span class="lb-step-dot"></span>Read 6 files and searched the code <em>8s</em></div>
-        <p class="lb-reply" data-step="2">The breaking changes are in charges and the webhook types. I'll update both, then run the tests.</p>
-        <div class="lb-step" data-step="2"><span class="lb-step-dot"></span>Edited <code>src/billing/charge.ts</code> and 2 more files <em>21s</em></div>
-        <div class="lb-perm" data-perm>
-          <div class="lb-perm-title"><span class="lb-dot pulse"></span>Claude wants to run a command</div>
-          <code class="lb-perm-cmd">npm install stripe@18 &amp;&amp; npm test</code>
-          <div class="lb-perm-actions">
-            <span class="lb-btn">Deny</span>
-            <span class="lb-btn">Always allow</span>
-            <span class="lb-btn primary" data-allow>Allow</span>
+      <main class="lb-main">
+        <header class="lb-header">
+          <span>Upgrade Stripe SDK to v18</span>
+          <span>payments-api</span>
+        </header>
+        <div class="lb-convo">
+          <div class="lb-prompt">Upgrade the Stripe SDK to v18 and fix whatever breaks.</div>
+          <p class="lb-step">Read 6 files</p>
+          <p class="lb-reply">v18 changes the charges and the webhook types. I'll install it first, then update both.</p>
+          <div class="lb-perm" data-beat="ask">
+            <div>Claude wants to run a command</div>
+            <code>npm install stripe@18</code>
+            <div class="lb-actions"><span class="lb-btn">Deny</span><span class="lb-btn primary" data-allow>Allow</span></div>
+          </div>
+          <p class="lb-step" data-beat="allowed">Installed stripe 18 and edited 3 files</p>
+          <p class="lb-step" data-beat="tested">Ran the tests: 14 passed</p>
+          <div class="lb-catchup" data-beat="finished">
+            <div><b>Finished</b> Open a pull request</div>
+            <p>Moved 3 calls to the v18 API and updated the webhook types. All 14 tests pass.</p>
+            <div class="lb-actions"><span class="lb-btn">Details</span><span class="lb-btn primary">Create PR</span></div>
           </div>
         </div>
-        <div class="lb-step lb-allowed" data-allowed><span class="lb-step-dot ok"></span>Allowed <code>npm install stripe@18</code></div>
-        <div class="lb-step" data-step="3"><span class="lb-step-dot"></span>Ran the tests: 14 passed <em>34s</em></div>
-        <div class="lb-step" data-step="4"><span class="lb-step-dot ok"></span>Opened pull request <span class="lb-link" data-pr-link>#318</span></div>
-        <div class="lb-thinking" data-thinking><i></i><i></i><i></i></div>
-      </div>
-
-      <div class="lb-catchup" data-catchup>
-        <div class="lb-catchup-top">
-          <span class="lb-dot unread"></span>
-          <span class="lb-catchup-state">Finished</span>
-          <span class="lb-catchup-title">Upgrade Stripe SDK to v18</span>
-          <span class="lb-catchup-time">~2 min to review</span>
-        </div>
-        <div class="lb-catchup-need">Open a pull request</div>
-        <div class="lb-catchup-text">Moved 3 calls to the v18 API and updated the webhook types. Every change stays in src/billing.</div>
-        <div class="lb-catchup-row">
-          <span class="lb-chip ok">14 tests passed</span>
-          <span class="lb-chip">+57 −12 · 4 files</span>
-          <span class="lb-chip ok">Followed the plan</span>
-          <span class="lb-catchup-actions">
-            <span class="lb-btn">Details</span>
-            <span class="lb-btn primary" data-commit>Create PR</span>
-          </span>
-        </div>
-      </div>
-
-      <div class="lb-composer">
-        <span>Message Claude</span>
-        <span class="lb-composer-chips"><span>Opus</span><span>High</span><span>Accept edits</span></span>
-      </div>
-      </div>
-
-      <section class="lb-browser" data-browser>
-        <div class="lb-tabs">
-          <span class="lb-tab" data-tab="ticket">
-            <svg viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="3" /><path d="m8.5 12 2.5 2.5 4.5-5" /></svg>
-            <span>PAY-142 Upgrade Stripe SDK</span>
-          </span>
-          <span class="lb-tab" data-tab="pr">
-            <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4m2-2.5L10.5 6 13 8.5" /></svg>
-            <span>#318 Upgrade Stripe SDK</span>
-          </span>
-        </div>
-        <div class="lb-addr">
-          <svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></svg>
-          <svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></svg>
-          <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" /></svg>
-          <span class="lb-url" data-url></span>
-        </div>
-        <div class="lb-page" data-page="ticket">
-          <div class="lb-pg-meta"><span class="lb-key">PAY-142</span><span class="lb-badge">In progress</span></div>
-          <div class="lb-pg-title">Upgrade Stripe SDK to v18</div>
-          <dl class="lb-fields">
-            <div><dt>Assignee</dt><dd>You</dd></div>
-            <div><dt>Priority</dt><dd>High</dd></div>
-            <div><dt>Sprint</dt><dd>Sprint 24</dd></div>
-          </dl>
-          <div class="lb-pg-label">Acceptance criteria</div>
-          <ul class="lb-criteria">
-            <li>Charges use the v18 API</li>
-            <li>Webhook types match v18</li>
-            <li>Every billing test passes</li>
-          </ul>
-        </div>
-        <div class="lb-page" data-page="pr">
-          <div class="lb-pg-meta"><span class="lb-badge ok">Open</span><span>chore/stripe-18 → main</span></div>
-          <div class="lb-pg-title">Upgrade Stripe SDK to v18 <span class="lb-faint">#318</span></div>
-          <div class="lb-pg-label">Checks</div>
-          <ul class="lb-checks">
-            <li data-check><span class="lb-check"></span>build</li>
-            <li data-check><span class="lb-check"></span>tests</li>
-            <li data-check><span class="lb-check"></span>lint</li>
-          </ul>
-          <div class="lb-pg-label">Changes</div>
-          <div class="lb-diffstat"><span class="lb-add">+57</span> <span class="lb-del">−12</span> in 4 files</div>
-        </div>
-      </section>
-      {/* The session's rail of tools at its right edge, the Browser in front. */}
-      <nav class="lb-toolrail">
-        <span><svg viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v5h5" /></svg></span>
-        <span><svg viewBox="0 0 24 24"><path d="M12 3v14M5 10h14M5 21h14" /></svg></span>
-        <span><svg viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8" /></svg></span>
-        <span class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20" /></svg></span>
-      </nav>
-      </div>
-    </main>
+        <div class="lb-composer">Message Claude</div>
+      </main>
     </div>
-
-    <div class="lb-toast" data-toast>
-      <img src={`${import.meta.env.BASE_URL.replace(/\/$/, '')}/favicon.svg`} alt="" width="28" height="28" />
-      <span>
-        <span class="lb-toast-app">Seshboard</span>
-        <span class="lb-toast-title">Claude wants to use Bash</span>
-        <span class="lb-toast-text">Upgrade Stripe SDK to v18</span>
-      </span>
-    </div>
-
     <span class="lb-cursor" data-cursor><svg viewBox="0 0 24 24"><path d="M5 3v16.5l4.6-4.4 3 6.4 2.8-1.3-3-6.3H19Z" /></svg></span>
   </div>
 </div>
 
 <script>
-  type State = 'working' | 'needs' | 'waiting' | 'idle' | 'unread' | 'ready' | 'open';
-  type Group = 'needs' | 'working' | 'queue' | 'today';
-  interface RowStart {
-    id: string;
-    group: Group;
-    state: State;
-    sub: string;
-    age: string;
-  }
-
-  /** The cable colour for each kind of event, the app's status colours. */
-  const PULSE: Record<string, string> = { working: 'var(--sb-accent-ink)', needs: 'var(--sb-warn)', unread: 'var(--sb-unread)', ok: 'var(--sb-ok)' };
+  type State = 'working' | 'needs' | 'finished';
+  type Group = 'waiting' | 'working';
 
   function board(root: HTMLElement) {
     const win = root.querySelector<HTMLElement>('.lb-window')!;
-    const list = root.querySelector<HTMLElement>('.lb-list')!;
-    const main = root.querySelector<HTMLElement>('.lb-main')!;
     const cursor = root.querySelector<HTMLElement>('[data-cursor]')!;
-    const toast = root.querySelector<HTMLElement>('[data-toast]')!;
-    const pulses = root.querySelector<SVGGElement>('.lb-pulses')!;
-    const cords = [...root.querySelectorAll<SVGPathElement>('.lb-cords path')];
-    const start: RowStart[] = JSON.parse(root.dataset.initial!);
-    const row = (id: string) => root.querySelector<HTMLElement>(`[data-row="${id}"]`)!;
-    const group = (id: Group) => root.querySelector<HTMLElement>(`[data-group="${id}"] .lb-rows`)!;
-
+    const stripe = root.querySelector<HTMLElement>('[data-row="stripe"]')!;
     let visible = false;
-    let running = false;
 
-    /** Waits `ms` of time on screen: the loop holds while the board is scrolled away or the tab is hidden. */
+    /** Waits `ms` of time on screen: the story holds while the board is scrolled away or the tab is hidden. */
     async function wait(ms: number) {
-      let left = ms;
-      while (left > 0) {
+      for (let left = ms; left > 0; ) {
         const step = Math.min(left, 100);
         await new Promise((resolve) => setTimeout(resolve, step));
         if (visible && !document.hidden) left -= step;
       }
     }
 
-    /** Group counts and empty groups, as the app's sidebar shows them. */
-    function tally() {
+    const beat = (name: string, on = true) => root.querySelector(`[data-beat="${name}"]`)!.classList.toggle('on', on);
+
+    /** Moves the session to the top of a group; the rows slide to their new place unless `still`. */
+    function set(state: State, group: Group, age: string, still = false) {
+      const items = [...root.querySelectorAll<HTMLElement>('.lb-row, .lb-head')];
+      const before = new Map(items.map((el) => [el, el.getBoundingClientRect()]));
+      stripe.dataset.state = state;
+      stripe.querySelector('[data-age]')!.textContent = age;
+      root.querySelector(`[data-group="${group}"] [data-rows]`)!.prepend(stripe);
       root.querySelectorAll<HTMLElement>('.lb-group').forEach((section) => {
         const count = section.querySelectorAll('.lb-row').length;
         section.querySelector('[data-count]')!.textContent = String(count);
         section.hidden = count === 0;
       });
-      const ready = root.querySelectorAll('[data-group="queue"] .lb-row[data-state="ready"]').length;
-      const note = root.querySelector('[data-queue-note]');
-      if (note) note.textContent = ready ? `${ready} ready` : '';
-      const focus = root.querySelectorAll('.lb-row:is([data-state="working"], [data-state="needs"], [data-state="unread"])').length;
-      root.querySelector('[data-focus]')!.textContent = `${Math.min(focus, 3)}/3`;
-    }
-
-    /** Moves rows to where `change` puts them, sliding each from its old place (FLIP). */
-    function move(change: () => void) {
-      const items = [...list.querySelectorAll<HTMLElement>('.lb-row, .lb-head')];
-      const before = new Map(items.map((el) => [el, el.getBoundingClientRect()]));
-      change();
-      tally();
+      if (still) return;
       for (const el of items) {
-        const was = before.get(el)!;
         const now = el.getBoundingClientRect();
+        const was = before.get(el)!;
         if (!now.height) continue;
-        if (!was.height) {
-          el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-out' });
-          continue;
-        }
-        const dx = was.left - now.left;
-        const dy = was.top - now.top;
-        if (dx || dy) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        if (!was.height) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400, easing: 'ease-out' });
+        else if (was.top !== now.top) el.animate([{ transform: `translateY(${was.top - now.top}px)` }, { transform: 'none' }], { duration: 600, easing: 'cubic-bezier(.2,.8,.2,1)' });
       }
-    }
-
-    function set(id: string, state: State, where?: Group, sub?: string, age?: string, first = false) {
-      const el = row(id);
-      move(() => {
-        el.dataset.state = state;
-        if (sub !== undefined) el.querySelector('[data-sub]')!.textContent = sub;
-        if (age !== undefined) el.querySelector('[data-age]')!.textContent = age;
-        if (where) {
-          const target = group(where);
-          if (first) target.prepend(el);
-          else target.append(el);
-        }
-      });
-      el.animate([{ backgroundColor: 'color-mix(in srgb, var(--sb-text) 9%, transparent)' }, { backgroundColor: 'transparent' }], { duration: 900 });
-    }
-
-    /** A pulse of light along a random cable, in the colour of what just happened; its jack lights up when it lands. */
-    function pulse(kind: keyof typeof PULSE) {
-      if (!cords.length || !cords[0]!.getBoundingClientRect().width) return;
-      const cord = cords[Math.floor(Math.random() * cords.length)]!;
-      const length = cord.getTotalLength();
-      const dash = 140;
-      const glow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      glow.setAttribute('d', cord.getAttribute('d')!);
-      glow.setAttribute('vector-effect', 'non-scaling-stroke');
-      glow.style.stroke = PULSE[kind]!;
-      glow.style.strokeDasharray = `${dash} ${length + dash}`;
-      glow.style.strokeDashoffset = String(dash);
-      pulses.append(glow);
-      const jack = root.querySelector<HTMLElement>(`.lb-jack[data-jack="${cord.dataset.jack}"]`);
-      glow
-        .animate([{ strokeDashoffset: dash }, { strokeDashoffset: -length }], { duration: 1400 + Math.random() * 600, easing: 'cubic-bezier(.5,0,.3,1)' })
-        .finished.then(
-          () => {
-            glow.remove();
-            jack?.animate(
-              [
-                { borderColor: PULSE[kind], boxShadow: `0 0 0 4px color-mix(in srgb, ${PULSE[kind]} 30%, transparent), 0 0 14px ${PULSE[kind]}` },
-                { borderColor: 'var(--sb-overlay-border)', boxShadow: 'none' },
-              ],
-              { duration: 900, easing: 'ease-out' },
-            );
-          },
-          () => glow.remove(),
-        );
     }
 
     /** Glides the pointer onto `target` and clicks it. */
     async function click(target: HTMLElement) {
-      if (!target.offsetParent) return;
       const box = win.getBoundingClientRect();
       const at = target.getBoundingClientRect();
       cursor.style.opacity = '1';
       cursor.style.transform = `translate(${at.left - box.left + at.width * 0.5}px, ${at.top - box.top + at.height * 0.45}px)`;
-      await wait(950);
-      // The press shrinks the arrow inside, around its tip. Scaling the outer element would scale its translate too
-      // and throw the pointer towards the window's corner for a moment.
-      cursor.firstElementChild!.animate([{ transform: 'scale(1)' }, { transform: 'scale(0.82)' }, { transform: 'scale(1)' }], { duration: 220, easing: 'ease-out' });
-      target.animate([{ filter: 'brightness(1)' }, { filter: 'brightness(0.82)' }, { filter: 'brightness(1)' }], { duration: 240 });
-      await wait(260);
-    }
-
-    function hideCursor() {
-      cursor.style.opacity = '0';
-    }
-
-    /** The browser beside the conversation: the ticket, or the pull request once Claude opened it. */
-    const browser = root.querySelector<HTMLElement>('[data-browser]')!;
-    const URLS: Record<string, string> = { ticket: 'tracker.acme.dev/browse/PAY-142', pr: 'github.com/acme/payments-api/pull/318' };
-    function tab(page: 'ticket' | 'pr') {
-      browser.dataset.page = page;
-      browser.querySelector('[data-url]')!.textContent = URLS[page]!;
-      browser.querySelector<HTMLElement>(`.lb-page[data-page="${page}"]`)!.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 360, easing: 'ease-out' });
-    }
-
-    function mainState(state: string, status: string) {
-      main.dataset.mainState = state;
-      main.querySelector('[data-status]')!.textContent = status;
-    }
-
-    /** Back to the first frame: every row in its first place, the conversation at its second step. */
-    function reset() {
-      for (const item of start) {
-        const el = row(item.id);
-        el.dataset.state = item.state;
-        el.querySelector('[data-sub]')!.textContent = item.sub;
-        el.querySelector('[data-age]')!.textContent = item.age;
-        group(item.group).append(el);
-      }
-      main.querySelectorAll('[data-step], [data-perm], [data-allowed], [data-catchup]').forEach((el) => el.classList.remove('on'));
-      main.querySelector('[data-step="1"]')!.classList.add('on');
-      main.querySelector('[data-thinking]')!.classList.add('on');
-      root.querySelector('[data-commit]')!.textContent = 'Create PR';
-      browser.dataset.page = 'ticket';
-      browser.dataset.pr = 'closed';
-      browser.querySelector('[data-url]')!.textContent = URLS.ticket!;
-      browser.querySelectorAll<HTMLElement>('[data-check]').forEach((el) => (el.dataset.check = 'running'));
-      toast.classList.remove('on');
-      mainState('working', 'Claude is working');
-      cursor.style.transition = 'none';
-      cursor.style.opacity = '0';
-      cursor.style.transform = `translate(${win.clientWidth * 0.62}px, ${win.clientHeight + 30}px)`;
-      cursor.getBoundingClientRect();
-      cursor.style.transition = '';
-      tally();
-    }
-
-    const show = (selector: string, on = true) => main.querySelector(selector)!.classList.toggle('on', on);
-
-    /** The story, once round. */
-    async function loop() {
-      await wait(1300);
-      main.querySelectorAll('[data-step="2"]').forEach((el) => el.classList.add('on'));
-      pulse('working');
-      await wait(1500);
-
-      // Claude asks: the session jumps to Needs you, the permission card and a notification show.
-      show('[data-thinking]', false);
-      show('[data-perm]');
-      mainState('needs', 'Waiting for you');
-      set('stripe', 'needs', 'needs', 'Permission: Bash');
-      toast.classList.add('on');
-      pulse('needs');
-      pulse('needs');
-      await wait(1700);
-
-      await click(root.querySelector<HTMLElement>('[data-allow]')!);
-      toast.classList.remove('on');
-      show('[data-perm]', false);
-      show('[data-allowed]');
-      show('[data-thinking]');
-      mainState('working', 'Claude is working');
-      set('stripe', 'working', 'working', 'chore/stripe-18 · payments-api', 'now', true);
-      pulse('working');
-      hideCursor();
-      await wait(1300);
-
-      // Another session finishes while you look elsewhere: blue, unread, with how long it takes to review.
-      set('dark', 'unread', 'today', 'acme-store · ~2 min to review', 'now', true);
-      pulse('unread');
-      await wait(1000);
-
-      // Its project is free now, so the queued prompt is ready. Start it.
-      set('search', 'ready', undefined, 'Ready · acme-store is free');
-      pulse('ok');
-      await wait(1200);
-      await click(row('search').querySelector<HTMLElement>('[data-start]')!);
-      set('search', 'working', 'working', 'feat/product-search · acme-store', 'now');
-      pulse('working');
-      hideCursor();
-      await wait(1300);
-
-      show('[data-step="3"]');
-      await wait(1300);
-
-      // The open session finishes: its catch-up says what happened and what it needs.
-      show('[data-thinking]', false);
-      mainState('finished', 'Finished');
-      set('stripe', 'open', 'today', 'payments-api · ~2 min to review', 'now', true);
-      show('[data-catchup]');
-      pulse('unread');
-      await wait(2000);
-      await click(root.querySelector<HTMLElement>('[data-commit]')!);
-      root.querySelector('[data-commit]')!.textContent = 'Created';
-      pulse('ok');
-      hideCursor();
-      await wait(900);
-
-      // The pull request's link opens in the browser beside the session, next to the ticket, and its checks run.
-      show('[data-catchup]', false);
-      show('[data-step="4"]');
-      await wait(900);
-      await click(root.querySelector<HTMLElement>('[data-pr-link]')!);
-      browser.dataset.pr = 'open';
-      browser.querySelector<HTMLElement>('[data-tab="pr"]')!.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 360, easing: 'ease-out' });
-      tab('pr');
-      pulse('working');
-      hideCursor();
       await wait(1100);
-      for (const check of browser.querySelectorAll<HTMLElement>('[data-check]')) {
-        check.dataset.check = 'ok';
-        pulse('ok');
-        await wait(650);
-      }
+      target.animate([{ filter: 'brightness(1)' }, { filter: 'brightness(0.82)' }, { filter: 'brightness(1)' }], { duration: 240 });
+      await wait(300);
+      cursor.style.opacity = '0';
+    }
+
+    /** The story. It plays once and stays at its end, so nothing moves while people read on. */
+    async function play() {
       await wait(2200);
-
-      await win.animate([{ opacity: 1 }, { opacity: 0.0 }], { duration: 450, fill: 'forwards' }).finished;
-      reset();
-      await win.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 450, fill: 'forwards' }).finished;
+      set('needs', 'waiting', 'now');
+      beat('ask');
+      await wait(2600);
+      await click(root.querySelector<HTMLElement>('[data-allow]')!);
+      beat('ask', false);
+      beat('allowed');
+      set('working', 'working', 'now');
+      await wait(2200);
+      beat('tested');
+      await wait(1800);
+      set('finished', 'waiting', '2 min');
+      beat('finished');
+      root.classList.remove('is-live');
     }
 
-    /** Reduced motion: one still frame, the moment Claude asks. */
-    function still() {
-      reset();
-      main.querySelectorAll('[data-step="2"]').forEach((el) => el.classList.add('on'));
-      show('[data-thinking]', false);
-      show('[data-perm]');
-      mainState('needs', 'Waiting for you');
-      const el = row('stripe');
-      el.dataset.state = 'needs';
-      el.querySelector('[data-sub]')!.textContent = 'Permission: Bash';
-      group('needs').append(el);
-      row('dark').dataset.state = 'unread';
-      row('dark').querySelector('[data-sub]')!.textContent = 'acme-store · ~2 min to review';
-      group('today').prepend(row('dark'));
-      row('search').dataset.state = 'ready';
-      row('search').querySelector('[data-sub]')!.textContent = 'Ready · acme-store is free';
-      toast.classList.add('on');
-      tally();
-    }
-
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-    if (reduced.matches) {
-      still();
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      set('needs', 'waiting', 'now', true);
+      beat('ask');
       return;
     }
-    reset();
     root.classList.add('is-live');
-    new IntersectionObserver(([entry]) => {
-      visible = !!entry?.isIntersecting;
-      if (visible && !running) {
-        running = true;
-        (async () => {
-          for (;;) await loop();
-        })();
-      }
-    }, { threshold: 0.2 }).observe(root);
-    // A slow, steady trickle of yellow: sessions working somewhere.
-    setInterval(() => visible && !document.hidden && pulse('working'), 2600);
+    let started = false;
+    new IntersectionObserver(
+      ([entry]) => {
+        visible = !!entry?.isIntersecting;
+        if (visible && !started) {
+          started = true;
+          void play();
+        }
+      },
+      { threshold: 0.3 },
+    ).observe(root);
   }
 
   document.querySelectorAll<HTMLElement>('[data-live-board]').forEach(board);
@@ -645,1162 +202,311 @@ const initial = JSON.stringify(rows.map(({ id, group, state, sub, age }) => ({ i
 
 <style>
   .lb {
-    position: relative;
     width: 100%;
-    max-width: 1120px;
+    max-width: 1040px;
     margin: 0 auto;
-    padding: 1.5rem 0 0;
     text-align: start;
     font-family: var(--sb-font-sans);
-    --needs: var(--sb-warn);
-    --working: var(--sb-accent-ink);
-    --unread: var(--sb-unread);
-    --ok: var(--sb-ok);
   }
-
-  /* The cables: faint cords from beyond the page's edge into jacks on the window, and pulses of light (added by the
-     script) that run along them. */
-  .lb-cables {
-    position: absolute;
-    top: 0;
-    left: -40%;
-    width: 180%;
-    height: 100%;
-    pointer-events: none;
-  }
-  .lb-cords path,
-  .lb-pulses :global(path) {
-    fill: none;
-    stroke-linecap: round;
-  }
-  .lb-cords path {
-    stroke: var(--sb-overlay-border);
-    stroke-width: 2.5;
-  }
-  .lb-pulses :global(path) {
-    stroke-width: 3;
-  }
-  .lb-jack {
-    position: absolute;
-    z-index: 1;
-    width: 12px;
-    height: 12px;
-    margin-top: -6px;
-    border: 2px solid var(--sb-overlay-border);
-    border-radius: 50%;
-    background: var(--sb-bg);
-  }
-
   .lb-window {
     position: relative;
     display: flex;
     flex-direction: column;
-    height: 580px;
+    height: 520px;
     overflow: hidden;
-    border: 1px solid var(--sb-overlay-border);
-    border-radius: var(--sb-radius-card);
+    border-radius: 12px;
     background: var(--sb-bg);
-    box-shadow: var(--sb-overlay-shadow);
-    font-size: 12px;
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--sb-text) 10%, transparent),
+      0 24px 60px -20px rgb(0 0 0 / 0.35);
+    font-size: 13px;
     color: var(--sb-text);
     user-select: none;
   }
-
-  /* The window's chrome: the title bar and the rail, a shade off the panel, as in the app (--sb-chrome). */
-  .lb-titlebar {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 10px;
-    height: 36px;
-    padding: 0 10px 0 12px;
-    border-bottom: 1px solid var(--sb-border);
-    background: color-mix(in srgb, var(--sb-text) 4%, var(--sb-sidebar));
-    color: var(--sb-muted);
-  }
-  .lb-lights {
-    display: flex;
-    gap: 7px;
-  }
-  .lb-lights i {
-    width: 11px;
-    height: 11px;
-    border-radius: 50%;
-    background: #ff5f57;
-  }
-  .lb-lights i:nth-child(2) {
-    background: #febc2e;
-  }
-  .lb-lights i:nth-child(3) {
-    background: #28c840;
-  }
-  .lb-tb-icons {
-    display: flex;
-    gap: 4px;
-  }
-  .lb-tb-icons svg {
-    width: 14px;
-    height: 14px;
-  }
-  .lb-tb-icons span {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
-  }
-  .lb-tb-icons span.on {
-    background: var(--sb-selected);
-    color: var(--sb-text);
-  }
-  .lb-tb-right {
-    width: 110px;
-    justify-content: flex-end;
-  }
-  .lb-tb-search {
-    display: flex;
-    flex: 0 1 380px;
-    align-items: center;
-    gap: 7px;
-    height: 24px;
-    margin-inline: auto;
-    padding: 0 9px;
-    border: 1px solid var(--sb-overlay-border);
-    border-radius: 6px;
-    background: var(--sb-bg);
-    font-size: 11px;
-    white-space: nowrap;
-    overflow: hidden;
-  }
-  .lb-tb-search svg {
-    width: 12px;
-    height: 12px;
-  }
-  .lb-tb-search span {
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .lb-tb-search kbd {
-    font: inherit;
-    color: var(--sb-faint);
-  }
-  .lb-frame {
-    display: grid;
-    flex: 1;
-    grid-template-columns: 46px 260px 1fr;
-    min-height: 0;
-  }
-  .lb-navrail {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 3px;
-    padding: 8px 0;
-    border-inline-end: 1px solid var(--sb-border);
-    background: color-mix(in srgb, var(--sb-text) 4%, var(--sb-sidebar));
-    color: var(--sb-muted);
-  }
-  .lb-navrail > span {
-    position: relative;
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-  }
-  .lb-navrail svg {
-    width: 16px;
-    height: 16px;
-  }
-  /* The list open in the panel: a fill and a bar at the rail's edge. */
-  .lb-navrail > span.on {
-    background: var(--sb-selected);
-    color: var(--sb-text);
-  }
-  .lb-navrail > span.on::before {
-    content: '';
-    position: absolute;
-    inset: 8px auto 8px -7px;
-    width: 3px;
-    border-radius: 0 3px 3px 0;
-    background: var(--sb-text);
-  }
-  .lb-rail-line {
-    width: 20px;
-    height: 1px;
-    margin: 2px 0;
-    background: var(--sb-border);
-  }
-  .lb-rail-space {
-    flex: 1;
-  }
-  /* Remote is on: a green dot on Computers. */
-  .lb-rail-dot::after {
-    content: '';
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--ok);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--sb-text) 4%, var(--sb-sidebar));
-  }
-  .lb-navrail > span.lb-running {
-    height: 36px;
-    align-content: center;
-    gap: 1px;
-  }
-  .lb-running svg {
-    width: 14px;
-    height: 14px;
-  }
-  .lb-running b {
-    font-size: 9px;
-    font-weight: 600;
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-  }
-  /* New session: the window's one primary action, in the accent colour. */
-  .lb-plus {
-    margin-bottom: 4px;
-    background: var(--sb-accent);
-    color: var(--sb-on-accent);
-  }
-  .lb-navrail > span.lb-plus svg {
-    width: 17px;
-    height: 17px;
-    stroke-width: 2.4;
-  }
-
-  /* The panel: the sessions list beside the rail. */
-  .lb-side {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    background: var(--sb-sidebar);
-  }
-  .lb-panel-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 38px;
-    padding: 0 8px 0 12px;
-    color: var(--sb-muted);
-  }
-  .lb-panel-title {
-    flex: 1;
-    font-weight: 600;
-    color: var(--sb-text);
-  }
-  .lb-filter {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 11px;
-  }
-  .lb-filter svg {
-    width: 12px;
-    height: 12px;
-  }
-  .lb-panel-icon {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-  }
-  .lb-panel-icon svg {
-    width: 13px;
-    height: 13px;
+  .lb p {
+    margin: 0;
   }
   .lb svg {
-    flex: none;
     fill: none;
     stroke: currentColor;
     stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  .lb-list {
+
+  /* The window's chrome, a shade off the panel, as in the app (--sb-chrome). */
+  .lb-titlebar,
+  .lb-rail {
+    background: color-mix(in srgb, var(--sb-text) 4%, var(--sb-sidebar));
+  }
+  .lb-titlebar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 14px;
+  }
+  .lb-titlebar i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--sb-text) 18%, transparent);
+  }
+  .lb-frame {
+    display: grid;
     flex: 1;
+    grid-template-columns: 48px 280px 1fr;
+    min-height: 0;
+  }
+  .lb-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 0 10px;
+    color: var(--sb-faint);
+  }
+  .lb-rail span {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
+  .lb-rail svg {
+    width: 16px;
+    height: 16px;
+  }
+  .lb-rail i {
+    flex: 1;
+  }
+  .lb-rail .on {
+    background: var(--sb-selected);
+    color: var(--sb-text);
+  }
+  .lb-rail .lb-plus {
+    margin-bottom: 4px;
+    background: var(--sb-accent);
+    color: var(--sb-on-accent);
+  }
+
+  /* The sessions: one line each, the state as a shape in front. */
+  .lb-side {
+    min-width: 0;
+    padding: 0 8px;
     overflow: hidden;
-    padding: 0 6px;
+    background: var(--sb-sidebar);
+  }
+  .lb-side-title {
+    display: flex;
+    align-items: center;
+    height: 42px;
+    padding: 0 8px;
+    font-weight: 600;
   }
   .lb-group[hidden] {
     display: none;
+  }
+  .lb-group + .lb-group {
+    margin-top: 8px;
   }
   .lb-head {
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 26px;
-    margin-top: 4px;
+    height: 28px;
     padding: 0 8px;
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: var(--sb-faint);
+    color: var(--sb-muted);
   }
-  .lb-head.tone-needs {
-    color: var(--needs);
+  .lb-head span {
+    font-weight: 400;
   }
-  .lb-head.tone-working {
-    color: var(--working);
-  }
-  .lb-count {
-    display: inline-grid;
-    place-items: center;
-    min-width: 17px;
-    height: 16px;
-    padding: 0 4px;
-    border-radius: 999px;
-    background: color-mix(in srgb, currentColor 18%, transparent);
-    font-size: 10px;
-    letter-spacing: 0;
-  }
-  .lb-head-note {
-    margin-inline-start: auto;
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0;
-    text-transform: none;
-    color: var(--ok);
-  }
-
   .lb-row {
-    position: relative;
     display: flex;
     align-items: center;
-    gap: 9px;
-    height: 46px;
-    padding: 0 8px 0 12px;
-    border-radius: 8px;
-    transition:
-      background-color 0.4s,
-      box-shadow 0.4s;
+    gap: 8px;
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 7px;
   }
   .lb-row[data-selected] {
     background: var(--sb-selected);
   }
-  .lb-rail {
-    position: absolute;
-    inset-block: 9px;
-    inset-inline-start: 2px;
-    width: 3px;
-    border-radius: 3px;
-    background: transparent;
-    transition: background-color 0.4s;
-  }
-  .lb-picon {
-    position: relative;
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    border-radius: 6px;
-    color: #15181f;
-  }
-  .lb-picon svg {
-    width: 13px;
-    height: 13px;
-    stroke-width: 2.3;
-  }
-  .lb-picon.tone-blue {
-    background: #4dabf7;
-  }
-  .lb-picon.tone-yellow {
-    background: #ffd43b;
-  }
-  .lb-picon.tone-purple {
-    background: #b197fc;
-  }
-  /* The agent's mark, on the project icon's corner. */
-  .lb-agent {
-    position: absolute;
-    right: -5px;
-    bottom: -5px;
-    display: grid;
-    place-items: center;
-    width: 13px;
-    height: 13px;
-    border: 2px solid var(--sb-sidebar);
-    border-radius: 50%;
-    box-sizing: content-box;
-    color: #fff;
-  }
-  .lb-agent svg {
-    width: 9px;
-    height: 9px;
-    stroke-width: 3;
-  }
-  .lb-agent.agent-claude {
-    background: #d97757;
-  }
-  .lb-agent.agent-copilot {
-    background: #8957e5;
-  }
-  .lb-agent.agent-codex {
-    background: #3b3f46;
-  }
-  .lb-text {
-    display: flex;
+  .lb-title {
     flex: 1;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .lb-title,
-  .lb-sub {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .lb-title {
-    font-size: 13px;
-    color: var(--sb-text);
-  }
-  .lb-sub {
-    font-size: 11px;
-    color: var(--sb-faint);
-    transition: color 0.4s;
-  }
-  .lb-meta {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 4px;
-    align-self: stretch;
-    justify-content: center;
-  }
   .lb-age {
-    font-size: 11px;
-    color: var(--sb-faint);
+    font-size: 12px;
+    color: var(--sb-muted);
   }
-  .lb-status {
+  .lb-shape {
+    flex: none;
+    box-sizing: border-box;
     width: 9px;
     height: 9px;
     border-radius: 50%;
   }
-  .lb-start {
-    display: none;
-    align-items: center;
-    gap: 3px;
-    height: 22px;
-    padding: 0 8px;
-    border-radius: 6px;
-    background: var(--sb-accent);
-    color: var(--sb-on-accent);
-    font-size: 11px;
-    font-weight: 600;
+  [data-state='needs'] .lb-shape {
+    background: currentColor;
   }
-  .lb-start svg {
-    width: 10px;
-    height: 10px;
-    fill: currentColor;
+  [data-state='needs'] .lb-title {
+    font-weight: 700;
   }
-
-  /* The states, in the app's colours. */
-  .lb-row[data-state='needs'] .lb-rail {
-    background: var(--needs);
+  [data-state='needs'] .lb-age {
+    color: var(--sb-warn);
   }
-  .lb-row[data-state='needs'] :is(.lb-sub, .lb-age) {
-    color: var(--needs);
+  [data-state='finished'] .lb-shape {
+    border: 2px solid currentColor;
   }
-  .lb-row[data-state='needs'] .lb-status {
-    background: var(--needs);
-    animation: lb-pulse 1.3s ease-in-out infinite;
+  [data-state='finished'] .lb-age {
+    color: var(--sb-unread);
   }
-  .lb-row[data-state='working'] .lb-rail {
-    background: var(--working);
+  [data-state='working'] .lb-shape {
+    border: 1.5px solid var(--sb-muted);
+    border-top-color: transparent;
   }
-  .lb-row[data-state='working'] .lb-age {
-    color: var(--working);
-  }
-  .lb-row[data-state='working'] .lb-status {
-    border: 2px solid color-mix(in srgb, var(--working) 30%, transparent);
-    border-top-color: var(--working);
-    animation: lb-spin 0.9s linear infinite;
-  }
-  .lb-row[data-state='unread'] .lb-rail {
-    background: var(--unread);
-  }
-  .lb-row[data-state='unread'] .lb-title {
-    font-weight: 600;
-  }
-  .lb-row[data-state='unread'] .lb-age {
-    color: var(--unread);
-  }
-  .lb-row[data-state='unread'] .lb-status {
-    background: var(--unread);
-  }
-  .lb-row[data-state='open'] .lb-status {
-    border: 2px solid var(--ok);
-    width: 8px;
-    height: 8px;
-  }
-  .lb-row[data-state='ready'] {
-    background: color-mix(in srgb, var(--ok) 9%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 45%, transparent);
-  }
-  .lb-row[data-state='ready'] .lb-sub {
-    color: var(--ok);
-  }
-  .lb-row:is([data-state='ready'], [data-state='waiting']) .lb-meta {
-    display: none;
-  }
-  .lb-row[data-state='ready'] .lb-start {
-    display: inline-flex;
+  .is-live [data-state='working'] .lb-shape {
+    animation: lb-spin 1.6s linear infinite;
   }
 
-  .lb-foot {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    height: 38px;
-    padding: 0 14px;
-    border-top: 1px solid var(--sb-border);
-    font-size: 11px;
-    color: var(--sb-faint);
-  }
-  /* The open session */
+  /* The open session. */
   .lb-main {
-    position: relative;
     display: flex;
     flex-direction: column;
     min-width: 0;
   }
   .lb-header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 52px;
-    padding: 0 16px;
-    border-bottom: 1px solid var(--sb-border);
+    padding: 10px 24px 0;
   }
-  .lb-header-text {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
+  .lb-header span {
+    display: block;
   }
-  .lb-header-title {
-    font-size: 13.5px;
+  .lb-header span:first-child {
+    font-size: 14px;
     font-weight: 600;
   }
-  .lb-header-status {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    overflow: hidden;
-    white-space: nowrap;
-    font-size: 11px;
-    color: var(--sb-faint);
-  }
-  .lb-dot {
-    display: inline-block;
-    flex: none;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--working);
-    transition: background-color 0.4s;
-  }
-  .lb-dot.pulse {
-    background: var(--needs);
-    animation: lb-pulse 1.3s ease-in-out infinite;
-  }
-  .lb-dot.unread {
-    background: var(--unread);
-  }
-  .lb-main[data-main-state='needs'] .lb-header-status .lb-dot {
-    background: var(--needs);
-  }
-  .lb-main[data-main-state='needs'] [data-status] {
-    color: var(--needs);
-  }
-  .lb-main[data-main-state='working'] [data-status] {
-    color: var(--working);
-  }
-  .lb-main[data-main-state='finished'] .lb-header-status .lb-dot {
-    background: var(--ok);
-  }
-  /* The session's rail of tools at its right edge. */
-  .lb-toolrail {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    align-items: center;
-    gap: 3px;
-    width: 40px;
-    padding: 8px 0;
-    border-inline-start: 1px solid color-mix(in srgb, var(--sb-border) 40%, transparent);
+  .lb-header span:last-child {
+    font-size: 12px;
     color: var(--sb-muted);
   }
-  .lb-toolrail span {
-    position: relative;
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 7px;
-  }
-  .lb-toolrail svg {
-    width: 14px;
-    height: 14px;
-  }
-  .lb-toolrail span.on {
-    background: var(--sb-selected);
-    color: var(--sb-text);
-  }
-
-  /* The conversation on the left, the browser on the right, as with the Browser panel at half width. */
-  .lb-body {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-  }
-  .lb-chat {
-    position: relative;
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
-  }
-
   .lb-convo {
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: 12px;
-    max-width: 640px;
+    gap: 16px;
     width: 100%;
+    max-width: 560px;
     margin: 0 auto;
-    padding: 20px 20px 0;
-    overflow: hidden;
+    padding: 24px 24px 0;
+    line-height: 1.55;
+  }
+  .lb-prompt,
+  .lb-composer {
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--sb-text) 5%, transparent);
   }
   .lb-prompt {
     align-self: flex-end;
-    max-width: 82%;
-    padding: 10px 13px;
-    border: 1px solid var(--sb-border);
-    border-radius: 12px;
-    background: var(--sb-card);
-    font-size: 13px;
-    line-height: 1.5;
-  }
-  .lb-step,
-  .lb-reply,
-  .lb-perm,
-  .lb-thinking {
-    display: none;
-  }
-  .lb-reply.on {
-    display: block;
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.55;
-    color: var(--sb-text);
-    animation: lb-in 0.45s ease-out;
-  }
-  .lb-step.on,
-  .lb-thinking.on {
-    display: flex;
-    animation: lb-in 0.45s ease-out;
+    max-width: 85%;
+    padding: 9px 13px;
   }
   .lb-step {
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
     color: var(--sb-muted);
   }
-  .lb-step em {
-    font-style: normal;
-    color: var(--sb-faint);
+  [data-beat] {
+    display: none;
   }
-  .lb-step code,
-  .lb-perm code {
-    font-family: var(--sb-font-mono);
-    font-size: 11px;
+  [data-beat].on {
+    display: block;
+    animation: lb-in 0.5s ease-out;
   }
-  .lb-step-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--sb-faint);
-  }
-  .lb-step-dot.ok {
-    background: var(--ok);
-  }
-  .lb-perm.on {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 13px 14px;
-    border: 1px solid var(--needs);
+  .lb-perm,
+  .lb-catchup {
+    padding: 14px 16px;
     border-radius: 12px;
     background: var(--sb-card);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--needs) 12%, transparent);
-    animation: lb-in 0.45s ease-out;
+    box-shadow: 0 0 0 1px var(--sb-border);
   }
-  .lb-perm-title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
+  .lb-perm {
     font-weight: 600;
+    box-shadow: 0 0 0 1px var(--sb-warn);
   }
-  .lb-perm-cmd {
+  .lb-perm code {
     display: block;
-    padding: 8px 10px;
-    border-radius: 6px;
-    background: var(--sb-code-bg);
+    margin: 8px 0 12px;
+    font-family: var(--sb-font-mono);
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--sb-muted);
+  }
+  .lb-catchup {
     color: var(--sb-text);
   }
-  .lb-perm-actions,
-  .lb-catchup-actions {
+  .lb-catchup b {
+    margin-inline-end: 6px;
+    font-weight: 600;
+    color: var(--sb-unread);
+  }
+  .lb-catchup p {
+    margin: 4px 0 12px;
+    color: var(--sb-muted);
+  }
+  .lb-actions {
     display: flex;
     justify-content: flex-end;
     gap: 6px;
   }
   .lb-btn {
-    display: inline-flex;
-    align-items: center;
-    height: 26px;
-    padding: 0 11px;
-    border: 1px solid var(--sb-overlay-border);
+    padding: 4px 13px;
     border-radius: 6px;
+    background: color-mix(in srgb, var(--sb-text) 8%, transparent);
     font-size: 12px;
-    color: var(--sb-text);
+    font-weight: 500;
   }
   .lb-btn.primary {
-    border-color: var(--sb-accent);
     background: var(--sb-accent);
     color: var(--sb-on-accent);
     font-weight: 600;
   }
-  .lb-thinking {
-    gap: 4px;
-    padding: 4px 0;
-  }
-  .lb-thinking i {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--working);
-    animation: lb-bounce 1.2s ease-in-out infinite;
-  }
-  .lb-thinking i:nth-child(2) {
-    animation-delay: 0.15s;
-  }
-  .lb-thinking i:nth-child(3) {
-    animation-delay: 0.3s;
-  }
-
-  .lb-catchup {
-    position: absolute;
-    inset-inline: 0;
-    top: 12px;
-    width: min(600px, calc(100% - 24px));
-    margin: 0 auto;
-    padding: 13px 15px;
-    border: 1px solid var(--sb-overlay-border);
-    border-radius: 14px;
-    background: var(--sb-popover);
-    box-shadow: var(--sb-overlay-shadow);
-    opacity: 0;
-    transform: translateY(-12px);
-    transition:
-      opacity 0.45s,
-      transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
-    pointer-events: none;
-  }
-  .lb-catchup.on {
-    opacity: 1;
-    transform: none;
-  }
-  .lb-catchup-top {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 12px;
-  }
-  .lb-catchup-state {
-    color: var(--unread);
-    font-weight: 600;
-  }
-  .lb-catchup-title {
-    flex: 1;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    font-weight: 600;
-  }
-  .lb-catchup-time {
-    font-size: 11px;
-    color: var(--sb-faint);
-  }
-  .lb-catchup-need {
-    margin-top: 8px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--working);
-  }
-  .lb-catchup-text {
-    margin-top: 3px;
-    font-size: 12px;
-    line-height: 1.5;
-    color: var(--sb-muted);
-  }
-  .lb-catchup-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin-top: 10px;
-  }
-  .lb-catchup-actions {
-    margin-inline-start: auto;
-  }
-  .lb-chip {
-    display: inline-flex;
-    align-items: center;
-    height: 22px;
-    padding: 0 8px;
-    border: 1px solid var(--sb-border);
-    border-radius: 999px;
-    font-size: 11px;
-    color: var(--sb-muted);
-  }
-  .lb-chip.ok {
-    border-color: color-mix(in srgb, var(--ok) 45%, transparent);
-    background: color-mix(in srgb, var(--ok) 10%, transparent);
-    color: var(--ok);
-  }
-
   .lb-composer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    width: min(640px, calc(100% - 28px));
-    height: 64px;
-    margin: 12px auto 14px;
-    padding: 0 14px;
-    border: 1px solid var(--sb-border);
-    border-radius: 12px;
-    background: var(--sb-card);
+    width: calc(100% - 48px);
+    max-width: 512px;
+    height: 52px;
+    margin: 16px auto 18px;
+    padding: 15px 16px;
     color: var(--sb-faint);
-    font-size: 13px;
-  }
-  .lb-composer-chips {
-    display: flex;
-    gap: 10px;
-    font-size: 11px;
   }
 
-  .lb-link {
-    color: var(--sb-accent-ink);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-
-  .lb-browser {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    width: 44%;
-    min-width: 0;
-    border-inline-start: 1px solid var(--sb-border);
-    background: var(--sb-sidebar);
-  }
-  .lb-tabs {
-    display: flex;
-    gap: 4px;
-    padding: 8px 8px 0;
-  }
-  .lb-tab {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    max-width: 50%;
-    height: 26px;
-    padding: 0 9px;
-    border-radius: 7px 7px 0 0;
-    font-size: 11px;
-    color: var(--sb-faint);
-  }
-  .lb-tab span {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .lb-tab svg {
-    width: 12px;
-    height: 12px;
-  }
-  .lb-browser[data-pr='closed'] [data-tab='pr'] {
-    display: none;
-  }
-  .lb-browser[data-page='ticket'] [data-tab='ticket'],
-  .lb-browser[data-page='pr'] [data-tab='pr'] {
-    background: var(--sb-bg);
-    color: var(--sb-text);
-  }
-  .lb-addr {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 34px;
-    padding: 0 10px;
-    background: var(--sb-bg);
-    color: var(--sb-faint);
-  }
-  .lb-addr svg {
-    width: 13px;
-    height: 13px;
-  }
-  .lb-url {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    padding: 4px 9px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--sb-text) 7%, transparent);
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    font-size: 11px;
-    color: var(--sb-muted);
-  }
-  .lb-page {
-    display: none;
-    flex: 1;
-    flex-direction: column;
-    gap: 8px;
-    padding: 16px 18px;
-    border-top: 1px solid var(--sb-border);
-    background: var(--sb-card);
-    overflow: hidden;
-  }
-  .lb-browser[data-page='ticket'] .lb-page[data-page='ticket'],
-  .lb-browser[data-page='pr'] .lb-page[data-page='pr'] {
-    display: flex;
-  }
-  .lb-pg-meta {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 11px;
-    color: var(--sb-faint);
-  }
-  .lb-key {
-    font-family: var(--sb-font-mono);
-    color: var(--sb-muted);
-  }
-  .lb-badge {
-    padding: 2px 7px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--unread) 16%, transparent);
-    color: var(--unread);
-    font-weight: 600;
-  }
-  .lb-badge.ok {
-    background: color-mix(in srgb, var(--ok) 16%, transparent);
-    color: var(--ok);
-  }
-  .lb-pg-title {
-    font-size: 15px;
-    font-weight: 600;
-    line-height: 1.3;
-  }
-  .lb-faint {
-    font-weight: 400;
-    color: var(--sb-faint);
-  }
-  .lb-fields {
-    display: grid;
-    gap: 5px;
-    margin: 4px 0 0;
-  }
-  .lb-fields div {
-    display: flex;
-    gap: 10px;
-  }
-  .lb-fields dt {
-    width: 64px;
-    color: var(--sb-faint);
-  }
-  .lb-fields dd {
-    margin: 0;
-    color: var(--sb-text);
-  }
-  .lb-pg-label {
-    margin-top: 8px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--sb-faint);
-  }
-  .lb-criteria,
-  .lb-checks {
-    display: grid;
-    gap: 7px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .lb-criteria li {
-    position: relative;
-    margin: 0;
-    padding-inline-start: 16px;
-    color: var(--sb-muted);
-  }
-  .lb-criteria li::before {
-    content: '';
-    position: absolute;
-    top: 0.45em;
-    left: 2px;
-    width: 6px;
-    height: 6px;
-    border-radius: 2px;
-    border: 1.5px solid var(--sb-faint);
-  }
-  .lb-checks li {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0;
-    font-family: var(--sb-font-mono);
-    font-size: 11px;
-    color: var(--sb-muted);
-  }
-  .lb-check {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    transition: background-color 0.3s;
-  }
-  [data-check='running'] .lb-check {
-    border: 2px solid color-mix(in srgb, var(--working) 30%, transparent);
-    border-top-color: var(--working);
-    width: 7px;
-    height: 7px;
-    animation: lb-spin 0.9s linear infinite;
-  }
-  [data-check='ok'] .lb-check {
-    background: var(--ok);
-  }
-  [data-check='ok'] {
-    color: var(--sb-text);
-  }
-  .lb-diffstat {
-    font-size: 12px;
-    color: var(--sb-muted);
-  }
-  .lb-add {
-    color: var(--ok);
-  }
-  .lb-del {
-    color: var(--needs);
-  }
-
-  /* The system notification, sliding in at the top right. */
-  .lb-toast {
-    position: absolute;
-    top: 14px;
-    right: 14px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 270px;
-    padding: 10px 12px;
-    border: 1px solid var(--sb-overlay-border);
-    border-radius: 14px;
-    background: color-mix(in srgb, var(--sb-popover) 92%, transparent);
-    backdrop-filter: blur(12px);
-    box-shadow: var(--sb-overlay-shadow);
-    opacity: 0;
-    transform: translateX(30px);
-    transition:
-      opacity 0.4s,
-      transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-  .lb-toast.on {
-    opacity: 1;
-    transform: none;
-  }
-  .lb-toast img {
-    width: 28px;
-    height: 28px;
-    border-radius: 7px;
-  }
-  .lb-toast > span {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .lb-toast-app {
-    font-size: 10px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--sb-faint);
-  }
-  .lb-toast-title {
-    font-weight: 600;
-  }
-  .lb-toast-text {
-    font-size: 11px;
-    color: var(--sb-muted);
-  }
-
-  /* The pointer: the outer element moves (its transform glides), the arrow inside is what a click presses. */
   .lb-cursor {
     position: absolute;
     top: 0;
     left: 0;
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
     opacity: 0;
+    transform: translate(640px, 480px);
     transition:
       transform 0.9s cubic-bezier(0.45, 0, 0.2, 1),
       opacity 0.3s;
-    pointer-events: none;
-    z-index: 5;
   }
-  .lb-cursor svg {
+  .lb .lb-cursor svg {
     display: block;
-    width: 100%;
-    height: 100%;
-    fill: #fff !important;
-    stroke: #15181f !important;
-    stroke-width: 1.4 !important;
-    filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.4));
-    /* The arrow's tip (5, 3 in its 24 by 24 box). */
-    transform-origin: 21% 13%;
+    fill: #fff;
+    stroke: #15181f;
+    stroke-width: 1.4;
   }
 
   @keyframes lb-spin {
     to {
       transform: rotate(360deg);
-    }
-  }
-  @keyframes lb-pulse {
-    50% {
-      box-shadow: 0 0 0 5px color-mix(in srgb, var(--needs) 22%, transparent);
-    }
-  }
-  @keyframes lb-bounce {
-    0%,
-    80%,
-    100% {
-      opacity: 0.35;
-      transform: none;
-    }
-    40% {
-      opacity: 1;
-      transform: translateY(-3px);
     }
   }
   @keyframes lb-in {
@@ -1810,119 +516,32 @@ const initial = JSON.stringify(rows.map(({ id, group, state, sub, age }) => ({ i
     }
   }
 
-  /* A tablet: both panes fit with a narrower list; there is no room beside the window for the cables. */
-  @media (max-width: 64rem) {
-    .lb-frame {
-      grid-template-columns: 46px 220px 1fr;
-    }
-    .lb-browser {
-      width: 40%;
-    }
-    .lb-cables,
-    .lb-jack {
-      display: none;
-    }
-  }
-
-  /*
-   * A phone: the session list fills the window, the way the remote app looks on a phone. The permission
-   * card and the catch-up slide up over it as sheets, and the notification drops in from the top.
-   */
   @media (max-width: 56rem) {
-    .lb-browser {
-      display: none;
-    }
-    .lb-toolrail {
-      display: none;
+    .lb-frame {
+      grid-template-columns: 48px 240px 1fr;
     }
   }
+  /* A phone: the list, and under it what the session asks. */
   @media (max-width: 46rem) {
-    .lb-frame {
-      grid-template-columns: 46px 1fr;
+    .lb-window {
+      height: 480px;
     }
-    .lb-tb-search,
-    .lb-tb-right {
+    .lb-frame {
+      grid-template-columns: 1fr;
+      grid-template-rows: auto 1fr;
+    }
+    .lb-rail,
+    .lb-header,
+    .lb-composer,
+    .lb-convo > :not(.lb-perm, .lb-catchup) {
       display: none;
     }
-    /* The sheets sit against the whole window, not the conversation column. */
-    .lb-body,
-    .lb-chat {
-      position: static;
-    }
-    .lb-main {
-      position: absolute;
-      inset: 0;
-      background: none;
-      pointer-events: none;
-    }
-    .lb-main :is(.lb-header, .lb-composer, .lb-prompt, .lb-step, .lb-reply, .lb-thinking) {
-      display: none !important;
+    .lb-side {
+      padding-bottom: 10px;
     }
     .lb-convo {
-      position: absolute;
-      inset: auto 10px 48px;
-      width: auto;
-      max-width: none;
-      margin: 0;
-      padding: 0;
-      overflow: visible;
-    }
-    .lb-perm.on {
-      background: var(--sb-popover);
-      box-shadow:
-        var(--sb-overlay-shadow),
-        0 0 0 4px color-mix(in srgb, var(--needs) 12%, transparent);
-      animation: lb-sheet 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
-    }
-    .lb-catchup {
-      top: auto;
-      bottom: 48px;
-      inset-inline: 10px;
-      width: auto;
-      transform: translateY(24px);
-    }
-    .lb-catchup-row {
-      gap: 5px;
-    }
-    .lb-catchup-actions {
-      width: 100%;
-      margin-top: 4px;
-    }
-    .lb-catchup-actions .lb-btn {
-      flex: 1;
-      justify-content: center;
-    }
-    .lb-perm-actions .lb-btn {
-      flex: 1;
-      justify-content: center;
-    }
-    .lb-toast {
-      top: 10px;
-      right: 50%;
-      width: calc(100% - 20px);
-      max-width: 340px;
-      transform: translate(50%, -24px);
-    }
-    .lb-toast.on {
-      transform: translate(50%, 0);
-    }
-    .lb-cables,
-    .lb-jack {
-      display: none;
-    }
-  }
-  @keyframes lb-sheet {
-    from {
-      opacity: 0;
-      transform: translateY(24px);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .lb *,
-    .lb *::before {
-      animation: none !important;
-      transition: none !important;
+      padding: 16px 16px 0;
+      gap: 10px;
     }
   }
 </style>
