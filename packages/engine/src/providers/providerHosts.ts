@@ -27,6 +27,7 @@ import {
   SESSIONS_SERVER,
   sessionStartPromptText,
   type SessionStartAsk,
+  type SessionStartAnswer,
   approvalReplyOf,
   type ApprovalAnswer,
   type ApprovalAsk,
@@ -635,12 +636,13 @@ export class ProviderHosts {
     return this.askOwn(host, sessionId, `mcp__browser__${ask.tool}`, JSON.parse(JSON.stringify(ask.input)) as PermissionRequest['input'], { ...browserPromptText(agent, ask), sessionAllow: true });
   }
 
-  /** The session asks to start another (start_session): asks in its permission card, with Allow and Deny only. */
-  async askStart(sessionId: string, ask: SessionStartAsk): Promise<boolean> {
+  /** The session asks to start another (start_session): asks in its permission card, with Allow and Deny, and Always allow for another computer. */
+  async askStart(sessionId: string, ask: SessionStartAsk): Promise<SessionStartAnswer> {
     const host = this.hosts.get(sessionId);
     if (!host) return false;
     const agent = this.deps.askerFor?.(sessionId) ?? PROVIDER_NAMES[host.adapter.id] ?? 'The agent';
-    return (await this.askOwn(host, sessionId, `${SESSION_TOOL_PREFIX}start_session`, { ...ask }, { ...sessionStartPromptText(agent, ask), sessionAllow: false })) !== 'deny';
+    const answer = await this.askOwn(host, sessionId, `${SESSION_TOOL_PREFIX}start_session`, { ...ask }, { ...sessionStartPromptText(agent, ask), sessionAllow: false });
+    return answer === 'deny' ? false : ask.offerAlways && answer === 'always' ? 'always' : true;
   }
 
   /** A tool on the session's `seshboard` server asks on an approval card (docs/seshboard-tools.md), as Claude Code's do. */

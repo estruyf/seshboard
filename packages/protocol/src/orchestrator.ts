@@ -179,10 +179,15 @@ export interface SessionStartAsk {
   project?: string | null;
   /** It reports to the asking session when its turns end (`report_back`). */
   reportBack?: boolean;
+  /** With `computer`: the card offers Always allow, for later starts in this project on that computer. */
+  offerAlways?: boolean;
 }
 
+/** Your answer on a start card: true for this start, `always` for this one and later ones in the project there. */
+export type SessionStartAnswer = boolean | 'always';
+
 /** The card's title and description; `agent` names who asks ("Claude Code", "GitHub Copilot"). */
-export function sessionStartPromptText(agent: string, ask: SessionStartAsk): { title: string; description: string; alwaysLabel: null } {
+export function sessionStartPromptText(agent: string, ask: SessionStartAsk): { title: string; description: string; alwaysLabel: string | null } {
   const where = ask.workspace === 'worktree' ? ' in its own worktree' : ask.workspace === 'current' ? ' in the project’s folder' : '';
   const who = ask.agent ? ` with ${ask.agent}` : '';
   const reports = ask.reportBack ? ' It reports to this session when its turns end.' : '';
@@ -190,7 +195,7 @@ export function sessionStartPromptText(agent: string, ask: SessionStartAsk): { t
     return {
       title: `${agent} wants to start a session on ${ask.computer}: ${ask.project ?? ask.title}`,
       description: `"${ask.title}" runs there${who}${where}, with that computer’s limits, under this session in the sidebar.${reports} Its prompt is in the details.`,
-      alwaysLabel: null,
+      alwaysLabel: ask.offerAlways && ask.project ? `Always allow on ${ask.computer} in ${ask.project}` : null,
     };
   }
   // A companion's start: in one of its projects, with "Started by" in its header, not under the companion.

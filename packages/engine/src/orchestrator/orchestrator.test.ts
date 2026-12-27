@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isSessionUpdate, parseAgentMessage, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, RpcError, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type ProfileDefaults, type ProjectDefaults, type RemoteAgentPolicy, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { isSessionUpdate, parseAgentMessage, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, RpcError, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type ProfileDefaults, type ProjectDefaults, type RemoteAgentPolicy, type SessionStartAnswer, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { Orchestrator, type OrchestratorDeps } from './orchestrator.ts';
 import { OrchestratorBridge } from './orchestratorBridge.ts';
@@ -39,7 +39,7 @@ function setup(overrides: Partial<OrchestratorDeps> = {}) {
   const sent: Array<{ sessionId: string; text: string }> = [];
   const parents = new Map<string, string>();
   const asks: Array<{ sessionId: string; ask: SessionStartAsk }> = [];
-  let answer = true;
+  let answer: SessionStartAnswer = true;
   const status = new Map<string, WorkerStatus>();
   let defaults = {} as ProjectDefaults;
   const profileDefaults = new Map<string, ProfileDefaults>();
@@ -70,7 +70,7 @@ function setup(overrides: Partial<OrchestratorDeps> = {}) {
   };
   const orchestrator = new Orchestrator(deps);
   orchestrator.mark('orc', ROOT);
-  return { orchestrator, deps, links, store, started, queued, sent, parents, asks, answer: (value: boolean) => (answer = value), status, changes: () => changes, setDefaults: (d: Partial<ProjectDefaults>) => (defaults = d as ProjectDefaults), setProfileDefaults: (id: string, d: Partial<ProfileDefaults>) => void profileDefaults.set(id, d as ProfileDefaults) };
+  return { orchestrator, deps, links, store, started, queued, sent, parents, asks, answer: (value: SessionStartAnswer) => (answer = value), status, changes: () => changes, setDefaults: (d: Partial<ProjectDefaults>) => (defaults = d as ProjectDefaults), setProfileDefaults: (id: string, d: Partial<ProfileDefaults>) => void profileDefaults.set(id, d as ProfileDefaults) };
 }
 
 describe('Orchestrator: start_session', () => {
@@ -579,6 +579,28 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(calls.map((c) => c.method)).toEqual(['projects.list']);
     answer(true);
     expect(await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' })).toMatchObject({ error: true, text: expect.stringContaining('could not start on mystic: UNAVAILABLE') });
+  });
+
+  it('remembers Always allow per computer and project, then starts there without a card; a clone still asks', async () => {
+    const { computers, calls, localProject } = remote();
+    const allows = new Set<string>();
+    const startAllows = { has: (id: string, root: string) => allows.has(`${id} ${root}`), add: (id: string, root: string) => void allows.add(`${id} ${root}`) };
+    const { orchestrator, asks, answer } = setup({ computers, localProject, startAllows });
+    answer('always');
+    await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' });
+    expect(asks[0]!.ask).toMatchObject({ computer: 'mystic', project: 'Work app', offerAlways: true });
+    expect([...allows]).toEqual([`c1 ${ROOT}`]);
+    answer(false);
+    const second = await orchestrator.startChild('plain', { title: 'B', prompt: 'b', computer: 'mystic' });
+    expect(asks).toHaveLength(1);
+    expect(second.text).toContain('Started "B" on mystic');
+    expect(calls.filter((c) => c.method === 'session.create')).toHaveLength(2);
+    // Not there yet: the clone card asks again, and offers no Always allow.
+    const cloning = remote({ projects: { projects: [] } });
+    const other = setup({ computers: cloning.computers, localProject: cloning.localProject, startAllows });
+    await other.orchestrator.startChild('plain', { title: 'C', prompt: 'c', computer: 'mystic' });
+    expect(other.asks).toHaveLength(1);
+    expect(other.asks[0]!.ask.offerAlways).toBeUndefined();
   });
 
   it('nests the new session under the asking one here, by its row id', async () => {

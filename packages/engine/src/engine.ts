@@ -582,6 +582,8 @@ export interface Engine {
    * instead of Claude Code, and records what it got. For the menu bar's new work.
    */
   smokeStubCreate(on: boolean): void;
+  /** The smoke test (`stubQueueStarts` only): Always allow for agents' starts in this project on every paired computer, as the card's button does. */
+  smokeAllowStart(root: string, name: string): void;
   /** The smoke test (`stubQueueStarts` only): adds a throwaway folder as a project, or removes it again. For quick start. */
   smokeProject(path: string, add: boolean): void;
   /**
@@ -2026,6 +2028,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     computerName,
     agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
+    startAllows: { has: (computerId, root) => computers?.startAllowed(computerId, root) ?? false, add: (computerId, root, name) => computers?.allowStarts(computerId, root, name) },
     // A companion's calls carry its name to the other computer: "Started by Nova on mystic" there (#424).
     agentTitle: (id) => companions.ofSession(id)?.name ?? null,
     agentCompanion: (id) => companions.ofSession(id) !== null,
@@ -2182,7 +2185,7 @@ export function createEngine(options: EngineOptions): Engine {
     status: (id) => orchestratorStatus(id),
     plan: (profileId, root, args) => orchestrator.plan(profileId, root, args),
     severalAgents: (root) => orchestratorAgents(root).length > 1,
-    askStart: (sessionId, ask) => hosts.askStart(sessionId, ask),
+    askStart: async (sessionId, ask) => (await hosts.askStart(sessionId, ask)) !== false,
     hold: (draft) => scheduleHold(draft),
     queue: (draft) => queueHeld(draft),
     start: (draft, title) => startDraft(draft, title, null),
@@ -8013,6 +8016,10 @@ export function createEngine(options: EngineOptions): Engine {
       orchestrator.peerGone({ computerId: id });
       return {};
     },
+    'computers.askStartsAgain': ({ id, root }) => {
+      requireComputers().askStartsAgain(id, root);
+      return {};
+    },
     'computers.update': ({ id, name, color, notify, agents }) => {
       requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}), ...(agents !== undefined ? { agents } : {}) });
       return {};
@@ -8179,6 +8186,10 @@ export function createEngine(options: EngineOptions): Engine {
     },
     smokeStubCreate: (on) => {
       stubCreate = on;
+    },
+    smokeAllowStart: (root, name) => {
+      if (!options.stubQueueStarts) return;
+      for (const computer of computers?.status().computers ?? []) computers?.allowStarts(computer.id, root, name);
     },
     smokeVibeProfile: (home, add) => {
       if (!options.stubQueueStarts) return;

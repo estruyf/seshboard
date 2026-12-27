@@ -50,6 +50,7 @@ import {
   type ProfileDefaults,
   type ProjectDefaults,
   type SessionStartAsk,
+  type SessionStartAnswer,
   type SessionSummary,
   type StartedChild,
   type AgentLinkInfo,
@@ -100,8 +101,8 @@ export interface OrchestratorDeps {
   start(draft: LaterDraft, title: string, instructions: string | null): Promise<string>;
   /** Puts a started session under its orchestrator in the sidebar. */
   setParent(sessionId: string, orchestratorId: string): void;
-  /** Asks you on a card in the session whether it may start another: true when you allowed it. */
-  askStart(sessionId: string, ask: SessionStartAsk): Promise<boolean>;
+  /** Asks you on a card in the session whether it may start another: true when you allowed it, `always` for Always allow. */
+  askStart(sessionId: string, ask: SessionStartAsk): Promise<SessionStartAnswer>;
   status(sessionId: string): WorkerStatus | null;
   /** The session's branch and pull request, read from git and gh (it may take a moment). */
   info(sessionId: string): Promise<{ gone: boolean; branch: string | null; pr: WorktreePullRequest | null }>;
@@ -128,6 +129,11 @@ export interface OrchestratorDeps {
     /** The next event of a computer that `match` takes, or null after `timeoutMs`. */
     next(computerId: string, name: string, match: (payload: unknown) => boolean, timeoutMs: number): Promise<unknown>;
   };
+  /**
+   * Always allow on a start card for another computer, per computer id and project folder here: such starts go
+   * without a card. Left out: every start asks, and the card offers no Always allow.
+   */
+  startAllows?: { has(computerId: string, projectRoot: string): boolean; add(computerId: string, projectRoot: string, name: string): void };
   /** Asks on a card in the session whether to start in a clone that brings these (hooks, MCP servers): true when allowed. */
   askBrings?(sessionId: string, computer: string, repo: string, lines: Array<[string, string]>): Promise<boolean>;
   /** The project's name and the GitHub repositories its folder's remotes point at, to find it on another computer. */
@@ -1112,10 +1118,15 @@ export class Orchestrator {
       profile = profiles.find((p) => p.name.toLowerCase() === wanted) ?? null;
       if (!profile) return fail(`${computer.name} has no agent called "${args.agent}". Pick one of: ${profiles.map((p) => p.name).join(', ')}, or leave it out.`);
     }
-    if (!asOrchestrator && how.ask !== false) {
+    // Always allow covers a project that is there already: a clone still asks, as it brings its own settings.
+    const always = match !== null && (this.deps.startAllows?.has(computer.id, projectRoot) ?? false);
+    if (!asOrchestrator && how.ask !== false && always) this.deps.log('info', `Orchestrator: "${args.title}" starts on ${computer.name} without a card: Always allow for ${local.name}`);
+    else if (!asOrchestrator && how.ask !== false) {
       const project = match ? match.project.name : `${clone!.name}, cloned there first${clone!.where ? ` into ${clone!.where}` : ''}`;
-      const allowed = await this.deps.askStart(parentId, { title: args.title, prompt: args.prompt, agent: profile?.name ?? null, workspace: args.workspace, computer: computer.name, project, ...(args.reportBack ? { reportBack: true } : {}) });
+      const offerAlways = match !== null && this.deps.startAllows !== undefined;
+      const allowed = await this.deps.askStart(parentId, { title: args.title, prompt: args.prompt, agent: profile?.name ?? null, workspace: args.workspace, computer: computer.name, project, ...(args.reportBack ? { reportBack: true } : {}), ...(offerAlways ? { offerAlways: true } : {}) });
       if (!allowed) return { text: `The user did not start "${args.title}" on ${computer.name}. Do not ask again for it; go on with your own task.` };
+      if (allowed === 'always') this.deps.startAllows?.add(computer.id, projectRoot, local.name);
     }
     let projectId = match?.project.id ?? null;
     let projectName = match?.project.name ?? clone?.name ?? '';
