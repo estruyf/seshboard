@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PIPELINES, defaultWork, checkRemoteSessions, RemoteSessions, type ApprovalCard, type ApprovalChoice, type NamedCompanion, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
-import { afterHeld, agentLinksOf, jobDoneAt, jobFollowUps, leaveOutVisuals, newestThatFit, projectIdOf, providerModelLists, remoteArchived, remoteCompanions, remotePrompt, remoteMessage, remoteRuns, remoteSessions, REMOTE_SESSION_LIMIT, type LinkWithComputer } from './remoteView.ts';
+import { agentLinksOf, changedSince, jobDoneAt, jobFollowUps, leaveOutVisuals, projectIdOf, providerModelLists, remoteArchived, remoteCompanions, remotePrompt, remoteMessage, remoteRuns, remoteSessions, REMOTE_SESSION_LIMIT, thatFit, type LinkWithComputer } from './remoteView.ts';
 
 const msg = (role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks']): TranscriptMessage => ({ uuid: 'm1', role, timestamp: 1, parentToolUseId: null, model: null, blocks });
 const user = (text: string) => remoteMessage(msg('user', [{ type: 'text', text }]));
@@ -38,22 +38,34 @@ describe('leaveOutVisuals', () => {
 
 describe('a transcript update', () => {
   const list = ['a', 'b', 'c', 'd'].map((uuid) => ({ ...user('x'.repeat(100)), uuid }));
-  const ids = (messages: { uuid: string }[] | null) => messages?.map((m) => m.uuid).join('') ?? null;
+  const ids = (messages: readonly { uuid: string }[] | null) => messages?.map((m) => m.uuid).join('') ?? null;
 
-  it('has the newest messages that fit, or all of them', () => {
+  it('has the messages at one end that fit, or all of them', () => {
     const one = JSON.stringify(list[0]).length + 1;
-    expect(newestThatFit(list)).toBe(list);
-    expect(newestThatFit(list, 4 * one)).toBe(list);
-    expect(ids(newestThatFit(list, 4 * one - 1))).toBe('bcd');
-    expect(ids(newestThatFit(list, one))).toBe('d');
+    expect(thatFit(list, 'newest')).toBe(list);
+    expect(thatFit(list, 'newest', 4 * one)).toBe(list);
+    expect(ids(thatFit(list, 'newest', 4 * one - 1))).toBe('bcd');
+    expect(ids(thatFit(list, 'oldest', 4 * one - 1))).toBe('abc');
+    expect(ids(thatFit(list, 'newest', one))).toBe('d');
+    expect(thatFit([], 'newest', 1)).toEqual([]);
   });
 
-  it('goes on after the messages held, only while they are still one run in it', () => {
-    expect(ids(afterHeld(list, { first: 'a', last: 'b', count: 2 }))).toBe('cd');
-    expect(ids(afterHeld(list, { first: 'b', last: 'd', count: 3 }))).toBe('');
-    expect(afterHeld(list, { first: 'a', last: 'c', count: 2 })).toBeNull();
-    expect(afterHeld(list, { first: 'z', last: 'b', count: 2 })).toBeNull();
-    expect(afterHeld(list, { first: 'c', last: 'z', count: 3 })).toBeNull();
+  it('says so in place of a message that is too long by itself', () => {
+    expect(thatFit(list, 'newest', 50)).toEqual([{ ...list[3]!, blocks: [{ type: 'text', text: 'This message is too long to show here.' }] }]);
+    expect(ids(thatFit(list, 'oldest', 50))).toBe('a');
+  });
+
+  it('starts at the first message that changed, and is null once one is gone', () => {
+    const at = (uuid: string, text = uuid): TranscriptMessage => ({ ...msg('system', [{ type: 'text', text }]), uuid });
+    const shown = ['a', 'b', 'c'].map((uuid) => at(uuid));
+    expect(ids(changedSince(shown, [...shown, at('d')]))).toBe('d');
+    expect(changedSince(shown, shown.map((m) => ({ ...m })))).toEqual([]);
+    // The same message with another text (a tool's progress line), and one put in between.
+    expect(changedSince(shown, [at('a'), at('b', 'done'), at('c')])).toEqual([at('b', 'done'), at('c')]);
+    expect(ids(changedSince(shown, [at('a'), at('n'), at('b'), at('c')]))).toBe('nbc');
+    expect(ids(changedSince(shown, ['a', 's', 'b', 'c'].map((uuid) => at(uuid)), 1))).toBe('sbc');
+    expect(changedSince(shown, [at('a'), at('c')])).toBeNull();
+    expect(changedSince(shown, [at('a'), at('b')])).toBeNull();
   });
 });
 

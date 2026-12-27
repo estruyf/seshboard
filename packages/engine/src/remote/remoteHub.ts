@@ -125,7 +125,7 @@ import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type Vapid
 import { SessionOrigins } from './sessionOrigins.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
-import { afterHeld, capDiff, lastSegment, leaveOutVisuals, newestThatFit, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
+import { capDiff, changedSince, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, thatFit, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
 
 const SETTINGS_KEY = 'remote.settings';
 /** The app's theme, kept so a phone that connects before a window opened gets it too. */
@@ -1530,27 +1530,31 @@ export class RemoteHub {
       'transcript.get': async ({ sessionId, before, after, limit }) => {
         this.checkSession(sessionId);
         const page = transcriptPage(await this.options.readTranscript(sessionId), { before, after, limit });
-        return { ...page, messages: toRemote(sessionId, page.messages) };
+        const all = toRemote(sessionId, page.messages);
+        // A page after a message goes on from it, so it keeps its oldest: the rest comes with the next one.
+        const messages = thatFit(all, after !== undefined && !page.reset ? 'oldest' : 'newest');
+        return { ...page, messages, hasMore: page.hasMore || messages.length < all.length };
       },
-      'transcript.watch': ({ sessionId, held }, phone) => {
+      'transcript.watch': ({ sessionId }, phone) => {
         this.checkSession(sessionId);
         if (this.watches.has(phone)) unwatch(phone);
         else phone.onDispose(() => unwatch(phone));
-        // What this connection was sent, so a `splice` (which phones and other computers don't know) goes as the whole list.
+        // What this connection was sent: phones and other computers know no `splice`, and a long conversation is too much
+        // to send again for each small change. So a change goes as an `append` from where it starts (a message they have
+        // moves to the new end), and as a `replace` only when one is gone.
         let shown: TranscriptMessage[] = [];
         let first = true;
         const stop = this.options.watchTranscript(sessionId, (update) => {
           if (update.error) return;
+          const before = shown;
           shown = update.mode === 'replace' ? update.messages : update.mode === 'splice' ? shown.slice(0, update.at ?? 0).concat(update.messages) : shown.concat(update.messages);
-          // The watch starts with the whole transcript: only what is new, when the other side kept the rest.
-          const fresh = first && held ? afterHeld(shown, held) : null;
+          const added = update.mode === 'append' ? update.messages : first ? null : changedSince(before, shown, update.mode === 'splice' ? update.at : undefined);
           first = false;
-          const append = update.mode === 'append' || fresh !== null;
-          const all = toRemote(sessionId, fresh ?? (append ? update.messages : shown));
-          const messages = newestThatFit(all);
-          const whole = messages.length === all.length;
-          // An append that doesn't fit would leave a gap: it starts the list again at its newest messages.
-          phone.emit('transcript.updated', { sessionId, mode: append && whole ? 'append' : 'replace', messages, ...(whole ? {} : { hasMore: true }) });
+          if (added?.length === 0) return;
+          const all = toRemote(sessionId, added ?? shown);
+          const messages = thatFit(all, 'newest');
+          const cut = messages.length < all.length;
+          phone.emit('transcript.updated', { sessionId, mode: added && !cut ? 'append' : 'replace', messages, ...(cut ? { hasMore: true } : {}) });
         });
         this.watches.set(phone, { sessionId, stop });
         phone.emit('upNext.changed', { sessionId, queue: this.options.upNext(sessionId) });

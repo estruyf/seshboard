@@ -52,8 +52,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
-- **A very long conversation on another computer no longer drops the connection.** Opening one with thousands of messages, on a paired computer or your phone, disconnected and reconnected every few seconds. The newest messages now come first, and **Show earlier messages** has the rest. The computer the session runs on needs this version.
-- **A session on another computer opens at once when you go back to it.** The conversation used to load again each time you left it or the connection dropped. The last eight you had open now stay in the window, and only new messages are fetched.
+- **A very long conversation on another computer no longer drops the connection.** Opening one with thousands of messages, on a paired computer or your phone, disconnected and reconnected every few seconds. The newest messages now come first, and **Show earlier messages** has the rest. A small change in such a conversation is also sent as only that change. The computer the session runs on needs this version.
+- **A session on another computer opens at once when you go back to it.** You used to wait for the conversation each time. The last eight you had open now stay in the window and show right away, while what is new comes in.
 - **A session you started hears from it while it still works.** Its Session update no longer waits in Up next until its turn and background tasks end. Claude reads it at its next step, so a session that checks on another, or runs a dev server, gets the update.
 - **What you type while a message goes to another computer stays.** The message box there emptied itself once the message arrived, also of what you typed or attached since. The phone's message box did the same.
 - **A session you start quickly also adds its folder to your projects.** When you pressed Start before New session had looked at the folder, the folder wasn't added. New session in the command palette too.

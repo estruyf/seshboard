@@ -1,5 +1,5 @@
 import { canvasChangeCall, toolStepLabel, type CanvasChangeCall, VISUAL_GUIDE_TOOL, VISUAL_TOOL } from '@seshboard/protocol/client';
-import type { Computer, RemoteMessage, RemoteSession, RemoteSessions, RemoteTranscriptUpdate, StreamDelta, TranscriptMessage } from '@seshboard/protocol/client';
+import type { Computer, RemoteMessage, RemoteSession, RemoteSessions, StreamDelta, TranscriptMessage } from '@seshboard/protocol/client';
 import { basename } from '../../lib/format.ts';
 import { buildDisplayItems, type DisplayItem } from '../transcript/displayItems.ts';
 import { buildTurns, type Turn } from '../transcript/turns.ts';
@@ -8,23 +8,6 @@ import { buildTurns, type Turn } from '../transcript/turns.ts';
  * Another computer's sessions and conversations, as this app shows them (Other computers, docs/remote-access.md).
  * Pure functions, so the merging is easy to check; the same rules as the remote app's (apps/remote/src/lib/transcript.ts).
  */
-
-/** Adds `incoming` after `current`, keeping each message once (the newer copy wins). */
-export function appendMessages(current: readonly RemoteMessage[], incoming: readonly RemoteMessage[]): RemoteMessage[] {
-  if (!incoming.length) return current as RemoteMessage[];
-  const fresh = new Map(incoming.map((m) => [m.uuid, m]));
-  return [...current.filter((m) => !fresh.has(m.uuid)), ...incoming];
-}
-
-/** An older page goes in front. */
-export function prependMessages(current: readonly RemoteMessage[], older: readonly RemoteMessage[]): RemoteMessage[] {
-  const known = new Set(current.map((m) => m.uuid));
-  return [...older.filter((m) => !known.has(m.uuid)), ...current];
-}
-
-export function applyUpdate(current: readonly RemoteMessage[], update: RemoteTranscriptUpdate): RemoteMessage[] {
-  return update.mode === 'replace' ? [...update.messages] : appendMessages(current, update.messages);
-}
 
 /** What Claude is writing right now, from `session.stream`. */
 export interface Streaming {

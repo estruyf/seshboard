@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenuOrder, type ModelOption, type RemoteModel, skimMarks,
   parsePeerMessage,
   peerName,
@@ -51,7 +52,6 @@ import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenu
   VISUAL_TOOL,
   doneAtOf,
   followUpOf,
-  type RemoteHeldMessages,
   type SessionSummary,
 } from '@seshboard/protocol';
 import { companionSessions, doneSessions, promptsFor, sessionsFor, type SessionSources } from '../companion/companionSessions.ts';
@@ -616,22 +616,33 @@ export function leaveOutVisuals(messages: RemoteMessage[], max = REMOTE_VISUALS_
   return out;
 }
 
-/** The most characters of messages one `transcript.updated` carries, under the 8 MB line (`MAX_LINE_BYTES`) past which the other side hangs up. */
-export const REMOTE_UPDATE_MAX = 6_000_000;
+/**
+ * The most characters of messages in one answer or update. Past the 8 MB line (`MAX_LINE_BYTES`) the other side hangs
+ * up, and well before it a slow connection has no room left to answer the ping in time (`dialWebSocket`).
+ */
+export const REMOTE_MESSAGES_MAX = 2_000_000;
 
-/** The newest messages that fit in `max` characters as JSON: all of them for nearly every session. */
-export function newestThatFit(messages: RemoteMessage[], max = REMOTE_UPDATE_MAX): RemoteMessage[] {
+/** The messages at one end that fit in `max` characters as JSON, at least one: it says so in place of one that is too long by itself. */
+export function thatFit(messages: RemoteMessage[], end: 'newest' | 'oldest', max = REMOTE_MESSAGES_MAX): RemoteMessage[] {
+  const from = end === 'newest' ? messages.toReversed() : messages;
   let room = max;
-  let start = messages.length;
-  while (start > 0 && (room -= JSON.stringify(messages[start - 1]).length + 1) >= 0) start--;
-  return start === 0 ? messages : messages.slice(start);
+  let count = 0;
+  while (count < from.length && (room -= JSON.stringify(from[count]).length + 1) >= 0) count++;
+  if (count === from.length) return messages;
+  if (count === 0) return [{ ...from[0]!, blocks: [{ type: 'text', text: 'This message is too long to show here.' }] }];
+  return end === 'newest' ? messages.slice(-count) : messages.slice(0, count);
 }
 
-/** What came after the messages the other side holds; null when they aren't in the transcript as one run any more (a rewind, a notice put in between). */
-export function afterHeld<T extends { uuid: string }>(messages: readonly T[], held: RemoteHeldMessages): T[] | null {
-  const first = messages.findIndex((m) => m.uuid === held.first);
-  const end = first + held.count;
-  return first !== -1 && messages[end - 1]?.uuid === held.last ? messages.slice(end) : null;
+/**
+ * What a device that has `shown` still needs for `next`: the messages from the first one that differs (`at`, when it is
+ * known). Null when one it has from there on is gone, which adding messages can't undo.
+ */
+export function changedSince(shown: readonly TranscriptMessage[], next: readonly TranscriptMessage[], at?: number): TranscriptMessage[] | null {
+  let from = at ?? 0;
+  if (at === undefined) while (from < shown.length && from < next.length && isDeepStrictEqual(shown[from], next[from])) from++;
+  const rest = next.slice(from);
+  const there = new Set(rest.map((m) => m.uuid));
+  return shown.slice(from).every((m) => there.has(m.uuid)) ? rest : null;
 }
 
 const tag = (text: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1]?.trim() ?? null;
