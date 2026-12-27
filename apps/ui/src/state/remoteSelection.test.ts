@@ -36,6 +36,7 @@ describe('a session there that went on under another id', () => {
     const note = (from: string, to: string) => void moved.push(`${from} > ${to}`);
     remoteMoved({ computerId: 'mac', name: 'sessions.changed', payload: { sessions: [], prompts: [] } }, note);
     remoteMoved({ computerId: 'mac', name: 'session.idChanged', payload: { from: 'a', to: 'b' } }, note);
+    remoteMoved({ computerId: 'mac', name: 'session.idChanged', payload: { from: 'a', to: '' } }, note);
     expect(moved).toEqual(['remote:mac:a > remote:mac:b']);
   });
 });

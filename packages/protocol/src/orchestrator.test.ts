@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupWorkers, instructionsBlock, isSessionUpdate, parseSessionUpdate, orchestratorSystemText, ORCHESTRATOR_PROMPT, ORCHESTRATOR_TOOL_SPECS, ORCHESTRATOR_TOOLS, readStartArgs, workersLine, workerState, WORKER_JUDGMENT, writeSessionUpdate, writeWorkerList } from './orchestrator.ts';
+import { groupWorkers, instructionsBlock, isSessionUpdate, parseSessionUpdate, orchestratorSystemText, ORCHESTRATOR_PROMPT, ORCHESTRATOR_TOOL_SPECS, ORCHESTRATOR_TOOLS, readStartArgs, sessionStartPromptText, workersLine, workerState, WORKER_JUDGMENT, writeSessionUpdate, writeWorkerList } from './orchestrator.ts';
 
 describe('workerState', () => {
   it('puts a queued start, a session that needs you and a failed one where they belong', () => {
@@ -114,5 +114,15 @@ describe('what the agent reads', () => {
     expect(list).toContain('Queued (1):\n- (no id yet) "Docs": at the focus limit');
     expect(list).toContain('Claude Code, Copilot');
     expect(writeWorkerList([], [])).toBe('No sessions yet. Start one with start_session.');
+  });
+});
+
+describe('sessionStartPromptText', () => {
+  const ask = { title: 'Smoke', prompt: 'Run it.', agent: null, workspace: null, computer: 'mystic', project: 'app' };
+  it('offers Always allow only for a project there that the engine offered it for', () => {
+    expect(sessionStartPromptText('Claude Code', { ...ask, offerAlways: true }).alwaysLabel).toBe('Allow starts on mystic in app');
+    expect(sessionStartPromptText('Claude Code', ask).alwaysLabel).toBeNull();
+    expect(sessionStartPromptText('Claude Code', { ...ask, project: null, offerAlways: true }).alwaysLabel).toBeNull();
+    expect(sessionStartPromptText('Claude Code', ask).description).not.toContain('Always allow');
   });
 });

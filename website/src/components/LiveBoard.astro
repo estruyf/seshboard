@@ -15,7 +15,7 @@ const projects = {
   docs: { name: 'docs-site', tone: 'purple', icon: 'page' },
 } as const;
 type ProjectKey = keyof typeof projects;
-/** The agent's mark on each row: simple glyphs in the agents' colours, not their logos. */
+/** The agent's mark on each row: simple glyphs in the row's grey, not their logos. */
 const agents = {
   claude: 'Claude Code',
   copilot: 'GitHub Copilot',
@@ -44,10 +44,10 @@ const rows: Row[] = [
   { id: 'guide', title: 'Write a getting started guide', project: 'docs', agent: 'codex', group: 'today', state: 'idle', sub: 'main · docs-site', age: '4h' },
 ];
 const groups = [
-  { id: 'needs', label: 'Needs you', tone: 'needs' },
+  { id: 'needs', label: 'Waiting for you', tone: 'needs' },
   { id: 'working', label: 'Working', tone: 'working' },
   { id: 'queue', label: 'Queue', tone: 'plain' },
-  { id: 'today', label: 'Today', tone: 'plain' },
+  { id: 'today', label: 'Open', tone: 'plain' },
 ] as const;
 /** The patch cords, from beyond the page's edge into a jack on the window's side (window x 448 to 1568, y in px). */
 const jacks = [
@@ -139,7 +139,7 @@ const initial = JSON.stringify(rows.map(({ id, group, state, sub, age }) => ({ i
                 {rows
                   .filter((row) => row.group === group.id)
                   .map((row) => (
-                    <div class="lb-row" data-row={row.id} data-state={row.state} data-selected={row.id === 'stripe' ? '' : undefined}>
+                    <div class="lb-row" data-row={row.id} data-state={row.state} data-profile={row.project === 'payments' ? 'work' : 'personal'} data-selected={row.id === 'stripe' ? '' : undefined}>
                       <span class="lb-rail" />
                       <span class:list={['lb-picon', `tone-${projects[row.project].tone}`]} title={agents[row.agent]}>
                         {projects[row.project].icon === 'card' && (
@@ -160,29 +160,29 @@ const initial = JSON.stringify(rows.map(({ id, group, state, sub, age }) => ({ i
                             <path d="M14 3v5h5M9 13h6M9 17h6" />
                           </svg>
                         )}
-                        <span class:list={['lb-agent', `agent-${row.agent}`]}>
-                          {row.agent === 'claude' && (
-                            <svg viewBox="0 0 24 24">
-                              <path d="M12 4v16M4 12h16M6.3 6.3l11.4 11.4M17.7 6.3 6.3 17.7" />
-                            </svg>
-                          )}
-                          {row.agent === 'copilot' && (
-                            <svg viewBox="0 0 24 24">
-                              <circle cx="7.5" cy="13" r="3.5" />
-                              <circle cx="16.5" cy="13" r="3.5" />
-                            </svg>
-                          )}
-                          {row.agent === 'codex' && (
-                            <svg viewBox="0 0 24 24">
-                              <path d="m5 7 5 5-5 5M13 17h6" />
-                            </svg>
-                          )}
-                        </span>
                       </span>
                       <span class="lb-text">
                         <span class="lb-title">{row.title}</span>
-                        <span class="lb-sub" data-sub>
-                          {row.sub}
+                        <span class="lb-sub">
+                          <span class:list={['lb-agent', `agent-${row.agent}`]}>
+                            {row.agent === 'claude' && (
+                              <svg viewBox="0 0 24 24">
+                                <path d="M12 4v16M4 12h16M6.3 6.3l11.4 11.4M17.7 6.3 6.3 17.7" />
+                              </svg>
+                            )}
+                            {row.agent === 'copilot' && (
+                              <svg viewBox="0 0 24 24">
+                                <circle cx="7.5" cy="13" r="3.5" />
+                                <circle cx="16.5" cy="13" r="3.5" />
+                              </svg>
+                            )}
+                            {row.agent === 'codex' && (
+                              <svg viewBox="0 0 24 24">
+                                <path d="m5 7 5 5-5 5M13 17h6" />
+                              </svg>
+                            )}
+                          </span>
+                          <span data-sub>{row.sub}</span>
                         </span>
                       </span>
                       <span class="lb-meta">
@@ -529,7 +529,7 @@ const initial = JSON.stringify(rows.map(({ id, group, state, sub, age }) => ({ i
       show('[data-thinking]', false);
       show('[data-perm]');
       mainState('needs', 'Waiting for you');
-      set('stripe', 'needs', 'needs', 'Permission: Bash');
+      set('stripe', 'needs', 'needs', 'Waiting for you');
       toast.classList.add('on');
       pulse('needs');
       pulse('needs');
@@ -609,7 +609,7 @@ const initial = JSON.stringify(rows.map(({ id, group, state, sub, age }) => ({ i
       mainState('needs', 'Waiting for you');
       const el = row('stripe');
       el.dataset.state = 'needs';
-      el.querySelector('[data-sub]')!.textContent = 'Permission: Bash';
+      el.querySelector('[data-sub]')!.textContent = 'Waiting for you';
       group('needs').append(el);
       row('dark').dataset.state = 'unread';
       row('dark').querySelector('[data-sub]')!.textContent = 'acme-store · ~2 min to review';
@@ -1009,41 +1009,26 @@ const initial = JSON.stringify(rows.map(({ id, group, state, sub, age }) => ({ i
     stroke-width: 2.3;
   }
   .lb-picon.tone-blue {
-    background: #4dabf7;
+    background: linear-gradient(135deg, #4dabf7, #1c7ed6);
   }
   .lb-picon.tone-yellow {
-    background: #ffd43b;
+    background: linear-gradient(135deg, #ffd43b, #f59f00);
   }
   .lb-picon.tone-purple {
-    background: #b197fc;
+    background: linear-gradient(135deg, #b197fc, #7048e8);
   }
-  /* The agent's mark, on the project icon's corner. */
+  /* The agent's mark, in front of the second line. */
   .lb-agent {
-    position: absolute;
-    right: -5px;
-    bottom: -5px;
     display: grid;
+    flex: none;
     place-items: center;
-    width: 13px;
-    height: 13px;
-    border: 2px solid var(--sb-sidebar);
-    border-radius: 50%;
-    box-sizing: content-box;
-    color: #fff;
+    width: 12px;
+    height: 12px;
+    color: var(--sb-muted);
   }
   .lb-agent svg {
-    width: 9px;
-    height: 9px;
-    stroke-width: 3;
-  }
-  .lb-agent.agent-claude {
-    background: #d97757;
-  }
-  .lb-agent.agent-copilot {
-    background: #8957e5;
-  }
-  .lb-agent.agent-codex {
-    background: #3b3f46;
+    width: 12px;
+    height: 12px;
   }
   .lb-text {
     display: flex;
@@ -1052,19 +1037,22 @@ const initial = JSON.stringify(rows.map(({ id, group, state, sub, age }) => ({ i
     min-width: 0;
   }
   .lb-title,
-  .lb-sub {
+  .lb-sub [data-sub] {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .lb-title {
-    font-size: 13px;
-    color: var(--sb-text);
-  }
   .lb-sub {
+    display: flex;
+    align-items: center;
+    gap: 5px;
     font-size: 11px;
     color: var(--sb-faint);
     transition: color 0.4s;
+  }
+  .lb-title {
+    font-size: 13px;
+    color: var(--sb-text);
   }
   .lb-meta {
     display: flex;
@@ -1101,30 +1089,20 @@ const initial = JSON.stringify(rows.map(({ id, group, state, sub, age }) => ({ i
     fill: currentColor;
   }
 
-  /* The states, in the app's colours. */
-  .lb-row[data-state='needs'] .lb-rail {
-    background: var(--needs);
+  /* The bar at the edge is the profile's colour. */
+  .lb-row[data-profile='work'] .lb-rail {
+    background: #74c0fc;
   }
+  .lb-row[data-profile='personal'] .lb-rail {
+    background: var(--sb-accent);
+  }
+
+  /* The states, in the app's colours. */
   .lb-row[data-state='needs'] :is(.lb-sub, .lb-age) {
     color: var(--needs);
   }
-  .lb-row[data-state='needs'] .lb-status {
-    background: var(--needs);
-    animation: lb-pulse 1.3s ease-in-out infinite;
-  }
-  .lb-row[data-state='working'] .lb-rail {
-    background: var(--working);
-  }
   .lb-row[data-state='working'] .lb-age {
     color: var(--working);
-  }
-  .lb-row[data-state='working'] .lb-status {
-    border: 2px solid color-mix(in srgb, var(--working) 30%, transparent);
-    border-top-color: var(--working);
-    animation: lb-spin 0.9s linear infinite;
-  }
-  .lb-row[data-state='unread'] .lb-rail {
-    background: var(--unread);
   }
   .lb-row[data-state='unread'] .lb-title {
     font-weight: 600;
