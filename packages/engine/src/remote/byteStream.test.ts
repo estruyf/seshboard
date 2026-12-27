@@ -394,9 +394,35 @@ describe('Streams between computers', () => {
     const late = new PassThrough();
     open(late);
     await until(() => late.destroyed);
-    // A computer that never answers at all.
+    // A computer that never answers at all: this side lets go of its socket too.
     const silent = await computers(() => new Promise<Duplex>(() => {}), { server: { streamTimeoutMs: 60_000 }, streamTimeoutMs: 100 });
     await expect(silent.link.openStream({})).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'That computer did not answer' });
+    await until(() => (silent.server as unknown as { streams: Map<unknown, string> }).streams.size === 0);
+  });
+
+  it('keeps a stream that opened past both of those times', async () => {
+    const env = await computers(async () => new PassThrough(), { server: { streamTimeoutMs: 100 }, streamTimeoutMs: 150 });
+    const stream = await env.link.openStream({});
+    await new Promise((r) => setTimeout(r, 400));
+    expect(stream.destroyed).toBe(false);
+    stream.end('later');
+    expect(String(await buffer(stream))).toBe('later');
+  });
+
+  it('logs a refusal once, not each time a view tries again', async () => {
+    const { link, logs } = await computers(async () => {
+      throw new RpcError('NOT_FOUND', 'That server stopped');
+    });
+    for (let i = 0; i < 3; i++) await expect(link.openStream({})).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(logs.filter((line) => line === 'Remote: refused a stream from MacBook Air: That server stopped')).toHaveLength(1);
+  });
+
+  it('refuses what it can’t send, before it dials', async () => {
+    const dial = dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
+    let dials = 0;
+    const { link } = await computers(async () => new PassThrough(), { dial: (address) => (dials++, dial(address)) });
+    await expect(link.openStream({ size: 1n })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    expect(dials).toBe(1);
   });
 
   it('gives a reason it can show when that computer turns the stream’s handshake away', async () => {
@@ -406,6 +432,15 @@ describe('Streams between computers', () => {
     const refused = await link.openStream({}).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(RpcError);
     expect(refused).toMatchObject({ code: 'UNAVAILABLE', message: 'That computer no longer knows this one' });
+  });
+
+  it('gives a reason it can show when that computer can’t be reached for a stream', async () => {
+    const dial = dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
+    let dials = 0;
+    const { link } = await computers(async () => new PassThrough(), { dial: (address) => (++dials === 1 ? dial(address) : Promise.reject(new Error('ECONNREFUSED'))) });
+    const refused = await link.openStream({}).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(RpcError);
+    expect(refused).toMatchObject({ code: 'UNAVAILABLE', message: 'Could not reach this computer' });
   });
 
   it('counts a stream as a use of that computer, but not as a reason to forgive its address', async () => {
@@ -419,6 +454,16 @@ describe('Streams between computers', () => {
     expect(env.server.blocked()).toEqual([]);
     expect((await handshake(env.port, 'stream', generateKeyPair(), env.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN)).code).toBe(4403);
     expect(env.server.blocked()).toHaveLength(1);
+  });
+
+  it('forgives an address once a computer behind it connects again', async () => {
+    const env = await computers(async () => new PassThrough());
+    for (let i = 0; i < 2; i++) await handshake(env.port, 'stream', generateKeyPair(), env.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN);
+    const before = env.state();
+    env.link.setAddress(`http://127.0.0.1:${env.port}`);
+    await until(() => env.state() !== before && env.state().kind === 'connected');
+    await handshake(env.port, 'stream', generateKeyPair(), env.identity.publicKey, undefined, REMOTE_DESKTOP_ORIGIN);
+    expect(env.server.blocked()).toEqual([]);
   });
 
   it('cuts off its streams when Remote stops or no longer lets computers in', async () => {

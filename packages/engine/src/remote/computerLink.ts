@@ -288,6 +288,11 @@ export class ComputerLink {
     const main = this.socket;
     if (!main || this.state.kind !== 'connected') throw new RpcError('UNAVAILABLE', 'Not connected to this computer');
     if (!this.state.features.includes(REMOTE_FEATURE_STREAMS)) throw new RpcError('UNAVAILABLE', 'Update Seshboard on that computer first');
+    try {
+      JSON.stringify(request);
+    } catch {
+      throw new RpcError('INVALID_PARAMS', 'What the stream is for can\'t be sent');
+    }
     const { address, enginePublicKey, device, dial } = this.options;
     let socket: Awaited<ReturnType<typeof handshake>>;
     try {
@@ -306,6 +311,7 @@ export class ComputerLink {
         reject(new RpcError('UNAVAILABLE', 'That computer did not answer'));
         stream.destroy();
       }, this.options.streamTimeoutMs ?? 30_000);
+      slow.unref?.();
       const stream = new ByteStream(socket.ws, socket.session, {
         first: (frame) => {
           clearTimeout(slow);

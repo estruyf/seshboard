@@ -220,6 +220,8 @@ export class RemoteServer {
   private readonly pending = new Set<WebSocket>();
   /** The `stream` sockets, each with its device; not connections, so nothing counts or shows them as one. */
   private readonly streams = new Map<WebSocket, string>();
+  /** When each device's refused stream was last logged, per reason: a view that retries doesn't fill the log. */
+  private readonly refusalsLogged = new Map<string, number>();
   /** The page each socket came from, so `closeRefused` can tell which aren't let in any more. */
   private readonly origins = new WeakMap<WebSocket, string>();
   private readonly backoff: Backoff;
@@ -255,6 +257,7 @@ export class RemoteServer {
     for (const socket of this.allSockets()) socket.terminate();
     this.pending.clear();
     this.streams.clear();
+    this.refusalsLogged.clear();
     const had = this.connections.size > 0;
     for (const connection of this.connections.values()) connection.rpc.dispose();
     this.connections.clear();
@@ -460,10 +463,15 @@ export class RemoteServer {
           clearTimeout(slow);
           if (!(error instanceof RpcError)) this.options.log('error', `Remote stream failed: ${error instanceof Error ? error.message : String(error)}`);
           const { code, message } = error instanceof RpcError ? error : new RpcError('INTERNAL', 'Something went wrong on that computer');
-          this.options.log('info', `Remote: refused a stream from ${device.name}: ${message}`);
+          const said = `${device.id} ${message}`;
+          if (Date.now() - (this.refusalsLogged.get(said) ?? -Infinity) >= 60_000) {
+            this.refusalsLogged.set(said, Date.now());
+            this.options.log('info', `Remote: refused a stream from ${device.name}: ${message}`);
+          }
           if (ws.readyState === ws.OPEN) stream.sendFirst({ error: { code, message } }, () => ws.close());
         };
         const slow = setTimeout(() => refuse(new RpcError('UNAVAILABLE', `${this.computerName()} took too long to open it`)), this.options.streamTimeoutMs ?? 15_000);
+        slow.unref?.();
         ws.on('close', () => clearTimeout(slow));
         this.streamTarget(device, request).then((target) => {
           // Refused meanwhile (too slow), or cut off (revoked, or no Full access any more).
