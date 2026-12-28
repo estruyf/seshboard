@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sanitizeHelperModel } from './autoModel.ts';
-import { asksSkimMarks, DEFAULT_PREFERENCES, NAV_RAIL_ITEMS, NEW_USER_PREFERENCES, DEFAULT_SOUNDS, FILE_LINK_CLICK_REVISION, mergePreferences, preferencesFromDisk, resolveSound, sanitizePreferences, type SoundList, type SoundPrefs } from './bridge.ts';
+import { asksSkimMarks, DEFAULT_PREFERENCES, NAV_RAIL_ITEMS, NEW_USER_PREFERENCES, DEFAULT_SOUNDS, FILE_LINK_CLICK_REVISION, mergePreferences, preferencesFromDisk, resolveSound, sanitizePreferences, type Preferences, type SoundList, type SoundPrefs } from './bridge.ts';
 
 describe('contextWarning preference', () => {
   it('warns about a large context from 60%, and asks on quitting only once until turned on', () => {
@@ -509,5 +509,37 @@ describe('catch-up and Skim, off by default', () => {
     expect(asksSkimMarks({ conversationView: 'skim', skimMarks: true })).toBe(true);
     expect(asksSkimMarks({ conversationView: 'skim', skimMarks: false })).toBe(false);
     expect(asksSkimMarks({ conversationView: 'full', skimMarks: true })).toBe(false);
+  });
+});
+
+describe('Highlights in replies, on by default', () => {
+  const oldDefault = { enabled: false, cap: 2, overrides: [], own: [] };
+  const start = (disk: unknown): Preferences => ({ ...DEFAULT_PREFERENCES, ...preferencesFromDisk(disk) });
+  const update = (prefs: Preferences, patch: unknown): Preferences => ({ ...prefs, ...sanitizePreferences(mergePreferences(prefs, patch)) });
+
+  it('is on for a new install and for saved preferences nobody touched it in', () => {
+    expect(start(undefined).replyHighlights.enabled).toBe(true);
+    expect(start({ minimalMode: true }).replyHighlights.enabled).toBe(true);
+    // Preferences are saved whole, so the old default is in the file.
+    expect(start({ minimalMode: true, replyHighlights: oldDefault, replyHighlightProfiles: null }).replyHighlights).toEqual(DEFAULT_PREFERENCES.replyHighlights);
+  });
+
+  it('keeps an off that was chosen, across restarts', () => {
+    const off = update(start(undefined), { replyHighlights: { ...oldDefault, chosen: true } });
+    expect(off.replyHighlights.enabled).toBe(false);
+    expect(start(JSON.parse(JSON.stringify(off))).replyHighlights.enabled).toBe(false);
+    // Changed in an earlier version, then off: the cap, or the profiles it was for.
+    expect(start({ replyHighlights: { ...oldDefault, cap: 4 } }).replyHighlights).toMatchObject({ enabled: false, cap: 4 });
+    expect(start({ replyHighlights: oldDefault, replyHighlightProfiles: ['work'] }).replyHighlights.enabled).toBe(false);
+  });
+
+  it('an old default off coming in changes nothing here, on or off', () => {
+    const on = start(undefined);
+    expect(update(on, { replyHighlights: oldDefault }).replyHighlights.enabled).toBe(true);
+    expect(update({ ...on, replyHighlightProfiles: ['work'] }, { replyHighlights: oldDefault }).replyHighlights.enabled).toBe(true);
+    const off = update(on, { replyHighlights: { ...oldDefault, chosen: true } });
+    expect(update(off, { replyHighlights: oldDefault }).replyHighlights).toEqual(off.replyHighlights);
+    // A choice made there does come in.
+    expect(update(on, { replyHighlights: { ...oldDefault, chosen: true } }).replyHighlights.enabled).toBe(false);
   });
 });

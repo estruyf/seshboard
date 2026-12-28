@@ -12031,7 +12031,7 @@ async function runDecisionAnswerStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Settings › Conversation › Highlights in replies (#535): off by default with nothing for the agent; on, the list of
+ * Settings › Conversation › Highlights in replies (#535): switched off, nothing for the agent; on, the list of
  * blocks and the exact text the agent gets, with an own block in it; the Collected list. The switch goes back as it was.
  */
 async function runHighlightSettingsStep(win: BrowserWindow): Promise<string> {
@@ -12124,7 +12124,7 @@ async function runHighlightSettingsStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "!document.querySelector('[data-highlight-dialog]')", 3_000))) return 'failed: Cancel did not close Edit';
     await js(`${toggle}.click()`);
     if (!(await until(() => !preferences.get().replyHighlights.enabled, 3_000))) return 'failed: the switch did not turn it off again';
-    return `ok: off by default with the list greyed out and disabled, on lists Deleted, Decision, What I changed, Next step and Security, the text has the cap and Security until it is switched off, New block's preview follows its name, icon, colour and example, ${collected}`;
+    return `ok: off with the list greyed out and disabled, on lists Deleted, Decision, What I changed, Next step and Security, the text has the cap and Security until it is switched off, New block's preview follows its name, icon, colour and example, ${collected}`;
   } finally {
     updatePreferences({ replyHighlights: was });
     await js("document.querySelector('[data-close-settings]')?.click()");
@@ -22652,7 +22652,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('highlights in replies: every block drawn, the row gets Decide, Deleted and Needs you, a new turn clears them', () => runHighlightRepliesStep(win), { timeoutMs: 60_000 });
   await step('highlights in replies: a Decision answered with a number key and a click, an older one plain text', () => runDecisionAnswerStep(win), { timeoutMs: 45_000 });
   // After the replies step, whose Deleted block the Collected list shows.
-  await step('highlights in replies: Settings off by default, on with the blocks and what the agent gets, the Collected list', () => runHighlightSettingsStep(win), { timeoutMs: 45_000 });
+  await step('highlights in replies: Settings off and on, with the blocks and what the agent gets, the Collected list', () => runHighlightSettingsStep(win), { timeoutMs: 45_000 });
   await step('reading mode: Read, outline, Esc and back land on the reply', () => runReadModeStep(win), { timeoutMs: 60_000 });
   await step('answered question: the question and your answer stay in the conversation', () => runAnsweredQuestionStep(win));
   await step('image viewer: arrows go through a reply, right-click copies the image', () => runImageViewerStep(win));

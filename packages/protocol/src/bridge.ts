@@ -18,7 +18,7 @@ import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstim
 import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
 import type { McpAppCsp } from "./visuals.ts";
 import { DEFAULT_SITE_ACTIONS, sanitizeSiteActions, type SiteAction } from "./sitePages.ts";
-import { DEFAULT_HIGHLIGHT_SETTINGS, sanitizeHighlightProfiles, sanitizeHighlightSettings, type HighlightSettings } from "./highlights.ts";
+import { chosenHighlights, DEFAULT_HIGHLIGHT_SETTINGS, sanitizeHighlightProfiles, sanitizeHighlightSettings, type HighlightSettings } from "./highlights.ts";
 import { BROWSER_SEARCH_ENGINES, SEARCH_URL_MAX, type BrowserSearchEngine } from "./browserSearch.ts";
 import { cleanCompanionOrder } from "./companionOrder.ts";
 import { sanitizeRemoteRailPins, type RemoteRailPin } from "./railRemoteCompanions.ts";
@@ -1294,7 +1294,9 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.catchUpSummaries === "boolean") out.catchUpSummaries = raw.catchUpSummaries;
   if (typeof raw.activitySummaries === "boolean") out.activitySummaries = raw.activitySummaries;
   if (typeof raw.skimMarks === "boolean") out.skimMarks = raw.skimMarks;
-  if (raw.replyHighlights !== undefined) out.replyHighlights = sanitizeHighlightSettings(raw.replyHighlights);
+  // Off by the old default is no choice: left out, so today's default or this computer's own choice stays.
+  const highlights = chosenHighlights(raw.replyHighlights);
+  if (highlights) out.replyHighlights = highlights;
   if (raw.replyHighlightProfiles !== undefined) out.replyHighlightProfiles = sanitizeHighlightProfiles(raw.replyHighlightProfiles);
   if (typeof raw.showThinking === "boolean") out.showThinking = raw.showThinking;
   if (raw.helperModel !== undefined) out.helperModel = sanitizeHelperModel(raw.helperModel);
@@ -1396,6 +1398,8 @@ export function preferencesFromDisk(input: unknown): Partial<Preferences> {
   if (saved && !out.sounds) out.sounds = { ...DEFAULT_SOUNDS, enabled: false };
   // Saved before attention modes: today's behaviour, from the notifications and sounds (a fresh install gets Push).
   if (raw.attention === undefined && saved) out.attention = deriveAttention(out.notifications ?? DEFAULT_NOTIFICATIONS, out.sounds ?? DEFAULT_SOUNDS);
+  // Off, with profiles picked for it: someone was in these settings, so that off was a choice.
+  if (!out.replyHighlights && raw.replyHighlights && out.replyHighlightProfiles) out.replyHighlights = { ...sanitizeHighlightSettings(raw.replyHighlights), chosen: true };
   retireSoundsSwitch(out);
   return out;
 }

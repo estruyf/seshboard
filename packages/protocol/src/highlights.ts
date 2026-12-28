@@ -40,7 +40,7 @@ export interface HighlightBlock {
 
 /**
  * The blocks Seshboard knows, in the order Settings lists them. Only Warning of GitHub's is on at first: the others
- * invite boxes, and the starter set keeps the instructions near 120 tokens.
+ * invite boxes, and the starter set keeps the instructions near 190 tokens.
  */
 export const BUILT_IN_HIGHLIGHTS: readonly HighlightBlock[] = [
   { token: 'NOTE', name: 'Note', icon: 'info', colour: 'link', when: 'Background worth knowing, not needed to act.', actions: [], enabled: false, source: 'github' },
@@ -59,13 +59,13 @@ export const BUILT_IN_HIGHLIGHTS: readonly HighlightBlock[] = [
  * reads (a Decision's numbered options, a Deleted block's way back).
  */
 const FORMAT: Record<string, string> = {
-  DELETED: 'Add how to restore it.',
+  DELETED: "Say how to restore it, or that it can't be.",
   DECISION: 'List 2 to 4 options as "1. …", then stop.',
   CHANGED: 'One "- `path`: what (+added -removed)" per file.',
 };
 
-/** Blocks the cap leaves out: they are the turn's own summary and question, not commentary. */
-export const UNCAPPED_HIGHLIGHTS: ReadonlySet<string> = new Set(['DECISION', 'CHANGED']);
+/** Blocks the cap leaves out: what the turn did and asks, not commentary. A cap must never hide a delete. */
+export const UNCAPPED_HIGHLIGHTS: ReadonlySet<string> = new Set(['DELETED', 'DECISION', 'CHANGED']);
 
 export const DEFAULT_HIGHLIGHT_CAP = 2;
 export const MAX_HIGHLIGHT_CAP = 9;
@@ -92,9 +92,14 @@ export interface OwnHighlight {
 }
 
 export interface HighlightSettings {
-  /** The main switch. Off by default. */
+  /** The main switch. On by default. */
   enabled: boolean;
-  /** At most this many blocks per reply; Decision and What I changed don't count. */
+  /**
+   * Set once you changed anything here, so a switch you turned off is told apart from one saved while off was the
+   * default (preferences are saved whole). Absent on settings nobody touched; those don't sync (`syncedHighlights`).
+   */
+  chosen?: true;
+  /** At most this many blocks per reply; Deleted, Decision and What I changed don't count. */
   cap: number;
   /** Changes to the built-in blocks, by token. */
   overrides: HighlightOverride[];
@@ -102,7 +107,7 @@ export interface HighlightSettings {
   own: OwnHighlight[];
 }
 
-export const DEFAULT_HIGHLIGHT_SETTINGS: HighlightSettings = { enabled: false, cap: DEFAULT_HIGHLIGHT_CAP, overrides: [], own: [] };
+export const DEFAULT_HIGHLIGHT_SETTINGS: HighlightSettings = { enabled: true, cap: DEFAULT_HIGHLIGHT_CAP, overrides: [], own: [] };
 
 const BUILT_IN_TOKENS = new Set(BUILT_IN_HIGHLIGHTS.map((block) => block.token));
 
@@ -173,7 +178,25 @@ export function sanitizeHighlightSettings(value: unknown): HighlightSettings {
     });
     if (own.length >= 20) break;
   }
-  return { enabled: raw.enabled === true, cap, overrides, own };
+  const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_HIGHLIGHT_SETTINGS.enabled;
+  const chosen = raw.chosen === true || cap !== DEFAULT_HIGHLIGHT_CAP || overrides.length > 0 || own.length > 0;
+  return { enabled, ...(chosen ? { chosen } : {}), cap, overrides, own };
+}
+
+/**
+ * Settings as saved or synced, or null when they say nothing about a choice: off, with nothing else changed and no
+ * mark, is the old default that an earlier version saved with the other preferences.
+ */
+export function chosenHighlights(value: unknown): HighlightSettings | null {
+  if (!value || typeof value !== 'object') return null;
+  const settings = sanitizeHighlightSettings(value);
+  return settings.enabled || settings.chosen ? settings : null;
+}
+
+/** What goes to your other computers: nothing while untouched, so a default never replaces a choice made there. */
+export function syncedHighlights(value: unknown): HighlightSettings | null {
+  const settings = chosenHighlights(value);
+  return settings?.chosen ? settings : null;
 }
 
 /** Every block, built-in ones with their changes first, then the user's own. */
@@ -211,7 +234,7 @@ export function highlightsOnFor(settings: HighlightSettings, profiles: readonly 
 const exampleLine = (example: string): string => example.replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
 
 /**
- * The text the agent gets (about 120 tokens with the starter set), or null when no block is on. Settings shows it as
+ * The text the agent gets (about 190 tokens with the starter set), or null when no block is on. Settings shows it as
  * it is ("What the agent gets"). The same settings give the same text, so the prompt cache keeps matching.
  */
 export function highlightInstructions(settings: Pick<HighlightSettings, 'cap' | 'overrides' | 'own'>): string | null {
@@ -228,6 +251,8 @@ export function highlightInstructions(settings: Pick<HighlightSettings, 'cap' | 
       return `- [!${b.token}] ${b.when}${format ? ` ${format}` : ''}${example}`;
     }),
     'Never wrap plain explanations in a block.',
+    // Last, where it is followed best: in the list alone, Haiku left Deleted out of most replies that deleted something.
+    ...(blocks.some((b) => b.token === 'DELETED') ? ['Before you reply: if this turn removed or overwrote anything, the reply must have a "> [!DELETED]" block.'] : []),
   ];
   return lines.join('\n');
 }

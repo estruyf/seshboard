@@ -2777,8 +2777,8 @@ export function createEngine(options: EngineOptions): Engine {
   /** Other providers' sessions (GitHub Copilot), run through their drivers, reporting like Claude Code's hosts. */
   /** Main sends Settings › Conversation › Let the agent mark its key sentences (on only in Skim) at start and after each change. */
   let skimMarksOn = false;
-  // Settings › Conversation › Highlights in replies (`setHighlights`).
-  let highlightSettings: HighlightSettings = DEFAULT_HIGHLIGHT_SETTINGS;
+  // Settings › Conversation › Highlights in replies (`setHighlights`): off until main says what is set.
+  let highlightSettings: HighlightSettings = { ...DEFAULT_HIGHLIGHT_SETTINGS, enabled: false };
   let highlightProfiles: string[] | null = null;
   let highlightsKey = JSON.stringify([false, null, highlightInstructions(DEFAULT_HIGHLIGHT_SETTINGS)]);
   /** Set once shared memory exists (it needs the memory service): what a Codex or Copilot session gets of the personal memory. */
