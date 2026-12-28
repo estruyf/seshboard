@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Contract, RpcClient } from '@seshboard/protocol/client';
-import { checksOfNow, gitHere, gitThere, keepsStatus } from './gitCalls.ts';
+import { checksOfNow, gitHere, gitThere, keepsStatus, failedText, openFrom } from './gitCalls.ts';
 
 /** A client that notes what is asked, and can send an event. */
 function fake() {
@@ -23,6 +23,26 @@ describe('checksOfNow', () => {
   });
 });
 
+describe('failedText', () => {
+  it('does not call a step without an answer failed', () => {
+    const lost = Object.assign(new Error('timed out'), { code: 'TIMEOUT' });
+    expect(failedText('push on Studio Mac', lost)).toMatch(/^Asked to push on Studio Mac, but no answer came\. It may have gone through/);
+    expect(failedText('read the logs', lost, false)).toBe("Couldn't read the logs: timed out");
+    expect(failedText('push', new Error('No upstream'))).toBe("Couldn't push: No upstream");
+  });
+});
+
+describe('openFrom', () => {
+  it('lets the other computer’s localhost page open there first, and shows any other as it is', () => {
+    const shown: string[] = [];
+    const there = { openPage: (url: string, show: (url: string) => void) => url.startsWith('http://localhost') && (show('http://localhost:4001/'), true) };
+    openFrom(there, 'http://localhost:3000/', (url) => shown.push(url));
+    openFrom(there, 'https://github.com/o/r/pull/1', (url) => shown.push(url));
+    openFrom(undefined, 'http://localhost:3000/', (url) => shown.push(url));
+    expect(shown).toEqual(['http://localhost:4001/', 'https://github.com/o/r/pull/1', 'http://localhost:3000/']);
+  });
+});
+
 describe('the git button’s requests', () => {
   it('go to the session’s computer by its id, never with a folder', async () => {
     const { asked, client, send } = fake();
@@ -39,15 +59,19 @@ describe('the git button’s requests', () => {
   });
 
   it('are the app’s own for a session here, with its folder and the project’s base', async () => {
-    const { asked, client } = fake();
+    const { asked, client, send } = fake();
     const git = gitHere(client, 's1', '/repo', 'dev');
-    await git.call('git.status', {});
+    expect(await git.call('git.status', {})).toEqual({ status: { terminalId: 't1' }, readOnly: false });
     await git.call('git.prDraft', { base: 'main' });
     expect(asked).toEqual([
       ['worktree.status', { cwd: '/repo' }],
       ['git.prDraft', { base: 'main', sessionId: 's1', cwd: '/repo', projectBase: 'dev' }],
     ]);
     expect(git.terminal('t1')).toBe('t1');
+    const heard: unknown[] = [];
+    git.onPr((progress) => heard.push(progress.jobId));
+    send({ jobId: 'a' });
+    expect(heard).toEqual(['a']);
   });
 
   it('leave the button as it is while its computer isn’t reached, not when git says no', () => {

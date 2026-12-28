@@ -24,6 +24,12 @@ describe('the ids of terminals on another computer', () => {
     expect(() => terminalHere('pc', info('t\n'))).toThrow(expect.objectContaining({ code: 'UNREADABLE' }));
     expect(() => terminalHere('pc', info('t', 'abc\r'))).toThrow(expect.objectContaining({ code: 'UNREADABLE' }));
   });
+
+  it('takes only a dev server’s address from there', () => {
+    expect(terminalHere('pc', { ...info('t1'), urls: ['https://example.com/', 'http://localhost:5173/'] }).urls).toEqual(['http://localhost:5173/']);
+    const { urls: _, ...none } = info('t1');
+    expect('urls' in terminalHere('pc', none)).toBe(false);
+  });
 });
 
 describe('ComputerTerminals', () => {
@@ -43,7 +49,8 @@ describe('ComputerTerminals', () => {
   };
   const window = () => {
     const heard: string[] = [];
-    return { heard, emit: ((_name: string, { data }: { data: string }) => void heard.push(data)) as never, onDispose: () => {} };
+    const ended: boolean[] = [];
+    return { heard, ended, emit: ((_name: string, message: { data: string; ended?: true }) => void (heard.push(message.data), ended.push(!!message.ended))) as never, onDispose: () => {} };
   };
 
   it('ends a view, without trying again, when that computer sends a line this version can’t read', async () => {
@@ -65,6 +72,7 @@ describe('ComputerTerminals', () => {
     // Forgotten, not kept as a view that waits, and the terminal says why.
     expect((terminals as unknown as { views: Map<unknown, Map<string, unknown>> }).views.get(viewer)?.size).toBe(0);
     expect(viewer.heard.at(-1)).toBe('\r\nUpdate Seshboard to show this terminal\r\n');
+    expect(viewer.ended).toEqual([true]);
   });
 
   it('gives up at once on a first line it can’t read', async () => {

@@ -8,8 +8,9 @@ import { TerminalManager, type SpawnPty } from '../packages/engine/src/terminals
  * another computer. They are the engine's own terminals around a made-up shell, the same on every platform: it shows
  * what is typed, `link` clears the screen and prints a page of the dev server on the first row, and anything else is
  * said back; `drop` cuts the connection for a moment (`onDrop`). No command runs. With a `log`, each line entered goes there.
+ * In a dev server's tab, `n` opens a shell as someone on that computer would, and `x` takes Full access away for a moment (`onSessionsOnly`).
  */
-export function demoTerminals({ cwd, site, sessions, log, onChange, onDrop }: { cwd: string; site: string | null; sessions(): readonly string[]; log: string | null; onChange(): void; onDrop(): void }): SharedTerminals & { ran(sessionId: string, title: string): string } {
+export function demoTerminals({ cwd, site, sessions, log, onChange, onDrop, onSessionsOnly }: { cwd: string; site: string | null; sessions(): readonly string[]; log: string | null; onChange(): void; onDrop(): void; onSessionsOnly(): void }): SharedTerminals & { ran(sessionId: string, title: string): string } {
   const spawn: SpawnPty = () => {
     let print: (data: string) => void = () => {};
     let line = '';
@@ -68,7 +69,12 @@ export function demoTerminals({ cwd, site, sessions, log, onChange, onDrop }: { 
       return info ? { info, replay: `$ npm run docs\r\n\r\n  Harbor docs on ${site}\r\n` } : manager.replay(id);
     },
     watch: (id, listener) => (serverOf(id) || endedOf(id) ? () => {} : manager.watch(id, listener)),
-    write: (id, data) => manager.write(id, data),
+    write: (id, data) => {
+      const server = serverOf(id);
+      if (!server) return manager.write(id, data);
+      if (data === 'n') void manager.open({ sessionId: server.sessionId!, cwd, kind: 'shell', cols: 80, rows: 24, fork: false });
+      if (data === 'x') onSessionsOnly();
+    },
     resize: (id, cols, rows) => manager.resize(id, cols, rows),
   };
 }

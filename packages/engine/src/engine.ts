@@ -291,6 +291,7 @@ import { continueInEditor, detectEditors, openInEditor } from './system/editors.
 import { CompanionHub } from './companion/companionHub.ts';
 import { companionSessions, companionStatus } from './companion/companionSessions.ts';
 import { remoteAutomation } from './remote/remoteAutomation.ts';
+import { inCheckout } from './remote/projectFiles.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
 import { agentStarterId, deviceAssignee, deviceStarter } from './remote/sessionOrigins.ts';
 import { AgentAccess } from './remote/agentAccess.ts';
@@ -3054,7 +3055,8 @@ export function createEngine(options: EngineOptions): Engine {
   };
   touchGit = (id) => {
     const cwd = sessionCwd(id);
-    if (cwd) filesChanged(cwd);
+    // Not `filesChanged`: this comes with every line a session writes, and listing a big folder again takes seconds.
+    if (cwd) gitStatus.touch(cwd);
   };
   const catchUpStore = new CatchUpStore(cache.db);
   for (const card of options.demoUsage?.catchUps ?? []) catchUpStore.save(card);
@@ -4350,9 +4352,15 @@ export function createEngine(options: EngineOptions): Engine {
   });
   memoryWatcher.watch(null, [memory.personal().dir]);
 
+  /** Refuses what works in a folder here for a session on another computer: it would run on this one, in a tab of that session. */
+  const assertHere = (sessionId: string) => {
+    if (sessionId.startsWith('remote:')) throw new RpcError('INVALID_PARAMS', 'This session is on another computer, so that can’t run here');
+  };
   /** Runs an action's command in a terminal tab of the session and returns the terminal id. */
-  const runShellAction = async (sessionId: string, cwd: string, name: string, command: string, actionId?: string) =>
-    (await terminals.open({ sessionId, cwd, kind: 'action', command, title: name, cols: 100, rows: 20, fork: false, env: profileEnv(sessionProfile(sessionId)), ...(actionId ? { actionId } : {}) })).id;
+  const runShellAction = async (sessionId: string, cwd: string, name: string, command: string, actionId?: string) => {
+    assertHere(sessionId);
+    return (await terminals.open({ sessionId, cwd, kind: 'action', command, title: name, cols: 100, rows: 20, fork: false, env: profileEnv(sessionProfile(sessionId)), ...(actionId ? { actionId } : {}) })).id;
+  };
   /** Terminals started by `actions.run`, so Restart can look the action up again. */
   const actionRuns = new Map<string, { sessionId: string; projectRoot: string; cwd: string; id: string }>();
   /** Terminals whose runs report back to their session when they end: a code block run with its output, or an action set to. */
@@ -5244,7 +5252,7 @@ export function createEngine(options: EngineOptions): Engine {
       stage: async (cwd, paths, staged) => void (await callRpc!('git.stage', { cwd, paths, staged })),
       revert: async (cwd, paths) => void (await callRpc!('git.revert', { cwd, paths })),
       files: {
-        list: (folder) => files.listAll(folder),
+        list: async (folder, fresh) => files.listShared(folder, { checkout: await inCheckout(folder), fresh }),
         grep: (folder, query, searchId, skip) => searchIn(folder, { ...query, limit: REMOTE_GREP_LIMIT }, searchId, skip),
       },
       agentPage: async (sessionId) => {
@@ -6787,6 +6795,7 @@ export function createEngine(options: EngineOptions): Engine {
     'canvases.copyToMine': ({ cwd, id }) => canvasCall(() => ({ id: canvases.copyToMine(cwd, id) })),
     'canvases.checkFolder': ({ folder }) => ({ problem: folder ? myFolderProblem(folder, seshboardDir) : null }),
     'actions.run': async ({ sessionId, projectRoot, cwd, id }) => {
+      assertHere(sessionId);
       const action = findAction(projectRoot, id);
       const vars = actionVars(sessionId, projectRoot, cwd);
       if (action.type === 'prompt') {
@@ -7457,8 +7466,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'git.revert': async ({ cwd, paths }) => {
       try {
-        const { root, untracked } = await revert(cwd, paths);
-        if (untracked.length) await trash(untracked, { repoRoot: root });
+        await revert(cwd, paths, (files, root) => trash(files, { repoRoot: root }));
       } catch (error) {
         throw new RpcError('GIT_FAILED', (error as Error).message);
       } finally {
@@ -7467,6 +7475,7 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'git.sync': async ({ sessionId, cwd, action, seen }) => {
+      assertHere(sessionId);
       if (!resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
       const status = await worktreeStatus(cwd).catch((error: Error) => {
         throw new RpcError('GIT_FAILED', error.message);
@@ -7498,12 +7507,14 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'git.commit': async ({ sessionId, cwd, message, staged, seen }) => {
+      // Before it stages anything.
+      assertHere(sessionId);
       if (!resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
       if (seen) {
-        const status = await worktreeStatus(cwd).catch((error: Error) => {
+        const now = await checkoutFacts(cwd).catch((error: Error) => {
           throw new RpcError('GIT_FAILED', error.message);
         });
-        checkSeen(status, seen);
+        checkSeen({ path: now.root, branch: now.branch }, seen);
       }
       await assertCheckoutIdle(cwd);
       const files = await stageForCommit(cwd, staged).catch((error: Error) => {
@@ -7619,6 +7630,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'worktree.finish': async ({ sessionId, cwd, action, deleteBranch }) => {
+      assertHere(sessionId);
       const status = await worktreeStatus(cwd).catch((error: Error) => {
         throw new RpcError('GIT_FAILED', error.message);
       });
@@ -7833,8 +7845,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'terminal.run': async ({ sessionId, cwd: asked, command, sendOutput }) => {
-      // A code block of a session on another computer would run here, in a folder of that computer's.
-      if (sessionId.startsWith('remote:')) throw new RpcError('INVALID_PARAMS', 'A code block of a session on another computer can’t run here');
+      assertHere(sessionId);
       // The run button of a session whose folder is gone runs where the session moved to (`moveIfGone`).
       const cwd = isFolder(asked) ? asked : ((await moveIfGone(sessionId)) ?? asked);
       const firstLine = command.split('\n')[0]!.trim();

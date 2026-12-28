@@ -868,7 +868,7 @@ const coachAnswered = (choice: string) => {
 let elsewhereId: string | null = null;
 const demoSeen: Record<string, number> = {};
 const demoRelays: import('@seshboard/protocol').CompanionRelay[] = [];
-const terminals = demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: () => void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 1_000)) });
+const terminals = demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: () => void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 2_500)), onSessionsOnly: () => hub.status().devices.forEach((device) => device.kind === 'computer' && hub.setAccess(device.id, 'sessions')) });
 /** The git button of every session there: one commit to pull, two to push, and a pull request with a failing check once it is made. */
 const demoGit = { behind: 1, ahead: 2, pr: false };
 const DEMO_PR = { number: 214, url: 'https://github.com/acme/harbor-api/pull/214' };
@@ -1093,8 +1093,9 @@ const hub: RemoteHub = new RemoteHub({
   },
   // Not a git checkout: the engine's own scan.
   files: { list: (folder) => new FileIndex().listAll(folder), grep: (cwd, query, _searchId, skip) => grep({ cwd, ...query, limit: REMOTE_GREP_LIMIT, git: false, files: () => new FileIndex().list(cwd), skip }) },
-  commit: async (_sessionId, message) => {
-    if (/fail/i.test(message)) return { ok: false, output: 'husky - pre-commit hook\n> eslint src\n\nsrc/webhooks/limit.ts\n  12:5  error  Unexpected console statement  no-console\n\n1 problem (1 error, 0 warnings)\nhusky - pre-commit script failed (code 1)' };
+  commit: async (_sessionId, message, staged) => {
+    // Says what it was asked for, for the smoke step.
+    if (/fail/i.test(message)) return { ok: false, output: `git commit (${staged ? 'only what is staged' : 'every change'})\n` + 'husky - pre-commit hook\n> eslint src\n\nsrc/webhooks/limit.ts\n  12:5  error  Unexpected console statement  no-console\n\n1 problem (1 error, 0 warnings)\nhusky - pre-commit script failed (code 1)' };
     committed = true;
     return { ok: true, sha: '9b8e7d2c4f1a6b3e5d7c9a0b1c2d3e4f5a6b7c8d' };
   },

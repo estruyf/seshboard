@@ -407,6 +407,23 @@ describe('Other computers', () => {
     expect(away.computers[0]!.access).toBeNull();
   });
 
+  it('lets the terminals that wait try at once when it has Full access, not before (#551)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    const retry = vi.spyOn(a.hub.terminals, 'retry');
+    b.answerAccess(() => ({ access: 'full' }));
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { computers } = await a.until((s) => s.computers[0]?.access === 'full');
+    expect(retry.mock.calls).toEqual([[computers[0]!.id]]);
+    b.server.each((rpc) => rpc.emit('access.changed', { access: 'sessions' }));
+    await a.until((s) => s.computers[0]?.access === 'sessions');
+    expect(retry).toHaveBeenCalledTimes(1);
+    b.server.each((rpc) => rpc.emit('access.changed', { access: 'full' }));
+    await a.until((s) => s.computers[0]?.access === 'full');
+    expect(retry).toHaveBeenCalledTimes(2);
+  });
+
   it('asks an older Seshboard there for its terminals never, and passes on only terminal lists it can read (#551)', async () => {
     const older = await otherComputer();
     const a = thisComputer();

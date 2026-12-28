@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { moveAgentTabs } from '../components/webPreview/browserAgentTarget.ts';
+import { moveCommits } from '../components/computers/changesThere.ts';
 import { useDiffComments } from './diffCommentsStore.ts';
 import { popoutSessionMoved } from './popoutsStore.ts';
 import { remoteMoved } from './remoteSelection.ts';
@@ -20,6 +21,7 @@ export function moveSessionState(from: string, to: string): void {
   moveAgentTabs(from, to);
   writeSessionView(to, view);
   useDiffComments.getState().moveSession(from, to);
+  moveCommits(from, to);
 }
 
 /** Calls `onMoved` when a session goes on under another id (/clear); one on another computer with its row ids. */

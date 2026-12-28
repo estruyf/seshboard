@@ -131,6 +131,9 @@ export function useRightTab(owner: string): RightTab {
  */
 export function toggleTerminalPanel(owner: string): void {
   const behind = document.querySelector(`[data-current-session="${CSS.escape(owner)}"] [data-rail-tool="terminal"][data-rail-state="behind"]`);
-  if (behind) return useRightPanel.getState().setTab(owner, 'terminal');
+  if (behind) {
+    useTerminals.getState().giveKeys(owner);
+    return useRightPanel.getState().setTab(owner, 'terminal');
+  }
   useTerminals.getState().togglePanel(owner);
 }

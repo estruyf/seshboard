@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_TABS, ownerTabs } from '../components/webPreview/browserTabs.ts';
 import { useDiffComments } from './diffCommentsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
+import { commitsOf } from '../components/computers/changesThere.ts';
 import { moveSessionState } from './sessionMoved.ts';
 import { readSessionView } from './sessionView.ts';
 import { useWebPreview } from './webPreviewStore.ts';
@@ -42,5 +43,11 @@ describe('a session that goes on under another id', () => {
     expect(urls('s2')).toEqual(['http://localhost:3000/']);
     expect(web().panels.has('s2')).toBe(false);
     expect(Object.entries(useDiffComments.getState().comments).map(([id, list]) => [id, list.map((c) => c.body)])).toEqual([['s2', ['why?']]]);
+  });
+
+  it('keeps that the answer to its last commit there got lost', async () => {
+    await expect(commitsOf('remote:pc:s1')([], () => Promise.reject(new Error('timed out')))).rejects.toThrow();
+    moveSessionState('remote:pc:s1', 'remote:pc:s2');
+    expect(await commitsOf('remote:pc:s2')([], async (staged) => staged)).toBe(true);
   });
 });

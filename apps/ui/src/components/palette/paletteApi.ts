@@ -54,7 +54,7 @@ import { openActivity } from '../../state/activityStore.ts';
 import { openToSchedule } from '../../state/schedulesStore.ts';
 import { useSidebar } from '../../state/sidebarStore.ts';
 import { isRemoteRowId } from '../../state/remoteSelection.ts';
-import { openTerminal, restartTerminal, useTerminals } from '../../state/terminalsStore.ts';
+import { openTerminal, restartTerminal, terminalsOf, useTerminals } from '../../state/terminalsStore.ts';
 import { APP_TERMINAL, ownerSession } from '../terminal/appTerminal.ts';
 import { useThemes } from '../../state/themeStore.ts';
 import { useWhy } from '../../state/whyStore.ts';
@@ -120,7 +120,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
   const owner = ctx.terminal.owner ?? '';
   const activeTerminal = () => {
     const { terminals, active } = useTerminals.getState();
-    return terminals.get(active.get(owner) ?? '') ?? [...terminals.values()].filter((t) => t.sessionId === ownerSession(owner)).at(-1);
+    return terminals.get(active.get(owner) ?? '') ?? terminalsOf(terminals, ownerSession(owner)).at(-1);
   };
 
   return {
@@ -284,7 +284,10 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       const id = useSessions.getState().selectedId;
       if (!id) return;
       const files = useFilesPanel.getState();
-      files.setOpen(id, !(files.get(id).open && frontTab(id) === 'files'));
+      const terminals = useTerminals.getState();
+      const open = terminals.maximizedFor.has(id) || !(files.get(id).open && frontTab(id) === 'files');
+      if (open) terminals.setMaximized(id, false);
+      files.setOpen(id, open);
     },
     // After the palette's own close, so Quick open takes focus.
     quickOpen: () => setTimeout(() => useQuickOpen.getState().toggle(quickOpenTarget())),
@@ -407,6 +410,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     dockTerminal: (dock) => {
       useTerminals.getState().setDock(dock);
       useTerminals.getState().setMaximized(owner, false);
+      useTerminals.getState().giveKeys(owner);
     },
     stopAction: () => {
       const terminal = activeTerminal();
