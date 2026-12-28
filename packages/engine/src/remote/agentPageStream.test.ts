@@ -99,6 +99,7 @@ describe('agentPageStream', () => {
     await until(() => made === 3);
     // More answers than lines give no more room.
     stream.write(TAKEN.repeat(9));
+    await until(() => made === 5);
     await aWhile();
     expect(made).toBe(5);
   });
@@ -221,6 +222,19 @@ describe('ComputerPages', () => {
     open();
     await tick();
     expect(left()).toEqual([false, false, false]);
+  });
+
+  it('shows nothing any more once the window watches no more, also of what came before', async () => {
+    const stream = new Duplex({ read() {}, write: (_chunk, _encoding, done) => done() });
+    const pages = new ComputerPages({ open: async () => stream });
+    const heard: unknown[] = [];
+    const viewer = { emit: (_name: string, payload: unknown) => void heard.push(payload), onDispose: () => {} };
+    pages.watch('remote:pc:s1', viewer);
+    stream.push([picture('a'), picture('b')].map((line) => `${JSON.stringify(line)}\n`).join(''));
+    await until(() => heard.length === 1);
+    pages.detach('remote:pc:s1', viewer);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(heard).toHaveLength(1);
   });
 
   it('goes on trying, not all the time, after a no that can change', async () => {

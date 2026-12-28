@@ -38,8 +38,9 @@ export class ComputerPages extends StreamViews {
           const said = parsed.data;
           if ('stopped' in said) tell({ stopped: peerLine(said.stopped, 1_000) });
           else tell({ page: said.page && { ...said.page, url: peerLine(said.page.url, 4_096) } });
-          await delay(Math.max(PAUSE_MS, ('page' in said ? (said.page?.data.length ?? 0) : 0) / PACE), undefined, { ref: false });
+          // Before the pause, which would slow a far computer down: the next line isn't read until after it.
           stream.write(TAKEN);
+          await delay(Math.max(PAUSE_MS, ('page' in said ? (said.page?.data.length ?? 0) : 0) / PACE), undefined, { ref: false });
         }
       } catch (error) {
         // A line this version can't read (from a newer Seshboard there) would come again after each start: the view ends.

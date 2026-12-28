@@ -20,21 +20,20 @@ export function agentPageStream(next: NextAgentPage): Duplex {
   const read = lineReader();
   let at = 0;
   let asking = false;
-  let wanted = false;
   let underWay = 0;
   let sentAt = 0;
   const ask = async () => {
-    if (asking || !wanted || underWay >= UNDER_WAY) return;
+    if (asking || underWay >= UNDER_WAY) return;
     asking = true;
     try {
-      await delay(sentAt + FRAME_MS - Date.now(), undefined, { ref: false });
+      await delay(Math.min(FRAME_MS, Math.max(0, sentAt + FRAME_MS - Date.now())), undefined, { ref: false });
       if (stream.destroyed) return;
       for (;;) {
         const { at: now, line } = await next(at);
         if (stream.destroyed) return;
         if (now === at) continue;
         at = now;
-        asking = wanted = false;
+        asking = false;
         underWay++;
         sentAt = Date.now();
         return void stream.push(`${JSON.stringify(line)}\n`);
@@ -44,10 +43,7 @@ export function agentPageStream(next: NextAgentPage): Duplex {
     }
   };
   const stream = new Duplex({
-    read() {
-      wanted = true;
-      void ask();
-    },
+    read: () => void ask(),
     // Only looking: nothing else that computer sends is taken, and nothing reaches the page.
     write(chunk: Buffer, _encoding, done) {
       try {
