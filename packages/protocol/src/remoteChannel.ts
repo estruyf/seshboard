@@ -19,7 +19,7 @@ export interface FrameSocket {
 export const MAX_FRAME_TEXT = 60_000;
 /** The first byte of a hello frame, so a stray client is told apart from an older or newer phone. */
 const MAGIC = 0x53;
-const MODES: Record<HandshakeMode, number> = { pair: 1, connect: 2 };
+const MODES: Record<HandshakeMode, number> = { pair: 1, connect: 2, stream: 3 };
 
 /** The phone's first frame: magic, protocol version, mode, then Noise's first message. */
 export function helloFrame(mode: HandshakeMode, message1: Uint8Array): Uint8Array {
@@ -34,7 +34,7 @@ export type ParsedHello = { ok: true; mode: HandshakeMode; message1: Uint8Array 
 export function parseHello(frame: Uint8Array): ParsedHello {
   if (frame.length < 3 || frame[0] !== MAGIC) return { ok: false, reason: 'not-remote' };
   if (frame[1] !== REMOTE_PROTOCOL) return { ok: false, reason: 'version' };
-  const mode = frame[2] === MODES.pair ? 'pair' : frame[2] === MODES.connect ? 'connect' : null;
+  const mode = frame[2] === MODES.pair ? 'pair' : frame[2] === MODES.connect ? 'connect' : frame[2] === MODES.stream ? 'stream' : null;
   if (!mode) return { ok: false, reason: 'not-remote' };
   return { ok: true, mode, message1: frame.subarray(3) };
 }

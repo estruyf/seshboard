@@ -1,3 +1,4 @@
+import type { Duplex } from 'node:stream';
 import { WebSocket } from 'ws';
 import {
   createRpcClient,
@@ -11,6 +12,7 @@ import {
   REMOTE_FEATURE_APPROVAL_CARDS,
   REMOTE_FEATURE_APPROVAL_CHOICES,
   REMOTE_FEATURE_ELICITATION_FORMS,
+  REMOTE_FEATURE_STREAMS,
   remoteContract,
   RpcError,
   COMPUTER_NAME_MAX,
@@ -23,6 +25,7 @@ import {
   type RemotePairContract,
   type RpcClient,
 } from '@seshboard/protocol';
+import { ByteStream } from './byteStream.ts';
 import { CLOSE } from './remoteServer.ts';
 import { peerLine } from './peerLine.ts';
 
@@ -38,6 +41,9 @@ export interface OpenSocket {
   first: Promise<Uint8Array>;
   closed: Promise<number>;
   close(): void;
+  ws: WebSocket;
+  /** From now on a missing pong doesn't close it: a slow reader of a stream answers late, and the link's own socket tells when the computer is gone. */
+  allowLatePongs(): void;
   /** Why this side closed it, when it did (a frame that wasn't binary, no answer to pings); null otherwise. */
   problem?(): string | null;
 }
@@ -106,9 +112,10 @@ export function dialWebSocket(options: { origin: string; openTimeoutMs?: number;
       ws.on('open', () => {
         settled = true;
         let alive = true;
+        let latePongs = false;
         ws.on('pong', () => (alive = true));
         const heartbeat = setInterval(() => {
-          if (!alive) {
+          if (!alive && !latePongs) {
             // The first reason wins: a socket closing after a text frame stops answering pings too.
             problem ??= `no answer to a ping within ${pingMs / 1000} s`;
             return ws.terminate();
@@ -122,6 +129,8 @@ export function dialWebSocket(options: { origin: string; openTimeoutMs?: number;
           first,
           closed,
           close: () => ws.close(),
+          ws,
+          allowLatePongs: () => void (latePongs = true),
           problem: () => problem,
           frames: {
             send: (frame) => ws.readyState === WebSocket.OPEN && ws.send(frame),
@@ -209,6 +218,18 @@ export type LinkState =
   /** That computer no longer knows this one: it stops trying until it is paired again. */
   | { kind: 'unpaired' };
 
+/** What the other computer said to a stream: null when it is open, else why not. */
+function streamAnswer(frame: Uint8Array): RpcError | null {
+  try {
+    const answer = JSON.parse(new TextDecoder().decode(frame)) as { ok?: unknown; error?: { code?: unknown; message?: unknown } };
+    if (answer.ok === true) return null;
+    if (typeof answer.error?.code === 'string' && typeof answer.error.message === 'string') return new RpcError(answer.error.code as RpcError['code'], answer.error.message);
+  } catch {
+    // Not JSON: the same as no reason.
+  }
+  return new RpcError('INTERNAL', 'The other computer refused, without a reason');
+}
+
 /** Waits before trying again: longer each time, up to a minute, and never giving up (the other computer may wake). */
 export function retryDelay(attempt: number): number {
   return [1_000, 2_000, 5_000, 10_000, 30_000][attempt] ?? 60_000;
@@ -227,6 +248,8 @@ export interface ComputerLinkOptions {
   /** How long a request (`hello` too) waits for its answer: 30 s; tests pass less. */
   callTimeoutMs?: number;
   now?: () => number;
+  /** How long `openStream` waits for that computer's answer (default 30 s, longer than it waits for its own `onStream`). */
+  streamTimeoutMs?: number;
 }
 
 /**
@@ -237,6 +260,8 @@ export class ComputerLink {
   private state: LinkState = { kind: 'connecting' };
   private client: RpcClient<RemoteContract> | null = null;
   private socket: OpenSocket | null = null;
+  /** Opened next to `socket`, and gone with it. */
+  private readonly streams = new Set<ByteStream>();
   private attempt = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
@@ -283,6 +308,61 @@ export class ComputerLink {
     return (this.client as unknown as { call(method: string, params: unknown): Promise<unknown> }).call(method, params);
   }
 
+  /**
+   * Raw bytes to and from that computer over a socket of their own; `request` says what they are for. Rejects with an
+   * `RpcError`: that computer's reason when it refuses, else UNAVAILABLE. The stream is cut off when the connection drops.
+   */
+  async openStream(request: unknown): Promise<Duplex> {
+    const main = this.socket;
+    if (!main || this.state.kind !== 'connected') throw new RpcError('UNAVAILABLE', 'Not connected to this computer');
+    if (!this.state.features.includes(REMOTE_FEATURE_STREAMS)) throw new RpcError('UNAVAILABLE', 'Update Seshboard on that computer first');
+    try {
+      JSON.stringify(request);
+    } catch {
+      throw new RpcError('INVALID_PARAMS', 'What the stream is for can\'t be sent');
+    }
+    const { address, enginePublicKey, device, dial } = this.options;
+    let socket: Awaited<ReturnType<typeof handshake>>;
+    try {
+      socket = await handshake(dial, address, 'stream', device, enginePublicKey);
+    } catch (error) {
+      // The connection itself finds out what this means (pair again, or try later); the caller gets a reason it can show.
+      const unpaired = error instanceof LinkError && error.failure.kind === 'closed' && error.failure.code === CLOSE.unknownDevice;
+      throw new RpcError('UNAVAILABLE', unpaired ? 'That computer no longer knows this one' : 'Could not reach this computer');
+    }
+    if (this.socket !== main) {
+      socket.close();
+      throw new RpcError('UNAVAILABLE', 'The connection to this computer dropped');
+    }
+    return new Promise((resolve, reject) => {
+      const slow = setTimeout(() => {
+        reject(new RpcError('UNAVAILABLE', 'That computer did not answer'));
+        stream.destroy();
+      }, this.options.streamTimeoutMs ?? 30_000);
+      slow.unref?.();
+      const stream = new ByteStream(socket.ws, socket.session, {
+        first: (frame) => {
+          clearTimeout(slow);
+          const answer = streamAnswer(frame);
+          if (answer) {
+            reject(answer);
+            return stream.destroy();
+          }
+          socket.allowLatePongs();
+          resolve(stream);
+        },
+      });
+      this.streams.add(stream);
+      stream.on('close', () => {
+        clearTimeout(slow);
+        this.streams.delete(stream);
+        // Nothing when it was answered.
+        reject(new RpcError('UNAVAILABLE', 'The connection to this computer dropped'));
+      });
+      stream.sendFirst(request);
+    });
+  }
+
   private set(state: LinkState): void {
     this.state = state;
     this.options.onState(state);
@@ -291,6 +371,7 @@ export class ComputerLink {
   private drop(): void {
     this.client?.dispose();
     this.client = null;
+    for (const stream of this.streams) stream.destroy(new Error('The connection to the other computer dropped'));
     this.socket?.close();
     this.socket = null;
   }

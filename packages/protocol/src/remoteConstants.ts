@@ -299,6 +299,12 @@ export const REMOTE_FEATURE_ELICITATION_FORMS = 'elicitation.forms';
 export const REMOTE_FEATURE_ACCESS = 'access';
 
 /**
+ * In `hello`'s `features`, to a paired computer only: it takes `stream` sockets (raw bytes, #551) next to this connection.
+ * Never open one without it: an older Seshboard counts the handshake as a refused attempt, and then makes the address wait.
+ */
+export const REMOTE_FEATURE_STREAMS = 'streams';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */

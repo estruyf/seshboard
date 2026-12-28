@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   APPROVAL_KINDS,
   BUILT_IN_PIPELINES,
@@ -891,10 +891,14 @@ describe('Remote hub', () => {
     const heard: string[] = [];
     remote.on('access.changed', ({ access }) => heard.push(access));
     expect(hub.status().devices[0]!.access).toBe('sessions');
+    // Its streams go with Full access, and only then.
+    const cut = vi.spyOn((hub as unknown as { server: { closeStreams(id: string): void } }).server, 'closeStreams');
     hub.setAccess(id, 'full');
+    expect(cut).not.toHaveBeenCalled();
     // The connection it already had counts too.
     expect(await remote.call('access.get', {})).toEqual({ access: 'full' });
     hub.setAccess(id, 'sessions');
+    expect(cut).toHaveBeenCalledWith(id);
     expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
     expect(heard).toEqual(['full', 'sessions']);
 
