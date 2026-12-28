@@ -30,10 +30,10 @@ const PAGE = `<!doctype html><title>Smoke form</title>
 <div style="visibility: hidden"><p>Layer text</p><div role="dialog" style="visibility: visible"><button onclick="document.getElementById('out').textContent = 'Layer clicked'">In a layer</button></div><button>Still hidden</button></div>
 <script>console.error('smoke: something broke')</script>`;
 
-async function serve(): Promise<{ server: Server; url: string }> {
+async function serve(page = PAGE): Promise<{ server: Server; url: string }> {
   const server = createServer((_request, response) => {
     response.setHeader('content-type', 'text/html');
-    response.end(PAGE);
+    response.end(page);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/` };
@@ -108,6 +108,82 @@ export async function runBrowserAgentStep(win: BrowserWindow, deps: BrowserAgent
     return `ok: opened ${url} in the session's tab, listed in the session's History as the agent's, a snapshot with refs, typed and clicked (the page said Hello Ada), clicked a button in a hidden layer, a ${Math.round((shot.image.data.length * 3) / 4 / 1024)} KB picture, the console's error, a gone ref refused`;
   } finally {
     server.close();
+    deps.setPrefs(before);
+  }
+}
+
+/** A page that goes full screen as soon as it may (a click lets it), and counts how often it went in and out. */
+const FULL_SCREEN_PAGE = `<!doctype html><title>Smoke full screen</title><button>Press me</button><p id="out">In 0, out 0</p><script>
+let into = 0, out = 0;
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement) into++; else out++;
+  document.getElementById('out').textContent = 'In ' + into + ', out ' + out;
+});
+setInterval(() => { if (navigator.userActivation.isActive && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); }, 20);
+</script>`;
+
+/**
+ * Full screen: a tool that only reads doesn't let a page take it, a click on a page on screen does, the page gives it
+ * back when it goes out of sight, and a page out of sight never takes it.
+ */
+export async function runBrowserFullScreenStep(win: BrowserWindow, deps: BrowserAgentSmokeDeps): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const before = deps.prefs();
+  const { server, url } = await serve(FULL_SCREEN_PAGE);
+  let sessionId: string | null = null;
+  try {
+    deps.setPrefs({ browserEnabled: true, browserControl: true });
+    if (!(await js("!!document.querySelector('[data-current-session]')"))) {
+      await js("document.querySelector('[data-go-home]')?.click()");
+      await waitInPage(win, "!!document.querySelector('[data-session-list] [data-session-id]')", 3_000);
+      await js("document.querySelector('[data-session-list] [data-session-id]')?.click()");
+      await waitInPage(win, "!!document.querySelector('[data-current-session]')", 5_000);
+    }
+    sessionId = (await js("document.querySelector('[data-current-session]')?.dataset.currentSession ?? null")) as string | null;
+    if (!sessionId) return 'no session on screen';
+    const run = (tool: BrowserToolRequest['tool'], args: Record<string, unknown> = {}) => deps.run({ sessionId: sessionId!, tool, args });
+    /** Null once the page's count says `wanted`, or what it says instead. */
+    const counted = async (wanted: string) => {
+      let text = (await run('read')).text;
+      for (const until = performance.now() + 3_000; !text.includes(wanted) && performance.now() < until; text = (await run('read')).text) await new Promise((resolve) => setTimeout(resolve, 50));
+      return text.includes(wanted) ? null : text;
+    };
+    const press = async () => {
+      const ref = (await run('snapshot')).text.match(/button "Press me" \[ref=(e\d+)\]/)?.[1];
+      return ref ? run('click', { ref }) : { text: 'no button in the snapshot', error: true };
+    };
+    const filled = "!!document.fullscreenElement?.matches('[data-web-preview-page]')";
+
+    const opened = await run('open', { url });
+    if (opened.error || !opened.text.includes('Smoke full screen')) return `open: ${opened.text}`;
+    for (const tool of ['snapshot', 'read', 'where'] as const) await run(tool, { ref: 'e1' });
+    // A fixed wait, to show that nothing happens.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if ((await js(filled)) || (await counted('In 0, out 0'))) return 'the page went full screen after a tool that only reads';
+
+    const clicked = await press();
+    if (clicked.error) return `the click: ${clicked.text}`;
+    if (!(await waitInPage(win, filled, 3_000))) return 'a click on a page on screen did not let it go full screen';
+    await js("document.querySelector('[data-go-home]').click()");
+    if (!(await waitInPage(win, `!document.querySelector('[data-current-session]') && !(${filled})`, 3_000))) return 'the page kept the full screen when its panel went';
+    const left = await counted('In 1, out 1');
+    if (left) return `the page that went out of sight: ${left}`;
+
+    const hidden = await press();
+    if (hidden.error) return `the click out of sight: ${hidden.text}`;
+    // Main refuses it: the page never went in again.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const again = await counted('In 1, out 1');
+    if (again || (await js(filled))) return `a page out of sight went full screen after a click: ${again}`;
+    return 'ok: tools that read gave no full screen, a click on screen did, the page gave it back when it went out of sight, and a click there gave none';
+  } finally {
+    server.close();
+    await js('document.fullscreenElement && document.exitFullscreen()').catch(() => {});
+    // The steps after this one start from the session.
+    if (sessionId) {
+      await js(`document.querySelector('[data-session-list] [data-session-id="${sessionId}"]')?.click()`);
+      await waitInPage(win, `!!document.querySelector('[data-current-session="${sessionId}"]')`, 5_000);
+    }
     deps.setPrefs(before);
   }
 }
