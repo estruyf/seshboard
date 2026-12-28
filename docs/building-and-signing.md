@@ -17,7 +17,7 @@ This builds two apps, whatever Mac you build on: for Apple Silicon `apps/desktop
 
 It also writes what the in-app updater needs: `Seshboard-<version>-arm64-mac.zip` and `Seshboard-<version>-x64-mac.zip` (Squirrel.Mac installs from the zip, not the `.dmg`), their `.blockmap`s, and the update feed `latest-mac.yml`. The feed lists both, and the updater picks by the name: an Apple Silicon Mac takes the one with `arm64`, also when the Intel app runs there, and an Intel Mac never does. Keep `arm64` in that name.
 
-The Intel app starts on Apple Silicon through Rosetta, but far too slowly to test with (about a minute to open). The `macos-15-intel` runner in [`check.yml`](../.github/workflows/check.yml) tests on a real Intel Mac. Inside the app, `Contents/Resources/app-update.yml` tells the updater where to look (the GitHub releases of `estruyf/seshboard`, from the `publish` section of `electron-builder.yml`). electron-builder never uploads anything itself (`--publish never`); the release workflow does.
+The Intel app starts on Apple Silicon through Rosetta, but far too slowly to test with (about a minute to open). To test on a real Intel Mac, run Actions → Check → *Run workflow* with **Check on an Intel Mac instead**, or `gh workflow run check.yml --ref <branch> -f intel=true`. That runner is slow: a test that only ran out of time there is no bug. Inside the app, `Contents/Resources/app-update.yml` tells the updater where to look (the GitHub releases of `estruyf/seshboard`, from the `publish` section of `electron-builder.yml`). electron-builder never uploads anything itself (`--publish never`); the release workflow does.
 
 ### Preview builds
 

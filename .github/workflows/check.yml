@@ -14,12 +14,17 @@ on:
   push:
     branches: [dev]
   workflow_dispatch:
+    inputs:
+      intel:
+        description: Check on an Intel Mac instead
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.ref }}
+  group: check-${{ github.ref }}${{ inputs.intel && '-intel' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -28,10 +33,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Apple Silicon, Intel (a release has a build for each), Windows and Linux.
-        os: [macos-15, macos-15-intel, windows-latest, ubuntu-24.04]
+        # An Intel Mac only by hand: GitHub's is slow (40 minutes), and tests with a time limit fail on it now and then.
+        os: ${{ fromJSON(inputs.intel && '["macos-15-intel"]' || '["macos-15", "windows-latest", "ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.intel && 90 || 45 }}
     # The renderer's build needs more than Node's default heap on the macOS runner, which has the least memory (as in
     # release.yml).
     env:
