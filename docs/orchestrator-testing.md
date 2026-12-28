@@ -73,7 +73,7 @@ Type these in the orchestrator, one at a time:
 |---|---|
 | `How do the sessions stand?` | It calls `list_sessions` and answers with the sessions by state |
 | `What did the README session change?` | It calls `read_session` and answers from that session's brief |
-| `Tell the notes session to add a second line.` | It calls `message_session`. The message shows in that session, at once or after its turn ends |
+| `Tell the notes session to add a second line.` | It calls `message_session`. The message shows in that session, at once, or at its next step while it works |
 | `Also fix the typo in the README title.` | It sends this to the README session, or starts a new one, and says which |
 
 ## 6. Project instructions

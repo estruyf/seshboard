@@ -33,6 +33,8 @@ export interface ChatItem {
   /** A message another agent sent: never yours. */
   peer?: boolean;
   tool?: PlainTool;
+  /** When its tool call gave its result: `at` is when the call began. */
+  doneAt?: number | null;
   job?: string;
 }
 
@@ -215,6 +217,29 @@ function openingOf(item: ChatItem, jobId: (sessionId: string) => string | null, 
   return { by: 'reply', key: reply.to.key, job: reply.to.job ? jobId(reply.to.job.sessionId) : null, chat: reply.overview === true };
 }
 
+/** A message Seshboard or another agent sent: a session's report, or its own words. */
+const isAgents = (item: ChatItem) => item.as === 'message' && (item.peer === true || parseSessionUpdate(item.text ?? '') !== null || parseAgentMessage(item.text ?? '') !== null);
+
+/** A message later than this after a turn's last step was not steered into it: the turn had stopped mid-step (the app quit). As the window's `turns.ts` has it. */
+export const STEER_GAP_MS = 5 * 60_000;
+
+/** Whether the message at `index` is an agent's that the companion read before or between the steps of your turn: that turn goes on. */
+function steeredIn(items: readonly ChatItem[], index: number): boolean {
+  if (!isAgents(items[index]!)) return false;
+  let before = index - 1;
+  while (before >= 0 && (items[before]!.as === 'relay' || items[before]!.as === 'card')) before--;
+  const last = items[before];
+  // A message: yours, which the companion has not begun on yet, or another one steered in.
+  if (last?.as !== 'work' && last?.as !== 'message') return false;
+  const at = items[index]!.at;
+  // It asked you something and said nothing more: that ended the turn, so a report after it is about its own thread.
+  if (last.tool && toolOf(last.tool.name) === 'ask_user') return false;
+  // Of calls made together, the last one listed isn't always the last one done.
+  let from = last.doneAt ?? last.at;
+  for (let i = before; from !== null && items[i]?.as === 'work'; i--) from = Math.max(from, items[i]!.doneAt ?? 0);
+  return from === null || at === null || at - from <= STEER_GAP_MS;
+}
+
 /** Reads a companion's conversation as its chat and its threads. `jobs`: every session it started, whatever started it. */
 export function readThreads(items: readonly ChatItem[], jobs: readonly ThreadJob[]): ChatThreads {
   const ids = new Map(jobs.map((job) => [job.sessionId ?? job.id, job.id]));
@@ -274,7 +299,9 @@ export function readThreads(items: readonly ChatItem[], jobs: readonly ThreadJob
 
   for (let from = 0; from < items.length; ) {
     let end = from + 1;
-    while (end < items.length && items[end]!.as !== 'message') end++;
+    // Only a turn of yours: its answer is for you, whatever came in meanwhile.
+    const asked = items[from]!.as === 'message' && !isAgents(items[from]!);
+    while (end < items.length && (items[end]!.as !== 'message' || (asked && steeredIn(items, end)))) end++;
     const turn = items.slice(from, end);
     from = end;
     const first = turn[0]!;
@@ -338,14 +365,16 @@ export function readThreads(items: readonly ChatItem[], jobs: readonly ThreadJob
     };
     turn.forEach((item, i) => {
       hangLoose(item.at);
-      const place = item.as === 'message' ? home : [places[i], near(i, 1), near(i, -1), home].find((one) => one !== undefined)!;
+      // One steered in goes with its session's thread; the turn's own place stays what its first message says.
+      const about = i > 0 && item.as === 'message' ? openingOf(item, jobId, askedAt) : null;
+      const place = item.as === 'message' ? ((about?.by === 'job' ? rootOf.get(about.job) : null) ?? home) : [places[i], near(i, 1), near(i, -1), home].find((one) => one !== undefined)!;
       put(item, place);
       if ((item.as === 'companion' || item.as === 'card') && (request || !threadOf.has(item.key))) lastSaid = item.key;
       if (item.as !== 'companion') return;
       // Its other sessions' threads say where this is. A thread this turn itself hangs off needs no link to its own answer.
       const here = place;
-      const about = [...(names.get(item.key) ?? []), ...(opening.by === 'job' ? [opening.job] : [])];
-      for (const root of new Set(about.map((job) => rootOf.get(job)))) {
+      const named = [...(names.get(item.key) ?? []), ...(opening.by === 'job' ? [opening.job] : [])];
+      for (const root of new Set(named.map((job) => rootOf.get(job)))) {
         if (root === undefined || root === here || root === item.key || root === first.key) continue;
         threadAt(root).elsewhere.push({ key: item.key, at: item.at, root: here });
       }

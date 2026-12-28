@@ -248,19 +248,26 @@ export class ProviderHosts {
 
   /**
    * Sends a message, resuming the session here first when it isn't running. While a turn runs, `mode` decides: `queue`
-   * waits in Up next, `steer` joins the turn at its next step, `now` stops the turn and goes first.
+   * waits in Up next, `steer` joins the turn at its next step, `now` stops the turn and goes first. `agent` with `steer`:
+   * an agent's message, which waits in Up next while a turn is being stopped (Send now goes first), at a usage limit, and
+   * when the provider refuses it.
    */
-  async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; mode?: SendMode }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
+  async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; mode?: SendMode; agent?: boolean }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
     // The provider reads its instructions only when the session starts: when they are out of date (a companion's projects
     // changed), an idle session closes here and resumes below with the text as it is now.
     const running = this.hosts.get(params.sessionId);
+    const unsent = this.undelivered.get(params.sessionId);
     if (!running?.inTurn) this.undelivered.set(params.sessionId, { text: params.text, attachments: params.attachments });
     if (running && !running.inTurn && !running.adapter.driver?.keepsSystemText && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
     const [host] = await Promise.all([this.hostFor(params.sessionId), this.warm(params.text)]);
     const mode = params.mode ?? 'queue';
-    if (host.inTurn && (mode !== 'steer' || host.session?.canSteer?.() === false)) {
-      this.undelivered.delete(params.sessionId);
-      const message: StoredUpNext = { id: randomUUID(), text: params.text, attachments: params.attachments, createdAt: Date.now() };
+    const agentSteer = params.agent === true && mode === 'steer';
+    const message: StoredUpNext = { id: randomUUID(), text: params.text, attachments: params.attachments, createdAt: Date.now() };
+    const waits = agentSteer && (host.stopping !== false || !!this.deps.limits?.of(host.info.profileId));
+    if (waits || (host.inTurn && (mode !== 'steer' || host.session?.canSteer?.() === false))) {
+      // Up next has this one now. What Try again would send stays what it was: a message of yours that never arrived.
+      if (unsent) this.undelivered.set(params.sessionId, unsent);
+      else this.undelivered.delete(params.sessionId);
       if (mode === 'now') {
         host.queue.unshift(message);
         this.queueChanged(host);
@@ -271,8 +278,19 @@ export class ProviderHosts {
       }
       return { sessionId: params.sessionId, messageUuid: message.id, queued: true };
     }
-    const messageUuid = await this.deliver(host, params.text, params.attachments, host.inTurn);
-    return { sessionId: params.sessionId, messageUuid, queued: false };
+    const steers = host.inTurn;
+    try {
+      const messageUuid = await this.deliver(host, params.text, params.attachments, steers);
+      return { sessionId: params.sessionId, messageUuid, queued: false };
+    } catch (error) {
+      if (!agentSteer || !steers) throw error;
+      // Nobody is there to send it again. After a timeout the provider may have it already: twice is better than never.
+      this.deps.log('warn', `A steer for ${params.sessionId} waits in Up next: ${(error as Error).message}`);
+      host.queue.push(message);
+      this.queueChanged(host);
+      void this.next(host);
+      return { sessionId: params.sessionId, messageUuid: message.id, queued: true };
+    }
   }
 
   /** Stops the turn. `continue`: Up next goes on after it; `hold` (Stop): Up next waits until resumed. */
@@ -880,9 +898,12 @@ export class ProviderHosts {
       if (!steer) this.undelivered.delete(host.info.sessionId);
       return sent;
     } catch (error) {
-      if (!steer) host.inTurn = false;
-      // `unsent` shows Try again: the message never reached the provider.
-      this.update(host, { state: 'error', error: (error as Error).message, ...(steer ? {} : { unsent: 1 }) });
+      // A steer that failed says nothing about the turn under way: it goes on, and the sender hears why.
+      if (!steer) {
+        host.inTurn = false;
+        // `unsent` shows Try again: the message never reached the provider.
+        this.update(host, { state: 'error', error: (error as Error).message, unsent: 1 });
+      }
       throw await this.failed(host.adapter, error);
     }
   }

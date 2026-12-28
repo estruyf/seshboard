@@ -18,6 +18,8 @@ describe('a companion’s conversation as its threads read it', () => {
     const run: RenderItem = { kind: 'activity', key: 'activity:s1', items: [items[1]!, items[2]!] };
     expect(chatItems([run]).map((item) => item.key)).toEqual(['s1', 's2']);
     expect(threadKey(run)).toBe('s1');
+    // Each with when its result came, which a steered message is timed from.
+    expect(chatItems([run]).map((item) => item.doneAt)).toEqual([3, 4]);
   });
 
   it('gives each session the same message in Simple chat and in Detailed', () => {

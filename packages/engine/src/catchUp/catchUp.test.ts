@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { writeStub } from '@seshboard/protocol';
+import { writeAgentMessage, writeSessionUpdate, writeStub } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 import { commandKey, failedLine, pastTense, ranLine } from './commandText.ts';
 import { asksBack, fallbackSummary, needKind, replyLines, testsText, waitingNeed } from './fallback.ts';
 import { inScope, namedPaths, scopeCheck, signalsOf, testsSignal, type Signals } from './signals.ts';
 import { parseSummary, parseWhy, stubSummary, summaryInput, whyInput } from './summary.ts';
 import { isTestCommand, parseTestCounts } from './testCommands.ts';
-import { askOf, lastTurn, mergeMessages, promptText, type ToolCall, type Turn } from './turn.ts';
+import { askOf, lastTurn, mergeMessages, promptText, readSoFar, turnTexts, type ToolCall, type Turn } from './turn.ts';
 
 const user = (uuid: string, content: unknown): RawSessionMessage => ({ type: 'user', uuid, parent_tool_use_id: null, message: { role: 'user', content } });
 const assistant = (uuid: string, content: unknown[]): RawSessionMessage => ({ type: 'assistant', uuid, parent_tool_use_id: null, message: { role: 'assistant', content } });
@@ -169,6 +169,7 @@ describe('the turn', () => {
       user('p0', 'Plan the sort'),
       assistant('a0', [toolUse('plan', 'ExitPlanMode', { plan: 'Change apps/ui only' })]),
       toolResult('plan', 'approved'),
+      assistant('a00', [{ type: 'text', text: 'The plan is ready.' }]),
       user('p1', 'Add the sort to apps/ui'),
       assistant('a1', [toolUse('e1', 'Edit', { file_path: '/repo/apps/ui/a.ts', old_string: 'x', new_string: 'SECRET' }), toolUse('b1', 'Bash', { command: 'npm test' })]),
       toolResult('e1', 'ok'),
@@ -189,6 +190,38 @@ describe('the turn', () => {
     ]);
     // A prompt Claude hasn't answered yet has no turn.
     expect(lastTurn([...messages, user('p2', 'And the banner too')])).toBeNull();
+  });
+
+  it('keeps the work before a message that Claude read between two steps in the same turn', () => {
+    const agent = writeAgentMessage({ sessionId: 'orc', title: 'Lead', computer: null, text: 'Also fix the typo in the README title' });
+    const update = writeSessionUpdate({ sessionId: 's2', title: 'Docs', end: 'finished', did: [], need: null, pr: null });
+    const edit = (id: string, file: string) => [assistant(`a-${id}`, [{ type: 'text', text: `Editing ${file}` }, toolUse(id, 'Edit', { file_path: file })]), toolResult(id, 'ok')];
+    const work = [user('p1', 'Rewrite the login flow and its tests'), ...edit('e1', '/login.ts')];
+    const steered = [...work, user('m1', agent), user('m2', update), ...edit('e2', '/README.md'), assistant('end', [{ type: 'text', text: 'Both done.' }])];
+    expect(lastTurn(steered)).toMatchObject({ ask: 'Rewrite the login flow and its tests', finalText: 'Both done.', tools: [{ file: '/login.ts' }, { file: '/README.md' }] });
+    expect(turnTexts(steered)).toEqual(['Editing /login.ts', 'Editing /README.md', 'Both done.']);
+
+    // After the turn's last words, or after you stopped it, the message begins a turn of its own.
+    for (const between of [assistant('end', [{ type: 'text', text: 'Done.' }]), user('stop', '[Request interrupted by user for tool use]')]) {
+      expect(lastTurn([...work, between, user('m1', agent), ...edit('e2', '/README.md')])!.tools.map((t) => t.file)).toEqual(['/README.md']);
+    }
+    // Yours, and an orchestrator's to its own session, which goes as it wrote it.
+    const plain = user('p2', 'Also fix the typo in the README title');
+    expect(lastTurn([...work, plain, ...edit('e2', '/README.md')])).toMatchObject({ ask: 'Rewrite the login flow and its tests', tools: [{ file: '/login.ts' }, { file: '/README.md' }] });
+    // The app quit mid-step: a message the next day begins a turn.
+    const at = (m: RawSessionMessage, timestamp: string) => ({ ...m, timestamp });
+    const files = (sent: string) => lastTurn([...work.map((m) => at(m, '2026-12-27T17:00:00Z')), at(plain, sent), ...edit('e2', '/README.md')])!.tools.map((t) => t.file);
+    expect(files('2026-12-27T17:01:00Z')).toEqual(['/login.ts', '/README.md']);
+    expect(files('2026-12-28T09:00:00Z')).toEqual(['/README.md']);
+    // Vibe names the turn each message is in: one of another turn was sent after a stop.
+    const inTurn = (turn: string) => (m: RawSessionMessage) => ({ ...m, turn });
+    const vibe = (turn: string) => lastTurn([...work.map(inTurn('t1')), ...[plain, ...edit('e2', '/README.md')].map(inTurn(turn))])!.tools.map((t) => t.file);
+    expect(vibe('t1')).toEqual(['/login.ts', '/README.md']);
+    expect(vibe('t2')).toEqual(['/README.md']);
+    // A request whose call isn't in yet: a new prompt after a stopped turn's result stays, one behind an open call isn't read yet.
+    const next = { ...plain, turn: 't2' };
+    expect(readSoFar([...work.map(inTurn('t1')), next]).at(-1)).toBe(next);
+    expect(readSoFar([...work, assistant('open', [toolUse('b1', 'Bash', { command: 'npm publish' })]), plain]).at(-1)!.uuid).toBe('open');
   });
 
   it('merges live messages the file doesn’t have yet, without subagents', () => {

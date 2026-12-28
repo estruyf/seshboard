@@ -117,8 +117,8 @@ export interface OrchestratorDeps {
   /** A brief of a session, as session linking writes it for `from`. */
   brief(from: string, sessionId: string, label: string): Promise<string>;
   /**
-   * Sends `text` to a session. Messages wait in Up next while it works; `steer` hands one to Claude at its next step
-   * instead (a Session update, which would otherwise wait behind the turn, or background tasks, it is meant to end).
+   * Sends `text` to a session. `steer` hands it to Claude at its next step (a Session update or an agent's message, which
+   * would otherwise wait behind the turn, or background tasks, it is about); `queue` waits in Up next while it works.
    */
   send(sessionId: string, text: string, mode?: 'queue' | 'steer'): Promise<void>;
   /** Something the windows show changed. */
@@ -666,12 +666,12 @@ export class Orchestrator {
   }
 
   /**
-   * How a message from `from` reaches `to`, and how its reply comes back: into its Up next here, or through
+   * How a message from `from` reaches `to`, and how its reply comes back: steered into it here, or through
    * `session.message` and `session.reply` on its computer, where agents here may message (#419).
    */
   private routeTo(from: string, to: string, title: string, text: string, wait: boolean, approval?: AgentMessageApproval): Route | Refused {
     const remote = parseRemoteKey(to);
-    if (!remote) return { send: () => this.deps.send(to, text), reply: async () => (await this.deps.lastReply?.(to).catch(() => null)) ?? null };
+    if (!remote) return { send: () => this.deps.send(to, text, 'steer'), reply: async () => (await this.deps.lastReply?.(to).catch(() => null)) ?? null };
     // Paired but not connected: it waits in the outbox, where this computer lets agents message it. Never a relayed
     // approval: what the user allowed now goes now, or not at all.
     const offline = this.deps.computers?.list().find((c) => c.id === remote.computerId && !c.connected);
@@ -694,7 +694,7 @@ export class Orchestrator {
     };
   }
 
-  /** Sends through `route` (into its Up next while it works); with `wait`, until its turn ends, then its last reply. */
+  /** Sends through `route` (Claude reads it at its next step while it works); with `wait`, until its turn ends, then its last reply. */
   private async deliver(from: string, to: string, title: string, route: Route, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
     const refused = this.limits.refusal(from, to, title);
     if (refused) return fail(refused);
@@ -716,7 +716,7 @@ export class Orchestrator {
     this.deps.log('info', peerLine(`Orchestrator: ${from} messaged "${title}"${route.offline ? `, held for ${route.offline}` : ''}`, 600));
     this.deps.changed();
     if (route.offline) return { text: `${route.offline} is not connected now. The message to "${title}" waits and goes when it connects, for up to a day.${args.wait === true ? ' So there is nothing to wait for yet: wait_for_session follows it once it is delivered.' : ''}` };
-    if (!ended) return { text: `Sent to "${title}". While it works, it reads the message when its turn ends.` };
+    if (!ended) return { text: `Sent to "${title}". While it works, it reads the message at its next step.` };
     const end = await ended;
     if (end.end === 'timeout' || end.end === 'cancelled') return waitedResult(title, end, args);
     const reply = (await route.reply())?.trim();

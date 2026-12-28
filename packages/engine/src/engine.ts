@@ -2269,18 +2269,18 @@ export function createEngine(options: EngineOptions): Engine {
       return links.expand(from, writeStub(label, id));
     },
     findSessions,
-    send: async (sessionId, text, attachments = []) => {
+    send: async (sessionId, text, attachments = [], mode = 'queue') => {
       if (options.stubQueueStarts) {
         appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text })}\n`);
         return;
       }
       // A companion's message to a session it started is talk, not new work: the focus limit leaves its turn out. Only
-      // when the session is quiet now: one at work keeps counting for its own turn, which the message waits behind.
+      // when the session is quiet now: one at work keeps counting for its own turn, which the message joins or waits behind.
       const busy = hosts.list().hosts.some((h) => h.sessionId === sessionId && (h.state === 'running' || h.state === 'starting' || h.state === 'needs-you'));
       const marks = !busy && !companions.ofSession(sessionId);
       if (marks) companionTurns.add(sessionId);
       try {
-        const sent = await hosts.send({ sessionId, text, attachments, fork: false, mode: 'queue' });
+        const sent = await hosts.send({ sessionId, text, attachments, fork: false, mode, agent: mode === 'steer' });
         sessions.wake(sessionId);
         return { queued: sent.queued, id: sent.messageUuid };
       } catch (error) {
@@ -5206,8 +5206,8 @@ export function createEngine(options: EngineOptions): Engine {
       followedSession: (sessionId) => continuedAs.resolve(sessionId),
       earlierSessions: (sessionId) => continuedAs.before(sessionId),
       agentMessage: async (sessionId, text) => {
-        // Queued as an agent's message: not a person's prompt, so it doesn't reset the target's message limits.
-        await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
+        // Steered as an agent's message: not a person's prompt, so it doesn't reset the target's message limits.
+        await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'steer', agent: true });
         sessions.wake(sessionId);
       },
       lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,

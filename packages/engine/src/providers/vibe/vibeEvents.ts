@@ -276,6 +276,8 @@ export function vibeMessages(items: readonly HistoryItem[], model: string | null
     if (seen.has(id)) id = `${id}${ID_JOIN}${out.length}`;
     seen.add(id);
     const at = typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : null;
+    // Vibe's history doesn't say that you stopped a turn, only which turn each entry is in.
+    const turn = str(item.turnId) ? { turn: str(item.turnId)! } : {};
     if (item.type === 'message') {
       const blocks = contentBlocks(item.content);
       if (!blocks.length) continue;
@@ -283,6 +285,7 @@ export function vibeMessages(items: readonly HistoryItem[], model: string | null
       if (item.role !== 'assistant' && item.role !== 'user') continue;
       const role = item.role;
       out.push({
+        ...turn,
         type: role,
         uuid: id,
         parent_tool_use_id: null,
@@ -290,9 +293,9 @@ export function vibeMessages(items: readonly HistoryItem[], model: string | null
         message: { role, ...(role === 'assistant' && model ? { model } : {}), content: blocks },
       });
     } else if (item.type === 'effect') {
-      out.push(...effectMessages(item, id, model, at, context));
+      out.push(...effectMessages(item, id, model, at, context).map((m) => ({ ...m, ...turn })));
     } else {
-      out.push(...otherMessages(item, id, model, at, context));
+      out.push(...otherMessages(item, id, model, at, context).map((m) => ({ ...m, ...turn })));
     }
   }
   return out;

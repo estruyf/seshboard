@@ -27,10 +27,10 @@ export function visibleMessages(messages: readonly RemoteMessage[]): RemoteMessa
   return messages.filter((m) => m.parentToolUseId === null && m.blocks.some((b) => b.type !== 'tool_result'));
 }
 
-/** Tool results by the id of the call they answer, to show under it. */
+/** Tool results by the id of the call they answer, to show under it, each with when it came. */
 export function resultsByCall(messages: readonly RemoteMessage[]) {
-  const results = new Map<string, Extract<RemoteMessage['blocks'][number], { type: 'tool_result' }>>();
-  for (const message of messages) for (const block of message.blocks) if (block.type === 'tool_result') results.set(block.toolUseId, block);
+  const results = new Map<string, Extract<RemoteMessage['blocks'][number], { type: 'tool_result' }> & { at: number | null }>();
+  for (const message of messages) for (const block of message.blocks) if (block.type === 'tool_result') results.set(block.toolUseId, { ...block, at: message.timestamp });
   return results;
 }
 

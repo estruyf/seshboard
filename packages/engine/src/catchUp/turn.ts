@@ -1,4 +1,4 @@
-import { parsePeerMessage, replyWords, skimMarks, withoutContext } from '@seshboard/protocol';
+import { parsePeerMessage, replyWords, skimMarks, STEER_GAP_MS, withoutContext } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 
 /** One tool call of a turn, as much of it as the catch-up needs. */
@@ -120,16 +120,44 @@ export function mergeMessages(file: readonly RawSessionMessage[], live: readonly
 }
 
 /**
+ * The prompts that began a turn, each with its place in `main`. One steered in (yours, an agent's or a Session update),
+ * which Claude read right after a tool's result, is left out: what Claude did before it belongs to the same turn. Later
+ * than `STEER_GAP_MS` that turn had stopped mid-step (the app quit), and the prompt begins a new one.
+ * shortcut: Antigravity's replay doesn't say that you stopped a turn, so your next prompt soon after joins it; mark the
+ * stop when agy reports it.
+ */
+function promptsOf(main: readonly RawSessionMessage[]): Array<{ index: number; text: string }> {
+  const prompts: Array<{ index: number; text: string }> = [];
+  /** The tool result Claude's turn stands at; null once Claude said something after it, or you stopped it. */
+  let result: RawSessionMessage | null = null;
+  const inTime = (m: RawSessionMessage) => m.turn === result?.turn && !(Date.parse(m.timestamp ?? '') - Date.parse(result?.timestamp ?? '') > STEER_GAP_MS);
+  main.forEach((m, index) => {
+    const text = promptText(m);
+    if (text === null) result = m.type === 'user' && blocksOf(m).some((b) => b.type === 'tool_result') ? m : null;
+    else if (!result || !inTime(m)) prompts.push({ index, text });
+  });
+  return prompts;
+}
+
+/**
+ * The conversation as far as Claude read it while a request is open: a message steered in after the call it waits on is
+ * not read yet, so it doesn't begin the turn the request came in.
+ */
+export function readSoFar(messages: readonly RawSessionMessage[]): RawSessionMessage[] {
+  const main = messages.filter((m) => m.parent_tool_use_id === null);
+  const at = main.findLastIndex((m) => m.type !== 'system' && promptText(m) === null);
+  // After a result, `promptsOf` tells a steered message from a new prompt.
+  const inCall = at >= 0 && blocksOf(main[at]!).some((b) => b.type === 'tool_use');
+  return inCall ? main.slice(0, at + 1) : main;
+}
+
+/**
  * The session's last turn: from its last prompt to the end. Null when there is no prompt, or Claude hasn't answered it
  * yet. Subagents' messages are left out (their work shows as the Task call).
  */
 export function lastTurn(messages: readonly RawSessionMessage[]): Turn | null {
   const main = messages.filter((m) => m.parent_tool_use_id === null);
-  const prompts: Array<{ index: number; text: string }> = [];
-  main.forEach((m, index) => {
-    const text = promptText(m);
-    if (text !== null) prompts.push({ index, text });
-  });
+  const prompts = promptsOf(main);
   const start = prompts.at(-1);
   if (!start) return null;
   const turn = main.slice(start.index + 1);
@@ -189,11 +217,8 @@ export function lastTurn(messages: readonly RawSessionMessage[]): Turn | null {
  */
 export function turnTexts(messages: readonly RawSessionMessage[]): string[] {
   const main = messages.filter((m) => m.parent_tool_use_id === null);
-  let start = -1;
-  main.forEach((m, index) => {
-    if (promptText(m) !== null) start = index;
-  });
-  if (start < 0) return [];
+  const start = promptsOf(main).at(-1)?.index;
+  if (start === undefined) return [];
   const texts: string[] = [];
   for (const message of main.slice(start + 1)) {
     if (message.type !== 'assistant') continue;

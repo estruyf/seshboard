@@ -599,7 +599,7 @@ export class SessionHost {
   }
 
   /**
-   * An agent's message that must not wait for the turn to end (a Session update): Claude reads it at its next step, and
+   * An agent's message that must not wait for the turn to end (a Session update, message_session): Claude reads it at its next step, and
    * an idle session starts a turn. It waits in Up next only behind Send now, which must have the next turn, and at a
    * usage limit, where a turn would fail. Unlike `send`, it leaves a hold on Up next alone: an agent doesn't take charge
    * of your queue.

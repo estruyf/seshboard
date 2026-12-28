@@ -6,7 +6,7 @@ import type { TranscriptItem } from './steps.ts';
  * with tests.
  */
 
-export type Results = ReadonlyMap<string, { text: string; isError: boolean }>;
+export type Results = ReadonlyMap<string, { text: string; isError: boolean; /** When it came. */ at?: number | null }>;
 
 /** A run's steps go one by one, so each call is known by itself. */
 export const stepKey = (run: string, index: number): string => `${run}#${index}`;
@@ -31,7 +31,7 @@ export function chatItems(items: readonly TranscriptItem[], results: Results, ti
           const one = { ...base, key: stepKey(item.key, i) };
           if (step.type !== 'tool_use') return { ...one, as: 'work' };
           const result = results.get(step.id);
-          return { ...one, as: 'work', tool: { id: step.id, name: step.name, input: step.input, result: result ? { text: result.text, isError: result.isError } : null } };
+          return { ...one, as: 'work', tool: { id: step.id, name: step.name, input: step.input, result: result ? { text: result.text, isError: result.isError } : null }, doneAt: result?.at ?? null };
         });
       default:
         return [{ ...base, as: 'other' }];

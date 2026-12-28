@@ -19,6 +19,11 @@ describe('vibeMessages', () => {
     expect(out[1]).toMatchObject({ type: 'assistant', uuid: 't1~a2', message: { role: 'assistant', model: 'mistral-large-latest', content: [{ type: 'text', text: 'Done.' }] } });
   });
 
+  it('says which turn each message is in, a call and its result too', () => {
+    const out = messages(message('a1', 't1', 'user', 'Fix it'), effect('c1', 't1', 'file_system.bash', { command: 'ls' }, 'completed', 'x'), message('a2', 't2', 'user', 'Stop, this first'));
+    expect(out.map((m) => m.turn)).toEqual(['t1', 't1', 't1', 't2']);
+  });
+
   it("joins a message's text blocks, and skips empty ones", () => {
     const out = messages({ id: 'a1', turnId: 't1', createdAt: 1, type: 'message', role: 'assistant', content: [{ type: 'text', text: 'One' }, { type: 'text', text: '' }, { type: 'text', text: 'Two' }] } as HistoryItem);
     expect(out[0]!.message).toMatchObject({ content: [{ type: 'text', text: 'One' }, { type: 'text', text: 'Two' }] });

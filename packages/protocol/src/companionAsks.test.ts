@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { writeAgentMessage } from './agentMessage.ts';
 import { askedWith, chatDay, chatDays, chatTime, readThreads, replyingIn, followsThread, freshReplies, mainStream, namedJobs, type ChatItem, type ThreadJob } from './companionAsks.ts';
 import { questionAnswerMessage } from './companionQuestion.ts';
 import { writeCompanionReply } from './companionReply.ts';
@@ -29,6 +30,60 @@ describe('readThreads', () => {
     // Your request is all the chat keeps: what the companion says and does for it is in the thread.
     expect(model.main).toEqual(['ask', 'hi', 'hello']);
     expect(model.live).toBeNull();
+  });
+
+  it('counts the time to a steered message from the end of the step before it, not from its start', () => {
+    const minutes = (n: number) => n * 60_000;
+    const step = (doneAt: number | null): ChatItem => ({ key: 'w', at: minutes(1), as: 'work', doneAt });
+    const model = (doneAt: number | null) => read([{ ...you('ask'), at: 0 }, { ...starts('a', LOGIN), at: 1 }, { ...says('on it'), at: 2 }, { ...you('Q'), at: 3 }, step(doneAt), { ...report('r1', LOGIN), at: minutes(9) }, { ...says('answer'), at: minutes(10) }], [LOGIN]);
+    expect(model(minutes(9) - 1).threadOf.get('answer')).toBeUndefined();
+    // Two calls at once, the first one the slow one.
+    const both = read([{ ...you('ask'), at: 0 }, { ...starts('a', LOGIN), at: 1 }, { ...says('on it'), at: 2 }, { ...you('Q'), at: 3 }, step(minutes(9) - 1), { ...step(minutes(1) + 1), key: 'w2' }, { ...report('r1', LOGIN), at: minutes(9) }, { ...says('answer'), at: minutes(10) }], [LOGIN]);
+    expect(both.threadOf.get('answer')).toBeUndefined();
+    // The app quit during the step: the report came to a turn that had stopped.
+    expect(model(null).threadOf.get('answer')).toBe('ask');
+  });
+
+  it('keeps a report in its own thread when your turn ended with a question to you', () => {
+    at = 0;
+    const question: ChatItem = { key: 'w', at: 5, as: 'work', tool: { id: 'w', name: 'mcp__seshboard__ask_user', input: { question: 'Book it?', choices: ['Yes'] }, result: { text: 'Asked.', isError: false } } };
+    const model = read([you('ask'), starts('a', LOGIN), says('on it'), you('Q'), question, { ...report('r1', LOGIN), at: 6 }, { ...says('told'), at: 7 }], [LOGIN]);
+    expect(model.threadOf.get('told')).toBe('ask');
+  });
+
+  it('answers you in the chat when a session’s message was steered into your turn, and starts sessions under your message', () => {
+    at = 0;
+    const work = (key: string): ChatItem => ({ key, at: ++at, as: 'work' });
+    const before = [you('ask'), starts('a', LOGIN), says('on it')];
+    const question = read([...before, you('Q'), work('w'), report('r1', LOGIN), work('w2'), says('answer', 'Two projects use Node 22.')], [LOGIN]);
+    expect(question.main).toEqual(['ask', 'Q', 'w', 'w2', 'answer']);
+    expect(question.threads.get('ask')!.items).toContain('r1');
+    expect(question.live).toBeNull();
+
+    at = 0;
+    const second = read([you('ask'), starts('a', LOGIN), says('on it'), you('Q'), work('w'), report('r1', LOGIN), starts('b', DOCS), says('sure')], [LOGIN, DOCS]);
+    expect(second.rootOf.get('s-docs')).toBe('Q');
+
+    // Also before its first step, from any agent, several in a row, with your words to a job or a card in between.
+    const peer = (key: string): ChatItem => ({ key, at: ++at, as: 'message', text: 'Hello from a terminal', peer: true });
+    const agent = (key: string) => you(key, writeAgentMessage({ sessionId: LOGIN.id, title: LOGIN.title, computer: null, text: 'Which branch?' }));
+    const relay = (key: string): ChatItem => ({ key, at: ++at, as: 'relay', text: 'Go on', job: LOGIN.id });
+    const card = (key: string): ChatItem => ({ key, at: ++at, as: 'card' });
+    for (const between of [() => [report('r1', LOGIN)], () => [work('w'), agent('m')], () => [work('w'), peer('p')], () => [work('w'), report('r1', LOGIN), agent('m')], () => [work('w'), relay('r'), agent('m')], () => [work('w'), card('c'), agent('m')]]) {
+      at = 0;
+      const model = read([you('ask'), starts('a', LOGIN), says('on it'), you('Q'), ...between(), work('w2'), says('answer')], [LOGIN]);
+      expect(model.threadOf.get('answer')).toBeUndefined();
+      expect(model.live).toBeNull();
+    }
+
+    at = 0;
+    expect(read([you('Q'), work('w'), peer('p'), starts('b', DOCS), says('sure')], [DOCS]).rootOf.get('s-docs')).toBe('Q');
+
+    // Long after the last step that turn was over (it stopped mid-step): the report begins its own, in its thread.
+    at = 0;
+    const late = [you('ask'), starts('a', LOGIN), says('on it'), you('Q'), work('w')];
+    at += 10 * 60_000;
+    expect(read([...late, report('r1', LOGIN), says('done')], [LOGIN]).threadOf.get('done')).toBe('ask');
   });
 
   it('hangs work the companion started by itself off its own message', () => {
