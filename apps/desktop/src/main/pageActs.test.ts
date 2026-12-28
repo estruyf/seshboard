@@ -37,9 +37,9 @@ describe('PageActs', () => {
   };
   const setup = () => {
     const a = page(1);
-    const now = { stream: a.stream as PageStream | null, enabled: true };
+    const now = { stream: a.stream as PageStream | null, enabled: true, agents: async () => true };
     const kept: number[] = [];
-    const acts = new PageActs({ enabled: () => now.enabled, stream: () => now.stream, keysToWindow: (id) => void kept.push(id) });
+    const acts = new PageActs({ enabled: () => now.enabled, stream: () => now.stream, agents: () => now.agents(), keysToWindow: (id) => void kept.push(id) });
     const act = async (what: AgentPageAct) => {
       const done = acts.act('s', what);
       await vi.advanceTimersByTimeAsync(10);
@@ -65,6 +65,8 @@ describe('PageActs', () => {
     let answer = (_: boolean) => {};
     a.it.focus = () => new Promise((resolve) => (answer = resolve));
     const pressed = acts.act('s', down);
+    // It waits for the window now.
+    await vi.advanceTimersByTimeAsync(0);
     acts.end('s');
     answer(true);
     expect(await pressed).toBe(false);
@@ -115,6 +117,7 @@ describe('PageActs', () => {
     let answer = (_: boolean) => {};
     a.it.focus = () => new Promise((resolve) => (answer = resolve));
     const first = acts.act('s', down);
+    await vi.advanceTimersByTimeAsync(0);
     acts.end('s');
     a.it.focus = async () => true;
     const second = acts.act('s', down);
@@ -177,6 +180,15 @@ describe('PageActs', () => {
     expect(await act({ mouse: 'move', x: 0.1, y: 0.1, clicks: 1, site })).toBe(true);
     expect(await act({ key: 'SelectAll', shift: false, site: 'https://b.example' })).toBe(true);
     expect(a.did).toEqual(['text ok', 'mouseMove 10', 'select all']);
+  });
+
+  it('acts in no page that someone here went to in the agent’s tab, also when that shows while it waits', async () => {
+    const { a, now, act, acts } = setup();
+    now.agents = async () => false;
+    for (const what of [down, { mouse: 'move', x: 0.1, y: 0.1, clicks: 1 }, { text: 'x' }, { key: 'Enter', shift: false }] as const) expect(await act(what)).toBe(false);
+    now.agents = async () => (acts.end('s'), true);
+    expect(await act({ text: 'x' })).toBe(false);
+    expect(a.did).toEqual([]);
   });
 
   it('acts in nothing without a picture, or with the browser off', async () => {

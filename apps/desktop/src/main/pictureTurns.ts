@@ -9,6 +9,11 @@ export type Turn = 'picture' | 'action' | 'script';
 export class PictureTurns {
   private readonly running = new Map<string, Set<{ turn: Turn; done: Promise<unknown> }>>();
 
+  /** Whether a click, typed text or a key is under way: a picture would wait for it, for as long as the page it leads to loads. */
+  acting(sessionId: string): boolean {
+    return [...(this.running.get(sessionId) ?? [])].some((r) => r.turn === 'action');
+  }
+
   /** Runs `run` once the session has no picture under way (for a picture: no action). */
   async take<T>(sessionId: string, turn: Turn, run: () => Promise<T>): Promise<T> {
     const against: Turn = turn === 'picture' ? 'action' : 'picture';

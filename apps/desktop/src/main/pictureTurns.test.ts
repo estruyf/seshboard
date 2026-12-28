@@ -14,7 +14,7 @@ function calls() {
     });
     return { done, end };
   };
-  return { started, start, soon: () => new Promise((resolve) => setTimeout(resolve, 0)) };
+  return { turns, started, start, soon: () => new Promise((resolve) => setTimeout(resolve, 0)) };
 }
 
 describe('PictureTurns', () => {
@@ -32,6 +32,18 @@ describe('PictureTurns', () => {
     click.end();
     script.end();
     expect(await click.done).toBe('click');
+  });
+
+  it('says whether a click is under way in that session', async () => {
+    const { turns, start } = calls();
+    start('script', 'script');
+    start('shot', 'picture', 's2');
+    expect([turns.acting('s1'), turns.acting('s2')]).toEqual([false, false]);
+    const click = start('click', 'action');
+    expect([turns.acting('s1'), turns.acting('s2')]).toEqual([true, false]);
+    click.end();
+    await click.done;
+    expect(turns.acting('s1')).toBe(false);
   });
 
   it('lets a picture wait for a click, not for a script', async () => {

@@ -24,6 +24,8 @@ export interface PageActsDeps {
   enabled(): boolean;
   /** The pictures of a session's page now. */
   stream(sessionId: string): PageStream | null;
+  /** The page in them is still the agent's, not one that someone here went to in its tab. */
+  agents(sessionId: string): Promise<boolean>;
   /** The window took the focus back from this page: what is typed there goes to the window. */
   keysToWindow(contentsId: number): void;
 }
@@ -67,7 +69,7 @@ export class PageActs {
     /** Asked again after each wait: it can be taken back meanwhile, or the page can go or lead to another site. */
     const may = () =>
       this.uses.get(sessionId) === use && this.deps.enabled() && stream.live && !page.isDestroyed() && (('mouse' in input && input.mouse !== 'down') || sameSite(input, page));
-    if (!may()) return false;
+    if (!may() || !(await this.deps.agents(sessionId)) || !may()) return false;
     use.pages.add(page.id);
     usedElsewhere.add(page.id);
     if ('mouse' in input && input.mouse === 'drag') {
