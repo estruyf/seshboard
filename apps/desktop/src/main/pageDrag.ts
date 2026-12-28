@@ -13,6 +13,8 @@ interface Point {
  */
 export class PageDrag {
   private pressed = false;
+  /** Counts the presses, so one that is called off doesn't let go of the next. */
+  presses = 0;
   /** What the page drags now. */
   private data: object | null = null;
   private at: Point = { x: 0, y: 0 };
@@ -25,6 +27,7 @@ export class PageDrag {
   async press(at: Point): Promise<void> {
     clearTimeout(this.late);
     this.pressed = true;
+    this.presses++;
     this.at = at;
     await this.send('Input.setInterceptDrags', { enabled: true });
   }

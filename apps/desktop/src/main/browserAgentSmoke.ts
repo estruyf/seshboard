@@ -526,10 +526,32 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     await page.executeJavaScript("window.pressed = []; addEventListener('keydown', (e) => window.pressed.push(e.key), true); 0");
     await js("{ const beside = document.createElement('button'); beside.dataset.smokeBeside = ''; beside.textContent = 'Beside'; document.querySelector('[data-smoke-typing]').before(beside); } 0");
     for (let i = 0; i < 8; i++) await act({ key: 'Tab', shift: false });
+    const typingHere = () => js("Boolean(document.activeElement?.matches('[data-smoke-typing]'))");
+    // A click in the page's last field with Tab right behind it, as from a slow connection.
+    await page.executeJavaScript("{ const last = document.createElement('button'); last.id = 'last'; last.style.cssText = 'position:fixed;left:70%;top:60%;width:20%;height:10%'; document.body.append(last); } 0");
+    for (let i = 0; i < 6; i++) {
+      await clickAt(0.8, 0.65);
+      await act({ key: 'Tab', shift: false });
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      if (!(await typingHere())) return `a click and Tab in the page moved the focus here to ${await js("document.activeElement?.outerHTML.slice(0, 120)")} (${i})`;
+    }
+    // Whoever moves the focus here themselves meanwhile keeps it there.
+    await act({ key: 'Tab', shift: false });
+    await js("document.querySelector('[data-smoke-beside]').focus(); 0");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!(await js("document.activeElement?.matches('[data-smoke-beside]')"))) return 'Tab in the page took the focus back from where it was put here';
+    await js("window.smokeLeft = 0; { const typing = document.querySelector('[data-smoke-typing]'); typing.onblur = null; typing.focus(); typing.onblur = () => window.smokeLeft++; } 0");
+    await page.executeJavaScript("document.querySelector('#last').remove(); 0");
+    // Taken back with the button down on Go: it comes up, and clicks nothing.
+    await page.executeJavaScript("window.clicks = 0; window.ups = 0; addEventListener('mouseup', () => window.ups++, true); 0");
+    await act({ mouse: 'down', x: 0.5, y: 0.65, clicks: 1 });
     await deps.run({ sessionId, tool: 'screenshot', args: {}, watch: { act: null } });
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    if (await js("window.keptFocus?.size || document.querySelector('[data-focus-stop]')")) return 'the stops for Tab beside the page stayed';
     const agents = await deps.run({ sessionId, tool: 'press', args: { key: 'End' } });
     const pressed = String(await page.executeJavaScript("window.pressed.join()"));
+    const went = String(await page.executeJavaScript("JSON.stringify([window.clicks, window.ups, document.querySelector('#pad button').matches(':active')])"));
+    if (went !== '[0,1,false]') return `a take over that ended with the button down: ${went}`;
     const here = String(await js("JSON.stringify([document.activeElement?.matches('[data-smoke-typing]'), window.smokeLeft, document.querySelector('[data-smoke-typing]').value])"));
     if (agents.error || !pressed.startsWith('Tab,') || !pressed.endsWith(',End') || here !== '[true,0,""]') return `Tab in a page someone took over, then a key of the agent: the page got ${pressed}, the window ${here} ${agents.error ? agents.text : ''}`;
     await js("document.querySelector('[data-smoke-beside]').remove(); document.querySelector('[data-smoke-typing]').remove(); window.seshboard.keysToWindow(null); 0");

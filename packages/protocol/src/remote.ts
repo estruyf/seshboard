@@ -856,10 +856,10 @@ export type AgentPageLine = z.infer<typeof AgentPageLine>;
 
 /**
  * What someone who took the page over does in it. A place is a part of the picture's width and height; `drag` is a move
- * with the button down. `site`: the origin of the page they see, so nothing they press or type lands on another site it
+ * with the button down. `site`: the origin of the page they see (null: it has none, such as a file), so nothing they press or type lands on another site it
  * went to meanwhile.
  */
-const PageSeen = { site: z.string().max(4_096).optional() };
+const PageSeen = { site: z.string().max(4_096).nullable().optional() };
 const PagePlace = { ...PageSeen, x: z.number().min(0).max(1), y: z.number().min(0).max(1) };
 const PageScroll = z.number().min(-10_000).max(10_000);
 export const AgentPageAct = z.union([

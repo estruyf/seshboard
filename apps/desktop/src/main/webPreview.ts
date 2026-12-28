@@ -5,7 +5,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net,
 import { IpcChannel, type WebPreviewEvent, type WebPreviewKeys } from '@seshboard/protocol/bridge';
 import { isBrowserPartition, isCanvasPartition, isLocalAbsolutePath, LOCAL_FILE_SCHEME, localPreviewUrl, opensInBrowser, siteActionsFor, webPageUrl, WEB_PREVIEW_PARTITION, type SiteAction, type StartFromPageRequest } from '@seshboard/protocol/client';
 import type { LocalFilePages } from './localFilePages.ts';
-import { sentByMain } from './pageInput.ts';
+import { sentByMain, usedElsewhere } from './pageInput.ts';
 import { cancelPick, elementAt, pickElement, PICKER_WORLD } from './pagePicker.ts';
 import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, faviconCap, guardPreferences, partitionClearing, iconTooLarge, keyForWindow, CANVAS_CSS, needsCanvas, pageMenuEntries, type PageMenuEntryId, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, webviewAllowed } from './webPreviewRules.ts';
 
@@ -95,8 +95,8 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   const pageSession = session.fromPartition(partition);
   guardedSessions.set(partition, pageSession);
   // A few harmless ones are allowed (`pagePermissionAllowed`); the check answers as the request does.
-  pageSession.setPermissionRequestHandler((contents, permission, callback) => callback(pagePermissionAllowed(permission, keysToWindow.has(contents.id))));
-  pageSession.setPermissionCheckHandler((contents, permission) => pagePermissionAllowed(permission, contents !== null && keysToWindow.has(contents.id)));
+  pageSession.setPermissionRequestHandler((contents, permission, callback) => callback(pagePermissionAllowed(permission, usedElsewhere.has(contents.id))));
+  pageSession.setPermissionCheckHandler((contents, permission) => pagePermissionAllowed(permission, contents !== null && usedElsewhere.has(contents.id)));
   pageSession.on('will-download', (event, item, contents) => {
     // Only a page in a window: anything else (a page that is gone) has nobody to tell where the file went.
     const host = contents?.hostWebContents;

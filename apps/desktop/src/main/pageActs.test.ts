@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentPageAct } from '@seshboard/protocol/client';
 import { PageActs } from './pageActs.ts';
 import { PageDrag } from './pageDrag.ts';
+import { usedElsewhere } from './pageInput.ts';
 import type { PageStream } from './pageStream.ts';
 
 const down: AgentPageAct = { mouse: 'down', x: 0.5, y: 0.5, clicks: 1 };
@@ -28,7 +29,7 @@ describe('PageActs', () => {
       getZoomFactor: () => 1,
       sendInputEvent: (e: { type: string; x?: number; keyCode?: string }) => void did.push(`${e.type} ${e.keyCode ?? e.x}`),
       insertText: async (text: string) => void did.push(`text ${text}`),
-      executeJavaScript: async () => void did.push('select all'),
+      mainFrame: { executeJavaScript: async () => void did.push('select all') },
       hostWebContents: { executeJavaScript: (script: string) => ((it.asked = script), it.focus()) },
     };
     const stream = { live: true, view: { width: 100, height: 100 }, drag, page: contents } as unknown as PageStream;
@@ -77,7 +78,7 @@ describe('PageActs', () => {
     expect(a.did).toEqual([]);
   });
 
-  it('lets go where the button is down when the take over ends, and drops nothing', async () => {
+  it('lets go beside the page when the take over ends, which clicks and drops nothing', async () => {
     const { a, act, acts } = setup();
     await act(down);
     a.drag.started({});
@@ -85,7 +86,7 @@ describe('PageActs', () => {
     a.did.length = 0;
     acts.end('s');
     acts.end('s');
-    expect(a.did).toEqual(['dragCancel', 'mouseUp 60']);
+    expect(a.did).toEqual(['dragCancel', 'mouseUp -1']);
   });
 
   it('lets go also without a picture, with the browser off, or with another tab in its place', async () => {
@@ -102,9 +103,39 @@ describe('PageActs', () => {
     now.stream = b.stream;
     expect(await act(drag)).toBe(false);
     await act(down);
-    expect(a.did).toEqual(['mouseMove 50', 'mouseDown 50', 'mouseUp 50']);
+    expect(a.did).toEqual(['mouseMove 50', 'mouseDown 50', 'mouseUp -1']);
+    expect([...usedElsewhere]).toEqual([1, 2]);
     acts.end('s');
-    expect(b.did).toEqual(['mouseMove 50', 'mouseDown 50', 'mouseUp 50']);
+    expect(b.did).toEqual(['mouseMove 50', 'mouseDown 50', 'mouseUp -1']);
+    expect([...usedElsewhere]).toEqual([]);
+  });
+
+  it('leaves the next one’s press alone when an earlier one is called off', async () => {
+    const { a, acts } = setup();
+    let answer = (_: boolean) => {};
+    a.it.focus = () => new Promise((resolve) => (answer = resolve));
+    const first = acts.act('s', down);
+    acts.end('s');
+    a.it.focus = async () => true;
+    const second = acts.act('s', down);
+    await vi.advanceTimersByTimeAsync(10);
+    answer(true);
+    expect([await first, await second]).toEqual([false, true]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(a.catches).toEqual([true, true]);
+    a.drag.started({});
+    expect(a.did.at(-1)).toBe('dragEnter');
+  });
+
+  it('drops nothing on another site than the one it was dragged on', async () => {
+    const { a, act } = setup();
+    const site = 'https://a.example';
+    await act({ ...down, site });
+    a.drag.started({});
+    a.it.url = 'https://b.example/';
+    a.did.length = 0;
+    await act({ ...up, site });
+    expect(a.did).toEqual(['dragCancel', 'mouseUp -1']);
   });
 
   it('keeps the keyboard in the window also when Tab leaves the page, and asks nothing for other keys', async () => {
@@ -112,7 +143,7 @@ describe('PageActs', () => {
     await act({ key: 'Enter', shift: false });
     expect([a.it.asked, kept]).toEqual(['', []]);
     await act({ key: 'Tab', shift: false });
-    expect(a.it.asked).toContain('window.keptFocus = at');
+    expect(a.it.asked).toContain('keptFocus');
     expect(kept).toEqual([1]);
     a.did.length = 0;
     a.it.focus = async () => undefined;
@@ -139,6 +170,8 @@ describe('PageActs', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(await typed).toBe(false);
     for (const what of [down, { key: 'Enter', shift: false }, { key: 'SelectAll', shift: false }] as const) expect(await act({ ...what, site })).toBe(false);
+    // A file has no site.
+    expect(await act({ text: 'secret', site: null })).toBe(false);
     expect(a.did).toEqual(['text ok']);
     // Where the pointer goes does no harm.
     expect(await act({ mouse: 'move', x: 0.1, y: 0.1, clicks: 1, site })).toBe(true);

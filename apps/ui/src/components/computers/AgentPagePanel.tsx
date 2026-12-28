@@ -168,7 +168,7 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
             </p>
             <div className={`relative ${control === 'on' && live === 'on' ? 'rounded-lg ring-2 ring-remote/50 focus-within:ring-remote' : ''}`}>
               <img src={page.src} alt={`The page the agent has open on ${name}: ${shortUrl(page.url)}`} className="h-auto w-full rounded-lg" data-agent-page-picture />
-              {control === 'on' && live === 'on' && <AgentPagePad label={`The page on ${name}. What you type and click goes there. ${formatKeys(keysFor('agent-page.give-back'))} gives it back.`} onAct={(act) => void send({ ...act, site: siteOf(page.url) ?? undefined }).catch(() => {})} onGiveBack={giveBack} />}
+              {control === 'on' && live === 'on' && <AgentPagePad label={`The page on ${name}. What you type and click goes there. ${formatKeys(keysFor('agent-page.give-back'))} gives it back.`} onAct={(act) => void send({ ...act, site: siteOf(page.url) }).catch(() => {})} onGiveBack={giveBack} />}
             </div>
           </>
         )}
