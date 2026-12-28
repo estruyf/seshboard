@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { PipelineRunState, RunView } from '@seshboard/protocol/client';
+import type { SubSessionFold } from '@seshboard/protocol/bridge';
 
 // The sidebar's tree (#179) in this window: which parents are open (closed by default, not saved), and where the runs
 // come from for code that orders the sidebar without React (⌃⇥, ⌘P). The rules are in `pipelineTree.ts`.
@@ -9,7 +10,12 @@ interface PipelineTreeState {
   open: ReadonlySet<string>;
   setOpen(id: string, open: boolean): void;
   toggle(id: string): void;
+  /** Groups of sub-sessions opened or closed by hand under one parent, by `subGroupKey`. The others follow Settings › Appearance › Sidebar. */
+  groups: ReadonlyMap<string, boolean>;
+  setGroupOpen(parentId: string, group: SubSessionFold, open: boolean): void;
 }
+
+export const subGroupKey = (parentId: string, group: SubSessionFold): string => `${group}:${parentId}`;
 
 export const usePipelineTree = create<PipelineTreeState>()((set) => ({
   open: new Set(),
@@ -22,6 +28,8 @@ export const usePipelineTree = create<PipelineTreeState>()((set) => ({
       return { open: next };
     }),
   toggle: (id) => usePipelineTree.getState().setOpen(id, !usePipelineTree.getState().open.has(id)),
+  groups: new Map(),
+  setGroupOpen: (parentId, group, open) => set((s) => ({ groups: new Map(s.groups).set(subGroupKey(parentId, group), open) })),
 }));
 
 let source: () => Iterable<PipelineRunState> = () => [];
@@ -51,4 +59,13 @@ export const startedNow = (): ReadonlyMap<string, string> => startedSource();
 
 export function provideStarted(read: () => ReadonlyMap<string, string>): void {
   startedSource = read;
+}
+
+let groupsSource: () => boolean = () => false;
+
+/** Whether an open parent's sub-sessions are listed by state (Settings › Appearance › Sidebar), for the same order. `SidebarShell` registers the preference. */
+export const subSessionGroupsNow = (): boolean => groupsSource();
+
+export function provideSubSessionGroups(read: () => boolean): void {
+  groupsSource = read;
 }

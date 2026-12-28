@@ -142,6 +142,8 @@ export function minimalMark(status: RowStatus): { mark: MinimalMark; label: stri
 export function minimalRowTooltip(row: {
   title: string;
   waitingFor?: string | null;
+  /** A closed parent's: how many sub-sessions it has, and what in them asks for a look. */
+  subSessions?: string | null;
   project?: string | null;
   branch?: string | null;
   computer?: string | null;
@@ -159,6 +161,7 @@ export function minimalRowTooltip(row: {
   return [
     row.title || 'Untitled session',
     row.waitingFor,
+    row.subSessions,
     [row.project, row.branch].filter(Boolean).join(' · ') || null,
     row.computer ? `On ${row.computer}` : null,
     open.length ? `Open: ${open.join(', ')}` : null,

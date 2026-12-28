@@ -437,6 +437,9 @@ export type DockActivityMode = (typeof DOCK_ACTIVITY_MODES)[number];
 export type SidebarSort = "recent" | "quickest";
 /** How the sidebar groups its sessions: by state (Needs you, Working, To review, Open) or by project. */
 export type SidebarGroup = "state" | "project" | "computer";
+/** The groups an open parent's sub-sessions show in that can fold. Waiting for you is a group too, but it never folds. */
+export const SUB_SESSION_FOLDS = ["working", "pinned", "review", "open"] as const;
+export type SubSessionFold = (typeof SUB_SESSION_FOLDS)[number];
 /** The session tools the rail at a session's right edge can show (a mod's panes go under `mods`). */
 export const RAIL_TOOLS = ["files", "changes", "terminal", "web", "ask", "agents", "commands", "note", "mods"] as const;
 export type RailTool = (typeof RAIL_TOOLS)[number];
@@ -877,6 +880,10 @@ export interface Preferences {
   sidebarGroup: SidebarGroup;
   /** The View button's Show › Done: Done docked under the list. Off, Done shows only while searching. */
   sidebarShowDone: boolean;
+  /** Settings › Appearance › Sidebar: three or more sub-sessions are split by state under their parent. */
+  subSessionGroups: boolean;
+  /** The groups of sub-sessions that start closed. Opening or closing one under a parent goes before it. */
+  subSessionGroupsClosed: SubSessionFold[];
   /** Tools left off the rail (its right-click menu). They keep their shortcuts and palette commands. */
   railHidden: RailTool[];
   /** A project's canvases left off the rail of its sessions (the rail's right-click menu), by `canvasSessionKey`. Your own canvases are on the activity bar instead. */
@@ -1024,6 +1031,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sidebarSort: "recent",
   sidebarGroup: "state",
   sidebarShowDone: true,
+  subSessionGroups: true,
+  subSessionGroupsClosed: [],
   railHidden: [],
   railHiddenCanvases: [],
   railOrder: [...RAIL_ORDER],
@@ -1308,6 +1317,9 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (oneOf(["state", "project", "computer"] as const, raw.sidebarGroup))
     out.sidebarGroup = raw.sidebarGroup;
   if (typeof raw.sidebarShowDone === "boolean") out.sidebarShowDone = raw.sidebarShowDone;
+  if (typeof raw.subSessionGroups === "boolean") out.subSessionGroups = raw.subSessionGroups;
+  if (Array.isArray(raw.subSessionGroupsClosed))
+    out.subSessionGroupsClosed = SUB_SESSION_FOLDS.filter((group) => (raw.subSessionGroupsClosed as unknown[]).includes(group));
   if (Array.isArray(raw.railHidden))
     out.railHidden = RAIL_TOOLS.filter((tool) => (raw.railHidden as unknown[]).includes(tool));
   // Every tool once: the ones the list leaves out (a tool added later) go where they are by default.

@@ -1,8 +1,9 @@
 import { useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { usePipelines } from '../../state/pipelinesStore.ts';
-import { provideRemoteTreeRuns, provideStarted, provideTreeRuns } from '../../state/pipelineTreeStore.ts';
+import { provideRemoteTreeRuns, provideStarted, provideSubSessionGroups, provideTreeRuns } from '../../state/pipelineTreeStore.ts';
 import { startedBy } from '../../state/orchestrator.ts';
 import { useOrchestrators } from '../../state/orchestratorStore.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
 import { currentRemoteTreeRuns } from '../../state/useRemoteRows.ts';
 import { useShownSidebar, useSidebar } from '../../state/sidebarStore.ts';
 import { SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, snapFromCollapsed, snapWidth, stepState, type SidebarSnap } from '../../state/sidebarWidth.ts';
@@ -13,6 +14,7 @@ provideTreeRuns(() => usePipelines.getState().runs.values());
 provideStarted(() => startedBy(useOrchestrators.getState().orchestrators, useOrchestrators.getState().started));
 // Other computers' runs too, from their last lists.
 provideRemoteTreeRuns(currentRemoteTreeRuns);
+provideSubSessionGroups(() => usePreferences.getState().prefs.subSessionGroups);
 
 /**
  * The panel's right edge (the nav rail's right edge while it is closed). Dragging snaps between open and closed as you

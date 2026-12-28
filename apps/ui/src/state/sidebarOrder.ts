@@ -1,9 +1,9 @@
 import type { SessionRowData } from './sessionsStore.ts';
 import { elicitationWords, ELICITATION_TOOL, type SidebarSort } from '@seshboard/protocol/bridge';
 import type { PipelineRunState, RunView } from '@seshboard/protocol/client';
-import { sidebarForest } from './pipelineTree.ts';
-import { remoteTreeRunsNow, startedNow, treeRuns, usePipelineTree } from './pipelineTreeStore.ts';
-import { buildSessionList, groupsFor, quickestGroups, rowStatus, type QuickInfo, type RowStatus, type SessionGroup, type WaitingOrder } from './sidebarRows.ts';
+import { sidebarForest, type SidebarForest } from './pipelineTree.ts';
+import { remoteTreeRunsNow, startedNow, subSessionGroupsNow, treeRuns, usePipelineTree } from './pipelineTreeStore.ts';
+import { buildSessionList, groupsFor, quickestGroups, rowStatus, sessionPusher, type QuickInfo, type RowStatus, type SessionGroup, type SidebarListRow, type WaitingOrder } from './sidebarRows.ts';
 
 /** A permission or question a session waits on, as far as the rail's tooltip and the needs-you pill care. */
 export interface WaitingRequest {
@@ -46,20 +46,16 @@ export function sidebarGroups(
   const forest = sidebarForest(rows, options.runs ?? treeRuns(), options.now, options.archiveAfterDays, options.kept, options.remoteRuns ?? remoteTreeRunsNow(), startedNow());
   const { active } = buildSessionList(forest.roots, { search: options.search ?? '', project: options.project ?? null, now: options.now, archiveAfterDays: options.archiveAfterDays, children: forest.children });
   const open = options.openParents ?? usePipelineTree.getState().open;
-  return groupsFor(active, options.sort, options.quick, options.waiting).map(({ group, rows: inGroup }) => ({ group, rows: withOpenChildren(inGroup, forest.children, open) }));
+  return groupsFor(active, options.sort, options.quick, options.waiting).map(({ group, rows: inGroup }) => ({ group, rows: withOpenChildren(inGroup, forest, open) }));
 }
 
-/** Rows with the sub-sessions of the open parents after each, as the open sidebar lists them. */
-function withOpenChildren(rows: readonly SessionRowData[], children: ReadonlyMap<string, readonly SessionRowData[]>, open: ReadonlySet<string>, seen: Set<string> = new Set()): SessionRowData[] {
+/** Rows with the sub-sessions of the open parents after each, as the open sidebar lists them. Closed groups count too, as closed sections do. */
+function withOpenChildren(rows: readonly SessionRowData[], forest: SidebarForest, open: ReadonlySet<string>): SessionRowData[] {
   if (open.size === 0) return [...rows];
-  return rows.flatMap((row) => {
-    const kids = open.has(row.id) && !seen.has(row.id) ? children.get(row.id) : undefined;
-    if (!kids?.length) return [row];
-    seen.add(row.id);
-    const out = [row, ...withOpenChildren(kids, children, open, seen)];
-    seen.delete(row.id);
-    return out;
-  });
+  const list: SidebarListRow[] = [];
+  const push = sessionPusher(list, forest.children, open, undefined, subSessionGroupsNow() ? { steps: forest.steps, isOpen: () => true } : undefined);
+  for (const row of rows) push(row, false, false);
+  return list.flatMap((row) => (row.kind === 'session' ? [row.data] : []));
 }
 
 /** The sessions of `sidebarGroups`, one after the other. */

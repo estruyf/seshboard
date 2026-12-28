@@ -47,8 +47,8 @@ describe('StatusIcon, minimal', () => {
 
 describe('minimalRowTooltip', () => {
   it('carries what the second line had', () => {
-    expect(minimalRowTooltip({ title: 'Fix login', waitingFor: 'Permission: Bash', project: 'acme-store', branch: 'main', computer: 'Studio', terminal: true, tabs: 2, profile: 'Work' })).toBe(
-      'Fix login\nPermission: Bash\nacme-store · main\nOn Studio\nOpen: a terminal, 2 browser tabs\nProfile: Work',
+    expect(minimalRowTooltip({ title: 'Fix login', waitingFor: 'Permission: Bash', subSessions: '9 sub-sessions: 2 need you · 6 to review', project: 'acme-store', branch: 'main', computer: 'Studio', terminal: true, tabs: 2, profile: 'Work' })).toBe(
+      'Fix login\nPermission: Bash\n9 sub-sessions: 2 need you · 6 to review\nacme-store · main\nOn Studio\nOpen: a terminal, 2 browser tabs\nProfile: Work',
     );
   });
 

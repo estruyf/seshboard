@@ -1,7 +1,8 @@
-import { appIconLabel, DEFAULT_PREFERENCES, mergePreferences, SEARCH_ENGINES, tierLabel, type Preferences, type PreferencesPatch } from '@seshboard/protocol/client';
+import { appIconLabel, DEFAULT_PREFERENCES, mergePreferences, SEARCH_ENGINES, SUB_SESSION_FOLDS, tierLabel, type Preferences, type PreferencesPatch } from '@seshboard/protocol/client';
 import { MODE_LABEL } from '../../lib/modes.ts';
 import { fileManagerName } from '../../lib/platform.ts';
 import { formatKeys } from '../../lib/shortcuts.ts';
+import { groupLabel } from '../../state/sidebarRows.ts';
 import { EFFORT_LABEL } from '../newSession/route.ts';
 
 /**
@@ -100,6 +101,8 @@ export const SETTINGS: readonly Setting[] = [
   whole('session-scope', 'sessionScope', (scope) => onOff(scope === 'all')),
   toggle('quick-actions', 'quickActions'),
   choice('quick-actions-show', 'quickActionsShow', { archive: 'Done only', all: 'New, Read, Pin and Done' }),
+  toggle('sub-session-groups', 'subSessionGroups'),
+  whole('sub-session-groups-open', 'subSessionGroupsClosed', (closed) => (closed.length === SUB_SESSION_FOLDS.length ? 'None' : closed.length === 0 ? 'All' : SUB_SESSION_FOLDS.filter((g) => !closed.includes(g)).map((g) => groupLabel(g)).join(', '))),
   // Attention
   {
     entry: 'attention',
