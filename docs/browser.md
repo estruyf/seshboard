@@ -95,7 +95,7 @@ A call that a setting or a hidden panel stops shows a card in the conversation, 
 |---|---|---|
 | `browser-off` | Settings › General › Allow browser or Settings › Browser › Allow Seshboard to control the browser is off | The switch. It turns on Allow browser too when that is off, and says so. |
 | `scripts-off` | Allow scripts in pages is off | The switch, with the setting's warning. |
-| `browser-hidden` | A screenshot of a page that isn't on screen and gave no picture, which is rare (a minimized window on Windows) | **Show browser**: opens the session and its panel, and tells the agent to try again. |
+| `browser-hidden` | A screenshot of a page that isn't on screen and gave no picture, which is rare (a page that hangs) | **Show browser**: opens the session and its panel, and tells the agent to try again. |
 
 Main and the bridge answer with `blockedResult(code)`, whose text tells the agent that only you can fix it. A running session has the tools already, so nothing restarts. The exception is a session started while the browser was off: it has no `browser` server, so nothing is stopped and there is no card. It gets the tools when it is resumed. A `seshboard://open` link with the browser off has the same switch on its notice, and opens once it is on.
 
@@ -105,7 +105,7 @@ A session's page is parked off screen while its panel, its session or the window
 
 `AgentPages` (`main/agentPages.ts`) turns that off for a page an agent works in: `setBackgroundThrottling(false)` at each of its calls, until two minutes after the last one (`AWAKE_MS`), and again after each load, since a load can start a new renderer process with Chromium's default. Your own tabs stay slowed.
 
-A parked page draws nothing to copy, at any speed. For a screenshot it moves into the window for 12 seconds (`DRAWN_MS`), too faint to see and out of the pointer's way (`data-web-preview-faint`, `pagePlace.ts`), at the size it has while parked. When the agent clicks, types, presses a key or runs a script before that, the page goes back first: a dropdown's menu is a window of its own, which you would see. The window runs at full speed for as long, which a hidden or covered one needs on Windows and Linux. Below is what this rests on.
+A parked page draws nothing to copy, at any speed. For a screenshot it moves into the window for 17 seconds (`DRAWN_MS`), too faint to see and out of the pointer's way (`data-web-preview-faint`, `pagePlace.ts`), at the size it has while parked. When the agent clicks, types, presses a key or runs a script before that, the page goes back first: a dropdown's menu is a window of its own, which you would see. Calls can overlap, so a click and a picture in one session take turns (`pictureTurns.ts`). The window runs at full speed for as long, which a hidden or covered one needs on Windows and Linux. Below is what this rests on.
 
 ### Watching a page that isn't on screen
 

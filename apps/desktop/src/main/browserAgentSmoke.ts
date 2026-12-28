@@ -365,10 +365,10 @@ export interface BlockedSmokeDeps extends BrowserAgentSmokeDeps {
 
 /**
  * The blocked cards (docs/browser.md, When Seshboard stops the agent), in a stand-in session whose calls were really
- * refused: `evaluate` with scripts off, `screenshot` while the session isn't on screen, and one with the browser off.
+ * refused: `evaluate` with scripts off, and one with the browser off. The refusal of `screenshot` is made up.
  * One card per reason under its last call; its switch changes the setting at once and folds it to a line with the time,
  * Try again tells the agent, off again opens the card again, and Show browser opens the panel. Before that, a page goes
- * on after a click while it is hidden.
+ * on after a click while it is hidden, and gives its picture there.
  */
 export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmokeDeps): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -452,8 +452,10 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
       if (cut) return `${where} is larger than its window`;
       if (await js("!!document.querySelector('[data-current-session]') || !document.querySelector('[data-web-preview-page][data-web-preview-faint]')")) return `${where} was not drawn out of sight`;
     }
-    // Off screen again before the agent acts on it: a dropdown's menu is a window of its own, which you would see.
-    await run('press', { key: 'Tab' });
+    // Off screen again before the agent acts on it: a dropdown's menu is a window of its own, which you would see. The
+    // key comes while a picture is taken, which still gets there.
+    const [both] = await Promise.all([run('screenshot'), run('press', { key: 'Tab' })]);
+    if (both.error || !both.image) return `a picture with a key pressed meanwhile: ${both.text}`;
     if (await js("!!document.querySelector('[data-web-preview-faint]')")) return 'the hidden page stayed in the window for a key';
 
     write('user', 'Check the tenant in the browser.');
@@ -462,7 +464,7 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
       if (off.blocked !== 'scripts-off') return `evaluate with scripts off: ${off.text}`;
       record('evaluate', { script }, off);
     }
-    // What a page that still gives no picture says (a minimized window on Windows can).
+    // What a page that still gives no picture says (one that hangs).
     record('screenshot', {}, blockedResult('browser-hidden'));
     write('assistant', [{ type: 'text', text: 'I can’t go on yet: scripts are off, and the panel is not on screen.' }]);
     if (!(await show())) return 'the stand-in session did not open again';

@@ -120,7 +120,8 @@ const BROWSER: Record<BrowserBlockedCode, BrowserBlockedInfo> = {
     action: 'Show browser',
     detail: 'The page did not draw a picture in the background. Show browser opens this session’s Browser panel and tells the agent to try again.',
     where: 'open this session and its Browser panel',
-    fixed: 'Browser panel shown',
+    // The panel is on screen, or a later picture worked without it.
+    fixed: 'Pictures of the page work now',
     past: 'The Browser panel was not on screen',
     retry: 'The Browser panel is on screen now. Try again.',
     proves: (tool) => tool === 'screenshot',
