@@ -19,6 +19,8 @@ export interface RemoteDevice {
   lastSeenAt: number | null;
   /** The engine's address it last connected through; null before its first connection. */
   lastAddress: string | null;
+  /** When it last saw the page an agent has open here (#551); null: never. */
+  pageSeenAt: number | null;
 }
 
 /** Any device ever paired with a key, revoked or not, for the log's line about a refused key. */
@@ -42,6 +44,7 @@ interface Row {
   public_key: string;
   created_at: number;
   last_seen_at: number | null;
+  page_seen_at: number | null;
   revoked_at: number | null;
 }
 
@@ -50,7 +53,7 @@ interface Row {
  * key is refused, and can't be paired again by accident under its old id) but leaves the list.
  */
 export class DeviceStore {
-  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'touch' | 'rename' | 'access' | 'setAccess' | 'browser' | 'setBrowser' | 'revoke' | 'retireKey', StatementSync>;
+  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'touch' | 'rename' | 'access' | 'setAccess' | 'browser' | 'setBrowser' | 'sawPage' | 'revoke' | 'retireKey', StatementSync>;
   /** Whether a device is connected now: it is in use, however long ago it connected. The server sets it. */
   connected: (id: string) => boolean = () => false;
 
@@ -68,6 +71,7 @@ export class DeviceStore {
       setAccess: db.prepare("UPDATE remote_devices SET access = ?1, browser = CASE WHEN ?1 = 'full' THEN browser ELSE 0 END WHERE id = ?2 AND kind = 'computer' AND revoked_at IS NULL"),
       browser: db.prepare("SELECT 1 FROM remote_devices WHERE id = ? AND browser = 1 AND access = 'full' AND kind = 'computer' AND revoked_at IS NULL"),
       setBrowser: db.prepare("UPDATE remote_devices SET browser = ? WHERE id = ? AND access = 'full' AND kind = 'computer' AND revoked_at IS NULL"),
+      sawPage: db.prepare('UPDATE remote_devices SET page_seen_at = ? WHERE id = ? AND revoked_at IS NULL'),
       revoke: db.prepare('UPDATE remote_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL'),
       retireKey: db.prepare("UPDATE remote_devices SET public_key = public_key || ':revoked:' || id WHERE id = ?"),
     };
@@ -92,7 +96,7 @@ export class DeviceStore {
     }
     const id = randomUUID();
     this.statements.insert.run(id, name, kind, key, at, at);
-    return { id, name, kind, createdAt: at, lastSeenAt: at, lastAddress: null };
+    return { id, name, kind, createdAt: at, lastSeenAt: at, lastAddress: null, pageSeenAt: null };
   }
 
   /** The device with this key, when it may connect (paired, not revoked, not expired). */
@@ -142,6 +146,11 @@ export class DeviceStore {
     return Number(this.statements.setBrowser.run(on ? 1 : 0, id).changes) > 0;
   }
 
+  /** It sees a page an agent has open here, now. */
+  sawPage(id: string): void {
+    this.statements.sawPage.run(this.now(), id);
+  }
+
   /** True when the device was paired and is now revoked. */
   revoke(id: string): boolean {
     return Number(this.statements.revoke.run(this.now(), id).changes) > 0;
@@ -161,4 +170,4 @@ export class DeviceStore {
   }
 }
 
-const toDevice = (row: Row): RemoteDevice => ({ id: row.id, name: row.name, kind: row.kind === 'computer' || row.kind === 'browser' ? row.kind : 'phone', createdAt: row.created_at, lastSeenAt: row.last_seen_at, lastAddress: row.last_address ?? null });
+const toDevice = (row: Row): RemoteDevice => ({ id: row.id, name: row.name, kind: row.kind === 'computer' || row.kind === 'browser' ? row.kind : 'phone', createdAt: row.created_at, lastSeenAt: row.last_seen_at, lastAddress: row.last_address ?? null, pageSeenAt: row.page_seen_at });

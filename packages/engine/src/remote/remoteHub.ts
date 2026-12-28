@@ -547,7 +547,7 @@ export class RemoteHub {
   /** The ports, terminals and pages each connected computer opened a stream to, so the log names each once (#551). */
   private readonly reached = new Map<string, Set<number | string>>();
   /** The streams of agents' pages that are open now, for the sign in the browser here (`RemoteStatus.watching`). */
-  private readonly watching = new Map<Duplex, { device: RemoteDevice; sessionId: string }>();
+  private readonly watching = new Map<Duplex, { device: RemoteDevice; sessionId: string; saw: boolean }>();
   /** Who took over the page a session's agent has open, by session: the agent's calls are refused meanwhile (`takenOver`). */
   private readonly taken = new Map<string, TakenPage>();
   /** Which device started each session from afar, for `startedBy`. */
@@ -703,6 +703,7 @@ export class RemoteHub {
 
   status(): RemoteStatus {
     const find = this.options.findTool ?? ((tool: TunnelTool) => findTool(tool));
+    const looking = new Set([...this.watching.values()].filter((w) => w.saw).map((w) => w.device.id));
     return {
       available: true,
       settings: this.settings,
@@ -712,7 +713,7 @@ export class RemoteHub {
       tools: { cloudflare: find('cloudflare') !== null, ngrok: find('ngrok') !== null, tailscale: find('tailscale') !== null },
       problem: this.problem,
       // A computer's row says what it (#551) and its agents (#419) may do here, with the projects to pick from.
-      devices: this.devices.list().map((d) => (d.kind === 'computer' ? { ...d, agents: this.agentAccess.get('in', d.id), access: this.devices.access(d.id), browser: this.devices.browser(d.id) } : d)),
+      devices: this.devices.list().map((d) => (d.kind === 'computer' ? { ...d, agents: this.agentAccess.get('in', d.id), access: this.devices.access(d.id), browser: this.devices.browser(d.id), sawPage: looking.has(d.id) ? ('now' as const) : d.pageSeenAt } : d)),
       agentProjects: this.yourProjects().map((p) => ({ id: projectIdOf(p.root), name: p.name })),
       connections: this.server.list(),
       watching: this.watchers(),
@@ -720,6 +721,12 @@ export class RemoteHub {
       addressChanged: this.addressChanged(),
       pairing: this.pairing.state(),
     };
+  }
+
+  /** For the computer's row in Settings › Remote: when it last saw a page of an agent here. */
+  private sawPage(deviceId: string): void {
+    this.devices.sawPage(deviceId);
+    this.statusChanged();
   }
 
   /** Each computer once per session it watches, whatever the number of its windows. */
@@ -1272,6 +1279,7 @@ export class RemoteHub {
     for (const watch of this.watches.values()) watch.stop();
     this.watches.clear();
     this.visible.clear();
+    for (const { saw, device } of this.watching.values()) if (saw) this.devices.sawPage(device.id);
     this.watching.clear();
     for (const [sessionId, by] of this.taken) this.letGo(sessionId, by);
     this.taken.clear();
@@ -1778,11 +1786,17 @@ export class RemoteHub {
       logOnce(`page ${sessionId}`, `watches the page the agent has open in session ${sessionId}`);
       /** The agent has a page open there. */
       let open = true;
+      /** `saw`: a picture went out, not only that no page is open. */
+      const watcher = { device, sessionId, saw: false };
       const { stream, say } = agentPageStream(
         async (after) => {
           const next = await this.options.nextAgentPage(sessionId, after);
           this.checkAgentPage(device, sessionId);
           open = !('page' in next.line) || next.line.page !== null;
+          if (!watcher.saw && 'page' in next.line && next.line.page) {
+            watcher.saw = true;
+            this.sawPage(device.id);
+          }
           // Closed there: its agent can open another one.
           if (!open && this.taken.get(sessionId)?.stream === stream) this.giveBack(sessionId);
           return next;
@@ -1798,10 +1812,13 @@ export class RemoteHub {
           await this.options.actInAgentPage(sessionId, input);
         },
       );
-      this.watching.set(stream, { device, sessionId });
+      this.watching.set(stream, watcher);
       stream.once('close', () => {
         this.giveBack(sessionId, stream);
-        if (this.watching.delete(stream)) this.statusChanged();
+        // Not in it any more: Remote stopped, and the database can be closed by now.
+        if (!this.watching.delete(stream)) return;
+        if (watcher.saw) this.devices.sawPage(device.id);
+        this.statusChanged();
       });
       this.statusChanged();
       return { stream, sessionId };
@@ -2708,7 +2725,10 @@ export class RemoteHub {
         const picture = await this.options.agentPage(sessionId);
         // It can be taken away, or the session leave the list, while the picture is made.
         this.checkAgentPage(device, sessionId);
-        if (picture) this.log('info', `Remote: ${device.name} looked at the page the agent has open in session ${sessionId}`);
+        if (picture) {
+          this.log('info', `Remote: ${device.name} looked at the page the agent has open in session ${sessionId}`);
+          this.sawPage(device.id);
+        }
         return { picture };
       },
       'servers.list': async ({ sessionId }) => {

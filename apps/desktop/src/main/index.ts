@@ -6543,6 +6543,7 @@ async function runRemoteSettingsStep(win: BrowserWindow): Promise<string> {
     const insert = db.prepare('INSERT OR REPLACE INTO remote_devices (id, name, kind, public_key, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL)');
     insert.run('smoke-device', 'Smoke phone', 'phone', `smoke-${Date.now()}`, Date.now() - 3 * 86_400_000, Date.now() - 6 * 3_600_000);
     insert.run('smoke-computer', 'Smoke Mac', 'computer', `smoke-computer-${Date.now()}`, Date.now() - 3 * 86_400_000, Date.now() - 6 * 3_600_000);
+    db.prepare('UPDATE remote_devices SET page_seen_at = ? WHERE id = ?').run(Date.now() - 2 * 3_600_000, 'smoke-computer');
   } finally {
     db.close();
   }
@@ -6584,6 +6585,8 @@ async function runRemoteSettingsStep(win: BrowserWindow): Promise<string> {
   const mac = '[data-remote-device="smoke-computer"]';
   if (await js("Boolean(document.querySelector('[data-remote-device=\"smoke-device\"] [data-remote-access]'))")) return 'a phone has the access menu';
   if (!(await waitInPage(win, `document.querySelector('${mac} [data-remote-access="sessions"]')`, 3_000))) return 'a paired computer does not start at Sessions';
+  const saw = (await js(`document.querySelector('${mac} [data-remote-saw-page]')?.innerText ?? ''`)) as string;
+  if (saw !== "Smoke Mac last saw an agent's page 2 hours ago") return `the computer's row says "${saw}" about when it last saw an agent's page`;
   const pickAccess = async (access: string) => {
     await click(`${mac} [data-remote-access]`);
     if (!(await waitInPage(win, `document.querySelector('[role=menu] [data-remote-access-option="${access}"]')`, 3_000))) return false;
@@ -18260,6 +18263,25 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
     await js(`${row}.querySelector('[data-tree-toggle]').click()`);
     if (!(await waitInPage(win, `${kids} === 0 && ${row}.querySelector('[data-row-sub-sessions]')?.innerText.includes('2 to review')`, 3_000))) return 'the closed parent does not say 2 to review';
     await shot(win, 'sub-session-groups-closed.png');
+    // U on the parent, read itself, marks its unread sub-sessions read. Undo makes those two unread again, no others.
+    const review = `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('to review')`;
+    await press({ id: parent }, 'U');
+    if (!(await waitInPage(win, `!${review}`, 5_000))) return 'U on the parent left its sub-sessions unread';
+    await js("[...document.querySelectorAll('[data-quick-action-toast]')].at(-1)?.querySelector('[data-toast-undo]')?.click()");
+    if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('2 to review')`, 5_000))) return 'Undo after U on the parent did not make its two sub-sessions unread again';
+    // Its menu does the same, without an Undo: the two are made unread again by hand for what follows.
+    await js(`${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 200 }))`);
+    if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-mark-read]')", 3_000))) return 'the menu of a read parent with unread sub-sessions has no Mark as read';
+    await js("document.querySelector('[role=menu] [data-mark-read]').click()");
+    if (!(await waitInPage(win, `!${review}`, 5_000))) return 'Mark as read in the parent’s menu left its sub-sessions unread';
+    await js(`${row}.querySelector('[data-tree-toggle]').click()`);
+    if (!(await waitInPage(win, `${kids} === ${all}`, 3_000))) return 'the parent did not open again after Mark as read';
+    for (const [i, fork] of [forks[1]!, forks[2]!].entries()) {
+      await press(fork, 'U');
+      if (!(await waitInPage(win, `${shown} === 'pinned 1 · review ${i + 1} · open ${4 - i}'`, 5_000))) return `U after Mark as read left the groups at ${await js(shown)}`;
+    }
+    await js(`${row}.querySelector('[data-tree-toggle]').click()`);
+    if (!(await waitInPage(win, `${kids} === 0 && ${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('2 to review')`, 5_000))) return 'U on the two sub-sessions did not make them unread again';
     // One that asks something lifts the parent to Needs you: its line keeps the counts, and the label says them too.
     mkdirSync(dirname(waiting), { recursive: true });
     writeFileSync(waiting, JSON.stringify({ pid: process.pid, sessionId: forks[3]!.id, cwd: homedir(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'cli', status: 'waiting', statusUpdatedAt: Date.now(), updatedAt: Date.now() }));
@@ -18272,7 +18294,7 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `${labels}.at(-1)?.dataset.subGroup === 'open' && ${labels}.at(-1).querySelector('[data-sub-group-toggle]').dataset.subGroupToggle === 'false' && ${kids} === ${all - 3}`, 3_000))) return 'Open, set to start closed, is not closed';
     updatePreferences({ subSessionGroups: false });
     if (!(await waitInPage(win, `${labels}.length === 0 && ${kids} === ${all}`, 3_000))) return 'with Group sub-sessions by state off, the labels stayed';
-    return `ok: ${all} sub-sessions as pinned 1, review 2 and open 3, ${group} closed with a click and opened with →, the closed parent says 2 to review and 1 needs you, Open starts closed when set to, one plain list with the setting off`;
+    return `ok: ${all} sub-sessions as pinned 1, review 2 and open 3, ${group} closed with a click and opened with →, the closed parent says 2 to review and 1 needs you, U on it reads both and Undo takes that back, Open starts closed when set to, one plain list with the setting off`;
   } finally {
     updatePreferences({ subSessionGroups: before.subSessionGroups, subSessionGroupsClosed: before.subSessionGroupsClosed });
     rmSync(waiting, { force: true });

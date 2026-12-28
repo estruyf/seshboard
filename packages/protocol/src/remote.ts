@@ -1640,7 +1640,7 @@ export const RemoteStatus = z.object({
     ])
     .nullable(),
   /** Paired devices: phones, browsers on a computer, and Seshboard on other computers. */
-  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable(), /** A computer's: what its agents may do here (#419). */ agents: AgentPolicySchema.optional(), /** A computer's: what it may do here (#551). */ access: z.enum(COMPUTER_ACCESS).optional(), /** A computer's: it sees the pages agents open here. */ browser: z.boolean().optional() })),
+  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable(), /** A computer's: what its agents may do here (#419). */ agents: AgentPolicySchema.optional(), /** A computer's: what it may do here (#551). */ access: z.enum(COMPUTER_ACCESS).optional(), /** A computer's: it sees the pages agents open here. */ browser: z.boolean().optional(), /** A computer's: when it last saw one, `now` while it watches; null: never. */ sawPage: z.union([z.literal('now'), z.number()]).nullable().optional() })),
   /** The projects you added, by the ids a paired computer knows them by, for a computer's agents' projects (#419). */
   agentProjects: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
   connections: z.array(z.object({ deviceId: z.string(), name: z.string(), since: z.number() })),

@@ -16,7 +16,9 @@ import { archiveSessions } from '../drafts/ArchiveDraftDialog.tsx';
 import { askStopArchive, needsStop, stopSession } from './StopAndArchive.tsx';
 import { keepUnread } from '../../state/keptUnread.ts';
 import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
-import { startedBy } from '@seshboard/protocol/client';
+import { REMOTE_FEATURE_MARK_UNREAD, startedBy } from '@seshboard/protocol/client';
+import { readTargets, type SidebarForest } from '../../state/pipelineTree.ts';
+import { childrenNow } from '../../state/sessionNav.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -30,7 +32,7 @@ import { reminderWhen } from '../../state/reminders.ts';
 import { useProjectIconEntries } from './ProjectMenu.tsx';
 import { sessionMemorySubmenu } from '../memory/sessionMemories.tsx';
 import { useProjects } from '../../state/projectsStore.ts';
-import { archiveRemote, remoteSessionEntries, reopenRemote, setRemoteFlags } from '../computers/remoteActions.ts';
+import { archiveRemote, remoteSessionEntries, reopenRemote, setRemoteFlags, setRemoteUnread } from '../computers/remoteActions.ts';
 import { stopRun, usePipelines } from '../../state/pipelinesStore.ts';
 import { isRunRowId } from '../../state/runSelection.ts';
 import { archiveTreeLabel, runRowMenu, unarchiveTreeLabel } from '../../state/runTree.ts';
@@ -81,9 +83,10 @@ export interface SessionMenus {
 /**
  * The context menu of a session row and the dialogs behind it, shared by the open sidebar and the
  * minimal rail so both offer the same things. `order` is the list's session order: after a delete,
- * the selection moves to the next session that stays.
+ * the selection moves to the next session that stays. `children`: the sub-sessions by parent
+ * (`SidebarForest`), which Mark as read and unread on the parent take along.
  */
-export function useSessionMenu(order: readonly string[], onDeleted?: () => void): SessionMenus {
+export function useSessionMenu(order: readonly string[], onDeleted?: () => void, children: () => SidebarForest['children'] = childrenNow): SessionMenus {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const hosts = useHosts((s) => s.hosts);
@@ -133,11 +136,29 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
     flagAll([data], ARCHIVE);
   };
 
-  // At once in the list (the same as the catch-up's Mark as read), then in the engine.
-  const markRead = (data: SessionRowData) => {
-    useSessions.getState().patchSummary(data.id, { unread: false, viewedAt: Date.now() });
-    void client?.call('sessions.markViewed', { sessionId: data.id }).catch(() => {});
+  /** Marks these rows read or unread, at once in the list, then in the engine; another computer's through its own contract. */
+  const setUnread = (rows: readonly SessionRowData[], unread: boolean) => {
+    for (const { id, remote } of rows) {
+      if (remote) setRemoteUnread(client, remote.computerId, remote.sessionId, unread);
+      else if (unread) {
+        keepUnread(id);
+        useSessions.getState().patchSummary(id, { unread: true });
+        void client?.call('sessions.markUnviewed', { sessionId: id }).catch(() => {});
+      } else {
+        useSessions.getState().patchSummary(id, { unread: false, viewedAt: Date.now() });
+        void client?.call('sessions.markViewed', { sessionId: id }).catch(() => {});
+      }
+    }
   };
+
+  /** What Mark as read or unread on a row changes: it and its sub-sessions, as far as their computer takes it now. */
+  const markable = (data: SessionRowData, unread: boolean): SessionRowData[] => {
+    const computers = useComputers.getState().status?.computers ?? [];
+    return readTargets(data, children(), unread, (computerId) => !!computers.find((c) => c.id === computerId)?.features.includes(REMOTE_FEATURE_MARK_UNREAD));
+  };
+  /** Whether its menu offers Mark as read: it or a sub-session under it is unread. */
+  const anyUnread = (data: SessionRowData) => data.unread || markable(data, false).length > 0;
+  const markTree = (data: SessionRowData, unread: boolean) => setUnread(markable(data, unread), unread);
 
   /** The companion that started a session here: from its summary, or the companion's own list before that says so. */
   const starterOf = (data: SessionRowData): string | null => (data.remote ? null : (data.summary?.startedByCompanion ?? startedBy(useCompanions.getState().companions, data.id)?.id ?? null));
@@ -146,12 +167,6 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
   const companionEntry = (companionId: string): MenuEntry => {
     const name = useCompanions.getState().companions.find((c) => c.id === companionId)?.name ?? 'companion';
     return { label: `Open ${name}`, onSelect: () => void openCompanion(companionId), data: { 'data-open-companion': companionId } };
-  };
-
-  const markUnread = (data: SessionRowData) => {
-    keepUnread(data.id);
-    useSessions.getState().patchSummary(data.id, { unread: true });
-    void client?.call('sessions.markUnviewed', { sessionId: data.id }).catch(() => {});
   };
 
   // Pin and Unpin, here or on another computer (through its own contract).
@@ -198,10 +213,8 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
         return then?.();
       }
       case 'markRead':
-        markRead(data);
-        return then?.();
       case 'markUnread':
-        markUnread(data);
+        markTree(data, method === 'markUnread');
         return then?.();
       case 'pin':
       case 'unpin':
@@ -221,11 +234,14 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
     const queued = useLater.getState().items.some((item) => item.waitFor.kind === 'session' && item.waitFor.sessionId === data.id);
     const left = method === 'archive' ? leftBehind(rowLooseEnds(useLooseEnds.getState().byOwner.get(data.id) ?? [], { draft: false, queued })) : null;
     const message = quickActionToast(method, data.title, left);
+    // Undo takes back only what it changes: a sub-session that was read (or unread) already stays so.
+    const marked = method === 'markRead' || method === 'markUnread' ? markable(data, method === 'markUnread') : null;
     runMethod(method, data, () => {
       options?.then?.();
       if (!message) return;
       quickActionDone(message, () => {
-        runMethod(QUICK_UNDO[method], data);
+        if (marked) setUnread(marked, method === 'markRead');
+        else runMethod(QUICK_UNDO[method], data);
         // Archiving took the pin away; Undo puts it back.
         if (method === 'archive' && data.pinned) setPinned(data, true);
         options?.undo?.();
@@ -239,8 +255,8 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
       const { computerId, computerName, offline, sessionId, projectId, projectName, runRow, treeRunId, done, mine } = data.remote;
       const features = useComputers.getState().status?.computers.find((c) => c.id === computerId)?.features ?? [];
       const computer = { id: computerId, name: computerName, state: offline ? ('offline' as const) : ('connected' as const), features };
-      const session = { id: sessionId, title: data.title, pinned: data.pinned, unread: data.unread, projectId, projectName, runRow: runRow ?? false, treeRunId: treeRunId ?? null, done: done ?? null, mine: mine ?? false };
-      setMenu({ ...at, label: `${runRow ? 'Pipeline run' : 'Session'} “${data.title}” on ${computerName}`, entries: remoteSessionEntries(client, computer, session, { open: true }) });
+      const session = { id: sessionId, title: data.title, pinned: data.pinned, unread: anyUnread(data), projectId, projectName, runRow: runRow ?? false, treeRunId: treeRunId ?? null, done: done ?? null, mine: mine ?? false };
+      setMenu({ ...at, label: `${runRow ? 'Pipeline run' : 'Session'} “${data.title}” on ${computerName}`, entries: remoteSessionEntries(client, computer, session, { open: true, setUnread: (unread) => markTree(data, unread) }) });
       return;
     }
     const archivedNow = !isActive(data, Date.now(), usePreferences.getState().prefs.archiveAfterDays);
@@ -290,9 +306,9 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
         // A session a companion started reads like any other (To review), and its menu opens the companion too.
         ...(starterOf(data) ? [companionEntry(starterOf(data)!)] : []),
         ...(data.summary
-          ? [data.unread
-              ? ({ label: 'Mark as read', onSelect: () => markRead(data), data: { 'data-mark-read': true } } satisfies MenuEntry)
-              : ({ label: 'Mark as unread', onSelect: () => markUnread(data), data: { 'data-mark-unread': true } } satisfies MenuEntry)]
+          ? [anyUnread(data)
+              ? ({ label: 'Mark as read', onSelect: () => markTree(data, false), data: { 'data-mark-read': true } } satisfies MenuEntry)
+              : ({ label: 'Mark as unread', onSelect: () => markTree(data, true), data: { 'data-mark-unread': true } } satisfies MenuEntry)]
           : []),
         { label: data.pinned ? 'Unpin' : 'Pin', onSelect: () => setPinned(data, !data.pinned), disabled: !data.summary },
         archivedNow

@@ -149,6 +149,12 @@ describe('quickRowOf', () => {
     expect(quickActionForKey('read', quickRowOf(data({ summary: { startedByCompanion: 'nova' } as SessionRowData['summary'] }), false, { hosted: false, runs: [], places }))).not.toBeNull();
   });
 
+  it('a read parent with an unread sub-session offers Mark as read', () => {
+    const parent = { ...data(), treeUnread: true } as SessionRowData;
+    expect(quickActionForKey('read', quickRowOf(parent, false, { hosted: false, runs: [], places }))?.method).toBe('markRead');
+    expect(quickActionForKey('read', quickRowOf(data(), false, { hosted: false, runs: [], places }))?.method).toBe('markUnread');
+  });
+
   it('a session still starting has no flags', () => {
     expect(quickRowOf(data({ summary: null }), false, { hosted: true, runs: [], places })).toMatchObject({ flags: false, readable: false });
   });

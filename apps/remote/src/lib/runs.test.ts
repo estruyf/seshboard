@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RemotePrompt, RemoteRunState, RemoteSession } from '@seshboard/protocol/remote-client';
 import { mergeSessions } from './everywhere.ts';
-import { childLine, listTree, runOfRow, runsOf, treeLine } from './runs.ts';
+import { childLine, listTree, runOfRow, runsOf, treeLine, withSubSessions } from './runs.ts';
 
 const session = (id: string, over: Partial<RemoteSession> = {}): RemoteSession => ({ id, title: id, projectId: 'p', projectName: 'tideline', branch: null, status: 'idle', unread: false, updatedAt: 1, parentId: null, ...over }) as RemoteSession;
 const prompt = (requestId: string, sessionId: string, toolName = 'Bash'): RemotePrompt => ({ requestId, sessionId, toolName, input: {}, title: null, description: null, alwaysLabel: null, createdAt: 1 }) as RemotePrompt;
@@ -76,6 +76,16 @@ describe('runs in the list', () => {
     expect(tree.roots.map((s) => s.id)).toEqual(['aa:top']);
     expect(tree.children.get('aa:top')?.map((s) => s.id)).toEqual(['aa:mid', 'aa:pr-1', 'aa:pr-2']);
     expect(tree.roots[0]).toMatchObject({ status: 'needs-you' });
+  });
+
+  it('gives a row with what is under it, also for a sub-session that started others', () => {
+    const merged = mergeSessions([{ id: 'aa', sessions: { sessions: [session('top'), session('mid', { parentId: 'top' }), session('leaf', { parentId: 'mid' }), session('deep', { parentId: 'leaf' }), session('other', { parentId: 'top' }), session('alone')], prompts: [] } }]);
+    const tree = listTree(merged.sessions, []);
+    const under = (id: string) => withSubSessions(tree, merged.sessions.find((s) => s.sessionId === id)!).map((s) => s.sessionId);
+    expect(under('top').sort()).toEqual(['deep', 'leaf', 'mid', 'other', 'top']);
+    expect(under('mid')).toEqual(['mid', 'leaf', 'deep']);
+    expect(under('other')).toEqual(['other']);
+    expect(under('alone')).toEqual(['alone']);
   });
 
   it('lists a run started from New session as a row of its own, with its steps under it', () => {
