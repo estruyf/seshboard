@@ -26,6 +26,8 @@ export function useRemoteFind(scroller: RefObject<HTMLElement | null>, { active,
     const onKey = (event: KeyboardEvent) => {
       // Behind Settings the pane stays mounted (inert): ⌘F is Settings' search then, as in a local session.
       if (!matches(event, 'find') || !paneKeyOn(event, useSessions.getState().view)) return;
+      // Files and its Search have a search of their own, as in a local session.
+      if ((event.target as HTMLElement | null)?.closest?.('[data-files-viewer], [data-files-search]')) return;
       event.preventDefault();
       setQuery((q) => q ?? '');
       setFocusNonce((n) => n + 1);

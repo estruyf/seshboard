@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrCheck, PrChecks } from '@seshboard/protocol/client';
-import { checksLine, checkTime, duration, fixChecksDraft } from './checks.ts';
+import { checksLine, checkTime, duration, fixChecksDraft, someRunning } from './checks.ts';
 
 const check = (name: string, bucket: PrCheck['bucket'], extra: Partial<PrCheck> = {}): PrCheck => ({ name, bucket, workflow: 'CI', description: '', link: '', startedAt: null, completedAt: null, ...extra });
 const of = (checks: PrCheck[], error: PrChecks['error'] = null): PrChecks => ({ path: '/repo', branch: 'feat/login', pr: { number: 123, url: 'https://github.com/o/r/pull/123' }, checks, summary: 'none', error, at: 0 });
@@ -15,6 +15,14 @@ describe('checksLine', () => {
     expect(checksLine(of([check('a', 'skipping')]))).toBe('All checks were skipped');
     expect(checksLine(of([]))).toBe('No checks');
     expect(checksLine(of([], { code: 'GH_AUTH', message: 'Not signed in to GitHub.' }))).toBe('Not signed in to GitHub.');
+  });
+});
+
+describe('someRunning', () => {
+  it('goes by each check: one failed while others run is not the end', () => {
+    expect(someRunning({ ...of([check('a', 'fail'), check('b', 'pending')]), summary: 'fail' })).toBe(true);
+    expect(someRunning(of([check('a', 'fail'), check('b', 'pass')]))).toBe(false);
+    expect(someRunning(null)).toBe(false);
   });
 });
 

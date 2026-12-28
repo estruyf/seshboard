@@ -1,10 +1,10 @@
-import { joinPath } from '@seshboard/protocol/client';
+import { joinPath, REMOTE_GREP_LIMIT } from '@seshboard/protocol/client';
 import { ChevronDown, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { callComputer } from '../computers/callComputer.ts';
-import type { FilesThere } from '../computers/filesThere.ts';
+import type { FilesPanelThere } from '../computers/filesThere.ts';
 import { useFilesPanel, useSessionFiles, type FileSearchQuery } from '../../state/filesPanelStore.ts';
 import { searchResultsItem } from '../composer/contextItems.ts';
 import { Button } from '../ui/Button.tsx';
@@ -25,6 +25,8 @@ type Results = { state: 'idle' } | { state: 'searching'; previous: GrepMatch[] }
 
 /** How long typing pauses before the search runs. */
 const DEBOUNCE_MS = 250;
+/** The most matches a search gives, here and on another computer. */
+const MATCHES = REMOTE_GREP_LIMIT;
 /** One search id per window and session: a newer search there cancels the one before. */
 const WINDOW_ID = Math.random().toString(36).slice(2);
 
@@ -38,7 +40,7 @@ interface FileSearchProps {
   /** Right-click on a file of the results: Add to message, Open, Copy path. */
   onContextMenu: OpenFilesMenu;
   /** The session is on another computer, which searches. */
-  there?: FilesThere;
+  there?: FilesPanelThere;
 }
 
 /**
@@ -55,6 +57,12 @@ export function FileSearch({ sessionId, cwd, narrow, viewer, onContextMenu, ther
   const [active, setActive] = useState(0);
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const [showViewer, setShowViewer] = useState(false);
+  // A search that failed because the other computer was away runs again once it is back.
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    if (results.state === 'error' && !results.field) setAgain((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [there?.version]);
   const queryRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -74,7 +82,7 @@ export function FileSearch({ sessionId, cwd, narrow, viewer, onContextMenu, ther
     setResults((r) => ({ state: 'searching', previous: r.state === 'done' ? r.matches : r.state === 'searching' ? r.previous : [] }));
     const timer = setTimeout(() => {
       const searchId = `${WINDOW_ID}:${sessionId}`;
-      void (there ? callComputer(client, there.computerId, 'files.grep', { sessionId: there.sessionId, ...search, searchId }) : client.call('files.grep', { cwd, ...search, limit: 2000, searchId })).then(
+      void (there ? callComputer(client, there.computerId, 'files.grep', { sessionId: there.sessionId, ...search, searchId }) : client.call('files.grep', { cwd, ...search, limit: MATCHES, searchId })).then(
         (result) => {
           if (cancelled) return;
           setResults({ state: 'done', ...result });
@@ -93,7 +101,7 @@ export function FileSearch({ sessionId, cwd, narrow, viewer, onContextMenu, ther
     };
     // `sessionId` stands for `there` too.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, cwd, sessionId, search]);
+  }, [client, cwd, sessionId, search, again]);
 
   const matches = results.state === 'done' ? results.matches : results.state === 'searching' ? results.previous : [];
   const groups = useMemo(() => {
@@ -188,7 +196,7 @@ export function FileSearch({ sessionId, cwd, narrow, viewer, onContextMenu, ther
       </div>
       <p role="status" aria-live="polite" className="px-1 text-meta text-muted" data-files-search-count="">
         {status}
-        {results.state === 'done' && results.truncated && <span className="block">Showing the first 2,000 matches.</span>}
+        {results.state === 'done' && results.truncated && <span className="block">{matches.length < MATCHES ? 'The search stopped early, so there may be more.' : 'Showing the first 2,000 matches.'}</span>}
       </p>
       <div ref={listRef} role="listbox" aria-label="Results" tabIndex={0} onKeyDown={onListKey} aria-activedescendant={current ? `files-result-${active}` : undefined} className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-focus-ring" data-files-results="">
         {groups.map(([path, list]) => {

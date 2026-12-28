@@ -7,6 +7,11 @@ describe('terminalOwner', () => {
     expect(terminalOwner('session', null)).toBeNull();
   });
 
+  it('is the session on another computer in view, once its terminals can be used', () => {
+    expect(terminalOwner('session', null, 'remote:pc:s1')).toBe('remote:pc:s1');
+    expect(terminalOwner('home', null, 'remote:pc:s1')).toBe(APP_TERMINAL);
+  });
+
   it("is the window's own terminal on the other views, Settings included", () => {
     for (const view of ['home', 'new-session', 'projects', 'project', 'usage', 'settings'] as const) expect(terminalOwner(view, 's1')).toBe(APP_TERMINAL);
   });

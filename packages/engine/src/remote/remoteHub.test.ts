@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createDecipheriv, createECDH, hkdfSync } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import {
   APPROVAL_KINDS,
   BUILT_IN_PIPELINES,
+  REMOTE_CHANGED_FILES,
   REMOTE_DESKTOP_ORIGIN,
   generateKeyPair,
   parseRemoteLink,
@@ -22,6 +23,7 @@ import {
   pskFromSecret,
   REMOTE_APP_URL,
   REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE,
+  REMOTE_FEATURE_FILES_BROWSE,
   REMOTE_FEATURE_SEND_REOPENS,
   RpcError,
   REMOTE_IMAGE_BYTES,
@@ -124,7 +126,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; filesRead?: () => void; gitAsked?: (method: string) => unknown; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -150,6 +152,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
   const created: Array<{ root: string; prompt: string; model: string | null; choice?: SessionChoice; images?: RemoteImage[]; orchestrator?: boolean; title?: string }> = [];
   const queued: Array<{ root: string; prompt: string; choice: SessionChoice }> = [];
   const calls: string[] = [];
+  const index = new FileIndex();
   /** Sessions listed from now on (a cleared session's new transcript turning up). */
   const late: SessionSummary[] = [];
   /** Agent links the fake orchestrator keeps: `<session here>\n<session there>`. */
@@ -363,17 +366,19 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     diff: async (_id, path) => fileDiff(repo, 'uncommitted', path),
     stage: async (cwd, paths, staged) => stage(cwd, paths, staged),
-    revert: async (cwd, paths) => void (await revert(cwd, paths)).untracked.forEach((path) => rmSync(path)),
+    revert: async (cwd, paths) => revert(cwd, paths, async (files) => files.forEach((path) => rmSync(path))),
     commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
     git: (async (method: string, sessionId: string, params: object) => {
       calls.push(`${method} ${sessionId} ${JSON.stringify(params)}`);
+      const answer = options.gitAsked?.(method);
+      if (answer) return answer;
       if (method === 'worktree.status') return worktreeStatus(repo);
       if (method === 'github.origin') return { origin: null };
       return method === 'git.sync' ? { terminalId: 't1' } : {};
     }) as SharedGit,
     files: {
-      list: (folder) => new FileIndex().listAll(folder),
-      grep: (cwd, query, _searchId, skip) => grep({ cwd, ...query, limit: 3, git: true, files: async () => [], skip }),
+      list: async (folder, fresh) => (options.filesRead?.(), options.listed ? { files: options.listed, truncated: false } : index.listShared(folder, { checkout: true, fresh })),
+      grep: async (cwd, query, searchId, skip) => (options.filesRead?.(), calls.push(`files.grep ${searchId}`), grep({ cwd, ...query, limit: 3, git: true, files: async () => [], skip })),
     },
     clonePlan: async (url, name) => ({ state: 'free', repo: { owner: 'o', name: 'n', branch: null, defaultBranch: null }, name: name ?? 'n', where: `~/Developer/${name ?? 'n'}` }),
     clone: async (jobId, url, name, onProgress) => {
@@ -1083,7 +1088,7 @@ describe('Remote hub', () => {
     await on();
     options.folder = repo;
     const { here, id, device } = await pairComputerHere(hub, port, () => {});
-    type Listed = { path: string; staged: boolean; additions: number; deletions: number };
+    type Listed = { path: string; staged: boolean; additions: number; deletions: number; stamp?: string };
     const list = async () => (await here.call(id, 'changes.get', { sessionId: SESSION })) as { files: Listed[]; folder?: string };
     const stage = (paths: string[], staged = true) => here.call(id, 'changes.stage', { sessionId: SESSION, paths, staged });
     const seen = new Map((await list()).files.map((f) => [f.path, f]));
@@ -1100,6 +1105,7 @@ describe('Remote hub', () => {
 
     // Only files the list has, in a session it sees: nothing happens when one of them isn't.
     for (const path of ['../../etc/passwd', '.git/config', 'committed.txt']) await expect(revert(['a.txt', path])).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(stage(['a.txt', 'committed.txt'])).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(revert(['a.txt'], HIDDEN)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(await files()).toEqual([['a.txt', false], ['big.txt', false]]);
 
@@ -1125,17 +1131,59 @@ describe('Remote hub', () => {
     await revert(['big.txt']);
     expect(await files()).toEqual([]);
 
+    // A binary file has no line counts: its size and time say that it was written again. A phone gets neither.
+    writeFileSync(join(repo, 'logo.png'), Buffer.from([0, 1, 2]));
+    await git(repo, ['add', '-f', 'logo.png']);
+    await git(repo, ['commit', '-qm', 'Logo']);
+    writeFileSync(join(repo, 'logo.png'), Buffer.from([0, 1, 2, 3]));
+    const logo = (await list()).files.map(({ path, additions, deletions, stamp }) => ({ path, additions, deletions, stamp }));
+    expect(logo).toMatchObject([{ path: 'logo.png', additions: 0, deletions: 0, stamp: expect.stringMatching(/^4:/) }]);
+    expect(((await remote.call('changes.get', { sessionId: SESSION })) as { files: Listed[] }).files[0]!.stamp).toBeUndefined();
+    writeFileSync(join(repo, 'logo.png'), Buffer.from([0, 1, 2, 3, 4]));
+    await expect(here.call(id, 'changes.revert', { sessionId: SESSION, files: logo })).rejects.toMatchObject({ code: 'CHANGED' });
+    expect(readFileSync(join(repo, 'logo.png'))).toHaveLength(5);
+    // Of the same size.
+    const same = (await list()).files.map(({ path, additions, deletions, stamp }) => ({ path, additions, deletions, stamp }));
+    writeFileSync(join(repo, 'logo.png'), Buffer.from([0, 9, 9, 9, 9]));
+    utimesSync(join(repo, 'logo.png'), 1_000, 1_000);
+    await expect(here.call(id, 'changes.revert', { sessionId: SESSION, files: same })).rejects.toMatchObject({ code: 'CHANGED' });
+    await here.call(id, 'changes.revert', { sessionId: SESSION, files: (await list()).files.map(({ path, additions, deletions, stamp }) => ({ path, additions, deletions, stamp })) });
+    expect(readFileSync(join(repo, 'logo.png'))).toHaveLength(3);
+
     // Where the session works in the checkout, for the paths in review comments.
     expect((await list()).folder).toBe('');
     mkdirSync(join(repo, 'apps', 'ui'), { recursive: true });
     options.folder = join(repo, 'apps', 'ui');
     expect((await list()).folder).toBe('apps/ui');
+    // Its folder becomes a repository of its own while git reads the list: the files are the listed checkout's.
+    writeFileSync(join(repo, 'top.txt'), 'top');
+    options.changesRead = () => void execFileSync('git', ['init', '-q'], { cwd: join(repo, 'apps', 'ui') });
+    await stage(['top.txt']);
+    expect((await git(repo, ['diff', '--cached', '--name-only'])).trim()).toBe('top.txt');
+    // The session moves to another folder meanwhile.
+    options.changesRead = () => void (options.folder = join(repo, 'apps', 'ui'));
+    options.folder = repo;
+    await stage(['top.txt'], false);
+    options.folder = repo;
+    await here.call(id, 'changes.revert', { sessionId: SESSION, files: [{ path: 'top.txt', additions: 1, deletions: 0 }] });
+    delete options.changesRead;
+    expect(existsSync(join(repo, 'top.txt'))).toBe(false);
     options.folder = tmpdir();
     expect((await list()).folder).toBeUndefined();
 
     const log = readFileSync(join(logs, 'remote.log'), 'utf8');
-    for (const said of ['staged 2 files in session', 'unstaged 1 file in session', 'reverted 1 file in session']) expect(log).toContain(said);
-  });
+    for (const said of ['staged 2 files in session', 'unstaged 1 file in session', 'reverts 1 file in session']) expect(log).toContain(said);
+  }, 120_000);
+
+  it('lists at most so many changed files, and says so (a folder git should ignore)', async () => {
+    const { hub, port, on, repo } = await setup({});
+    await on();
+    const { here, id } = await pairComputerHere(hub, port, () => {});
+    mkdirSync(join(repo, 'many'));
+    for (let i = 0; i < REMOTE_CHANGED_FILES; i++) writeFileSync(join(repo, 'many', `${i}`), '');
+    const { files, error } = (await here.call(id, 'changes.get', { sessionId: SESSION })) as { files: unknown[]; error: string };
+    expect([files.length, error]).toEqual([REMOTE_CHANGED_FILES, `Only the first ${REMOTE_CHANGED_FILES} of ${REMOTE_CHANGED_FILES + 2} changed files are listed.`]);
+  }, 120_000);
 
   it('lets a computer with Full access browse and search the session’s folder, never what holds secrets (#551)', async () => {
     const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-browse-')));
@@ -1151,10 +1199,13 @@ describe('Remote hub', () => {
     await git(folder, ['init', '-q']);
     await git(folder, ['add', '-f', '.env']);
 
-    const { hub, port, on } = await setup({ folder });
+    const { hub, port, on, calls } = await setup({ folder });
     await on();
     const { here, id, device } = await pairComputerHere(hub, port, () => {});
     const { remote } = await pair(hub, port);
+    // Only a computer hears of it: without it Files says to update Seshboard there.
+    expect(here.status().computers[0]!.features).toContain(REMOTE_FEATURE_FILES_BROWSE);
+    expect((await remote.call('hello', { client: { version: '1' } })).features).not.toContain(REMOTE_FEATURE_FILES_BROWSE);
     const asks = (sessionId = SESSION) => [['files.list', { sessionId }], ['files.search', { sessionId, query: 'token' }], ['files.grep', { sessionId, query: 'token', searchId: 'w' }]] as const;
 
     // Sessions only, a phone, an agent: none of it.
@@ -1170,12 +1221,75 @@ describe('Remote hub', () => {
     expect(await here.call(id, 'files.search', { sessionId: SESSION, query: 'env' })).toEqual({ files: [] });
     expect(await here.call(id, 'files.search', { sessionId: SESSION, query: 'token' })).toEqual({ files: ['src/token.ts'] });
     expect(await here.call(id, 'files.grep', { sessionId: SESSION, query: 'token', searchId: 'w' })).toMatchObject({ matches: [{ path: 'src/token.ts', line: 1, column: 7 }], files: 1, truncated: false });
+    // Two computers never cancel each other's search.
+    expect(calls).toContain(`files.grep ${device}:w`);
     // Asked for by name, it is as if it weren't there.
     expect(await here.call(id, 'files.grep', { sessionId: SESSION, query: 'token', include: '.env', searchId: 'w' })).toEqual({ matches: [], files: 0, truncated: false });
+    for (const globs of [{ include: '../**' }, { exclude: 'src\\..\\..' }, { include: 'C:/Users/**' }, { exclude: '/c:\\Users' }]) await expect(here.call(id, 'files.grep', { sessionId: SESSION, query: 'token', ...globs, searchId: 'w' })).rejects.toMatchObject({ code: 'INVALID_QUERY' });
+
+    // From a `/` is from the session's folder, however many there are.
+    expect(await here.call(id, 'files.grep', { sessionId: SESSION, query: 'token', include: '//src/**', exclude: '//etc/passwd', searchId: 'w' })).toMatchObject({ files: 1, truncated: false });
+
+    // A list is read again each time: what a turn just made is in it, and Quick open finds it from then on.
+    write('src/new-token.ts', '');
+    expect(await here.call(id, 'files.list', { sessionId: SESSION })).toMatchObject({ files: ['.gitignore', 'notes.txt', 'src/new-token.ts', 'src/token.ts'] });
+    expect(await here.call(id, 'files.search', { sessionId: SESSION, query: 'new-token' })).toEqual({ files: ['src/new-token.ts'] });
+    // Without git nobody knows what is ignored: no list then.
+    const gitIndex = readFileSync(join(folder, '.git', 'index'));
+    writeFileSync(join(folder, '.git', 'index'), 'broken');
+    for (const [method, params] of asks().slice(0, 2)) await expect(here.call(id, method, params)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    // And once git can again, neither waits.
+    writeFileSync(join(folder, '.git', 'index'), gitIndex);
+    expect(await here.call(id, 'files.search', { sessionId: SESSION, query: 'new-token' })).toEqual({ files: ['src/new-token.ts'] });
+  });
+
+  it('names nothing in a folder that is not shared, and cuts a list that does not fit in one answer (#551)', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-browse-')));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    // As in the home folder: `sharedRoot` says no.
+    const folder = join(root, '.ssh');
+    mkdirSync(folder);
+    const secret = await setup({ folder });
+    await secret.on();
+    const there = await pairComputerHere(secret.hub, secret.port, () => {});
+    secret.hub.setAccess(there.device, 'full');
+    for (const [method, params] of [['files.list', {}], ['files.search', { query: 'a' }], ['files.grep', { query: 'a', searchId: 'w' }]] as const) await expect(there.here.call(there.id, method, { sessionId: SESSION, ...params })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    const listed = Array.from({ length: 25_000 }, (_, i) => `src/${'long-name-'.repeat(10)}${i}.ts`);
+    const big = await setup({ folder: root, listed });
+    await big.on();
+    const { here, id, device } = await pairComputerHere(big.hub, big.port, () => {});
+    big.hub.setAccess(device, 'full');
+    const answer = (await here.call(id, 'files.list', { sessionId: SESSION })) as { files: string[]; truncated: boolean };
+    expect(answer.truncated).toBe(true);
+    expect(answer.files.length).toBeGreaterThan(10_000);
+    expect(answer.files.length).toBeLessThan(listed.length);
+    // Search looks in the rest too, best first and no more than asked for.
+    expect(await here.call(id, 'files.search', { sessionId: SESSION, query: '24999', limit: 2 })).toEqual({ files: [listed[24_999]] });
+    expect(((await here.call(id, 'files.search', { sessionId: SESSION, query: 'long', limit: 2 })) as { files: string[] }).files).toHaveLength(2);
+  });
+
+  it('sends nothing of a session’s folder when Full access went while it was read (#551)', async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-browse-')));
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
+    writeFileSync(join(folder, 'token.ts'), 'token\n');
+    await git(folder, ['init', '-q']);
+    let during = () => {};
+    const { hub, port, on } = await setup({ folder, filesRead: () => during() });
+    await on();
+    const { here, id, device } = await pairComputerHere(hub, port, () => {});
+    for (const [method, params] of [['files.list', {}], ['files.search', { query: 'token' }], ['files.grep', { query: 'token', searchId: 'w' }]] as const) {
+      during = () => {};
+      hub.setAccess(device, 'full');
+      await here.call(id, method, { sessionId: SESSION, ...params });
+      during = () => void hub.setAccess(device, 'sessions');
+      await expect(here.call(id, method, { sessionId: SESSION, ...params })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    }
   });
 
   it('runs the git button for a session with Full access only, and tells the computer that asked how its pull request goes (#551)', async () => {
-    const { hub, port, on, calls } = await setup();
+    let gitAsked: (method: string) => unknown = () => {};
+    const { hub, port, on, calls, dir: logs } = await setup({ gitAsked: (method) => gitAsked(method) });
     await on();
     const events: Array<{ name: string; payload: unknown }> = [];
     const { here, id, device } = await pairComputerHere(hub, port, (event) => events.push(event));
@@ -1210,11 +1324,57 @@ describe('Remote hub', () => {
     expect(await here.call(id, 'git.sync', { sessionId: SESSION, action: 'push' })).toEqual({ terminalId: 't1' });
     expect(ran().at(-1)).toBe(`git.sync ${SESSION} {"action":"push"}`);
 
+    expect(here.status().computers[0]!.features).toContain('git');
+    // Each takes along what was asked, and nothing else. (The answers here are made up, so some don't pass.)
+    const checks = [{ name: 'test', workflow: 'CI', link: 'a' }, { name: 'lint', workflow: 'CI', link: 'b' }];
+    const seen = { path: '/x', branch: null };
+    for (const [method, params] of [
+      ['git.sync', { action: 'pull', seen }],
+      ['git.commitMessage', {}],
+      ['git.commit', { message: 'Fix it', staged: true, seen }],
+      ['git.prDraft', { base: 'dev' }],
+      ['git.prFor', {}],
+      ['git.prReady', { number: 7 }],
+      ['git.prChecks', { afterPush: true }],
+      ['git.prCheckLogs', { checks }],
+    ] as const) {
+      await here.call(id, method, { sessionId: SESSION, ...params }).catch(() => {});
+      const [asked, session, ...rest] = ran().at(-1)!.split(' ');
+      expect([asked, session, JSON.parse(rest.join(' '))]).toEqual([method, SESSION, params]);
+    }
+    gitAsked = (method) => (method === 'github.origin' ? { origin: { readOnly: true } } : null);
+    expect(await here.call(id, 'git.status', { sessionId: SESSION })).toMatchObject({ readOnly: true });
+
+    // The log says what was done, not what was refused.
+    const log = () => readFileSync(join(logs, 'remote.log'), 'utf8');
+    expect(log().match(/started a git push in session/g)).toHaveLength(1);
+    expect(log()).toMatch(/started a commit in session[^]*marked pull request #7 ready in session/);
+    const before = log();
+    gitAsked = () => {
+      throw new RpcError('CHANGED', 'Another branch');
+    };
+    for (const [method, params] of asks()) await expect(here.call(id, method, params)).rejects.toMatchObject({ code: 'CHANGED' });
+    expect(log()).toBe(before);
+    // Full access went while it read: no answer.
+    gitAsked = () => hub.setAccess(device, 'sessions');
+    await expect(here.call(id, 'git.prCheckLogs', { sessionId: SESSION, checks: [{ name: 'test', workflow: 'CI', link: '' }] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    hub.setAccess(device, 'full');
+    // A push that started is answered all the same.
+    expect(await here.call(id, 'git.sync', { sessionId: SESSION, action: 'push' })).toEqual({ terminalId: 't1' });
+    gitAsked = () => {};
+    hub.setAccess(device, 'full');
+
     // Progress goes to the computer that asked, of its own job only, and stops once it ended.
     const heard = () => events.filter((e) => e.name === 'git.pr').map((e) => (e.payload as { jobId: string; step: string }).step);
+    const heardByPhone: unknown[] = [];
+    remote.on('git.pr', (event) => heardByPhone.push(event));
     const progress = { cwd: '/x', pr: null, compareUrl: null, error: null };
-    await here.call(id, 'git.prCreate', pullRequest);
+    await here.call(id, 'git.prCreate', { ...pullRequest, draft: true, web: true, seen });
+    expect(JSON.parse(ran().at(-1)!.slice(`git.prCreate ${SESSION} `.length))).toEqual({ jobId: `remote:${device}:job-1`, title: 'Fix it', body: '', base: 'main', draft: true, web: true, seen });
     const job = (name: string) => `remote:${device}:${name}`;
+    expect(log()).toContain('started a pull request in session');
+    // The same one again doesn't take over what is heard of the first.
+    await expect(here.call(id, 'git.prCreate', pullRequest)).rejects.toMatchObject({ code: 'BUSY' });
     expect(ran().at(-1)).toContain(`"jobId":"${job('job-1')}"`);
     // A job of this computer's own, or another device's, with the same id.
     hub.prProgress({ ...progress, jobId: 'job-1', step: 'push' });
@@ -1225,6 +1385,8 @@ describe('Remote hub', () => {
     await until(() => heard().length >= 2);
     expect(heard()).toEqual(['push', 'done']);
     expect(events.filter((e) => e.name === 'git.pr').map((e) => (e.payload as { jobId: string }).jobId)).toEqual(['job-1', 'job-1']);
+    await remote.call('sessions.list', {});
+    expect(heardByPhone).toEqual([]);
     // Without Full access it hears nothing more.
     await here.call(id, 'git.prCreate', { ...pullRequest, jobId: 'job-2' });
     hub.setAccess(device, 'sessions');

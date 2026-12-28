@@ -1,6 +1,6 @@
 import type { Duplex } from 'node:stream';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
-import { RpcError, TerminalOutput, type Contract, type HandlerContext, type RemoteStreamRequest, type TerminalInfo } from '@seshboard/protocol';
+import { localPreviewUrl, RpcError, TerminalOutput, type Contract, type HandlerContext, type RemoteStreamRequest, type TerminalInfo } from '@seshboard/protocol';
 import { parseRemoteKey, remoteSessionKey } from '../orchestrator/remoteStart.ts';
 import { MAX_WAITING, readLines, terminalLine, UnreadableLine } from './terminalStream.ts';
 
@@ -39,7 +39,9 @@ const ENDED = new Set(['NOT_FOUND', 'FORBIDDEN', 'INVALID_PARAMS', 'UNREADABLE']
 export function terminalHere(computerId: string, info: TerminalInfo): TerminalInfo {
   if (!info.sessionId) throw new RpcError('UNREADABLE', 'That computer sent a terminal that belongs to no session');
   if (!fitsKey(computerId, info.id, TERMINAL_ID_MAX) || !fitsKey(computerId, info.sessionId)) throw new RpcError('UNREADABLE', 'That computer sent a terminal id Seshboard can’t use');
-  return { ...info, id: remoteSessionKey(computerId, info.id), sessionId: remoteSessionKey(computerId, info.sessionId) };
+  // Only what a terminal here offers too (`serverUrls.ts`): Open preview is for its dev server.
+  const urls = info.urls?.map(localPreviewUrl).filter((url) => url !== null);
+  return { ...info, ...(urls && { urls }), id: remoteSessionKey(computerId, info.id), sessionId: remoteSessionKey(computerId, info.sessionId) };
 }
 
 /** A computer's list of terminals, without what `terminalHere` refuses. */
@@ -217,16 +219,16 @@ export class ComputerTerminals {
 
   /** That computer sent what this version can't read: the view ends, and the terminal says why, as it stays in the list. */
   private unreadable(key: string, view: View, viewer: Viewer): void {
-    if (view.closed) return;
-    this.ended(key, view, viewer);
-    viewer.emit('terminal.data', { id: key, data: `\r\n${UPDATE}\r\n` });
+    this.ended(key, view, viewer, `\r\n${UPDATE}\r\n`);
   }
 
-  /** That computer said no for good: the view is forgotten. The window hears of it from the list (`computers.terminalsChanged`). */
-  private ended(key: string, view: View, viewer: Viewer): void {
+  /** That computer said no for good: the view is forgotten, and the window told so. Why is in the list (`computers.terminalsChanged`) or in `data`. */
+  private ended(key: string, view: View, viewer: Viewer, data = ''): void {
+    if (view.closed) return;
     close(view);
     const shown = this.views.get(viewer);
     if (shown?.get(key) === view) shown.delete(key);
+    viewer.emit('terminal.data', { id: key, data, ended: true });
   }
 }
 

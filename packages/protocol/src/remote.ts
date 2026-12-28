@@ -28,7 +28,7 @@ import { COLOR_PATTERN } from './color.ts';
 import { ActiveHours, AutomationSwitch } from './triggerSchema.ts';
 import { TERMINAL_SIZE, TerminalInfo as LocalTerminalInfo, TerminalKind } from './terminal.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
-import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
+import { REMOTE_ATTACHMENT_BYTES, REMOTE_CHANGED_FILES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_GREP_LIMIT, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
 import { WorktreePullRequest } from './worktrees.ts';
 import { UsageBreakdown, UsageGroup, UsagePeriod, UsageRow, UsageSnapshot, WindowCost } from './usage.ts';
@@ -41,6 +41,8 @@ import { UsageBreakdown, UsageGroup, UsagePeriod, UsageRow, UsageSnapshot, Windo
  */
 
 const SessionId = z.string().min(1).max(200);
+/** A file's path in an answer to `files.list`, `files.search` and `files.grep`: as long as `files.resolve` takes one. */
+const BrowsedPath = z.string().max(4096);
 const Prompt = z.string().trim().min(1).max(MAX_PROMPT_LENGTH);
 /** A project as the phone knows it: an opaque id, never its path. */
 const ProjectId = z.string().regex(/^[a-f0-9]{16}$/);
@@ -678,6 +680,8 @@ export type RemoteBranches = z.infer<typeof RemoteBranches>;
 export const RemoteChangedFile = ChangedFile.pick({ path: true, status: true, additions: true, deletions: true }).extend({
   /** Fully staged. With `REMOTE_FEATURE_CHANGES_EDIT`. */
   staged: z.boolean().optional(),
+  /** The file on disk then (its size and time), for a computer: `changes.revert` takes it back, as a binary file has no line counts. */
+  stamp: z.string().max(100).optional(),
 });
 export type RemoteChangedFile = z.infer<typeof RemoteChangedFile>;
 
@@ -1147,7 +1151,7 @@ export const remoteContract = {
     'links.update': { params: z.object({ sessionId: SessionId, peerSessionId: SessionId, paused: z.boolean() }), result: z.object({}) },
     /** Removes this computer's row of a link with the calling computer. Best effort. With `REMOTE_FEATURE_AGENT_LINKS`. */
     'links.remove': { params: z.object({ sessionId: SessionId, peerSessionId: SessionId }), result: z.object({}) },
-    /** What changed in the session's checkout (its worktree when it has one), not committed yet. */
+    /** What changed in the session's checkout (its worktree when it has one), not committed yet: at most `REMOTE_CHANGED_FILES` files, and `error` says so when there are more. */
     'changes.get': {
       params: z.object({ sessionId: SessionId }),
       /** `folder`: the session's own folder from the top of the checkout, with `/`, empty for the top itself. The files' paths start at the top. */
@@ -1158,11 +1162,11 @@ export const remoteContract = {
     /**
      * Stages or unstages files, and puts files back to HEAD (new ones go to the Trash there), for a computer with Full
      * access; FORBIDDEN for anyone else (#551). Only files `changes.get` lists. A revert names the lines added and deleted
-     * in each file as you saw them: CHANGED when one has others now. With `REMOTE_FEATURE_CHANGES_EDIT`.
+     * in each file as you saw them, and its `stamp`: CHANGED when one has others now. With `REMOTE_FEATURE_CHANGES_EDIT`.
      */
-    'changes.stage': { params: z.object({ sessionId: SessionId, paths: z.array(z.string().min(1).max(4096)).min(1).max(5000), staged: z.boolean() }), result: z.object({}) },
+    'changes.stage': { params: z.object({ sessionId: SessionId, paths: z.array(z.string().min(1).max(4096)).min(1).max(REMOTE_CHANGED_FILES), staged: z.boolean() }), result: z.object({}) },
     'changes.revert': {
-      params: z.object({ sessionId: SessionId, files: z.array(z.object({ path: z.string().min(1).max(4096), additions: z.number().int().min(0), deletions: z.number().int().min(0) })).min(1).max(5000) }),
+      params: z.object({ sessionId: SessionId, files: z.array(z.object({ path: z.string().min(1).max(4096), additions: z.number().int().min(0), deletions: z.number().int().min(0), stamp: z.string().max(100).optional() })).min(1).max(REMOTE_CHANGED_FILES) }),
       result: z.object({}),
     },
     /**
@@ -1195,11 +1199,11 @@ export const remoteContract = {
      * secrets is never named. NOT_FOUND for a session whose folder isn't shared (the home folder). `truncated` when there
      * are more than fit. With `REMOTE_FEATURE_FILES_BROWSE`, as the next two.
      */
-    'files.list': { params: z.object({ sessionId: SessionId }), result: z.object({ files: z.array(z.string()), truncated: z.boolean() }) },
+    'files.list': { params: z.object({ sessionId: SessionId }), result: z.object({ files: z.array(BrowsedPath), truncated: z.boolean() }) },
     /** The same files by part of their name, best first, as Quick open lists them on that computer. */
     'files.search': {
       params: z.object({ sessionId: SessionId, query: z.string().max(500), limit: z.number().int().min(1).max(200).default(50) }),
-      result: z.object({ files: z.array(z.string()) }),
+      result: z.object({ files: z.array(BrowsedPath) }),
     },
     /**
      * Searches inside the same files: the app's `files.grep` without its limit (`REMOTE_GREP_LIMIT` always). A new search
@@ -1218,7 +1222,7 @@ export const remoteContract = {
         searchId: z.string().max(100),
       }),
       result: z.object({
-        matches: z.array(z.object({ path: z.string(), line: z.number(), column: z.number(), length: z.number(), text: z.string(), textStart: z.number() })),
+        matches: z.array(z.object({ path: BrowsedPath, line: z.number(), column: z.number(), length: z.number(), text: z.string(), textStart: z.number() })).max(REMOTE_GREP_LIMIT),
         files: z.number(),
         truncated: z.boolean(),
       }),
@@ -1253,7 +1257,8 @@ export const remoteContract = {
       params: z.object({
         sessionId: SessionId,
         seen: SeenCheckout.optional(),
-        jobId: z.string().min(1).max(100),
+        // Shorter than the app's own: that computer puts the asking one's id in front.
+        jobId: z.string().min(1).max(50),
         title: z.string().trim().min(1).max(1_000),
         body: z.string().max(2_000_000),
         base: z.string().min(1).max(250),
