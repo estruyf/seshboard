@@ -6543,6 +6543,7 @@ async function runRemoteSettingsStep(win: BrowserWindow): Promise<string> {
     const insert = db.prepare('INSERT OR REPLACE INTO remote_devices (id, name, kind, public_key, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL)');
     insert.run('smoke-device', 'Smoke phone', 'phone', `smoke-${Date.now()}`, Date.now() - 3 * 86_400_000, Date.now() - 6 * 3_600_000);
     insert.run('smoke-computer', 'Smoke Mac', 'computer', `smoke-computer-${Date.now()}`, Date.now() - 3 * 86_400_000, Date.now() - 6 * 3_600_000);
+    db.prepare('UPDATE remote_devices SET page_seen_at = ? WHERE id = ?').run(Date.now() - 2 * 3_600_000, 'smoke-computer');
   } finally {
     db.close();
   }
@@ -6584,6 +6585,8 @@ async function runRemoteSettingsStep(win: BrowserWindow): Promise<string> {
   const mac = '[data-remote-device="smoke-computer"]';
   if (await js("Boolean(document.querySelector('[data-remote-device=\"smoke-device\"] [data-remote-access]'))")) return 'a phone has the access menu';
   if (!(await waitInPage(win, `document.querySelector('${mac} [data-remote-access="sessions"]')`, 3_000))) return 'a paired computer does not start at Sessions';
+  const saw = (await js(`document.querySelector('${mac} [data-remote-saw-page]')?.innerText ?? ''`)) as string;
+  if (saw !== "Smoke Mac last saw an agent's page 2 hours ago") return `the computer's row says "${saw}" about when it last saw an agent's page`;
   const pickAccess = async (access: string) => {
     await click(`${mac} [data-remote-access]`);
     if (!(await waitInPage(win, `document.querySelector('[role=menu] [data-remote-access-option="${access}"]')`, 3_000))) return false;
