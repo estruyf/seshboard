@@ -64,7 +64,7 @@ export function ProjectGroupRow({
         role="treeitem"
         aria-level={1}
         aria-expanded={row.open}
-        aria-label={`${row.name}, ${row.count} ${row.count === 1 ? 'session' : 'sessions'}${row.open ? '' : ', folded'}`}
+        aria-label={`${row.name}${row.remote ? ` on ${row.remote.computerName}` : ''}, ${row.count} ${row.count === 1 ? 'session' : 'sessions'}${row.open ? '' : ', folded'}`}
         tabIndex={tabbable ? 0 : -1}
         onClick={(event: MouseEvent) => onToggle(row.key, event.altKey)}
         onKeyDown={onKeyDown}
@@ -84,7 +84,7 @@ export function ProjectGroupRow({
         {/* The project's own icon (its letter without one), grey with Project colours off. Minimal mode keeps the name only. */}
         {!minimal && <ProjectIcon project={project} root={row.key} size={18} name={row.remote ? row.name : undefined} remote={row.remote?.computerId ?? false} />}
         <span className="min-w-0 flex-1 truncate text-body font-semibold text-text">{row.name}</span>
-        {row.remote && <ComputerChip name={row.remote.computerName} computerId={row.remote.computerId} offline={row.remote.offline} />}
+        {row.remote && <ComputerChip name={row.remote.computerName} size="sidebar" computerId={row.remote.computerId} offline={row.remote.offline} />}
         {/* The count, or the project's two buttons while the pointer is on the row or focus is inside it. */}
         <span className={`shrink-0 pr-1 text-ui text-faint tabular-nums ${canStart ? 'group-hover/project:hidden group-focus-within/project:hidden' : ''}`} data-sidebar-project-count>
           {row.count}
