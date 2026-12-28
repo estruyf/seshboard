@@ -5,6 +5,7 @@ import type { ListedCompanion } from '../lib/companions.ts';
 import { PhoneQuote, ReplyButton } from './CompanionReplyParts.tsx';
 import { runLabel, stepText, type ToolUse, type TranscriptItem } from '../lib/steps.ts';
 import { editLines, type resultsByCall } from '../lib/transcript.ts';
+import { DecisionScope } from './DecisionScope.tsx';
 import { Markdown } from './Markdown.tsx';
 import { LinkedText } from './LinkedText.tsx';
 import { CompanionBox, type BoxCompanion } from './CompanionParts.tsx';
@@ -39,7 +40,9 @@ export function ItemView({ item, results, live, onRead, onQuote, companionOf, on
       return (
         <div className="flex flex-col gap-1">
           <div data-quote-source>
-            <Markdown text={item.text} />
+            <DecisionScope itemKey={item.key} text={item.text}>
+              <Markdown text={item.text} />
+            </DecisionScope>
           </div>
           {!live && !reply && item.text && (
             <div className="-ml-1.5 flex flex-wrap items-center gap-1">

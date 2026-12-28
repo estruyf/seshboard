@@ -500,7 +500,7 @@ function transcript(sessionId: string): TranscriptMessage[] {
         'See [the RFC](https://www.rfc-editor.org/rfc/rfc6585#section-4) for `429`. <script>alert(1)</script> stays text.',
         '',
         ...(DRAWN ? [`![Requests per day](${savedChart(sessionId)})`, '', '![The load test](load/peak.png)', ''] : []),
-        // For the smoke steps: Highlights in replies (#535), drawn plainly on the phone; Perf is a block nobody defined.
+        // For the smoke steps: Highlights in replies (#535), with an open Decision; Perf is a block nobody defined.
         ...(DRAWN
           ? [
               '> [!CHANGED]',

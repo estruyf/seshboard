@@ -39,6 +39,8 @@ import type { BoxCompanion } from './CompanionParts.tsx';
 import { SelectionQuote } from './SelectionQuote.tsx';
 import { newSessionPrompt } from '../lib/quote.ts';
 import { StreamingMarkdown } from './Markdown.tsx';
+import { LatestReplyContext } from './DecisionScope.tsx';
+import { waitingReply } from '../lib/highlights.ts';
 import { formatDuration, turnStart, workingLabel } from '../lib/working.ts';
 import { turnEnds } from '../lib/turns.ts';
 import { answer } from './answer.ts';
@@ -211,6 +213,8 @@ export function SessionView({
   const idlePlaceholder = ownCompanion ? `Message ${ownCompanion.name}` : runs.parent ? PARENT_PLACEHOLDER : runs.step && waitsOnStep(runs.step.state, runs.step.index, runs.step.round) ? replyToStepPlaceholder(stepName ?? 'the step') : undefined;
   const prompts = sessions.prompts.filter((p) => p.sessionId === sessionId);
   const [{ messages, hasMore }, setConversation] = useState(NO_CONVERSATION);
+  /** The connection the conversation came over: until it is this one, what is here may end in a question answered since. */
+  const [readFrom, setReadFrom] = useState<Client>(null);
   const [streaming, setStreaming] = useState<Streaming>(NOT_STREAMING);
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
   /** Claude's answers to messages sent while it worked; all of them come when the watch starts. */
@@ -291,6 +295,8 @@ export function SessionView({
       .call('transcript.get', { sessionId, limit: PAGE, ...(after ? { after } : {}) })
       .then((page) => {
         if (!live || whole) return;
+        // More after this page: it may end at an older reply. The watch's `replace` brings the rest.
+        if (!after || page.reset || !page.hasMore) setReadFrom(client);
         setConversation((current) => (page.reset || !after ? page : { ...current, messages: appendMessages(current.messages, page.messages) }));
       })
       .catch((e: Error) => live && !lostConnection(e) && setError(e.message));
@@ -298,7 +304,10 @@ export function SessionView({
     const offs = [
       client.on('transcript.updated', (update) => {
         if (update.sessionId !== sessionId) return;
-        if (update.mode === 'replace') whole = true;
+        if (update.mode === 'replace') {
+          whole = true;
+          setReadFrom(client);
+        }
         setConversation((current) => applyUpdate(current, update));
       }),
       client.on('session.stream', (delta) => delta.sessionId === sessionId && setStreaming((current) => applyStream(current, delta))),
@@ -518,6 +527,15 @@ export function SessionView({
   const shown = catchUpView(card, catchUpFirst, catchUpOpen);
   const files = changes?.files.length ?? 0;
   const send = (text: string, images: RemoteImage[] = [], files: RemoteFile[] = [], mode: SendMode = 'queue') => client!.call('session.send', { sessionId, text, mode, images, ...(files.length ? { files } : {}) }).then(() => setUnfolded(true));
+  // The reply the session waits on you with: its Decision can be answered from here (Highlights in replies).
+  const latestKey = waitingReply({ items, status, readOnly: Boolean(session?.readOnly), prompts: prompts.length, queued: queue.length, upToDate: client !== null && readFrom === client });
+  const answerDecision = useRef(send);
+  answerDecision.current = async (text) => {
+    // A job's own chat: as its message box sends to the session, so its companion reads the answer too.
+    if (jobThread && starter && features.includes(REMOTE_FEATURE_THREAD_RELAY)) await client!.call('companion.relay', { id: starter.id, sessionId, text });
+    else await send(text);
+  };
+  const latestReply = useMemo(() => (latestKey ? { key: latestKey, send: (text: string) => answerDecision.current(text) } : null), [latestKey]);
   const askToFix = (path: string | null) => {
     setSheet(null);
     setFill({ text: path ? `In ${path}, ` : '', id: Date.now() });
@@ -742,6 +760,7 @@ export function SessionView({
     <PhoneVisualContext.Provider value={visualHost}>
     <MidTurnRepliesContext.Provider value={midTurnReplies}>
     <PhoneDetailedContext.Provider value={chat}>
+    <LatestReplyContext.Provider value={latestReply}>
       <div className="flex h-full bg-bg" style={frame ? { position: 'fixed', left: 0, right: 0, top: frame.top, height: frame.height, zIndex: 20 } : undefined} data-remote-session-view>
         <div className="relative flex min-w-0 flex-1 flex-col">
         {/* Under an open thread: still there, but not to reach. */}
@@ -1015,6 +1034,7 @@ export function SessionView({
         )}
       </div>
       {file && <FileSheet client={client} sessionId={sessionId} path={file} onOpen={setFile} onClose={() => setFile(null)} />}
+    </LatestReplyContext.Provider>
     </PhoneDetailedContext.Provider>
     </MidTurnRepliesContext.Provider>
     </PhoneVisualContext.Provider>
