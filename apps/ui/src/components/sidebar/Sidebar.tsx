@@ -534,7 +534,7 @@ export const SessionRow = memo(function SessionRow({
         <span className="min-w-0 truncate">{childSummary ?? (remote ? tree.count : subSessionsWord(tree.count))} ·</span>
       </span>
     ) : null;
-  // Before what the session waits for, at most half the line: the question itself keeps the rest.
+  // Before what the session waits for or how long its review takes, at most half the line: that text keeps the rest.
   const summary = childSummary && <span className="flex max-w-1/2 min-w-0">{subCount}</span>;
   const treeInActions = actions.length > 0 && tree !== undefined;
   const buttons = actions.length + (treeInActions ? 1 : 0);
@@ -794,7 +794,7 @@ export const SessionRow = memo(function SessionRow({
           </span>
         ) : reviewText ? (
           <span className="flex min-w-0 flex-1 items-center gap-1" data-row-review={review}>
-            {subCount}
+            {summary ?? subCount}
             <span className="min-w-0 truncate">
               {!filtered && `${projectName} · `}
               <span className={status === 'needs-you' ? 'font-medium text-warn' : ''}>{reviewText}</span>
