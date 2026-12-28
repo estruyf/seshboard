@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PR_BODY_LIMIT, type PrDraft } from '@seshboard/protocol/client';
-import { commitList, counterText, defaultSource, defaultTitle, draftProblem, droppedError, noticeFor, overLimit, pushLine, readableBranch, saveDraft, savedDraft, sourceLabel, sourceText, statsText } from './pullRequest.ts';
+import { commitList, counterText, createError, defaultSource, defaultTitle, draftProblem, droppedError, noticeFor, overLimit, pageAsked, pushLine, readableBranch, saveDraft, savedDraft, sourceLabel, sourceText, statsText } from './pullRequest.ts';
 
 const draft = (patch: Partial<PrDraft> = {}): PrDraft => ({
   path: '/work/app',
@@ -84,11 +84,23 @@ describe('footer and header', () => {
   });
 });
 
+describe('pageAsked', () => {
+  it('is a page only when Open on GitHub was pressed', () => {
+    expect(pageAsked(true, 'https://github.com/o/r/compare/a...b')).toBe('https://github.com/o/r/compare/a...b');
+    expect(pageAsked(false, 'https://github.com/o/r/compare/a...b')).toBeNull();
+  });
+});
+
 describe('droppedError', () => {
   it('is said only while one is being created and the connection is gone', () => {
     expect(droppedError(true, true)).toBeNull();
     expect(droppedError(false, false)).toBeNull();
     expect(droppedError(false, true)?.message).toContain('Look on GitHub before you try again');
+  });
+
+  it('is also what a Create without an answer says, not that it failed', () => {
+    for (const code of ['TIMEOUT', 'DISCONNECTED']) expect(createError(Object.assign(new Error('timed out after 30000ms'), { code })).message).toContain('Look on GitHub before you try again');
+    expect(createError(Object.assign(new Error('Busy here'), { code: 'BUSY' })).message).toBe('Busy here');
   });
 });
 

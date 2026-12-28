@@ -1079,7 +1079,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
               uncommitted={null}
               isWorktree={false}
               projectBase={null}
-              there={{ computerId: id, sessionId: session.id, name, ready: givesGit(computer), draftKey: session.readOnly ? null : draftKey, commits: commitStaged }}
+              there={{ computerId: id, sessionId: session.id, name, ready: givesGit(computer), draftKey: session.readOnly ? null : draftKey, commits: commitStaged, openPage: openThere }}
             />
           )}
           <Button

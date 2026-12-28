@@ -24,13 +24,14 @@ describe('stagedCommits', () => {
     const fail = (code: string) => expect(commit([{ staged: false }], (staged) => (asked.push(staged), Promise.reject(Object.assign(new Error(code), { code }))))).rejects.toThrow(code);
     await fail('SESSION_BUSY');
     await fail('UNAVAILABLE');
+    await fail('CHANGED');
     await fail('DISCONNECTED');
     await fail('SESSION_BUSY');
     await fail('TIMEOUT');
     // It looked there: nothing was staged.
     await fail('NOTHING_TO_COMMIT');
     await fail('TIMEOUT');
-    expect(asked).toEqual([false, false, false, true, true, true, false]);
+    expect(asked).toEqual([false, false, false, false, true, true, true, false]);
   });
 });
 
