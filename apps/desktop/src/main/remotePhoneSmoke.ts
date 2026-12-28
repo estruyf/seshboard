@@ -1757,6 +1757,8 @@ export function runPhoneHighlightsStep(shotBoth: (win: BrowserWindow, name: stri
     const replies = `[...${view}.querySelectorAll('[data-remote-item]')].filter((el) => el.innerText.trim().startsWith('In Redis')).length`;
     if (!(await waitInPage(win, `${replies} > 0`, 5_000))) return 'a tap on In Redis sent nothing';
     if (!(await waitInPage(win, `!${view}.querySelector('[data-decision-option]') && ${view}.querySelectorAll('[data-alert=decision] li').length === 2`, 5_000))) return 'the answered Decision is not a list again';
+    // A second reply would come a moment later.
+    await new Promise((resolve) => setTimeout(resolve, 400));
     const sent = Number(await js(replies));
     if (sent !== 1) return `two taps sent ${sent} replies`;
     return 'ok: What I changed (1 file), Deleted, Perf and Decision with their icons, titles and bars, no marker; two taps on In Redis sent it once, and the options are a list again';

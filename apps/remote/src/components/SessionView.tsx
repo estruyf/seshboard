@@ -40,6 +40,7 @@ import { SelectionQuote } from './SelectionQuote.tsx';
 import { newSessionPrompt } from '../lib/quote.ts';
 import { StreamingMarkdown } from './Markdown.tsx';
 import { LatestReplyContext } from './DecisionScope.tsx';
+import { waitingReply } from '../lib/highlights.ts';
 import { formatDuration, turnStart, workingLabel } from '../lib/working.ts';
 import { turnEnds } from '../lib/turns.ts';
 import { answer } from './answer.ts';
@@ -294,7 +295,8 @@ export function SessionView({
       .call('transcript.get', { sessionId, limit: PAGE, ...(after ? { after } : {}) })
       .then((page) => {
         if (!live || whole) return;
-        setReadFrom(client);
+        // More after this page: it may end at an older reply. The watch's `replace` brings the rest.
+        if (!after || page.reset || !page.hasMore) setReadFrom(client);
         setConversation((current) => (page.reset || !after ? page : { ...current, messages: appendMessages(current.messages, page.messages) }));
       })
       .catch((e: Error) => live && !lostConnection(e) && setError(e.message));
@@ -526,8 +528,7 @@ export function SessionView({
   const files = changes?.files.length ?? 0;
   const send = (text: string, images: RemoteImage[] = [], files: RemoteFile[] = [], mode: SendMode = 'queue') => client!.call('session.send', { sessionId, text, mode, images, ...(files.length ? { files } : {}) }).then(() => setUnfolded(true));
   // The reply the session waits on you with: its Decision can be answered from here (Highlights in replies).
-  const lastSaid = items.findLast((item) => item.kind === 'text' || item.kind === 'message');
-  const latestKey = client && readFrom === client && session && !session.readOnly && !working && status !== 'needs-you' && prompts.length === 0 && lastSaid?.kind === 'text' ? lastSaid.key : null;
+  const latestKey = waitingReply({ items, status, readOnly: Boolean(session?.readOnly), prompts: prompts.length, queued: queue.length, upToDate: client !== null && readFrom === client });
   const answerDecision = useRef(send);
   answerDecision.current = async (text) => {
     // A job's own chat: as its message box sends to the session, so its companion reads the answer too.

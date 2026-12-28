@@ -1,12 +1,11 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { decisionReply, openDecision } from '@seshboard/protocol/remote-client';
 import { toast } from './Toasts.tsx';
 import { Button } from './ui.tsx';
 
 /**
- * The reply a session waits on you with: its key and how to answer it. Null while the agent works, a card waits, the
- * last message is yours or the computer is away.
+ * The reply a session waits on you with (`waitingReply`): its key and how to answer it. Null while anything else is next.
  */
 export const LatestReplyContext = createContext<{ key: string; send(text: string): Promise<unknown> } | null>(null);
 
@@ -28,10 +27,14 @@ export function DecisionScope({ itemKey, text, children }: { itemKey: string; te
 export function DecisionButtons({ options, send }: { options: readonly string[]; send(text: string): Promise<unknown> }) {
   // Kept once it is sent, so a second tap sends nothing: the buttons go when your reply is in the conversation.
   const [chosen, setChosen] = useState<number | null>(null);
+  // A second tap can come before React draws the first one.
+  const sent = useRef(false);
   const choose = (index: number) => {
-    if (chosen !== null) return;
+    if (sent.current) return;
+    sent.current = true;
     setChosen(index);
     send(decisionReply(options[index]!)).catch((error: Error) => {
+      sent.current = false;
       setChosen(null);
       toast(error.message, { tone: 'error' });
     });
