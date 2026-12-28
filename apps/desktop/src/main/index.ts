@@ -7970,15 +7970,15 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   /** Finds the row and runs `act` on it in one go: the list moves it as it is read, sent to and added. */
   const onTheirs = async (act: string) => {
     for (let i = 0; i < 24; i++) {
-      if (await js(`(() => { const row = ${theirs}; if (row) { ${act} } return Boolean(row); })()`)) return true;
+      if (await js(`(() => { const row = ${theirs}; if (row) { ${act} } return Boolean(row); })()`)) return;
       await js("(() => { const list = document.querySelector('[data-session-list]'); const end = list.scrollTop + list.clientHeight >= list.scrollHeight - 1; list.scrollTop = end ? 0 : list.scrollTop + 200; })()");
       await settle(win);
     }
-    return false;
+    throw new Error('“Explain the tile renderer” is not in the sidebar');
   };
   await onTheirs('');
   if (!(await waitInPage(win, `Boolean(${theirs}?.querySelector('[data-row-started-by="other"]'))`, 5_000))) return 'the other computer’s own session does not say who started it';
-  await js(`${theirs}.click()`);
+  await onTheirs('row.click();');
   if (!(await waitInPage(win, "document.querySelector('[data-remote-composer] [data-computer-composer]') && !document.querySelector('[data-remote-composer] [data-computer-composer]').disabled", 5_000))) return 'someone else’s session on the other computer has no message box';
   // Seshboard there stopped its agent: the card says where to turn the setting on, and has no switch for it here.
   const stopped = "document.querySelector('[data-blocked-card=\"scripts-off\"][data-blocked-state=\"open\"]')";
