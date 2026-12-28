@@ -142,10 +142,9 @@ export function useShownTab(owner: string, tab: RightTab | null, open: readonly 
     return () => void shownTabs.delete(owner);
   }, [owner, tab]);
   const own = open.filter(isViewTab);
-  useLayoutEffect(() => {
-    setViewTabs(owner, own);
-    return () => setViewTabs(owner, null);
-  }, [owner, own.join(' ')]);
+  useLayoutEffect(() => setViewTabs(owner, own), [owner, own.join(' ')]);
+  // Apart from the one above: gone for a moment on every change, the history would note what was picked before.
+  useLayoutEffect(() => () => setViewTabs(owner, null), [owner]);
 }
 
 /** The tab in front in a session, as it shows it. */

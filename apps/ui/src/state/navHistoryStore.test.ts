@@ -426,9 +426,10 @@ describe('the panels in back and forward', () => {
     const r = recording('a', 'b');
     r.go(() => useRightPanel.getState().setTab('b', 'mod:pane'));
     useRightPanel.setState({ tabs: new Map() });
-    useFilesPanel.getState().setOpen('a', true);
-    expect(panelsOf('a').front).toBe('files');
-    useFilesPanel.getState().setOpen('a', false);
+    // Opens it without picking its tab.
+    useChangesPanel.getState().set('a', true);
+    expect(panelsOf('a').front).toBe('changes');
+    useChangesPanel.getState().set('a', false);
     r.stop();
   });
 
