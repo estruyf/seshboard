@@ -76,8 +76,9 @@ describe('PageStream', () => {
   });
 
   it('ends when Chromium refuses to start it, as while the page moves to another site, and not at another refusal', async () => {
-    const { page, state, picture } = fakePage();
+    const { page, sent, state, picture } = fakePage();
     const stream = PageStream.start(page, new PageDebuggers(), () => {})!;
+    void stream.drag.press({ x: 1, y: 1 });
     state.refuses = 'Page.screencastFrameAck';
     picture(1);
     stream.more();
@@ -88,6 +89,10 @@ describe('PageStream', () => {
     stream.more();
     await new Promise((resolve) => setImmediate(resolve));
     expect(stream.live).toBe(false);
+    // Whoever sits there can drag in the page again.
+    sent.length = 0;
+    stream.stop();
+    expect(sent[0]).toBe('Input.setInterceptDrags');
   });
 
   it('gives the page back as it was, and knows when it was cut off', () => {

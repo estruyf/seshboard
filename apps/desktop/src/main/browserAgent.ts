@@ -227,13 +227,13 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     return { place, errors };
   };
 
-  /** The page a session's agent opened, drawn wherever it is; or what someone who looks from another computer is told. */
-  const watchedPage = async (sessionId: string): Promise<{ win: BrowserWindow; page: WebContents; onScreen: boolean | null } | BrowserToolResult> => {
+  /** The page a session's agent opened, drawn wherever it is (`draw`); or what someone who looks from another computer is told. */
+  const watchedPage = async (sessionId: string, draw: boolean): Promise<{ win: BrowserWindow; page: WebContents; onScreen: boolean | null } | BrowserToolResult> => {
     if (!deps.enabled()) return fail(OFF);
     const win = deps.windowFor(sessionId);
     if (!win || win.isDestroyed()) return fail('No Seshboard window is open there.');
     drawnWindows.keepAwake(win.webContents);
-    const found = await target(win, sessionId, null, false, null, true, false, true);
+    const found = await target(win, sessionId, null, false, null, draw, false, true);
     if (found.error) return fail('Its window did not answer.');
     if (win.isDestroyed()) return fail('The page closed there.');
     if (found.url === null) return { text: '' };
@@ -249,7 +249,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
    * without an open page, or why there is none, in words for them. Nothing opens or moves on this screen.
    */
   const watch = async (sessionId: string): Promise<BrowserToolResult> => {
-    const found = await watchedPage(sessionId);
+    const found = await watchedPage(sessionId, true);
     if (!('page' in found)) return found;
     const { win, page } = found;
     // One that was dropped to save memory loads again first.
@@ -258,18 +258,21 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     if (win.isDestroyed() || page.isDestroyed()) return fail('The page closed there.');
     if (!page.getURL()) return fail('The page still loads there. Try again in a moment.');
     const shot = await picture(win, page, found.onScreen);
-    if (page.isDestroyed()) return fail('The page closed there.');
-    // Turned off while the picture was made.
-    if (!deps.enabled()) return fail(OFF);
+    // Meanwhile it can be turned off, or the tab be someone's own by an address they typed.
+    const still = await watchedPage(sessionId, false);
+    if (!('page' in still)) return still;
+    if (still.page !== page) return fail('The page closed there.');
     if (!shot) return fail('The page still loads there. Try again in a moment.');
     if ('errors' in shot) return fail(NOT_DRAWN);
     return { text: '', image: shot, url: addressOf(page) };
   };
 
-  const watches = new PageWatches({ enabled: deps.enabled, find: (sessionId) => turns.take(sessionId, 'picture', () => watchedPage(sessionId)), debuggers, addressOf: (page) => addressOf(page as WebContents) });
+  /** Drawing waits for a click under way. Who the page belongs to doesn't: its pictures wait for that. */
+  const lookForWatcher = (sessionId: string) => (turns.acting(sessionId) ? watchedPage(sessionId, false) : turns.take(sessionId, 'picture', () => watchedPage(sessionId, true)));
+  const watches = new PageWatches({ enabled: deps.enabled, find: lookForWatcher, debuggers, addressOf: (page) => addressOf(page as WebContents) });
 
   /** What someone who took that page over does in it. */
-  const pageActs = new PageActs({ enabled: deps.enabled, stream: (sessionId) => watches.stream(sessionId), keysToWindow: sendKeysToWindow });
+  const pageActs = new PageActs({ enabled: deps.enabled, stream: (sessionId) => watches.stream(sessionId), agents: (sessionId) => watches.agents(sessionId), keysToWindow: sendKeysToWindow });
 
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
     if (typeof request.watch === 'object' && 'act' in request.watch) {

@@ -23,6 +23,8 @@ const CAST = { format: 'jpeg', quality: 70, maxWidth: 1280, maxHeight: 1280 };
 export class PageStream {
   /** False once it stopped, or something else cut it off. */
   live = true;
+  /** The connection is there, also once the pictures stopped: dragging has to be given back then. */
+  private attached = true;
   /** The page's own size in the last picture, which is smaller for a large page. */
   view = { width: 0, height: 0 };
   /** What the page drags for someone who took it over. */
@@ -61,7 +63,7 @@ export class PageStream {
   stop(): void {
     this.drag.end();
     this.send('Page.stopScreencast');
-    this.live = false;
+    this.live = this.attached = false;
     if (!this.page.isDestroyed()) {
       this.page.debugger.off('message', this.onMessage);
       this.page.debugger.off('detach', this.onDetach);
@@ -70,7 +72,7 @@ export class PageStream {
   }
 
   private readonly onDetach = () => {
-    this.live = false;
+    this.live = this.attached = false;
   };
 
   private readonly onMessage = (_event: unknown, method: string, params: unknown) => {
@@ -87,7 +89,7 @@ export class PageStream {
    * as it does while the page moves to another site: no picture would come any more, and only a new stream brings them back.
    */
   private async send(method: string, params?: object): Promise<void> {
-    if (!this.live || this.page.isDestroyed()) return;
+    if (!this.attached || this.page.isDestroyed()) return;
     await this.page.debugger.sendCommand(method, params).catch(() => {
       if (method === 'Page.startScreencast') this.live = false;
     });
