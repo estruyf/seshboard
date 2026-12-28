@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dragPosition, drawerLabel, drawerPlaces, drawerWidth, homeRoute, needsYouElsewhere, recentOf, settle, startsEdgeSwipe } from './drawer.ts';
+import { dragPosition, drawerLabel, drawerPlaces, drawerSections, drawerWidth, homeRoute, needsYouElsewhere, recentOf, settle, startsEdgeSwipe } from './drawer.ts';
 import { addSample, axisOf, velocity } from './gesture.ts';
 
 describe('the edge swipe', () => {
@@ -111,6 +111,17 @@ describe('the places', () => {
     expect(drawerPlaces(null)).toEqual([{ id: 'home' }, { id: 'new' }]);
     expect(drawerPlaces(2)).toEqual([{ id: 'home' }, { id: 'new' }, { id: 'upcoming', count: 2 }]);
     expect(drawerPlaces(0)).toEqual([{ id: 'home' }, { id: 'new' }, { id: 'upcoming', count: 0 }]);
+  });
+});
+
+describe('the sections', () => {
+  it('keeps Needs you and Working apart, and gives Recent the rest', () => {
+    const needsYou = { group: 'needs-you' as const, sessions: ['a'] };
+    const working = { group: 'working' as const, sessions: ['b', 'c'] };
+    const groups = [needsYou, working, { group: 'pinned' as const, sessions: ['d'] }, { group: 'open' as const, sessions: ['e', 'f'] }];
+    expect(drawerSections(groups)).toEqual({ active: [needsYou, working], rest: ['d', 'e', 'f'] });
+    expect(drawerSections([working])).toEqual({ active: [working], rest: [] });
+    expect(drawerSections([])).toEqual({ active: [], rest: [] });
   });
 });
 

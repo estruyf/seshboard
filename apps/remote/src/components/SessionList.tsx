@@ -6,7 +6,7 @@ import type { ListedCompanion } from '../lib/companions.ts';
 import type { ConnectionState } from '../lib/connection.ts';
 import type { ListedPrompt, ListedRun, ListedSession, ListedSessions } from '../lib/everywhere.ts';
 import { childLine, keepOpenTrees, listTree, openTrees, runOfRow, treeLine, withSubSessions, type ChildTone } from '../lib/runs.ts';
-import { drawerPlaces, recentOf, type DrawerPlace } from '../lib/drawer.ts';
+import { drawerPlaces, drawerSections, recentOf, type DrawerPlace } from '../lib/drawer.ts';
 import { FAB_START, nextFab } from '../lib/fab.ts';
 import { filterCounts, filterList, matchesSearch, visibleFilter, type ListFilter } from '../lib/filter.ts';
 import { SLOP } from '../lib/gesture.ts';
@@ -68,7 +68,7 @@ export function useNow(): number {
  *   prompts are rows in Needs you (their cards are on the home view), rows are the desktop's size, and the `⋯` menu
  *   sits at the bottom next to New session.
  * - `drawer`: the drawer. The search with a ×, the places (Home: Home on a wide screen, the first screen on a phone),
- *   Recent with All sessions, prompts as rows, the open session picked; Settings and the computer at the bottom
+ *   Needs you and Working, Recent (the rest) with All sessions, prompts as rows, the open session picked; Settings and the computer at the bottom
  *   (`footer`). While you search, every match, with the chips for what needs you and what works.
  */
 export type ListMode = 'phone' | 'sidebar' | 'drawer';
@@ -396,7 +396,8 @@ export function SessionList({
   const fresh = groupSessions(shown.sessions);
   const groups = touch.held ? holdGroups(onScreen.current, fresh) : fresh;
   onScreen.current = groups;
-  const recent = recentOf(shown.sessions, touch.held ? recentOnScreen.current : null);
+  const { active, rest } = drawerSections(groups);
+  const recent = recentOf(rest, touch.held ? recentOnScreen.current : null);
   recentOnScreen.current = recent.sessions.map((s) => s.id);
   const needsYouRows = groups.find((g) => g.group === 'needs-you')?.sessions.length ?? 0;
   const empty = sessions.sessions.length === 0;
@@ -480,26 +481,23 @@ export function SessionList({
           ))}
         </section>
       )}
-      {drawer && !flat && !expanded ? (
-        recent.sessions.length > 0 && (
-          <section aria-labelledby="drawer-recent">
-            <SectionHeader id="drawer-recent" label="Recent" />
-            <ul>{recent.sessions.map(renderRow)}</ul>
-            {recent.more && (
-              <button type="button" onClick={() => setExpanded(true)} className="flex min-h-11 w-full items-center px-4 text-left text-ui font-semibold text-accent-ink hover:bg-border/45 active:bg-selected" data-remote-drawer-all>
-                All sessions
-              </button>
-            )}
-          </section>
-        )
-      ) : (
-        groups.map(({ group, sessions: rows }) => (
-          // Under the cards, what needs you without a prompt (a run waiting at Push) goes on in their section.
-          <section key={group} aria-labelledby={group === 'needs-you' && cards.length ? 'group-prompts' : `${mode}-group-${group}`}>
-            {!(group === 'needs-you' && cards.length) && <SectionHeader id={`${mode}-group-${group}`} label={GROUP_LABEL[group]} count={rows.length} tone={GROUP_TONE[group]} className={mode === 'phone' ? 'px-5' : 'px-4'} />}
-            <ul>{rows.map(renderRow)}</ul>
-          </section>
-        ))
+      {(drawer && !flat && !expanded ? active : groups).map(({ group, sessions: rows }) => (
+        // Under the cards, what needs you without a prompt (a run waiting at Push) goes on in their section.
+        <section key={group} aria-labelledby={group === 'needs-you' && cards.length ? 'group-prompts' : `${mode}-group-${group}`} data-remote-group={group}>
+          {!(group === 'needs-you' && cards.length) && <SectionHeader id={`${mode}-group-${group}`} label={GROUP_LABEL[group]} count={rows.length} tone={GROUP_TONE[group]} className={mode === 'phone' ? 'px-5' : 'px-4'} />}
+          <ul>{rows.map(renderRow)}</ul>
+        </section>
+      ))}
+      {drawer && !flat && !expanded && recent.sessions.length > 0 && (
+        <section aria-labelledby="drawer-recent" data-remote-group="recent">
+          <SectionHeader id="drawer-recent" label="Recent" />
+          <ul>{recent.sessions.map(renderRow)}</ul>
+          {recent.more && (
+            <button type="button" onClick={() => setExpanded(true)} className="flex min-h-11 w-full items-center px-4 text-left text-ui font-semibold text-accent-ink hover:bg-border/45 active:bg-selected" data-remote-drawer-all>
+              All sessions
+            </button>
+          )}
+        </section>
       )}
     </>
   );
@@ -600,12 +598,14 @@ export function SessionList({
         <PullToRefresh onRefresh={onRefresh} update={update} disabled={offline} onScroll={fab.onScroll} className="min-h-0 flex-1 pb-28" data-remote-list>
           {phoneTop}
           {banner}
-          <nav ref={listEl} {...touch.handlers} aria-label="Sessions" aria-busy={offline || undefined} className={`transition-opacity ${offline ? 'opacity-60' : ''}`}>
+          {/* `isolate` keeps the rows in one layer. Without it, the companions' strip (it scrolls sideways) makes WebKit give
+              every row after it layers of its own: hundreds on a long list, and an iPhone leaves some black while you scroll. */}
+          <nav ref={listEl} {...touch.handlers} aria-label="Sessions" aria-busy={offline || undefined} className={`isolate transition-opacity ${offline ? 'opacity-60' : ''}`}>
             {body}
           </nav>
         </PullToRefresh>
       ) : (
-        <nav ref={listEl} {...touch.handlers} aria-label="Sessions" aria-busy={offline || undefined} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3 transition-opacity ${offline ? 'opacity-60' : ''}`} data-remote-list>
+        <nav ref={listEl} {...touch.handlers} aria-label="Sessions" aria-busy={offline || undefined} className={`isolate min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3 transition-opacity ${offline ? 'opacity-60' : ''}`} data-remote-list>
           {body}
         </nav>
       )}

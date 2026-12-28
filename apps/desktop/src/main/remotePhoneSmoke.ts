@@ -160,14 +160,19 @@ export function runPhoneDrawerStep(): Promise<string> {
         search: Boolean(panel.querySelector('[data-remote-search]')),
         settings: settings ? Math.round(bottom - settings.getBoundingClientRect().bottom) : null,
         computer: computer ? computer.innerText.replace(/\\s+/g, ' ') : null,
+        // The demo has a working session: it is under Working, never in Recent.
+        working: panel.querySelectorAll('[data-remote-group="working"] [data-remote-session-status="working"]').length,
+        activeInRecent: panel.querySelectorAll('[data-remote-group="recent"] :is([data-remote-session-status="working"], [data-remote-session-status="needs-you"])').length,
         nearBottom: computer ? bottom - computer.getBoundingClientRect().bottom < 60 : false,
         // Triggers, Done and Settings side by side: one row, each an icon over its short name.
         pages: [...panel.querySelectorAll('[data-remote-drawer-automation], [data-remote-drawer-done], [data-remote-drawer-settings]')].map((b) => ({ top: Math.round(b.getBoundingClientRect().top), icon: Boolean(b.querySelector('svg')), text: b.innerText.trim() })),
       };
-    })()`)) as { label: string; icon: boolean; search: boolean; settings: number | null; computer: string | null; nearBottom: boolean; pages: Array<{ top: number; icon: boolean; text: string }> };
+    })()`)) as { label: string; icon: boolean; search: boolean; settings: number | null; computer: string | null; working: number; activeInRecent: number; nearBottom: boolean; pages: Array<{ top: number; icon: boolean; text: string }> };
     if (drawer.label !== 'Menu') return `the drawer is labelled "${drawer.label}", not "Menu"`;
     if (drawer.icon) return 'the drawer still shows the app icon';
     if (!drawer.search) return 'the drawer has no search';
+    if (!drawer.working) return 'the drawer has no Working group with the working session';
+    if (drawer.activeInRecent) return `${drawer.activeInRecent} working or waiting sessions are in Recent`;
     if (drawer.settings === null) return 'the drawer has no Settings button';
     if (new Set(drawer.pages.map((p) => p.top)).size !== 1) return `the drawer's pages are not in one row: ${JSON.stringify(drawer.pages)}`;
     if (drawer.pages.some((p) => !p.icon)) return "a page in the drawer's row has no icon";

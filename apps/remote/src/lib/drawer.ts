@@ -3,6 +3,8 @@
  * snaps open or closed when the finger lifts. Pure, with tests; `SessionsDrawer.tsx` and `useEdgeSwipe` use it.
  */
 
+import type { SessionGroup } from './groups.ts';
+
 /** An edge swipe starts this close to the left edge. */
 export const EDGE = 20;
 /** Past this far (to the right to open, to the left to close), the drawer goes the whole way. */
@@ -72,11 +74,20 @@ export function drawerPlaces(queued: number | null): DrawerPlace[] {
   return queued === null ? always : [...always, { id: 'upcoming', count: queued }];
 }
 
+/**
+ * The drawer's list before All sessions: Needs you and Working as sections of their own, whole, so what is busy stands
+ * out, and the sessions of every other section for Recent (`recentOf`).
+ */
+export function drawerSections<G extends { group: SessionGroup; sessions: readonly unknown[] }>(groups: readonly G[]): { active: G[]; rest: Array<G['sessions'][number]> } {
+  const isActive = (g: G) => g.group === 'needs-you' || g.group === 'working';
+  return { active: groups.filter(isActive), rest: groups.filter((g) => !isActive(g)).flatMap((g) => [...g.sessions]) };
+}
+
 /** How many sessions Recent shows in the drawer before All sessions. */
 export const RECENT = 8;
 
 /**
- * The drawer's Recent: the sessions changed last, newest first whatever their group, the first `limit` of them, and
+ * The drawer's Recent: of the sessions that neither need you nor work, those changed last, newest first, the first `limit` of them, and
  * whether there are more for All sessions. While a finger is on the list, `held` is the ids on screen: those keep their
  * places, so nothing moves under a tap (#261).
  */
