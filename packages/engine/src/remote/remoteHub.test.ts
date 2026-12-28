@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createDecipheriv, createECDH, hkdfSync } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -1089,6 +1089,7 @@ describe('Remote hub', () => {
 
     // Only files the list has, in a session it sees: nothing happens when one of them isn't.
     for (const path of ['../../etc/passwd', '.git/config', 'committed.txt']) await expect(revert(['a.txt', path])).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(stage(['a.txt', 'committed.txt'])).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(revert(['a.txt'], HIDDEN)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(await files()).toEqual([['a.txt', false], ['big.txt', false]]);
 
@@ -1144,8 +1145,15 @@ describe('Remote hub', () => {
     writeFileSync(join(repo, 'top.txt'), 'top');
     options.changesRead = () => void execFileSync('git', ['init', '-q'], { cwd: join(repo, 'apps', 'ui') });
     await stage(['top.txt']);
-    delete options.changesRead;
     expect((await git(repo, ['diff', '--cached', '--name-only'])).trim()).toBe('top.txt');
+    // The session moves to another folder meanwhile.
+    options.changesRead = () => void (options.folder = join(repo, 'apps', 'ui'));
+    options.folder = repo;
+    await stage(['top.txt'], false);
+    options.folder = repo;
+    await here.call(id, 'changes.revert', { sessionId: SESSION, files: [{ path: 'top.txt', additions: 1, deletions: 0 }] });
+    delete options.changesRead;
+    expect(existsSync(join(repo, 'top.txt'))).toBe(false);
     options.folder = tmpdir();
     expect((await list()).folder).toBeUndefined();
 

@@ -6962,6 +6962,7 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   await setFieldValue(win, `${view} [data-remote-commit-message]`, 'Smoke: fail on purpose');
   await click(`${view} [data-remote-commit]`);
   if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-commit-failed]')?.innerText.includes('pre-commit')`, 5_000))) return 'a commit the hook turned down shows no output';
+  if (!(await js(`document.querySelector('${view} [data-remote-commit-failed]').innerText.includes('only what is staged') && document.querySelector('${view} [data-remote-commit-note]').innerText.includes('1 of 5 files')`))) return 'Commit on a remote session does not say, or not ask for, only what is staged';
   await setFieldValue(win, `${view} [data-remote-commit-message]`, '');
   await click(`${panel} [aria-label="Close changes"]`);
 

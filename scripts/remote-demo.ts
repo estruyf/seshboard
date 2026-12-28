@@ -1024,8 +1024,9 @@ const hub: RemoteHub = new RemoteHub({
   },
   revert: async (_sessionId, paths) => paths.forEach((path) => reverted.add(path)),
   diff: async () => ({ diff: DIFF, truncated: false }),
-  commit: async (_sessionId, message) => {
-    if (/fail/i.test(message)) return { ok: false, output: 'husky - pre-commit hook\n> eslint src\n\nsrc/webhooks/limit.ts\n  12:5  error  Unexpected console statement  no-console\n\n1 problem (1 error, 0 warnings)\nhusky - pre-commit script failed (code 1)' };
+  commit: async (_sessionId, message, staged) => {
+    // Says what it was asked for, for the smoke step.
+    if (/fail/i.test(message)) return { ok: false, output: `git commit (${staged ? 'only what is staged' : 'every change'})\n` + 'husky - pre-commit hook\n> eslint src\n\nsrc/webhooks/limit.ts\n  12:5  error  Unexpected console statement  no-console\n\n1 problem (1 error, 0 warnings)\nhusky - pre-commit script failed (code 1)' };
     committed = true;
     return { ok: true, sha: '9b8e7d2c4f1a6b3e5d7c9a0b1c2d3e4f5a6b7c8d' };
   },

@@ -220,13 +220,15 @@ describe('engine over a MessagePort', () => {
     git('add', '.');
     git('commit', '-qm', 'First');
     writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
-    const host = connect({ remote: testRemote(), source: () => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] }) });
+    const trashed: string[][] = [];
+    const trashScopes: TrashScope[] = [];
+    const host = connect({ trashed, trashScopes, remote: testRemote(), path: process.env.PATH, source: () => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] }) });
     const mine = connect({ remote: testRemote() });
     await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
     await until(async () => (await host.client.call('sessions.list', {})).sessions.length === 1, WAIT);
     const { id } = await pairEngines(host, mine);
     await host.client.call('remote.setAccess', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, access: 'full' });
-    const call = (method: 'changes.get' | 'changes.revert', params: Record<string, unknown> = {}) => mine.client.call('computers.call', { computerId: id, method, params: { sessionId: SESSION_ID, ...params } as never });
+    const call = (method: 'changes.get' | 'changes.stage' | 'changes.revert' | 'changes.commit', params: Record<string, unknown> = {}) => mine.client.call('computers.call', { computerId: id, method, params: { sessionId: SESSION_ID, ...params } as never });
     const { files } = (await call('changes.get')) as unknown as { files: Array<{ path: string; additions: number; deletions: number }> };
     expect(files).toMatchObject([{ path: 'a.txt', additions: 1, deletions: 0 }]);
     // An editor saves, within the second a list is kept.
@@ -236,6 +238,20 @@ describe('engine over a MessagePort', () => {
     expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
     await call('changes.revert', { files: [{ ...seen[0]!, additions: 2 }] });
     expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\n');
+
+    // Lines taken out since count as much as lines added.
+    writeFileSync(join(repo, 'a.txt'), '');
+    await expect(call('changes.revert', { files: [{ path: 'a.txt', additions: 0, deletions: 0 }] })).rejects.toMatchObject({ code: 'CHANGED' });
+    // A new file goes to the Trash there, never away.
+    writeFileSync(join(repo, 'new.txt'), 'new\n');
+    await call('changes.revert', { files: [{ path: 'new.txt', additions: 1, deletions: 0 }] });
+    expect([trashed, trashScopes]).toEqual([[[join(realpathSync(repo), 'new.txt')]], [{ repoRoot: realpathSync(repo) }]]);
+    // Commit takes only what is staged, when the window saw that.
+    git('config', 'user.name', 'T');
+    git('config', 'user.email', 't@example.com');
+    await call('changes.stage', { paths: ['new.txt'], staged: true });
+    await call('changes.commit', { message: 'Only new', staged: true });
+    expect(String(git('show', '--name-only', '--format=%s')).trim().split(/\n+/)).toEqual(['Only new', 'new.txt']);
   }, 120_000);
 
   it('uses a terminal of a session on another computer through the windows’ own requests (#551)', async () => {
