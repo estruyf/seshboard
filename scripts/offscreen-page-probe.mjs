@@ -59,7 +59,7 @@ async function probe(win, place, awake) {
     page.style.cssText = 'position: fixed; top: 0; width: 800px; height: 600px; background: white; ${PLACES[place]}';
     document.body.append(page);
   }`);
-  const page = await created;
+  const page = await within(created, 5_000);
   await within(new Promise((resolve) => page.once('did-finish-load', resolve)), 5_000);
   // As the app does for a page an agent works in (agentPages.ts).
   win.webContents.setBackgroundThrottling(awake !== 'window');
@@ -77,11 +77,13 @@ async function probe(win, place, awake) {
   });
 
   // A page that stands still: one picture of it. It sets no background, which a stream draws black unless told otherwise.
+  // Only before the page is first drawn, so a slow computer can still say black here. That is no failure.
   await cdp('Emulation.setDefaultBackgroundColorOverride', { color: { r: 255, g: 255, b: 255, a: 1 } });
   const start = Date.now();
-  await within(cdp('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: 1280, maxHeight: 1280 }), 1_500).catch(() => {});
+  // Said apart from "none": a stream that didn't start is not a page that isn't drawn.
+  const refused = await within(cdp('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: 1280, maxHeight: 1280 }), 1_500).then(() => null, (error) => error.message);
   const drawn = (await until(() => frames.length, 3_000)) !== null;
-  const first = drawn ? `${colourOf(frames[0])} ${Date.now() - start}ms` : 'none';
+  const first = drawn ? `${colourOf(frames[0])} ${Date.now() - start}ms` : (refused ?? 'none');
 
   // Whether the pages of a slow start go on at full speed after it.
   if (drawn && Date.now() - start > 200) await wait(1_000);
@@ -111,7 +113,9 @@ async function probe(win, place, awake) {
   for (const type of ['keyDown', 'char', 'keyUp']) page.sendInputEvent({ type, keyCode: 'a' });
   await wait(80);
   const [clicked, typed] = await js("[clicks === 1, document.querySelector('input').value === 'a']");
-  return { place, awake, first, stream, delays: delays.join(','), single, clicked, typed, tookFocus: win.isFocused() };
+  // "visible" while the window isn't awake: Chromium doesn't slow it, so the case says nothing about a slowed one.
+  const host = await win.webContents.executeJavaScript('document.visibilityState');
+  return { place, awake, host, first, stream, delays: delays.join(','), single, clicked, typed, tookFocus: win.isFocused() };
 }
 
 async function main() {

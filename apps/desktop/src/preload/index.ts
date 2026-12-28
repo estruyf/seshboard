@@ -238,6 +238,7 @@ const bridge: SeshboardBridge = {
   setAddressFocus: (focused) => ipcRenderer.send(IpcChannel.webPreviewAddressFocus, focused === true),
   keysToWindow: (contentsId) => ipcRenderer.send(IpcChannel.webPreviewKeysToWindow, typeof contentsId === 'number' ? contentsId : null),
   markSessionPage: (contentsId) => ipcRenderer.send(IpcChannel.webPreviewSessionPage, contentsId),
+  setPageOnScreen: (contentsId, onScreen) => ipcRenderer.send(IpcChannel.webPreviewOnScreen, contentsId, onScreen === true),
   pickElement: (contentsId) => ipcRenderer.invoke(IpcChannel.webPreviewPickElement, contentsId) as Promise<PickedElement | null>,
   cancelPick: (contentsId) => ipcRenderer.send(IpcChannel.webPreviewCancelPick, contentsId),
   pageNavigation: (contentsId) => ipcRenderer.invoke(IpcChannel.webPreviewNavigation, contentsId) as Promise<PageNavigation | null>,

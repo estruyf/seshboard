@@ -183,6 +183,8 @@ class PreviewPage {
       const id = this.contentsId();
       const owner = this.tab()?.owner;
       if (id && owner && owner !== BROWSER_OWNER) window.seshboard?.markSessionPage(id);
+      // Placed before it had an id: main hears it now.
+      this.tellPlaced();
       // The tab's zoom and mute, on each new document: Chromium keeps zoom per site, the tab keeps its own.
       this.applyTab();
     });
@@ -398,6 +400,15 @@ class PreviewPage {
     placePages();
   }
 
+  /** What main knows of `placed`: it refuses full screen to a page out of sight. */
+  private told = false;
+  private tellPlaced() {
+    const id = this.placed === this.told ? null : this.contentsId();
+    if (id === null) return;
+    this.told = this.placed;
+    window.seshboard?.setPageOnScreen(id, this.placed);
+  }
+
   /** Over `rect`, or with null out of sight: parked off screen, or in the window but too faint to see (`draw`). */
   place(rect: DOMRect | null) {
     this.placed = rect !== null;
@@ -406,6 +417,9 @@ class PreviewPage {
     if (this.element.hasAttribute('data-web-preview-faint') !== faint) this.element.toggleAttribute('data-web-preview-faint', faint);
     const style = this.element.style;
     if (style.left !== next.left || style.top !== next.top || style.width !== next.width || style.height !== next.height) Object.assign(style, next);
+    this.tellPlaced();
+    // In full screen a page covers the whole window, also one out of sight: it leaves it as it goes there.
+    if (!rect && document.fullscreenElement === this.element) void document.exitFullscreen().catch(() => {});
   }
 
   /** While the panel is resized: the page would take the pointer as it crosses it. */

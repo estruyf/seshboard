@@ -215,7 +215,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       // A click or type names its element by ref: the card says which one, in the page's own words.
       const ref = typeof args.ref === 'string' ? args.ref : null;
       const page = ref && where.contentsId !== null ? pageOf(win, where.contentsId) : null;
-      const name = page ? ((await page.executeJavaScript(nameScript(ref!), true).catch(() => null)) as string | null) : null;
+      const name = page ? ((await page.executeJavaScript(nameScript(ref!)).catch(() => null)) as string | null) : null;
       return { text: '', url: where.url, profileId: where.profileId ?? null, target: name };
     }
 
@@ -258,12 +258,12 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
 
     switch (tool) {
       case 'snapshot': {
-        const snapshot = (await page.executeJavaScript(SNAPSHOT_SCRIPT, true)) as { title: string; url: string; lines: string[]; truncated: boolean };
+        const snapshot = (await page.executeJavaScript(SNAPSHOT_SCRIPT)) as { title: string; url: string; lines: string[]; truncated: boolean };
         return { text: snapshotText(snapshot), url: page.getURL() };
       }
       case 'click': {
         const ref = String(args.ref ?? '');
-        const spot = (await page.executeJavaScript(locateScript(ref), true)) as { x: number; y: number; name: string; covered: boolean } | null;
+        const spot = (await page.executeJavaScript(locateScript(ref))) as { x: number; y: number; name: string; covered: boolean } | null;
         if (!spot) return fail(`No element ${ref} on the page now. Take a new snapshot.`);
         const before = page.getURL();
         // Input events are in the page's own pixels, which its zoom scales.
@@ -280,7 +280,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       case 'type': {
         const ref = String(args.ref ?? '');
         const text = String(args.text ?? '');
-        if (!(await page.executeJavaScript(focusScript(ref), true))) return fail(`No element ${ref} on the page now. Take a new snapshot.`);
+        if (!(await page.executeJavaScript(focusScript(ref)))) return fail(`No element ${ref} on the page now. Take a new snapshot.`);
         const before = page.getURL();
         if (text) await page.insertText(text);
         else for (const event of keyEvents('Backspace')!) page.sendInputEvent(event);
@@ -326,7 +326,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       case 'console':
         return { text: consoleText(consoles.get(page.id) ?? []), url: page.getURL() };
       case 'read': {
-        const read = (await page.executeJavaScript(READ_SCRIPT, true)) as { title: string; url: string; kind: string; text: string };
+        const read = (await page.executeJavaScript(READ_SCRIPT)) as { title: string; url: string; kind: string; text: string };
         return { text: readText(read, args.offset), url: page.getURL() };
       }
       case 'evaluate': {
@@ -342,6 +342,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         }
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timeout = new Promise<EvaluateResult>((resolve) => (timer = setTimeout(() => resolve({ kind: 'timeout', text: '' }), EVALUATE_MS)));
+        // `true` counts as a click in the page. Only the agent's own script gets it, never a tool that reads.
         const ran = page.executeJavaScript(evaluateSource(script), true).then(
           (value) => value as EvaluateResult,
           (error: Error) => ({ kind: 'error' as const, text: error?.message ?? String(error) }),
