@@ -43,7 +43,7 @@ import {
   type TranscriptMessage,
   writeStub,
 } from '@seshboard/protocol';
-import { defaultWork, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
+import { defaultWork, type AgentPageLine, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, type RemoteStatus, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges, revert, stage, worktreeStatus } from '../git/gitChanges.ts';
 import { FileIndex } from '../system/files.ts';
@@ -126,7 +126,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; filesRead?: () => void; gitAsked?: (method: string) => unknown; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; filesRead?: () => void; gitAsked?: (method: string) => unknown; nextPage?: () => Promise<{ at: number; line: AgentPageLine }>; statuses?: RemoteStatus[]; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -374,6 +374,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     // One picture, then nothing changes.
     nextAgentPage: async (_id, after) => {
+      if (options.nextPage) return options.nextPage();
       if (after) await new Promise((r) => setTimeout(r, 20));
       return { at: 1, line: { page: { data: 'anBn', url: 'https://portal.example/apps' } } };
     },
@@ -408,7 +409,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       pushPreview: async () => ({ message: 'Add the toggle', files: 2, branch: 'worktree-toggle', base: 'main', problem: null }),
       write: async (runId, text) => (calls.push(`write ${runId} ${text}`), { sessionId: 'adopted' }),
     },
-    onStatus: () => {},
+    onStatus: (status) => void options.statuses?.push(status),
     onFromDevice: (event) => void fromDevice.push(event),
     log: () => {},
     findTool: () => (options.tools === false ? null : '/fake/cloudflared'),
@@ -1088,6 +1089,43 @@ describe('Remote hub', () => {
     await until(() => lines.some((l) => (l as { stopped?: null }).stopped === null));
     here.pages.end(id);
     await until(() => hub.status().watching!.length === 0);
+  });
+
+  it('ends only that computer’s live page at once when it is turned off, though nothing changes there, and lets no picture out after (#551)', async () => {
+    const statuses: RemoteStatus[] = [];
+    const asked: Array<(next: { at: number; line: AgentPageLine }) => void> = [];
+    const { hub, port, on } = await setup({ statuses, nextPage: () => new Promise((resolve) => asked.push(resolve)) });
+    await on();
+    const one = await pairComputerHere(hub, port);
+    const two = await pairComputerHere(hub, port);
+    two.device = hub.status().devices.find((d) => d.id !== one.device)!.id;
+    const lines: unknown[] = [];
+    const watch = ({ here, id }: typeof one) => here.pages.watch(`remote:${id}:${SESSION}`, { emit: (_name, payload) => void lines.push((payload as { line: unknown }).line), onDispose: () => {} });
+    // What the windows here hear, not what they would get on asking.
+    const signs = () => statuses.at(-1)!.watching;
+    for (const each of [one, two]) {
+      hub.setAccess(each.device, 'full');
+      hub.setBrowser(each.device, true);
+    }
+    const sign = { sessionId: SESSION, name: 'MacBook Air' };
+    // Two windows of one computer are one name.
+    watch(one);
+    watch(one);
+    await until(() => asked.length === 2 && signs()?.length === 1);
+    watch(two);
+    await until(() => asked.length === 3);
+    expect(signs()).toEqual([sign, sign]);
+
+    hub.setBrowser(one.device, false);
+    await until(() => signs()?.length === 1);
+    await until(() => lines.some((l) => /pages its agents open/.test((l as { stopped?: string }).stopped ?? '')));
+    expect(hub.status().watching).toEqual([sign]);
+
+    // Taken away while a picture is made, before anything else ends the stream.
+    hub.devices.setBrowser(two.device, false);
+    asked[2]!({ at: 1, line: { page: { data: 'anBn', url: '' } } });
+    await until(() => signs()?.length === 0);
+    expect(lines.filter((l) => 'page' in (l as object))).toEqual([]);
   });
 
   it('forwards a session’s dev servers to a computer with Full access, page and WebSocket, until it loses it (#551)', async () => {

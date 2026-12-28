@@ -6988,12 +6988,16 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   await click(`${view} [data-toggle-agent-page]`);
   const agentPage = `${view} [data-agent-page-panel]`;
   const drawn = `document.querySelector('${agentPage} [data-agent-page-picture]')?.naturalWidth > 0`;
-  if (!(await waitInPage(win, `${drawn} && document.querySelector('${agentPage} header').innerText.includes('Smoke Mac')`, 5_000))) return `the agent's page there shows no picture (${await js(`document.querySelector('${agentPage}')?.innerText ?? 'no panel'`)})`;
+  if (!(await waitInPage(win, `${drawn} && document.querySelector('${agentPage} header').innerText.includes('Smoke Mac') && document.querySelector('${agentPage} [data-agent-page-stopped]') && document.querySelector('${agentPage} [data-agent-page-refresh]')`, 5_000))) return `the agent's page there shows no picture, not why it is not live, or no Refresh (${await js(`document.querySelector('${agentPage}')?.innerText ?? 'no panel'`)})`;
   if (await js(`Boolean(document.querySelector('${view} [data-web-preview]'))`)) return 'the agent\'s page opened the session\'s own browser too';
-  if (!(await js(`Boolean(document.querySelector('${agentPage} [data-agent-page-stopped]') && document.querySelector('${agentPage} [data-agent-page-refresh]'))`))) return 'the agent\'s page does not say why it is not live, or has no Refresh then';
   await shot(win, 'computers-agent-page-stopped.png');
   if (!(await waitInPage(win, `document.querySelector('${agentPage}').dataset.agentPagePanel === 'live' && !document.querySelector('${agentPage} [data-agent-page-refresh], ${agentPage} [data-agent-page-stopped]') && ${drawn}`, 8_000))) return `the agent's page did not go live (${await js(`document.querySelector('${agentPage}').innerText`)})`;
   await shot(win, 'computers-agent-page.png');
+  // Out of sight it watches nothing.
+  win.webContents.send(IpcChannel.windowShown, false);
+  const paused = await waitInPage(win, `document.querySelector('${agentPage}').dataset.agentPagePanel !== 'live'`, 3_000);
+  win.webContents.send(IpcChannel.windowShown, true);
+  if (!paused) return 'the agent\'s page stayed live in a window nobody can see';
   await click(`${agentPage} [data-agent-page-close]`);
   if (!(await waitInPage(win, `!document.querySelector('${agentPage}')`, 3_000))) return 'the agent\'s page did not close';
 

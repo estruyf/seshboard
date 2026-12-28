@@ -63,7 +63,8 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
     const off = client.on('computers.page', ({ line, ...of }) => {
       if (of.computerId !== computerId || of.sessionId !== sessionId) return;
       if ('page' in line) {
-        pictured.current = coming.current = true;
+        coming.current = true;
+        if (line.page) pictured.current = true;
         setLive('on');
         setError(null);
         setShown({ page: line.page && { src: `data:image/jpeg;base64,${line.page.data}`, url: line.page.url }, at: Date.now() });

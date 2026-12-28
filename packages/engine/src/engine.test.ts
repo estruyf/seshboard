@@ -3213,8 +3213,12 @@ describe('a session whose folder was removed', () => {
       source,
       browser: async (request) => {
         asked.push(request);
-        // Live: a picture, then the reason there is none.
-        if (typeof request.watch === 'object') return request.watch.after ? (await new Promise((r) => setTimeout(r, 20)), { text: 'No Seshboard window is open there.', error: true, frame: 2 }) : { ...answer, frame: 1 };
+        // Live: a picture, then no page, then the reason there is none.
+        if (typeof request.watch === 'object') {
+          const frame = Math.min(request.watch.after + 1, 3);
+          if (frame > 1) await new Promise((r) => setTimeout(r, 20));
+          return [{ ...answer, frame }, { text: '', frame }, { text: 'No Seshboard window is open there.', error: true, frame }][frame - 1]!;
+        }
         return answer;
       },
     });
@@ -3239,9 +3243,9 @@ describe('a session whose folder was removed', () => {
     const heard: unknown[] = [];
     mine.client.on('computers.page', (event) => heard.push(event));
     await mine.client.call('computers.watchPage', { computerId, sessionId: SESSION_ID });
-    await until(async () => heard.length === 2, WAIT);
+    await until(async () => heard.length === 3, WAIT);
     const of = (line: unknown) => ({ computerId, sessionId: SESSION_ID, line });
-    expect(heard).toEqual([of({ page: { data: 'anBn', url: 'https://portal.example/apps' } }), of({ stopped: 'No Seshboard window is open there.' })]);
+    expect(heard).toEqual([of({ page: { data: 'anBn', url: 'https://portal.example/apps' } }), of({ page: null }), of({ stopped: 'No Seshboard window is open there.' })]);
     expect((await host.client.call('remote.status', {})).watching).toHaveLength(1);
     await mine.client.call('computers.unwatchPage', { computerId, sessionId: SESSION_ID });
     await until(async () => !(await host.client.call('remote.status', {})).watching?.length, WAIT);

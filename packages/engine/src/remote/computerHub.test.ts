@@ -407,15 +407,17 @@ describe('Other computers', () => {
     expect(away.computers[0]!.access).toBeNull();
   });
 
-  it('lets the terminals that wait try at once when it has Full access, not before (#551)', async () => {
+  it('lets the terminals and pages that wait try at once when it has Full access, not before (#551)', async () => {
     const b = await otherComputer();
     const a = thisComputer();
     const retry = vi.spyOn(a.hub.terminals, 'retry');
+    const pages = vi.spyOn(a.hub.pages, 'retry');
     b.answerAccess(() => ({ access: 'full' }));
     b.answerNext(true);
     await a.hub.add(b.pairLink());
     const { computers } = await a.until((s) => s.computers[0]?.access === 'full');
     expect(retry.mock.calls).toEqual([[computers[0]!.id]]);
+    expect(pages.mock.calls).toEqual(retry.mock.calls);
     b.server.each((rpc) => rpc.emit('access.changed', { access: 'sessions' }));
     await a.until((s) => s.computers[0]?.access === 'sessions');
     expect(retry).toHaveBeenCalledTimes(1);
