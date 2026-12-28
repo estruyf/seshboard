@@ -1241,7 +1241,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'dock-right', title: 'Dock terminal right', group: 'terminal', icon: PanelRight, keywords: 'side', when: (ctx) => terminalOpen(ctx) && ctx.terminal.dock === 'bottom', run: (api) => api.dockTerminal('right') },
   { id: 'dock-below', title: 'Dock terminal below', group: 'terminal', icon: PanelBottom, keywords: 'bottom', when: (ctx) => terminalOpen(ctx) && ctx.terminal.dock === 'right', run: (api) => api.dockTerminal('bottom') },
   { id: 'stop-action', title: 'Stop action', group: 'terminal', shortcut: keysFor('terminal.stop-action'), icon: Square, keywords: 'kill command', when: (ctx) => terminalOpen(ctx) && !!ctx.terminal.action?.running, run: (api) => api.stopAction() },
-  { id: 'restart-action', title: 'Restart action', group: 'terminal', icon: RotateCcw, keywords: 'run again', when: (ctx) => terminalOpen(ctx) && ctx.terminal.action !== null && ctx.connected, run: (api) => api.restartAction() },
+  { id: 'restart-action', title: 'Restart action', group: 'terminal', icon: RotateCcw, keywords: 'run again', when: (ctx) => terminalOpen(ctx) && !!ctx.terminal.action?.restarts && ctx.connected, run: (api) => api.restartAction() },
 
   // Split view
   { id: 'focus-other-pane', title: 'Focus next pane', group: 'panes', icon: ArrowLeftRight, keywords: 'split switch other tile', when: panes, run: (api) => api.focusNextPane() },

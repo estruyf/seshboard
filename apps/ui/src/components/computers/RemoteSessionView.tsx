@@ -688,7 +688,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     } else if (matches(event, 'web.toggle') && railAvailable.web) {
       event.preventDefault();
       toggleWebHere();
-    } else if (!terminalAvailable && matches(event, 'terminal.toggle')) {
+    } else if (!terminalAvailable && (matches(event, 'terminal.toggle') || matches(event, 'terminal.maximize'))) {
       event.preventDefault();
       if (companion) toast('No terminal in a companion’s chat', { icon: 'computer', body: `Open it in a session of the project, on ${name}.`, data: { 'data-terminal-there': true } });
       else toast(`The terminal is on ${name}`, { icon: 'computer', body: whyNoTerminal(computer), data: { 'data-terminal-there': true } });

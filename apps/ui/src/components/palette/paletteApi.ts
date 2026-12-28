@@ -410,6 +410,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     dockTerminal: (dock) => {
       useTerminals.getState().setDock(dock);
       useTerminals.getState().setMaximized(owner, false);
+      useTerminals.getState().giveKeys(owner);
     },
     stopAction: () => {
       const terminal = activeTerminal();
