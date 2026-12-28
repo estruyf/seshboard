@@ -148,6 +148,8 @@ export function runPhoneDrawerStep(): Promise<string> {
   return onPhone(async (js, win) => {
     await js("document.querySelector('[data-remote-menu-button]').click()");
     if (!(await waitInPage(win, "document.querySelector('[data-remote-drawer=\"open\"] [data-remote-drawer-panel]')", 3_000))) return 'the menu button did not open the drawer';
+    // The phone is connected a moment before the computer's list is there. The demo has a working session: it is under Working.
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-drawer-panel] [data-remote-group=\"working\"] [data-remote-session-status=\"working\"]')", 5_000))) return 'the drawer has no Working group with the working session';
     const drawer = (await js(`(() => {
       const panel = document.querySelector('[data-remote-drawer-panel]');
       const bottom = panel.getBoundingClientRect().bottom;
@@ -160,18 +162,16 @@ export function runPhoneDrawerStep(): Promise<string> {
         search: Boolean(panel.querySelector('[data-remote-search]')),
         settings: settings ? Math.round(bottom - settings.getBoundingClientRect().bottom) : null,
         computer: computer ? computer.innerText.replace(/\\s+/g, ' ') : null,
-        // The demo has a working session: it is under Working, never in Recent.
-        working: panel.querySelectorAll('[data-remote-group="working"] [data-remote-session-status="working"]').length,
+        // What works or waits has its own group, never Recent.
         activeInRecent: panel.querySelectorAll('[data-remote-group="recent"] :is([data-remote-session-status="working"], [data-remote-session-status="needs-you"])').length,
         nearBottom: computer ? bottom - computer.getBoundingClientRect().bottom < 60 : false,
         // Triggers, Done and Settings side by side: one row, each an icon over its short name.
         pages: [...panel.querySelectorAll('[data-remote-drawer-automation], [data-remote-drawer-done], [data-remote-drawer-settings]')].map((b) => ({ top: Math.round(b.getBoundingClientRect().top), icon: Boolean(b.querySelector('svg')), text: b.innerText.trim() })),
       };
-    })()`)) as { label: string; icon: boolean; search: boolean; settings: number | null; computer: string | null; working: number; activeInRecent: number; nearBottom: boolean; pages: Array<{ top: number; icon: boolean; text: string }> };
+    })()`)) as { label: string; icon: boolean; search: boolean; settings: number | null; computer: string | null; activeInRecent: number; nearBottom: boolean; pages: Array<{ top: number; icon: boolean; text: string }> };
     if (drawer.label !== 'Menu') return `the drawer is labelled "${drawer.label}", not "Menu"`;
     if (drawer.icon) return 'the drawer still shows the app icon';
     if (!drawer.search) return 'the drawer has no search';
-    if (!drawer.working) return 'the drawer has no Working group with the working session';
     if (drawer.activeInRecent) return `${drawer.activeInRecent} working or waiting sessions are in Recent`;
     if (drawer.settings === null) return 'the drawer has no Settings button';
     if (new Set(drawer.pages.map((p) => p.top)).size !== 1) return `the drawer's pages are not in one row: ${JSON.stringify(drawer.pages)}`;
@@ -1725,7 +1725,8 @@ export function runPhoneProviderStep(): Promise<string> {
 
 /**
  * Highlights in replies on a phone (#535): the made-up finished reply (`SESHBOARD_DEMO_VISUAL`) draws its blocks with
- * their titles and bars, no `[!…]` marker, one nobody defined as a plain note, and the Decision's options as a list.
+ * their icons, titles and bars, no `[!…]` marker, one nobody defined as a plain note, What I changed with its file count
+ * and the Decision's options as buttons. A tap on one sends it as your reply, once, and the options are a list again.
  */
 export function runPhoneHighlightsStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
   return onPhone(async (js, win) => {
@@ -1740,17 +1741,31 @@ export function runPhoneHighlightsStep(shotBoth: (win: BrowserWindow, name: stri
       for (const [kind, title] of Object.entries(titles)) {
         const el = v.querySelector('[data-alert=' + kind + ']');
         if (!el) return 'no ' + kind + ' block';
-        if (el.querySelector('[data-alert-title]')?.innerText.trim() !== title) return kind + ' is titled ' + JSON.stringify(el.querySelector('[data-alert-title]')?.innerText);
+        const name = el.querySelector('[data-alert-title] > span')?.innerText.trim();
+        if (name !== title) return kind + ' is titled ' + JSON.stringify(name);
+        if (!el.querySelector('[data-alert-title] svg')) return kind + ' has no icon';
         if (parseFloat(getComputedStyle(el).borderLeftWidth) < 3) return kind + ' has no bar';
       }
       if (v.innerText.includes('[!')) return 'a marker shows';
-      if (v.querySelector('[data-alert=decision]').querySelectorAll('li').length !== 2) return 'the Decision has no list of 2 options';
+      if (v.querySelector('[data-alert=changed] [data-alert-files]')?.innerText !== '1 file') return 'What I changed does not count its 1 file';
+      const options = [...v.querySelectorAll('[data-alert=decision] [data-decision-option]')].map((b) => b.innerText.trim());
+      if (JSON.stringify(options) !== JSON.stringify(['1 · In memory', '2 · In Redis'])) return 'the Decision has the buttons ' + JSON.stringify(options);
+      if (v.querySelector('[data-alert=decision] li')) return 'the options are a list too';
       if (v.scrollWidth > v.clientWidth + 1) return 'the reply is wider than the phone';
       return null;
     })()`)) as string | null;
     if (wrong) return wrong;
     await js(`${view}.querySelector('[data-alert=changed]')?.scrollIntoView({ block: 'start' })`);
     await shotBoth(win, 'phone-highlights');
-    return 'ok: What I changed, Deleted, Perf and Decision with their titles and bars, no marker, the options as a list';
+    // Twice in a row, as an impatient finger does: one reply.
+    await js(`(() => { const option = ${view}.querySelector('[data-decision-option="2"]'); option.click(); option.click(); })()`);
+    const replies = `[...${view}.querySelectorAll('[data-remote-item]')].filter((el) => el.innerText.trim().startsWith('In Redis')).length`;
+    if (!(await waitInPage(win, `${replies} > 0`, 5_000))) return 'a tap on In Redis sent nothing';
+    if (!(await waitInPage(win, `!${view}.querySelector('[data-decision-option]') && ${view}.querySelectorAll('[data-alert=decision] li').length === 2`, 5_000))) return 'the answered Decision is not a list again';
+    // A second reply would come a moment later.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const sent = Number(await js(replies));
+    if (sent !== 1) return `two taps sent ${sent} replies`;
+    return 'ok: What I changed (1 file), Deleted, Perf and Decision with their icons, titles and bars, no marker; two taps on In Redis sent it once, and the options are a list again';
   });
 }

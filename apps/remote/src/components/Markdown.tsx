@@ -1,8 +1,10 @@
 import { Fragment, memo, useContext, useMemo, useState, type ReactNode } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { ArrowRight, Check, Copy, FileText, Info, Lightbulb, MessageSquareWarning, OctagonAlert, Split, Trash2, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { changedFiles, lastDecisionAt, optionsAt } from '../lib/highlights.ts';
 import { parseMarkdown, type Block, type Inline } from '../lib/markdown.ts';
 import { healMarkdown, splitBlocks } from '../lib/streamingMarkdown.ts';
-import { BUILT_IN_HIGHLIGHTS, fallbackHighlight, highlightFor, namedJobs, withoutSkimMarks, type HighlightColour } from '@seshboard/protocol/remote-client';
+import { BUILT_IN_HIGHLIGHTS, fallbackHighlight, highlightFor, namedJobs, withoutSkimMarks, type HighlightColour, type HighlightIcon } from '@seshboard/protocol/remote-client';
+import { DecisionButtons, DecisionContext } from './DecisionScope.tsx';
 import { FileOpenerContext, pathFrom, useOpens } from './fileOpener.ts';
 import { ReplyImage } from './ReplyImage.tsx';
 import { SessionNamesContext } from './sessionNames.ts';
@@ -43,10 +45,11 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({ text }: { tex
 const Blocks = memo(function Blocks({ text }: { text: string }) {
   const asks = Boolean(useContext(FileOpenerContext)?.resolver);
   const blocks = useMemo(() => parseMarkdown(text, { asks }), [text, asks]);
-  return blocks.map((block, i) => <BlockView key={i} block={block} />);
+  const last = lastDecisionAt(blocks);
+  return blocks.map((block, i) => <BlockView key={i} block={block} last={i === last} />);
 });
 
-function BlockView({ block }: { block: Block }) {
+function BlockView({ block, last = false }: { block: Block; /** The reply's last Decision. */ last?: boolean }) {
   switch (block.type) {
     case 'heading': {
       const size = block.depth <= 2 ? 'text-title' : 'text-body';
@@ -100,7 +103,7 @@ function BlockView({ block }: { block: Block }) {
     case 'quote':
       return <blockquote className="flex flex-col gap-2 border-l-2 border-edge pl-3 text-muted">{block.children.map((b, i) => <BlockView key={i} block={b} />)}</blockquote>;
     case 'alert':
-      return <AlertView token={block.token}>{block.children.map((b, i) => <BlockView key={i} block={b} />)}</AlertView>;
+      return <AlertView token={block.token} blocks={block.children} last={last} />;
     case 'rule':
       return <hr className="border-border" />;
   }
@@ -117,15 +120,35 @@ const ALERT_TONE: Record<HighlightColour, string> = {
   muted: 'border-faint/60 bg-text/5 [&>[data-alert-title]]:text-text',
 };
 
+/** The icons of the built-in blocks, as on the computer. */
+const ALERT_ICON: Partial<Record<HighlightIcon, LucideIcon>> = {
+  info: Info,
+  lightbulb: Lightbulb,
+  message: MessageSquareWarning,
+  triangle: TriangleAlert,
+  octagon: OctagonAlert,
+  trash: Trash2,
+  split: Split,
+  file: FileText,
+  arrow: ArrowRight,
+};
+
 /**
- * A block in a reply (GitHub's alerts, Highlights in replies): a coloured bar and its title, plain otherwise. The
- * phone knows the built-in blocks; one of your own, or one nobody knows, is a note under its own title.
+ * A block in a reply (GitHub's alerts, Highlights in replies): a coloured bar, its icon and its title. What I changed
+ * counts its files, and the options of the Decision a session waits on are buttons (`DecisionScope`). The phone knows
+ * the built-in blocks; one of your own, or one nobody knows, is a note under its own title.
  */
-function AlertView({ token, children }: { token: string; children: ReactNode }) {
+function AlertView({ token, blocks, last }: { token: string; blocks: readonly Block[]; last: boolean }) {
+  const decision = useContext(DecisionContext);
   const block = highlightFor(BUILT_IN_HIGHLIGHTS, token) ?? fallbackHighlight(token);
+  const Icon = ALERT_ICON[block.icon] ?? Info;
+  const answers = decision && last ? optionsAt(blocks, decision.options) : -1;
+  const files = block.token === 'CHANGED' ? changedFiles(blocks) : 0;
+  const children = blocks.map((b, i) => (decision && i === answers ? <DecisionButtons key={i} options={decision.options} send={decision.send} /> : <BlockView key={i} block={b} />));
   if (block.token === 'NEXT') {
     return (
       <div data-alert="next" className="flex gap-1.5 text-link [&_p]:inline">
+        <Icon className="mt-[0.2em] size-3.5 shrink-0" aria-hidden />
         <span className="shrink-0 font-semibold">Next:</span>
         <div className="min-w-0">{children}</div>
       </div>
@@ -133,7 +156,11 @@ function AlertView({ token, children }: { token: string; children: ReactNode }) 
   }
   return (
     <div data-alert={token.toLowerCase()} className={`flex flex-col gap-1.5 rounded-r-md border-l-4 py-1.5 pr-3 pl-3 ${ALERT_TONE[block.colour]}`}>
-      <p data-alert-title className="font-semibold">{block.name}</p>
+      <p data-alert-title className="flex items-center gap-1.5 font-semibold">
+        <Icon className="size-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1">{block.name}</span>
+        {files > 0 && <span className="text-meta font-normal text-muted tabular-nums" data-alert-files>{files === 1 ? '1 file' : `${files} files`}</span>}
+      </p>
       {children}
     </div>
   );

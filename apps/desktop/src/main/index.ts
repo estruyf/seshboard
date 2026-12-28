@@ -12032,10 +12032,36 @@ async function runDecisionAnswerStep(win: BrowserWindow): Promise<string> {
     await new Promise((resolve) => setTimeout(resolve, 400));
     if (sent().length !== count) return '3 typed in the message box answered the Decision';
     await setFieldValue(win, `[data-current-session="${standIn}"] [data-composer]`, '').catch(() => {});
-    return 'ok: the last Decision has 3 buttons and the older one is plain text; 2 sent "Move to v2", a click sent "Keep the old API" (bold left out), and 3 in the message box stayed text';
+    // Buttons you can't see, or in the pane that isn't active, don't take the key.
+    live();
+    if (!(await waitInPage(win, `${options}.length === 3 && !${options}[0].disabled`, 5_000))) return 'the buttons did not come back for the panes';
+    const ignores = async () => {
+      await js(`document.activeElement?.blur()`);
+      pressKey(win, '1');
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return sent().length === count;
+    };
+    // A style of the page, not of the row: the list may draw its rows again meanwhile.
+    const hidden = await win.webContents.insertCSS('[data-decision-scope] { display: none !important; }');
+    const quiet = await ignores().finally(() => win.webContents.removeInsertedCSS(hidden));
+    if (!quiet) return '1 answered a Decision that is hidden';
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]').dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true }))`);
+    if (!(await waitInPage(win, `document.querySelector('[data-pane-active="true"]')?.dataset.pane === '${smokeSessionId}' && ${options}.length === 3`, 5_000))) return 'no second pane beside the Decision';
+    // A window too small for two panes shows one, with the other inert: that is not the case meant here.
+    if (await js("!!document.querySelector('[data-split-fallback]')")) return 'the window is too small for two panes';
+    if (!(await ignores())) return "1 answered the Decision of the pane that isn't active";
+    await js(`document.querySelector('[data-pane="${smokeSessionId}"] [data-close-pane]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-split]') && !!${view}`, 3_000))) return 'the second pane did not close';
+    // Options a button can't show word for word stay a list: a number key has nothing to pick then.
+    const { record, say } = transcriptWriter();
+    engine.send({ type: 'smokeLive', sessionId: standIn, messages: [record('user', 'Which file goes?'), say('> [!DECISION]\n> Which file goes?\n> 1. Delete `__init__.py`\n> 2. Keep both')] });
+    if (!(await waitInPage(win, `[...${view}.querySelectorAll('[data-decision-scope]')].some((el) => el.innerText.includes('Delete __init__.py')) && ${options}.length === 0`, 5_000))) return 'options a button would change are not a plain list';
+    if (!(await ignores())) return `1 answered a Decision without buttons: ${JSON.stringify(sent().slice(count))}`;
+    return 'ok: the last Decision has 3 buttons and the older one is plain text; 2 sent "Move to v2", a click sent "Keep the old API" (bold left out), 3 in the message box stayed text, and 1 sent nothing for hidden buttons, for the pane that is not active and for options that stay a list';
   } finally {
     updatePreferences({ replyHighlights: was });
     host('closed');
+    await js(`document.querySelector('[data-pane="${standIn}"] [data-close-pane]')?.click()`);
     await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
     await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
     try {
@@ -23162,11 +23188,12 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: a call Seshboard stopped has a card that says what to do on the computer', () => runPhoneBlockedStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: what Claude answered while it worked is under your message, as text, and in Up next', () => runPhoneMidTurnReplyStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a compaction is one line with its summary behind a tap, not a message of yours', () => runPhoneCompactedStep(phoneBoth), { timeoutMs: 75_000 });
-  await step('remote app on a phone: highlights in a reply, with their titles and bars, an unknown one as a note', () => runPhoneHighlightsStep(phoneBoth), { timeoutMs: 75_000 });
   await step('remote app on a phone: a chart Claude drew shows in the conversation, cut off from the app', () => runPhoneVisualStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a path to a file Claude wrote and one of the project open in a sheet, and the images in the reply show', () => runPhoneFileStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: one tap on Send while typing sends, and the box keeps its focus', runPhoneSendTapStep, { timeoutMs: 75_000 });
+  // After the steps that need this session's suggested reply: its tap on an option answers, which takes that away.
+  await step('remote app on a phone: highlights in a reply, with their icons and titles, an unknown one as a note, and a tap answers the Decision', () => runPhoneHighlightsStep(phoneBoth), { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, a model picked in Options shows in the accent colour', runPhoneOptionsStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, Start is dim while empty and ready with a task', runPhoneStartStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session with a Copilot, Codex or Vibe profile, in its own models and modes', runPhoneProviderStep, { timeoutMs: 75_000 });

@@ -13,6 +13,7 @@ import { BlockedCard } from './BlockedCard.tsx';
 import { BoxFace, useDark } from './CompanionParts.tsx';
 import { PhoneQuote, SwipeToReply, textSelected } from './CompanionReplyParts.tsx';
 import type { Client } from './Connected.tsx';
+import { DecisionScope } from './DecisionScope.tsx';
 import { LinkedText } from './LinkedText.tsx';
 import { Markdown, StreamingMarkdown } from './Markdown.tsx';
 import { ItemView } from './MessageView.tsx';
@@ -176,7 +177,7 @@ function BubbleRow({ chat, row, jumpTo, held, onHold, opened, onToggle }: { chat
           <Face chat={chat} shown={row.face} />
           <div className="max-w-[85%] min-w-0">
             <TheirBubble {...press} tail={row.face} data-quote-source>
-              {item.kind === 'text' ? <Markdown text={item.text} /> : null}
+              {item.kind === 'text' ? <DecisionScope itemKey={item.key} text={item.text}><Markdown text={item.text} /></DecisionScope> : null}
             </TheirBubble>
           </div>
           {more}

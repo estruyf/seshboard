@@ -11,6 +11,8 @@ export interface DecisionKeyEvent {
   altKey: boolean;
   shiftKey: boolean;
   isComposing?: boolean;
+  /** The key is held down. */
+  repeat?: boolean;
   defaultPrevented?: boolean;
 }
 
@@ -19,7 +21,7 @@ export type DecisionKeyTarget = 'body' | 'text-field' | 'other';
 
 /** The option a key press picks (0-based), or null. */
 export function decisionKey(event: DecisionKeyEvent, target: DecisionKeyTarget, optionCount: number): number | null {
-  if (event.isComposing || event.defaultPrevented || target === 'text-field') return null;
+  if (event.isComposing || event.repeat || event.defaultPrevented || target === 'text-field') return null;
   if (!matches(event, 'decision.pick')) return null;
   const index = Number(event.key) - 1;
   return index >= 0 && index < optionCount ? index : null;
