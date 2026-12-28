@@ -1772,4 +1772,8 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE remote_devices ADD COLUMN browser INTEGER NOT NULL DEFAULT 0;
   `,
+  // v128: when that computer last saw such a page, for its row in Settings › Remote (#551). Null: never.
+  `
+  ALTER TABLE remote_devices ADD COLUMN page_seen_at INTEGER;
+  `,
 ];
