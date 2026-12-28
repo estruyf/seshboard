@@ -124,6 +124,7 @@ export const IpcChannel = {
   webPreviewResetPartition: "seshboard:web-preview-reset-partition",
   webPreviewKeysToWindow: "seshboard:web-preview-keys-to-window",
   webPreviewSessionPage: "seshboard:web-preview-session-page",
+  webPreviewOnScreen: "seshboard:web-preview-on-screen",
   webPreviewPickElement: "seshboard:web-preview-pick-element",
   webPreviewCancelPick: "seshboard:web-preview-cancel-pick",
   webPreviewNavigation: "seshboard:web-preview-navigation",
@@ -1845,6 +1846,8 @@ export interface SeshboardBridge {
    * and Add element to message.
    */
   markSessionPage(contentsId: number): void;
+  /** A browser page (`contentsId`) went over its panel, or out of sight: main refuses full screen to one out of sight. */
+  setPageOnScreen(contentsId: number, onScreen: boolean): void;
   /**
    * Pick an element on a session's page: the page outlines what is under the pointer until a click picks it (resolves
    * with it) or Escape, a navigation or `cancelPick` ends it (null).

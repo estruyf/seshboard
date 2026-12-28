@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateKeyPair, newPairingSecret, remoteLinkFragment, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import { computerId, currentComputer, pastedLink, reconnectDelay, startFrom, type Paired } from './link.ts';
-import { appendMessages, applyStream, applyUpdate, editLines, NOT_STREAMING, prependMessages, resultsByCall, toolSummary, visibleMessages } from './transcript.ts';
+import { applyStream, editLines, NOT_STREAMING, resultsByCall, toolSummary, visibleMessages } from './transcript.ts';
 
 const engine = generateKeyPair().publicKey;
 const paired: Paired = { deviceSecret: new Uint8Array(32), enginePublicKey: engine, address: 'https://old.trycloudflare.com', deviceId: 'd1', name: 'Phone', pairedAt: 1 };
@@ -58,13 +58,6 @@ describe('opening the remote app', () => {
 const msg = (uuid: string, blocks: RemoteMessage['blocks'] = [{ type: 'text', text: uuid }], parentToolUseId: string | null = null): RemoteMessage => ({ uuid, role: 'assistant', timestamp: 1, parentToolUseId, blocks });
 
 describe('the conversation on the phone', () => {
-  it('merges pages and updates, each message once', () => {
-    const ids = (list: RemoteMessage[]) => list.map((m) => m.uuid);
-    expect(ids(appendMessages([msg('a'), msg('b')], [msg('b'), msg('c')]))).toEqual(['a', 'b', 'c']);
-    expect(ids(prependMessages([msg('c')], [msg('a'), msg('c')]))).toEqual(['a', 'c']);
-    expect(ids(applyUpdate([msg('a')], { sessionId: 's', mode: 'replace', messages: [msg('z')] }))).toEqual(['z']);
-  });
-
   it('follows what Claude is writing', () => {
     const one = applyStream(NOT_STREAMING, { sessionId: 's', kind: 'text', text: 'Hel' });
     expect(applyStream(one, { sessionId: 's', kind: 'text', text: 'lo' })).toEqual({ kind: 'text', text: 'Hello' });

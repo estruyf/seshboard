@@ -59,6 +59,10 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 - **The git button and Create pull request only push the branch they show.** When another branch was checked out meanwhile, that one was pushed. Now nothing happens, and you see which branch it is on.
 - **⌘⌥F puts the keyboard in the search field at once.** When Files was closed or showed a file, Search in files opened without it, and you had to click the field first.
+- **A page in the browser no longer goes full screen while its panel is hidden.** It leaves full screen when you go to another view, and an agent that reads a page no longer counts as a click in it.
+- **A slow regular expression in Search in files no longer freezes Seshboard.** The search stops and asks for a simpler pattern.
+- **A very long conversation on another computer no longer drops the connection.** Opening one with thousands of messages, on a paired computer or your phone, disconnected and reconnected every few seconds. The newest messages now come first, and **Show earlier messages** has the rest. A small change in such a conversation is also sent as only that change. The computer the session runs on needs this version.
+- **A session on another computer opens at once when you go back to it.** You used to wait for the conversation each time. The last eight you had open now stay in the window and show right away, while what is new comes in.
 - **A device that stays connected for a month keeps its place in Paired devices.** **Settings › Remote** counts the 30 days from when it was last connected, not from when it connected.
 - **A long computer name no longer runs out of its row in the sidebar.** The name of the computer a session or project is on is cut to fit, so the name or branch beside it stays readable. On a session it makes room for the row's buttons under the pointer. Screen readers now say which computer it is.
 - **A session you started hears from it while it still works.** Its Session update no longer waits in Up next until its turn and background tasks end. Claude reads it at its next step, so a session that checks on another, or runs a dev server, gets the update.
