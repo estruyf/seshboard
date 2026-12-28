@@ -567,7 +567,7 @@ export const COMPANION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
   {
     name: 'message_session',
     title: 'Message a session',
-    description: `Sends a message to a session you started, to steer it or give it a follow-up. It reads it as an agent's message, not the user's. While it works, the message waits until its turn ends. It reports back when that turn ends, so send without wait and end your turn. ${CHAT_WAIT_HELP} ${RELAY_HELP}`,
+    description: `Sends a message to a session you started, to steer it or give it a follow-up. It reads it as an agent's message, not the user's. While it works, it reads the message at its next step. It reports back when that turn ends, so send without wait and end your turn. ${CHAT_WAIT_HELP} ${RELAY_HELP}`,
     inputSchema: { type: 'object', properties: { session: text('The session’s id, from start_session or list_sessions'), text: text('The message'), on_behalf_of_user: { type: 'boolean', description: RELAY_FLAG }, wait: { type: 'boolean', description: 'Wait until its turn ends and get its last reply. Leave out to send and go on.' }, timeout_minutes: { type: 'integer', minimum: 1, maximum: 60, description: 'With wait, how long to wait at most (10 by default)' }, user_asked: USER_ASKED }, required: ['session', 'text'], additionalProperties: false },
     annotations: { title: 'Message a session' },
   },

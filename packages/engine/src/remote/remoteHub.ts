@@ -429,7 +429,7 @@ export interface RemoteHubOptions {
   findSessions?(root: string, query: string | null, limit: number): Promise<Array<{ id: string; title: string; updatedAt: number }>>;
   /** A session's brief without its folder, as session linking writes it, for an agent on another computer (`session.brief`). */
   brief?(sessionId: string, label: string): Promise<string>;
-  /** Puts an agent's message in a session's Up next (`session.message`), as a message of its own, not a person's. */
+  /** Steers an agent's message into a session (`session.message`), as a message of its own, not a person's. */
   agentMessage?(sessionId: string, text: string): Promise<void>;
   /** The session an id went on as after /clear (itself when it didn't): an agent elsewhere still messages the id its link knows. */
   followedSession?(sessionId: string): string;

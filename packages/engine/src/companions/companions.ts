@@ -243,10 +243,11 @@ export interface CompanionsDeps {
   /** A project's sessions, newest first; with `query`, those whose conversation has it. */
   findSessions(projectRoot: string, query: string | null, limit: number): Promise<Array<{ id: string; title: string; updatedAt: number }>>;
   /**
-   * Sends to a session (its Up next while it works), with pictures when you sent some. Says whether it was queued and
+   * Sends to a session (its Up next while it works), with pictures when you sent some. `steer`: an agent's message, which
+   * Claude reads at its next step instead (`SessionHost.steer`). Says whether it was queued and
    * the message's id (its Up next entry's while queued); left out (tests, the smoke's stand-ins): sent at once.
    */
-  send(sessionId: string, text: string, attachments?: ImageAttachment[]): Promise<{ queued: boolean; id: string } | void>;
+  send(sessionId: string, text: string, attachments?: ImageAttachment[], mode?: 'queue' | 'steer'): Promise<{ queued: boolean; id: string } | void>;
   /** The asks sent from a session changed (`@Nova …`): all of them, oldest first. */
   asksChanged?(sessionId: string, asks: CompanionAsk[]): void;
   /** The replies sent from a companion's chat straight to its sessions changed (To the session). */
@@ -2879,13 +2880,13 @@ export class Companions {
     // Listening first: a session that is idle can start and end its turn before the send returns.
     const ended = wait ? this.waits.wait(sessionId, target.id, waitMs(args)) : null;
     try {
-      await this.deps.send(target.id, writeAgentMessage({ sessionId, title: companion.name, computer: null, text: body, ...(approval ? { approval } : {}) }));
+      await this.deps.send(target.id, writeAgentMessage({ sessionId, title: companion.name, computer: null, text: body, ...(approval ? { approval } : {}) }), [], 'steer');
     } catch (error) {
       this.waits.ended(sessionId, 'stopped', null);
       return fail(`Could not message "${target.title}": ${(error as Error).message}`);
     }
     this.limits.record(sessionId, target.id);
-    if (!ended) return { text: `Sent to "${target.title}". While it works, it reads the message when its turn ends.` };
+    if (!ended) return { text: `Sent to "${target.title}". While it works, it reads the message at its next step.` };
     return this.afterWait(target, await ended, args);
   }
 
@@ -3125,14 +3126,14 @@ export class Companions {
     if (wait && this.waits.deadlock(fromSessionId, target)) return fail(`${companion.name} is waiting for your reply. Finish your turn to answer it.`);
     const ended = wait ? this.waits.wait(fromSessionId, target, waitMs(args)) : null;
     try {
-      await this.deps.send(target, this.withRelayNote(target, message));
+      await this.deps.send(target, this.withRelayNote(target, message), [], 'steer');
       this.noteTurnStart(target, null, '');
     } catch (error) {
       this.waits.ended(fromSessionId, 'stopped', null);
       return fail(`Could not message ${companion.name}: ${(error as Error).message}`);
     }
     this.limits.record(fromSessionId, target);
-    if (!ended) return { text: `Sent to ${companion.name}. While it works, it reads the message when its turn ends.` };
+    if (!ended) return { text: `Sent to ${companion.name}. While it works, it reads the message at its next step.` };
     return this.afterWait({ id: target, title: companion.name }, await ended, args);
   }
 

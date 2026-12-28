@@ -37,7 +37,7 @@ function setup(overrides: Partial<CompanionsDeps> = {}, clock?: () => number) {
   const own: Array<{ folder: string; prompt: string; appendSystem: string }> = [];
   const started: Array<{ draft: LaterDraft; title: string }> = [];
   const asks: Array<{ sessionId: string; ask: SessionStartAsk }> = [];
-  const sent: Array<{ sessionId: string; text: string }> = [];
+  const sent: Array<{ sessionId: string; text: string; mode?: 'queue' | 'steer' }> = [];
   const queued: LaterDraft[] = [];
   const sessions = new Map<string, { projectRoot: string | null; title: string; profileId: string | null }>();
   const status = new Map<string, WorkerStatus>();
@@ -68,7 +68,7 @@ function setup(overrides: Partial<CompanionsDeps> = {}, clock?: () => number) {
     catchUp: () => null,
     brief: async (_from, id, label) => `brief of ${label} (${id})`,
     findSessions: async (root) => (root === APP.root ? [{ id: 'old-1', title: 'Old fix', updatedAt: 5 }] : root === SITE.root ? [{ id: 'old-2', title: 'Old page', updatedAt: 9 }] : [{ id: 'secret', title: 'Elsewhere', updatedAt: 99 }]),
-    send: async (sessionId, text) => void sent.push({ sessionId, text }),
+    send: async (sessionId, text, _attachments, mode) => void sent.push({ sessionId, text, ...(mode ? { mode } : {}) }),
     stub: (label, id) => `[link ${label} ${id}]`,
     askMessage: async (from, name, text) => (messageAsks.push({ from, name, text }), answer),
     sessionTool: async (_id, tool, args, acting) => (toolCalls.push({ tool, args, acting }), { text: `shared ${tool}${typeof args.text === 'string' ? ` ${args.text}` : ''}` }),
@@ -297,6 +297,7 @@ describe('Companions: tools', () => {
     expect((await companions.run(id, 'own-1', 'list_sessions', {})).text).toContain('- worker-1 "Fix": app, working');
     expect((await companions.run(id, 'own-1', 'message_session', { session: 'worker-1', text: 'Also the tests.' })).text).toContain('Sent to "Fix"');
     expect(parseAgentMessage(sent[0]!.text)).toMatchObject({ title: 'Nova', sessionId: 'own-1', text: 'Also the tests.' });
+    expect(sent[0]!.mode).toBe('steer');
     expect(await companions.run(id, 'own-1', 'message_session', { session: 'old-1', text: 'Hi' })).toMatchObject({ error: true });
     companions.turnEnded('worker-1', 'clean', card('finished', ['Fixed the redirect']));
     expect(sent[1]!.sessionId).toBe('own-1');
@@ -398,6 +399,7 @@ describe('Companions: addressed by you and by other sessions', () => {
     expect((await companions.messageFrom('s-1', { session: 'own-1', text: 'Again' })).text).toContain('Sent to Nova');
     expect(messageAsks).toHaveLength(2);
     expect(parseAgentMessage(sent[1]!.text)).toMatchObject({ sessionId: 's-1', title: 'Fix login', text: 'Again' });
+    expect(sent[1]!.mode).toBe('steer');
     expect(await companions.messageFrom('own-1', { session: 'companion:Nova', text: 'me' })).toMatchObject({ error: true });
   });
 

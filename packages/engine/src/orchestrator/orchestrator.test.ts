@@ -177,7 +177,7 @@ describe('Orchestrator: its sessions', () => {
     expect(list.text).toContain('Work, Copilot, Codex');
     expect(await orchestrator.run('orc', 'read_session', { session: 'worker-1' })).toEqual({ text: 'brief of Fix login (worker-1)' });
     expect(await orchestrator.run('orc', 'message_session', { session: 'worker-1', text: ' Use dev. ' })).toMatchObject({ text: expect.stringContaining('Sent to "Fix login"') });
-    expect(sent).toEqual([{ sessionId: 'worker-1', text: 'Use dev.' }]);
+    expect(sent).toEqual([{ sessionId: 'worker-1', text: 'Use dev.', mode: 'steer' }]);
     expect(await orchestrator.run('orc', 'read_session', { session: 'not-mine' })).toMatchObject({ error: true });
     expect(await orchestrator.run('orc', 'message_session', { session: 'not-mine', text: 'x' })).toMatchObject({ error: true });
     expect(await orchestrator.run('not-an-orchestrator', 'list_sessions', {})).toMatchObject({ error: true });
@@ -294,7 +294,7 @@ describe('Orchestrator: its sessions', () => {
     orchestrator.turnEnded('worker-1', 'clean', card('finished'));
     expect((await answer).text).toContain('Its last reply:\n\nDone.');
     // It reads its own sessions' messages as it wrote them, and the wait stood in for the update.
-    expect(sent).toEqual([{ sessionId: 'worker-1', text: 'Status?' }]);
+    expect(sent).toEqual([{ sessionId: 'worker-1', text: 'Status?', mode: 'steer' }]);
   });
 
   it('tells the orchestrator how a session’s turn ended, but not one you stopped or another session’s', async () => {

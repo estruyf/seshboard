@@ -80,8 +80,8 @@ export class AgentWaits {
   }
 
   /**
-   * Waiting on `to` would never end: `to` waits on `from` already, and `from`'s message would sit in its Up next
-   * behind the open call. Followed through every wait, so a ring of three is caught too.
+   * Waiting on `to` would never end: `to` waits on `from` already, and reads `from`'s message only once
+   * that open call returns. Followed through every wait, so a ring of three is caught too.
    */
   deadlock(from: string, to: string): boolean {
     const seen = new Set<string>();

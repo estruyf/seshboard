@@ -46,6 +46,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **A message from another session no longer waits for the turn to end.** When one agent messages another session, here or on another computer, or one of your companions, Claude reads it at its next step instead of finding it in Up next later. It still waits in Up next while a message you sent with Send now goes first, and at a usage limit.
 - **An agent can take a picture of its page while the Browser panel is closed.** The panel no longer opens for it, and your tab stays in front. It also works with Seshboard's window hidden.
 - **Your companion's chat stays free for your next message.** It answers a quick question at once. Longer work, such as research, reading another repository or a review, goes to a session: your companion says in one line what is running, and gives you the answer when it is done. It no longer waits up to an hour for a session: 2 minutes at most, unless you ask it to wait. A companion in Simple chat, or one that may not start sessions, works in the chat and first says that it takes a while.
 - **One answer from your companion, not a pile of sessions.** It starts one session for a request, and more only when the parts are really separate. Then it tells you in one line which session checks what. When the last one is done, you get one combined answer with a numbered list of what it proposes. Reply "do 1 and 3" and it passes that on to the right sessions, so you never have to open one to carry on.

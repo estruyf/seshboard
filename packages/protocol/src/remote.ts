@@ -1146,7 +1146,7 @@ export const remoteContract = {
     'session.brief': { params: z.object({ sessionId: SessionId, agent: RemoteAgentOrigin }), result: z.object({ brief: z.string() }) },
     /**
      * A message from an agent on the calling computer to a session it started or is linked with here: written as an agent message
-     * (`writeAgentMessage`, with the calling computer's name) and queued in its Up next. Needs the Message level for
+     * (`writeAgentMessage`, with the calling computer's name) and steered into it: Claude reads it at its next step. Needs the Message level for
      * its project. With `REMOTE_FEATURE_AGENT_MESSAGES`.
      */
     'session.message': {
