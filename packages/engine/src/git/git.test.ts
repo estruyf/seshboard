@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -151,6 +151,8 @@ describe('fileDiff, stage and revert', () => {
           write('lib', 'a file now');
           if (staged) await run('add', '-A');
           expect(await reverted([path])).toEqual({ lib: 'a file now' });
+          // What was in the folder isn't taken out of the index.
+          if (!staged) expect((await run('diff', '--cached', '--name-only')).trim()).toBe('');
           await run('restore', '--source=HEAD', '--staged', '--worktree', '.');
         }
     });
@@ -160,6 +162,89 @@ describe('fileDiff, stage and revert', () => {
       expect(await reverted(['A.txt'])).toEqual({ 'A.txt': 'one\ntwo\n' });
       expect(kept()).toBe('one\ntwo\n');
       expect((await listChanges(repo, 'uncommitted')).files).toEqual([]);
+    });
+
+    it('a repository in the place of a file, or of the folder it was in: refused', async () => {
+      mkdirSync(join(repo, 'lib'));
+      write('lib/x.txt', 'x');
+      await run('add', '.');
+      await run('commit', '-qm', 'lib');
+      for (const [path, place] of [['a.txt', 'a.txt'], ['lib/x.txt', 'lib']] as const)
+        for (const deep of ['', '/deep']) {
+          if (deep && place === 'lib') continue;
+          rmSync(join(repo, place), { recursive: true });
+          mkdirSync(join(repo, place + deep), { recursive: true });
+          await git(join(repo, place + deep), ['init', '-q']);
+          write(`${place + deep}/x.txt`, 'its own');
+          await expect(reverted([path, 'b.txt'])).rejects.toThrow(`${place + deep} is a repository of its own`);
+          expect(readFileSync(join(repo, place + deep, 'x.txt'), 'utf8')).toBe('its own');
+          expect(existsSync(join(repo, place + deep, '.git'))).toBe(true);
+        }
+    });
+
+    it('a new file that has the name but for its case, where the disk ignores that', async () => {
+      const ignoresCase = existsSync(join(repo, 'A.TXT'));
+      await run('rm', '-q', 'a.txt');
+      write('A.TXT', 'another\n');
+      expect(Object.values(await reverted(['a.txt']))).toEqual(ignoresCase ? ['another\n'] : []);
+      expect(kept()).toBe('one\ntwo\n');
+      if (!ignoresCase) expect(readFileSync(join(repo, 'A.TXT'), 'utf8')).toBe('another\n');
+    });
+
+    it('a folder whose name changed only in its case: each file once', async () => {
+      mkdirSync(join(repo, 'Dir'));
+      write('Dir/x.txt', 'x');
+      await run('add', '.');
+      await run('commit', '-qm', 'Dir');
+      await run('mv', 'Dir', 'tmp');
+      await run('mv', 'tmp', 'dir');
+      expect(Object.values(await reverted(['dir/x.txt']))).toEqual(['x']);
+      expect(readFileSync(join(repo, 'Dir', 'x.txt'), 'utf8')).toBe('x');
+    });
+
+    // Links need a right on Windows that a person seldom has.
+    it.skipIf(process.platform === 'win32')('and never a file that is only reached through a link', async () => {
+      mkdirSync(join(repo, 'dir'));
+      write('dir/x.txt', 'new');
+      await run('add', '.');
+      renameSync(join(repo, 'dir'), join(repo, 'other'));
+      symlinkSync('other', join(repo, 'dir'));
+      expect(await reverted(['dir/x.txt'])).toEqual({});
+      expect(readFileSync(join(repo, 'other', 'x.txt'), 'utf8')).toBe('new');
+      expect((await run('diff', '--cached', '--name-only')).trim()).toBe('');
+    });
+
+    it('a new file edited after it was staged, also before the first commit, and a new submodule stays on disk', async () => {
+      write('new.txt', 'staged');
+      await run('add', 'new.txt');
+      write('new.txt', 'edited');
+      expect(await reverted(['new.txt'])).toEqual({ 'new.txt': 'edited' });
+      mkdirSync(join(repo, 'sub'));
+      await git(join(repo, 'sub'), ['init', '-q']);
+      await git(join(repo, 'sub'), ['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'sub']);
+      await run('add', 'sub');
+      expect(await reverted(['sub'])).toEqual({});
+      expect(existsSync(join(repo, 'sub', '.git'))).toBe(true);
+      expect((await run('diff', '--cached', '--name-only')).trim()).toBe('');
+      // One HEAD has, with a new commit in it: its folder stays, and nothing is refused.
+      await run('add', 'sub');
+      await run('commit', '-qm', 'sub');
+      await git(join(repo, 'sub'), ['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'more']);
+      write('b.txt', 'edited');
+      expect(await reverted(['sub', 'b.txt'])).toEqual({});
+      expect(readFileSync(join(repo, 'b.txt'), 'utf8')).toBe('keep\n');
+      await run('update-ref', '-d', 'HEAD');
+      expect(await reverted(['a.txt'])).toEqual({ 'a.txt': 'one\ntwo\n' });
+    });
+
+    it('and says where the new files are when git stops after that', async () => {
+      write('new.txt', 'hi\n');
+      write('a.txt', 'edited\n');
+      write('.git/index.lock', '');
+      await expect(reverted(['a.txt', 'new.txt'])).rejects.toThrow(/index\.lock[\s\S]*The new files are in the Trash already/);
+      expect(kept()).toBe('edited\n');
+      rmSync(join(repo, '.git', 'index.lock'));
+      expect(await reverted(['a.txt'])).toEqual({});
     });
 
     it('nothing at all when the Trash refuses, or a repository inside this one is named', async () => {
@@ -176,10 +261,11 @@ describe('fileDiff, stage and revert', () => {
       expect((await run('diff', '--cached', '--name-only')).trim()).toBe('new.txt');
     });
 
-    it('and takes more files than fit in one command, and a staged one that is gone from disk', async () => {
+    it('and takes files in parts, and a staged one that is gone from disk', async () => {
       const names = Array.from({ length: 450 }, (_, i) => `n${i}.txt`);
       for (const name of names) write(name, name);
-      await run('add', '.');
+      await stage(repo, names, true);
+      expect((await listChanges(repo, 'uncommitted')).files.filter((f) => f.staged)).toHaveLength(450);
       rmSync(join(repo, 'n0.txt'));
       expect(Object.keys(await reverted(names))).toHaveLength(449);
       expect((await listChanges(repo, 'uncommitted')).files).toEqual([]);

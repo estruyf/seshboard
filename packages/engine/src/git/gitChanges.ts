@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { statSync } from 'node:fs';
-import { lstat, readFile } from 'node:fs/promises';
+import { statSync, type Stats } from 'node:fs';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { remoteOnlyBranches, type ChangedFile, type ChangesBase, type GitChanges, type GitSyncAction, type WorktreeStatus } from '@seshboard/protocol';
 import { programPath } from '../system/program.ts';
@@ -413,10 +413,10 @@ export async function stage(cwd: string, paths: string[], staged: boolean): Prom
   const root = await topLevel(cwd);
   const rels = paths.map((p) => insideRepo(root, p));
   if (rels.length === 0) return;
-  if (staged) await git(root, ['add', '--', ...rels]);
-  else if (await hasHead(root)) await git(root, ['restore', '--staged', '--', ...rels]);
+  if (staged) await named(root, ['add'], rels);
+  else if (await hasHead(root)) await named(root, ['restore', '--staged'], rels);
   // Without a first commit there is nothing to restore from: unstaging means taking the files out of the index.
-  else await git(root, ['rm', '--cached', '--quiet', '--', ...rels]);
+  else await named(root, ['rm', '--cached', '--quiet'], rels);
 }
 
 /** Runs git for `paths` in parts, as thousands of paths don't fit in one command, and returns the files it names with `-z`. */
@@ -427,36 +427,69 @@ async function named(root: string, args: string[], paths: readonly string[]): Pr
 }
 const PATHS_AT_ONCE = 200;
 
+/** The files in a folder and the folders in it, from the top of the checkout. Throws for one with a repository in it. */
+async function filesUnder(root: string, folder: string): Promise<string[]> {
+  const entries = await readdir(join(root, folder), { withFileTypes: true });
+  if (entries.some((entry) => entry.name.toLowerCase() === '.git')) throw ownRepository(folder);
+  return (await Promise.all(entries.map((entry) => (entry.isDirectory() ? filesUnder(root, `${folder}/${entry.name}`) : [`${folder}/${entry.name}`])))).flat();
+}
+const ownRepository = (path: string) => new GitError(`${path} is a repository of its own. Revert its changes there.`);
+
 /**
  * Puts files HEAD has back as they are there (index and working tree), deleted ones included. Reverting the new name of
  * a rename also brings back the old one. What HEAD doesn't have goes to `trash` first, so nothing is deleted outright:
  * the new files among `paths`, and new files where git would write (a new file under a renamed one's old name, one git
- * no longer tracks, a folder in a file's place or a file in a folder's). When `trash` fails, nothing is reverted.
+ * no longer tracks, a folder in a file's place or a file in a folder's). The disk says what is there, not git: git
+ * doesn't name a repository in a file's place, nor `README` for `readme` on a disk that ignores case. When `trash`
+ * fails, or a repository is in the way, nothing is reverted.
  */
 export async function revert(cwd: string, paths: string[], trash: (files: string[], root: string) => Promise<void>): Promise<void> {
   const root = await topLevel(cwd);
+  const nested = paths.find((path) => path.endsWith('/'));
+  if (nested) throw ownRepository(nested);
   const rels = paths.map((p) => insideRepo(root, p).split(sep).join('/'));
   const renamed = await renames(root);
   const wanted = [...new Set(rels.flatMap((rel) => [rel, ...(renamed.has(rel) ? [renamed.get(rel)!] : [])]))];
   // HEAD decides, not the index: a staged deletion is no longer in the index but must come back.
-  const head = new Set((await hasHead(root)) ? await named(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], wanted) : []);
+  const head = new Map<string, string>();
+  for (const line of (await hasHead(root)) ? await named(root, ['ls-tree', '-r', '-z', 'HEAD'], wanted) : []) head.set(line.slice(line.indexOf('\t') + 1), line.split(' ')[1]!);
   const back = wanted.filter((path) => head.has(path));
-  const parents = new Set(back.flatMap((path) => path.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))));
-  const isFile = (path: string) => lstat(join(root, path)).then((stat) => !stat.isDirectory(), () => false);
-  const fresh = new Set(rels.filter((path) => !head.has(path)));
-  for (const path of parents) if (await isFile(path)) fresh.add(path);
-  for (const path of await named(root, ['ls-files', '--others', '-z'], back)) fresh.add(path);
-  for (const path of await named(root, ['ls-files', '--cached', '-z'], back)) if (!head.has(path)) fresh.add(path);
-  // git lists a repository inside this one as a folder: the Trash takes files only, and it has changes of its own.
-  const nested = [...paths, ...fresh].find((path) => path.endsWith('/'));
-  if (nested) throw new GitError(`${nested} is a repository of its own. Revert its changes there.`);
+  const tracked = new Set(await named(root, ['ls-files', '--cached', '-z'], wanted));
 
-  const onDisk: string[] = [];
-  for (const path of fresh) if (await isFile(path)) onDisk.push(join(root, path));
-  if (onDisk.length) await trash(onDisk, root);
-  const indexed = new Set(await named(root, ['ls-files', '--cached', '-z'], [...fresh]));
-  await named(root, ['rm', '--cached', '--force', '--quiet'], [...fresh].filter((path) => indexed.has(path)));
-  await named(root, ['restore', '--source=HEAD', '--staged', '--worktree'], back);
+  const fresh = new Set(rels.filter((path) => !head.has(path)));
+  /** What is at a path itself, never through a link above it: `parent` is a file or link in a folder's place. */
+  const at = async (path: string): Promise<{ stat?: Stats; parent?: string }> => {
+    const parts = path.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const parent = parts.slice(0, i).join('/');
+      const stat = await lstat(join(root, parent)).catch(() => undefined);
+      if (stat && !stat.isDirectory()) return { parent };
+      if (stat && head.has(path) && (await lstat(join(root, parent, '.git')).catch(() => undefined))) throw ownRepository(parent);
+    }
+    return { stat: await lstat(join(root, path)).catch(() => undefined) };
+  };
+  for (const path of back) {
+    const { stat, parent } = await at(path);
+    if (parent) fresh.add(parent);
+    // A submodule's folder stays as it is.
+    else if (stat?.isDirectory() && head.get(path) !== 'commit') for (const file of await filesUnder(root, path)) fresh.add(file);
+    else if (stat && !stat.isDirectory() && !tracked.has(path)) fresh.add(path);
+  }
+
+  // One file can have two names here, on a disk that ignores case: the first is the one that was asked for.
+  const onDisk = new Map<string, string>();
+  for (const path of fresh) {
+    const { stat } = await at(path);
+    const file = stat && !stat.isDirectory() ? `${stat.dev}:${stat.ino}:${path.normalize('NFC').toLowerCase()}` : null;
+    if (file && !onDisk.has(file)) onDisk.set(file, join(root, path));
+  }
+  if (onDisk.size) await trash([...onDisk.values()], root);
+  try {
+    await named(root, ['rm', '--cached', '--force', '--quiet'], await named(root, ['ls-files', '--cached', '-z'], [...fresh]).then((files) => files.filter((path) => fresh.has(path))));
+    await named(root, ['restore', '--source=HEAD', '--staged', '--worktree'], back);
+  } catch (error) {
+    throw onDisk.size ? new GitError(`${(error as Error).message}\nThe new files are in the Trash already.`) : error;
+  }
 }
 
 /** Where a worktree stands before finishing it: what a merge, PR or removal would involve. */
