@@ -22,7 +22,7 @@ export function moveAgentTabs(from: string, to: string): void {
   const current = currentTabs.get(from);
   if (current) currentTabs.set(to, current);
   currentTabs.delete(from);
-  for (const [key, id] of agentTabs) {
+  for (const [key, id] of [...agentTabs]) {
     if (!key.startsWith(`${from}\0`)) continue;
     agentTabs.delete(key);
     agentTabs.set(to + key.slice(from.length), id);
@@ -32,7 +32,7 @@ export function moveAgentTabs(from: string, to: string): void {
 /** How long a new tab's page may take to attach. */
 const ATTACH_MS = 5_000;
 
-const tabExists = (id: string | undefined) => (id ? useWebPreview.getState().tabs.some((t) => t.id === id) : false);
+const tabOf = (id: string | undefined) => (id ? useWebPreview.getState().tabs.find((t) => t.id === id) : undefined);
 
 async function contentsOf(tabId: string): Promise<number | null> {
   const until = Date.now() + ATTACH_MS;
@@ -53,12 +53,13 @@ export async function browserAgentTarget(request: BrowserAgentTargetRequest): Pr
     const key = agentKey(sessionId, profileId);
     const own = agentTabs.get(key);
     // The pages it lands on go in the history as the agent's (`markAgentOpen`), marked before the load starts.
-    if (tabExists(own)) {
+    // A tab that was in another window meanwhile is yours (`BrowserTab.agent`).
+    if (tabOf(own)?.agent) {
       markAgentOpen(own!);
       store.navigate(own!, request.open);
     } else {
       // Never one of yours on that address: another computer may see and use the agent's tab.
-      const id = store.openTab(sessionId, request.open, { profileId, fresh: true });
+      const id = store.openTab(sessionId, request.open, { profileId, agent: true });
       markAgentOpen(id);
       agentTabs.set(key, id);
     }
@@ -66,9 +67,9 @@ export async function browserAgentTarget(request: BrowserAgentTargetRequest): Pr
     // The panel shows the agent's tab in front, so you can watch it.
     useWebPreview.getState().open(sessionId);
   }
-  const own = currentTabs.get(sessionId);
+  const own = tabOf(currentTabs.get(sessionId));
   // Someone who watches from another computer sees only the agent's own tab, never yours.
-  const tab = tabExists(own) ? useWebPreview.getState().tabs.find((t) => t.id === own) : request.watch ? undefined : frontTab(useWebPreview.getState(), sessionId);
+  const tab = request.watch ? (own?.agent ? own : undefined) : (own ?? frontTab(useWebPreview.getState(), sessionId));
   if (!tab) return { contentsId: null, url: null };
   // A click, a key or a script may lead the page elsewhere: what it lands on is the agent's (`markAgentOpen`).
   if (request.acts) markAgentOpen(tab.id);

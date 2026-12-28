@@ -9,8 +9,8 @@ vi.mock('../../state/webPreviewStore.ts', () => ({
     getState: () => ({
       tabs: store.tabs,
       active: new Map(store.front ? [['s1', store.front]] : []),
-      openTab: () => {
-        store.tabs.push(tab('agents'));
+      openTab: (_owner: string, _url: string, options: object) => {
+        store.tabs.push({ ...tab('agents'), ...options });
         store.live.add('agents');
         return 'agents';
       },
