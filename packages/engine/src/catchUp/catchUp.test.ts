@@ -169,6 +169,7 @@ describe('the turn', () => {
       user('p0', 'Plan the sort'),
       assistant('a0', [toolUse('plan', 'ExitPlanMode', { plan: 'Change apps/ui only' })]),
       toolResult('plan', 'approved'),
+      assistant('a00', [{ type: 'text', text: 'The plan is ready.' }]),
       user('p1', 'Add the sort to apps/ui'),
       assistant('a1', [toolUse('e1', 'Edit', { file_path: '/repo/apps/ui/a.ts', old_string: 'x', new_string: 'SECRET' }), toolUse('b1', 'Bash', { command: 'npm test' })]),
       toolResult('e1', 'ok'),
@@ -191,7 +192,7 @@ describe('the turn', () => {
     expect(lastTurn([...messages, user('p2', 'And the banner too')])).toBeNull();
   });
 
-  it('keeps the work before an agent’s message that Claude read between two steps in the same turn', () => {
+  it('keeps the work before a message that Claude read between two steps in the same turn', () => {
     const agent = writeAgentMessage({ sessionId: 'orc', title: 'Lead', computer: null, text: 'Also fix the typo in the README title' });
     const update = writeSessionUpdate({ sessionId: 's2', title: 'Docs', end: 'finished', did: [], need: null, pr: null });
     const edit = (id: string, file: string) => [assistant(`a-${id}`, [{ type: 'text', text: `Editing ${file}` }, toolUse(id, 'Edit', { file_path: file })]), toolResult(id, 'ok')];
@@ -204,8 +205,14 @@ describe('the turn', () => {
     for (const between of [assistant('end', [{ type: 'text', text: 'Done.' }]), user('stop', '[Request interrupted by user for tool use]')]) {
       expect(lastTurn([...work, between, user('m1', agent), ...edit('e2', '/README.md')])!.tools.map((t) => t.file)).toEqual(['/README.md']);
     }
-    // What you steer in yourself is what you asked last, as before.
-    expect(lastTurn([...work, user('p2', 'Also fix the typo in the README title'), ...edit('e2', '/README.md')])!.tools.map((t) => t.file)).toEqual(['/README.md']);
+    // Yours, and an orchestrator's to its own session, which goes as it wrote it.
+    const plain = user('p2', 'Also fix the typo in the README title');
+    expect(lastTurn([...work, plain, ...edit('e2', '/README.md')])).toMatchObject({ ask: 'Rewrite the login flow and its tests', tools: [{ file: '/login.ts' }, { file: '/README.md' }] });
+    // The app quit mid-step: a message the next day begins a turn.
+    const at = (m: RawSessionMessage, timestamp: string) => ({ ...m, timestamp });
+    const files = (sent: string) => lastTurn([...work.map((m) => at(m, '2026-12-27T17:00:00Z')), at(plain, sent), ...edit('e2', '/README.md')])!.tools.map((t) => t.file);
+    expect(files('2026-12-27T17:01:00Z')).toEqual(['/login.ts', '/README.md']);
+    expect(files('2026-12-28T09:00:00Z')).toEqual(['/README.md']);
   });
 
   it('merges live messages the file doesn’t have yet, without subagents', () => {

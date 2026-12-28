@@ -1,4 +1,4 @@
-import { isSessionUpdate, parseAgentMessage, parsePeerMessage, replyWords, skimMarks, withoutContext } from '@seshboard/protocol';
+import { parsePeerMessage, replyWords, skimMarks, STEER_GAP_MS, withoutContext } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 
 /** One tool call of a turn, as much of it as the catch-up needs. */
@@ -120,17 +120,19 @@ export function mergeMessages(file: readonly RawSessionMessage[], live: readonly
 }
 
 /**
- * The prompts, each with its place in `main`. An agent's message (a session's words or a Session update) that Claude read
- * between two steps began no turn: what Claude did before it belongs to the same turn, so it is left out.
+ * The prompts that began a turn, each with its place in `main`. One steered in (yours, an agent's or a Session update),
+ * which Claude read right after a tool's result, is left out: what Claude did before it belongs to the same turn. Later
+ * than `STEER_GAP_MS` that turn had stopped mid-step (the app quit), and the prompt begins a new one.
  */
 function promptsOf(main: readonly RawSessionMessage[]): Array<{ index: number; text: string }> {
   const prompts: Array<{ index: number; text: string }> = [];
-  // Claude's last step was a tool call that has its result, so its turn goes on.
-  let midTurn = false;
+  /** The tool result Claude's turn stands at; null once Claude said something after it, or you stopped it. */
+  let result: RawSessionMessage | null = null;
+  const inTime = (m: RawSessionMessage) => !(Date.parse(m.timestamp ?? '') - Date.parse(result?.timestamp ?? '') > STEER_GAP_MS);
   main.forEach((m, index) => {
     const text = promptText(m);
-    if (text === null) midTurn = m.type === 'user' && blocksOf(m).some((b) => b.type === 'tool_result');
-    else if (!midTurn || !(parseAgentMessage(text) || isSessionUpdate(text))) prompts.push({ index, text });
+    if (text === null) result = m.type === 'user' && blocksOf(m).some((b) => b.type === 'tool_result') ? m : null;
+    else if (!result || !inTime(m)) prompts.push({ index, text });
   });
   return prompts;
 }

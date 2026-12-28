@@ -73,7 +73,8 @@ export class CatchUpService {
   messages(sessionId: string, raw: readonly RawSessionMessage[]): void {
     for (const message of raw) {
       if (message.parent_tool_use_id !== null) continue;
-      if (promptText(message) !== null) {
+      // Steered in while Claude waits for you: the request is still open, so its card stays.
+      if (promptText(message) !== null && !this.waiting.get(sessionId)?.length) {
         this.started(sessionId);
         this.live.set(sessionId, [message]);
         continue;

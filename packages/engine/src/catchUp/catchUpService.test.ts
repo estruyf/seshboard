@@ -158,6 +158,17 @@ describe('catch-up cards', () => {
     expect(emitted.at(-1)).toEqual({ sessionId: SESSION, catchUp: null });
   });
 
+  it('keeps the card of an open request when a message is steered in meanwhile', async () => {
+    const catchUp = service();
+    playTurn(catchUp);
+    await catchUp.permission(request());
+    await catchUp.permission(request({ requestId: 'req-2', toolName: 'AskUserQuestion', input: { questions: [{ question: 'Which easing?' }] } }));
+    catchUp.messages(SESSION, [user('steer', 'Also update the README')]);
+    expect(catchUp.get(SESSION)?.state).toBe('waiting');
+    await catchUp.permissionResolved('req-1', SESSION);
+    expect(catchUp.get(SESSION)?.need.title).toBe('Answer a question');
+  });
+
   it('moves to the next request when one of two is answered', async () => {
     const catchUp = service();
     playTurn(catchUp);
