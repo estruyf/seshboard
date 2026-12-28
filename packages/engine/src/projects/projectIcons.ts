@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, relative } from 'node:path';
 import type { ProjectIcon } from '@seshboard/protocol';
+import { plainIcon } from '../system/plainSvg.ts';
 import { readRepoFile } from '../system/repoFile.ts';
 import { shrinkPng } from './pngShrink.ts';
 
@@ -71,7 +72,7 @@ function readJson(path: string): Record<string, unknown> | null {
 }
 
 function usable(path: string): boolean {
-  return iconDataUrl(path) !== null;
+  return detectedIcon(path) !== null;
 }
 
 /**
@@ -149,6 +150,15 @@ export function fitIcon(ext: string, data: Buffer): Buffer | null {
   if (type !== '.png' || data.length > MAX_PNG_BYTES) return null;
   const small = shrinkPng(data, ICON_SIZE);
   return small && small.length <= MAX_ICON_BYTES ? small : null;
+}
+
+/**
+ * The icon at a path the repository chose, not you: an SVG only when it is plain, since one built to hang the window that
+ * draws it would hang Seshboard at every start. Read again for each list, as the file can change after it was detected.
+ */
+export function detectedIcon(path: string): ProjectIcon | null {
+  const icon = iconDataUrl(path);
+  return icon?.kind === 'image' && plainIcon(icon.dataUrl) ? icon : null;
 }
 
 /** Large PNGs scaled down, by path, until the file changes: the project list asks for its icons often. */

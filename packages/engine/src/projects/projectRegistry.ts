@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { basename, extname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { isLocalAbsolutePath, ProjectDefaults, RpcError, type ProjectIcon, type ProjectIconChoice, type ProjectInfo } from '@seshboard/protocol';
-import { detectIconPath, fitIcon, iconDataUrl, MAX_ICON_BYTES, MAX_PNG_BYTES } from './projectIcons.ts';
+import { detectedIcon, detectIconPath, fitIcon, iconDataUrl, MAX_ICON_BYTES, MAX_PNG_BYTES } from './projectIcons.ts';
 
 /** A custom icon as stored: a file is Seshboard's own copy, in the icon folder. */
 export type StoredIcon = { kind: 'emoji'; value: string } | { kind: 'file'; path: string } | { kind: 'none' };
@@ -244,7 +244,7 @@ export class ProjectRegistry {
       iconSource = icon ? 'custom' : null;
     } else if (!stored) {
       const path = this.detect(root);
-      icon = path ? iconDataUrl(path) : null;
+      icon = path ? detectedIcon(path) : null;
       iconSource = icon ? 'detected' : null;
     }
     const added = row?.added_at != null;
