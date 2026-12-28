@@ -118,7 +118,7 @@ Every other session (not an orchestrator, not read-only) gets the `seshboard` se
 
 - **New session:** Run as › **Orchestrator**. The chip is tinted as for a pipeline, Start says **Start orchestrator**, and the ▾ has no queue, schedule or trigger: an orchestrator starts now.
 - **The overview** (`components/orchestrator/OrchestratorOverview.tsx`), above the orchestrator's conversation: its sessions grouped by what needs you first, each with its branch, its pull request, one line from its catch-up and **Open**. It folds to its one line ("1 waiting on you · 2 working").
-- **The sidebar:** the orchestrator's row says "Orchestrator · 3 sessions", and its sessions nest under it with the tree pipelines use. A session that needs you makes the orchestrator's row Needs you.
+- **The sidebar:** the orchestrator's row says "Orchestrator · 3 sessions", and its sessions nest under it with the tree pipelines use, from three on under a label per state ([ui-patterns.md](ui-patterns.md)). Those are the main list's states, not the overview's groups: a session with an open pull request that you read is under Open there, and Ready for review in the overview. A session that needs you makes the orchestrator's row Needs you.
 - **A started session's header** starts with its orchestrator's name: the way back.
 - **Session updates** in the orchestrator's conversation show as quiet dashed rows, not as prompts of yours.
 - **A project's Settings tab:** Orchestrator instructions, up to 16,000 characters. A save of the project's other defaults keeps them.

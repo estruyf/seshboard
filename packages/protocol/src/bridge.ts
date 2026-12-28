@@ -879,7 +879,7 @@ export interface Preferences {
   sidebarGroup: SidebarGroup;
   /** The View button's Show › Done: Done docked under the list. Off, Done shows only while searching. */
   sidebarShowDone: boolean;
-  /** Settings › Appearance › Sidebar: a long list of sub-sessions is split by state under its parent. */
+  /** Settings › Appearance › Sidebar: three or more sub-sessions are split by state under their parent. */
   subSessionGroups: boolean;
   /** The groups of sub-sessions that start closed. Opening or closing one under a parent goes before it. */
   subSessionGroupsClosed: SubSessionFold[];

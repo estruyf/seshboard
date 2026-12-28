@@ -17989,7 +17989,7 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
     // One that asks something lifts the parent to Needs you: its line keeps the counts, and the label says them too.
     mkdirSync(dirname(waiting), { recursive: true });
     writeFileSync(waiting, JSON.stringify({ pid: process.pid, sessionId: forks[3]!.id, cwd: homedir(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'cli', status: 'waiting', statusUpdatedAt: Date.now(), updatedAt: Date.now() }));
-    if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('1 needs you · 2 to review') && ${row}.getAttribute('aria-label').includes('sub-sessions: 1 needs you, 2 to review')`, 8_000))) return `with one that asks something, the closed parent says: ${await js(`${row}?.innerText + ' | ' + ${row}?.getAttribute('aria-label')`)}`;
+    if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('1 needs you · 2 to review') && ${row}.getAttribute('aria-label').includes('6 sub-sessions: 1 needs you, 2 to review')`, 8_000))) return `with one that asks something, the closed parent says: ${await js(`${row}?.innerText + ' | ' + ${row}?.getAttribute('aria-label')`)}`;
     await shot(win, 'sub-session-groups-waiting.png');
     rmSync(waiting, { force: true });
     if (!(await waitInPage(win, `!${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('needs you')`, 8_000))) return 'the parent kept saying one needs you after it was answered';

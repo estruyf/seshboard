@@ -309,18 +309,19 @@ describe('many sub-sessions, by state', () => {
     expect(shape(list([row('parent'), ...kids.slice(0, 5), due]))).toEqual(['parent', '[needs-you 1]', 'failed', '[working 1]', 'busy', '[review 2]', 'unread-1', 'due', '[open 2]', 'read-1', 'read-2']);
   });
 
-  it('labels them grouped by project and by computer too, also in Done', () => {
+  it('labels them grouped by project and by computer too, not in Done', () => {
     const forest = sidebarForest([row('parent'), ...kids], [], NOW);
-    const labels = (rows: ReturnType<typeof list>) => rows.flatMap((r) => (r.kind === 'sub-group' ? [{ group: r.group, project: r.project, archived: r.archived }] : []));
+    const labels = (rows: ReturnType<typeof list>) => rows.flatMap((r) => (r.kind === 'sub-group' ? [{ group: r.group, project: r.project }] : []));
     const groups = ['needs-you', 'working', 'pinned', 'review', 'open'];
     const base = { archivedOpen: false, folded: new Set<string>(), searching: false, children: forest.children, openParents: new Set(['parent']), subGroups: { steps: forest.steps, isOpen: () => true } };
     const project = { ...base, nameOf: (root: string) => root };
     const computer = { ...base, thisName: 'Here', thisHidden: false, computers: [] };
-    const [active, done] = [groups.map((group) => ({ group, project: undefined, archived: false })), groups.map((group) => ({ group, project: undefined, archived: true }))];
+    const active = groups.map((group) => ({ group, project: undefined }));
     expect(labels(buildProjectRows(forest.roots, [], project))).toEqual(active.map((label) => ({ ...label, project: '/work/app' })));
     expect(labels(buildComputerRows(forest.roots, [], computer))).toEqual(active);
-    expect(labels(buildProjectRows([], forest.roots, { ...project, archivedOpen: true }))).toEqual(done);
-    expect(labels(buildComputerRows([], forest.roots, { ...computer, archivedOpen: true }))).toEqual(done);
+    const done = buildProjectRows([], forest.roots, { ...project, archivedOpen: true });
+    expect(shape(done)).toEqual(['parent', ...ids(kids)]);
+    expect(shape(buildComputerRows([], forest.roots, { ...computer, archivedOpen: true }))).toEqual(['parent', ...ids(kids)]);
     expect(labels(buildProjectRows([], [], { ...project, searching: true, snoozed: forest.roots }))).toEqual(active);
     expect(labels(buildComputerRows([], [], { ...computer, searching: true, snoozed: forest.roots }))).toEqual(active);
   });

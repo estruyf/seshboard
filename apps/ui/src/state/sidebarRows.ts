@@ -345,8 +345,8 @@ export type SidebarListRow =
     }
   | { kind: 'group'; group: SessionGroup; count: number; first: boolean; open: boolean; unread: number; /** Waiting for you: the waits added up, while the time shows. */ waitedMs?: number }
   | { kind: 'hidden'; group: SessionGroup; count: number }
-  /** Under an open parent with many sub-sessions: the label over those in one state (`groupSubSessions`). */
-  | { kind: 'sub-group'; parentId: string; group: SubSessionGroup; count: number; open: boolean; level: number; archived: boolean; project?: string }
+  /** Under an open parent with three or more sub-sessions: the label over those in one state (`groupSubSessions`). */
+  | { kind: 'sub-group'; parentId: string; group: SubSessionGroup; count: number; open: boolean; level: number; project?: string }
   | { kind: 'queue-header'; count: number; ready: number; open: boolean; first: boolean }
   | { kind: 'queue'; entry: QueueEntry }
   | { kind: 'archived'; count: number; open: boolean }
@@ -446,7 +446,8 @@ export function sessionPusher(list: SidebarListRow[], children: ReadonlyMap<stri
   const push = (data: SessionRowData, archived: boolean, kept: boolean, seen: Set<string> = new Set()) => {
     const kids = seen.has(data.id) ? [] : (children.get(data.id) ?? []);
     const open = kids.length > 0 && openParents.has(data.id);
-    const groups = subGroups ? groupSubSessions(kids, subGroups.steps) : null;
+    // In Done they are all finished with: a label such as Open says the opposite there.
+    const groups = subGroups && !archived ? groupSubSessions(kids, subGroups.steps) : null;
     const summary = groups && !open ? subSessionSummary(kids) : '';
     list.push({ kind: 'session', data, archived, ...(kept ? { kept: true } : {}), ...(kids.length ? { parent: { open, count: kids.length, ...(summary ? { summary } : {}) } } : {}), ...(project !== undefined ? { project } : {}) });
     if (!open) return;
@@ -461,7 +462,7 @@ export function sessionPusher(list: SidebarListRow[], children: ReadonlyMap<stri
     };
     for (const { group, rows } of groups ?? [{ group: null, rows: kids }]) {
       const unfolded = group === null || subGroups!.isOpen(data.id, group);
-      if (group !== null) list.push({ kind: 'sub-group', parentId: data.id, group, count: rows.length, open: unfolded, level, archived, ...(project !== undefined ? { project } : {}) });
+      if (group !== null) list.push({ kind: 'sub-group', parentId: data.id, group, count: rows.length, open: unfolded, level, ...(project !== undefined ? { project } : {}) });
       for (const kid of rows) {
         position++;
         if (unfolded || (subGroups?.selectedId && holdsSession(kid.id, subGroups.selectedId, children))) pushKid(kid);

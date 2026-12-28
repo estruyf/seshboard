@@ -388,7 +388,7 @@ export const SessionRow = memo(function SessionRow({
   /** A pipeline's parent: whether its sub-sessions show, and how many it has. A chevron opens or closes them. */
   expanded?: boolean;
   childCount?: number;
-  /** Closed, with many sub-sessions: what in them asks for a look ("2 need you · 6 to review"), in place of how many there are. */
+  /** Closed, with three or more sub-sessions: what in them asks for a look ("2 need you · 6 to review"), in place of how many there are. */
   childSummary?: string;
   onToggleTree?(id: string): void;
   onClick(event: MouseEvent, data: SessionRowData): void;
@@ -524,7 +524,7 @@ export const SessionRow = memo(function SessionRow({
   );
   // With quick actions the steps toggle is the toolbar's last button, in the chevron's place, so a click aimed at the
   // chevron never lands on Done. The chevron only shows while the pointer is elsewhere.
-  const tree = expanded !== undefined && onToggleTree ? { open: expanded, count: childCount, onToggle: () => onToggleTree(data.id) } : undefined;
+  const tree = expanded !== undefined && onToggleTree ? { open: expanded, count: childCount, noun: runShown ? ('step' as const) : ('session' as const), onToggle: () => onToggleTree(data.id) } : undefined;
   // A parent of sub-sessions (the Claude app's, start_session's) says how many it holds, before its state. Beside a
   // computer's chip only the number, or the branch has no room left.
   const subCount =
@@ -538,7 +538,7 @@ export const SessionRow = memo(function SessionRow({
   const summary = childSummary && <span className="flex max-w-1/2 min-w-0">{subCount}</span>;
   const treeInActions = actions.length > 0 && tree !== undefined;
   const buttons = actions.length + (treeInActions ? 1 : 0);
-  const chevron = tree && <TreeChevron open={tree.open} count={tree.count} noun={orchestrated ? 'session' : 'step'} className={hideForActions} onToggle={tree.onToggle} />;
+  const chevron = tree && <TreeChevron open={tree.open} count={tree.count} noun={tree.noun} className={hideForActions} onToggle={tree.onToggle} />;
   // An unsent message: a pen in the same corner, never in a status colour.
   const pen = draft !== null && <PencilLine size={11} className="shrink-0 text-faint" aria-hidden data-row-pen />;
   // A note the row has no line for (compact rows, or while what the session needs takes the line): a mark in the same corner.
@@ -608,7 +608,7 @@ export const SessionRow = memo(function SessionRow({
     'data-attention': att?.state,
     // A session a companion started (#424): it turns unread to review like any other, without a notification of its own.
     'data-companion-started': data.summary?.startedByCompanion ? true : undefined,
-    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), childSummary ? `sub-sessions: ${childSummary.replaceAll(' · ', ', ')}` : null, scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, extraLine?.label, remote ? `on ${remote.computerName}` : null, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
+    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), childSummary ? `${subSessionsWord(childCount)}: ${childSummary.replaceAll(' · ', ', ')}` : null, scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, extraLine?.label, remote ? `on ${remote.computerName}` : null, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
     onClick: (e: MouseEvent) => onClick(e, data),
     // A middle-click archives a finished session, as closing a tab would.
     onAuxClick: (e: MouseEvent) => {
@@ -641,7 +641,7 @@ export const SessionRow = memo(function SessionRow({
       style === 'compact' && !inProject ? projectName : null,
       style === 'compact' ? branch : null,
       style === 'compact' || childSummary ? waitingFor : null,
-      childSummary ? `Sub-sessions: ${childSummary}` : null,
+      childSummary ? `${subSessionsWord(childCount)}: ${childSummary}` : null,
       limitText,
       starterCompanion ? `Started by ${starterCompanion.name}. ${starterCompanion.name} follows it.` : null,
       profile ? `Profile: ${profile.name}` : null,
@@ -689,7 +689,7 @@ export const SessionRow = memo(function SessionRow({
     const tooltip = minimalRowTooltip({
       title: data.title,
       waitingFor: look ? [ATTENTION_LABEL[look.state], look.detail].filter(Boolean).join(' · ') : waitingFor,
-      subSessions: childSummary,
+      subSessions: childSummary ? `${subSessionsWord(childCount)}: ${childSummary}` : null,
       project: inProject ? null : projectName,
       branch,
       computer: remote ? (away ?? remote.computerName) : null,
@@ -1009,7 +1009,7 @@ export function Sidebar() {
   const started = useMemo(() => startedBy(orchestrators, startedChildren), [orchestrators, startedChildren]);
   const forest = useMemo(() => sidebarForest(merged, runs.values(), now, archiveAfterDays, kept, remoteRuns, started), [merged, runs, now, archiveAfterDays, kept, remoteRuns, started]);
   const openParents = usePipelineTree((s) => s.open);
-  // Many sub-sessions are split by state under their parent (Settings › Appearance › Sidebar). A search opens every group.
+  // Three or more sub-sessions are split by state under their parent (Settings › Appearance › Sidebar). A search opens every group.
   const groupsOn = usePreferences((s) => s.prefs.subSessionGroups);
   const groupsClosed = usePreferences((s) => s.prefs.subSessionGroupsClosed);
   const groupsByHand = usePipelineTree((s) => s.groups);
@@ -1736,7 +1736,7 @@ export function Sidebar() {
                   data-list-row={item.index + 1}
                   style={{ position: 'absolute', top: 0, left: 0, right: 0, height: item.size, transform: `translateY(${item.start}px)`, ...(((row.kind === 'session' || row.kind === 'sub-group') && row.project !== undefined) || row.kind === 'queue' ? { paddingLeft: byProject ? PROJECT_INDENT : 0 } : {}) }}
                   // Archived sessions fade in once their header has landed, and out before it goes back to the dock.
-                  className={(row.kind === 'session' || row.kind === 'sub-group') && row.archived ? `transition-opacity ${archivedMotion === 'closing' ? 'duration-100' : 'duration-150'} ${archivedMotion ? 'opacity-0' : ''}` : undefined}
+                  className={row.kind === 'session' && row.archived ? `transition-opacity ${archivedMotion === 'closing' ? 'duration-100' : 'duration-150'} ${archivedMotion ? 'opacity-0' : ''}` : undefined}
                 >
                   {block && (
                     <div
