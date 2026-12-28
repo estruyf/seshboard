@@ -34,7 +34,8 @@ export function HighlightSettings() {
   const [editing, setEditing] = useState<string | null>(null);
   const blocks = useMemo(() => resolveHighlights(settings), [settings]);
   const text = useMemo(() => highlightInstructions(settings), [settings]);
-  const save = (next: Settings) => update({ replyHighlights: next });
+  // Marked as chosen, so a switch turned off here stays off whatever the default is.
+  const save = (next: Settings) => update({ replyHighlights: { ...next, chosen: true } });
   const editingBlock = editing === 'new' ? null : (blocks.find((b) => b.token === editing) ?? null);
 
   // The For control: All profiles, or the ones picked. Picking every profile, or none, is All profiles again.
@@ -55,7 +56,7 @@ export function HighlightSettings() {
           <Switch checked={settings.enabled} onChange={(enabled) => save({ ...settings, enabled })} label="Highlights in replies" dataAttrs={{ 'data-reply-highlights-switch': true }} />
           <span className="min-w-0">
             <span className="block text-ui font-medium">Highlights in replies</span>
-            <span className="block text-meta text-muted">Off by default. Adds about 140 tokens to the instructions of each session started or resumed from now on.</span>
+            <span className="block text-meta text-muted">On by default. Adds about 190 tokens to the instructions of each session started or resumed from now on.</span>
           </span>
         </label>
         {profiles.length > 1 && (
@@ -82,7 +83,7 @@ export function HighlightSettings() {
       <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${on ? '' : 'opacity-50'}`} data-setting-row data-reply-highlights-cap>
         <span className="text-ui">At most per reply</span>
         <Stepper value={Math.max(1, settings.cap)} min={1} max={MAX_HIGHLIGHT_CAP} disabled={!on} onChange={(cap) => save({ ...settings, cap })} label="Blocks at most per reply" less="Fewer blocks" more="More blocks" hook="data-reply-highlights-cap-stepper" />
-        <span className="text-meta text-muted">blocks. Decision and What I changed are not counted.</span>
+        <span className="text-meta text-muted">blocks. Deleted, Decision and What I changed are not counted.</span>
       </div>
 
       <div className={`min-w-0 rounded-lg border border-border bg-card ${on ? '' : 'opacity-50'}`} aria-disabled={!on || undefined} aria-describedby={on ? undefined : 'reply-highlights-off'} data-reply-highlights-blocks={on ? 'on' : 'off'}>
