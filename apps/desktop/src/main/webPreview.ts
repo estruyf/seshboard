@@ -95,8 +95,8 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   const pageSession = session.fromPartition(partition);
   guardedSessions.set(partition, pageSession);
   // A few harmless ones are allowed (`pagePermissionAllowed`); the check answers as the request does.
-  pageSession.setPermissionRequestHandler((_contents, permission, callback) => callback(pagePermissionAllowed(permission)));
-  pageSession.setPermissionCheckHandler((_contents, permission) => pagePermissionAllowed(permission));
+  pageSession.setPermissionRequestHandler((contents, permission, callback) => callback(pagePermissionAllowed(permission, keysToWindow.has(contents.id))));
+  pageSession.setPermissionCheckHandler((contents, permission) => pagePermissionAllowed(permission, contents !== null && keysToWindow.has(contents.id)));
   pageSession.on('will-download', (event, item, contents) => {
     // Only a page in a window: anything else (a page that is gone) has nobody to tell where the file went.
     const host = contents?.hostWebContents;

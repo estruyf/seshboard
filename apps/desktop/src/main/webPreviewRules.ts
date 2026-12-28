@@ -261,7 +261,9 @@ export function popupTarget(url: string, browser = false, disposition?: string):
  * `loopback-network`, allowed here; `local-network` (the LAN) and `local-network-access` stay refused.
  */
 const PAGE_PERMISSIONS: ReadonlySet<string> = new Set(['clipboard-sanitized-write', 'fullscreen', 'pointerLock', 'loopback-network']);
-export const pagePermissionAllowed = (permission: string): boolean => PAGE_PERMISSIONS.has(permission);
+/** What takes the screen or the mouse of whoever sits here: not for a page that someone on another computer uses (`sendKeysToWindow`). */
+const HERE_ONLY: ReadonlySet<string> = new Set(['fullscreen', 'pointerLock']);
+export const pagePermissionAllowed = (permission: string, elsewhere = false): boolean => PAGE_PERMISSIONS.has(permission) && !(elsewhere && HERE_ONLY.has(permission));
 
 /** The slice of Electron's `ContextMenuParams` the page's right-click menu reads. */
 export interface PageMenuParams {

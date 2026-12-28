@@ -7,8 +7,8 @@ import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, e
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
 import { PageDebuggers } from './pageDebugger.ts';
-import type { AgentPageAct } from '@seshboard/protocol/client';
-import { keepFocusScript, pageEvents, SELECT_ALL_SCRIPT, sendToPage } from './pageInput.ts';
+import { PageActs } from './pageActs.ts';
+import { sendToPage } from './pageInput.ts';
 import { NOT_DRAWN, PageWatches } from './pageWatches.ts';
 import { shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
 
@@ -47,8 +47,6 @@ const REPAINT_MS = 250;
 const NETWORK_BUFFER = { maxTotalBufferSize: 50 * 1024 * 1024, maxResourceBufferSize: 10 * 1024 * 1024 };
 
 const fail = (text: string): BrowserToolResult => ({ text, error: true });
-/** Text goes into a page by another path than keys and clicks, and overtakes one sent just before it. A millisecond was enough when measured. */
-const TEXT_AFTER_MS = 5;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: BrowserToolRequest): Promise<BrowserToolResult> } {
@@ -256,32 +254,19 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
 
   const watches = new PageWatches({ find: watchedPage, debuggers, addressOf: (page) => addressOf(page as WebContents) });
 
-  /** Someone who took that page over acts in it: only in the page they see now, so nothing without a picture. */
-  const act = async (sessionId: string, input: AgentPageAct): Promise<BrowserToolResult> => {
-    const stream = watches.stream(sessionId);
-    if (!deps.enabled() || !stream?.live || !stream.view.width || stream.page.isDestroyed()) return fail('No page is watched now.');
-    const page = stream.page as WebContents;
-    // A page that hangs or goes away meanwhile doesn't hold up what comes after, such as giving it back.
-    const soon = <T>(work: Promise<T>) => within(work, 2_000).catch(() => undefined);
-    const events = pageEvents(input, stream.view);
-    const last = (events.at(-1) ?? {}) as { x: number; y: number };
-    // DevTools counts a drag in the page's own pixels, an input event in the window's.
-    const at = { x: last.x / page.getZoomFactor(), y: last.y / page.getZoomFactor() };
-    if ('mouse' in input && input.mouse === 'drag' && stream.drag.move(at)) return { text: '' };
-    if ('mouse' in input && input.mouse === 'down') {
-      const [kept] = (await soon(Promise.all([page.hostWebContents?.executeJavaScript(keepFocusScript(page.id)), stream.drag.press(at)]))) ?? [];
-      if (kept === true) sendKeysToWindow(page.id);
-    }
-    if ('mouse' in input && input.mouse === 'up') await soon(stream.drag.release(at));
-    if (page.isDestroyed()) return fail('No page is watched now.');
-    for (const event of events) sendToPage(page, event);
-    if ('text' in input) await soon(wait(TEXT_AFTER_MS).then(() => page.insertText(input.text)));
-    if ('key' in input && input.key === 'SelectAll') await soon(page.executeJavaScript(SELECT_ALL_SCRIPT, true));
-    return { text: '' };
-  };
+  /** What someone who took that page over does in it. */
+  const pageActs = new PageActs({ enabled: deps.enabled, stream: (sessionId) => watches.stream(sessionId), keysToWindow: sendKeysToWindow });
 
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
-    if (typeof request.watch === 'object' && 'act' in request.watch) return act(request.sessionId, request.watch.act);
+    if (typeof request.watch === 'object' && 'act' in request.watch) {
+      const { act } = request.watch;
+      if (act) return (await pageActs.act(request.sessionId, act)) ? { text: '' } : fail('Not done in the page.');
+      // A script that ended meanwhile was kept from the agent: it can't read on in its result either.
+      const page = watches.stream(request.sessionId)?.page as WebContents | undefined;
+      if (page) evaluated.delete(page.id);
+      pageActs.end(request.sessionId);
+      return { text: '' };
+    }
     if (typeof request.watch === 'object') return watches.next(request.sessionId, request.watch.after);
     if (request.watch) return watch(request.sessionId);
     if (request.tool === 'shared_tabs' || request.tool === 'shared_script' || request.tool === 'shared_network' || 'sharedTab' in request.args) return fail('Shared tabs are only available through the browser extension.');
@@ -361,8 +346,8 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         if (!(await page.executeJavaScript(focusScript(ref), true))) return fail(`No element ${ref} on the page now. Take a new snapshot.`);
         const before = page.getURL();
         if (text) await page.insertText(text);
-        else for (const event of keyEvents('Backspace')!) page.sendInputEvent(event);
-        if (args.submit === true) for (const event of keyEvents('Enter')!) page.sendInputEvent(event);
+        else for (const event of keyEvents('Backspace')!) sendToPage(page, event);
+        if (args.submit === true) for (const event of keyEvents('Enter')!) sendToPage(page, event);
         await wait(100);
         if (args.submit === true) await settled(page, before);
         return { text: `Typed into ${ref}${args.submit === true ? ' and pressed Enter' : ''}. Now at ${describe(page)}.`, url: page.getURL() };
@@ -371,7 +356,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         const events = keyEvents(String(args.key ?? ''));
         if (!events) return fail(`“${String(args.key)}” is not a key the browser tools know.`);
         const before = page.getURL();
-        for (const event of events) page.sendInputEvent(event);
+        for (const event of events) sendToPage(page, event);
         await wait(100);
         await settled(page, before);
         return { text: `Pressed ${String(args.key)}. Now at ${describe(page)}.`, url: page.getURL() };

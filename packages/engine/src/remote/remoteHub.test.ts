@@ -126,7 +126,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; filesRead?: () => void; gitAsked?: (method: string) => unknown; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; agentPage?: { open: boolean }; filesRead?: () => void; gitAsked?: (method: string) => unknown; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -376,6 +376,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     // One picture, then nothing changes.
     nextAgentPage: async (_id, after) => {
       if (after) await new Promise((r) => setTimeout(r, 20));
+      if (options.agentPage) return { at: options.agentPage.open ? 1 : 2, line: { page: options.agentPage.open ? { data: 'anBn', url: 'https://portal.example/apps' } : null } };
       return { at: 1, line: { page: { data: 'anBn', url: 'https://portal.example/apps' } } };
     },
     actInAgentPage: async (sessionId, act) => void calls.push(`act ${sessionId} ${JSON.stringify(act)}`),
@@ -1103,7 +1104,7 @@ describe('Remote hub', () => {
       here.pages.watch(key, viewer);
       return { lines, send: (input: AgentPageInput) => here.pages.send(key, viewer, input), said: () => lines.flatMap((l) => (l.control === undefined ? [] : [l.control])) };
     };
-    const acts = () => calls.filter((c) => c.startsWith('act '));
+    const acts = () => calls.filter((c) => c.startsWith('act ') && !c.endsWith(' null'));
     const a = window();
     const b = window();
     await until(() => a.lines.length === 1 && b.lines.length === 1);
@@ -1165,38 +1166,46 @@ describe('Remote hub', () => {
     expect(acts()).toHaveLength(2);
   });
 
-  it('lets go of the mouse button when a take over ends during a press, and ends one nobody uses (#551)', async () => {
-    const { hub, port, on, calls } = await setup({ takenIdleMs: 300 });
+  it('ends a take over when the page closes there, when it is cut off and when nobody uses it, and says so each time (#551)', async () => {
+    const page = { open: true };
+    const { hub, port, on, calls } = await setup({ takenIdleMs: 300, agentPage: page });
     await on();
     const { here, id, device } = await pairComputerHere(hub, port);
     hub.setAccess(device, 'full');
     hub.setBrowser(device, true);
-    const lines: Array<{ control?: boolean }> = [];
-    const viewer = { emit: (_name: string, payload: unknown) => void lines.push((payload as { line: { control?: boolean } }).line), onDispose: () => {} };
+    const lines: Array<{ control?: boolean; page?: object | null }> = [];
+    const viewer = { emit: (_name: string, payload: unknown) => void lines.push((payload as { line: { control?: boolean; page?: object | null } }).line), onDispose: () => {} };
     const key = `remote:${id}:${SESSION}`;
     const send = (input: AgentPageInput) => here.pages.send(key, viewer, input);
-    const mouse = () => calls.filter((c) => c.startsWith('act ')).map((c) => JSON.parse(c.split(' ').slice(2).join(' ')) as { mouse: string; x: number });
+    const acts = () => calls.filter((c) => c.startsWith('act ')).map((c) => JSON.parse(c.split(' ').slice(2).join(' ')) as object | null);
     here.pages.watch(key, viewer);
     await until(() => lines.length === 1);
 
-    // A press that ends as it does: nothing more comes.
-    send({ control: true });
-    for (const act of ['down', 'drag', 'up'] as const) send({ mouse: act, x: 0.1, y: 0.1, clicks: 1 });
-    await until(() => mouse().length === 3);
-    hub.giveBack(SESSION);
-    // One that is still down when it is taken back, and when it is cut off: up, where it was last.
+    // Whoever does things in the page hears each time that it ends (null): taken back, taken over, closed there, cut off.
     send({ control: true });
     send({ mouse: 'down', x: 0.2, y: 0.5, clicks: 1 });
-    send({ mouse: 'drag', x: 0.4, y: 0.5, clicks: 1 });
-    await until(() => mouse().length === 5);
+    await until(() => acts().length === 1);
     hub.giveBack(SESSION);
-    expect(mouse().slice(3)).toEqual([{ mouse: 'down', x: 0.2, y: 0.5, clicks: 1 }, { mouse: 'drag', x: 0.4, y: 0.5, clicks: 1 }, { mouse: 'up', x: 0.4, y: 0.5, clicks: 1 }]);
+    expect(acts().slice(1)).toEqual([null]);
     send({ control: true });
-    send({ mouse: 'down', x: 0.7, y: 0.5, clicks: 1 });
-    await until(() => mouse().length === 7);
+    await until(() => hub.takenOver(SESSION));
+    page.open = false;
+    await until(() => !hub.takenOver(SESSION));
+    expect(acts().slice(2)).toEqual([null]);
+    await until(() => lines.at(-1)?.page === null);
+    // Nothing to take over: its agent has to open one.
+    const said = () => lines.filter((l) => l.control !== undefined).length;
+    const before = said();
+    send({ control: true });
+    await until(() => said() > before);
+    expect([lines.at(-1)?.control, hub.takenOver(SESSION)]).toEqual([false, false]);
+    page.open = true;
+    await until(() => Boolean(lines.at(-1)?.page));
+    send({ control: true });
+    await until(() => hub.takenOver(SESSION));
     here.pages.detach(key, viewer);
-    await until(() => mouse().length === 8);
-    expect(mouse()[7]).toMatchObject({ mouse: 'up', x: 0.7 });
+    await until(() => !hub.takenOver(SESSION));
+    expect(acts().slice(3)).toEqual([null]);
 
     // Taken over and left alone: the agent has it again, and that computer hears so. Using it keeps it.
     lines.length = 0;

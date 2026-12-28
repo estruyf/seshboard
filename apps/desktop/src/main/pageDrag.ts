@@ -42,8 +42,8 @@ export class PageDrag {
     return this.data !== null;
   }
 
-  /** The button comes up, which drops what is dragged: before the page hears it. */
-  async release(at: Point): Promise<void> {
+  /** The button comes up, which drops what is dragged (without `drop` its drag just ends): before the page hears it. */
+  async release(at: Point, drop = true): Promise<void> {
     const { data } = this;
     this.pressed = false;
     this.data = null;
@@ -52,6 +52,7 @@ export class PageDrag {
     // On, whoever sits there could not drag anything in the page.
     this.late = setTimeout(() => void this.send('Input.setInterceptDrags', { enabled: false }), LATE_MS);
     if (!data) return;
+    if (!drop) return void (await this.event('dragCancel', data));
     await this.event('dragOver', data);
     await this.event('drop', data);
   }

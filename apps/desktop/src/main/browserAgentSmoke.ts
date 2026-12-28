@@ -522,7 +522,17 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
       await js("document.querySelector('[data-smoke-typing]').value = ''; 0");
     }
     page.setZoomFactor(zoom);
-    await js("document.querySelector('[data-smoke-typing]').remove(); window.seshboard.keysToWindow(null); 0");
+    // Tab goes round in the page, past its last field too, and what the agent presses afterwards is for the page as well.
+    await page.executeJavaScript("window.pressed = []; addEventListener('keydown', (e) => window.pressed.push(e.key), true); 0");
+    await js("{ const beside = document.createElement('button'); beside.dataset.smokeBeside = ''; beside.textContent = 'Beside'; document.querySelector('[data-smoke-typing]').before(beside); } 0");
+    for (let i = 0; i < 8; i++) await act({ key: 'Tab', shift: false });
+    await deps.run({ sessionId, tool: 'screenshot', args: {}, watch: { act: null } });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const agents = await deps.run({ sessionId, tool: 'press', args: { key: 'End' } });
+    const pressed = String(await page.executeJavaScript("window.pressed.join()"));
+    const here = String(await js("JSON.stringify([document.activeElement?.matches('[data-smoke-typing]'), window.smokeLeft, document.querySelector('[data-smoke-typing]').value])"));
+    if (agents.error || !pressed.startsWith('Tab,') || !pressed.endsWith(',End') || here !== '[true,0,""]') return `Tab in a page someone took over, then a key of the agent: the page got ${pressed}, the window ${here} ${agents.error ? agents.text : ''}`;
+    await js("document.querySelector('[data-smoke-beside]').remove(); document.querySelector('[data-smoke-typing]').remove(); window.seshboard.keysToWindow(null); 0");
     await page.executeJavaScript("document.querySelector('#pad').remove(); document.body.style.background = ''; 0");
     if (await js("!!document.querySelector('[data-current-session]')")) return 'a look from another computer opened the session';
 

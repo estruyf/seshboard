@@ -228,7 +228,7 @@ export interface BrowserToolRequest {
   tool: BrowserTool | 'where';
   args: Record<string, unknown>;
   /** `screenshot` for someone watching from another computer (#551): only a page the agent opened, and nothing opens or comes to the front. */
-  watch?: boolean | WatchNext | { act: AgentPageAct };
+  watch?: boolean | WatchNext | { act: AgentPageAct | null };
 }
 
 /** The next picture of that page, live: one newer than `after`, which is 0 at first and then the last answer's `frame`. */

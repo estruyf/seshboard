@@ -1,6 +1,6 @@
 import { LoaderCircle, MousePointerClick, RefreshCw, ScanEye, X } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { clockTime, shortUrl, type AgentPageInput, type Contract, type RpcClient } from '@seshboard/protocol/client';
+import { clockTime, shortUrl, siteOf, type AgentPageInput, type Contract, type RpcClient } from '@seshboard/protocol/client';
 import { formatKeys, keysFor } from '../../lib/shortcuts.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { useWindowSeen } from '../../state/streamWatch.ts';
@@ -168,7 +168,7 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
             </p>
             <div className={`relative ${control === 'on' && live === 'on' ? 'rounded-lg ring-2 ring-remote/50 focus-within:ring-remote' : ''}`}>
               <img src={page.src} alt={`The page the agent has open on ${name}: ${shortUrl(page.url)}`} className="h-auto w-full rounded-lg" data-agent-page-picture />
-              {control === 'on' && live === 'on' && <AgentPagePad label={`The page on ${name}. What you type and click goes there. ${formatKeys(keysFor('agent-page.give-back'))} gives it back.`} onAct={(act) => void send(act).catch(() => {})} onGiveBack={giveBack} />}
+              {control === 'on' && live === 'on' && <AgentPagePad label={`The page on ${name}. What you type and click goes there. ${formatKeys(keysFor('agent-page.give-back'))} gives it back.`} onAct={(act) => void send({ ...act, site: siteOf(page.url) ?? undefined }).catch(() => {})} onGiveBack={giveBack} />}
             </div>
           </>
         )}

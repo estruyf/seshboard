@@ -854,14 +854,19 @@ export const REMOTE_PAGE_BYTES = 4 * 1024 * 1024;
 export const AgentPageLine = z.union([z.object({ page: z.object({ data: z.string().max(REMOTE_PAGE_BYTES), url: z.string().max(4_096) }).nullable() }), z.object({ stopped: z.string().max(1_000) }), z.object({ control: z.boolean() })]);
 export type AgentPageLine = z.infer<typeof AgentPageLine>;
 
-/** What someone who took the page over does in it. A place is a part of the picture's width and height; `drag` is a move with the button down. */
-const PagePlace = { x: z.number().min(0).max(1), y: z.number().min(0).max(1) };
+/**
+ * What someone who took the page over does in it. A place is a part of the picture's width and height; `drag` is a move
+ * with the button down. `site`: the origin of the page they see, so nothing they press or type lands on another site it
+ * went to meanwhile.
+ */
+const PageSeen = { site: z.string().max(4_096).optional() };
+const PagePlace = { ...PageSeen, x: z.number().min(0).max(1), y: z.number().min(0).max(1) };
 const PageScroll = z.number().min(-10_000).max(10_000);
 export const AgentPageAct = z.union([
   z.object({ mouse: z.enum(['move', 'drag', 'down', 'up']), ...PagePlace, clicks: z.number().int().min(1).max(3) }),
   z.object({ scroll: z.object({ x: PageScroll, y: PageScroll }), ...PagePlace }),
-  z.object({ key: z.enum(PAGE_KEYS), shift: z.boolean() }),
-  z.object({ text: z.string().min(1).max(100_000) }),
+  z.object({ key: z.enum(PAGE_KEYS), shift: z.boolean(), ...PageSeen }),
+  z.object({ text: z.string().min(1).max(100_000), ...PageSeen }),
 ]);
 export type AgentPageAct = z.infer<typeof AgentPageAct>;
 

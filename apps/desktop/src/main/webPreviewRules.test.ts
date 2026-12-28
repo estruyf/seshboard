@@ -244,6 +244,10 @@ describe('pagePermissionAllowed', () => {
     for (const ok of ['clipboard-sanitized-write', 'fullscreen', 'pointerLock', 'loopback-network']) expect(pagePermissionAllowed(ok)).toBe(true);
     for (const no of ['geolocation', 'media', 'notifications', 'clipboard-read', 'openExternal', 'local-fonts']) expect(pagePermissionAllowed(no)).toBe(false);
   });
+
+  it('takes no screen or mouse here for someone on another computer', () => {
+    expect(['fullscreen', 'pointerLock', 'clipboard-sanitized-write', 'media'].map((p) => pagePermissionAllowed(p, true))).toEqual([false, false, true, false]);
+  });
 });
 
 describe('pageMenuEntries', () => {

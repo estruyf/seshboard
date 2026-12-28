@@ -21,22 +21,29 @@ export function sendToPage(page: Pick<WebContents, 'sendInputEvent'>, event: Mou
  * focus, and what someone types here would go on in that page. So what had the focus gets it back at once, and the
  * window hears none of it: no menu closes and no field thinks you left it. The page keeps its own field. True when it
  * does that: the keyboard itself can stay with the page (`keysToWindow`), so main sends its keys to the window.
+ *
+ * `leaves`: before Tab, which from the page's last field goes on to a button of the window, beside the page. Then the
+ * focus comes back from wherever it went. Shorter, as someone here can also move it. The next Tab can come before it is
+ * back: `keptFocus` is where it was.
  */
-export const keepFocusScript = (contentsId: number): string => `(() => {
+export const keepFocusScript = (contentsId: number, leaves = false): string => `(() => {
   const pressed = (el) => { try { return el?.tagName === 'WEBVIEW' && el.getWebContentsId() === ${contentsId}; } catch { return false; } };
-  const at = document.activeElement;
+  const at = window.keptFocus ?? document.activeElement;
   if (pressed(at)) return false;
-  const quiet = (event) => (event.target === at || pressed(event.target)) && event.stopImmediatePropagation();
+  const left = () => { const now = document.activeElement; return ${leaves ? 'now !== at && !(now === document.body && !at?.isConnected)' : 'pressed(now)'}; };
+  const quiet = (event) => ${leaves ? '' : '(event.target === at || pressed(event.target)) && '}event.stopImmediatePropagation();
   const kinds = ['focus', 'blur', 'focusin', 'focusout'];
   for (const kind of kinds) addEventListener(kind, quiet, true);
-  const until = Date.now() + 500;
+  ${leaves ? 'window.keptFocus = at;' : ''}
+  const until = Date.now() + ${leaves ? 300 : 500};
   // Not on the event: a window that isn't in front has none.
   const look = setInterval(() => {
-    const moved = pressed(document.activeElement);
+    const moved = left();
     if (!moved && Date.now() < until) return;
     clearInterval(look);
-    if (moved) at && at !== document.body && at.isConnected ? at.focus({ preventScroll: true }) : document.activeElement.blur();
+    if (moved) at && at !== document.body && at.isConnected ? at.focus({ preventScroll: true }) : document.activeElement?.blur();
     for (const kind of kinds) removeEventListener(kind, quiet, true);
+    ${leaves ? 'delete window.keptFocus;' : ''}
   }, 4);
   return true;
 })()`;
