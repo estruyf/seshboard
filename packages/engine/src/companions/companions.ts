@@ -3126,8 +3126,9 @@ export class Companions {
     if (wait && this.waits.deadlock(fromSessionId, target)) return fail(`${companion.name} is waiting for your reply. Finish your turn to answer it.`);
     const ended = wait ? this.waits.wait(fromSessionId, target, waitMs(args)) : null;
     try {
+      const inTurn = this.inTurn(target);
       await this.deps.send(target, this.withRelayNote(target, message), [], 'steer');
-      this.noteTurnStart(target, null, '');
+      if (!inTurn) this.noteTurnStart(target, null, '');
     } catch (error) {
       this.waits.ended(fromSessionId, 'stopped', null);
       return fail(`Could not message ${companion.name}: ${(error as Error).message}`);
@@ -3165,6 +3166,12 @@ export class Companions {
     const words = (parseCompanionReply(text)?.text ?? text).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '');
     const line = words.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
     this.turnStarts.set(chatSessionId, line ? { key, excerpt: line.slice(0, 300) } : null);
+  }
+
+  /** Its turn runs: a message steered in joins that turn, so a job it starts next still came from what began the turn. */
+  private inTurn(sessionId: string): boolean {
+    const status = this.deps.status(sessionId);
+    return status === 'working' || status === 'needsYou';
   }
 
   /** Where a job the companion starts now started from: the message of yours that began its turn, or null. */
@@ -3208,7 +3215,7 @@ export class Companions {
     if (!companion?.sessionId || ended === 'stopped' || !this.reporting.has(sessionId) || heard.has(companion.sessionId)) return;
     const pr = this.deps.pr(sessionId);
     const update = writeSessionUpdate({ sessionId, title: starter.title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr: pr ? `#${pr.number} ${pr.state}, ${pr.url}` : null, questions: this.questionsAbout(companion.sessionId, sessionId), request: this.requestAround(companion.sessionId, sessionId) });
-    this.noteTurnStart(companion.sessionId, null, '');
+    if (!this.inTurn(companion.sessionId)) this.noteTurnStart(companion.sessionId, null, '');
     // Steered, not queued, for the same reason as `Orchestrator.report`.
     void this.deps.send(companion.sessionId, this.withRelayNote(companion.sessionId, update), [], 'steer').catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: the update about ${sessionId} did not go: ${error.message}`));
   }

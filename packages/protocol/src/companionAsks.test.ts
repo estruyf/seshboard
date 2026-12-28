@@ -31,6 +31,26 @@ describe('readThreads', () => {
     expect(model.live).toBeNull();
   });
 
+  it('answers you in the chat when a session’s message was steered into your turn, and starts sessions under your message', () => {
+    at = 0;
+    const work = (key: string): ChatItem => ({ key, at: ++at, as: 'work' });
+    const before = [you('ask'), starts('a', LOGIN), says('on it')];
+    const question = read([...before, you('Q'), work('w'), report('r1', LOGIN), work('w2'), says('answer', 'Two projects use Node 22.')], [LOGIN]);
+    expect(question.main).toEqual(['ask', 'Q', 'w', 'w2', 'answer']);
+    expect(question.threads.get('ask')!.items).toContain('r1');
+    expect(question.live).toBeNull();
+
+    at = 0;
+    const second = read([you('ask'), starts('a', LOGIN), says('on it'), you('Q'), work('w'), report('r1', LOGIN), starts('b', DOCS), says('sure')], [LOGIN, DOCS]);
+    expect(second.rootOf.get('s-docs')).toBe('Q');
+
+    // Long after the last step that turn was over (it stopped mid-step): the report begins its own, in its thread.
+    at = 0;
+    const late = [you('ask'), starts('a', LOGIN), says('on it'), you('Q'), work('w')];
+    at += 10 * 60_000;
+    expect(read([...late, report('r1', LOGIN), says('done')], [LOGIN]).threadOf.get('done')).toBe('ask');
+  });
+
   it('hangs work the companion started by itself off its own message', () => {
     at = 0;
     const duty: ChatItem = { key: 'duty', at: ++at, as: 'message', text: 'Run your duty', peer: true };
