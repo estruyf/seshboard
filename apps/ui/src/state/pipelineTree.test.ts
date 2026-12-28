@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PIPELINES, type LiveSession, type PipelineRunState, type SessionSummary } from '@seshboard/protocol/client';
 import { asksWords, childTone, parentRunLine, pipelinesRunning, runRowLine, sidebarForest, stepMeta, treeNeedsYouLine } from './pipelineTree.ts';
 import type { SessionRowData } from './sessionsStore.ts';
-import { buildListRows, buildSessionList, groupSessions, isActive, rowStatus, type SubGroups } from './sidebarRows.ts';
+import { buildListRows, buildSessionList, groupSessions, isActive, rowStatus, subGroupOpen, type SubGroups } from './sidebarRows.ts';
 import { provideSubSessionGroups } from './pipelineTreeStore.ts';
+import { buildComputerRows } from './sidebarComputerRows.ts';
+import { buildProjectRows } from './sidebarProjectRows.ts';
 import { sidebarGroups } from './sidebarOrder.ts';
 
 const NOW = new Date(2026, 9, 20, 15, 0).getTime();
@@ -301,6 +303,36 @@ describe('many sub-sessions, by state', () => {
     expect(shape(list([row('parent'), ...kids], { runs: [steps] }))).toEqual(['parent', ...ids(kids)]);
   });
 
+  it('labels six, and puts a reminder that came due under To review', () => {
+    const due = row('due', { summary: { parentId: 'parent', createdAt: NOW, remindedAt: NOW } as SessionSummary });
+    expect(shape(list([row('parent'), ...kids.slice(0, 5), due]))).toEqual(['parent', '[needs-you 1]', 'failed', '[working 1]', 'busy', '[review 2]', 'unread-1', 'due', '[open 2]', 'read-1', 'read-2']);
+  });
+
+  it('labels them grouped by project and by computer too, also in Done', () => {
+    const forest = sidebarForest([row('parent'), ...kids], [], NOW);
+    const labels = (rows: ReturnType<typeof list>) => rows.flatMap((r) => (r.kind === 'sub-group' ? [{ group: r.group, project: r.project, archived: r.archived }] : []));
+    const groups = ['needs-you', 'working', 'pinned', 'review', 'open'];
+    const base = { archivedOpen: false, folded: new Set<string>(), searching: false, children: forest.children, openParents: new Set(['parent']), subGroups: { steps: forest.steps, isOpen: () => true } };
+    const project = { ...base, nameOf: (root: string) => root };
+    const computer = { ...base, thisName: 'Here', thisHidden: false, computers: [] };
+    const [active, done] = [groups.map((group) => ({ group, project: undefined, archived: false })), groups.map((group) => ({ group, project: undefined, archived: true }))];
+    expect(labels(buildProjectRows(forest.roots, [], project))).toEqual(active.map((label) => ({ ...label, project: '/work/app' })));
+    expect(labels(buildComputerRows(forest.roots, [], computer))).toEqual(active);
+    expect(labels(buildProjectRows([], forest.roots, { ...project, archivedOpen: true }))).toEqual(done);
+    expect(labels(buildComputerRows([], forest.roots, { ...computer, archivedOpen: true }))).toEqual(done);
+    expect(labels(buildProjectRows([], [], { ...project, searching: true, snoozed: forest.roots }))).toEqual(active);
+    expect(labels(buildComputerRows([], [], { ...computer, searching: true, snoozed: forest.roots }))).toEqual(active);
+  });
+
+  it('opens a group as set by hand, else as Settings says, and always Waiting for you and while searching', () => {
+    expect(subGroupOpen('open', false, undefined, [])).toBe(true);
+    expect(subGroupOpen('open', false, undefined, ['open'])).toBe(false);
+    expect(subGroupOpen('open', false, true, ['open'])).toBe(true);
+    expect(subGroupOpen('open', false, false, [])).toBe(false);
+    expect(subGroupOpen('open', true, false, ['open'])).toBe(true);
+    expect(subGroupOpen('needs-you', false, false, [])).toBe(true);
+  });
+
   it('closes a group under one parent, and keeps the open session’s row and its place', () => {
     const closed = list([row('parent'), ...kids], { closed: ['parent:open', 'parent:review'], selectedId: 'read-2' });
     expect(shape(closed).slice(-4)).toEqual(['pin', '[review 2 closed]', '[open 2 closed]', 'read-2']);
@@ -315,16 +347,19 @@ describe('many sub-sessions, by state', () => {
   it('says on a closed parent what in it asks for a look', () => {
     const parent = (rows: SessionRowData[]) => list(rows, { open: [] }).find((r) => r.kind === 'session');
     expect(parent([row('parent'), ...kids])).toMatchObject({ parent: { open: false, count: 8, summary: '2 need you · 1 working · 2 to review' } });
+    expect(parent([row('parent'), ...kids.filter((kid) => kid.id !== 'asks')])).toMatchObject({ parent: { summary: '1 needs you · 1 working · 2 to review' } });
+    expect((list([row('parent'), ...kids])[1] as { parent: object }).parent).not.toHaveProperty('summary');
     const quiet = Array.from({ length: 6 }, (_, i) => row(`quiet-${i}`, {}, 'parent'));
     expect(parent([row('parent'), ...quiet])).toMatchObject({ parent: { open: false, count: 6 } });
     expect((parent([row('parent'), ...quiet]) as { parent: object }).parent).not.toHaveProperty('summary');
   });
 
-  it('walks them in the same order with ⌃⇥', () => {
+  it('walks them in the same order with ⌃⇥, as they started with the setting off', () => {
+    const walk = () => sidebarGroups([row('parent'), ...kids], { now: NOW, archiveAfterDays: 2, runs: [], openParents: new Set(['parent']) }).flatMap((g) => ids(g.rows));
+    expect(walk()).toEqual(['parent', ...ids(kids)]);
     provideSubSessionGroups(() => true);
     try {
-      const flat = sidebarGroups([row('parent'), ...kids], { now: NOW, archiveAfterDays: 2, runs: [], openParents: new Set(['parent']) }).flatMap((g) => ids(g.rows));
-      expect(flat).toEqual(['parent', 'failed', 'asks', 'busy', 'pin', 'unread-1', 'unread-2', 'read-1', 'read-2']);
+      expect(walk()).toEqual(['parent', 'failed', 'asks', 'busy', 'pin', 'unread-1', 'unread-2', 'read-1', 'read-2']);
     } finally {
       provideSubSessionGroups(() => false);
     }

@@ -17948,6 +17948,8 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
   const kids = `${list}.querySelectorAll('[data-tree-child-row]').length`;
   const toggle = `${labels}.map((label) => label.querySelector('[data-sub-group-toggle]')).find(Boolean)`;
   const forks: { id: string; file: string }[] = [];
+  /** An entry in the demo home's live registry: one fork that asks something. */
+  const waiting = join(process.env.CLAUDE_CONFIG_DIR ?? '', 'sessions', `${process.pid}.json`);
   /** The labels as the list shows them: "pinned 1 · review 2 · open 3". */
   const shown = `${labels}.map((label) => label.dataset.subGroup + ' ' + label.innerText.match(/\\d+/)?.[0]).join(' · ')`;
   const press = async (fork: { id: string }, key: string) => {
@@ -17957,7 +17959,12 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
   try {
     updatePreferences({ subSessionGroups: true, subSessionGroupsClosed: [] });
     for (let i = 0; i < 6; i++) forks.push(writeSmokeFork(source, parent));
-    if (!(await waitInPage(win, `Number(${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions) >= 6`, 12_000))) return 'the parent’s row did not count the six forks';
+    const counted = `Number(${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions) >= 6`;
+    if (!(await waitInPage(win, counted, 5_000))) {
+      // Run on its own (--only), this step comes right after the first scan, when the watcher can miss the new files: write them again.
+      for (const { file } of forks) writeFileSync(file, readFileSync(file));
+      if (!(await waitInPage(win, counted, 8_000))) return `the parent’s row did not count the six forks: ${await js(`${row}?.innerText ?? 'no row'`)}`;
+    }
     if ((await js(`${row}.querySelector('[data-tree-toggle]').dataset.treeToggle`)) !== 'true') await js(`${row}.querySelector('[data-tree-toggle]').click()`);
     if (!(await waitInPage(win, `${kids} >= 6 && !!${toggle}`, 5_000))) return 'the open parent has no labels over its sub-sessions';
     await press(forks[0]!, 'P');
@@ -17977,14 +17984,22 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
     await js(`${row}.querySelector('[data-tree-toggle]').click()`);
     if (!(await waitInPage(win, `${kids} === 0 && ${row}.querySelector('[data-row-sub-sessions]')?.innerText.includes('2 to review')`, 3_000))) return 'the closed parent does not say 2 to review';
     await shot(win, 'sub-session-groups-closed.png');
+    // One that asks something lifts the parent to Needs you: its line keeps the counts, and the label says them too.
+    mkdirSync(dirname(waiting), { recursive: true });
+    writeFileSync(waiting, JSON.stringify({ pid: process.pid, sessionId: forks[3]!.id, cwd: homedir(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'cli', status: 'waiting', statusUpdatedAt: Date.now(), updatedAt: Date.now() }));
+    if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('1 needs you · 2 to review') && ${row}.getAttribute('aria-label').includes('sub-sessions: 1 needs you, 2 to review')`, 8_000))) return `with one that asks something, the closed parent says: ${await js(`${row}?.innerText + ' | ' + ${row}?.getAttribute('aria-label')`)}`;
+    await shot(win, 'sub-session-groups-waiting.png');
+    rmSync(waiting, { force: true });
+    if (!(await waitInPage(win, `!${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('needs you')`, 8_000))) return 'the parent kept saying one needs you after it was answered';
     await js(`${row}.querySelector('[data-tree-toggle]').click()`);
     updatePreferences({ subSessionGroupsClosed: ['open'] });
     if (!(await waitInPage(win, `${labels}.at(-1)?.dataset.subGroup === 'open' && ${labels}.at(-1).querySelector('[data-sub-group-toggle]').dataset.subGroupToggle === 'false' && ${kids} === ${all - 3}`, 3_000))) return 'Open, set to start closed, is not closed';
     updatePreferences({ subSessionGroups: false });
     if (!(await waitInPage(win, `${labels}.length === 0 && ${kids} === ${all}`, 3_000))) return 'with Group sub-sessions by state off, the labels stayed';
-    return `ok: ${all} sub-sessions as pinned 1, review 2 and open 3, ${group} closed with a click and opened with →, the closed parent says 2 to review, Open starts closed when set to, one plain list with the setting off`;
+    return `ok: ${all} sub-sessions as pinned 1, review 2 and open 3, ${group} closed with a click and opened with →, the closed parent says 2 to review and 1 needs you, Open starts closed when set to, one plain list with the setting off`;
   } finally {
     updatePreferences({ subSessionGroups: before.subSessionGroups, subSessionGroupsClosed: before.subSessionGroupsClosed });
+    rmSync(waiting, { force: true });
     for (const { file } of forks) rmSync(file, { force: true });
     await waitInPage(win, `!${row}?.querySelector('[data-row-sub-sessions]')`, 8_000);
   }

@@ -346,7 +346,7 @@ export type SidebarListRow =
   | { kind: 'group'; group: SessionGroup; count: number; first: boolean; open: boolean; unread: number; /** Waiting for you: the waits added up, while the time shows. */ waitedMs?: number }
   | { kind: 'hidden'; group: SessionGroup; count: number }
   /** Under an open parent with many sub-sessions: the label over those in one state (`groupSubSessions`). */
-  | { kind: 'sub-group'; parentId: string; group: SubSessionGroup; count: number; open: boolean; level: number; project?: string }
+  | { kind: 'sub-group'; parentId: string; group: SubSessionGroup; count: number; open: boolean; level: number; archived: boolean; project?: string }
   | { kind: 'queue-header'; count: number; ready: number; open: boolean; first: boolean }
   | { kind: 'queue'; entry: QueueEntry }
   | { kind: 'archived'; count: number; open: boolean }
@@ -392,7 +392,11 @@ export interface ListRowOptions {
   waiting?: WaitingOrder;
 }
 
-/** The groups of a parent's sub-sessions: the main list's, with what failed under Waiting for you, as that list has it. */
+/**
+ * The groups of a parent's sub-sessions: the main list's, with what failed under Waiting for you. What is finished and
+ * unread stays under To review, where the main list has it under Waiting for you too: of many sub-sessions, the ones that
+ * are stuck come first.
+ */
 export type SubSessionGroup = 'needs-you' | SubSessionFold;
 
 const SUB_SESSION_ORDER: readonly SubSessionGroup[] = ['needs-you', 'working', 'pinned', 'review', 'open'];
@@ -408,6 +412,10 @@ export interface SubGroups {
   /** The open session: its row stays under its label while the group is closed. */
   selectedId?: string | null;
 }
+
+/** Whether a group is open: Waiting for you always, every group while searching, else as set by hand, else as Settings says. */
+export const subGroupOpen = (group: SubSessionGroup, searching: boolean, byHand: boolean | undefined, startClosed: readonly SubSessionFold[]): boolean =>
+  group === 'needs-you' || searching || (byHand ?? !startClosed.includes(group));
 
 export function subSessionGroup(row: SessionRowData): SubSessionGroup {
   const group = sessionGroup(row);
@@ -452,7 +460,7 @@ export function sessionPusher(list: SidebarListRow[], children: ReadonlyMap<stri
     };
     for (const { group, rows } of groups ?? [{ group: null, rows: kids }]) {
       const unfolded = group === null || subGroups!.isOpen(data.id, group);
-      if (group !== null) list.push({ kind: 'sub-group', parentId: data.id, group, count: rows.length, open: unfolded, level, ...(project !== undefined ? { project } : {}) });
+      if (group !== null) list.push({ kind: 'sub-group', parentId: data.id, group, count: rows.length, open: unfolded, level, archived, ...(project !== undefined ? { project } : {}) });
       for (const kid of rows) {
         position++;
         if (unfolded || (subGroups?.selectedId && holdsSession(kid.id, subGroups.selectedId, children))) pushKid(kid);

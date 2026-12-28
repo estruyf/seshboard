@@ -50,7 +50,7 @@ import { rowLimitLabel, stoppedBy } from '../../lib/usageLimit.ts';
 import { useShownSidebar, useSidebar } from '../../state/sidebarStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { openSessionManager } from '../../state/sessionManagerStore.ts';
-import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, groupLabel, doneReason, doneReasonLabel, headerSummary, inScope, isActive, rowStatus, sessionsByHeader, triageOrder, waitingLabel, type HeaderKey, type RowStatus, type SidebarListRow, type SubGroups } from '../../state/sidebarRows.ts';
+import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, groupLabel, doneReason, doneReasonLabel, headerSummary, inScope, isActive, rowStatus, sessionsByHeader, subGroupOpen, triageOrder, waitingLabel, type HeaderKey, type RowStatus, type SidebarListRow, type SubGroups } from '../../state/sidebarRows.ts';
 import { NO_PICKS, pickGroup, rangePick, stepPick, togglePick, visiblePicks, type Picks } from '../../state/sessionPicks.ts';
 import type { MenuEntry } from '../Menu.tsx';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
@@ -529,11 +529,13 @@ export const SessionRow = memo(function SessionRow({
   // computer's chip only the number, or the branch has no room left.
   const subCount =
     tree && tree.count > 0 ? (
-      <span className="flex shrink-0 items-center gap-1" data-row-sub-sessions={tree.count}>
+      <span className={`flex items-center gap-1 ${childSummary ? 'min-w-0' : 'shrink-0'}`} data-row-sub-sessions={tree.count}>
         <ListTree size={11} className="shrink-0 text-pipeline" aria-hidden />
-        {childSummary ?? (remote ? tree.count : subSessionsWord(tree.count))} ·
+        <span className="min-w-0 truncate">{childSummary ?? (remote ? tree.count : subSessionsWord(tree.count))} ·</span>
       </span>
     ) : null;
+  // What its sub-sessions ask for also goes before the lines that leave out the count: a question, an orchestrator's.
+  const summary = childSummary ? subCount : null;
   const treeInActions = actions.length > 0 && tree !== undefined;
   const buttons = actions.length + (treeInActions ? 1 : 0);
   const chevron = tree && <TreeChevron open={tree.open} count={tree.count} noun={orchestrated ? 'session' : 'step'} className={hideForActions} onToggle={tree.onToggle} />;
@@ -606,7 +608,7 @@ export const SessionRow = memo(function SessionRow({
     'data-attention': att?.state,
     // A session a companion started (#424): it turns unread to review like any other, without a notification of its own.
     'data-companion-started': data.summary?.startedByCompanion ? true : undefined,
-    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, extraLine?.label, remote ? `on ${remote.computerName}` : null, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
+    'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), childSummary ? `sub-sessions: ${childSummary.replaceAll(' · ', ', ')}` : null, scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, starterCompanion ? `started by ${starterCompanion.name}` : null, limitText, extraLine?.label, remote ? `on ${remote.computerName}` : null, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
     onClick: (e: MouseEvent) => onClick(e, data),
     // A middle-click archives a finished session, as closing a tab would.
     onAuxClick: (e: MouseEvent) => {
@@ -639,6 +641,7 @@ export const SessionRow = memo(function SessionRow({
       style === 'compact' && !inProject ? projectName : null,
       style === 'compact' ? branch : null,
       style === 'compact' ? waitingFor : null,
+      childSummary ? `Sub-sessions: ${childSummary}` : null,
       limitText,
       starterCompanion ? `Started by ${starterCompanion.name}. ${starterCompanion.name} follows it.` : null,
       profile ? `Profile: ${profile.name}` : null,
@@ -686,6 +689,7 @@ export const SessionRow = memo(function SessionRow({
     const tooltip = minimalRowTooltip({
       title: data.title,
       waitingFor: look ? [ATTENTION_LABEL[look.state], look.detail].filter(Boolean).join(' · ') : waitingFor,
+      subSessions: childSummary,
       project: inProject ? null : projectName,
       branch,
       computer: remote ? (away ?? remote.computerName) : null,
@@ -769,10 +773,13 @@ export const SessionRow = memo(function SessionRow({
         {scheduled && <Repeat size={11} className="shrink-0" aria-label="From a schedule" role="img" data-row-scheduled />}
         {look ? (
           // Why it waits, in its ink: "Question · Push to #2502, or open a new PR?".
-          <span className={`min-w-0 flex-1 truncate ${STATE_TEXT[look.state]}`} data-row-attention={look.state}>
-            <span className="font-semibold">{ATTENTION_LABEL[look.state]}</span>
-            {look.detail && ` · ${look.detail}`}
-          </span>
+          <>
+            {summary}
+            <span className={`min-w-0 flex-1 truncate ${STATE_TEXT[look.state]}`} data-row-attention={look.state}>
+              <span className="font-semibold">{ATTENTION_LABEL[look.state]}</span>
+              {look.detail && ` · ${look.detail}`}
+            </span>
+          </>
         ) : reminderText && status !== 'needs-you' ? (
           <span className="flex min-w-0 flex-1 items-center gap-1 text-unread" data-row-reminder>
             <Bell size={11} className="shrink-0" aria-hidden />
@@ -803,7 +810,10 @@ export const SessionRow = memo(function SessionRow({
             </span>
           </span>
         ) : waitingFor ? (
-          <span className="min-w-0 flex-1 truncate font-medium text-warn">{waitingFor}</span>
+          <>
+            {summary}
+            <span className="min-w-0 flex-1 truncate font-medium text-warn">{waitingFor}</span>
+          </>
         ) : runShown ? (
           // Where the pipeline is: "Validate · 3 of 4 · switchboard", or a run row's "Run · Plan · 1 of 4 · switchboard".
           <span className="flex min-w-0 flex-1 items-center gap-1" data-row-run={runShown.run.id}>
@@ -813,7 +823,8 @@ export const SessionRow = memo(function SessionRow({
         ) : orchestrated ? (
           <span className="flex min-w-0 flex-1 items-center gap-1" data-row-orchestrator={orchestrated.workers.length}>
             <OrchestratorIcon size={11} />
-            <span className="min-w-0 truncate">{orchestratorRowLine(orchestrated.workers.length, filtered ? null : projectName)}</span>
+            {summary}
+            <span className="min-w-0 flex-1 truncate">{orchestratorRowLine(orchestrated.workers.length, filtered ? null : projectName)}</span>
           </span>
         ) : limitText ? (
           <span className="flex min-w-0 flex-1 items-center gap-1 text-muted">
@@ -1079,7 +1090,7 @@ export function Sidebar() {
       groupsOn
         ? {
             steps: forest.steps,
-            isOpen: (parentId, group) => group === 'needs-you' || searching || (groupsByHand.get(subGroupKey(parentId, group)) ?? !groupsClosed.includes(group)),
+            isOpen: (parentId, group) => subGroupOpen(group, searching, group === 'needs-you' ? undefined : groupsByHand.get(subGroupKey(parentId, group)), groupsClosed),
             selectedId: listSelected,
           }
         : undefined,
@@ -1724,7 +1735,7 @@ export function Sidebar() {
                   data-list-row={item.index + 1}
                   style={{ position: 'absolute', top: 0, left: 0, right: 0, height: item.size, transform: `translateY(${item.start}px)`, ...(((row.kind === 'session' || row.kind === 'sub-group') && row.project !== undefined) || row.kind === 'queue' ? { paddingLeft: byProject ? PROJECT_INDENT : 0 } : {}) }}
                   // Archived sessions fade in once their header has landed, and out before it goes back to the dock.
-                  className={row.kind === 'session' && row.archived ? `transition-opacity ${archivedMotion === 'closing' ? 'duration-100' : 'duration-150'} ${archivedMotion ? 'opacity-0' : ''}` : undefined}
+                  className={(row.kind === 'session' || row.kind === 'sub-group') && row.archived ? `transition-opacity ${archivedMotion === 'closing' ? 'duration-100' : 'duration-150'} ${archivedMotion ? 'opacity-0' : ''}` : undefined}
                 >
                   {block && (
                     <div

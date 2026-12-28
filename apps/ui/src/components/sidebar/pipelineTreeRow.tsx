@@ -64,9 +64,10 @@ const TreeGuide = ({ level, className }: { level: number; className: string }) =
  */
 export function SubGroupRow({ row, onToggle }: { row: Extract<SidebarListRow, { kind: 'sub-group' }>; onToggle(parentId: string, group: SubSessionFold, open: boolean): void }) {
   const { group } = row;
+  const minimal = useMinimal();
   const label = (
     <>
-      <span className={group === 'needs-you' ? 'text-warn' : 'text-muted'}>{groupLabel(group)}</span>
+      <span className={group === 'needs-you' && !minimal ? 'text-warn' : 'text-muted'}>{groupLabel(group)}</span>
       <span className="text-faint tabular-nums">{row.count}</span>
     </>
   );
