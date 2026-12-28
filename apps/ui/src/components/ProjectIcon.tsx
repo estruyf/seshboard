@@ -52,9 +52,10 @@ function sampleIcon(icon: Icon): Promise<string | null> {
 /**
  * The colour a project's icon shows, for borders and glows that point at it: the letter tile's
  * colour, or the main colour of its image or emoji (the name's colour when that has none). Null
- * without a folder, and for quick questions, which have no project colour.
+ * without a folder, and for quick questions, which have no project colour. `name`: a project on another computer's, whose
+ * `root` is only a key.
  */
-export function useProjectColor(project: ProjectInfo | undefined, root: string | null): string | null {
+export function useProjectColor(project: ProjectInfo | undefined, root: string | null, name?: string): string | null {
   const question = useProjects((s) => isQuestionsFolder(root, s.questionsDirs) || companionOfFolder(root, s.companionFolders) !== null);
   const there = useComputers((s) => (root ? s.icons.get(root) : undefined));
   const icon = project?.icon ?? there ?? null;
@@ -75,7 +76,7 @@ export function useProjectColor(project: ProjectInfo | undefined, root: string |
   const colored = usePreferences((s) => s.prefs.projectColors);
   const monochrome = useThemes((s) => s.active.entry.file.monochrome === true);
   if (!root || question || minimal || !colored || monochrome) return null;
-  const fallback = letterColor(project?.name ?? basename(root));
+  const fallback = letterColor(name ?? project?.name ?? basename(root));
   return (key && sampled?.key === key ? sampled.color : null) ?? fallback;
 }
 

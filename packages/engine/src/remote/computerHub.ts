@@ -46,7 +46,8 @@ import { ComputerPages } from './computerPages.ts';
 import { ComputerTerminals, terminalHere, terminalsHere } from './computerTerminals.ts';
 import { peerLine } from './peerLine.ts';
 import { PortForwards } from './portForwards.ts';
-import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
+import { COMPUTER_ICONS_MAX, ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
+import { readIcons } from './remoteIcons.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
 import { StartAllows } from './startAllows.ts';
@@ -427,8 +428,10 @@ export class ComputerHub {
   private listed(id: string, entry: LinkEntry, list: RemoteSessions): RemoteSessions {
     entry.rawList = list;
     // An icon changed there sends nothing: asked again now and then, and at once for a project not seen before.
-    const unseen = list.sessions.some((s) => !entry.iconProjects.has(s.projectId));
-    for (const s of list.sessions) entry.iconProjects.add(s.projectId);
+    // Against the last list only: the icon of a project that left it is dropped, so one that comes back needs it again.
+    const projects = new Set(list.sessions.map((s) => s.projectId));
+    const unseen = [...projects].some((projectId) => !entry.iconProjects.has(projectId));
+    entry.iconProjects = projects;
     if (unseen || (this.options.now ?? Date.now)() - entry.iconsAt > ICONS_AGAIN_MS) void this.readIcons(id, entry);
     return (entry.lastList = entry.seenList = this.readState.apply(id, list));
   }
@@ -462,6 +465,7 @@ export class ComputerHub {
       iconProjects: new Set(),
       iconsAt: 0,
       readingIcons: null,
+      refusedIcons: new Map(),
       link: new ComputerLink({
         address: computer.address,
         enginePublicKey: computer.enginePublicKey,
@@ -489,7 +493,11 @@ export class ComputerHub {
           if (state.kind === 'connected' && state.features.includes(REMOTE_FEATURE_ACCESS)) void this.readAccess(computer.id, entry);
           // Which of this computer's devices it is, and what each side lets agents do (#419): one tile in Settings › Remote.
           if (state.kind === 'connected') void this.readPeer(computer.id, entry);
-          if (state.kind === 'connected') void this.readIcons(computer.id, entry);
+          // Its icons are asked for with its first list (`listed`), which shouldn't wait behind them.
+          if (state.kind === 'connected') {
+            entry.iconsAt = 0;
+            entry.refusedIcons.clear();
+          }
           if (state.kind === 'connected' && state.name && state.name !== this.store.find(computer.enginePublicKey)?.name) this.store.setName(computer.id, state.name);
           if (state.kind === 'unpaired') {
             this.log('info', `Other computers: ${computer.address} no longer knows this computer`);
@@ -641,26 +649,37 @@ export class ComputerHub {
     if (entry.readingIcons) return void (entry.readingIcons = 'again');
     if (entry.state.kind !== 'connected' || !entry.state.features.includes(REMOTE_FEATURE_PROJECT_ICONS)) return;
     entry.readingIcons = 'once';
-    entry.iconsAt = (this.options.now ?? Date.now)();
+    const now = this.options.now ?? Date.now;
+    entry.iconsAt = now();
     let changed = false;
     try {
       for (let round = 0, more = true; more && round < ICON_ROUNDS; round++) {
-        const answer = await this.ask(id, 'projects.icons', { known: this.store.iconHashes(id) }, REMOTE_FEATURE_PROJECT_ICONS, 'show its project icons');
+        const known = { ...this.store.iconHashes(id), ...Object.fromEntries(entry.refusedIcons) };
+        const answer = readIcons(await this.askUnread(id, 'projects.icons', { known }, REMOTE_FEATURE_PROJECT_ICONS, 'show its project icons'));
         // Removed (or Seshboard stopped) while it answered: nothing of it is kept.
         if (this.stopped || this.links.get(id) !== entry) return;
-        for (const icon of answer.icons) this.store.setIcon(id, icon);
-        changed ||= answer.icons.length > 0;
-        more = answer.more && answer.icons.length > 0;
+        if (!answer) throw new Error('this version can’t read its answer');
+        // One that can't be shown takes the place of the one before it: letters, not an icon it no longer has.
+        const kept = this.store.setIcons(id, [...answer.icons, ...answer.refused.map((refused) => ({ ...refused, icon: null }))]);
+        changed ||= kept.changed;
+        for (const icon of answer.icons) entry.refusedIcons.delete(icon.id);
+        const refused = [...answer.refused, ...kept.left];
+        for (const { id: projectId, hash } of refused) if (entry.refusedIcons.size < COMPUTER_ICONS_MAX) entry.refusedIcons.set(projectId, hash);
+        if (refused.length) this.log('warn', `Other computers: ${refused.length} project icons of ${this.nameOf(id)} aren’t kept: this version can’t show them, or there are too many`);
+        more = answer.more && answer.icons.length + answer.refused.length > 0;
       }
     } catch (error) {
       if (this.stopped || this.links.get(id) !== entry) return;
       this.log('warn', `Other computers: couldn't read the project icons of ${this.nameOf(id)}: ${(error as Error).message}`);
+      // The next session list after a minute asks again, not only the one after `ICONS_AGAIN_MS`.
+      entry.iconsAt = now() - ICONS_AGAIN_MS + ICONS_RETRY_MS;
     } finally {
       const again = (entry.readingIcons as 'once' | 'again') === 'again';
       entry.readingIcons = null;
-      if (!this.stopped && this.links.get(id) === entry) {
+      if (!this.stopped) {
+        // Also when it was paired again meanwhile: that connection finds these icons kept already, and says nothing.
         if (changed) this.options.onIcons?.();
-        if (again) void this.readIcons(id, entry);
+        if (again && this.links.get(id) === entry) void this.readIcons(id, entry);
       }
     }
   }
@@ -738,12 +757,14 @@ interface LinkEntry {
   browser?: boolean;
   /** How many `access.changed` it sent, so an older `access.get` answer can't overwrite a newer change. */
   accessChanges: number;
-  /** The projects its session lists had, so a new one gets its icon at once (`readIcons`). */
-  iconProjects: Set<string>;
+  /** The projects its last session list had, so a new one gets its icon at once (`readIcons`). */
+  iconProjects: ReadonlySet<string>;
   /** When its icons were asked last. */
   iconsAt: number;
   /** An ask for its icons is on its way; `again`: another one was wanted meanwhile. */
   readingIcons: 'once' | 'again' | null;
+  /** The icons it has that aren't kept here, by project: their hashes go along, so it doesn't send them each time. Until it connects again. */
+  refusedIcons: Map<string, string>;
 }
 
 /**
@@ -809,6 +830,9 @@ const ACCESS_RETRY_MAX_MS = 5 * 60_000;
 
 /** How long after the last ask a new session list asks for the project icons again (only hashes go, and what changed comes). */
 const ICONS_AGAIN_MS = 10 * 60_000;
+
+/** After a failed ask, a session list this much later asks for them again. */
+const ICONS_RETRY_MS = 60_000;
 
 /** The most answers one ask for icons takes, so a computer that keeps saying there is more can't go on forever. */
 const ICON_ROUNDS = 50;

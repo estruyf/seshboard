@@ -50,7 +50,7 @@ import { FileIndex } from '../system/files.ts';
 import { grep } from '../system/grep.ts';
 import { openCacheDatabase } from '../db/database.ts';
 import { ComputerHub } from './computerHub.ts';
-import { dialWebSocket } from './computerLink.ts';
+import { dialWebSocket, type ComputerLink } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
 import { TerminalManager } from '../terminals/terminalManager.ts';
 import type { SharedTerminals } from './terminalStream.ts';
@@ -564,13 +564,28 @@ describe('Remote hub', () => {
   it('gives a paired computer the project icons it lacks, which it keeps while this one is away', async () => {
     const image = (fill: string): ProjectIcon => ({ kind: 'image', dataUrl: `data:image/png;base64,${fill.repeat(280_000)}` });
     // Seen has only sessions the sidebar leaves out: its icon stays here.
-    const icons: Record<string, ProjectIcon | null> = { [ROOT]: image('A'), [FIRST]: { kind: 'emoji', value: '🚀' }, [SEEN_ONLY]: { kind: 'emoji', value: '🙈' } };
+    const icons: Record<string, ProjectIcon | null> = { [ROOT]: image('A'), [FIRST]: image('B'), [SEEN_ONLY]: { kind: 'emoji', value: '🙈' } };
     const { hub, port, on } = await setup({ icons });
     await on();
     const { here, id } = await pairComputerHere(hub, port);
+    // What each answer had: two of these don't fit one.
+    const answers: Array<{ sent: number; more: boolean }> = [];
+    const link = (here as unknown as { links: Map<string, { link: ComputerLink }> }).links.get(id)!.link;
+    const call = link.call.bind(link) as (method: string, params: unknown, ms?: number) => Promise<unknown>;
+    link.call = (async (method: string, params: unknown, ms?: number) => {
+      const result = await call(method, params, ms);
+      if (method === 'projects.icons') answers.push({ sent: (result as { icons: unknown[] }).icons.length, more: (result as { more: boolean }).more });
+      return result;
+    }) as unknown as ComputerLink['call'];
     const kept = () => Object.fromEntries(here.icons().map((i) => [i.projectId, i.icon]));
+    await here.call(id, 'sessions.list', {});
     await until(() => here.icons().length === 2);
     expect(kept()).toEqual({ [projectIdOf(ROOT)]: icons[ROOT], [projectIdOf(FIRST)]: icons[FIRST] });
+    expect(answers).toEqual([{ sent: 1, more: true }, { sent: 1, more: false }]);
+    // Nothing changed: nothing is sent.
+    await here.call(id, 'projects.list', {});
+    await until(() => answers.length === 3);
+    expect(answers[2]).toEqual({ sent: 0, more: false });
     // Changed and removed there: New session asks for its projects, and gets the new one.
     icons[ROOT] = { kind: 'emoji', value: '🌍' };
     icons[FIRST] = null;
@@ -581,6 +596,13 @@ describe('Remote hub', () => {
     expect(kept()).toEqual({ [projectIdOf(ROOT)]: icons[ROOT] });
     here.forget(id);
     expect(here.icons()).toEqual([]);
+  });
+
+  it('gives no project icons to a phone', async () => {
+    const { hub, port, on } = await setup({ icons: { [ROOT]: { kind: 'emoji', value: '🌍' } } });
+    await on();
+    const { remote } = await pair(hub, port);
+    await expect(remote.call('projects.icons', { known: {} })).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
   it('gives a phone only what it needs, and only the sessions the sidebar lists', async () => {

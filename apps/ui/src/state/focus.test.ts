@@ -211,13 +211,13 @@ describe('the gate', () => {
 
 describe('sessions on other computers', () => {
   const row = (id: string, status: 'running' | 'needs-you' | 'unread' | 'idle', offline = false) =>
-    ({ id: `remote:c1:${id}`, title: id, updatedAt: NOW, remote: { computerId: 'c1', computerName: 'studio', sessionId: id, projectId: 'p', projectName: 'site', status, waitingTool: null, workingSince: null, offline, lastSeen: null } });
+    ({ id: `remote:c1:${id}`, title: id, updatedAt: NOW, projectRoot: 'remote-project:c1:p', remote: { computerId: 'c1', computerName: 'studio', sessionId: id, projectId: 'p', projectName: 'site', status, waitingTool: null, workingSince: null, offline, lastSeen: null } });
   const rows = [row('a', 'running'), row('b', 'needs-you'), row('c', 'unread'), row('d', 'idle'), row('e', 'running', true)];
 
   it('counts what is going on a paired computer, unless turned off', () => {
     const counted = focusSessions(input({ remote: rows, countRemote: true }));
     expect(counted.map((s) => s.id)).toEqual(['remote:c1:b', 'remote:c1:a', 'remote:c1:c']);
-    expect(counted[0]!.remote).toEqual({ computerName: 'studio' });
+    expect(counted[0]!.remote).toEqual({ computerId: 'c1', computerName: 'studio', projectKey: 'remote-project:c1:p' });
     expect(focusSessions(input({ remote: rows, countRemote: false }))).toEqual([]);
     // A companion's chat there counts only while it needs you, as one here does.
     const chat = (status: 'unread' | 'needs-you') => ({ ...row('nova', status), remote: { ...row('nova', status).remote, companionChat: { id: 'c1', name: 'Nova' } } });

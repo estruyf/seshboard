@@ -215,6 +215,36 @@ describe('engine over a MessagePort', () => {
     expect(await nameHere()).toEqual([null, null]);
   }, 120_000);
 
+  it('shows the icons of the projects on another computer, also of one not added there while its sessions show', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'seshboard-icon-'));
+    cleanups.push(() => removeLater(folder));
+    writeFileSync(join(folder, 'favicon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const source = (archived: boolean) => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now() - (archived ? 1 : 0), cwd: folder }] });
+    const host = connect({ remote: testRemote(), source: () => source(false) });
+    const mine = connect({ remote: testRemote() });
+    await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
+    await until(async () => (await host.client.call('sessions.list', {})).sessions.length === 1, WAIT);
+    let told = 0;
+    mine.client.on('computers.iconsChanged', () => void told++);
+    const { id } = await pairEngines(host, mine);
+    const list = () => mine.client.call('computers.call', { computerId: id, method: 'sessions.list', params: {} });
+    const ask = () => mine.client.call('computers.call', { computerId: id, method: 'projects.list', params: {} });
+    const icons = async () => (await mine.client.call('computers.icons', {})).icons;
+    const { sessions } = (await list()) as unknown as { sessions: Array<{ projectId: string }> };
+    await until(async () => (await icons()).length === 1, WAIT);
+    expect(await icons()).toEqual([{ computerId: id, projectId: sessions[0]!.projectId, icon: { kind: 'image', dataUrl: expect.stringMatching(/^data:image\/svg\+xml;base64,/) } }]);
+    expect(told).toBe(1);
+    // In Done there it still shows, under Done here.
+    await host.client.call('sessions.setFlags', { sessionId: SESSION_ID, archived: true });
+    await ask();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await icons()).toHaveLength(1);
+    // Its folder is gone, or its sessions no longer show there: so is the icon.
+    await host.client.call('companion.focus', { sessionId: null, scope: 'switchboard' });
+    await ask();
+    await until(async () => (await icons()).length === 0, WAIT);
+  }, 120_000);
+
   it('never reverts what another computer did not see, also right after a look at the changes (#551)', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'seshboard-there-'));
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: repo });

@@ -6,7 +6,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { generateKeyPair, remoteLinkFragment, RpcError, type ComputerEvent, type ComputersStatus, type RemoteContract, type Handlers } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { cantSendThere, ComputerHub, type ComputerHubOptions, mineOf, offlineMessage, pairingMessage, sameAddress } from './computerHub.ts';
-import { dialWebSocket, LinkError, retryDelay, type Dial } from './computerLink.ts';
+import { ComputerLink, dialWebSocket, LinkError, retryDelay, type Dial } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
 import { Pairing, type PairingState } from './pairing.ts';
 import { PortForwards } from './portForwards.ts';
@@ -105,6 +105,9 @@ async function otherComputer(name = 'Studio Mac', more: Record<string, unknown> 
   };
 }
 
+/** A session as another computer lists it. */
+const remoteSession = (id: string, projectId: string) => ({ id, title: id, projectId, projectName: 'Web', branch: null, status: 'working', updatedAt: 1, unread: false, pinned: false, model: null, permissionMode: null, profile: null });
+
 /** Not Seshboard: it answers the handshake with a text frame. */
 async function textAnswering(): Promise<string> {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
@@ -153,29 +156,162 @@ describe('Other computers', () => {
     await a.until((s) => s.computers[0]?.access === 'sessions');
   });
 
-  it('asks for project icons until it has them all, and takes none that is an address', async () => {
-    const icon = (id: string, dataUrl: string) => ({ id: id.repeat(16), hash: `hash-${id}`, icon: { kind: 'image', dataUrl } });
-    const known: Array<Record<string, string>> = [];
-    let next = [icon('a', 'data:image/png;base64,QUJD'), icon('b', 'data:image/svg+xml;base64,QUJD')];
-    const b = await otherComputer('Studio Mac', {
-      'projects.icons': (params: { known: Record<string, string> }) => {
-        known.push(params.known);
-        const [first, ...rest] = next.filter((i) => params.known[i.id] !== i.hash);
-        return { icons: first ? [first] : [], more: rest.length > 0 };
-      },
-      'projects.list': () => ({ projects: [] }),
+  describe('project icons', () => {
+    type Sent = { id: string; hash: string; icon: unknown };
+    const emoji = (id: string, value = '🚀'): Sent => ({ id: id.repeat(16), hash: `${id}-${value}`, icon: { kind: 'emoji', value } });
+
+    /** A paired computer whose answers to `projects.icons` come in as `answer` gives them: its own check of what it sends is skipped, as a hostile one's. */
+    async function withIcons(answer: (known: Record<string, string>, ask: number) => unknown, extra: Partial<ComputerHubOptions> = {}) {
+      const asked: Array<Record<string, string>> = [];
+      const call = ComputerLink.prototype.call;
+      const spy = vi.spyOn(ComputerLink.prototype, 'call').mockImplementation(function (this: ComputerLink, method: string, params: unknown, ...rest: unknown[]) {
+        if (method !== 'projects.icons') return (call as (...args: unknown[]) => Promise<unknown>).call(this, method, params, ...rest) as never;
+        const { known } = params as { known: Record<string, string> };
+        asked.push(known);
+        return Promise.resolve().then(() => answer(known, asked.length)) as never;
+      });
+      cleanups.push(() => spy.mockRestore());
+      let sessions: string[] = [];
+      const b = await otherComputer('Studio Mac', { 'projects.list': () => ({ projects: [] }), 'sessions.list': () => ({ sessions: sessions.map((projectId, i) => remoteSession(`s${i}`, projectId)), prompts: [] }) });
+      let told = 0;
+      const a = thisComputer(undefined, undefined, null, { onIcons: () => void told++, ...extra });
+      b.answerNext(true);
+      await a.hub.add(b.pairLink());
+      const id = (await a.until((s) => s.computers[0]?.state === 'connected')).computers[0]!.id;
+      return {
+        a,
+        b,
+        id,
+        asked,
+        told: () => told,
+        list: async (...projects: string[]) => {
+          sessions = projects.map((p) => p.repeat(16));
+          await a.hub.call(id, 'sessions.list', {});
+          await new Promise((r) => setTimeout(r, 20));
+        },
+        kept: () => a.hub.icons().map((i) => i.projectId[0]).sort().join(''),
+      };
+    }
+
+    const lacks = (all: readonly Sent[], known: Record<string, string>) => all.filter((i) => known[i.id] !== i.hash);
+
+    it('come with the first session list, then for a project not in the last one, and else after ten minutes', async () => {
+      let now = 1_000_000_000;
+      const { asked, list, kept, told } = await withIcons((known) => ({ icons: lacks([emoji('a')], known), more: false }), { now: () => now });
+      expect(asked).toHaveLength(0);
+      await list('a');
+      expect([asked.length, kept(), told()]).toEqual([1, 'a', 1]);
+      await list('a');
+      expect(asked).toHaveLength(1);
+      await list('a', 'b');
+      expect(asked).toHaveLength(2);
+      // Left the list and came back: its icon may have been dropped meanwhile.
+      await list('a');
+      await list('a', 'b');
+      expect(asked).toHaveLength(3);
+      now += 10 * 60_000 + 1;
+      await list('a', 'b');
+      expect(asked).toHaveLength(4);
+      // Nothing new since the first: the windows heard of it once.
+      expect(told()).toBe(1);
     });
-    let changes = 0;
-    const a = thisComputer(undefined, undefined, null, { onIcons: () => void changes++ });
-    b.answerNext(true);
-    await a.hub.add(b.pairLink());
-    const { computers } = await a.until(() => changes === 1);
-    expect(known).toEqual([{}, { [next[0]!.id]: 'hash-a' }]);
-    expect(a.hub.icons().map((i) => i.projectId)).toEqual(next.map((i) => i.id));
-    next = [icon('c', 'https://evil.example/pixel.png')];
-    await a.hub.call(computers[0]!.id, 'projects.list', {});
-    await vi.waitFor(() => expect(a.logs.some((line) => line.includes('project icons'))).toBe(true));
-    expect(a.hub.icons()).toHaveLength(2);
+
+    it('are asked for until all are here, and one it can’t show doesn’t hold up the rest or come again', async () => {
+      const all: Sent[] = [{ ...emoji('a'), icon: { kind: 'symbol' } }, { ...emoji('b'), icon: { kind: 'image', dataUrl: 'https://evil.example/pixel.png' } }, emoji('c'), emoji('d')];
+      const { a, id, asked, list, kept } = await withIcons((known) => ({ icons: lacks(all, known).slice(0, 1), more: lacks(all, known).length > 1 }));
+      await list('a');
+      expect([asked.length, kept()]).toEqual([4, 'cd']);
+      await a.hub.call(id, 'projects.list', {});
+      await vi.waitFor(() => expect(asked).toHaveLength(5));
+      expect(Object.keys(asked[4]!).map((k) => k[0]).sort().join('')).toBe('abcd');
+      // Shown after all: it is kept.
+      all[0] = emoji('a', '🌍');
+      await a.hub.call(id, 'projects.list', {});
+      await vi.waitFor(() => expect(kept()).toBe('acd'));
+      // And no longer: letters, not the icon it had.
+      all[2] = { ...emoji('c'), hash: 'c-new', icon: { kind: 'symbol' } };
+      await a.hub.call(id, 'projects.list', {});
+      await vi.waitFor(() => expect(kept()).toBe('ad'));
+    });
+
+    it('have a limit, also from a computer that never stops sending', async () => {
+      const name = (n: number) => n.toString(16).padStart(16, '0');
+      const { a, asked, list } = await withIcons((_known, ask) => ({ icons: Array.from({ length: 100 }, (_, i) => ({ ...emoji('a'), id: name(ask * 100 + i) })), more: true }));
+      await list('a');
+      await vi.waitFor(() => expect(asked).toHaveLength(50));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(asked).toHaveLength(50);
+      expect(a.hub.icons()).toHaveLength(500);
+      expect(Object.keys(asked.at(-1)!)).toHaveLength(1_000);
+    });
+
+    it('run one ask at a time, and one more when another was wanted meanwhile', async () => {
+      const answers: Array<() => void> = [];
+      const { a, id, asked, list } = await withIcons(() => new Promise((resolve) => answers.push(() => resolve({ icons: [], more: false }))));
+      await list('a');
+      for (let i = 0; i < 3; i++) await a.hub.call(id, 'projects.list', {});
+      expect(asked).toHaveLength(1);
+      answers[0]!();
+      await vi.waitFor(() => expect(asked).toHaveLength(2));
+      answers[1]!();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(asked).toHaveLength(2);
+    });
+
+    it('are asked for again a minute after an ask that failed, and keep what came before it', async () => {
+      let now = 1_000_000_000;
+      const { asked, list, kept, told } = await withIcons((known, ask) => {
+        if (ask === 2) throw new RpcError('TIMEOUT', 'No answer');
+        return { icons: lacks([emoji('a'), emoji('b')], known).slice(0, 1), more: ask === 1 };
+      }, { now: () => now });
+      await list('a');
+      expect([asked.length, kept(), told()]).toEqual([2, 'a', 1]);
+      await list('a');
+      expect(asked).toHaveLength(2);
+      now += 60_001;
+      await list('a');
+      expect([asked.length, kept()]).toEqual([3, 'ab']);
+    });
+
+    it('of a computer removed while it answers aren’t kept', async () => {
+      let answer = () => {};
+      const { a, id, list, kept, told } = await withIcons(() => new Promise((resolve) => (answer = () => resolve({ icons: [emoji('a')], more: false }))));
+      await list('a');
+      a.hub.forget(id);
+      answer();
+      await new Promise((r) => setTimeout(r, 30));
+      expect([kept(), told()]).toEqual(['', 0]);
+    });
+
+    it('aren’t asked of an older Seshboard', async () => {
+      const { a, id, asked, list } = await withIcons(() => ({ icons: [emoji('a')], more: false }));
+      const entry = (a.hub as unknown as { links: Map<string, { state: { features: string[] } }> }).links.get(id)!;
+      entry.state.features = entry.state.features.filter((f) => f !== 'projects.icons');
+      await list('a');
+      expect(asked).toHaveLength(0);
+    });
+  });
+
+  it('keeps each computer’s project icons apart, within their limits, and skips one it can’t read', () => {
+    const db = tempDb();
+    const store = new ComputerStore(db);
+    const [one, two] = ['one', 'two'].map((name, i) => store.add({ name, enginePublicKey: new Uint8Array(32).fill(i + 1), address: `https://${name}.example`, deviceId: name }).id) as [string, string];
+    const icon = (n: number, chars = 0) => ({ id: n.toString(16).padStart(16, '0'), hash: `h${n}`, icon: { kind: 'image' as const, dataUrl: `data:image/png;base64,${'A'.repeat(chars)}` } });
+    const of = (id: string) => store.icons().filter((i) => i.computerId === id).length;
+    store.setIcons(one, [icon(1), icon(2)]);
+    store.setIcons(two, [icon(1), icon(2)]);
+    expect(store.setIcons(one, [{ ...icon(1), icon: null }])).toEqual({ changed: true, left: [] });
+    expect(store.iconHashes(one)).toEqual({ [icon(2).id]: 'h2' });
+    expect(store.iconHashes(two)).toEqual({ [icon(1).id]: 'h1', [icon(2).id]: 'h2' });
+    // 290,000 characters each: 34 fit in ten million. One that is replaced makes room for itself.
+    const many = Array.from({ length: 40 }, (_, i) => icon(i, 290_000));
+    expect(store.setIcons(one, many).left).toHaveLength(6);
+    expect(store.setIcons(one, [icon(3, 290_000)]).left).toEqual([]);
+    expect(of(one)).toBe(34);
+    db.prepare("UPDATE remote_project_icons SET icon_json = '{\"kind\":\"symbol\"}' WHERE computer_id = ? AND project_id = ?").run(two, icon(1).id);
+    expect(of(two)).toBe(1);
+    store.remove(one);
+    expect([of(one), of(two)]).toEqual([0, 1]);
   });
 
   it('asks again later each time, and stops once the computer is removed (#551)', async () => {

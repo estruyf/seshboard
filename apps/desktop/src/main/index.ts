@@ -8375,6 +8375,7 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const label = (await js("document.querySelector('[data-remote-start]').innerText")) as string;
   await shot(win, 'computers-new-session.png');
   await click('[data-remote-start]');
+  if (!(await waitInPage(win, "!!document.querySelector('[data-remote-header] [data-remote-badge] img[data-project-icon]')", 10_000))) return 'the header of a tideline session on the other computer does not show its icon';
   if (!(await waitInPage(win, `document.querySelector('[data-remote-header] h1')?.innerText === ${JSON.stringify(prompt)}`, 10_000))) return `the session started on the other computer did not open here (${await js("document.querySelector('[data-computer-empty]')?.innerText ?? document.querySelector('[data-remote-header] h1')?.innerText")})`;
   if (!(await waitInPage(win, "!document.querySelector('[data-remote-new-session-draft]')", 3_000))) return 'the pen stayed on the sidebar’s + after the session started on the other computer';
 

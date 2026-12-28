@@ -20,7 +20,9 @@ export interface FocusRemoteRow {
   id: string;
   title: string;
   updatedAt: number;
-  remote?: { status: string | null; offline: boolean; computerName: string; projectName: string; companionChat?: { id: string } | null } | null;
+  /** Its project's key (`remoteProjectKey`), which its icon goes by. */
+  projectRoot: string;
+  remote?: { status: string | null; offline: boolean; computerId: string; computerName: string; projectName: string; companionChat?: { id: string } | null } | null;
 }
 
 /** Why a session counts, in the order the lists show them: what gets forgotten first. */
@@ -35,8 +37,8 @@ export interface FocusSession {
   since: number;
   /** A live session from the terminal or an IDE (only counted with `focusCountExternal`). */
   external: boolean;
-  /** A session on another paired computer (only counted with `focusCountRemote`); `id` is then its sidebar row id. */
-  remote: { computerName: string } | null;
+  /** A session on another paired computer (only counted with `focusCountRemote`); `id` is then its sidebar row id, `projectRoot` its project's name. */
+  remote: { computerId: string; computerName: string; projectKey: string } | null;
 }
 
 export interface FocusInput {
@@ -125,7 +127,7 @@ export function focusSessions(input: FocusInput): FocusSession[] {
       // A companion's chat there counts as one here does: only while it needs you.
       if (state !== 'needs-you' && info.companionChat) continue;
       // The project's name stands in for a folder: the lists show its last part.
-      out.push({ id: row.id, title: row.title, projectRoot: info.projectName, state, since: row.updatedAt, external: false, remote: { computerName: info.computerName } });
+      out.push({ id: row.id, title: row.title, projectRoot: info.projectName, state, since: row.updatedAt, external: false, remote: { computerId: info.computerId, computerName: info.computerName, projectKey: row.projectRoot } });
     }
   }
   // Needs you: longest waiting first. Working and unread: most recent first.
