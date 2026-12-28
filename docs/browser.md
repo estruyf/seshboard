@@ -119,12 +119,12 @@ Not built yet: measured for the agent's browser on another computer (#551), wher
 
 - **Awake** is `setBackgroundThrottling(false)` on the window's own contents. On the page alone (`AgentPages`) it isn't enough on Windows and Linux.
 - **Yes** is a first frame in about 30 ms, then 17 of 18 changes in a second. A change mostly arrives within 30 ms, sometimes after 300 ms.
-- **Clicks and keys** reach the page in every case, parked too. The window never took the keyboard.
+- **Clicks and keys** reach a page that is awake in every case, parked too. The window never took the keyboard.
 - **Not behind the app** (`z-index: -1`): the app's own surface lets a page shine through. At 0.1% opacity it can't be seen, and `pointer-events: none` keeps it out of your clicks.
-- **A page without a background** streams black. `Emulation.setDefaultBackgroundColorOverride` makes it white.
+- **A page without a background** streams black. `Emulation.setDefaultBackgroundColorOverride` makes it white, but only when it is set before the page is first drawn.
 - **A single `Page.captureScreenshot`** works there too, except in a minimised window on Windows. So the agent's `screenshot` could do without showing the panel.
 
-Not measured: a locked screen, a display that sleeps, a computer without a display. Run the script there with `--wait=30` and lock the screen meanwhile. Run it again after an Electron upgrade.
+A Mac that was locked before the script started gave the same. Not measured: a screen locked meanwhile, or locked on Windows and Linux, a display that sleeps, a computer without a display. Run the script there with `--wait=30` and lock the screen meanwhile. Run it again after an Electron upgrade.
 
 ## Files in the browser
 
