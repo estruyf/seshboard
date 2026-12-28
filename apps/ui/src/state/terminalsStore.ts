@@ -56,8 +56,8 @@ interface TerminalsState {
   /** Selected tab per panel. */
   active: Map<string, string>;
   /**
-   * The panel whose terminal takes the keys: you opened it, or opened or picked a tab. Only read for a session on another
-   * computer, where a terminal can also show by itself (someone there opened it, or its computer is back) while you type elsewhere.
+   * What takes the keys once it shows: a panel you opened (its owner), or a tab you opened or picked (its terminal, which
+   * can be picked before the list has it). Only read for a session on another computer, where a terminal can also show by itself (someone there opened it, or its computer is back) while you type elsewhere.
    */
   keysFor: string | null;
   /** Per panel. */
@@ -79,7 +79,7 @@ interface TerminalsState {
   setMaximized(sessionId: string, maximized?: boolean): void;
   setActive(sessionId: string, terminalId: string): void;
   /** See `keysFor`; null once a terminal took them. */
-  giveKeys(sessionId: string | null): void;
+  giveKeys(to: string | null): void;
 }
 
 export const useTerminals = create<TerminalsState>()((set) => ({
@@ -118,7 +118,7 @@ export const useTerminals = create<TerminalsState>()((set) => ({
       const maximizedFor = new Set(s.maximizedFor);
       if (!next) maximizedFor.delete(sessionId);
       const shellWanted = open === undefined ? (next ? sessionId : null) : s.shellWanted;
-      const keysFor = next ? (open === undefined ? sessionId : s.keysFor) : s.keysFor === sessionId ? null : s.keysFor;
+      const keysFor = next ? (open === undefined ? sessionId : s.keysFor) : s.keysFor === sessionId || s.keysFor === s.active.get(sessionId) ? null : s.keysFor;
       return { openFor, maximizedFor, shellWanted, keysFor };
     }),
   restoreOpen: (sessionIds) => set((s) => ({ openFor: new Set([...sessionIds, ...s.openFor]) })),
@@ -142,9 +142,23 @@ export const useTerminals = create<TerminalsState>()((set) => ({
       else maximizedFor.delete(sessionId);
       return { maximizedFor };
     }),
-  setActive: (sessionId, terminalId) => set((s) => ({ active: new Map(s.active).set(sessionId, terminalId), keysFor: sessionId })),
-  giveKeys: (sessionId) => set({ keysFor: sessionId }),
+  setActive: (sessionId, terminalId) => set((s) => ({ active: new Map(s.active).set(sessionId, terminalId), keysFor: terminalId })),
+  giveKeys: (to) => set({ keysFor: to }),
 }));
+
+/** How often you typed outside a terminal panel. */
+let typedOutside = 0;
+
+/**
+ * You typed outside a terminal panel: that ends what you asked for before (`keysFor`), however late its terminal shows,
+ * and a shell that still waits for its computer doesn't open. The rest of what you type must not go to a shell.
+ */
+export function typedElsewhere(): void {
+  typedOutside++;
+  const { keysFor, shellWanted } = useTerminals.getState();
+  const waits = shellWanted !== null && isRemoteRowId(shellWanted);
+  if (keysFor !== null || waits) useTerminals.setState({ keysFor: null, ...(waits && { shellWanted: null }) });
+}
 
 /** The list with `list` in place of the terminals `replaced` picks. */
 function withList(s: TerminalsState, list: TerminalInfo[], replaced: (terminal: TerminalInfo) => boolean): Pick<TerminalsState, 'terminals' | 'runs'> {
@@ -194,13 +208,17 @@ export async function openTerminal(client: EngineClient, owner: string, cwd: str
   const state = useTerminals.getState();
   state.setNotice(owner, null);
   state.togglePanel(owner, true);
+  const typed = typedOutside;
   try {
     const info = await client.call('terminal.open', { sessionId, ...(cwd ? { cwd } : {}), kind, cols: 100, rows: 20, fork, ...(profileId ? { profileId } : {}) });
     useTerminals.getState().setActive(owner, info.id);
+    if (typedOutside !== typed) useTerminals.getState().giveKeys(null);
     return info.id;
   } catch (e) {
     const code = (e as { code?: string }).code ?? '';
     const message = e instanceof Error ? e.message : String(e);
+    // No terminal to take them: one that shows later, by itself, must not.
+    if (useTerminals.getState().keysFor === owner) useTerminals.getState().giveKeys(null);
     const blocked = code === 'SESSION_RUNNING_HERE' || code === 'SESSION_BUSY_ELSEWHERE';
     useTerminals.getState().setNotice(owner, blocked ? { code, message } : { code: null, message: `Couldn't open the terminal: ${message}` });
     return null;
@@ -403,6 +421,12 @@ export function useTerminalsSync(): void {
   useEffect(() => {
     if (computers) forgetRefused(computers);
   }, [computers]);
+
+  useEffect(() => {
+    const onInput = (event: Event) => (event.target as Element).closest('[data-terminal-panel]') || typedElsewhere();
+    document.addEventListener('input', onInput, true);
+    return () => document.removeEventListener('input', onInput, true);
+  }, []);
 
   // Saved by the main window only: a pop-out's smaller window would clamp the sizes it saves.
   useEffect(() => {

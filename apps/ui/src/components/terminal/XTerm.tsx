@@ -4,7 +4,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Clipboard, Copy, ExternalLink, Globe, Link, MessageSquareText, Plus, Wrench } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useThemes } from '../../state/themeStore.ts';
 import { appKeyInTerminal, formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
@@ -432,7 +432,7 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
 
   // One on another computer can come up by itself while you type elsewhere: it takes the keys only when you asked for it.
   const remote = there !== undefined;
-  const asked = useTerminals((s) => remote && s.keysFor === sessionId);
+  const asked = useTerminals((s) => remote && (s.keysFor === sessionId || s.keysFor === id));
   useEffect(() => {
     if (!active) return;
     if (asked) useTerminals.getState().giveKeys(null);
@@ -441,6 +441,13 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
       if (!remote || asked) termRef.current?.focus();
     });
   }, [active, remote, asked]);
+  // Its view goes while it has the keys (another dock, `/clear` there): the view that takes its place gets them.
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    return () => {
+      if (remote && host?.contains(document.activeElement)) useTerminals.getState().giveKeys(id);
+    };
+  }, [remote, id]);
 
   const copy = (text: string) => void navigator.clipboard.writeText(text).catch(() => {});
   const paste = () => void navigator.clipboard.readText().then((text) => text && termRef.current?.paste(text), () => {});

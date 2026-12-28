@@ -34,7 +34,7 @@ import { useSidebar } from '../../state/sidebarStore.ts';
 import { useCanGoInHistory } from '../../state/navHistoryStore.ts';
 import { parentSplit } from '../../state/tiling.ts';
 import { neighbour, type Way } from '../../state/tilingGeometry.ts';
-import { terminalOwnerThere, useTerminals } from '../../state/terminalsStore.ts';
+import { terminalOwnerThere, terminalsOf, useTerminals } from '../../state/terminalsStore.ts';
 import { startsAgain } from '../computers/terminalThere.ts';
 import { useThemes } from '../../state/themeStore.ts';
 import { activeComposer, useComposerTargets } from '../../state/composerTargets.ts';
@@ -232,7 +232,7 @@ export function usePaletteContext(): PaletteContext {
       : chatCompanion
         ? companionTerminalFolder(chatCompanion, listedProjects.filter((p) => p.exists), toolPicks[chatCompanion.id]?.terminal)
         : (session?.cwd ?? null);
-  const activeTerminal = owner ? (terminals.get(activeTerminals.get(owner) ?? '') ?? [...terminals.values()].filter((t) => t.sessionId === ownerSession(owner)).at(-1)) : undefined;
+  const activeTerminal = owner ? (terminals.get(activeTerminals.get(owner) ?? '') ?? terminalsOf(terminals, ownerSession(owner)).at(-1)) : undefined;
 
   return {
     popout: popoutSession !== null,

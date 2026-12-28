@@ -7091,19 +7091,25 @@ async function remoteTerminal(win: BrowserWindow): Promise<string | null> {
   if (!(await waitInPage(win, `${tabs}.length === 2`, 5_000))) return 'a shell opened on the other computer did not show here';
   await settle(win);
   if (!(await js(`${keysIn(`${panel} [data-terminal*=":docs-"]`)} && document.activeElement.checkVisibility()`))) return 'a shell opened on the other computer came in front of the terminal in use here';
-  await js(`document.querySelector('${panel}').dataset.smokeBefore = ''`);
-  await win.webContents.insertText('x');
-  await js("document.querySelector('[data-remote-session] [data-composer-area] textarea').focus()");
-  if (!(await waitInPage(win, `document.querySelector('${panel}:not([data-smoke-before]) [data-terminal]')`, 10_000))) return 'the terminal did not close and come back when Full access was gone for a moment';
-  await new Promise((r) => setTimeout(r, 400));
-  if (!(await js(keysIn('[data-remote-session] [data-composer-area]')))) return 'the terminal that came back by itself took the keys from the message box';
+  // Docked on the right, then below: each has its own code for the keys.
+  for (const dock of ['right', 'bottom']) {
+    await click(`${panel} [data-terminal-dock]`);
+    if (!(await waitInPage(win, `document.querySelector('${panel}[data-terminal-dock-side="${dock}"]') && ${keysIn(`${panel} [data-terminal*=":docs-"]`)} && !document.activeElement.readOnly`, 5_000))) return `the terminal of a remote session did not dock (${dock}) with the keys`;
+    await js(`document.querySelector('${panel}').dataset.smokeBefore = ''`);
+    await win.webContents.insertText('x');
+    await js("document.querySelector('[data-remote-session] [data-composer-area] textarea').focus()");
+    await win.webContents.insertText('.');
+    if (!(await waitInPage(win, `document.querySelector('${panel}:not([data-smoke-before]) [data-terminal]')`, 10_000))) return 'the terminal did not close and come back when Full access was gone for a moment';
+    await new Promise((r) => setTimeout(r, 400));
+    if (!(await js(keysIn('[data-remote-session] [data-composer-area]')))) return `the terminal that came back by itself took the keys from the message box (${dock})`;
+  }
   await click(`${panel} [data-terminal-tab]:last-child [data-terminal-tab-close]`);
   if (!(await waitInPage(win, `${tabs}.length === 1`, 5_000))) return '× did not close the shell that was opened on the other computer';
   await click(`${panel} [data-new-terminal]`);
   if (!(await waitInPage(win, `${tabs}.length === 2`, 5_000))) return `a new terminal did not start on the other computer: ${await js(`document.querySelector('${panel} [data-terminal-notice]')?.innerText ?? 'no notice'`)}`;
   const shown = `[...document.querySelectorAll('${panel} [data-terminal]')].find((el) => el.checkVisibility())`;
   if (!(await waitInPage(win, `${shown}?.dataset.terminal.startsWith('remote:') && !${shown}.dataset.terminal.includes(':docs-') && ${shown}.querySelector('textarea')`, 5_000))) return 'the new terminal of the other computer is not on screen';
-  await js(`${shown}.querySelector('textarea').focus()`);
+  if (!(await waitInPage(win, `${shown}.contains(document.activeElement)`, 3_000))) return 'a new terminal on the other computer did not take the keys';
   if (!(await typeInShell(win, 'link', () => existsSync(typed) && readFileSync(typed, 'utf8').split('\n').includes('link')))) return 'what was typed did not reach the other computer’s shell';
   // The address is on the first row: a click opens the page through that computer, so on another port than it prints.
   await settle(win);

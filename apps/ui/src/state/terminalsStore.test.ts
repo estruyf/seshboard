@@ -4,7 +4,7 @@ import { REMOTE_FEATURE_TERMINALS, type TerminalInfo } from '@seshboard/protocol
 vi.hoisted(() => vi.stubGlobal('window', { addEventListener: () => {} }));
 vi.mock('../engine/useEngine.ts', () => ({ useEngineConnection: () => ({ status: 'connecting' }) }));
 
-const { followTerminalsThere, forgetRefused, restartTerminal, terminalOwnerThere, useTerminals } = await import('./terminalsStore.ts');
+const { followTerminalsThere, forgetRefused, openTerminal, restartTerminal, terminalOwnerThere, typedElsewhere, useTerminals } = await import('./terminalsStore.ts');
 const { useComputers } = await import('./computersStore.ts');
 
 const terminal = (id: string, sessionId: string, exitCode: number | null = null) => ({ id, sessionId, kind: 'shell', title: 'zsh', cwd: '/w', pid: 1, cols: 80, rows: 24, exitCode, startedAt: 5 }) as TerminalInfo;
@@ -108,10 +108,41 @@ describe('the terminals of other computers in the store', () => {
     expect(keysFor()).toBe('remote:pc:s1');
     togglePanel('remote:pc:s1');
     expect(keysFor()).toBeNull();
-    setActive('remote:pc:s1', THERE.id);
-    expect(keysFor()).toBe('remote:pc:s1');
-    giveKeys(null);
+    // A tab you open or pick takes them itself: the one it replaces is still in front until the list has the new one.
+    setActive('remote:pc:s1', 'remote:pc:t9');
+    expect(keysFor()).toBe('remote:pc:t9');
+    togglePanel('remote:pc:s1', true);
+    togglePanel('remote:pc:s1', false);
     expect(keysFor()).toBeNull();
+    giveKeys('remote:pc:s1');
+    expect(keysFor()).toBe('remote:pc:s1');
+  });
+
+  it('take no keys once you typed somewhere else', async () => {
+    const { togglePanel, giveKeys } = useTerminals.getState();
+    // The panel opened while its computer was away: no shell opens by itself later either.
+    togglePanel('remote:pc:s1');
+    typedElsewhere();
+    expect([useTerminals.getState().keysFor, useTerminals.getState().shellWanted]).toEqual([null, null]);
+    // While a shell is on its way.
+    giveKeys('remote:pc:s1');
+    const opening = openTerminal({ call: async () => ({ id: 'remote:pc:t5' }) } as never, 'remote:pc:s1', null, 'shell');
+    typedElsewhere();
+    await opening;
+    expect([useTerminals.getState().keysFor, useTerminals.getState().active.get('remote:pc:s1')]).toEqual([null, 'remote:pc:t5']);
+    // Without typing the new one gets them.
+    await openTerminal({ call: async () => ({ id: 'remote:pc:t6' }) } as never, 'remote:pc:s1', null, 'shell');
+    expect(useTerminals.getState().keysFor).toBe('remote:pc:t6');
+    // A shell of a session here opens as before.
+    togglePanel('s1');
+    typedElsewhere();
+    expect(useTerminals.getState().shellWanted).toBe('s1');
+  });
+
+  it('take no keys later when the terminal you asked for could not open', async () => {
+    useTerminals.getState().togglePanel('remote:pc:s1');
+    await openTerminal({ call: () => Promise.reject(new Error('no folder')) } as never, 'remote:pc:s1', null, 'shell');
+    expect(useTerminals.getState().keysFor).toBeNull();
   });
 });
 

@@ -54,7 +54,7 @@ import { openActivity } from '../../state/activityStore.ts';
 import { openToSchedule } from '../../state/schedulesStore.ts';
 import { useSidebar } from '../../state/sidebarStore.ts';
 import { isRemoteRowId } from '../../state/remoteSelection.ts';
-import { openTerminal, restartTerminal, useTerminals } from '../../state/terminalsStore.ts';
+import { openTerminal, restartTerminal, terminalsOf, useTerminals } from '../../state/terminalsStore.ts';
 import { APP_TERMINAL, ownerSession } from '../terminal/appTerminal.ts';
 import { useThemes } from '../../state/themeStore.ts';
 import { useWhy } from '../../state/whyStore.ts';
@@ -119,7 +119,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
   const owner = ctx.terminal.owner ?? '';
   const activeTerminal = () => {
     const { terminals, active } = useTerminals.getState();
-    return terminals.get(active.get(owner) ?? '') ?? [...terminals.values()].filter((t) => t.sessionId === ownerSession(owner)).at(-1);
+    return terminals.get(active.get(owner) ?? '') ?? terminalsOf(terminals, ownerSession(owner)).at(-1);
   };
 
   return {

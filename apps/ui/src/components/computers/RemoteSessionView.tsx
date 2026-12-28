@@ -507,7 +507,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const { dock: terminalDock, maximized: terminalMaximized, onRight: terminalOnRight } = useTerminalDock(rowId, terminalShown, terminalBlocked);
   const terminalCount = useTerminals((s) => [...s.terminals.values()].filter((t) => t.sessionId === rowId && t.exitCode === null).length);
   const right = rightPanel({ changes: changesOpen, ask: ask.open, web: web !== null, files: false, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
-  useTerminalFront(rowId, terminalOnRight, right.tab, pane.active);
+  useTerminalFront(rowId, terminalOnRight, right.tab, pane.active, terminalAvailable);
   /** What the right side shows: nothing beside a terminal that fills the view. */
   const rightShown = terminalMaximized ? null : right.tab;
   // The dev servers it runs there, for an empty tab of its browser.

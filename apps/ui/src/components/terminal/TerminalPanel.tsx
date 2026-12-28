@@ -1,10 +1,10 @@
 import { ChevronDown, ChevronRight, Folder, Globe, LoaderCircle, Maximize2, Minimize2, PanelBottom, PanelRight, Plus, RotateCcw, Sparkles, Square, SquareTerminal, Timer, X } from 'lucide-react';
 import { PanelSize } from '../transcript/PanelSize.tsx';
-import { useEffect, useId, useMemo, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { create } from 'zustand';
+import { useEffect, useId, useMemo, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import type { TerminalInfo, TerminalKind } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename, tildify } from '../../lib/format.ts';
-import { runOnce } from '../../lib/inFlight.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { ENGINE_RESTARTED, openTerminal, restartTerminal, terminalsOf, useTerminals } from '../../state/terminalsStore.ts';
 import { useProjectActionList } from '../actions/useActions.ts';
@@ -22,8 +22,16 @@ import { shortUrl } from '@seshboard/protocol/client';
 import { usePreviewAllowed, useWebPreview } from '../../state/webPreviewStore.ts';
 import { terminalOffer } from '../webPreview/serverOffers.ts';
 
-/** The panels that open a terminal and the terminals that close, on another computer. Not a panel's own: ⌘J or another dock mounts a new one. */
-const pending = new Set<string>();
+/** The panels that open a terminal (by owner) and the terminals that close. Not a panel's own state: ⌘J or another dock mounts a new one. */
+const useBusy = create<{ ids: ReadonlySet<string> }>(() => ({ ids: new Set() }));
+
+/** Runs `work` with `id` busy; nothing while it already is. */
+async function whileBusy(id: string, work: () => Promise<void>): Promise<void> {
+  const { ids } = useBusy.getState();
+  if (ids.has(id)) return;
+  useBusy.setState({ ids: new Set(ids).add(id) });
+  await work().finally(() => useBusy.setState((s) => ({ ids: new Set([...s.ids].filter((other) => other !== id)) })));
+}
 
 /**
  * Terminals for one session: login shells in its folder, project actions, and the Claude Code TUI
@@ -130,14 +138,11 @@ export function TerminalPanel({
   }, [activeAction, reloadActions]);
 
   // On another computer opening and closing take a round trip: the buttons say so, and a second click does nothing.
-  const [openingFor, setOpeningFor] = useState<string | null>(null);
-  const [closing, setClosing] = useState<ReadonlySet<string>>(new Set());
-  const opening = openingFor === owner;
+  const busy = useBusy((s) => s.ids);
+  const opening = busy.has(owner);
   const start = useStableCallback((where: string | null, kind: TerminalKind, fork?: boolean) =>
-    runOnce(pending, owner, async () => {
-      if (!client) return;
-      setOpeningFor(owner);
-      await openTerminal(client, owner, where, kind, fork).finally(() => setOpeningFor(null));
+    whileBusy(owner, async () => {
+      if (client) await openTerminal(client, owner, where, kind, fork);
     }),
   );
   const open = async (kind: TerminalKind, extra: { fork?: boolean } = {}) => {
@@ -173,21 +178,21 @@ export function TerminalPanel({
       return;
     }
     // On another computer it can fail: the tab stays then, and the panel stays to say why. One that is gone there is closed.
-    void runOnce(pending, terminal.id, async () => {
-      setClosing((ids) => new Set(ids).add(terminal.id));
+    void whileBusy(terminal.id, async () => {
       try {
         await client?.call('terminal.close', { id: terminal.id }).catch((e: Error & { code?: string }) => {
           if (e.code !== 'NOT_FOUND') throw e;
         });
-        // What is left now, not at the click: a tab may have come or gone since. The next one is shown, with the keys.
+        // What is left now, not at the click: a tab may have come or gone since. The next one shows, and takes the keys
+        // unless they went elsewhere meanwhile.
+        const at = document.activeElement;
+        const elsewhere = at !== null && at !== document.body && !at.closest('[data-terminal-panel]');
         const store = useTerminals.getState();
         const left = terminalsOf(store.terminals, owner).filter((t) => t.id !== terminal.id);
-        if (left.length === 0 && !pending.has(owner)) togglePanel(false);
-        else if (left.length && (store.active.get(owner) ?? terminal.id) === terminal.id) store.setActive(owner, left.at(-1)!.id);
+        if (left.length === 0 && !useBusy.getState().ids.has(owner)) togglePanel(false);
+        else if (left.length && !elsewhere && (store.active.get(owner) ?? terminal.id) === terminal.id) store.setActive(owner, left.at(-1)!.id);
       } catch (e) {
         setError(`Couldn't close it: ${(e as Error).message}`);
-      } finally {
-        setClosing((ids) => new Set([...ids].filter((id) => id !== terminal.id)));
       }
     });
   };
@@ -394,12 +399,12 @@ export function TerminalPanel({
                         onClick={() => closeTab(t)}
                         tabIndex={selected ? 0 : -1}
                         className={`flex size-5 items-center justify-center rounded text-muted hover:bg-border/50 hover:text-text focus-visible:opacity-100 group-hover:opacity-100 ${selected ? '' : 'opacity-0'}`}
-                        aria-label={closing.has(t.id) ? `Closing ${label}…` : `Close ${label}`}
-                        aria-busy={closing.has(t.id) || undefined}
-                        data-tooltip={closing.has(t.id) ? 'Closing…' : `Close ${label}`}
+                        aria-label={busy.has(t.id) ? `Closing ${label}…` : `Close ${label}`}
+                        aria-busy={busy.has(t.id) || undefined}
+                        data-tooltip={busy.has(t.id) ? 'Closing…' : `Close ${label}`}
                         data-terminal-tab-close
                       >
-                        {closing.has(t.id) ? <LoaderCircle size={11} className="animate-spin" aria-hidden /> : <X size={11} aria-hidden />}
+                        {busy.has(t.id) ? <LoaderCircle size={11} className="animate-spin" aria-hidden /> : <X size={11} aria-hidden />}
                       </button>
                     </div>
                   );
@@ -471,7 +476,7 @@ export function TerminalPanel({
           ) : terminals.length === 0 ? (
             // Opening the panel starts a shell, so this shows only for a session switched to with the panel open, or without a folder.
             <div className="flex h-full items-center justify-center text-ui text-muted">
-              {canOpen ? <Button onClick={() => void open('shell')} icon={opening ? <LoaderCircle size={12} className="animate-spin" aria-hidden /> : undefined} aria-busy={opening || undefined}>{opening ? 'Starting…' : 'New terminal'}</Button> : <p>{there ? `A terminal opens here once ${there.name} is connected.` : 'This session has no folder to open a terminal in.'}</p>}
+              {canOpen ? <Button onClick={() => void open('shell')} icon={opening ? <LoaderCircle size={12} className="animate-spin" aria-hidden /> : undefined} aria-busy={opening || undefined}>{opening ? 'Starting…' : 'New terminal'}</Button> : <p>{there ? `You can open a terminal here once ${there.name} can be reached.` : 'This session has no folder to open a terminal in.'}</p>}
             </div>
           ) : (
             terminals.map((t) => (
