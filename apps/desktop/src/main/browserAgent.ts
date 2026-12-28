@@ -240,6 +240,8 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     if (!page.getURL()) return fail('The page still loads there. Try again in a moment.');
     const shot = await picture(win, page, found.onScreen ?? null);
     if (page.isDestroyed()) return fail('The page closed there.');
+    // Turned off while the picture was made.
+    if (!deps.enabled()) return fail('Agents may not use the browser there now.');
     if ('errors' in shot) return fail('The page did not draw a picture. Its window can be minimized, or that computer locked.');
     return { text: '', image: shot, url: addressOf(page) };
   };
