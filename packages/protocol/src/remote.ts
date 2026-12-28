@@ -851,6 +851,9 @@ export const REMOTE_PAGE_BYTES = 4 * 1024 * 1024;
 export const AgentPageLine = z.union([z.object({ page: z.object({ data: z.string().max(REMOTE_PAGE_BYTES), url: z.string().max(4_096) }).nullable() }), z.object({ stopped: z.string().max(1_000) })]);
 export type AgentPageLine = z.infer<typeof AgentPageLine>;
 
+/** A line of that stream to that computer: one of its lines arrived, so the next may follow (`agentPageStream.ts`). */
+export const AgentPageTaken = z.object({ taken: z.literal(true) });
+
 /** What the asking computer may do there. A level this version doesn't know (from a newer one) reads as the least. */
 const ReadAccess = z.enum(COMPUTER_ACCESS).catch('sessions');
 
