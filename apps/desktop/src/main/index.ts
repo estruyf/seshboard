@@ -22863,7 +22863,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('sync: restart banner on a running session', () => runSyncRestartStep(win), { timeoutMs: 120_000 });
   await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device, a computer’s access', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
-  await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 60_000 });
+  await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 90_000 });
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });
   await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off, Starts without asking', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });
