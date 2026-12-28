@@ -1,6 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { panelDraft, usePanelDrafts } from './panelDraftsStore.ts';
 import { nothingToCommit, remoteCommit, runRemoteCommit } from './remoteCommitsStore.ts';
+import { moveSessionState } from './sessionMoved.ts';
+
+// The stores read the window as they load.
+vi.hoisted(() => vi.stubGlobal('window', { addEventListener: () => {}, location: { search: '' } }));
 
 const ROW = 'remote:mac:a';
 const message = () => panelDraft(usePanelDrafts.getState().drafts, ROW, 'commit');
@@ -21,6 +25,16 @@ describe('a commit on another computer', () => {
     finish();
     await running;
     expect([asked, message(), remoteCommit(ROW)]).toEqual([['fix: totals'], '', { committing: false, failed: null }]);
+  });
+
+  it('goes on under the new id of its session', async () => {
+    const [to, done] = ['remote:mac:b', Promise.withResolvers<void>()];
+    const running = runRemoteCommit(ROW, message(), () => done.promise);
+    moveSessionState(ROW, to);
+    expect([remoteCommit(ROW).committing, remoteCommit(to).committing]).toEqual([false, true]);
+    done.resolve();
+    await running;
+    expect([remoteCommit(to).committing, panelDraft(usePanelDrafts.getState().drafts, to, 'commit')]).toEqual([false, '']);
   });
 
   it('keeps the message and what the hooks said when it fails, until there is nothing to commit', async () => {

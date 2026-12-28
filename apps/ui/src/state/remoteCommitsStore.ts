@@ -20,14 +20,26 @@ const put = (rowId: string, commit: RemoteCommit) => useRemoteCommits.setState((
 /** Commits with the message in the form, one at a time; once it is through, the message goes. */
 export async function runRemoteCommit(rowId: string, message: string, commit: (message: string) => Promise<void>): Promise<void> {
   if (remoteCommit(rowId).committing) return;
-  put(rowId, { committing: true, failed: null });
+  const running: RemoteCommit = { committing: true, failed: null };
+  put(rowId, running);
+  // By now the session can be under another id.
+  const row = () => [...useRemoteCommits.getState().rows].find(([, own]) => own === running)?.[0] ?? rowId;
   try {
     await commit(message.trim());
-    usePanelDrafts.getState().clear(rowId, 'commit', message);
-    put(rowId, NONE);
+    usePanelDrafts.getState().clear(row(), 'commit', message);
+    put(row(), NONE);
   } catch (error) {
-    put(rowId, { committing: false, failed: (error as Error).message });
+    put(row(), { committing: false, failed: (error as Error).message });
   }
+}
+
+/** The session went on under another id (/clear). */
+export function moveRemoteCommit(from: string, to: string): void {
+  const rows = new Map(useRemoteCommits.getState().rows);
+  const own = rows.get(from);
+  if (!own || from === to) return;
+  rows.delete(from);
+  useRemoteCommits.setState({ rows: rows.set(to, own) });
 }
 
 /** Nothing is left to commit there: a message for work that was committed another way must not wait for the next change. */

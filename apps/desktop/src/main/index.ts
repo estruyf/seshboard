@@ -19089,7 +19089,7 @@ async function runSessionNoteStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `${panel}?.querySelector('[data-note-panel-input]')?.value === ${JSON.stringify(changed)} && !!${panel}.querySelector('[data-note-panel-unsaved]')`, 3_000))) return 'closing the Note panel threw away the change, or the panel does not say it is not saved';
   await shot(win, 'session-note-unsaved.png');
   await js(`${panel}.querySelector('[data-note-panel-discard]').click()`);
-  if (!(await waitInPage(win, `${panel}?.querySelector('[data-note-panel-input]')?.value === ${JSON.stringify(text)} && !${panel}.querySelector('[data-note-panel-unsaved], [data-note-panel-discard]')`, 3_000))) return 'Discard did not put the saved note back';
+  if (!(await waitInPage(win, `${panel}?.querySelector('[data-note-panel-input]')?.value === ${JSON.stringify(text)} && !${panel}.querySelector('[data-note-panel-unsaved], [data-note-panel-discard]') && document.activeElement?.matches('[data-note-panel-input]')`, 3_000))) return 'Discard did not put the saved note back, or lost the keys';
   await setFieldValue(win, `[data-current-session="${smokeSessionId}"] [data-note-panel-input]`, changed);
   await js(`${panel}.querySelector('[data-note-panel-save]').click()`);
   if (!(await waitInPage(win, `(${headerNote}?.getAttribute('aria-label') ?? '').includes(${JSON.stringify(changed)}) && ((${row}?.querySelector('[data-row-note]')?.innerText ?? '') + (${row}?.dataset.tooltip ?? '')).includes(${JSON.stringify(changed)})`, 3_000))) return 'a change in the Note panel did not show on the header and the row';

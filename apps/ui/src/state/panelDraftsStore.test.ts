@@ -38,8 +38,12 @@ describe('what you typed in a side panel', () => {
     expect([shown('a', 'ask'), shown('b', 'ask'), shown('b', 'note')]).toEqual(['', 'Why', 'first note']);
     // A saved note stays with the old id, so a change to it does too.
     store().write('a', 'note', 'half', 'whole');
-    store().moveSession('a', 'b');
-    expect([shown('a', 'note', 'whole'), shown('b', 'note')]).toEqual(['half', 'first note']);
+    store().moveSession('a', 'c');
+    expect([shown('a', 'note', 'whole'), shown('c', 'note', 'whole')]).toEqual(['half', 'whole']);
+    // What is typed under the new id already stays.
+    store().write('d', 'ask', 'Older');
+    store().moveSession('d', 'b');
+    expect(shown('b', 'ask')).toBe('Why');
   });
 
   it('drops a change to a note that is another one now, for good', () => {

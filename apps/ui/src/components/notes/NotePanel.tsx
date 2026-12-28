@@ -1,6 +1,6 @@
 import { NotebookPen, X } from 'lucide-react';
 import { PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
-import { useId, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { cleanNote, SESSION_NOTE_MAX } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { usePanelDraft } from '../../state/panelDraftsStore.ts';
@@ -33,6 +33,7 @@ export function NotePanel({ sessionId, note, width, onWidth, full = false, onFul
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
   const changed = cleanNote(value) !== note;
 
   const save = async (text: string | null) => {
@@ -46,6 +47,13 @@ export function NotePanel({ sessionId, note, width, onWidth, full = false, onFul
     } finally {
       setBusy(false);
     }
+  };
+
+  const discard = () => {
+    setValue(note ?? '');
+    setError(null);
+    // The button goes: the keys stay in the panel.
+    fieldRef.current?.focus();
   };
 
   const onPanelKey = (event: KeyboardEvent<HTMLElement>) => {
@@ -118,6 +126,7 @@ export function NotePanel({ sessionId, note, width, onWidth, full = false, onFul
           Note
         </label>
         <textarea
+          ref={fieldRef}
           id={`${id}-note`}
           value={value}
           rows={4}
@@ -146,7 +155,7 @@ export function NotePanel({ sessionId, note, width, onWidth, full = false, onFul
             </Button>
           )}
           {changed && (
-            <Button size="sm" disabled={busy} onClick={() => setValue(note ?? '')} data-note-panel-discard>
+            <Button size="sm" disabled={busy} onClick={discard} data-note-panel-discard>
               Discard
             </Button>
           )}

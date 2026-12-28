@@ -5,6 +5,7 @@ import { moveCommits } from '../components/computers/changesThere.ts';
 import { useDiffComments } from './diffCommentsStore.ts';
 import { usePanelDrafts } from './panelDraftsStore.ts';
 import { popoutSessionMoved } from './popoutsStore.ts';
+import { moveRemoteCommit } from './remoteCommitsStore.ts';
 import { remoteMoved } from './remoteSelection.ts';
 import { readSessionView, writeSessionView } from './sessionView.ts';
 import { useWebPreview } from './webPreviewStore.ts';
@@ -24,6 +25,7 @@ export function moveSessionState(from: string, to: string): void {
   useDiffComments.getState().moveSession(from, to);
   usePanelDrafts.getState().moveSession(from, to);
   moveCommits(from, to);
+  moveRemoteCommit(from, to);
 }
 
 /** Calls `onMoved` when a session goes on under another id (/clear); one on another computer with its row ids. */

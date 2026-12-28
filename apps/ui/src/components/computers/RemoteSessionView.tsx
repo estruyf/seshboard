@@ -503,7 +503,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       callComputer(client, id, 'changes.get', { sessionId: session.id }),
       (result) => {
         stages.listed();
-        if (result.files.length === 0) nothingToCommit(rowId);
+        if (!result.error && result.files.length === 0) nothingToCommit(rowId);
         setChanges({ root: '', baseBranch: null, base: 'uncommitted', ...result, files: result.files.map((f) => ({ ...f, staged: f.staged ?? false })) });
       },
       // The list stays when it can't be read again, with a comment you are writing in it.
