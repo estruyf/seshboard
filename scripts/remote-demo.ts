@@ -56,6 +56,9 @@ const SITE_URL = SITE ? `http://localhost:${(SITE.address() as AddressInfo).port
 const MINUTE = 60_000;
 const now = Date.now();
 
+/** tideline's own picture, which a paired computer shows (harbor-api has none: its letters). */
+const TIDELINE_ICON = { kind: 'image' as const, dataUrl: `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0b7285"/><path d="M8 38q12-14 24 0t24 0" fill="none" stroke="#fff" stroke-width="6"/></svg>').toString('base64')}` };
+
 const PROJECTS = [
   { root: '/demo/tideline', name: 'tideline', profileId: null },
   { root: '/demo/harbor-api', name: 'harbor-api', profileId: 'work' },
@@ -927,7 +930,7 @@ const hub: RemoteHub = new RemoteHub({
   sources: () => ({ summaries: summaries(), live: [], hosts: hosts(), permissions }),
   archiveAfterDays: () => 30,
   scope: () => 'switchboard',
-  projects: () => PROJECTS.map((p, order) => ({ ...p, exists: true, added: true, order, defaults: { ...NO_DEFAULTS, branch: null } })),
+  projects: () => PROJECTS.map((p, order) => ({ ...p, icon: p.name === 'tideline' ? TIDELINE_ICON : null, exists: true, added: true, order, defaults: { ...NO_DEFAULTS, branch: null } })),
   profiles: () => ({ profiles: PROFILES, defaultId: 'default' }),
   readTranscript: async (sessionId) => transcript(sessionId),
   // `native`, as the engine resolves paths: on Windows the other one keeps a short name (`RUNNER~1`) in the temp folder.

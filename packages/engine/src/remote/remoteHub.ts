@@ -43,6 +43,8 @@ import {
   type ProfileColor,
   type ProfileDefaults,
   type ProjectDefaults,
+  type ProjectIcon,
+  type RemoteProjectIcon,
   type RemoteBranches,
   type ClonePlan,
   type CloneProgress,
@@ -154,6 +156,11 @@ const VAPID_KEY = 'remote.vapid';
 /** Each paired device's push subscription and the moments it wants, by device id. */
 const PUSH_KEY = 'remote.push';
 const CATCH_UP_WAIT_MS = 8_000;
+/**
+ * The most characters of icons one `projects.icons` answer has; the rest comes with the next. Small, so a slow connection
+ * keeps what came and other answers don't wait long; above the largest icon (`ProjectIcon`, 300,000), so one always fits.
+ */
+const ICONS_CHARS = 400_000;
 /** How long a phone waits for a cleared session's new transcript to be listed before it stays on the old one. */
 const MOVE_WAIT_MS = 60_000;
 
@@ -199,6 +206,8 @@ export interface RemoteProject {
   defaults: ProjectDefaults;
   /** The project's own Claude profile (null: the default). */
   profileId: string | null;
+  /** Its picture or emoji (null: its letter), for a paired computer (`projects.icons`). */
+  icon: ProjectIcon | null;
 }
 
 /** A Claude profile as Remote needs it: no folder, no account. */
@@ -1389,14 +1398,13 @@ export class RemoteHub {
    * Projects' names by folder, for what a phone shows: a companion's folder is named after the companion, so its chat
    * says "Nova" and never its folder's id.
    */
-  private projectNames(): Map<string, string> {
-    const names = new Map(this.options.projects().map((p) => [p.root, p.name]));
+  private projectNames(projects = this.options.projects()): Map<string, string> {
+    const names = new Map(projects.map((p) => [p.root, p.name]));
     for (const companion of this.options.companions?.list() ?? []) names.set(companion.folder, companion.name);
     return names;
   }
 
-  private list(): RemoteSessions {
-    const projectNames = this.projectNames();
+  private list(projectNames = this.projectNames()): RemoteSessions {
     const runs = this.options.pipelines?.runs();
     const starters = this.origins.starters(new Map(this.devices.list().map((d) => [d.id, d.name])));
     const assignees = this.origins.assignees();
@@ -1410,8 +1418,7 @@ export class RemoteHub {
   }
 
   /** The sessions in Done, which a phone may list and reopen (nothing else). */
-  private archived(): RemoteArchivedSession[] {
-    const projectNames = this.projectNames();
+  private archived(projectNames = this.projectNames()): RemoteArchivedSession[] {
     const runs = this.options.pipelines?.runs();
     const companions = this.options.companions?.list();
     return remoteArchived(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, ...(runs ? { runs } : {}), ...(companions ? { companions } : {}) });
@@ -1462,6 +1469,29 @@ export class RemoteHub {
       .projects()
       .filter((p) => p.added && p.exists)
       .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.name.localeCompare(b.name));
+  }
+
+  /**
+   * The icons a paired computer doesn't have yet, as many as fit one answer. Only of projects it sees anyway: the ones
+   * you added, and those of the sessions it lists.
+   */
+  private icons(known: Readonly<Record<string, string>>): ResultOf<RemoteContract, 'projects.icons'> {
+    // Read once: it reads every project's icon from disk.
+    const projects = this.options.projects();
+    const names = this.projectNames(projects);
+    const seen = new Set([...this.list(names).sessions, ...this.archived(names)].map((s) => s.projectId));
+    const current = new Map<string, { hash: string; icon: ProjectIcon }>();
+    for (const { root, added, exists, icon } of projects) {
+      const id = projectIdOf(root);
+      if (icon && exists && (added || seen.has(id))) current.set(id, { hash: createHash('sha256').update(JSON.stringify(icon)).digest('hex').slice(0, 16), icon });
+    }
+    const changed: RemoteProjectIcon[] = [
+      ...Object.keys(known).filter((id) => !current.has(id)).map((id) => ({ id, hash: '', icon: null })),
+      ...[...current].filter(([id, { hash }]) => known[id] !== hash).map(([id, entry]) => ({ id, ...entry })),
+    ];
+    let room = ICONS_CHARS;
+    const fits = changed.findIndex(({ icon }) => (room -= icon?.kind === 'image' ? icon.dataUrl.length : 0) < 0);
+    return { icons: fits < 0 ? changed : changed.slice(0, fits), more: fits >= 0 };
   }
 
   private project(projectId: string): RemoteProject {
@@ -1943,6 +1973,10 @@ export class RemoteHub {
       'projects.list': async () => ({
         projects: await Promise.all(this.yourProjects().map(async (p) => ({ id: projectIdOf(p.root), name: p.name, repo: (await this.options.repoOf?.(p.root).catch(() => null)) ?? null }))),
       }),
+      'projects.icons': ({ known }) => {
+        if (device.kind !== 'computer') throw new RpcError('FORBIDDEN', 'Only Seshboard on another computer can ask for the project icons');
+        return this.icons(known);
+      },
       'projects.branches': ({ projectId }) => this.options.branches(this.project(projectId).root),
       'transcript.get': async ({ sessionId, before, after, limit }) => {
         this.checkSession(sessionId);

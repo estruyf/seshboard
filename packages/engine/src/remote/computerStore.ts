@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
-import { COMPUTER_COLORS, COMPUTER_NOTIFY, COMPUTER_STARTED_MAX, fromBase64Url, toBase64Url, type ComputerColor, type ComputerNotify } from '@seshboard/protocol';
+import { COMPUTER_COLORS, COMPUTER_NOTIFY, COMPUTER_STARTED_MAX, fromBase64Url, toBase64Url, type ComputerColor, type ComputerNotify, ProjectIcon, type RemoteProjectIcon } from '@seshboard/protocol';
+
+/** The most project icons kept of one computer, and the most characters of them together: every window reads them all. */
+export const COMPUTER_ICONS_MAX = 500;
+export const COMPUTER_ICONS_CHARS = 10_000_000;
 
 /** Another computer this app paired with, as a phone pairs with it. */
 export interface PairedComputer {
@@ -44,10 +48,10 @@ interface Row {
  * device key is in the system's keychain, so a copy of the database connects to nothing.
  */
 export class ComputerStore {
-  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'replace' | 'address' | 'name' | 'label' | 'color' | 'notify' | 'opensServers' | 'remove' | 'mine' | 'hasMine' | 'addMine' | 'trimMine' | 'removeMine' | 'dropMine', StatementSync>;
+  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'replace' | 'address' | 'name' | 'label' | 'color' | 'notify' | 'opensServers' | 'remove' | 'mine' | 'hasMine' | 'addMine' | 'trimMine' | 'removeMine' | 'dropMine' | 'icons' | 'iconHashes' | 'iconTotals' | 'setIcon' | 'dropIcon' | 'dropIcons', StatementSync>;
 
   constructor(
-    db: DatabaseSync,
+    private readonly db: DatabaseSync,
     private readonly now: () => number = Date.now,
   ) {
     this.statements = {
@@ -71,6 +75,12 @@ export class ComputerStore {
       ),
       removeMine: db.prepare('DELETE FROM remote_started_sessions WHERE computer_id = ?'),
       dropMine: db.prepare('DELETE FROM remote_started_sessions WHERE computer_id = ? AND session_id = ?'),
+      icons: db.prepare('SELECT computer_id, project_id, icon_json FROM remote_project_icons'),
+      iconHashes: db.prepare('SELECT project_id, hash FROM remote_project_icons WHERE computer_id = ?'),
+      iconTotals: db.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(LENGTH(icon_json)), 0) AS chars FROM remote_project_icons WHERE computer_id = ?'),
+      setIcon: db.prepare('INSERT INTO remote_project_icons (computer_id, project_id, hash, icon_json) VALUES (?, ?, ?, ?)'),
+      dropIcon: db.prepare('DELETE FROM remote_project_icons WHERE computer_id = ? AND project_id = ? RETURNING LENGTH(icon_json) AS chars'),
+      dropIcons: db.prepare('DELETE FROM remote_project_icons WHERE computer_id = ?'),
     };
   }
 
@@ -146,8 +156,55 @@ export class ComputerStore {
     return Number(this.statements.dropMine.run(id, sessionId).changes) > 0;
   }
 
+  /** The icons of the projects on every paired computer, as last sent. */
+  icons(): Array<{ computerId: string; projectId: string; icon: ProjectIcon }> {
+    return (this.statements.icons.all() as unknown as Array<{ computer_id: string; project_id: string; icon_json: string }>).flatMap((row) => {
+      const icon = toIcon(row.icon_json);
+      return icon ? [{ computerId: row.computer_id, projectId: row.project_id, icon }] : [];
+    });
+  }
+
+  /** The hash of each icon kept of that computer, by project. */
+  iconHashes(id: string): Record<string, string> {
+    return Object.fromEntries((this.statements.iconHashes.all(id) as unknown as Array<{ project_id: string; hash: string }>).map((row) => [row.project_id, row.hash]));
+  }
+
+  /** Keeps these icons of a computer (null: it has none any more), up to the most of one. `left`: the ones there was no room for. */
+  setIcons(id: string, icons: readonly RemoteProjectIcon[]): { changed: boolean; left: RemoteProjectIcon[] } {
+    const left: RemoteProjectIcon[] = [];
+    let changed = false;
+    this.db.exec('BEGIN');
+    try {
+      const totals = this.statements.iconTotals.get(id) as unknown as { count: number; chars: number };
+      for (const entry of icons) {
+        const dropped = this.statements.dropIcon.get(id, entry.id) as unknown as { chars: number } | undefined;
+        if (dropped) {
+          changed = true;
+          totals.count--;
+          totals.chars -= dropped.chars;
+        }
+        if (!entry.icon) continue;
+        const json = JSON.stringify(entry.icon);
+        if (totals.count >= COMPUTER_ICONS_MAX || totals.chars + json.length > COMPUTER_ICONS_CHARS) {
+          left.push(entry);
+          continue;
+        }
+        this.statements.setIcon.run(id, entry.id, entry.hash, json);
+        changed = true;
+        totals.count++;
+        totals.chars += json.length;
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return { changed, left };
+  }
+
   remove(id: string): boolean {
     this.statements.removeMine.run(id);
+    this.statements.dropIcons.run(id);
     return Number(this.statements.remove.run(id).changes) > 0;
   }
 }
@@ -156,6 +213,15 @@ function toComputer(row: Row): PairedComputer | null {
   const enginePublicKey = fromBase64Url(row.engine_key);
   if (!enginePublicKey) return null;
   return { id: row.id, name: row.name, enginePublicKey, address: row.address, deviceId: row.device_id, pairedAt: row.paired_at, label: row.label || null, color: toColor(row.color), notify: toNotify(row.notify), opensServers: row.opens_servers === 1 };
+}
+
+// An icon a newer version kept, which this one doesn't know, isn't shown.
+function toIcon(json: string): ProjectIcon | null {
+  try {
+    return ProjectIcon.safeParse(JSON.parse(json)).data ?? null;
+  } catch {
+    return null;
+  }
 }
 
 // A colour a newer version saved, which this one doesn't know, shows as the default.

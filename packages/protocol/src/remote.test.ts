@@ -86,6 +86,7 @@ describe('the remote contracts', () => {
       'projects.cancelClone',
       'projects.clone',
       'projects.clonePlan',
+      'projects.icons',
       'projects.list',
       'providers.ready',
       'push.key',

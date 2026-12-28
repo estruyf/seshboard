@@ -49,6 +49,7 @@ async function setup({ now, ...options }: { backoff?: Backoff; onBlocked?: () =>
       'sessions.list': () => ({ sessions: [], prompts: [{ requestId: 'r1', sessionId: 's1', toolName: 'Bash', input: { command: device.name }, title: null, description: null, alwaysLabel: null, createdAt: 1 }] }),
       'sessions.archived': () => ({ sessions: [] }),
       'projects.list': () => ({ projects: [] }),
+      'projects.icons': () => ({ icons: [], more: false }),
       'projects.branches': () => ({ current: null, branches: [], checkedOutElsewhere: [] }),
       'transcript.get': () => ({ messages: [], hasMore: false, reset: false }),
       'transcript.watch': () => ({}),

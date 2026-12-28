@@ -1776,4 +1776,15 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE remote_devices ADD COLUMN page_seen_at INTEGER;
   `,
+  // v129: the icons of the projects on paired computers (`ProjectIcon` as JSON), so they show while that computer is away.
+  // It sends them again when they are gone: may be dropped.
+  `
+  CREATE TABLE remote_project_icons (
+    computer_id TEXT NOT NULL,
+    project_id  TEXT NOT NULL,
+    hash        TEXT NOT NULL,
+    icon_json   TEXT NOT NULL,
+    PRIMARY KEY (computer_id, project_id)
+  );
+  `,
 ];

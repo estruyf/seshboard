@@ -5,7 +5,6 @@ import { Folder, FolderDown, FolderGit2, GitBranch } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { AUTO_MODEL, bringsAnything, keptRunAs, modelWord, remoteBaseChoices, remoteBaseName, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_WORKTREE_BASE, runAsSteps, type Computer, type Contract, type RemoteBranches, type PermissionMode, type RemoteOptions, type RemotePermissionMode, type RemotePipeline, type RemoteProject, type RpcClient } from '@seshboard/protocol/client';
 import { matches } from '../../lib/shortcuts.ts';
-import { letterColor } from '../../lib/projectColor.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { useClone, useCloneEnabled } from '../../state/cloneStore.ts';
 import { ClonePanel } from '../clone/ClonePanel.tsx';
@@ -30,7 +29,7 @@ import { rememberPipeline } from '../../state/lastPipeline.ts';
 import { moveInGrid, NEW_SESSION_COLUMN, PROJECT_GRID, ProjectListFooter, ProjectRow } from '../newSession/ProjectRow.tsx';
 import { COLUMN_BREAKPOINTS, quickCount, quickTiles } from '../newSession/projectTiles.ts';
 import { useColumns } from '../ui/useColumns.ts';
-import { ProjectIcon } from '../ProjectIcon.tsx';
+import { ProjectIcon, useProjectColor } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { callComputer } from './callComputer.ts';
@@ -46,7 +45,7 @@ import { remoteBranchChoices, remoteChanges, remoteCheckoutBranch, remoteDefault
 
 /**
  * New session with another computer picked in Run on (docs/remote-access.md, Other computers): that computer's projects
- * in the same list of rows as here (the same columns, ⌘1 to ⌘9 still pick, two letters for an icon and no monitor badge:
+ * in the same list of rows as here (the same columns, ⌘1 to ⌘9 still pick, the icon it has there, or two letters, and no monitor badge:
  * the Run on switch already says where), the route tray with its chip, and Start, which asks it to start the session with
  * `session.create` and opens it here. Profile, model, effort, mode and where only show when that computer answers
  * `options.get` (an older Seshboard doesn't); they start from the project's defaults, then its profile's, and only
@@ -129,6 +128,8 @@ export function RemoteNewSession({ client, computer }: { client: RpcClient<Contr
 
   const tiles = useMemo(() => remoteProjectTiles(projects ?? [], list), [projects, list]);
   const project = tiles.find((t) => t.id === picked)?.project ?? null;
+  /** The picked project's colour: its row's border and shadow, as here. */
+  const pickedColor = useProjectColor(undefined, project ? remoteProjectKey(computer.id, project.id) : null, project?.name);
   const pick = (id: string) => {
     // Another project has its own defaults: what you changed was for the one before.
     if (id !== picked) setChanges({});
@@ -448,14 +449,14 @@ export function RemoteNewSession({ client, computer }: { client: RpcClient<Contr
                       role="option"
                       aria-selected={tile.id === picked}
                       tabIndex={tile.id === focusable ? 0 : -1}
-                      // No icons come from there yet: two letters in the name's colour, the same each time.
+                      // The icon it has there, or two letters in the name's colour.
                       icon={<ProjectIcon project={undefined} root={remoteProjectKey(computer.id, tile.id)} name={tile.project.name} size={30} letters={2} />}
                       name={tile.project.name}
                       tone={tile.tone}
                       label={tile.label}
                       shortcut={index < 9 ? index + 1 : undefined}
                       selected={tile.id === picked}
-                      color={letterColor(tile.project.name)}
+                      color={pickedColor}
                       onClick={() => pick(tile.id)}
                       data-remote-project={tile.id}
                       data-tooltip={tile.project.name}

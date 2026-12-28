@@ -34,6 +34,7 @@ import {
   LiveSession,
   ProfileDefaults,
   ProjectDefaults,
+  ProjectIcon,
   ProjectIconChoice,
   ProjectInfo,
   SearchHit,
@@ -2324,6 +2325,8 @@ export const contract = {
 
     // --- Other computers: this app paired with Remote on another computer (docs/remote-access.md) -------------------
     'computers.status': { params: z.object({}), result: ComputersStatus },
+    /** The icons of the projects on every paired computer, as they last sent them (also while they are away). */
+    'computers.icons': { params: z.object({}), result: z.object({ icons: z.array(z.object({ computerId: z.string(), projectId: z.string(), icon: ProjectIcon })) }) },
     /**
      * A link copied from another computer's Pair a device: pairs with it (the progress and the code to compare come
      * with `computers.changed`). A link from Reconnect a paired device tells a paired computer's new address.
@@ -2879,6 +2882,8 @@ export const contract = {
     }),
     /** Paired computers: their connections and pairing. */
     'computers.changed': ComputersStatus,
+    /** A paired computer sent other project icons: read `computers.icons` again. */
+    'computers.iconsChanged': z.object({}),
     /** An event from a connected computer (`sessions.changed`, `transcript.updated`, `session.stream`, …). */
     'computers.event': ComputerEvent,
     /** A project's memory or instruction files changed (`root` null: the personal folder): list them again. */

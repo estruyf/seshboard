@@ -1,6 +1,6 @@
 /**
- * The letters on a project's tile when it has no icon: one, or two for projects on another computer, where the name is
- * all there is to tell them apart. Two are the first letters of the first two words ("Demo Time" → DT,
+ * The letters on a project's tile when it has no icon: one, or two for projects on another computer in New session,
+ * where the letters tell more of them apart. Two are the first letters of the first two words ("Demo Time" → DT,
  * "pf-app-customizer" → PA), or of a single word's humps ("EngageTime" → ET, "FM" → FM); a word without any is one
  * letter ("switchboard" → S). Always upper case; "·" for a name without letters or digits.
  */

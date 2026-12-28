@@ -61,7 +61,7 @@ export function FocusLine({ focus, now, queues, expandable }: { focus: FocusSumm
             <li key={session.id}>
               <button type="button" onClick={() => openRow(session.id)} className="flex h-8 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left hover:bg-border/45" data-focus-session={session.id}>
                 <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${FOCUS_DOT[session.state]}`} />
-                <ProjectIcon project={projects.get(session.projectRoot)} root={session.projectRoot} size={16} />
+                <ProjectIcon project={projects.get(session.projectRoot)} root={session.remote?.projectKey ?? session.projectRoot} name={session.remote ? session.projectRoot : undefined} remote={session.remote?.computerId ?? false} size={16} />
                 <span className="min-w-0 flex-1 truncate text-ui text-text">
                   {session.title}
                   <span className="text-faint"> · {projects.get(session.projectRoot)?.name ?? basename(session.projectRoot)}</span>

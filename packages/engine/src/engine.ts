@@ -5069,7 +5069,7 @@ export function createEngine(options: EngineOptions): Engine {
         })),
       archiveAfterDays: () => retention.archiveAfterDays,
       scope: () => sidebarScope,
-      projects: () => listProjects().map((p) => ({ root: p.root, name: p.name, exists: p.exists, added: p.added, order: p.order, defaults: p.defaults, profileId: p.profileId })),
+      projects: () => listProjects().map((p) => ({ root: p.root, name: p.name, exists: p.exists, added: p.added, order: p.order, defaults: p.defaults, profileId: p.profileId, icon: p.icon })),
       profiles: () => {
         const tags = new Map(profiles.accounts().map((p) => [p.id, accountTag(p.account)]));
         // A profile of a provider that can't start sessions (Codex, read-only for now) is never offered for a new one.
@@ -5344,6 +5344,7 @@ export function createEngine(options: EngineOptions): Engine {
         // One just paired with "Also let it reach this computer": once connected, it is asked to pair back (#419).
         for (const computer of status.computers) if (computer.state === 'connected' && pairBackWanted.delete(computer.id)) void askPairBack(computer.id, computer.name, computer.features ?? []);
       },
+      onIcons: () => broadcast('computers.iconsChanged', {}),
       onEvent: (event) => {
         if (event.name === 'terminals.changed') {
           const { terminals: list } = event.payload as { terminals: TerminalInfo[] };
@@ -8132,6 +8133,7 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'computers.status': () => computers?.status() ?? { available: false, computers: [], pairing: null },
+    'computers.icons': () => ({ icons: computers?.icons() ?? [] }),
     'computers.add': async ({ link, pairBack }) => {
       await requireComputers().add(link, { pairBack: pairBack === true });
       return {};
