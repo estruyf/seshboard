@@ -138,6 +138,7 @@ import { IdleUpdate } from './idleUpdate.ts';
 import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type VapidKeys } from './webPush.ts';
 import { SessionOrigins } from './sessionOrigins.ts';
 import { connectLocal, sessionServers } from './sessionServers.ts';
+import { agentPageStream, type NextAgentPage } from './agentPageStream.ts';
 import { noTerminal, terminalStream, type SharedTerminals } from './terminalStream.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
@@ -463,6 +464,8 @@ export interface RemoteHubOptions {
   git: SharedGit;
   /** A picture of the page a session's agent opened, as it is now; null when it has none open. Throws with the reason there is no picture. */
   agentPage(sessionId: string): Promise<ResultOf<RemoteContract, 'browser.picture'>['picture']>;
+  /** The same page, live: its next picture, once there is one newer than `after` (`agentPageStream.ts`). */
+  nextAgentPage(sessionId: string, after: number): ReturnType<NextAgentPage>;
   /** Commits every change in the session's checkout, without a terminal; `staged`: whether staged files were seen (`commitAll`). */
   commit(sessionId: string, message: string, staged?: boolean, branch?: string | null): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
   /** Clone from GitHub, as `projects.clonePlan` on the computer (`off` while its setting is off). */
@@ -524,8 +527,10 @@ export class RemoteHub {
   readonly devices: DeviceStore;
   /** The pull requests being created for another computer, by job: which one hears how it goes (`git.pr`), by its own id for it. */
   private readonly prJobs = new Map<string, { deviceId: string; jobId: string }>();
-  /** The ports and terminals each connected computer opened a stream to, so the log names each once (#551). */
+  /** The ports, terminals and pages each connected computer opened a stream to, so the log names each once (#551). */
   private readonly reached = new Map<string, Set<number | string>>();
+  /** The streams of agents' pages that are open now, for the sign in the browser here (`RemoteStatus.watching`). */
+  private readonly watching = new Map<Duplex, { device: RemoteDevice; sessionId: string }>();
   /** Which device started each session from afar, for `startedBy`. */
   private readonly origins: SessionOrigins;
   /** What agents on paired computers may do here, and agents here there (#419). */
@@ -691,10 +696,20 @@ export class RemoteHub {
       devices: this.devices.list().map((d) => (d.kind === 'computer' ? { ...d, agents: this.agentAccess.get('in', d.id), access: this.devices.access(d.id), browser: this.devices.browser(d.id) } : d)),
       agentProjects: this.yourProjects().map((p) => ({ id: projectIdOf(p.root), name: p.name })),
       connections: this.server.list(),
+      watching: this.watchers(),
       blocked: this.server.blocked(),
       addressChanged: this.addressChanged(),
       pairing: this.pairing.state(),
     };
+  }
+
+  /** Each computer once per session it watches, whatever the number of its windows. */
+  private watchers(): { sessionId: string; name: string }[] {
+    if (!this.watching.size) return [];
+    // As they are called now: a device can get another name while it watches.
+    const names = new Map(this.devices.list().map((d) => [d.id, d.name]));
+    const each = new Map([...this.watching.values()].map(({ device, sessionId }) => [`${device.id} ${sessionId}`, { sessionId, name: names.get(device.id) ?? device.name }]));
+    return [...each.values()];
   }
 
   /**
@@ -889,6 +904,8 @@ export class RemoteHub {
     // A second /clear before the phones heard of the first: they go to the last one.
     for (const entry of this.moved.values()) if (entry.to === from) entry.to = to;
     this.moved.set(from, { to, at: Date.now(), shared });
+    // The page goes with the agent to the new id: who watched it under the old one doesn't see it any further.
+    for (const [stream, { sessionId }] of this.watching) if (sessionId === from) stream.destroy();
     this.announceMoves(listed);
     // The new transcript is listed a moment later: the phones hear then.
     this.sessionsChanged();
@@ -1189,6 +1206,7 @@ export class RemoteHub {
     for (const watch of this.watches.values()) watch.stop();
     this.watches.clear();
     this.visible.clear();
+    this.watching.clear();
     this.server.stop();
     this.lastSessions = '';
   }
@@ -1429,6 +1447,7 @@ export class RemoteHub {
     if (!device) throw new RpcError('NOT_FOUND', 'No such device');
     if (!this.devices.setBrowser(deviceId, on)) throw new RpcError('INVALID_PARAMS', 'Only a computer with Full access can see the pages agents open');
     this.log('info', `Remote: ${device.name} ${on ? 'can now' : 'can no longer'} see the pages agents open here`);
+    if (!on) for (const [stream, { device: watcher }] of this.watching) if (watcher.id === deviceId) stream.destroy();
     this.accessChanged(deviceId);
   }
 
@@ -1684,6 +1703,20 @@ export class RemoteHub {
       const { terminals, info } = this.terminalFor(device, asked.data.id);
       logOnce(info.id, `opened the terminal "${info.title}" of session ${info.sessionId}`);
       return { stream: terminalStream(terminals, info.id), sessionId: info.sessionId!, terminalId: info.id };
+    }
+    if (asked.data.kind === 'page') {
+      const { sessionId } = asked.data;
+      this.checkAgentPage(device, sessionId);
+      logOnce(`page ${sessionId}`, `watches the page the agent has open in session ${sessionId}`);
+      const stream = agentPageStream(async (after) => {
+        const next = await this.options.nextAgentPage(sessionId, after);
+        this.checkAgentPage(device, sessionId);
+        return next;
+      });
+      this.watching.set(stream, { device, sessionId });
+      stream.once('close', () => this.watching.delete(stream) && this.statusChanged());
+      this.statusChanged();
+      return { stream, sessionId };
     }
     const { sessionId, port } = asked.data;
     const server = (await this.serversOf(sessionId)).find((s) => s.port === port);

@@ -41,6 +41,7 @@ import {
 } from '@seshboard/protocol';
 import { checkEvent, checkResult, checkServers, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
+import { ComputerPages } from './computerPages.ts';
 import { ComputerTerminals, terminalHere, terminalsHere } from './computerTerminals.ts';
 import { peerLine } from './peerLine.ts';
 import { PortForwards } from './portForwards.ts';
@@ -118,6 +119,8 @@ export class ComputerHub {
       return link.openStream(request);
     },
   });
+  /** The windows that watch an agent's page there. */
+  readonly pages = new ComputerPages({ open: async (id, request) => this.linkOf(id).openStream(request) });
 
   constructor(private readonly options: ComputerHubOptions) {
     this.store = new ComputerStore(options.db, options.now);
@@ -141,6 +144,7 @@ export class ComputerHub {
     this.pairingAbort?.abort();
     this.forwards.stop();
     this.terminals.stop();
+    this.pages.stop();
     for (const { link } of this.links.values()) link.stop();
     this.links.clear();
   }
@@ -244,6 +248,7 @@ export class ComputerHub {
     this.links.delete(id);
     this.forwards.end(id);
     this.terminals.end(id);
+    this.pages.end(id);
     this.noTerminals(id);
     this.agentAccess.remove('out', id);
     this.startAllows.forget(id);
@@ -499,7 +504,7 @@ export class ComputerHub {
               this.noTerminals(computer.id);
             }
             this.changed();
-            if (entry.access === 'full') this.terminals.retry(computer.id);
+            this.retryStreams(computer.id, entry);
           }
           if (name === 'session.idChanged') {
             const { from, to } = value as { from: string; to: string };
@@ -610,6 +615,13 @@ export class ComputerHub {
     }
   }
 
+  /** The streams that wait for that computer try now. */
+  private retryStreams(id: string, entry: LinkEntry): void {
+    if (entry.access !== 'full') return;
+    this.terminals.retry(id);
+    this.pages.retry(id);
+  }
+
   /**
    * Asks a computer that was just connected what this one may do there (#551); `access.changed` keeps it current. When
    * the answer doesn't come it asks again while this connection lasts, each time later (`attempt`), up to every 5 minutes.
@@ -625,7 +637,7 @@ export class ComputerHub {
       if (!parsed.success || !current() || entry.accessChanges !== changes) return;
       this.setAccess(entry, parsed.data);
       this.changed();
-      if (entry.access === 'full') this.terminals.retry(id);
+      this.retryStreams(id, entry);
     } catch (error) {
       if (!current()) return;
       this.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} what this computer may do there: ${(error as Error).message}`);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answered, onWhite, shotAttempts, shotFailure, shotFailureText, shotRefusal } from './browserShot.ts';
+import { answered, shotAttempts, shotFailure, shotFailureText, shotRefusal } from './browserShot.ts';
 
 const onScreen = { onScreen: true, windowHidden: false };
 const parked = { onScreen: false, windowHidden: false };
@@ -30,18 +30,6 @@ describe('answered', () => {
     expect(await answered(page(1), 60)).toBe(false);
     // A page that is gone has its own answer.
     expect(await answered(page(Infinity, true), 60)).toBe(true);
-  });
-});
-
-describe('onWhite', () => {
-  it('makes a transparent page white, leaves a solid one and mixes what is between', () => {
-    const pixels = Uint8Array.from([0, 0, 0, 0, 10, 20, 30, 255, 0, 0, 100, 100]);
-    onWhite(pixels);
-    expect([...pixels]).toEqual([255, 255, 255, 255, 10, 20, 30, 255, 155, 155, 255, 255]);
-    // A colour above its opacity, which scaling a picture can give, doesn't wrap round to black.
-    const over = Uint8Array.from([200, 0, 0, 100]);
-    onWhite(over);
-    expect([...over]).toEqual([255, 155, 155, 255]);
   });
 });
 

@@ -1,6 +1,6 @@
-import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Globe, History, Link, LoaderCircle, LogOut, Pencil, Pin, Plus, RotateCw, Search, Smartphone, SquareDashedMousePointer, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Globe, History, Link, LoaderCircle, LogOut, Pencil, Pin, Plus, RotateCw, ScanEye, Search, Smartphone, SquareDashedMousePointer, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type RefObject, type MouseEvent, type ReactNode } from 'react';
-import { browserNavigation, searchEngineName, copiedAddress, siteActionsFor, type BrowserHistoryEntry, loadErrorText, shortUrl, type SiteAction, webPageUrl, WEB_PREVIEW_PHONE_WIDTH } from '@seshboard/protocol/client';
+import { browserNavigation, searchEngineName, copiedAddress, siteActionsFor, type BrowserHistoryEntry, joinWords, loadErrorText, shortUrl, type SiteAction, webPageUrl, WEB_PREVIEW_PHONE_WIDTH } from '@seshboard/protocol/client';
 import { ariaKeysFor, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { askClearData, askRename, copyAddress, findInPage, openInSystemBrowser, pickElement, reloadPage, showHistory, toggleDevTools, toggleMute, zoomPage } from '../../state/browserActions.ts';
 import { useBrowserHistoryDialog } from '../../state/browserHistoryDialog.ts';
@@ -13,6 +13,7 @@ import { searchHistory } from '../../state/browserHistory.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
+import { useRemote } from '../../state/remoteStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
 import { Button } from '../ui/Button.tsx';
@@ -82,6 +83,9 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
   }, [tab?.id]);
   const address = useRef<HTMLInputElement>(null);
   const listId = useId();
+  // Seshboard on other computers that watch this session's agent's page now.
+  const watching = useRemote((s) => s.status?.watching);
+  const watchers = tab ? (watching ?? []).filter((w) => w.sessionId === tab.owner).map((w) => w.name) : [];
   const tabId = tab?.id ?? null;
   const bookmarked = useBookmarkOf(tab) !== undefined;
   // The site actions offered on this page (Settings › Browser › Site actions): the bar offers a session from it.
@@ -419,6 +423,11 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
       </div>
       {/* From the first tab: each has its ×, and + opens another. */}
       {browser && tabs && tabs.length > 0 && <TabStrip tabs={tabs} activeId={tab?.id ?? null} onNewTab={onNewTab} />}
+      {watchers.length > 0 && (
+        <Notice inline className="shrink-0 px-3 py-1.5 text-meta text-muted" icon={<ScanEye size={12} aria-hidden className="text-remote" />} data-web-preview-watched="">
+          {`${joinWords(watchers)} ${watchers.length === 1 ? 'sees' : 'see'} the page the agent works in.`}
+        </Notice>
+      )}
       {picking && (
         <Notice inline className="shrink-0 px-3 py-1.5 text-meta text-muted" icon={<SquareDashedMousePointer size={12} aria-hidden />} data-web-preview-picking="">
           Click an element to add it to the message. <Kbd keys="Esc" tone="plain" /> stops.

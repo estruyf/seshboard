@@ -35,7 +35,8 @@ export async function* readLines(stream: Readable): AsyncGenerator<unknown> {
   for await (const chunk of stream) yield* read(chunk as Buffer);
 }
 
-function lineReader(): (chunk: Buffer) => unknown[] {
+/** Reads the JSON lines in one chunk after another. */
+export function lineReader(): (chunk: Buffer) => unknown[] {
   const decoder = new StringDecoder('utf8');
   let rest = '';
   return (chunk) => {

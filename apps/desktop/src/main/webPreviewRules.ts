@@ -97,6 +97,22 @@ export interface WebviewAttach {
   partition?: string;
 }
 
+/** What every page in a `<webview>` runs with, whatever the tag asked for. */
+export function guardPreferences(preferences: Electron.WebPreferences, partition: string): void {
+  delete preferences.preload;
+  preferences.sandbox = true;
+  preferences.contextIsolation = true;
+  preferences.nodeIntegration = false;
+  preferences.nodeIntegrationInSubFrames = false;
+  preferences.webSecurity = true;
+  preferences.partition = partition;
+  // The browser's pages have a canvas of their own, as in a browser: white, or dark for a page that says it is dark.
+  // A see-through one (Electron's default) comes out black in a picture (pageStream.ts, browserShot.ts).
+  if (!isCanvasPartition(partition)) preferences.transparent = false;
+  // For the page alone: the app's window still goes full screen with a video in it (measured on macOS, Electron 44).
+  preferences.disableHtmlFullscreenWindowResize = true;
+}
+
 /**
  * Whether a `<webview>` may attach: only the web preview's, in its own partition (or, with the browser on, a browser
  * profile's: `persist:browser-<uuid>` exactly, so main needs no database), on a local address (any web address with
