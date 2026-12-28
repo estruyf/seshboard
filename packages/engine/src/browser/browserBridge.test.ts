@@ -19,6 +19,7 @@ function bridge(overrides: Partial<BrowserBridgeDeps> = {}) {
     sites: () => ({ sites: [], scriptSites: [], project: true }),
     enabled: () => true,
     scripts: () => true,
+    takenOver: () => false,
     ask: async (_sessionId, ask) => (asked.push(ask), 'deny'),
     keep: (_sessionId, kind, site) => kept.push({ kind, site }),
     log: () => {},
@@ -33,9 +34,14 @@ const token = (server: { env: Record<string, string> }) => server.env.SESHBOARD_
 describe('BrowserBridge', () => {
   it('refuses every tool while someone on another computer uses the page, also when they took it while a card waited', async () => {
     let taken = true;
-    const { b, runs } = bridge({ takenOver: () => taken, ask: async () => ((taken = true), 'once') });
+    let asked = 0;
+    const { b, runs } = bridge({ takenOver: () => taken, ask: async () => (asked++, (taken = true), 'once') });
     const t = token(await b.serverFor(BASE, () => 's1'));
     for (const tool of ['open', 'snapshot', 'read', 'click', 'screenshot'] as const) expect(await b.handle({ id: 1, token: t, tool, args: { url: 'http://localhost:3000/' } }), tool).toMatchObject({ error: true, text: expect.stringContaining('took over') });
+    // No card for a page it can't use, and a shared tab is another page.
+    expect(asked).toBe(0);
+    expect((await b.handle({ id: 1, token: t, tool: 'shared_tabs', args: {} })).text).not.toContain('took over');
+    expect((await b.handle({ id: 1, token: t, tool: 'read', args: { sharedTab: 'x' } })).text).not.toContain('took over');
     taken = false;
     expect(await b.handle({ id: 1, token: t, tool: 'snapshot', args: {} })).toEqual({ text: 'ran snapshot' });
     // On another site it asks first.

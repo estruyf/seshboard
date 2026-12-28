@@ -126,7 +126,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; agentPage?: { open: boolean }; filesRead?: () => void; gitAsked?: (method: string) => unknown; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; agentPage?: { open: boolean; still?: boolean; busy?: Promise<void> }; filesRead?: () => void; gitAsked?: (method: string) => unknown; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -376,10 +376,14 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     // One picture, then nothing changes.
     nextAgentPage: async (_id, after) => {
       if (after) await new Promise((r) => setTimeout(r, 20));
+      if (after && options.agentPage?.still) await new Promise(() => {});
       if (options.agentPage) return { at: options.agentPage.open ? 1 : 2, line: { page: options.agentPage.open ? { data: 'anBn', url: 'https://portal.example/apps' } : null } };
       return { at: 1, line: { page: { data: 'anBn', url: 'https://portal.example/apps' } } };
     },
-    actInAgentPage: async (sessionId, act) => void calls.push(`act ${sessionId} ${JSON.stringify(act)}`),
+    actInAgentPage: async (sessionId, act) => {
+      calls.push(`act ${sessionId} ${JSON.stringify(act)}`);
+      if (act) await options.agentPage?.busy;
+    },
     git: (async (method: string, sessionId: string, params: object) => {
       calls.push(`${method} ${sessionId} ${JSON.stringify(params)}`);
       const answer = options.gitAsked?.(method);
@@ -1220,6 +1224,58 @@ describe('Remote hub', () => {
     expect(hub.takenOver(SESSION)).toBe(true);
     await until(() => !hub.takenOver(SESSION));
     await until(() => lines.at(-1)?.control === false);
+  });
+
+  it('ends one nobody ever used, hands it over without the first one’s end, does one thing at a time and checks each (#551)', async () => {
+    let free = () => {};
+    const page = { open: true, still: true, busy: undefined as Promise<void> | undefined };
+    const { hub, port, on, calls, db } = await setup({ takenIdleMs: 400, agentPage: page });
+    await on();
+    const { here, id, device } = await pairComputerHere(hub, port);
+    hub.setAccess(device, 'full');
+    hub.setBrowser(device, true);
+    const key = `remote:${id}:${SESSION}`;
+    const window = () => {
+      const lines: object[] = [];
+      const viewer = { emit: (_name: string, payload: unknown) => void lines.push(payload as object), onDispose: () => {} };
+      here.pages.watch(key, viewer);
+      return { lines, send: (input: AgentPageInput) => here.pages.send(key, viewer, input) };
+    };
+    const acts = () => calls.filter((c) => c.startsWith('act ')).map((c) => c.split(' ').slice(2).join(' '));
+    const a = window();
+    const b = window();
+    await until(() => a.lines.length === 1 && b.lines.length === 1);
+
+    // Taken over and never used.
+    a.send({ control: true });
+    await until(() => hub.takenOver(SESSION));
+    await until(() => !hub.takenOver(SESSION));
+    expect(acts().splice(0)).toEqual(['null']);
+
+    // The next one gets its own time, and what the first still did ends.
+    a.send({ control: true });
+    await until(() => hub.takenOver(SESSION));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    b.send({ control: true });
+    await until(() => acts().length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(hub.takenOver(SESSION)).toBe(true);
+
+    // A press the page takes its time for: what is typed after it waits.
+    page.busy = new Promise((resolve) => (free = resolve));
+    b.send({ mouse: 'down', x: 0.5, y: 0.5, clicks: 1 });
+    b.send({ text: 'later' });
+    await until(() => acts().length === 3);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(acts()).toHaveLength(3);
+    free();
+    await until(() => acts().length === 4);
+
+    // Checked for each thing done, not only with each picture.
+    db.prepare('UPDATE remote_devices SET browser = 0').run();
+    b.send({ text: 'refused' });
+    await until(() => !hub.takenOver(SESSION));
+    expect(acts().join()).not.toContain('refused');
   });
 
   it('forwards a session’s dev servers to a computer with Full access, page and WebSocket, until it loses it (#551)', async () => {

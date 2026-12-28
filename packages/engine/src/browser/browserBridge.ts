@@ -36,7 +36,7 @@ export interface BrowserBridgeDeps {
   /** Settings › Browser › Allow scripts in pages, now: every session lists evaluate and network, and off, they are refused. */
   scripts(): boolean;
   /** Someone on another computer took over the session's page (docs/remote-access.md): no call reaches it, not even one that only reads. */
-  takenOver?(sessionId: string): boolean;
+  takenOver(sessionId: string): boolean;
   /** Asks you in the session's permission card: to use a site, or to run scripts on it. */
   ask(sessionId: string, ask: BrowserAsk): Promise<BrowserAnswer>;
   /** "Always allow": the session's project keeps the site, for the tools or for scripts. */
@@ -47,7 +47,7 @@ export interface BrowserBridgeDeps {
 }
 
 /** The agent doesn't wait: it hears why, and what to do instead. */
-const TAKEN_OVER = 'The user took over this page and works in it now, so the browser tools are off until they give it back. Do not try again in a loop. Go on without the page, or tell the user what you need and end your turn.';
+const TAKEN_OVER = 'The user took over this page and works in it now, so the tools for the Browser panel are off until they give it back. Do not try again in a loop. Go on without the page, or tell the user what you need and end your turn.';
 
 const fail = (text: string): BrowserToolResult => ({ text, error: true });
 
@@ -109,7 +109,7 @@ export class BrowserBridge {
     const { profileId: _id, profileName: _name, ...given } = request.args && typeof request.args === 'object' ? request.args : {};
     let args: Record<string, unknown> = given;
     // Tabs shared through the extension are other pages.
-    const takenOver = () => !tool.startsWith('shared_') && !('sharedTab' in given) && this.deps.takenOver?.(sessionId) === true;
+    const takenOver = () => !tool.startsWith('shared_') && !('sharedTab' in given) && this.deps.takenOver(sessionId);
     if (takenOver()) return fail(TAKEN_OVER);
     if (tool === 'open' && !('sharedTab' in given)) {
       const named = typeof given.profile === 'string' ? given.profile : null;

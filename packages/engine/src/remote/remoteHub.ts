@@ -1511,7 +1511,7 @@ export class RemoteHub {
     const device = this.devices.list().find((d) => d.id === deviceId);
     if (!device) throw new RpcError('NOT_FOUND', 'No such device');
     if (!this.devices.setBrowser(deviceId, on)) throw new RpcError('INVALID_PARAMS', 'Only a computer with Full access can see and take over the pages agents open');
-    this.log('info', `Remote: ${device.name} ${on ? 'can now' : 'can no longer'} see the pages agents open here`);
+    this.log('info', `Remote: ${device.name} ${on ? 'can now' : 'can no longer'} see and use the pages agents open here`);
     if (!on) for (const [stream, { device: watcher }] of this.watching) if (watcher.id === deviceId) stream.destroy();
     this.accessChanged(deviceId);
   }

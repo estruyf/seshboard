@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AgentPageInput, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
+import { type AgentPageInput, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -3245,11 +3245,16 @@ describe('a session whose folder was removed', () => {
     expect((await host.client.call('remote.status', {})).watching).toHaveLength(1);
     // Taken over: what is done here reaches the page there, and someone there can take it back.
     const input = (what: AgentPageInput) => mine.client.call('computers.pageInput', { computerId, sessionId: SESSION_ID, input: what });
+    const pushed: RemoteStatus[] = [];
+    host.client.on('remote.changed', (status) => void pushed.push(status));
     await input({ control: true });
     await input({ text: 'hello' });
     await until(async () => asked.some((r) => JSON.stringify(r).includes('"watch":{"act":{"text":"hello"}}')), WAIT);
     expect((await host.client.call('remote.status', {})).watching).toMatchObject([{ control: true }]);
+    // The windows there hear it by themselves: the sign with Take back.
+    await until(async () => pushed.at(-1)?.watching?.[0]?.control === true, WAIT);
     await host.client.call('remote.takeBackPage', { sessionId: SESSION_ID });
+    await until(async () => pushed.at(-1)?.watching?.length === 1 && !pushed.at(-1)!.watching![0]!.control, WAIT);
     expect((await host.client.call('remote.status', {})).watching?.[0]?.control).toBeUndefined();
     await until(async () => JSON.stringify(heard.at(-1)).includes('"control":false'), WAIT);
     await mine.client.call('computers.unwatchPage', { computerId, sessionId: SESSION_ID });
