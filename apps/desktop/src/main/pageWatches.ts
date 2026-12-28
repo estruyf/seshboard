@@ -70,8 +70,10 @@ export class PageWatches {
         clearTimeout(late);
         it.heard.delete(hear);
       }
-      // `find` hears of a setting only at the next look: no picture goes out until then.
-      return { ...(this.deps.enabled() ? it.last : fail(OFF)), frame: it.frame || after };
+      if (this.deps.enabled()) return { ...it.last, frame: it.frame || after };
+      // Turned off since the last look: no picture goes out, and one comes by itself when it is on again.
+      drop(it);
+      return { ...fail(OFF), frame: it.frame || after };
     } finally {
       it.asking--;
       if (!it.asking && this.lives.get(sessionId) === it) {
@@ -106,8 +108,10 @@ export class PageWatches {
       if (page.isCrashed()) return drop(it), sayOnce(fail(CRASHED));
       if (it.stream?.page !== page || !it.stream.live) {
         // After /clear the page is watched under the session's new id too: the old watching, ending later, would stop this picture.
+        const again = it.stream?.page === page && !it.drew;
         for (const other of this.lives.values()) if (other === it || other.stream?.page === page) drop(other);
-        it.startedAt = Date.now();
+        // Every start refused is one long wait for a picture, not a new one each time.
+        if (!again) it.startedAt = Date.now();
         it.drew = false;
         it.stream = PageStream.start(page, this.deps.debuggers, (data) => {
           it.drew = true;

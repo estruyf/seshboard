@@ -11,12 +11,13 @@ function fakePage(url: string, draws = true) {
   let casting = false;
   let shown = 0;
   let waiting = 0;
-  const state = { crashed: false, starts: 0 };
+  const state = { crashed: false, starts: 0, refuses: false };
   const devtools = Object.assign(new EventEmitter(), {
     isAttached: () => attached,
     attach: () => void (attached = true),
     detach: () => ((attached = casting = false), void devtools.emit('detach')),
     sendCommand: async (method: string) => {
+      if (method === 'Page.startScreencast' && state.refuses) throw new Error('Not attached to an active page');
       if (method === 'Page.stopScreencast') casting = false;
       if (method === 'Page.screencastFrameAck') waiting--;
       if (method === 'Page.startScreencast') ((casting = true), (waiting = 0), state.starts++);
@@ -82,7 +83,8 @@ describe('PageWatches', () => {
   it('starts again after something cut the connection off, and says why there is no picture', async () => {
     const a = fakePage('https://a/');
     const { next } = setup(a);
-    await next(0);
+    // Shown for longer than a page may take to draw: the wait for a picture starts at the cut.
+    await next(0, 6_000);
     a.devtools.detach();
     expect(await next(1, 2_200)).toMatchObject({ frame: 2, image: { data: 'https://a/ 2' } });
 
@@ -146,6 +148,20 @@ describe('PageWatches', () => {
     expect(await next(2, 2_200)).toMatchObject({ frame: 3, image: { data: 'https://a/ 2' } });
   });
 
+  it('says that nothing is drawn when the page goes on refusing to start, also after a picture', async () => {
+    for (const drawn of [false, true]) {
+      const a = fakePage('https://a/');
+      const { next } = setup(a);
+      if (drawn) await next(0);
+      a.state.refuses = true;
+      a.devtools.detach();
+      const frame = Number(drawn);
+      expect(await next(frame, 9_900)).toMatchObject({ frame: frame + 1, text: NOT_DRAWN });
+      a.state.refuses = false;
+      expect(await next(frame + 1, 2_200)).toMatchObject({ frame: frame + 2, image: {} });
+    }
+  });
+
   it('says that the agent has no page also when that is the first thing, and that another tab doesn’t draw', async () => {
     const { now, next } = setup({ text: '' });
     expect(await next(0)).toEqual({ text: '', frame: 1 });
@@ -176,6 +192,10 @@ describe('PageWatches', () => {
     a.change();
     now.on = false;
     expect(await next(1)).toEqual({ text: OFF, error: true, frame: 2 });
+    expect(a.casting()).toBe(false);
+    // On again before the next look: the page shows again, though it stands still.
+    now.on = true;
+    expect(await next(2, 2_200)).toMatchObject({ frame: 3, image: { data: 'https://a/ 3' } });
   });
 
   it('stops when nobody asks any more, and a new watcher right after that keeps its pictures', async () => {

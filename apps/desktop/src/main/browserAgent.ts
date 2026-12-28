@@ -246,6 +246,8 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     // One that was dropped to save memory loads again first.
     if (page.isLoading()) await Promise.race([settled(page, null), wait(SHOT_MS)]);
     const shot = await picture(win, page, found.onScreen);
+    // The setting can be off by now: loading and drawing take seconds.
+    if (!deps.enabled()) return fail(OFF);
     if ('errors' in shot) return fail(NOT_DRAWN);
     return { text: '', image: shot, url: addressOf(page) };
   };
