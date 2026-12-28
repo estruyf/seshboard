@@ -52,6 +52,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A slow regular expression in Search in files no longer freezes Seshboard.** The search stops and asks for a simpler pattern.
 - **A very long conversation on another computer no longer drops the connection.** Opening one with thousands of messages, on a paired computer or your phone, disconnected and reconnected every few seconds. The newest messages now come first, and **Show earlier messages** has the rest. A small change in such a conversation is also sent as only that change. The computer the session runs on needs this version.
 - **A session on another computer opens at once when you go back to it.** You used to wait for the conversation each time. The last eight you had open now stay in the window and show right away, while what is new comes in.
 - **A device that stays connected for a month keeps its place in Paired devices.** **Settings › Remote** counts the 30 days from when it was last connected, not from when it connected.
