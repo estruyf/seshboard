@@ -14,6 +14,8 @@ import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, f
  */
 const keysToWindow = new Set<number>();
 
+/** Pages over their panel (`setPageOnScreen`), not parked out of sight. Contents ids. */
+const pagesOnScreen = new Set<number>();
 /** Pages of a session's tabs (`markSessionPage`), not the Browser view's: their menu sends to the session's message. Contents ids. */
 const sessionPages = new Set<number>();
 
@@ -91,8 +93,10 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   const pageSession = session.fromPartition(partition);
   guardedSessions.set(partition, pageSession);
   // A few harmless ones are allowed (`pagePermissionAllowed`); the check answers as the request does.
-  pageSession.setPermissionRequestHandler((_contents, permission, callback) => callback(pagePermissionAllowed(permission)));
-  pageSession.setPermissionCheckHandler((_contents, permission) => pagePermissionAllowed(permission));
+  // A canvas's page and a sign-in window have no place the window reports (`setPageOnScreen`).
+  const onScreen = (contents: WebContents | null) => isCanvasPartition(partition) || contents?.getType() !== 'webview' || pagesOnScreen.has(contents.id);
+  pageSession.setPermissionRequestHandler((contents, permission, callback) => callback(pagePermissionAllowed(permission, onScreen(contents))));
+  pageSession.setPermissionCheckHandler((contents, permission) => pagePermissionAllowed(permission, onScreen(contents)));
   pageSession.on('will-download', (event, item, contents) => {
     // Only a page in a window: anything else (a page that is gone) has nobody to tell where the file went.
     const host = contents?.hostWebContents;
@@ -166,6 +170,16 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
     const id = guest.id;
     sessionPages.add(id);
     guest.once('destroyed', () => sessionPages.delete(id));
+  });
+  // Whether a page is over its panel, or parked out of sight.
+  ipcMain.on(IpcChannel.webPreviewOnScreen, (event, contentsId: unknown, onScreen: unknown) => {
+    const guest = event.sender.getType() === 'window' ? guestOf(event.sender, contentsId) : null;
+    if (!guest) return;
+    const id = guest.id;
+    if (onScreen !== true) return void pagesOnScreen.delete(id);
+    if (pagesOnScreen.has(id)) return;
+    pagesOnScreen.add(id);
+    guest.once('destroyed', () => pagesOnScreen.delete(id));
   });
   // Pick an element on a session's page, for its message; null when the pick ends without one.
   ipcMain.handle(IpcChannel.webPreviewPickElement, (event, contentsId: unknown) => {
@@ -250,7 +264,7 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
       const pageSession = guardPartition(partition, deps);
       if (isCanvasPartition(partition)) canvasSessions.add(pageSession);
       preferences.partition = partition;
-      // A video's full screen stays in the panel instead of taking the window.
+      // A video's full screen fills the app's window and leaves the window its size.
       preferences.disableHtmlFullscreenWindowResize = true;
     });
     // A canvas's page is guarded as a preview with the browser off: it stays on this computer, and other links open in the browser.

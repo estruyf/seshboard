@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createContext, Script } from 'node:vm';
 import { RpcError } from '@seshboard/protocol';
 import { GIT_SETTINGS, gitProgram } from '../git/gitChanges.ts';
 
@@ -8,6 +9,8 @@ import { GIT_SETTINGS, gitProgram } from '../git/gitChanges.ts';
 export const GREP_LIMIT = 2_000;
 /** How long a search may run before it returns what it found, marked truncated. */
 export const GREP_TIMEOUT_MS = 10_000;
+/** How long a pattern may run at a stretch, on a file or on what git sent: the engine does nothing else meanwhile. */
+const PATTERN_MS = 500;
 /** The longest `text` of a match: the line, cut around the match. */
 export const GREP_TEXT_MAX = 400;
 /** Files over this size are left out of a search outside git. */
@@ -154,6 +157,21 @@ export async function grep(options: GrepOptions): Promise<GrepResult> {
   return git ? gitGrep(git, options, pattern) : scan(options, pattern);
 }
 
+const sandbox = createContext({});
+const callRun = new Script('run()');
+/** Runs `run`, which may not take longer than `PATTERN_MS`: some patterns take years on a short line, and a timer can't stop them. */
+function inTime<T>(run: () => T): T {
+  sandbox.run = run;
+  try {
+    return callRun.runInContext(sandbox, { timeout: PATTERN_MS }) as T;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw error;
+    throw new RpcError('INVALID_QUERY', 'This search takes too long. Make the pattern simpler.');
+  } finally {
+    delete sandbox.run;
+  }
+}
+
 function cancelled(): RpcError {
   return new RpcError('CANCELLED', 'A newer search replaced this one');
 }
@@ -200,7 +218,7 @@ function gitGrep(git: string, options: GrepOptions, pattern: RegExp): Promise<Gr
     if (options.signal?.aborted) return finish(cancelled());
     options.signal?.addEventListener('abort', onAbort);
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => {
+    const onData = (chunk: string) => {
       if (done) return;
       const lines = (rest + chunk).split('\n');
       rest = lines.pop() ?? '';
@@ -221,6 +239,15 @@ function gitGrep(git: string, options: GrepOptions, pattern: RegExp): Promise<Gr
           }
           matches.push(match);
         }
+      }
+    };
+    child.stdout.on('data', (chunk: string) => {
+      try {
+        // Plain text is never slow.
+        if (options.regex) inTime(() => onData(chunk));
+        else onData(chunk);
+      } catch (error) {
+        finish(error as RpcError);
       }
     });
     child.stderr.setEncoding('utf8');
@@ -246,23 +273,30 @@ async function scan(options: GrepOptions, pattern: RegExp): Promise<GrepResult> 
   const keep = pathFilter(options.include, options.exclude);
   const matches: GrepMatch[] = [];
   let files = 0;
-  for (const path of (await options.files()).filter(keep).sort()) {
+  const all = await options.files();
+  for (const path of inTime(() => all.filter(keep)).sort()) {
     if (options.signal?.aborted) throw cancelled();
     if (Date.now() > deadline) return { matches, files, truncated: true };
     const text = await readText(join(options.cwd, path));
     if (text === null) continue;
     let found = false;
-    const lines = text.split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      const lineMatches = matchesInLine(path, i + 1, lines[i]!.replace(/\r$/, ''), pattern);
-      if (!lineMatches.length) continue;
-      found = true;
-      for (const match of lineMatches) {
-        if (matches.length >= options.limit) return { matches, files: files + 1, truncated: true };
-        matches.push(match);
+    /** Adds the matches of this file; true when the limit is reached. */
+    const search = () => {
+      const lines = text.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const lineMatches = matchesInLine(path, i + 1, lines[i]!.replace(/\r$/, ''), pattern);
+        if (!lineMatches.length) continue;
+        found = true;
+        for (const match of lineMatches) {
+          if (matches.length >= options.limit) return true;
+          matches.push(match);
+        }
       }
-    }
+      return false;
+    };
+    const full = options.regex ? inTime(search) : search();
     if (found) files++;
+    if (full) return { matches, files, truncated: true };
   }
   return { matches, files, truncated: false };
 }

@@ -111,8 +111,9 @@ export async function checkRemoteVisual(win: BrowserWindow, options: { root: str
   const frameSelector = phone ? '[data-remote-visual-frame]' : '[data-visual-frame]';
   const visual = `${root}?.querySelector('[data-remote-visual]')`;
   if (!(await waitInPage(win, `Boolean(${visual})`, 5_000))) return 'the conversation has no chart where Claude drew it';
-  await js(`${visual}.scrollIntoView({ block: 'center' })`);
-  if (!(await waitInPage(win, `Boolean(${visual}?.querySelector('${phone ? '[data-remote-visual-drawn="drawn"]' : '[data-visual-state="drawn"]'}'))`, 10_000))) return `the chart did not draw (${String(await js(`${visual}?.innerText.slice(0, 160) ?? 'gone'`))})`;
+  // Scrolled to until it draws: messages that land right after the scroll take a conversation at its end back there.
+  const drawn = `${visual}?.querySelector('${phone ? '[data-remote-visual-drawn="drawn"]' : '[data-visual-state="drawn"]'}')`;
+  if (!(await waitInPage(win, `Boolean(${drawn}) || (${visual}?.scrollIntoView({ block: 'center' }), false)`, 10_000))) return `the chart did not draw (${String(await js(`${visual}?.innerText.slice(0, 160) ?? 'gone'`))})`;
   if (!(await js(`${visual}.innerText.includes('Requests per day')`))) return 'the chart has no title';
   const seen = (await js(`(() => { const f = ${visual}.querySelector('${frameSelector}'); return { sandbox: f.getAttribute('sandbox'), height: f.getBoundingClientRect().height, width: f.getBoundingClientRect().width }; })()`)) as { sandbox: string; height: number; width: number };
   if (seen.sandbox !== 'allow-scripts') return `the chart’s frame is sandboxed with "${seen.sandbox}"`;
