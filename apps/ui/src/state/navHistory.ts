@@ -3,7 +3,7 @@ import type { ProjectTab } from './projectPageStore.ts';
 import type { MainView, SettingsSection } from './sessionsStore.ts';
 import { leafIds, type Tile } from './tiling.ts';
 
-/** The panels a pane has open, and the one in front on the right side (null: none there). */
+/** The panels a pane has open, and the one in front on the right side (null: none there, or one the history leaves out, such as a mod's pane). */
 export interface PanePanels {
   open: readonly RightTab[];
   front: RightTab | null;
@@ -42,14 +42,23 @@ export const emptyHistory: NavHistory = { entries: [], index: -1, at: 0 };
 
 const samePlace = (a: NavPlace, b: NavPlace) => JSON.stringify(a) === JSON.stringify(b);
 
+type SessionPlace = Extract<NavPlace, { view: 'session' }>;
+
+const samePanes = (a: SessionPlace, b: SessionPlace) => JSON.stringify(leafIds(a.layout).sort()) === JSON.stringify(leafIds(b.layout).sort());
+
+/** The same panels open, in any order. An unknown front (null) is no difference: the terminal docked elsewhere, or a mod's pane in front. */
+function samePanels(a: SessionPlace['panels'] = {}, b: SessionPlace['panels'] = {}): boolean {
+  return Object.keys({ ...a, ...b }).every((id) => {
+    const [x, y] = [a[id], b[id]];
+    return !!x && !!y && JSON.stringify([...x.open].sort()) === JSON.stringify([...y.open].sort()) && (x.front === y.front || !x.front || !y.front);
+  });
+}
+
 /** Another arrangement, sizes or active pane of the same sessions: it changes the entry instead of adding one. */
-function sameStop(a: NavPlace, b: NavPlace): boolean {
+export function sameStop(a: NavPlace, b: NavPlace): boolean {
   // The same sessions in any arrangement (panes moved, swapped, resized, another one active) are the same stop; opening or closing a pane is a new one.
   // So is opening another job's thread beside a companion's chat, and opening, closing or switching a panel in a pane.
-  if (a.view === 'session' && b.view === 'session') {
-    const stop = (p: typeof a) => JSON.stringify([p.thread ?? null, leafIds(p.layout).sort(), p.panels ?? null]);
-    return stop(a) === stop(b);
-  }
+  if (a.view === 'session' && b.view === 'session') return (a.thread ?? null) === (b.thread ?? null) && samePanes(a, b) && samePanels(a.panels, b.panels);
   if (a.view === 'project' && b.view === 'project') return a.root === b.root && a.tab === b.tab;
   if (a.view === 'settings' && b.view === 'settings') return a.section === b.section;
   // Another remote session is another stop, as another local one is.
@@ -77,6 +86,26 @@ export function record(history: NavHistory, place: NavPlace, now: number): NavHi
   }
   const entries = [...history.entries.slice(0, history.index + 1), place].slice(-HISTORY_LIMIT);
   return { entries, index: entries.length - 1, at: now };
+}
+
+/** The history once back or forward put the entry at `index` on screen: the entry becomes `place`, what really came, and what is ahead stays. */
+export const land = (history: NavHistory, index: number, place: NavPlace): NavHistory => replaceCurrent({ ...history, index }, place, 0);
+
+/** The history without the entry at `index`, on the entry `history` is on. */
+export const forget = (history: NavHistory, index: number): NavHistory => ({
+  ...history,
+  entries: history.entries.filter((_, i) => i !== index),
+  index: history.index > index ? history.index - 1 : history.index,
+});
+
+/**
+ * The history after a change just after landing: panels the view opens by itself as it comes back (a companion's canvas)
+ * belong to the entry, so what is ahead stays. Null when it is another place.
+ */
+export function settle(history: NavHistory, place: NavPlace): NavHistory | null {
+  const current = history.entries[history.index];
+  if (current?.view !== 'session' || place.view !== 'session' || !samePanes(current, place)) return null;
+  return samePlace(current, place) ? history : replaceCurrent(history, place, 0);
 }
 
 /** The entry back (-1) or forward (1) that can still be shown, skipping sessions and projects that are gone; null at the end. */

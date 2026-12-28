@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectInfo, SessionSummary } from '@seshboard/protocol/client';
+import type { RightTab } from '../components/ask/askWidth.ts';
 import { emptyHistory } from './navHistory.ts';
 
 // The panels' stores read the window's width and preferences when they load.
@@ -8,7 +9,12 @@ const { goInHistory, goToPlace, startRecording, useNavHistory } = await import('
 const { settingsOrigin } = await import('./navHistory.ts');
 const { openChanges, useChangesPanel } = await import('./changesPanelStore.ts');
 const { useFilesPanel } = await import('./filesPanelStore.ts');
-const { frontTab } = await import('./rightPanelStore.ts');
+const { frontTab, frontKept, useRightPanel } = await import('./rightPanelStore.ts');
+const { panelsOf, showPanels } = await import('./navPanels.ts');
+const { useCanvasPanels } = await import('./canvasPanelStore.ts');
+const { useBrowserPopouts } = await import('./popoutsStore.ts');
+const { useWebPreview } = await import('./webPreviewStore.ts');
+const { usePreferences } = await import('./preferencesStore.ts');
 const { useTerminals } = await import('./terminalsStore.ts');
 const { openProject, useProjectPage } = await import('./projectPageStore.ts');
 const { useProjects } = await import('./projectsStore.ts');
@@ -18,6 +24,13 @@ const { openUsage, useUsageView } = await import('./usageViewStore.ts');
 // The engine connection needs the preload's window.seshboard; these tests only move between views.
 vi.mock('../engine/useEngine.ts', () => ({ useEngineConnection: () => ({ status: 'connecting' }) }));
 
+/** Fake timers, an hour after the last test's: what a test did just now must not count as just now in the next. */
+let hour = Date.now();
+function fakeClock(): void {
+  vi.useFakeTimers();
+  vi.setSystemTime((hour += 3_600_000));
+}
+
 describe('goInHistory', () => {
   beforeEach(() => useSessions.setState({ view: 'session', layout: null, paneIds: [], selectedId: null }));
   afterEach(() => {
@@ -26,7 +39,7 @@ describe('goInHistory', () => {
   });
 
   it('goes from a project back to the Settings page that opened it, and forward again', () => {
-    vi.useFakeTimers();
+    fakeClock();
     useProjects.setState({ projects: new Map([['/p', { root: '/p' } as ProjectInfo]]) });
     const stop = startRecording();
     vi.advanceTimersByTime(1000);
@@ -46,7 +59,7 @@ describe('goInHistory', () => {
   });
 
   it('comes back to the Usage view of the same profile', () => {
-    vi.useFakeTimers();
+    fakeClock();
     const stop = startRecording();
     vi.advanceTimersByTime(1000);
     openUsage('work');
@@ -61,7 +74,7 @@ describe('goInHistory', () => {
   });
 
   it('brings back the panes that were open, leaving out sessions that are gone', () => {
-    vi.useFakeTimers();
+    fakeClock();
     const summary = (id: string) => [id, { id } as SessionSummary] as const;
     useSessions.setState({ sessions: new Map([summary('a'), summary('b'), summary('c')]), live: new Map() });
     const stop = startRecording();
@@ -86,7 +99,7 @@ describe('goInHistory', () => {
   });
 
   it('opens and closes the panels of a session as they were, also after leaving it', () => {
-    vi.useFakeTimers();
+    fakeClock();
     useSessions.setState({ sessions: new Map([['a', { id: 'a' } as SessionSummary]]), live: new Map() });
     const stop = startRecording();
     const wait = () => vi.advanceTimersByTime(1000);
@@ -124,7 +137,7 @@ describe('goInHistory', () => {
   });
 
   it('goes from a project back to the Settings page it was opened from, over its other tabs', () => {
-    vi.useFakeTimers();
+    fakeClock();
     useProjects.setState({ projects: new Map([['/p', { root: '/p' } as ProjectInfo]]) });
     const stop = startRecording();
     vi.advanceTimersByTime(1000);
@@ -140,7 +153,7 @@ describe('goInHistory', () => {
   });
 
   it('skips a project that is gone', () => {
-    vi.useFakeTimers();
+    fakeClock();
     useProjects.setState({ projects: new Map([['/gone', { root: '/gone' } as ProjectInfo]]) });
     const stop = startRecording();
     vi.advanceTimersByTime(1000);
@@ -153,5 +166,212 @@ describe('goInHistory', () => {
     goInHistory(-1);
     expect(useSessions.getState().view).toBe('session');
     stop();
+  });
+});
+
+/** Local sessions `ids` in the list, recorded from Home, with a second between steps; returns the helpers and what stops it. */
+function recording(...ids: string[]) {
+  fakeClock();
+  useSessions.setState({ view: 'session', layout: null, paneIds: [], selectedId: null, sessions: new Map(ids.map((id) => [id, { id } as SessionSummary])), live: new Map() });
+  for (const id of ids) showPanels(id, { open: [], front: null });
+  vi.advanceTimersByTime(1000);
+  const stop = startRecording();
+  vi.advanceTimersByTime(1000);
+  return {
+    /** Does it, and stays there long enough to make it a step. */
+    go(act: () => void) {
+      act();
+      vi.advanceTimersByTime(1000);
+    },
+    back() {
+      goInHistory(-1);
+      vi.advanceTimersByTime(1000);
+    },
+    index: () => useNavHistory.getState().history.index,
+    stop() {
+      stop();
+      useSessions.setState({ sessions: new Map() });
+    },
+  };
+}
+
+describe('the panels in back and forward', () => {
+  beforeEach(() => {
+    usePreferences.setState((s) => ({ prefs: { ...s.prefs, browserEnabled: true } }));
+    useTerminals.setState({ dock: 'right' });
+    useBrowserPopouts.setState({ tabs: new Map() });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    useNavHistory.setState({ history: emptyHistory });
+  });
+
+  const TABS: RightTab[] = ['files', 'changes', 'ask', 'agents', 'commands', 'note', 'web', 'terminal', 'canvas:board'];
+  it.each(TABS)('opens %s in front of another panel, records it as a step, and closes it again', (tab) => {
+    const other: RightTab = tab === 'changes' ? 'note' : 'changes';
+    const r = recording('a');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => showPanels('a', { open: [other], front: other }));
+    const steps = r.index();
+    const windowTab = useRightPanel.getState().tab;
+    r.go(() => showPanels('a', { open: [other, tab], front: tab }));
+    expect(panelsOf('a')).toMatchObject({ front: tab });
+    expect([...panelsOf('a').open].sort()).toEqual([other, tab].sort());
+    expect(r.index()).toBe(steps + 1);
+    r.back();
+    expect(panelsOf('a')).toEqual({ open: [other], front: other });
+    goInHistory(1);
+    expect(panelsOf('a').front).toBe(tab);
+    // The window's default tab is only the user's pick; opening Files, Ask or the browser picks one too.
+    if (!['files', 'ask', 'web'].includes(tab)) expect(useRightPanel.getState().tab).toBe(windowTab);
+    r.stop();
+  });
+
+  it('brings Ask back without taking the keyboard', async () => {
+    const { useAsk } = await import('./askStore.ts');
+    const focus = useAsk.getState().focus;
+    showPanels('a', { open: ['ask'], front: 'ask' });
+    expect(useAsk.getState().focus).toBe(focus);
+  });
+
+  it('makes another tab in front a step', () => {
+    const r = recording('a');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => showPanels('a', { open: ['files', 'changes'], front: 'files' }));
+    const steps = r.index();
+    r.go(() => useRightPanel.getState().setTab('a', 'changes'));
+    expect(r.index()).toBe(steps + 1);
+    r.back();
+    expect(frontTab('a')).toBe('files');
+    r.stop();
+  });
+
+  it('puts back the panels of every pane', () => {
+    const r = recording('a', 'b');
+    r.go(() => useSessions.setState({ view: 'session', layout: { direction: 'row', children: [{ id: 'a' }, { id: 'b' }], sizes: [0.5, 0.5] }, paneIds: ['a', 'b'], selectedId: 'a' }));
+    r.go(() => (openChanges('a'), useFilesPanel.getState().setOpen('b', true)));
+    r.go(() => openUsage(null));
+    showPanels('a', { open: [], front: null });
+    showPanels('b', { open: [], front: null });
+    r.back();
+    expect([panelsOf('a').open, panelsOf('b').open]).toEqual([['changes'], ['files']]);
+    r.stop();
+  });
+
+  it('never has the terminal in front on the right while it is docked below', () => {
+    showPanels('a', { open: ['changes', 'terminal'], front: 'terminal' });
+    expect(panelsOf('a').front).toBe('terminal');
+    useTerminals.setState({ dock: 'bottom' });
+    expect(panelsOf('a')).toEqual({ open: ['changes', 'terminal'], front: 'changes' });
+  });
+
+  it('shows the change when a terminal fills the view', () => {
+    useTerminals.setState({ dock: 'bottom' });
+    showPanels('a', { open: ['terminal'], front: null });
+    useTerminals.getState().setMaximized('a', true);
+    showPanels('a', { open: ['terminal'], front: null });
+    expect(useTerminals.getState().maximizedFor.has('a')).toBe(true);
+    showPanels('a', { open: ['files', 'terminal'], front: 'files' });
+    expect(useTerminals.getState().maximizedFor.has('a')).toBe(false);
+  });
+
+  it('brings back the page of a browser closed with its ×', () => {
+    showPanels('a', { open: [], front: null });
+    useWebPreview.getState().open('a', 'http://localhost:3000/');
+    useWebPreview.getState().close('a');
+    showPanels('a', { open: ['web'], front: 'web' });
+    expect(useWebPreview.getState().tabs.filter((t) => t.owner === 'a').map((t) => t.url)).toEqual(['http://localhost:3000/']);
+  });
+
+  // An entry that can't come back as it was must not hold Back there, nor take away what is ahead.
+  it.each([
+    ['the browser moved to its own window', (id: string) => useWebPreview.getState().open(id), (id: string) => (useWebPreview.getState().hide(id), useBrowserPopouts.setState({ tabs: new Map([[id, 1]]) as never }))],
+    ['the terminal docked elsewhere', (id: string) => useTerminals.getState().togglePanel(id, true), () => useTerminals.setState({ dock: 'bottom' })],
+    ['a canvas closed that was opened first', (id: string) => (useCanvasPanels.getState().setOpen(id, 'x', true), useCanvasPanels.getState().setOpen(id, 'y', true)), (id: string) => useCanvasPanels.getState().setOpen(id, 'x', false)],
+  ])('goes on back past %s, and forward again', (_what, open, change) => {
+    const r = recording('a');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => open('a'));
+    r.go(() => openUsage(null));
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => change('a'));
+    let last = r.index();
+    while (last > 0) {
+      r.back();
+      expect(r.index()).toBeLessThan(last);
+      last = r.index();
+    }
+    expect(useSessions.getState().selectedId).toBeNull();
+    goInHistory(1);
+    expect(useSessions.getState().selectedId).toBe('a');
+    r.stop();
+  });
+
+  it('skips a step that would change nothing: the browser is in a window of its own', () => {
+    const r = recording('a');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => useWebPreview.getState().open('a'));
+    r.go(() => (useWebPreview.getState().hide('a'), useBrowserPopouts.setState({ tabs: new Map([['a', 1]]) as never })));
+    r.back();
+    // Past the step with the browser and the same session without a panel, to Home.
+    expect(useSessions.getState().selectedId).toBeNull();
+    r.stop();
+  });
+
+  it('keeps what is ahead when the view opens a panel by itself as it comes back, and not later', () => {
+    const r = recording('a');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => openUsage(null));
+    goInHistory(-1);
+    vi.advanceTimersByTime(100);
+    useCanvasPanels.getState().setOpen('a', 'board', true);
+    vi.advanceTimersByTime(1000);
+    expect(useNavHistory.getState().history.entries.map((e) => e.view)).toEqual(['session', 'session', 'usage']);
+    openChanges('a');
+    expect(useNavHistory.getState().history.entries.map((e) => e.view)).toEqual(['session', 'session', 'session']);
+    r.stop();
+  });
+
+  it('records another session opened just after Back', () => {
+    const r = recording('a', 'b');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => openUsage(null));
+    goInHistory(-1);
+    useSessions.getState().select('b');
+    expect(useNavHistory.getState().history.index).toBe(2);
+    r.stop();
+  });
+
+  it('keeps a panel that opened in the session while it was out of sight', () => {
+    const r = recording('a', 'b');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => useSessions.getState().select('b'));
+    useCanvasPanels.getState().setOpen('a', 'board', true);
+    r.back();
+    expect(panelsOf('a')).toEqual({ open: ['canvas:board'], front: 'canvas:board' });
+    r.stop();
+  });
+
+  it('makes no step of a mod’s pane in front, and leaves it there', () => {
+    const r = recording('a');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => showPanels('a', { open: ['files', 'changes'], front: 'changes' }));
+    const steps = r.index();
+    r.go(() => useRightPanel.getState().setTab('a', 'mod:pane'));
+    expect(r.index()).toBe(steps);
+    r.go(() => openUsage(null));
+    r.back();
+    expect(frontTab('a')).toBe('mod:pane');
+    r.stop();
+  });
+
+  it('holds the front against a panel that opens with it, for a moment', () => {
+    fakeClock();
+    vi.advanceTimersByTime(1000);
+    expect(frontKept()).toBe(false);
+    showPanels('a', { open: ['changes', 'terminal'], front: 'changes' });
+    expect(frontKept()).toBe(true);
+    vi.advanceTimersByTime(1000);
+    expect(frontKept()).toBe(false);
   });
 });

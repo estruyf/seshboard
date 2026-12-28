@@ -947,10 +947,23 @@ export async function runSideButtonsStep(win: BrowserWindow, deps: BrowserSmokeD
   if (!(await until(() => page.getTitle() === 'Smoke browser two' && !page.isLoading(), 5_000))) return 'the link to the second page did not load';
   await stay();
 
+  const shows = (title: string) => until(() => page.getTitle() === title && !page.isLoading(), 5_000);
+  // Nowhere to go forward, in the page or the app: the next press in the same page still counts.
+  await pressSide(page, 'forward');
   await pressSide(page, 'back');
-  if (!(await until(() => page.getTitle() === 'Smoke sides' && !page.isLoading(), 5_000))) return 'the back button in the page did not go back in the page';
+  if (!(await shows('Smoke sides'))) return 'the back button in the page did not go back in the page';
+  await stay();
+  await pressSide(page, 'forward');
+  if (!(await shows('Smoke browser two'))) return 'the forward button in the page did not go forward in the page';
+  await stay();
+  await pressSide(page, 'back');
+  if (!(await shows('Smoke sides'))) return 'the back button in the page did not go back in the page again';
   if (!(await js(front('web')))) return 'the back button in the page left the browser while the page could go back';
   await stay();
+  // A page can't press it by itself.
+  await page.executeJavaScript("document.body.dispatchEvent(new MouseEvent('mouseup', { button: 3, bubbles: true, cancelable: true }))");
+  await stay();
+  if (!(await js(front('web')))) return 'a page that made up a press of the back button moved the app';
   await pressSide(page, 'back');
   if (!(await waitInPage(win, front('changes'), 3_000))) return 'the back button in a page with nowhere to go did not bring Changes back';
   await pressSide(win.webContents, 'back');
@@ -964,7 +977,7 @@ export async function runSideButtonsStep(win: BrowserWindow, deps: BrowserSmokeD
   if (!(await waitInPage(win, front('changes'), 3_000))) return 'Changes is not in front after the browser closed';
   await js(`${changes}.click()`);
   if (!(await waitInPage(win, none, 3_000))) return 'Changes did not close';
-  return 'ok: back in the page, then from the page to Changes, then to no panel; forward to Changes and to the browser';
+  return 'ok: back and forward in the page, then from the page to Changes, then to no panel; forward to Changes and to the browser';
 }
 
 /**

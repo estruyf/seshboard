@@ -1,4 +1,4 @@
-import { canvasOfTab, rightPanel, type RightTab } from '../components/ask/askWidth.ts';
+import { canvasOfTab, rightPanel, type PanelTab, type RightTab } from '../components/ask/askWidth.ts';
 import { isAgentsOpen, useAgentsPanel } from './agentsPanelStore.ts';
 import { closeAsk, isAskOpen, openAskThrough, useAsk } from './askStore.ts';
 import { useCanvasPanels } from './canvasPanelStore.ts';
@@ -8,9 +8,10 @@ import { useFilesPanel } from './filesPanelStore.ts';
 import type { PanePanels } from './navHistory.ts';
 import { isNoteOpen, useNotePanel } from './notePanelStore.ts';
 import { browserElsewhere } from './popoutsStore.ts';
-import { frontTab, useRightPanel } from './rightPanelStore.ts';
+import { frontTab, restoreFront, useRightPanel } from './rightPanelStore.ts';
 import { useTerminals } from './terminalsStore.ts';
-import { useWebPreview } from './webPreviewStore.ts';
+import { browserOn, useWebPreview } from './webPreviewStore.ts';
+import { ownerTabs } from '../components/webPreview/browserTabs.ts';
 
 /*
  * A session's panels as back and forward step through them. Read from the stores, not from the view: a pane that back
@@ -34,41 +35,47 @@ export function panelsOf(sessionId: string): PanePanels {
   const { open } = rightPanel(isOpen, tab, [], canvases);
   // A terminal docked below is open too, but never in front on the right.
   const onRight = isOpen.terminal && useTerminals.getState().dock === 'right';
-  return { open, front: rightPanel({ ...isOpen, terminal: onRight }, tab, [], canvases).tab };
+  const front = rightPanel({ ...isOpen, terminal: onRight }, tab, [], canvases).tab;
+  // A mod's pane or Agent's page picked last: what is in front isn't known here.
+  return { open, front: tab in SET || canvasOfTab(tab) !== null ? front : null };
 }
+
+/** Opens or closes one panel, by its tab: a new panel in the side has to be here too. */
+const SET: Record<PanelTab, (sessionId: string, on: boolean) => void> = {
+  changes: (id, on) => useChangesPanel.getState().set(id, on),
+  ask: (id, on) => (on ? void openAskThrough(null, id, false) : closeAsk(id)),
+  agents: (id, on) => useAgentsPanel.getState().update(id, { open: on }),
+  commands: (id, on) => useCommandsPanel.getState().update(id, { open: on }),
+  note: (id, on) => useNotePanel.getState().set(id, on),
+  files: (id, on) => useFilesPanel.getState().setOpen(id, on),
+  web: (id, on) => {
+    const web = useWebPreview.getState();
+    if (!on) return web.hide(id);
+    // In a window of its own meanwhile, it stays there.
+    if (browserElsewhere(id)) return;
+    // Closed with its ×, its tabs went: the last one comes back, not an empty tab.
+    if (browserOn() && ownerTabs(web, id).length === 0) web.reopenTab(id);
+    web.open(id);
+  },
+  terminal: (id, on) => useTerminals.getState().togglePanel(id, on),
+};
 
 function setPanel(sessionId: string, tab: RightTab, on: boolean): void {
   const canvas = canvasOfTab(tab);
-  if (canvas !== null) return useCanvasPanels.getState().setOpen(sessionId, canvas, on);
-  switch (tab) {
-    case 'changes':
-      return useChangesPanel.getState().set(sessionId, on);
-    case 'ask':
-      return on ? void openAskThrough(null, sessionId, false) : closeAsk(sessionId);
-    case 'agents':
-      return useAgentsPanel.getState().update(sessionId, { open: on });
-    case 'commands':
-      return useCommandsPanel.getState().update(sessionId, { open: on });
-    case 'note':
-      return useNotePanel.getState().set(sessionId, on);
-    case 'files':
-      return useFilesPanel.getState().setOpen(sessionId, on);
-    case 'web':
-      // Its tabs stay when it closes. In a window of its own meanwhile, it stays there.
-      if (!on) return useWebPreview.getState().hide(sessionId);
-      return browserElsewhere(sessionId) ? undefined : useWebPreview.getState().open(sessionId);
-    case 'terminal':
-      return useTerminals.getState().togglePanel(sessionId, on);
-  }
+  if (canvas !== null) useCanvasPanels.getState().setOpen(sessionId, canvas, on);
+  else SET[tab as PanelTab]?.(sessionId, on);
 }
 
 /** Puts a session's panels as they were: opens and closes only what differs. */
 export function showPanels(sessionId: string, { open, front }: PanePanels): void {
-  const now = panelsOf(sessionId).open;
-  for (const tab of now) if (!open.includes(tab)) setPanel(sessionId, tab, false);
-  for (const tab of open) if (!now.includes(tab)) setPanel(sessionId, tab, true);
-  // Only the session's own pick: the window's default tab (for sessions that picked none) stays.
-  if (front) useRightPanel.setState((s) => ({ tabs: new Map(s.tabs).set(sessionId, front) }));
+  const now = panelsOf(sessionId);
+  const closing = now.open.filter((tab) => !open.includes(tab));
+  const opening = open.filter((tab) => !now.open.includes(tab));
+  for (const tab of closing) setPanel(sessionId, tab, false);
+  for (const tab of opening) setPanel(sessionId, tab, true);
+  if (front) restoreFront(sessionId, front);
+  // Under a terminal that fills the view the change would be out of sight.
+  if (closing.length || opening.length || (front && front !== now.front)) useTerminals.getState().setMaximized(sessionId, false);
 }
 
 /** Tells `listener` about every change of the stores the panels are in; returns what stops it. */

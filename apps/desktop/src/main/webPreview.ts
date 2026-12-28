@@ -422,12 +422,14 @@ function showPageMenu(host: WebContents, guest: WebContents, params: Electron.Co
 /**
  * Resolves with the mouse's back (3) or forward (4) button once it is pressed in a page: a listener in a world of our
  * own, apart from the page's scripts. Only a real press: a page must not step through the app's places by itself. One
- * waits at a time, or one press would count twice: a newer one ends the one before, with null.
+ * waits at a time, or one press would count twice: a newer one ends the one before, with null. So does leaving the page:
+ * Electron keeps a listener for the answer until it comes.
  */
 const SIDE_BUTTON = `new Promise((resolve) => {
   window.__seshboardSide?.(null);
   const end = window.__seshboardSide = (button) => {
     removeEventListener('mouseup', onUp, true);
+    removeEventListener('pagehide', onLeave);
     window.__seshboardSide = null;
     resolve(button);
   };
@@ -436,7 +438,9 @@ const SIDE_BUTTON = `new Promise((resolve) => {
     event.preventDefault();
     end(event.button);
   };
+  const onLeave = () => end(null);
   addEventListener('mouseup', onUp, true);
+  addEventListener('pagehide', onLeave);
 })`;
 /** The isolated world `SIDE_BUTTON` runs in, the picker's too. */
 const SESHBOARD_WORLD = PICKER_WORLD;
