@@ -394,6 +394,8 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
   const cards = (code: string, state = '') => `document.querySelectorAll('${pane} [data-blocked-card="${code}"]${state && `[data-blocked-state="${state}"]`}')`;
   const inCard = (code: string, selector: string) => `document.querySelector('${pane} [data-blocked-card="${code}"] ${selector}')`;
   const show = async () => {
+    // The small window below closes the sidebar, which comes back a moment after the window has its size again.
+    if (!(await waitInPage(win, "!!document.querySelector('[data-session-list]')", 5_000))) return false;
     await js("document.querySelector('[data-session-list]').scrollTop = 0");
     await waitInPage(win, `!!${row}`, 5_000);
     await js(`${row}?.click()`);
