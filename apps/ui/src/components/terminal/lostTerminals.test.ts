@@ -28,6 +28,10 @@ describe('panelsWithLostTerminals', () => {
     expect(panelsWithLostTerminals([{ id: 't1', sessionId: null }, { id: 't2', sessionId: 's1' }], [])).toEqual([APP_TERMINAL, 's1']);
   });
 
+  it('leaves out those on another computer, which go on there', () => {
+    expect(panelsWithLostTerminals([{ id: 'remote:pc:t1', sessionId: 'remote:pc:s1' }], [])).toEqual([]);
+  });
+
   it('takes a map of the store', () => {
     const before = new Map([['t1', { id: 't1', sessionId: 's1' }]]);
     expect(panelsWithLostTerminals(before.values(), [{ id: 't9' }])).toEqual(['s1']);

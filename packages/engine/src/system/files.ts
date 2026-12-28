@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
-import { isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol';
+import { isLocalAbsolutePath, isSameOrInside, RpcError } from '@seshboard/protocol';
 import { GIT_SETTINGS, gitProgram } from '../git/gitChanges.ts';
 
 /** The most files a folder's listing holds. */
@@ -105,26 +105,50 @@ export function bestMatches(files: readonly string[], query: string, limit: numb
   return scored.slice(0, limit).map((s) => s.path);
 }
 
+/** A listing as a tree shows it: a file in a merge conflict once, and no repository inside this one, which git names as `folder/`. */
+function shownFiles(files: readonly string[]): { files: string[]; truncated: boolean } {
+  return { files: [...new Set(files)].filter((path) => !path.endsWith('/') && !neverShown(path)).sort(), truncated: files.length >= MAX_FILES };
+}
+
 /** File lists per folder for @-mentions; git-aware, cached briefly so typing stays instant. */
 export class FileIndex {
-  private readonly cache = new Map<string, { at: number; files: Promise<string[]> }>();
+  private readonly cache = new Map<string, { at: number; read: Promise<{ files: string[]; walked: boolean }> }>();
 
   /**
    * Every file of the folder, relative to `cwd`, sorted, for the Files panel's tree without ignored files. `truncated` when the listing
    * stopped at `MAX_FILES`.
    */
   async listAll(cwd: string): Promise<{ files: string[]; truncated: boolean }> {
-    const files = await this.list(cwd);
-    return { files: files.filter((path) => !neverShown(path)).sort(), truncated: files.length >= MAX_FILES };
+    return shownFiles((await this.read(cwd)).files);
+  }
+
+  /**
+   * The same for another computer. `checkout`: the folder is in a git checkout, where only git knows what it ignores: when
+   * git can't list it, neither can this. `fresh` reads it again, for a list asked for because files changed.
+   */
+  async listShared(cwd: string, options: { checkout: boolean; fresh: boolean }): Promise<{ files: string[]; truncated: boolean }> {
+    if (options.fresh) this.cache.delete(cwd);
+    const { files, walked } = await this.read(cwd);
+    if (walked && options.checkout) {
+      // Not kept: the next one asks git again.
+      this.cache.delete(cwd);
+      throw new RpcError('UNAVAILABLE', 'Git could not list the files of this folder. Try again in a moment.');
+    }
+    return shownFiles(files);
   }
 
   /** The folder's files, relative to `cwd`, cached for a while. */
-  list(cwd: string): Promise<string[]> {
+  async list(cwd: string): Promise<string[]> {
+    return (await this.read(cwd)).files;
+  }
+
+  /** `walked`: git gave no list, so ignored files are in it. */
+  private read(cwd: string): Promise<{ files: string[]; walked: boolean }> {
     const hit = this.cache.get(cwd);
-    if (hit && Date.now() - hit.at < CACHE_MS) return hit.files;
-    const files = gitFiles(cwd).then((git) => git ?? walk(cwd));
-    this.cache.set(cwd, { at: Date.now(), files });
-    return files;
+    if (hit && Date.now() - hit.at < CACHE_MS) return hit.read;
+    const read = gitFiles(cwd).then(async (git) => ({ files: git ?? (await walk(cwd)), walked: git === null }));
+    this.cache.set(cwd, { at: Date.now(), read });
+    return read;
   }
 
   /** Something changed in `path`: the lists it is in, or that are in it, are read again. */

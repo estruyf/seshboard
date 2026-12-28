@@ -23,14 +23,14 @@ import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useSessionRequests } from '../../state/paletteBus.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { useTerminals, waitForExit } from '../../state/terminalsStore.ts';
+import { useTerminals, waitForExit, waitForListed } from '../../state/terminalsStore.ts';
 import { showMessageBox } from '../../state/showMessageBox.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
-import { checksLine, checkTime, checkTitle, failedChecks, fixChecksDraft, MAX_FIX_CHECKS, MENU_CHECKS } from './checks.ts';
+import { checksLine, checkTime, checkTitle, failedChecks, fixChecksDraft, MAX_FIX_CHECKS, MENU_CHECKS, someRunning } from './checks.ts';
 import { promptWithContext } from '../composer/contextItems.ts';
 import { CommitDialog } from './CommitDialog.tsx';
-import { checksOfNow, gitHere, gitThere, keepsStatus, type GitThere } from './gitCalls.ts';
+import { checksOfNow, failedText, gitHere, gitThere, keepsStatus, openFrom, type GitThere } from './gitCalls.ts';
 import { gitSummary, planGit, showsViewPr, STEP_LABEL, stepCount, type GitStep, FORK_READ_ONLY } from './gitPlan.ts';
 import { PullRequestDialog, type CreatedPr } from './PullRequestDialog.tsx';
 import { ariaKeysFor, formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
@@ -191,7 +191,7 @@ export function GitButton({
   }, [git, path, openPrNumber, version]);
   // Another computer sends no new reads, and reads slowly itself while nobody is at it: ask while checks run.
   const expectUntil = useRef(0);
-  const checksRun = checks?.summary === 'pending';
+  const checksRun = someRunning(checks);
   useEffect(() => {
     if (!there || !git || openPrNumber === null) return;
     let cancelled = false;
@@ -259,8 +259,8 @@ export function GitButton({
   const commit = (message: string) =>
     inTerminal(there ? there.commits([], (staged) => git!.call('git.commit', { message, seen, ...(staged ? { staged } : {}) })) : git!.call('git.commit', { message, seen }));
   /** Shows why a git step failed: a toast (the button's tooltip alone is easy to miss), and the tooltip keeps it until the next try. */
-  const fail = (what: string, e: unknown) => {
-    const message = `Couldn't ${what}: ${e instanceof Error ? e.message : String(e)}`;
+  const fail = (what: string, e: unknown, change = true) => {
+    const message = failedText(`${what}${there ? ` on ${there.name}` : ''}`, e, change);
     setError(message);
     toast(message, { tone: 'error', durationMs: 10_000, data: { 'data-git-error': true } });
   };
@@ -270,18 +270,21 @@ export function GitButton({
     if (!git || pendingRef.current) return;
     pendingRef.current = true;
     setPending(true);
+    // Writing the commit message changes nothing yet.
+    let change = step !== 'commit';
     try {
       if (step === 'commit') {
         // Haiku writes the message from the change alone, in a call of its own: sending the session "commit this"
         // would have the model read the whole conversation again.
         setWriting(true);
         const { message } = await git.call('git.commitMessage', {}).finally(() => setWriting(false));
+        change = true;
         await commit(message);
         return;
       }
       await inTerminal(git.call('git.sync', { action: step, seen }));
     } catch (e) {
-      fail(STEP_LABEL[step].toLowerCase(), e);
+      fail(STEP_LABEL[step].toLowerCase(), e, change);
     } finally {
       pendingRef.current = false;
       setPending(false);
@@ -326,7 +329,7 @@ export function GitButton({
       if (draft.items.length) drafts.addContext(sessionId, draft.items);
       drafts.requestQuote(sessionId, draft.text, { plain: true });
     } catch (e) {
-      fail('read the logs of the failed checks', e);
+      fail('read the logs of the failed checks', e, false);
     } finally {
       setFixing(false);
     }
@@ -351,7 +354,7 @@ export function GitButton({
 
   const openPr = pr?.state === 'open' ? pr : null;
   const viewPr = showsViewPr(plan.primary, openPr);
-  const openUrl = (url: string) => openWebLink(url, sessionId);
+  const openUrl = (url: string) => openFrom(there, url, (here) => openWebLink(here, sessionId));
   const created = (made: CreatedPr) => {
     setCreatingPr(false);
     setPr({ number: made.number, url: made.url, state: 'open', draft: made.draft });
@@ -372,6 +375,7 @@ export function GitButton({
     if (!git) return;
     try {
       const terminalId = await inTerminal(git.call('git.sync', { action: 'pull', seen }));
+      if (there) await waitForListed(terminalId, 10_000);
       if ((await waitForExit(terminalId, 10 * 60_000)) && useTerminals.getState().terminals.get(terminalId)?.exitCode === 0) setCreatingPr(true);
     } catch (e) {
       fail('pull', e);
@@ -387,7 +391,7 @@ export function GitButton({
     setReadying(true);
     try {
       await git.call('git.prReady', { number: openPr.number });
-      setPr({ ...openPr, draft: false });
+      setPr((now) => (now?.number === openPr.number ? { ...now, draft: false } : now));
     } catch (e) {
       fail(`mark #${openPr.number} ready`, e);
     } finally {
@@ -455,7 +459,7 @@ export function GitButton({
   const canFix = !there || there.draftKey !== null;
   if (prChecks) {
     entries.push('separator', { heading: 'Checks' });
-    if (prChecks.error) entries.push({ note: prChecks.error.message });
+    if (prChecks.error) entries.push({ note: there ? `On ${there.name}: ${prChecks.error.message}` : prChecks.error.message });
     else if (prChecks.checks.length === 0) entries.push({ note: 'This pull request has no checks.' });
     const now = Date.now();
     for (const check of prChecks.checks.slice(0, MENU_CHECKS)) {
@@ -467,7 +471,7 @@ export function GitButton({
         disabled: !check.link,
         onSelect: () => openUrl(check.link),
         data: { 'data-check': check.bucket },
-        ...(check.bucket === 'fail' && canFix
+        ...(check.bucket === 'fail' && canFix && !away
           ? { action: { label: `Fix ${checkTitle(check)} with Claude`, icon: <Wrench size={13} aria-hidden />, onSelect: () => void fixChecks([check]), data: { 'data-check-fix': true } } }
           : {}),
       });
@@ -584,7 +588,7 @@ export function GitButton({
         />
       )}
       {creatingPr && (
-        <PullRequestDialog sessionId={sessionId} cwd={cwd} git={git} there={there} projectBase={projectBase} onClose={closePr} onCreated={created} onPullFirst={() => void pullThenRetry()} />
+        <PullRequestDialog sessionId={sessionId} cwd={cwd} git={git} there={there} projectBase={projectBase} openUrl={openUrl} onClose={closePr} onCreated={created} onPullFirst={() => void pullThenRetry()} />
       )}
     </div>
   );

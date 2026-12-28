@@ -20,6 +20,8 @@ export interface DiffComment {
   root: string;
   /** The file as git lists it: relative to the checkout's root, with `/`. */
   path: string;
+  /** For a session on another computer: its own folder in the checkout, where Claude there looks for the file. */
+  folder?: string;
   side: 'old' | 'new';
   start: number;
   end: number;

@@ -2690,8 +2690,11 @@ export const contract = {
     'session.ask': AskEvent,
     'session.permission': PermissionRequest,
     'session.permissionResolved': z.object({ requestId: z.string(), sessionId: z.string() }),
-    /** Output for an attached terminal (batched). `replay`: recent output that replaces everything shown so far (one on another computer, after a gap). */
-    'terminal.data': z.object({ id: z.string(), data: z.string(), replay: z.literal(true).optional() }),
+    /**
+     * Output for an attached terminal (batched). `replay`: recent output that replaces everything shown so far (one on
+     * another computer, after a gap). `ended`: one on another computer sends nothing more to this window and takes no keys.
+     */
+    'terminal.data': z.object({ id: z.string(), data: z.string(), replay: z.literal(true).optional(), ended: z.literal(true).optional() }),
     /** The connection to an attached terminal on another computer dropped after something was typed that it never answered: it may not have got it. */
     'terminal.notSent': z.object({ id: z.string() }),
     'usage.changed': z.object({ profileId: z.string(), usage: UsageSnapshot.nullable() }),

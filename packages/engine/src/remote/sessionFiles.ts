@@ -1,6 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { expandHome, isLocalAbsolutePath, RpcError, sessionFileKind, type TranscriptMessage } from '@seshboard/protocol';
 import { isOtherText } from '../system/filePreview.ts';
 import { usuallySecret } from '../system/secretFiles.ts';
@@ -59,6 +59,9 @@ export async function folderIn(top: string, folder: string | null): Promise<stri
   const rest = real === null ? null : relative(top, real);
   return rest === null || rest.split(sep)[0] === '..' || isAbsolute(rest) ? null : rest.split(sep).join('/');
 }
+
+/** A changed file on disk as it is now, to see later whether it was written since: its size and time, `-` when it is gone. */
+export const fileStamp = (root: string, path: string): Promise<string> => lstat(join(root, path)).then((stat) => `${stat.size}:${stat.mtimeMs}`, () => '-');
 
 /** The temp folders Claude Code keeps scratchpads in, with their links resolved (`/tmp` is `/private/tmp` on a Mac). */
 export async function scratchpadRoots(): Promise<string[]> {

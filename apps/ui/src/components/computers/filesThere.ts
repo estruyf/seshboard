@@ -25,6 +25,19 @@ export interface FilesPanelThere extends FilesThere {
   newSession(text: string): void;
 }
 
+/** Whether a computer's files can be read now, and whether the session works on them. */
+interface Reading {
+  ready: boolean;
+  working: boolean;
+  version: number;
+}
+
+/** The next `version`: up when a turn ended, and when that computer is back, also while a turn runs. */
+export function nextReading(before: Reading, ready: boolean, working: boolean): Reading {
+  if (before.ready === ready && before.working === working) return before;
+  return { ready, working, version: before.version + (ready && (!before.ready || (before.working && !working)) ? 1 : 0) };
+}
+
 type Access = Pick<Computer, 'state' | 'access' | 'features'>;
 
 /** A computer whose sessions' folders can be browsed from here now. */

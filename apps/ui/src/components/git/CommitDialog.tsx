@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
+import { failedText } from './gitCalls.ts';
 
 /**
  * Write a commit message and commit. What is staged is committed; with nothing staged, every change
@@ -19,7 +20,7 @@ export function CommitDialog({ branch, files, note, onCommit, onClose }: { branc
       await onCommit(message.trim());
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(failedText('commit', e));
       setBusy(false);
     }
   };
@@ -59,7 +60,7 @@ export function CommitDialog({ branch, files, note, onCommit, onClose }: { branc
       />
       {error && (
         <p role="alert" className="mt-2 text-ui break-words whitespace-pre-wrap text-error">
-          That didn’t work: {error}
+          {error}
         </p>
       )}
     </Dialog>
