@@ -13,8 +13,8 @@ import { RemoteFileContext } from '../filePreview/remotePreview.ts';
 import { markedFile, remarkSessionFiles } from './remarkSessionFiles.ts';
 import { localPreviewUrl, replyImageFile } from '@seshboard/protocol/client';
 
-/** A localhost link in another computer's conversation: the page runs there, not on this computer. */
-const LOCAL_LINK_TOOLTIP = 'This address is on the computer the session runs on. It doesn’t load from here.';
+/** A localhost link in another computer's conversation: the page runs there. A click opens it here when it can (`openPageThere`). */
+const LOCAL_LINK_TOOLTIP = 'This page is on the computer the session runs on';
 
 /**
  * Text from another computer's conversation, formatted as Markdown. Unlike this computer's transcript, nothing in it
@@ -36,7 +36,7 @@ function componentsFor(variant: MarkdownVariant, previews: boolean): Components 
   return {
     a: ({ href, children }) =>
       href && /^https?:\/\//i.test(href) ? (
-        // A page on localhost runs on that computer: here the address opens this computer's, so the tooltip says so.
+        // A page on localhost runs on that computer: the tooltip says so.
         <a
           href={href}
           target="_blank"

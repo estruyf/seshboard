@@ -24,9 +24,9 @@ export const MessageMenuContext = createContext<OpenMessageMenu | null>(null);
  * the toolbar that shows above it (Quote, Copy, Remember this…). Without `onRemember` (another computer's session, whose
  * memories are there) it is Quote and Copy only. `onStartSession` adds New session: New session with the text quoted, from
  * the toolbar, the menu (only for a selection) and ⌥⌘N. `onOpenInBrowser` opens a web link in the session's browser (Open in Seshboard browser, with the browser on);
- * Open in browser opens it in the system's.
+ * Open in browser opens it in the system's (`onOpenOutside`, for a page another computer has to open here first).
  */
-export function useRememberLayer({ container, textOf, onRemember, onQuote, onSavePrompt, onStartSession, onOpenInBrowser }: { container: RefObject<HTMLElement | null>; textOf(key: string): string | null; onRemember?(text: string, from: 'user' | 'claude'): void; onQuote(text: string, /** The message a selection is in; not for a whole message. */ part?: HTMLElement): void; onSavePrompt?(text: string): void; onStartSession?(text: string): void; onOpenInBrowser?(url: string): void }) {
+export function useRememberLayer({ container, textOf, onRemember, onQuote, onSavePrompt, onStartSession, onOpenInBrowser, onOpenOutside }: { container: RefObject<HTMLElement | null>; textOf(key: string): string | null; onRemember?(text: string, from: 'user' | 'claude'): void; onQuote(text: string, /** The message a selection is in; not for a whole message. */ part?: HTMLElement): void; onSavePrompt?(text: string): void; onStartSession?(text: string): void; onOpenInBrowser?(url: string): void; /** Open in browser; left out, `window.open`. */ onOpenOutside?(url: string): void }) {
   const [menu, setMenu] = useState<{ at: ContextMenuPoint; text: string; element: HTMLElement; selection: boolean; clip: Clip | null; from: 'user' | 'claude'; link: string | null; entries: MenuEntry[] } | null>(null);
   const { chip, toolbarRef, hide } = useSelectionChip(container);
   useNewSessionKey(container, onStartSession && ((text) => (hide(), onStartSession(text))));
@@ -92,7 +92,7 @@ export function useRememberLayer({ container, textOf, onRemember, onQuote, onSav
           entries={[
             ...(link && web && onOpenInBrowser ? [{ label: 'Open in Seshboard browser', icon: <Globe size={13} aria-hidden />, onSelect: () => onOpenInBrowser(web), data: { 'data-open-link-browser-menu': true } }] : []),
             // The main process opens a web address from window.open in the system's browser.
-            ...(link && /^https?:/i.test(link) ? [{ label: 'Open in browser', icon: <ExternalLink size={13} aria-hidden />, onSelect: () => void window.open(link, '_blank'), data: { 'data-open-link-external-menu': true } }] : []),
+            ...(link && /^https?:/i.test(link) ? [{ label: 'Open in browser', icon: <ExternalLink size={13} aria-hidden />, onSelect: () => (onOpenOutside ? onOpenOutside(link) : void window.open(link, '_blank')), data: { 'data-open-link-external-menu': true } }] : []),
             ...(link ? [{ label: 'Copy link', icon: <Link size={13} aria-hidden />, onSelect: () => void navigator.clipboard.writeText(link), data: { 'data-copy-link-menu': true } }, 'separator' as const] : []),
             ...(menu.entries.length > 0 ? [...menu.entries, 'separator' as const] : []),
             ...(menu.selection ? [{ label: 'Copy', icon: <Copy size={13} aria-hidden />, onSelect: () => void copySelection(menu.text, menu.clip) }] : []),
