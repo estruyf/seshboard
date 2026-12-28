@@ -64,6 +64,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A repository's icon can no longer freeze Seshboard.** A small SVG can be made so that drawing it never ends. Seshboard now only picks an SVG by itself when it is simple, and takes the project's next icon or its letter otherwise. An image you choose yourself still shows.
 - **Dark pages without a background of their own are dark in the browser**, and in an agent's screenshot, instead of light text on white.
 - **An agent's picture of a page without its own background is no longer black.** It is white now, as you see it in the Browser panel.
 - **The git button and Create pull request only push the branch they show.** When another branch was checked out meanwhile, that one was pushed. Now nothing happens, and you see which branch it is on.

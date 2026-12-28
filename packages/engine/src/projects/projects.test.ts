@@ -74,6 +74,14 @@ describe('detectIconPath', () => {
     expect(detectIconPath(root)).toBeNull();
   });
 
+  it('passes over an SVG that could hang the window, for the next icon', () => {
+    const root = tempDir();
+    file(join(root, 'public', 'favicon.svg'), `<svg><mask id="a"/>${'<g mask="url(#a)"/>'.repeat(9)}</svg>`);
+    expect(detectIconPath(root)).toBeNull();
+    file(join(root, 'public', 'favicon.png'), 'png');
+    expect(detectIconPath(root)).toBe(join(root, 'public', 'favicon.png'));
+  });
+
   it('finds a large app icon and scales it down', () => {
     const root = tempDir();
     file(join(root, 'Resources', 'AppIcon.png'), bigPng());
@@ -113,10 +121,19 @@ describe('ProjectRegistry', () => {
     const photo = join(tempDir(), 'photo.jpg');
     file(photo, Buffer.alloc(MAX_ICON_BYTES + 1, 1));
     expect(() => registry.setIcon(withIcon, { kind: 'file', path: photo })).toThrow(/200 KB or smaller, or a PNG/);
+    // An SVG you pick yourself shows, also one that isn't plain (with text).
+    const own = join(tempDir(), 'own.svg');
+    file(own, '<svg><text>A</text></svg>');
+    registry.setIcon(withIcon, { kind: 'file', path: own });
+    expect(byRoot()[withIcon]).toMatchObject({ iconSource: 'custom', icon: { kind: 'image' } });
     registry.setIcon(withIcon, { kind: 'none' });
     expect(byRoot()[withIcon]).toMatchObject({ icon: null });
     registry.setIcon(withIcon, { kind: 'auto' });
     expect(byRoot()[withIcon]).toMatchObject({ iconSource: 'detected' });
+    // Changed right after it was detected, as by a checkout.
+    file(join(withIcon, 'public', 'favicon.svg'), '<svg><filter id="a"><feBlend/></filter></svg>');
+    expect(byRoot()[withIcon]).toMatchObject({ icon: null, iconSource: null });
+    file(join(withIcon, 'public', 'favicon.svg'));
 
     registry.remove(plain);
     expect(byRoot()[plain]).toBeUndefined();
