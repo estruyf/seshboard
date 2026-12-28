@@ -169,6 +169,19 @@ describe('catch-up cards', () => {
     expect(catchUp.get(SESSION)?.need.title).toBe('Answer a question');
   });
 
+  it('says what the turn did so far, not the message steered in, on the card of an open request', async () => {
+    const catchUp = service();
+    playTurn(catchUp);
+    catchUp.messages(SESSION, [assistant('a3', [{ type: 'tool_use', id: 'pub', name: 'Bash', input: { command: 'npm publish' } }])]);
+    const before = await catchUp.permission(request());
+    catchUp.messages(SESSION, [user('steer', 'Also update the README')]);
+    await catchUp.permission(request({ requestId: 'req-2' }));
+    const after = await catchUp.permissionResolved('req-1', SESSION);
+    expect(before!.ask).toBe('Make a.ts shout');
+    expect(before!.did.length).toBeGreaterThan(0);
+    expect(after).toMatchObject({ ask: before!.ask, did: before!.did });
+  });
+
   it('moves to the next request when one of two is answered', async () => {
     const catchUp = service();
     playTurn(catchUp);

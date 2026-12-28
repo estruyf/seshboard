@@ -213,6 +213,11 @@ describe('the turn', () => {
     const files = (sent: string) => lastTurn([...work.map((m) => at(m, '2026-12-27T17:00:00Z')), at(plain, sent), ...edit('e2', '/README.md')])!.tools.map((t) => t.file);
     expect(files('2026-12-27T17:01:00Z')).toEqual(['/login.ts', '/README.md']);
     expect(files('2026-12-28T09:00:00Z')).toEqual(['/README.md']);
+    // Vibe names the turn each message is in: one of another turn was sent after a stop.
+    const inTurn = (turn: string) => (m: RawSessionMessage) => ({ ...m, turn });
+    const vibe = (turn: string) => lastTurn([...work.map(inTurn('t1')), ...[plain, ...edit('e2', '/README.md')].map(inTurn(turn))])!.tools.map((t) => t.file);
+    expect(vibe('t1')).toEqual(['/login.ts', '/README.md']);
+    expect(vibe('t2')).toEqual(['/README.md']);
   });
 
   it('merges live messages the file doesn’t have yet, without subagents', () => {

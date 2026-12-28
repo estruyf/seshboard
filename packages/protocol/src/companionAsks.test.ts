@@ -32,6 +32,15 @@ describe('readThreads', () => {
     expect(model.live).toBeNull();
   });
 
+  it('counts the time to a steered message from the end of the step before it, not from its start', () => {
+    const minutes = (n: number) => n * 60_000;
+    const step = (doneAt: number | null): ChatItem => ({ key: 'w', at: minutes(1), as: 'work', doneAt });
+    const model = (doneAt: number | null) => read([{ ...you('ask'), at: 0 }, { ...starts('a', LOGIN), at: 1 }, { ...says('on it'), at: 2 }, { ...you('Q'), at: 3 }, step(doneAt), { ...report('r1', LOGIN), at: minutes(9) }, { ...says('answer'), at: minutes(10) }], [LOGIN]);
+    expect(model(minutes(9) - 1).threadOf.get('answer')).toBeUndefined();
+    // The app quit during the step: the report came to a turn that had stopped.
+    expect(model(null).threadOf.get('answer')).toBe('ask');
+  });
+
   it('answers you in the chat when a session’s message was steered into your turn, and starts sessions under your message', () => {
     at = 0;
     const work = (key: string): ChatItem => ({ key, at: ++at, as: 'work' });

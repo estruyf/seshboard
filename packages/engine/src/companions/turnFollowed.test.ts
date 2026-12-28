@@ -23,6 +23,13 @@ describe('turnFollowed', () => {
     expect(turnFollowed({ messages: [...messages, say('next', 'user', 'What is next?'), say('plan', 'assistant', 'Nothing.')], started, relays: [], follows: { ask: false } })).toBe(true);
   });
 
+  it('tells you about an answer in the chat, also when a report was steered in after a long step', () => {
+    const later = (m: TranscriptMessage, minutes: number) => ({ ...m, timestamp: 1_000_000 + minutes * 60_000 });
+    const step = [later(message('step', 'assistant', { type: 'tool_use', id: 't2', name: 'Bash', input: {}, truncated: false }), 1), later(message('stepped', 'user', { type: 'tool_result', toolUseId: 't2', isError: false, text: 'ok', truncated: false }), 9)];
+    const messages = [...asked, later(say('q', 'user', 'Which Node do they use?'), 0), ...step, later(report, 9), later(say('answer', 'assistant', 'Node 22.'), 10)];
+    expect(turnFollowed({ messages, started, relays: [], follows: { ask: false } })).toBe(true);
+  });
+
   it('keeps quiet about work the companion started by itself, until you follow it or write in its thread', () => {
     const own = [say('duty', 'assistant', 'The login page fails its test, so I look at it.'), ...start, report, say('told', 'assistant', 'It is fixed.')];
     expect(turnFollowed({ messages: own, started, relays: [], follows: {} })).toBe(false);

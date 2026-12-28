@@ -22,7 +22,7 @@ function chatItem(item: RenderItem): ChatItem[] {
     case 'thinking':
       return [{ ...base, as: 'work' }];
     case 'tool':
-      return [item.subagent ? { ...base, as: 'other' } : { ...base, as: 'work', tool: plainTool(item) }];
+      return [item.subagent ? { ...base, as: 'other' } : { ...base, as: 'work', tool: plainTool(item), doneAt: item.result?.at ?? null }];
     case 'companion-card':
       return [{ ...base, as: 'card' }];
     case 'companion-relay':

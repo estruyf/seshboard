@@ -33,6 +33,8 @@ export interface ChatItem {
   /** A message another agent sent: never yours. */
   peer?: boolean;
   tool?: PlainTool;
+  /** When its tool call gave its result: `at` is when the call began. */
+  doneAt?: number | null;
   job?: string;
 }
 
@@ -230,7 +232,8 @@ function steeredIn(items: readonly ChatItem[], index: number): boolean {
   // A message: yours, which the companion has not begun on yet, or another one steered in.
   if (last?.as !== 'work' && last?.as !== 'message') return false;
   const at = items[index]!.at;
-  return last.at === null || at === null || at - last.at <= STEER_GAP_MS;
+  const from = last.doneAt ?? last.at;
+  return from === null || at === null || at - from <= STEER_GAP_MS;
 }
 
 /** Reads a companion's conversation as its chat and its threads. `jobs`: every session it started, whatever started it. */

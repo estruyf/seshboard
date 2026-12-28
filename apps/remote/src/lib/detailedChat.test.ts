@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteCompanion, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import { cardRowKey, copyText, detailedChat, firstLineOf, itemTimes, newInChat, newInThread, phoneRows, relayRowKey, reportsOn, rowSide, threadEntries, threadReply, threadSeen, threadUnder } from './detailedChat.ts';
+import { chatItems } from './chatItems.ts';
 import { transcriptItems } from './steps.ts';
 import { resultsByCall } from './transcript.ts';
 
@@ -40,6 +41,12 @@ describe('Detailed on the phone', () => {
     expect(chat.asks.threads.get('q2')?.jobs).toEqual(['login-id']);
     expect(threadUnder(chat, chat.main[2]!)?.root).toBe('q2');
     expect(chat.live).toBe('q2');
+  });
+
+  it('times each step from its result, which a steered message came after', () => {
+    const [run] = rowsOf(conversation()).flatMap((row) => (row.item.kind === 'run' ? [row.item] : []));
+    const came = conversation().find((m) => m.uuid === 'r2')!.timestamp;
+    expect(chatItems([run!], resultsByCall(conversation()), () => 1).map((item) => [item.at, item.doneAt])).toEqual([[1, came]]);
   });
 
   it('shows a question under the message it was asked with, not its call or your answer again', () => {

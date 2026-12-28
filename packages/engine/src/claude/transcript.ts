@@ -21,6 +21,8 @@ export interface RawSessionMessage {
    * which its file doesn't keep).
    */
   replaces?: boolean;
+  /** The provider's own id of the turn it is in, where it has one (Vibe): a prompt with another one began a turn. */
+  turn?: string;
 }
 
 export const LIMITS = {

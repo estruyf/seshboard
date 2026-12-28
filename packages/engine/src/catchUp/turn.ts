@@ -123,18 +123,31 @@ export function mergeMessages(file: readonly RawSessionMessage[], live: readonly
  * The prompts that began a turn, each with its place in `main`. One steered in (yours, an agent's or a Session update),
  * which Claude read right after a tool's result, is left out: what Claude did before it belongs to the same turn. Later
  * than `STEER_GAP_MS` that turn had stopped mid-step (the app quit), and the prompt begins a new one.
+ * shortcut: Antigravity's replay doesn't say that you stopped a turn, so your next prompt soon after joins it; mark the
+ * stop when agy reports it.
  */
 function promptsOf(main: readonly RawSessionMessage[]): Array<{ index: number; text: string }> {
   const prompts: Array<{ index: number; text: string }> = [];
   /** The tool result Claude's turn stands at; null once Claude said something after it, or you stopped it. */
   let result: RawSessionMessage | null = null;
-  const inTime = (m: RawSessionMessage) => !(Date.parse(m.timestamp ?? '') - Date.parse(result?.timestamp ?? '') > STEER_GAP_MS);
+  const inTime = (m: RawSessionMessage) => m.turn === result?.turn && !(Date.parse(m.timestamp ?? '') - Date.parse(result?.timestamp ?? '') > STEER_GAP_MS);
   main.forEach((m, index) => {
     const text = promptText(m);
     if (text === null) result = m.type === 'user' && blocksOf(m).some((b) => b.type === 'tool_result') ? m : null;
     else if (!result || !inTime(m)) prompts.push({ index, text });
   });
   return prompts;
+}
+
+/**
+ * The conversation as far as Claude read it while a request is open: a message steered in after the call it waits on is
+ * not read yet, so it doesn't begin the turn the request came in.
+ */
+export function readSoFar(messages: readonly RawSessionMessage[]): RawSessionMessage[] {
+  const main = messages.filter((m) => m.parent_tool_use_id === null);
+  const at = main.findLastIndex((m) => m.type !== 'system' && promptText(m) === null);
+  const inStep = at >= 0 && blocksOf(main[at]!).some((b) => b.type === 'tool_use' || b.type === 'tool_result');
+  return inStep ? main.slice(0, at + 1) : main;
 }
 
 /**

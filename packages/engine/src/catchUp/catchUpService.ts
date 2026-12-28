@@ -6,7 +6,7 @@ import type { CatchUpStore } from './catchUpStore.ts';
 import { fallbackSummary, waitingNeed, type Summary } from './fallback.ts';
 import { signalsOf, type Exists } from './signals.ts';
 import { parseSummary, parseWhy, summaryInput, whyInput, WHY_SYSTEM_PROMPT } from './summary.ts';
-import { lastTurn, mergeMessages, oneLine, promptText, ASK_MAX, type Turn } from './turn.ts';
+import { lastTurn, mergeMessages, oneLine, promptText, readSoFar, ASK_MAX, type Turn } from './turn.ts';
 
 export interface CatchUpServiceOptions {
   store: CatchUpStore;
@@ -184,7 +184,7 @@ export class CatchUpService {
 
   /** The turn a request came in, so far; one without an answer from Claude yet is only your prompt. */
   private turnSoFar(messages: RawSessionMessage[], request: PermissionRequest): Turn {
-    return lastTurn(messages) ?? { id: request.requestId, ask: oneLine(messages.map(promptText).filter((t) => t !== null).at(-1) ?? '', ASK_MAX), finalText: '', tools: [], plan: null };
+    return lastTurn(readSoFar(messages)) ?? { id: request.requestId, ask: oneLine(messages.map(promptText).filter((t) => t !== null).at(-1) ?? '', ASK_MAX), finalText: '', tools: [], plan: null };
   }
 
   private dropWaiting(sessionId: string): void {

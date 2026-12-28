@@ -165,8 +165,10 @@ describe('copilotMessages', () => {
     const asked = (id: string, call: string) => ({ type: 'assistant.message', id, data: { content: '', toolRequests: [{ toolCallId: call, name: 'charts-show', mcpServerName: 'charts', mcpToolName: 'show', arguments: {} }] } });
     const started = (call: string) => ({ type: 'tool.execution_start', data: { toolCallId: call, toolName: 'charts-show', toolDescription: { _meta: { ui: { resourceUri: 'ui://charts/view' } } } } });
     // Idle isn't on disk: the stop ends the call, before the next prompt.
-    const read = copilotMessages([asked('a1', 'c1'), started('c1'), { type: 'abort', data: { reason: 'user_initiated' } }, { type: 'user.message', id: 'u2', data: { content: 'Next' } }, { type: 'assistant.message', id: 'a2', data: { content: 'Done.' } }]);
-    expect(read.map((m) => m.uuid)).toEqual(['a1-c1', 'u2', 'a2']);
+    const read = copilotMessages([asked('a1', 'c1'), started('c1'), { type: 'abort', id: 'stop', data: { reason: 'user_initiated' } }, { type: 'user.message', id: 'u2', data: { content: 'Next' } }, { type: 'assistant.message', id: 'a2', data: { content: 'Done.' } }]);
+    expect(read.map((m) => m.uuid)).toEqual(['a1-c1', 'stop', 'u2', 'a2']);
+    // The notice Claude Code writes for a stop, so the next prompt begins a turn (catch-up, the window).
+    expect(normaliseMessage(read[1]!).blocks).toEqual([expect.objectContaining({ type: 'text', text: '[Request interrupted by user]' })]);
     // A resume ends what the session before it left running, too.
     expect(copilotMessages([asked('a1', 'c1'), started('c1'), { type: 'session.resume', data: {} }, { type: 'user.message', id: 'u2', data: { content: 'Next' } }]).map((m) => m.uuid)).toEqual(['a1-c1', 'u2']);
     // Still running when read: left out, so the call with its page, once it ends, isn't taken for one already shown.

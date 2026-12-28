@@ -275,12 +275,14 @@ export class CopilotConverter {
       }
       case 'session.idle':
       case 'session.error':
-      case 'abort':
       case 'session.shutdown':
       case 'session.resume':
         // A call that never started or ended (declined, stopped) still shows, where it was made. Idle isn't written to
         // disk, so a stop, a shutdown and a resume end them too.
         return this.flush();
+      case 'abort':
+        // You stopped it: the notice Claude Code writes, so your next message begins a turn of its own.
+        return [...this.flush(), { ...base, type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }];
       case 'session.compaction_complete':
         // Claude Code's note for it. A compaction that failed changed nothing: no note.
         return data.success === false ? [] : [{ ...base, type: 'system', message: { subtype: 'compact_boundary' } }];
