@@ -249,6 +249,10 @@ describe('pagePermissionAllowed', () => {
     for (const ok of ['clipboard-sanitized-write', 'pointerLock', 'loopback-network']) expect(pagePermissionAllowed(ok, false)).toBe(true);
     expect(pagePermissionAllowed('fullscreen', false)).toBe(false);
   });
+
+  it('takes no screen or mouse here for someone on another computer', () => {
+    expect(['fullscreen', 'pointerLock', 'clipboard-sanitized-write', 'media'].map((p) => pagePermissionAllowed(p, true, true))).toEqual([false, false, true, false]);
+  });
 });
 
 describe('pageMenuEntries', () => {

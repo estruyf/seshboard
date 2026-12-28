@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { AgentPageLine, RpcError } from '@seshboard/protocol';
+import { AgentPageLine, RpcError, type AgentPageInput } from '@seshboard/protocol';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { peerLine } from './peerLine.ts';
 import { ENDED, StreamViews, type View, type Viewer } from './streamViews.ts';
@@ -22,6 +22,15 @@ export class ComputerPages extends StreamViews {
     void this.follow(key, this.add(key, viewer), viewer);
   }
 
+  /** Takes the page over, gives it back or acts in it. Rejects while it can't be reached, so no click comes later than it was meant. */
+  send(key: string, viewer: Viewer, input: AgentPageInput): void {
+    const stream = this.views.get(viewer)?.get(key)?.stream;
+    if (!stream) throw new RpcError('UNAVAILABLE', 'Not connected to this page');
+    // Where the pointer went on the way is the first thing a slow connection can do without.
+    if ('mouse' in input && input.mouse === 'move' && stream.writableNeedDrain) return;
+    stream.write(`${JSON.stringify(input)}\n`);
+  }
+
   private async follow(key: string, view: View, viewer: Viewer): Promise<void> {
     const { computerId, sessionId } = parseRemoteKey(key)!;
     const tell = (line: AgentPageLine | { stopped: null }) => viewer.emit('computers.page', { computerId, sessionId, line });
@@ -37,9 +46,11 @@ export class ComputerPages extends StreamViews {
           if (!parsed.success) throw new UnreadableLine('A line of the page isn’t one this version reads');
           const said = parsed.data;
           if ('stopped' in said) tell({ stopped: peerLine(said.stopped, 1_000) });
+          else if ('control' in said) tell({ control: said.control });
           else tell({ page: said.page && { ...said.page, url: peerLine(said.page.url, 4_096) } });
-          // Before the pause, which would slow a far computer down: the next line isn't read until after it.
-          stream.write(TAKEN);
+          // Before the pause, which would slow a far computer down: the next line isn't read until after it. Who has the
+          // page comes between the pictures and is not one of them.
+          if (!('control' in said)) stream.write(TAKEN);
           await delay(Math.max(PAUSE_MS, ('page' in said ? (said.page?.data.length ?? 0) : 0) / PACE), undefined, { ref: false });
         }
       } catch (error) {
@@ -51,6 +62,8 @@ export class ComputerPages extends StreamViews {
       view.stream?.destroy();
       view.stream = null;
       if (view.closed) return;
+      // That computer gave the page back to its agent with the stream.
+      tell({ control: false });
       tell({ stopped: refused && peerLine(refused.message, 1_000) });
       if (refused && ENDED.has(refused.code)) return;
       await this.pause(view);

@@ -65,13 +65,13 @@ export function AccessRow({ device, name, gives = null, showsPages = false, clie
       {access === 'full' && (
         <label className="flex cursor-pointer items-center gap-2 px-4 pb-1.5 pl-11 text-meta text-muted">
           <Switch ref={pages} checked={device?.browser === true} onChange={(on) => (on ? ask('pages') : setPages(false))} dataAttrs={{ 'data-remote-agent-pages': true }} />
-          <span>{`Show ${name} the pages agents open here`}</span>
+          <span>{`Let ${name} see and use the pages agents open here`}</span>
         </label>
       )}
       {asking === 'pages' && access === 'full' && (
         <ConfirmStrip
-          question={`Show ${name} the pages agents open here? This browser has your logins, so a picture can show anything you are signed in to.`}
-          action="Show pages"
+          question={`Let ${name} see and use the pages agents open here? This browser has your logins, so anyone who uses it can see and do what you can on those sites.`}
+          action="Allow"
           returnTo={pages}
           onCancel={() => setAsking(null)}
           onConfirm={() => {

@@ -8,6 +8,8 @@ const FOLLOW_MS = 2_000;
 const DRAW_MS = 5_000;
 /** How long to wait for the page to change before saying nothing did, and how long after the last question to stop. */
 const NEXT_MS = 10_000;
+/** How long something done in the page may wait for a look. */
+const LOOK_MS = 1_000;
 
 export const NOT_DRAWN = 'The page did not draw a picture. Its window can be minimized, or that computer locked.';
 
@@ -61,6 +63,19 @@ export class PageWatches {
     return this.lives.get(sessionId)?.stream ?? null;
   }
 
+  /** Whether that page is where a look found it the agent's, as its pictures are. When it went on, a look says so first. */
+  async agents(sessionId: string): Promise<boolean> {
+    const until = Date.now() + LOOK_MS;
+    for (;;) {
+      const it = this.lives.get(sessionId);
+      if (!it?.stream || it.stream.page.isDestroyed()) return false;
+      if (this.deps.addressOf(it.stream.page) === it.at) return true;
+      if (Date.now() >= until) return false;
+      it.look();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+
   /** The next picture of that page (`WatchNext`), or the last one again when nothing changed for a while. */
   async next(sessionId: string, after: number): Promise<BrowserToolResult> {
     const it = this.lives.get(sessionId) ?? this.begin(sessionId);
@@ -107,6 +122,8 @@ export class PageWatches {
     };
     const show = (page: StreamedPage, data: string) => {
       it.drew = true;
+      // Older than this one, or the same.
+      it.held = null;
       say({ text: '', image: { data, mimeType: 'image/jpeg' }, url: this.deps.addressOf(page) });
     };
     const follow = async () => {
@@ -135,7 +152,6 @@ export class PageWatches {
       }
       if (it.held && this.deps.addressOf(page) === it.at) {
         show(page, it.held);
-        it.held = null;
       }
       if (!it.stream) sayOnce(fail('The page’s developer tools are open there.'));
       else if (!it.drew && Date.now() - it.startedAt > DRAW_MS) sayOnce(fail(NOT_DRAWN));

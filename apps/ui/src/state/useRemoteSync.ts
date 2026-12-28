@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import type { EngineClient } from '../engine/connection.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { connectedRows, connectionAnnouncement, connectionChanges, connectToastDue, dayKey, type ConnectedDevice } from './connectedDevices.ts';
 import { revokeDevice, setToastDay, toastDay, useRemote } from './remoteStore.ts';
@@ -6,6 +7,11 @@ import { toast } from './toastStore.ts';
 import { secondaryWindow } from './popoutsStore.ts';
 import { useThemes } from './themeStore.ts';
 import { remoteTheme } from '../lib/themeRemote.ts';
+
+let engine: EngineClient | null = null;
+
+/** The page this session's agent has open goes back to it, from whoever took it over on another computer. */
+export const takeBackPage = (sessionId: string): Promise<unknown> => engine?.call('remote.takeBackPage', { sessionId }) ?? Promise.reject(new Error('The engine is not connected.'));
 
 /**
  * Mirrors Remote's status and what paired devices do (`remote.changed`, `remote.fromDevice`) into `useRemote`, for
@@ -17,6 +23,7 @@ export function useRemoteSync(): void {
   const client = connection.status === 'connected' ? connection.client : null;
   const clientRef = useRef(client);
   clientRef.current = client;
+  engine = client;
 
   useEffect(() => {
     if (!client) return;

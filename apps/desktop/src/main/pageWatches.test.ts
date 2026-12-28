@@ -24,7 +24,7 @@ function fakePage(url: string, draws = true) {
       if (method === 'Page.startScreencast' && draws) queueMicrotask(change);
     },
   });
-  const change = () => void (casting && waiting < 3 && ++waiting && devtools.emit('message', {}, 'Page.screencastFrame', { data: `${url} ${++shown}`, sessionId: shown }));
+  const change = () => void (casting && waiting < 3 && ++waiting && devtools.emit('message', {}, 'Page.screencastFrame', { data: `${url} ${++shown}`, sessionId: shown, metadata: { deviceWidth: 800, deviceHeight: 600 } }));
   return { page: { url, isDestroyed: () => false, isCrashed: () => state.crashed, debugger: devtools } as unknown as StreamedPage & { url: string }, change, devtools, state, casting: () => casting };
 }
 
@@ -115,6 +115,51 @@ describe('PageWatches', () => {
     done[1]!();
     await vi.advanceTimersByTimeAsync(50);
     expect(await answer).toEqual({ text: '', frame: 2 });
+  });
+
+  it('forgets a picture of elsewhere once the page is back, so it never comes after a newer one', async () => {
+    const a = fakePage('https://a/');
+    const { now, next } = setup(a);
+    await next(0);
+    let look = () => {};
+    now.wait = new Promise<void>((resolve) => (look = resolve));
+    await vi.advanceTimersByTimeAsync(2_000);
+    a.page.url = 'https://a/there';
+    a.change();
+    a.page.url = 'https://a/';
+    a.change();
+    expect(await next(1, 50)).toMatchObject({ frame: 2, image: { data: 'https://a/ 3' } });
+    now.wait = null;
+    look();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await next(1, 0)).toMatchObject({ frame: 2, image: { data: 'https://a/ 3' } });
+  });
+
+  it('says that the page is the agent’s only where a look found it, and looks at once when it went on', async () => {
+    const a = fakePage('https://a/');
+    const { now, next, watches } = setup(a);
+    const agents = async (ms: number) => {
+      const answer = watches.agents('s1');
+      await vi.advanceTimersByTimeAsync(ms);
+      return answer;
+    };
+    expect(await agents(0)).toBe(false);
+    await next(0);
+    const { finds } = now;
+    expect(await agents(0)).toBe(true);
+    expect(now.finds).toBe(finds);
+    a.page.url = 'https://a/next';
+    expect(await agents(30)).toBe(true);
+    // Typed in the tab by the person there.
+    now.found = { text: '' };
+    a.page.url = 'https://a/mine';
+    expect(await agents(30)).toBe(false);
+    // And when no answer comes.
+    now.found = a;
+    await next(2, 2_200);
+    now.wait = new Promise(() => {});
+    a.page.url = 'https://a/other';
+    expect(await agents(1_100)).toBe(false);
   });
 
   it('starts again after something cut the connection off, and says why there is no picture', async () => {

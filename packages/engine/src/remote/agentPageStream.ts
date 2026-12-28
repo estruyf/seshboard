@@ -1,6 +1,6 @@
 import { Duplex } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { AgentPageTaken, type AgentPageLine } from '@seshboard/protocol';
+import { AgentPageInput, AgentPageTaken, type AgentPageLine } from '@seshboard/protocol';
 import { lineReader } from './terminalStream.ts';
 
 /** The next line about the page a session's agent has open: one newer than `after`, or the same `at` when nothing changed for a while. */
@@ -14,14 +14,16 @@ const FRAME_MS = 100;
 /**
  * The page a session's agent has open here, live, for the computer that watches it (#551). The next picture is asked for
  * only when the reader said it has an earlier one (`AgentPageTaken`), so a slow connection skips pictures. That this
- * side could hand one on says little: the sockets and a tunnel hold seconds of them.
+ * side could hand one on says little: the sockets and a tunnel hold seconds of them. What that computer does in the page
+ * goes to `input`, one after the other; `say` tells it something between the pictures, which it doesn't answer.
  */
-export function agentPageStream(next: NextAgentPage): Duplex {
+export function agentPageStream(next: NextAgentPage, input: (input: AgentPageInput) => Promise<void> | void): { stream: Duplex; say(line: AgentPageLine): void } {
   const read = lineReader();
   let at = 0;
   let asking = false;
   let underWay = 0;
   let sentAt = 0;
+  const say = (line: AgentPageLine) => !stream.destroyed && stream.push(`${JSON.stringify(line)}\n`);
   const ask = async () => {
     if (asking || underWay >= UNDER_WAY) return;
     asking = true;
@@ -36,27 +38,30 @@ export function agentPageStream(next: NextAgentPage): Duplex {
         asking = false;
         underWay++;
         sentAt = Date.now();
-        return void stream.push(`${JSON.stringify(line)}\n`);
+        return void say(line);
       }
     } catch (error) {
       stream.destroy(error as Error);
     }
   };
+  const take = async (chunk: Buffer) => {
+    for (const line of read(chunk)) {
+      // Ended while the one before it was done: a take over now would never be given back.
+      if (stream.destroyed) return;
+      if (AgentPageTaken.safeParse(line).success) {
+        underWay = Math.max(0, underWay - 1);
+        void ask();
+        continue;
+      }
+      const asked = AgentPageInput.safeParse(line);
+      // Its own words: zod's would repeat what was typed.
+      if (!asked.success) throw new Error('That computer sent something this version doesn’t know');
+      await input(asked.data);
+    }
+  };
   const stream = new Duplex({
     read: () => void ask(),
-    // Only looking: nothing else that computer sends is taken, and nothing reaches the page.
-    write(chunk: Buffer, _encoding, done) {
-      try {
-        for (const line of read(chunk)) {
-          if (!AgentPageTaken.safeParse(line).success) throw new Error('This stream takes nothing else');
-          underWay = Math.max(0, underWay - 1);
-        }
-        done();
-        void ask();
-      } catch (error) {
-        done(error as Error);
-      }
-    },
+    write: (chunk: Buffer, _encoding, done) => void take(chunk).then(() => done(), done),
   });
-  return stream;
+  return { stream, say };
 }

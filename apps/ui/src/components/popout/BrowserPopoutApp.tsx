@@ -15,6 +15,7 @@ import { useFollowedSessionId } from '../../state/sessionMoved.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useTerminals, useTerminalsSync } from '../../state/terminalsStore.ts';
 import { useThemesSync } from '../../state/themeStore.ts';
+import { useRemoteSync } from '../../state/useRemoteSync.ts';
 import { useSessionsSync } from '../../state/useSessionsSync.ts';
 import { browserOn, useSessionWeb, useWebPreview } from '../../state/webPreviewStore.ts';
 import { Button } from '../ui/Button.tsx';
@@ -45,6 +46,8 @@ export function BrowserPopoutApp({ sessionId: opened }: { sessionId: string }) {
   useBrowserHistorySync();
   useBrowserBookmarksSync();
   useBrowserProfilesSync();
+  // Who on another computer watches or uses the page.
+  useRemoteSync();
   useReadyReport();
 
   const title = useSessions((s) => s.sessions.get(sessionId)?.title ?? s.live.get(sessionId)?.name ?? null);

@@ -115,6 +115,8 @@ import {
   RemoteStreamRequest,
   type SessionServer,
   type TerminalInfo,
+  type AgentPageAct,
+  type AgentPageLine,
 } from '@seshboard/protocol';
 import type { Duplex } from 'node:stream';
 import type { AppStateStore } from '../db/appState.ts';
@@ -154,6 +156,17 @@ const PUSH_KEY = 'remote.push';
 const CATCH_UP_WAIT_MS = 8_000;
 /** How long a phone waits for a cleared session's new transcript to be listed before it stays on the old one. */
 const MOVE_WAIT_MS = 60_000;
+
+/** Someone took an agent's page over and does nothing in it: how long until its agent has it again. */
+const TAKEN_IDLE_MS = 5 * 60_000;
+
+/** Who took over the page a session's agent has open. */
+interface TakenPage {
+  stream: Duplex;
+  device: RemoteDevice;
+  say(line: AgentPageLine): void;
+  idle?: ReturnType<typeof setTimeout>;
+}
 
 type PushEntry = {
   deviceId: string;
@@ -466,6 +479,10 @@ export interface RemoteHubOptions {
   agentPage(sessionId: string): Promise<ResultOf<RemoteContract, 'browser.picture'>['picture']>;
   /** The same page, live: its next picture, once there is one newer than `after` (`agentPageStream.ts`). */
   nextAgentPage(sessionId: string, after: number): ReturnType<NextAgentPage>;
+  /** Clicks, scrolls or types in it, for someone who took it over. Null: they no longer have it, so what still waits stays undone and a button that is down comes up. */
+  actInAgentPage(sessionId: string, act: AgentPageAct | null): Promise<void>;
+  /** How long someone who took it over may do nothing before the agent has it again (default 5 minutes); tests pass less. */
+  takenIdleMs?: number;
   /** Commits every change in the session's checkout, without a terminal; `staged`: whether staged files were seen (`commitAll`). */
   commit(sessionId: string, message: string, staged?: boolean, branch?: string | null): Promise<{ ok: true; sha: string } | { ok: false; output: string }>;
   /** Clone from GitHub, as `projects.clonePlan` on the computer (`off` while its setting is off). */
@@ -531,6 +548,8 @@ export class RemoteHub {
   private readonly reached = new Map<string, Set<number | string>>();
   /** The streams of agents' pages that are open now, for the sign in the browser here (`RemoteStatus.watching`). */
   private readonly watching = new Map<Duplex, { device: RemoteDevice; sessionId: string }>();
+  /** Who took over the page a session's agent has open, by session: the agent's calls are refused meanwhile (`takenOver`). */
+  private readonly taken = new Map<string, TakenPage>();
   /** Which device started each session from afar, for `startedBy`. */
   private readonly origins: SessionOrigins;
   /** What agents on paired computers may do here, and agents here there (#419). */
@@ -704,12 +723,59 @@ export class RemoteHub {
   }
 
   /** Each computer once per session it watches, whatever the number of its windows. */
-  private watchers(): { sessionId: string; name: string }[] {
+  private watchers(): NonNullable<RemoteStatus['watching']> {
     if (!this.watching.size) return [];
     // As they are called now: a device can get another name while it watches.
     const names = new Map(this.devices.list().map((d) => [d.id, d.name]));
-    const each = new Map([...this.watching.values()].map(({ device, sessionId }) => [`${device.id} ${sessionId}`, { sessionId, name: names.get(device.id) ?? device.name }]));
+    const each = new Map([...this.watching.values()].map(({ device, sessionId }) => [`${device.id} ${sessionId}`, { sessionId, name: names.get(device.id) ?? device.name, ...(this.taken.get(sessionId)?.device.id === device.id ? { control: true as const } : {}) }]));
     return [...each.values()];
+  }
+
+  /** Someone on another computer took over the page this session's agent has open. */
+  takenOver(sessionId: string): boolean {
+    return this.taken.has(sessionId);
+  }
+
+  private takeOver(sessionId: string, by: Pick<TakenPage, 'stream' | 'device' | 'say'>): void {
+    const before = this.taken.get(sessionId);
+    if (before?.stream !== by.stream) {
+      if (before) this.letGo(sessionId, before);
+      this.taken.set(sessionId, { ...by });
+      this.inUse(sessionId);
+      before?.say({ control: false });
+      this.log('info', `Remote: ${by.device.name} took over the page the agent has open in session ${sessionId}`);
+      this.statusChanged();
+    }
+    by.say({ control: true });
+  }
+
+  /** They still use it: the page goes back by itself `takenIdleMs` after the last time, when they walked away or their computer sleeps. */
+  private inUse(sessionId: string): void {
+    const by = this.taken.get(sessionId)!;
+    clearTimeout(by.idle);
+    by.idle = setTimeout(() => {
+      this.log('info', `Remote: ${by.device.name} did nothing in the page of session ${sessionId} for a while`);
+      this.giveBack(sessionId);
+    }, this.options.takenIdleMs ?? TAKEN_IDLE_MS);
+    by.idle.unref();
+  }
+
+  /** `by` has the page no more, nor what it did there that still waits. */
+  private letGo(sessionId: string, by: TakenPage): void {
+    clearTimeout(by.idle);
+    this.options.actInAgentPage(sessionId, null).catch(() => {});
+  }
+
+  /** The agent goes on: `stream` gave the page back or ended, or without one, someone here took it back or nobody used it. */
+  giveBack(sessionId: string, stream?: Duplex): void {
+    const by = this.taken.get(sessionId);
+    if (!by || (stream && by.stream !== stream)) return;
+    this.letGo(sessionId, by);
+    this.taken.delete(sessionId);
+    // Who gave it back knows: an answer would come during its next take over, and look like a no.
+    if (!stream) by.say({ control: false });
+    this.log('info', `Remote: ${stream ? `${by.device.name} gave back` : `${by.device.name} no longer has`} the page the agent has open in session ${sessionId}`);
+    this.statusChanged();
   }
 
   /**
@@ -1207,6 +1273,8 @@ export class RemoteHub {
     this.watches.clear();
     this.visible.clear();
     this.watching.clear();
+    for (const [sessionId, by] of this.taken) this.letGo(sessionId, by);
+    this.taken.clear();
     this.server.stop();
     this.lastSessions = '';
   }
@@ -1445,8 +1513,8 @@ export class RemoteHub {
   setBrowser(deviceId: string, on: boolean): void {
     const device = this.devices.list().find((d) => d.id === deviceId);
     if (!device) throw new RpcError('NOT_FOUND', 'No such device');
-    if (!this.devices.setBrowser(deviceId, on)) throw new RpcError('INVALID_PARAMS', 'Only a computer with Full access can see the pages agents open');
-    this.log('info', `Remote: ${device.name} ${on ? 'can now' : 'can no longer'} see the pages agents open here`);
+    if (!this.devices.setBrowser(deviceId, on)) throw new RpcError('INVALID_PARAMS', 'Only a computer with Full access can see and take over the pages agents open');
+    this.log('info', `Remote: ${device.name} ${on ? 'can now' : 'can no longer'} see and use the pages agents open here`);
     if (!on) for (const [stream, { device: watcher }] of this.watching) if (watcher.id === deviceId) stream.destroy();
     this.accessChanged(deviceId);
   }
@@ -1708,13 +1776,33 @@ export class RemoteHub {
       const { sessionId } = asked.data;
       this.checkAgentPage(device, sessionId);
       logOnce(`page ${sessionId}`, `watches the page the agent has open in session ${sessionId}`);
-      const stream = agentPageStream(async (after) => {
-        const next = await this.options.nextAgentPage(sessionId, after);
-        this.checkAgentPage(device, sessionId);
-        return next;
-      });
+      /** The agent has a page open there. */
+      let open = true;
+      const { stream, say } = agentPageStream(
+        async (after) => {
+          const next = await this.options.nextAgentPage(sessionId, after);
+          this.checkAgentPage(device, sessionId);
+          open = !('page' in next.line) || next.line.page !== null;
+          // Closed there: its agent can open another one.
+          if (!open && this.taken.get(sessionId)?.stream === stream) this.giveBack(sessionId);
+          return next;
+        },
+        async (input) => {
+          this.checkAgentPage(device, sessionId);
+          if ('control' in input && input.control && !open) return void say({ control: false });
+          if ('control' in input) return input.control ? this.takeOver(sessionId, { stream, device, say }) : this.giveBack(sessionId, stream);
+          // One that was on its way when the page was taken back.
+          const by = this.taken.get(sessionId);
+          if (by?.stream !== stream) return;
+          this.inUse(sessionId);
+          await this.options.actInAgentPage(sessionId, input);
+        },
+      );
       this.watching.set(stream, { device, sessionId });
-      stream.once('close', () => this.watching.delete(stream) && this.statusChanged());
+      stream.once('close', () => {
+        this.giveBack(sessionId, stream);
+        if (this.watching.delete(stream)) this.statusChanged();
+      });
       this.statusChanged();
       return { stream, sessionId };
     }

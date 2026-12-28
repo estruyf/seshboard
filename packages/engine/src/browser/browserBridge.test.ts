@@ -19,6 +19,7 @@ function bridge(overrides: Partial<BrowserBridgeDeps> = {}) {
     sites: () => ({ sites: [], scriptSites: [], project: true }),
     enabled: () => true,
     scripts: () => true,
+    takenOver: () => false,
     ask: async (_sessionId, ask) => (asked.push(ask), 'deny'),
     keep: (_sessionId, kind, site) => kept.push({ kind, site }),
     log: () => {},
@@ -31,6 +32,32 @@ function bridge(overrides: Partial<BrowserBridgeDeps> = {}) {
 const token = (server: { env: Record<string, string> }) => server.env.SESHBOARD_BROWSER_TOKEN!;
 
 describe('BrowserBridge', () => {
+  it('refuses every tool while someone on another computer uses the page, also when they took it while a card waited', async () => {
+    let taken = true;
+    let asked = 0;
+    const { b, runs } = bridge({ takenOver: () => taken, ask: async () => (asked++, (taken = true), 'once') });
+    const t = token(await b.serverFor(BASE, () => 's1'));
+    for (const tool of ['open', 'snapshot', 'read', 'click', 'screenshot'] as const) expect(await b.handle({ id: 1, token: t, tool, args: { url: 'http://localhost:3000/' } }), tool).toMatchObject({ error: true, text: expect.stringContaining('took over') });
+    // No card for a page it can't use, and a shared tab is another page.
+    expect(asked).toBe(0);
+    expect((await b.handle({ id: 1, token: t, tool: 'shared_tabs', args: {} })).text).not.toContain('took over');
+    expect((await b.handle({ id: 1, token: t, tool: 'read', args: { sharedTab: 'x' } })).text).not.toContain('took over');
+    taken = false;
+    expect(await b.handle({ id: 1, token: t, tool: 'snapshot', args: {} })).toEqual({ text: 'ran snapshot' });
+    // On another site it asks first.
+    expect(await b.handle({ id: 1, token: t, tool: 'click', args: { ref: 'e1' } })).toMatchObject({ error: true, text: expect.stringContaining('took over') });
+    expect(runs).toHaveLength(1);
+  });
+
+  it('keeps what a tool gives from the agent when someone took the page over while it ran', async () => {
+    let taken = false;
+    const { b } = bridge({ takenOver: () => taken, run: async () => ((taken = true), { text: 'hunter2' }) });
+    const t = token(await b.serverFor(BASE, () => 's1'));
+    const result = await b.handle({ id: 1, token: t, tool: 'snapshot', args: {} });
+    expect(result).toMatchObject({ error: true, text: expect.stringContaining('took over') });
+    expect(JSON.stringify(result)).not.toContain('hunter2');
+  });
+
   it('routes only approved reads to the sharing connection, never to the panel or another session', async () => {
     const tabs = new SharedTabs();
     const other: HandlerContext<CompanionContract> = { emit() {}, onDispose() {} };

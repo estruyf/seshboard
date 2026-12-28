@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { contract } from './contract.ts';
 import { AGENT_COMPUTER_METHODS, COMPUTER_METHODS } from './computerConstants.ts';
-import { RemoteTheme, remoteContract, remotePairContract } from './remote.ts';
+import { AgentPageAct, RemoteTheme, remoteContract, remotePairContract } from './remote.ts';
 
 describe('the remote contracts', () => {
   it('has no way to list or change a companion’s sources: they are found and tested on its own computer only', () => {
@@ -198,4 +198,11 @@ describe('the remote contracts', () => {
     expect(RemoteTheme.safeParse({ name: 'x', light: { bg: '#fff; color: red' }, dark: {} }).success).toBe(false);
     expect(RemoteTheme.safeParse({ name: 'x', light: { 'not-a-token': '#ffffff' }, dark: {} }).success).toBe(false);
   });
+});
+
+it('takes only what a hand could do in a page on another computer', () => {
+  const ok = (act: object) => AgentPageAct.safeParse(act).success;
+  const at = { x: 0, y: 1 };
+  for (const act of [{ mouse: 'down', ...at, clicks: 3 }, { scroll: { x: 0, y: -10_000 }, ...at }, { key: 'Enter', shift: true }, { text: 'x'.repeat(100_000), site: 'https://a.example' }]) expect(ok(act), JSON.stringify(act).slice(0, 60)).toBe(true);
+  for (const act of [{ mouse: 'down', x: 1.1, y: 0, clicks: 1 }, { mouse: 'down', x: 0, y: -0.1, clicks: 1 }, { mouse: 'down', ...at, clicks: 4 }, { scroll: { x: 0, y: 10_001 }, ...at }, { key: 'F12', shift: false }, { text: 'x'.repeat(100_001) }, { text: '' }]) expect(ok(act), JSON.stringify(act).slice(0, 60)).toBe(false);
 });

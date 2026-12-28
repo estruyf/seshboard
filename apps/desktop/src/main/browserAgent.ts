@@ -2,11 +2,13 @@ import { app, ipcMain, nativeImage, webContents, type BrowserWindow, type Native
 import { blockedResult, IpcChannel, isScriptTool, siteOf, type BrowserAgentTarget, type BrowserAgentTargetRequest, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
 import { isProfilePartition, browserProfilePartition, localFileInput, shortUrl, isLocalFilePage } from '@seshboard/protocol/client';
 import type { LocalFilePages } from './localFilePages.ts';
-import { isBrowserSession } from './webPreview.ts';
+import { isBrowserSession, sendKeysToWindow } from './webPreview.ts';
 import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, nameScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
 import { PageDebuggers } from './pageDebugger.ts';
+import { PageActs } from './pageActs.ts';
+import { sendToPage } from './pageInput.ts';
 import { NOT_DRAWN, OFF, PageWatches } from './pageWatches.ts';
 import { PictureTurns, type Turn } from './pictureTurns.ts';
 import { answered, shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
@@ -225,13 +227,13 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     return { place, errors };
   };
 
-  /** The page a session's agent opened, drawn wherever it is; or what someone who looks from another computer is told. */
-  const watchedPage = async (sessionId: string): Promise<{ win: BrowserWindow; page: WebContents; onScreen: boolean | null } | BrowserToolResult> => {
+  /** The page a session's agent opened, drawn wherever it is (`draw`); or what someone who looks from another computer is told. */
+  const watchedPage = async (sessionId: string, draw: boolean): Promise<{ win: BrowserWindow; page: WebContents; onScreen: boolean | null } | BrowserToolResult> => {
     if (!deps.enabled()) return fail(OFF);
     const win = deps.windowFor(sessionId);
     if (!win || win.isDestroyed()) return fail('No Seshboard window is open there.');
     drawnWindows.keepAwake(win.webContents);
-    const found = await target(win, sessionId, null, false, null, true, false, true);
+    const found = await target(win, sessionId, null, false, null, draw, false, true);
     if (found.error) return fail('Its window did not answer.');
     if (win.isDestroyed()) return fail('The page closed there.');
     if (found.url === null) return { text: '' };
@@ -247,7 +249,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
    * without an open page, or why there is none, in words for them. Nothing opens or moves on this screen.
    */
   const watch = async (sessionId: string): Promise<BrowserToolResult> => {
-    const found = await watchedPage(sessionId);
+    const found = await watchedPage(sessionId, true);
     if (!('page' in found)) return found;
     const { win, page } = found;
     // One that was dropped to save memory loads again first.
@@ -256,17 +258,32 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     if (win.isDestroyed() || page.isDestroyed()) return fail('The page closed there.');
     if (!page.getURL()) return fail('The page still loads there. Try again in a moment.');
     const shot = await picture(win, page, found.onScreen);
-    if (page.isDestroyed()) return fail('The page closed there.');
-    // Turned off while the picture was made.
-    if (!deps.enabled()) return fail(OFF);
+    // Meanwhile it can be turned off, or the tab be someone's own by an address they typed.
+    const still = await watchedPage(sessionId, false);
+    if (!('page' in still)) return still;
+    if (still.page !== page) return fail('The page closed there.');
     if (!shot) return fail('The page still loads there. Try again in a moment.');
     if ('errors' in shot) return fail(NOT_DRAWN);
     return { text: '', image: shot, url: addressOf(page) };
   };
 
-  const watches = new PageWatches({ enabled: deps.enabled, find: (sessionId) => turns.take(sessionId, 'picture', () => watchedPage(sessionId)), debuggers, addressOf: (page) => addressOf(page as WebContents) });
+  /** Drawing waits for a click under way. Who the page belongs to doesn't: its pictures wait for that. */
+  const lookForWatcher = (sessionId: string) => (turns.acting(sessionId) ? watchedPage(sessionId, false) : turns.take(sessionId, 'picture', () => watchedPage(sessionId, true)));
+  const watches = new PageWatches({ enabled: deps.enabled, find: lookForWatcher, debuggers, addressOf: (page) => addressOf(page as WebContents) });
+
+  /** What someone who took that page over does in it. */
+  const pageActs = new PageActs({ enabled: deps.enabled, stream: (sessionId) => watches.stream(sessionId), agents: (sessionId) => watches.agents(sessionId), keysToWindow: sendKeysToWindow });
 
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
+    if (typeof request.watch === 'object' && 'act' in request.watch) {
+      const { act } = request.watch;
+      if (act) return (await pageActs.act(request.sessionId, act)) ? { text: '' } : fail('Not done in the page.');
+      // A script that ended meanwhile was kept from the agent: it can't read on in its result either.
+      const page = watches.stream(request.sessionId)?.page as WebContents | undefined;
+      if (page) evaluated.delete(page.id);
+      pageActs.end(request.sessionId);
+      return { text: '' };
+    }
     if (typeof request.watch === 'object') return watches.next(request.sessionId, request.watch.after);
     if (request.watch) return watch(request.sessionId);
     if (request.tool === 'shared_tabs' || request.tool === 'shared_script' || request.tool === 'shared_network' || 'sharedTab' in request.args) return fail('Shared tabs are only available through the browser extension.');
@@ -348,8 +365,8 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         if (!(await page.executeJavaScript(focusScript(ref)))) return fail(`No element ${ref} on the page now. Take a new snapshot.`);
         const before = page.getURL();
         if (text) await page.insertText(text);
-        else for (const event of keyEvents('Backspace')!) page.sendInputEvent(event);
-        if (args.submit === true) for (const event of keyEvents('Enter')!) page.sendInputEvent(event);
+        else for (const event of keyEvents('Backspace')!) sendToPage(page, event);
+        if (args.submit === true) for (const event of keyEvents('Enter')!) sendToPage(page, event);
         await wait(100);
         if (args.submit === true) await settled(page, before);
         return { text: `Typed into ${ref}${args.submit === true ? ' and pressed Enter' : ''}. Now at ${describe(page)}.`, url: page.getURL() };
@@ -358,7 +375,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         const events = keyEvents(String(args.key ?? ''));
         if (!events) return fail(`“${String(args.key)}” is not a key the browser tools know.`);
         const before = page.getURL();
-        for (const event of events) page.sendInputEvent(event);
+        for (const event of events) sendToPage(page, event);
         await wait(100);
         await settled(page, before);
         return { text: `Pressed ${String(args.key)}. Now at ${describe(page)}.`, url: page.getURL() };

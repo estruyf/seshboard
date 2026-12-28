@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
@@ -7,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
+import { type AgentPageInput, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -88,6 +89,8 @@ const asDomPort = (port: MessagePort) => port as unknown as DomLikePort;
 
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
+/** Removes a folder that two engines used. Windows can hold it a moment longer, also after they closed: not at once, and no reason to fail. */
+const removeLater = (dir: string) => void rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
 
 function connect(extra: { worktreeFactsWaitMs?: number; fitModelsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; remote?: EngineOptions['remote']; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot']; spawnPty?: EngineOptions['spawnPty']; browser?: EngineOptions['browser'] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
@@ -224,8 +227,8 @@ describe('engine over a MessagePort', () => {
     const trashScopes: TrashScope[] = [];
     const host = connect({ trashed, trashScopes, remote: testRemote(), path: process.env.PATH, source: () => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] }) });
     const mine = connect({ remote: testRemote() });
-    // After both engines closed, which use it: Windows keeps a folder that is in use.
-    cleanups.push(() => rmSync(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+    // After both engines closed, which use it.
+    cleanups.push(() => removeLater(repo));
     await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
     await until(async () => (await host.client.call('sessions.list', {})).sessions.length === 1, WAIT);
     const { id } = await pairEngines(host, mine);
@@ -258,7 +261,7 @@ describe('engine over a MessagePort', () => {
 
   it('lists and searches a session’s folder for another computer, without what git ignores or what holds secrets (#551)', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'seshboard-there-'));
-    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    cleanups.push(() => removeLater(repo));
     execFileSync('git', ['init', '-q'], { cwd: repo });
     writeFileSync(join(repo, '.gitignore'), 'made.txt\n');
     writeFileSync(join(repo, 'made.txt'), 'needle\n');
@@ -3215,7 +3218,7 @@ describe('a session whose folder was removed', () => {
       browser: async (request) => {
         asked.push(request);
         // Live: a picture, then no page, then the reason there is none.
-        if (typeof request.watch === 'object') {
+        if (typeof request.watch === 'object' && 'after' in request.watch) {
           const frame = Math.min(request.watch.after + 1, 3);
           if (frame > 1) await new Promise((r) => setTimeout(r, 20));
           return [{ ...answer, frame }, { text: '', frame }, { text: 'No Seshboard window is open there.', error: true, frame }][frame - 1]!;
@@ -3248,6 +3251,20 @@ describe('a session whose folder was removed', () => {
     const of = (line: unknown) => ({ computerId, sessionId: SESSION_ID, line });
     expect(heard).toEqual([of({ page: { data: 'anBn', url: 'https://portal.example/apps' } }), of({ page: null }), of({ stopped: 'No Seshboard window is open there.' })]);
     expect((await host.client.call('remote.status', {})).watching).toHaveLength(1);
+    // Taken over: what is done here reaches the page there, and someone there can take it back.
+    const input = (what: AgentPageInput) => mine.client.call('computers.pageInput', { computerId, sessionId: SESSION_ID, input: what });
+    const pushed: RemoteStatus[] = [];
+    host.client.on('remote.changed', (status) => void pushed.push(status));
+    await input({ control: true });
+    await input({ text: 'hello' });
+    await until(async () => asked.some((r) => JSON.stringify(r).includes('"watch":{"act":{"text":"hello"}}')), WAIT);
+    expect((await host.client.call('remote.status', {})).watching).toMatchObject([{ control: true }]);
+    // The windows there hear it by themselves: the sign with Take back.
+    await until(async () => pushed.at(-1)?.watching?.[0]?.control === true, WAIT);
+    await host.client.call('remote.takeBackPage', { sessionId: SESSION_ID });
+    await until(async () => pushed.at(-1)?.watching?.length === 1 && !pushed.at(-1)!.watching![0]!.control, WAIT);
+    expect((await host.client.call('remote.status', {})).watching?.[0]?.control).toBeUndefined();
+    await until(async () => JSON.stringify(heard.at(-1)).includes('"control":false'), WAIT);
     await mine.client.call('computers.unwatchPage', { computerId, sessionId: SESSION_ID });
     await until(async () => !(await host.client.call('remote.status', {})).watching?.length, WAIT);
   }, 120_000);
