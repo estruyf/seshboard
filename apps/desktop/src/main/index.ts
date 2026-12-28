@@ -58,7 +58,7 @@ import { installWebPreviewGuards } from './webPreview.ts';
 import { runWebPreviewStep } from './webPreviewSmoke.ts';
 import { installBrowserAgent } from './browserAgent.ts';
 import { runSessionBlockedStep } from './blockedSmoke.ts';
-import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrowserScriptsStep, runBrowserServerStep, type BlockedSmokeDeps } from './browserAgentSmoke.ts';
+import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrowserFullScreenStep, runBrowserScriptsStep, runBrowserServerStep, type BlockedSmokeDeps } from './browserAgentSmoke.ts';
 import { runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
@@ -22668,6 +22668,9 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser server: runs as this app, lists its tools, and says when it has no session', () => runBrowserServerStep(browserMcpServer()));
   await step('browser control: open, snapshot, type, click, screenshot and console on a local page, in the session’s own tab', () =>
     runBrowserAgentStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
+  );
+  await step('browser full screen: only a page on screen keeps it, and a tool that reads never gives it', () =>
+    runBrowserFullScreenStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
   );
   await step('browser files: open an HTML file by its path, its script beside it runs, a file above its folder is refused', () =>
     runBrowserFileStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }, app.getPath('userData')),
