@@ -74,8 +74,14 @@ export class PageStream {
     this.onPicture(data);
   };
 
-  /** A page that goes away fails its commands: the stream ends by `live` then. */
+  /**
+   * A page that goes away fails its commands: the stream ends by `live` then. So it does when Chromium refuses the start,
+   * as it does while the page moves to another site: no picture would come any more, and only a new stream brings them back.
+   */
   private send(method: string, params?: object): void {
-    if (this.live && !this.page.isDestroyed()) this.page.debugger.sendCommand(method, params).catch(() => {});
+    if (!this.live || this.page.isDestroyed()) return;
+    this.page.debugger.sendCommand(method, params).catch(() => {
+      if (method === 'Page.startScreencast') this.live = false;
+    });
   }
 }

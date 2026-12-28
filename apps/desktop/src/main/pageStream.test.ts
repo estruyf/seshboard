@@ -6,15 +6,19 @@ import { PageStream, type StreamedPage } from './pageStream.ts';
 function fakePage() {
   const sent: string[] = [];
   let attached = false;
+  const state = { refuses: '' };
   const events = new EventEmitter();
   const devtools = Object.assign(events, {
     isAttached: () => attached,
     attach: () => void (attached = true),
     detach: () => ((attached = false), void events.emit('detach')),
-    sendCommand: async (method: string, params?: { sessionId?: number }) => void sent.push(params?.sessionId ? `ack ${params.sessionId}` : method),
+    sendCommand: async (method: string, params?: { sessionId?: number }) => {
+      sent.push(params?.sessionId ? `ack ${params.sessionId}` : method);
+      if (method === state.refuses) throw new Error('Not attached to an active page');
+    },
   });
   const page = { isDestroyed: () => false, debugger: devtools } as unknown as StreamedPage;
-  return { page, sent, devtools, picture: (n: number) => events.emit('message', {}, 'Page.screencastFrame', { data: `p${n}`, sessionId: n }) };
+  return { page, sent, devtools, state, picture: (n: number) => events.emit('message', {}, 'Page.screencastFrame', { data: `p${n}`, sessionId: n }) };
 }
 
 describe('PageDebuggers', () => {
@@ -62,6 +66,21 @@ describe('PageStream', () => {
     stream.more();
     expect(sent.splice(0)).toEqual(['ack 2', 'ack 3', 'ack 4', 'Page.stopScreencast', 'Page.startScreencast']);
     expect(seen).toEqual(['p1', 'p2', 'p3', 'p4']);
+  });
+
+  it('ends when Chromium refuses to start it, as while the page moves to another site, and not at another refusal', async () => {
+    const { page, state, picture } = fakePage();
+    const stream = PageStream.start(page, new PageDebuggers(), () => {})!;
+    state.refuses = 'Page.screencastFrameAck';
+    picture(1);
+    stream.more();
+    await Promise.resolve();
+    expect(stream.live).toBe(true);
+    state.refuses = 'Page.startScreencast';
+    for (const n of [2, 3]) picture(n);
+    stream.more();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(stream.live).toBe(false);
   });
 
   it('gives the page back as it was, and knows when it was cut off', () => {
