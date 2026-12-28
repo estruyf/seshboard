@@ -146,8 +146,9 @@ function promptsOf(main: readonly RawSessionMessage[]): Array<{ index: number; t
 export function readSoFar(messages: readonly RawSessionMessage[]): RawSessionMessage[] {
   const main = messages.filter((m) => m.parent_tool_use_id === null);
   const at = main.findLastIndex((m) => m.type !== 'system' && promptText(m) === null);
-  const inStep = at >= 0 && blocksOf(main[at]!).some((b) => b.type === 'tool_use' || b.type === 'tool_result');
-  return inStep ? main.slice(0, at + 1) : main;
+  // After a result, `promptsOf` tells a steered message from a new prompt.
+  const inCall = at >= 0 && blocksOf(main[at]!).some((b) => b.type === 'tool_use');
+  return inCall ? main.slice(0, at + 1) : main;
 }
 
 /**

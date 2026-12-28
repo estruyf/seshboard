@@ -169,6 +169,10 @@ describe('copilotMessages', () => {
     expect(read.map((m) => m.uuid)).toEqual(['a1-c1', 'stop', 'u2', 'a2']);
     // The notice Claude Code writes for a stop, so the next prompt begins a turn (catch-up, the window).
     expect(normaliseMessage(read[1]!).blocks).toEqual([expect.objectContaining({ type: 'text', text: '[Request interrupted by user]' })]);
+    // One stop can write two `abort`s: one notice, and another for the next stop.
+    const abort = (id: string) => ({ type: 'abort', id, data: { reason: 'user_initiated' } });
+    const next = { type: 'user.message', id: 'u3', data: { content: 'Go on' } };
+    expect(copilotMessages([abort('s1'), abort('s2'), next, abort('s3')]).map((m) => m.uuid)).toEqual(['s1', 'u3', 's3']);
     // A resume ends what the session before it left running, too.
     expect(copilotMessages([asked('a1', 'c1'), started('c1'), { type: 'session.resume', data: {} }, { type: 'user.message', id: 'u2', data: { content: 'Next' } }]).map((m) => m.uuid)).toEqual(['a1-c1', 'u2']);
     // Still running when read: left out, so the call with its page, once it ends, isn't taken for one already shown.

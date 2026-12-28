@@ -6,7 +6,7 @@ import { asksBack, fallbackSummary, needKind, replyLines, testsText, waitingNeed
 import { inScope, namedPaths, scopeCheck, signalsOf, testsSignal, type Signals } from './signals.ts';
 import { parseSummary, parseWhy, stubSummary, summaryInput, whyInput } from './summary.ts';
 import { isTestCommand, parseTestCounts } from './testCommands.ts';
-import { askOf, lastTurn, mergeMessages, promptText, turnTexts, type ToolCall, type Turn } from './turn.ts';
+import { askOf, lastTurn, mergeMessages, promptText, readSoFar, turnTexts, type ToolCall, type Turn } from './turn.ts';
 
 const user = (uuid: string, content: unknown): RawSessionMessage => ({ type: 'user', uuid, parent_tool_use_id: null, message: { role: 'user', content } });
 const assistant = (uuid: string, content: unknown[]): RawSessionMessage => ({ type: 'assistant', uuid, parent_tool_use_id: null, message: { role: 'assistant', content } });
@@ -218,6 +218,10 @@ describe('the turn', () => {
     const vibe = (turn: string) => lastTurn([...work.map(inTurn('t1')), ...[plain, ...edit('e2', '/README.md')].map(inTurn(turn))])!.tools.map((t) => t.file);
     expect(vibe('t1')).toEqual(['/login.ts', '/README.md']);
     expect(vibe('t2')).toEqual(['/README.md']);
+    // A request whose call isn't in yet: a new prompt after a stopped turn's result stays, one behind an open call isn't read yet.
+    const next = { ...plain, turn: 't2' };
+    expect(readSoFar([...work.map(inTurn('t1')), next]).at(-1)).toBe(next);
+    expect(readSoFar([...work, assistant('open', [toolUse('b1', 'Bash', { command: 'npm publish' })]), plain]).at(-1)!.uuid).toBe('open');
   });
 
   it('merges live messages the file doesn’t have yet, without subagents', () => {

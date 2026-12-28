@@ -37,6 +37,9 @@ describe('readThreads', () => {
     const step = (doneAt: number | null): ChatItem => ({ key: 'w', at: minutes(1), as: 'work', doneAt });
     const model = (doneAt: number | null) => read([{ ...you('ask'), at: 0 }, { ...starts('a', LOGIN), at: 1 }, { ...says('on it'), at: 2 }, { ...you('Q'), at: 3 }, step(doneAt), { ...report('r1', LOGIN), at: minutes(9) }, { ...says('answer'), at: minutes(10) }], [LOGIN]);
     expect(model(minutes(9) - 1).threadOf.get('answer')).toBeUndefined();
+    // Two calls at once, the first one the slow one.
+    const both = read([{ ...you('ask'), at: 0 }, { ...starts('a', LOGIN), at: 1 }, { ...says('on it'), at: 2 }, { ...you('Q'), at: 3 }, step(minutes(9) - 1), { ...step(minutes(1) + 1), key: 'w2' }, { ...report('r1', LOGIN), at: minutes(9) }, { ...says('answer'), at: minutes(10) }], [LOGIN]);
+    expect(both.threadOf.get('answer')).toBeUndefined();
     // The app quit during the step: the report came to a turn that had stopped.
     expect(model(null).threadOf.get('answer')).toBe('ask');
   });

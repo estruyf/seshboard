@@ -182,6 +182,9 @@ export class CopilotConverter {
     });
   }
 
+  /** You stopped the turn, and the notice is written: Copilot can write two `abort`s for one stop. */
+  private stopped = false;
+
   /** The messages one event makes (none for most). */
   push(event: CopilotEvent): RawSessionMessage[] {
     const index = this.count++;
@@ -197,6 +200,7 @@ export class CopilotConverter {
     }
     const parent = str(data.parentToolCallId);
     if (this.agent ? parent !== this.agent : parent) return [];
+    if (event.type === 'user.message' || event.type === 'assistant.message') this.stopped = false;
     switch (event.type) {
       case 'user.message': {
         const text = userText(str(data.content) ?? '');
@@ -282,6 +286,8 @@ export class CopilotConverter {
         return this.flush();
       case 'abort':
         // You stopped it: the notice Claude Code writes, so your next message begins a turn of its own.
+        if (this.stopped) return this.flush();
+        this.stopped = true;
         return [...this.flush(), { ...base, type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }];
       case 'session.compaction_complete':
         // Claude Code's note for it. A compaction that failed changed nothing: no note.
