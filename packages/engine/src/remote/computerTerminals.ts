@@ -1,6 +1,6 @@
 import type { Duplex } from 'node:stream';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
-import { RpcError, TerminalOutput, type Contract, type HandlerContext, type RemoteStreamRequest, type TerminalInfo } from '@seshboard/protocol';
+import { localPreviewUrl, RpcError, TerminalOutput, type Contract, type HandlerContext, type RemoteStreamRequest, type TerminalInfo } from '@seshboard/protocol';
 import { parseRemoteKey, remoteSessionKey } from '../orchestrator/remoteStart.ts';
 import { MAX_WAITING, readLines, terminalLine, UnreadableLine } from './terminalStream.ts';
 
@@ -10,6 +10,8 @@ type Viewer = Pick<HandlerContext<Contract>, 'emit' | 'onDispose'>;
 interface View {
   stream: Duplex | null;
   closed: boolean;
+  /** Ends the wait before the next try. */
+  wake?: () => void;
   /** Something was typed and nothing came back since, so a cut now can have lost it. */
   typed: boolean;
 }
@@ -37,7 +39,9 @@ const ENDED = new Set(['NOT_FOUND', 'FORBIDDEN', 'INVALID_PARAMS', 'UNREADABLE']
 export function terminalHere(computerId: string, info: TerminalInfo): TerminalInfo {
   if (!info.sessionId) throw new RpcError('UNREADABLE', 'That computer sent a terminal that belongs to no session');
   if (!fitsKey(computerId, info.id, TERMINAL_ID_MAX) || !fitsKey(computerId, info.sessionId)) throw new RpcError('UNREADABLE', 'That computer sent a terminal id Seshboard can’t use');
-  return { ...info, id: remoteSessionKey(computerId, info.id), sessionId: remoteSessionKey(computerId, info.sessionId) };
+  // Only what a terminal here offers too (`serverUrls.ts`): Open preview is for its dev server.
+  const urls = info.urls?.map(localPreviewUrl).filter((url) => url !== null);
+  return { ...info, ...(urls && { urls }), id: remoteSessionKey(computerId, info.id), sessionId: remoteSessionKey(computerId, info.sessionId) };
 }
 
 /** A computer's list of terminals, without what `terminalHere` refuses. */
@@ -125,6 +129,11 @@ export class ComputerTerminals {
     for (const [viewer, shown] of this.views) for (const key of [...shown.keys()]) if (parseRemoteKey(key)?.computerId === computerId) this.detach(key, viewer);
   }
 
+  /** That computer can be asked again (it is back, or gives Full access): the views that wait try now. */
+  retry(computerId: string): void {
+    for (const shown of this.views.values()) for (const [key, view] of shown) if (parseRemoteKey(key)?.computerId === computerId) view.wake?.();
+  }
+
   stop(): void {
     for (const shown of this.views.values()) for (const view of shown.values()) close(view);
     this.views.clear();
@@ -192,7 +201,11 @@ export class ComputerTerminals {
     view.stream = null;
     view.typed = false;
     while (!view.closed) {
-      await delay(this.options.retryMs ?? 2_000, undefined, { ref: false });
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, this.options.retryMs ?? 2_000);
+        timer.unref();
+        view.wake = () => (clearTimeout(timer), resolve());
+      });
       if (view.closed) return;
       try {
         const { replay } = await this.connect(key, view, viewer);
@@ -206,21 +219,22 @@ export class ComputerTerminals {
 
   /** That computer sent what this version can't read: the view ends, and the terminal says why, as it stays in the list. */
   private unreadable(key: string, view: View, viewer: Viewer): void {
-    if (view.closed) return;
-    this.ended(key, view, viewer);
-    viewer.emit('terminal.data', { id: key, data: `\r\n${UPDATE}\r\n` });
+    this.ended(key, view, viewer, `\r\n${UPDATE}\r\n`);
   }
 
-  /** That computer said no for good: the view is forgotten. The window hears of it from the list (`computers.terminalsChanged`). */
-  private ended(key: string, view: View, viewer: Viewer): void {
+  /** That computer said no for good: the view is forgotten, and the window told so. Why is in the list (`computers.terminalsChanged`) or in `data`. */
+  private ended(key: string, view: View, viewer: Viewer, data = ''): void {
+    if (view.closed) return;
     close(view);
     const shown = this.views.get(viewer);
     if (shown?.get(key) === view) shown.delete(key);
+    viewer.emit('terminal.data', { id: key, data, ended: true });
   }
 }
 
 function close(view: View): void {
   view.closed = true;
+  view.wake?.();
   view.stream?.destroy();
   view.stream = null;
 }

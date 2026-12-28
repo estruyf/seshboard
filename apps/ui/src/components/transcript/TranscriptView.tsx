@@ -91,7 +91,8 @@ import { ContextMeter } from '../session/ContextMeter.tsx';
 import { GoneWorktreeNotice } from '../session/GoneWorktreeNotice.tsx';
 import { LargeContextNotice } from '../session/LargeContextNotice.tsx';
 import { QuestionProjectHint } from '../session/QuestionProjectHint.tsx';
-import { effectiveDock, rightBlocked } from '../terminal/terminalLayout.ts';
+import { rightBlocked } from '../terminal/terminalLayout.ts';
+import { useTerminalDock, useTerminalFront } from '../terminal/useTerminalDock.ts';
 import { useHeight } from '../ui/useHeight.ts';
 import { useScrollEdge } from '../ui/useScrollEdge.ts';
 import { followEnd } from './followEnd.ts';
@@ -794,9 +795,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const bodyHeight = useHeight(bodyRef);
   // "Why?" takes the whole right side while it is open.
   const terminalBlocked = rightBlocked(whyRequest ? 'changes' : null, bodyWidth);
-  const terminalDock = effectiveDock(useTerminals((s) => s.dock), terminalBlocked);
-  const terminalMaximized = useTerminals((s) => s.maximizedFor.has(sessionId)) && terminalShown;
-  const terminalOnRight = terminalShown && terminalDock === 'right' && !terminalMaximized;
+  const { dock: terminalDock, maximized: terminalMaximized, onRight: terminalOnRight } = useTerminalDock(sessionId, terminalShown, terminalBlocked);
   // Mods' panes are tabs too, while Claude Code has them open (and Show mods and the mod's own switch are on).
   const sessionMods = useSessionMods(sessionId);
   const showMods = usePreferences((s) => s.prefs.showMods);
@@ -905,21 +904,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     useRightPanel.getState().setTab(sessionId, modPaneTab(focusRequested));
     setPaneFocus((f) => ({ id: focusRequested, nonce: f.nonce + 1 }));
   }, [focusRequested, modPanes]);
-  // Behind another panel the terminal stays mounted (hidden): back in front, it takes the keys, as it did when it mounted.
-  const terminalFront = terminalOnRight && right.tab === 'terminal';
-  const terminalWasFront = useRef(terminalFront);
-  useEffect(() => {
-    if (terminalFront && !terminalWasFront.current && active) {
-      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-current-session="${CSS.escape(sessionId)}"] [data-terminal-panel] .xterm-helper-textarea`)?.focus());
-    }
-    terminalWasFront.current = terminalFront;
-  }, [terminalFront]);
-  // The terminal coming to the right (opened, or docked there) comes to the front, as a panel opened there does.
-  const terminalWasOnRight = useRef(terminalOnRight);
-  useEffect(() => {
-    if (terminalOnRight && !terminalWasOnRight.current) useRightPanel.getState().setTab(sessionId, 'terminal');
-    terminalWasOnRight.current = terminalOnRight;
-  }, [terminalOnRight]);
+  useTerminalFront(sessionId, terminalOnRight, right.tab, active);
   // Docked below, the terminal takes the room of the footer under the message box: a ring in the box stands in for it.
   const foldFooter = terminalShown && terminalDock === 'bottom' && !terminalMaximized;
   // While the terminal folds the footer: plan windows (Claude Code's, Codex's), or another provider's premium requests.

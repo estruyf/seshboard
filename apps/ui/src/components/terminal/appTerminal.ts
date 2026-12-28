@@ -11,10 +11,10 @@ export type TerminalView = 'home' | 'new-session' | 'session' | 'settings' | 'pr
 /**
  * Whose panel ⌘J shows: the session's in a session view, the window's on every other view. Settings is a
  * sheet over the view it opened from, which stays inert behind it, so there it is the window's too, even
- * over a session.
+ * over a session. `there`: the session on another computer in view, when its terminals can be used from here.
  */
-export function terminalOwner(view: TerminalView, sessionId: string | null): string | null {
-  if (view === 'session') return sessionId;
+export function terminalOwner(view: TerminalView, sessionId: string | null, there: string | null = null): string | null {
+  if (view === 'session') return sessionId ?? there;
   return APP_TERMINAL;
 }
 

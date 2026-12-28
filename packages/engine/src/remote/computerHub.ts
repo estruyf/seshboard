@@ -497,6 +497,7 @@ export class ComputerHub {
               this.noTerminals(computer.id);
             }
             this.changed();
+            if (entry.access === 'full') this.terminals.retry(computer.id);
           }
           if (name === 'session.idChanged') {
             const { from, to } = value as { from: string; to: string };
@@ -622,6 +623,7 @@ export class ComputerHub {
       if (!parsed.success || !current() || entry.accessChanges !== changes) return;
       entry.access = parsed.data.access;
       this.changed();
+      if (entry.access === 'full') this.terminals.retry(id);
     } catch (error) {
       if (!current()) return;
       this.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} what this computer may do there: ${(error as Error).message}`);
