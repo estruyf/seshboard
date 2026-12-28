@@ -161,21 +161,27 @@ export async function runBrowserFullScreenStep(win: BrowserWindow, deps: Browser
     await new Promise((resolve) => setTimeout(resolve, 300));
     if ((await js(filled)) || (await counted('In 0, out 0'))) return 'the page went full screen after a tool that only reads';
 
-    const clicked = await press();
-    if (clicked.error) return `the click: ${clicked.text}`;
-    if (!(await waitInPage(win, filled, 3_000))) return 'a click on a page on screen did not let it go full screen';
+    // The app's window goes full screen with the page. CI's screen on Linux has no window manager for that: it left the
+    // window without its sidebar for the steps after this one.
+    const onScreen = process.platform !== 'linux';
+    if (onScreen) {
+      const clicked = await press();
+      if (clicked.error) return `the click: ${clicked.text}`;
+      if (!(await waitInPage(win, filled, 3_000))) return 'a click on a page on screen did not let it go full screen';
+    }
+    const count = onScreen ? 'In 1, out 1' : 'In 0, out 0';
     await js("document.querySelector('[data-go-home]').click()");
     if (!(await waitInPage(win, `!document.querySelector('[data-current-session]') && !(${filled})`, 3_000))) return 'the page kept the full screen when its panel went';
-    const left = await counted('In 1, out 1');
+    const left = await counted(count);
     if (left) return `the page that went out of sight: ${left}`;
 
     const hidden = await press();
     if (hidden.error) return `the click out of sight: ${hidden.text}`;
-    // Main refuses it: the page never went in again.
+    // Main refuses it: the page never went in.
     await new Promise((resolve) => setTimeout(resolve, 300));
-    const again = await counted('In 1, out 1');
+    const again = await counted(count);
     if (again || (await js(filled))) return `a page out of sight went full screen after a click: ${again}`;
-    return 'ok: tools that read gave no full screen, a click on screen did, the page gave it back when it went out of sight, and a click there gave none';
+    return `ok: tools that read gave no full screen, ${onScreen ? 'a click on screen did, the page gave it back when it went out of sight, ' : ''}and a click out of sight gave none`;
   } finally {
     server.close();
     await js('document.fullscreenElement && document.exitFullscreen()').catch(() => {});
