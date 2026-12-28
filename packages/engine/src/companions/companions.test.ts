@@ -1193,6 +1193,18 @@ describe('Companions: the sessions of one request', () => {
     expect(last).toContain('"Docs" (worker-1), "Tests" (worker-2)');
   });
 
+  it('keeps a start under your message when another session’s message came in while its turn ran', async () => {
+    for (const [state, from] of [['working', { key: 'm-1' }], ['needsYou', { key: 'm-1' }], ['idle', null]] as const) {
+      const { companions, id, start, status } = await request(['Docs']);
+      status.set('own-1', state);
+      await companions.messageFrom('s-1', { session: 'companion:Nova', text: 'The build is green' });
+      await start('Login');
+      const startedFrom = companions.infos().find((c) => c.id === id)!.started.find((s) => s.sessionId === 'worker-2')!.startedFrom ?? null;
+      if (from) expect(startedFrom).toMatchObject(from);
+      else expect(startedFrom).toBeNull();
+    }
+  });
+
   it('says nothing of a session on its own, or one of another message', async () => {
     const { companions, start, status, end } = await request(['Docs']);
     companions.noteTurnStart('own-1', 'm-2', 'And fix the login');

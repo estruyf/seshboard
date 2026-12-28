@@ -218,16 +218,17 @@ function openingOf(item: ChatItem, jobId: (sessionId: string) => string | null, 
 /** A message Seshboard or another agent sent: a session's report, or its own words. */
 const isAgents = (item: ChatItem) => item.as === 'message' && (item.peer === true || parseSessionUpdate(item.text ?? '') !== null || parseAgentMessage(item.text ?? '') !== null);
 
-/** As the transcript's turns have it (`STEER_GAP_MS` in the window's `turns.ts`): later than this, the turn had stopped mid-step. */
-const STEER_GAP_MS = 5 * 60_000;
+/** A message later than this after a turn's last step was not steered into it: the turn had stopped mid-step (the app quit). As the window's `turns.ts` has it. */
+export const STEER_GAP_MS = 5 * 60_000;
 
-/** Whether the message at `index` is an agent's that the companion read between two steps of your turn: that turn goes on. */
+/** Whether the message at `index` is an agent's that the companion read before or between the steps of your turn: that turn goes on. */
 function steeredIn(items: readonly ChatItem[], index: number): boolean {
   if (!isAgents(items[index]!)) return false;
   let before = index - 1;
-  while (before >= 0 && (isAgents(items[before]!) || items[before]!.as === 'relay' || items[before]!.as === 'card')) before--;
+  while (before >= 0 && (items[before]!.as === 'relay' || items[before]!.as === 'card')) before--;
   const last = items[before];
-  if (last?.as !== 'work') return false;
+  // A message: yours, which the companion has not begun on yet, or another one steered in.
+  if (last?.as !== 'work' && last?.as !== 'message') return false;
   const at = items[index]!.at;
   return last.at === null || at === null || at - last.at <= STEER_GAP_MS;
 }

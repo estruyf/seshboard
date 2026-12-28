@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { writeAgentMessage } from './agentMessage.ts';
 import { askedWith, chatDay, chatDays, chatTime, readThreads, replyingIn, followsThread, freshReplies, mainStream, namedJobs, type ChatItem, type ThreadJob } from './companionAsks.ts';
 import { questionAnswerMessage } from './companionQuestion.ts';
 import { writeCompanionReply } from './companionReply.ts';
@@ -43,6 +44,21 @@ describe('readThreads', () => {
     at = 0;
     const second = read([you('ask'), starts('a', LOGIN), says('on it'), you('Q'), work('w'), report('r1', LOGIN), starts('b', DOCS), says('sure')], [LOGIN, DOCS]);
     expect(second.rootOf.get('s-docs')).toBe('Q');
+
+    // Also before its first step, from any agent, several in a row, with your words to a job or a card in between.
+    const peer = (key: string): ChatItem => ({ key, at: ++at, as: 'message', text: 'Hello from a terminal', peer: true });
+    const agent = (key: string) => you(key, writeAgentMessage({ sessionId: LOGIN.id, title: LOGIN.title, computer: null, text: 'Which branch?' }));
+    const relay = (key: string): ChatItem => ({ key, at: ++at, as: 'relay', text: 'Go on', job: LOGIN.id });
+    const card = (key: string): ChatItem => ({ key, at: ++at, as: 'card' });
+    for (const between of [() => [report('r1', LOGIN)], () => [work('w'), agent('m')], () => [work('w'), peer('p')], () => [work('w'), report('r1', LOGIN), agent('m')], () => [work('w'), relay('r'), agent('m')], () => [work('w'), card('c'), agent('m')]]) {
+      at = 0;
+      const model = read([you('ask'), starts('a', LOGIN), says('on it'), you('Q'), ...between(), work('w2'), says('answer')], [LOGIN]);
+      expect(model.threadOf.get('answer')).toBeUndefined();
+      expect(model.live).toBeNull();
+    }
+
+    at = 0;
+    expect(read([you('Q'), work('w'), peer('p'), starts('b', DOCS), says('sure')], [DOCS]).rootOf.get('s-docs')).toBe('Q');
 
     // Long after the last step that turn was over (it stopped mid-step): the report begins its own, in its thread.
     at = 0;
