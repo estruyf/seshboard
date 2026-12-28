@@ -148,6 +148,8 @@ export function runPhoneDrawerStep(): Promise<string> {
   return onPhone(async (js, win) => {
     await js("document.querySelector('[data-remote-menu-button]').click()");
     if (!(await waitInPage(win, "document.querySelector('[data-remote-drawer=\"open\"] [data-remote-drawer-panel]')", 3_000))) return 'the menu button did not open the drawer';
+    // The phone is connected a moment before the computer's list is there. The demo has a working session: it is under Working.
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-drawer-panel] [data-remote-group=\"working\"] [data-remote-session-status=\"working\"]')", 5_000))) return 'the drawer has no Working group with the working session';
     const drawer = (await js(`(() => {
       const panel = document.querySelector('[data-remote-drawer-panel]');
       const bottom = panel.getBoundingClientRect().bottom;
@@ -160,18 +162,16 @@ export function runPhoneDrawerStep(): Promise<string> {
         search: Boolean(panel.querySelector('[data-remote-search]')),
         settings: settings ? Math.round(bottom - settings.getBoundingClientRect().bottom) : null,
         computer: computer ? computer.innerText.replace(/\\s+/g, ' ') : null,
-        // The demo has a working session: it is under Working, never in Recent.
-        working: panel.querySelectorAll('[data-remote-group="working"] [data-remote-session-status="working"]').length,
+        // What works or waits has its own group, never Recent.
         activeInRecent: panel.querySelectorAll('[data-remote-group="recent"] :is([data-remote-session-status="working"], [data-remote-session-status="needs-you"])').length,
         nearBottom: computer ? bottom - computer.getBoundingClientRect().bottom < 60 : false,
         // Triggers, Done and Settings side by side: one row, each an icon over its short name.
         pages: [...panel.querySelectorAll('[data-remote-drawer-automation], [data-remote-drawer-done], [data-remote-drawer-settings]')].map((b) => ({ top: Math.round(b.getBoundingClientRect().top), icon: Boolean(b.querySelector('svg')), text: b.innerText.trim() })),
       };
-    })()`)) as { label: string; icon: boolean; search: boolean; settings: number | null; computer: string | null; working: number; activeInRecent: number; nearBottom: boolean; pages: Array<{ top: number; icon: boolean; text: string }> };
+    })()`)) as { label: string; icon: boolean; search: boolean; settings: number | null; computer: string | null; activeInRecent: number; nearBottom: boolean; pages: Array<{ top: number; icon: boolean; text: string }> };
     if (drawer.label !== 'Menu') return `the drawer is labelled "${drawer.label}", not "Menu"`;
     if (drawer.icon) return 'the drawer still shows the app icon';
     if (!drawer.search) return 'the drawer has no search';
-    if (!drawer.working) return 'the drawer has no Working group with the working session';
     if (drawer.activeInRecent) return `${drawer.activeInRecent} working or waiting sessions are in Recent`;
     if (drawer.settings === null) return 'the drawer has no Settings button';
     if (new Set(drawer.pages.map((p) => p.top)).size !== 1) return `the drawer's pages are not in one row: ${JSON.stringify(drawer.pages)}`;
