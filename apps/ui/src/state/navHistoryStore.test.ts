@@ -9,7 +9,7 @@ const { goInHistory, goToPlace, pressSideButton, startRecording, useNavHistory }
 const { settingsOrigin } = await import('./navHistory.ts');
 const { openChanges, useChangesPanel } = await import('./changesPanelStore.ts');
 const { useFilesPanel } = await import('./filesPanelStore.ts');
-const { frontTab, frontKept, useRightPanel } = await import('./rightPanelStore.ts');
+const { frontTab, frontKept, setViewTabs, useRightPanel } = await import('./rightPanelStore.ts');
 const { panelsOf, showPanels } = await import('./navPanels.ts');
 const { useCanvasPanels } = await import('./canvasPanelStore.ts');
 const { useBrowserPopouts } = await import('./popoutsStore.ts');
@@ -403,6 +403,35 @@ describe('the panels in back and forward', () => {
     r.stop();
   });
 
+  it('goes past a mod’s pane that closed since', () => {
+    const r = recording('a');
+    const front = (tab: RightTab) => r.go(() => useRightPanel.getState().setTab('a', tab));
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => setViewTabs('a', ['mod:pane']));
+    r.go(() => showPanels('a', { open: ['files', 'changes'], front: 'changes' }));
+    front('mod:pane');
+    expect(panelsOf('a').front).toBe('mod:pane');
+    r.go(() => setViewTabs('a', []));
+    expect(panelsOf('a').front).toBe('files');
+    // One press: not the closed pane, but Changes before it.
+    r.back();
+    expect(panelsOf('a').front).toBe('changes');
+    r.back();
+    expect(panelsOf('a').open).toEqual([]);
+    setViewTabs('a', null);
+    r.stop();
+  });
+
+  it('takes no mod’s pane picked in another session for this one’s', () => {
+    const r = recording('a', 'b');
+    r.go(() => useRightPanel.getState().setTab('b', 'mod:pane'));
+    useRightPanel.setState({ tabs: new Map() });
+    useFilesPanel.getState().setOpen('a', true);
+    expect(panelsOf('a').front).toBe('files');
+    useFilesPanel.getState().setOpen('a', false);
+    r.stop();
+  });
+
   it('holds the front against a terminal that opens with it, for a moment and only there', () => {
     fakeClock();
     showPanels('a', { open: ['changes'], front: 'changes' });
@@ -411,5 +440,10 @@ describe('the panels in back and forward', () => {
     expect([frontKept('a'), frontKept('b')]).toEqual([true, false]);
     vi.advanceTimersByTime(1000);
     expect(frontKept('a')).toBe(false);
+    // Already open but maximized: it comes back to the right too.
+    useRightPanel.getState().setTab('a', 'terminal');
+    useTerminals.getState().setMaximized('a', true);
+    showPanels('a', { open: ['changes', 'terminal'], front: 'changes' });
+    expect(frontKept('a')).toBe(true);
   });
 });
