@@ -109,4 +109,6 @@ Seshboard picks up a project's icon from the repository when it can: a logo or f
 { "iconPath": "assets/logo.svg" }
 ```
 
+An SVG found this way has to be simple: shapes, gradients, shadows and a few cut-outs. One with text, patterns or an image in it is passed over for the next icon, or the project's letter. **Choose image…** in the project's menu still takes it.
+
 You can also set your own: right-click a session (or use the project filter at the top of the sidebar) and choose **Choose image…** or **Use emoji…**.
