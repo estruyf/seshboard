@@ -20,6 +20,8 @@ export interface DiffComment {
   root: string;
   /** The file as git lists it: relative to the checkout's root, with `/`. */
   path: string;
+  /** For a session on another computer: its own folder in the checkout, where Claude there looks for the file. */
+  folder?: string;
   side: 'old' | 'new';
   start: number;
   end: number;
@@ -104,6 +106,15 @@ const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : 
 export function reviewSummary(comments: readonly Pick<DiffComment, 'path'>[]): string {
   const files = new Set(comments.map((c) => c.path)).size;
   return `${count(comments.length, 'comment', 'comments')} on ${count(files, 'file', 'files')}`;
+}
+
+/** A path from the top of the checkout as one from `folder` in it: `apps/ui/src/a.ts` from `apps/web` is `../ui/src/a.ts`. */
+export function fromFolder(path: string, folder: string): string {
+  const from = folder.split('/').filter(Boolean);
+  const to = path.split('/');
+  let same = 0;
+  while (same < from.length && from[same] === to[same]) same++;
+  return [...from.slice(same).map(() => '..'), ...to.slice(same)].join('/');
 }
 
 /**

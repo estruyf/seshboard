@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react';
 import { create } from 'zustand';
 import { clampAskWidth, readTab, type PanelSizing, type RightTab } from '../components/ask/askWidth.ts';
 import { useTerminals } from './terminalsStore.ts';
@@ -104,6 +105,19 @@ export const frontTab = (owner: string): RightTab => {
 /** The session's side panel takes the whole session area (Full), for the panels that share it. */
 export function useSidePanelFull(owner: string): boolean {
   return useRightPanel((s) => s.full.has(owner));
+}
+
+/** The panel each session's right side shows now, null for none: not always the tab picked last, which may be closed. */
+const shownTabs = new Map<string, RightTab | null>();
+export const setShownTab = (owner: string, tab: RightTab | null): void => void shownTabs.set(owner, tab);
+export const shownTab = (owner: string): RightTab | null => shownTabs.get(owner) ?? null;
+
+/** Says which panel a session's view shows (`shownTab`), for as long as the view is there. */
+export function useShownTab(owner: string, tab: RightTab | null): void {
+  useLayoutEffect(() => {
+    setShownTab(owner, tab);
+    return () => void shownTabs.delete(owner);
+  }, [owner, tab]);
 }
 
 /** The tab in front in a session, as it shows it. */

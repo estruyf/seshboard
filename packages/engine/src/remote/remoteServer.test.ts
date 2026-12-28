@@ -99,6 +99,8 @@ async function setup({ now, ...options }: { backoff?: Backoff; onBlocked?: () =>
       'session.visual': () => ({ input: {}, truncated: false }),
       'changes.diff': () => ({ diff: '', truncated: false }),
       'changes.commit': () => ({ ok: false, output: '' }),
+      'changes.stage': () => ({}),
+      'changes.revert': () => ({}),
       'files.read': () => {
         throw new RpcError('NOT_FOUND', 'That file is not one this session made');
       },

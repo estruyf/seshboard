@@ -13,6 +13,7 @@ import { currentPlatform } from '../../lib/platform.ts';
 import { contextMenuPoint, isContextMenuKey, type ContextMenuPoint } from '../../lib/contextMenu.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
+import { showMessageBox } from '../../state/showMessageBox.ts';
 import { useTerminals } from '../../state/terminalsStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Menu, type MenuEntry } from '../Menu.tsx';
@@ -453,7 +454,9 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
   const paste = () => void navigator.clipboard.readText().then((text) => text && termRef.current?.paste(text), () => {});
   const messageBox = there ? there.draftKey : sessionId;
   const askClaude = (ask: 'explain' | 'fix', selection: string) => {
-    if (messageBox) useDrafts.getState().requestQuote(messageBox, terminalPrompt(ask, selection), { plain: true });
+    if (!messageBox || !sessionId) return;
+    showMessageBox(sessionId);
+    useDrafts.getState().requestQuote(messageBox, terminalPrompt(ask, selection), { plain: true });
   };
   const entries = (selection: string, link: TerminalLink | null): MenuEntry[] => {
     const has = selection.trim().length > 0;

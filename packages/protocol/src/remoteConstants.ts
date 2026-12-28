@@ -310,6 +310,11 @@ export const REMOTE_FEATURE_SERVERS = 'servers';
 /** In `hello`'s `features`: the `terminals.*` methods, and a stream shows one (`RemoteStreamRequest`, #551). */
 export const REMOTE_FEATURE_TERMINALS = 'terminals';
 
+/** In `hello`'s `features`: `changes.stage`, `changes.revert`, and `staged` in `changes.get` and `changes.commit` (#551). */
+export const REMOTE_FEATURE_CHANGES_EDIT = 'changes.edit';
+/** The most files `changes.get` lists, and `changes.stage` and `changes.revert` take: a folder git should ignore can have so many that the answer is too long for the channel. */
+export const REMOTE_CHANGED_FILES = 5_000;
+
 /**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.

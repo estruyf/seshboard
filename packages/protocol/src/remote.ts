@@ -28,7 +28,7 @@ import { COLOR_PATTERN } from './color.ts';
 import { ActiveHours, AutomationSwitch } from './triggerSchema.ts';
 import { TERMINAL_SIZE, TerminalInfo as LocalTerminalInfo, TerminalKind } from './terminal.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
-import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
+import { REMOTE_ATTACHMENT_BYTES, REMOTE_CHANGED_FILES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
 import { UsageBreakdown, UsageGroup, UsagePeriod, UsageRow, UsageSnapshot, WindowCost } from './usage.ts';
 
@@ -676,7 +676,12 @@ export const RemoteBranches = z.object({
 export type RemoteBranches = z.infer<typeof RemoteBranches>;
 
 /** A changed file in the session's checkout. */
-export const RemoteChangedFile = ChangedFile.pick({ path: true, status: true, additions: true, deletions: true });
+export const RemoteChangedFile = ChangedFile.pick({ path: true, status: true, additions: true, deletions: true }).extend({
+  /** Fully staged. With `REMOTE_FEATURE_CHANGES_EDIT`. */
+  staged: z.boolean().optional(),
+  /** The file on disk then (its size and time), for a computer: `changes.revert` takes it back, as a binary file has no line counts. */
+  stamp: z.string().max(100).optional(),
+});
 export type RemoteChangedFile = z.infer<typeof RemoteChangedFile>;
 
 /** A browser's push subscription (`PushSubscription.toJSON()`), checked by the engine against the known push services. */
@@ -1145,13 +1150,24 @@ export const remoteContract = {
     'links.update': { params: z.object({ sessionId: SessionId, peerSessionId: SessionId, paused: z.boolean() }), result: z.object({}) },
     /** Removes this computer's row of a link with the calling computer. Best effort. With `REMOTE_FEATURE_AGENT_LINKS`. */
     'links.remove': { params: z.object({ sessionId: SessionId, peerSessionId: SessionId }), result: z.object({}) },
-    /** What changed in the session's checkout (its worktree when it has one), not committed yet. */
+    /** What changed in the session's checkout (its worktree when it has one), not committed yet: at most `REMOTE_CHANGED_FILES` files, and `error` says so when there are more. */
     'changes.get': {
       params: z.object({ sessionId: SessionId }),
-      result: z.object({ branch: z.string().nullable(), files: z.array(RemoteChangedFile), error: z.string().nullable() }),
+      /** `folder`: the session's own folder from the top of the checkout, with `/`, empty for the top itself. The files' paths start at the top. */
+      result: z.object({ branch: z.string().nullable(), files: z.array(RemoteChangedFile), error: z.string().nullable(), folder: z.string().max(4096).optional() }),
     },
     /** One changed file's unified diff, at most `REMOTE_DIFF_LINES` lines. Only files `changes.get` lists. */
     'changes.diff': { params: z.object({ sessionId: SessionId, path: z.string().min(1).max(4096) }), result: z.object({ diff: z.string(), truncated: z.boolean() }) },
+    /**
+     * Stages or unstages files, and puts files back to HEAD (new ones go to the Trash there), for a computer with Full
+     * access; FORBIDDEN for anyone else (#551). Only files `changes.get` lists. A revert names the lines added and deleted
+     * in each file as you saw them, and its `stamp`: CHANGED when one has others now. With `REMOTE_FEATURE_CHANGES_EDIT`.
+     */
+    'changes.stage': { params: z.object({ sessionId: SessionId, paths: z.array(z.string().min(1).max(4096)).min(1).max(REMOTE_CHANGED_FILES), staged: z.boolean() }), result: z.object({}) },
+    'changes.revert': {
+      params: z.object({ sessionId: SessionId, files: z.array(z.object({ path: z.string().min(1).max(4096), additions: z.number().int().min(0), deletions: z.number().int().min(0), stamp: z.string().max(100).optional() })).min(1).max(REMOTE_CHANGED_FILES) }),
+      result: z.object({}),
+    },
     /**
      * Reads a file of the session, to preview it: one Claude wrote with Write in this session, one in the session's
      * scratchpad, or (with `REMOTE_FEATURE_PROJECT_FILES`) one inside the session's own folder that git doesn't ignore
@@ -1178,10 +1194,12 @@ export const remoteContract = {
     },
     /**
      * Commits every change in the session's checkout, without a terminal. A failed commit (a hook said no) is not an
-     * error: `output` has the last lines of what it printed. It never pushes.
+     * error: `output` has the last lines of what it printed. It never pushes. `staged` is whether the
+     * window saw staged files (`REMOTE_FEATURE_CHANGES_EDIT`): true commits only what is staged, and fails when nothing
+     * is any more. False commits as the computer's own Commit does: what is staged, or every change when nothing is.
      */
     'changes.commit': {
-      params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000) }),
+      params: z.object({ sessionId: SessionId, message: z.string().trim().min(1).max(20_000), staged: z.boolean().optional() }),
       result: z.discriminatedUnion('ok', [z.object({ ok: z.literal(true), sha: z.string() }), z.object({ ok: z.literal(false), output: z.string() })]),
     },
     /**
