@@ -28,7 +28,7 @@
     },
     {
       "id": "feature:reply-highlights",
-      "name": "Highlights in replies: agents put Deleted, Decision, What I changed, Next step and your own blocks in a reply, drawn with their icon and colour; a Decision answered with a click or a number key; Decide and the Deleted count on the row; Collected this week with Restore from git",
+      "name": "Highlights in replies: agents put Deleted, Decision, What I changed, Next step and your own blocks in a reply, drawn with their icon and colour; a Decision answered with a click or a number key, or a tap on your phone; Decide and the Deleted count on the row; Collected this week with Restore from git",
       "page": "sessions/highlights"
     },
     {

@@ -1720,7 +1720,8 @@ export function runPhoneProviderStep(): Promise<string> {
 
 /**
  * Highlights in replies on a phone (#535): the made-up finished reply (`SESHBOARD_DEMO_VISUAL`) draws its blocks with
- * their titles and bars, no `[!…]` marker, one nobody defined as a plain note, and the Decision's options as a list.
+ * their icons, titles and bars, no `[!…]` marker, one nobody defined as a plain note, What I changed with its file count
+ * and the Decision's options as buttons. A tap on one sends it as your reply, once, and the options are a list again.
  */
 export function runPhoneHighlightsStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
   return onPhone(async (js, win) => {
@@ -1735,17 +1736,29 @@ export function runPhoneHighlightsStep(shotBoth: (win: BrowserWindow, name: stri
       for (const [kind, title] of Object.entries(titles)) {
         const el = v.querySelector('[data-alert=' + kind + ']');
         if (!el) return 'no ' + kind + ' block';
-        if (el.querySelector('[data-alert-title]')?.innerText.trim() !== title) return kind + ' is titled ' + JSON.stringify(el.querySelector('[data-alert-title]')?.innerText);
+        const name = el.querySelector('[data-alert-title] > span')?.innerText.trim();
+        if (name !== title) return kind + ' is titled ' + JSON.stringify(name);
+        if (!el.querySelector('[data-alert-title] svg')) return kind + ' has no icon';
         if (parseFloat(getComputedStyle(el).borderLeftWidth) < 3) return kind + ' has no bar';
       }
       if (v.innerText.includes('[!')) return 'a marker shows';
-      if (v.querySelector('[data-alert=decision]').querySelectorAll('li').length !== 2) return 'the Decision has no list of 2 options';
+      if (v.querySelector('[data-alert=changed] [data-alert-files]')?.innerText !== '1 file') return 'What I changed does not count its 1 file';
+      const options = [...v.querySelectorAll('[data-alert=decision] [data-decision-option]')].map((b) => b.innerText.trim());
+      if (JSON.stringify(options) !== JSON.stringify(['1 · In memory', '2 · In Redis'])) return 'the Decision has the buttons ' + JSON.stringify(options);
+      if (v.querySelector('[data-alert=decision] li')) return 'the options are a list too';
       if (v.scrollWidth > v.clientWidth + 1) return 'the reply is wider than the phone';
       return null;
     })()`)) as string | null;
     if (wrong) return wrong;
     await js(`${view}.querySelector('[data-alert=changed]')?.scrollIntoView({ block: 'start' })`);
     await shotBoth(win, 'phone-highlights');
-    return 'ok: What I changed, Deleted, Perf and Decision with their titles and bars, no marker, the options as a list';
+    // Twice in a row, as an impatient finger does: one reply.
+    await js(`(() => { const option = ${view}.querySelector('[data-decision-option="2"]'); option.click(); option.click(); })()`);
+    const replies = `[...${view}.querySelectorAll('[data-remote-item]')].filter((el) => el.innerText.trim().startsWith('In Redis')).length`;
+    if (!(await waitInPage(win, `${replies} > 0`, 5_000))) return 'a tap on In Redis sent nothing';
+    if (!(await waitInPage(win, `!${view}.querySelector('[data-decision-option]') && ${view}.querySelectorAll('[data-alert=decision] li').length === 2`, 5_000))) return 'the answered Decision is not a list again';
+    const sent = Number(await js(replies));
+    if (sent !== 1) return `two taps sent ${sent} replies`;
+    return 'ok: What I changed (1 file), Deleted, Perf and Decision with their icons, titles and bars, no marker; two taps on In Redis sent it once, and the options are a list again';
   });
 }

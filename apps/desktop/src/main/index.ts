@@ -23150,7 +23150,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: a call Seshboard stopped has a card that says what to do on the computer', () => runPhoneBlockedStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: what Claude answered while it worked is under your message, as text, and in Up next', () => runPhoneMidTurnReplyStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a compaction is one line with its summary behind a tap, not a message of yours', () => runPhoneCompactedStep(phoneBoth), { timeoutMs: 75_000 });
-  await step('remote app on a phone: highlights in a reply, with their titles and bars, an unknown one as a note', () => runPhoneHighlightsStep(phoneBoth), { timeoutMs: 75_000 });
+  await step('remote app on a phone: highlights in a reply, with their icons and titles, an unknown one as a note, and a tap answers the Decision', () => runPhoneHighlightsStep(phoneBoth), { timeoutMs: 75_000 });
   await step('remote app on a phone: a chart Claude drew shows in the conversation, cut off from the app', () => runPhoneVisualStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a path to a file Claude wrote and one of the project open in a sheet, and the images in the reply show', () => runPhoneFileStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
