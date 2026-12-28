@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Contract, RpcClient } from '@seshboard/protocol/client';
-import { checksOfNow, gitHere, gitThere, keepsStatus, openFrom } from './gitCalls.ts';
+import { checksOfNow, gitHere, gitThere, keepsStatus, failedText, openFrom } from './gitCalls.ts';
 
 /** A client that notes what is asked, and can send an event. */
 function fake() {
@@ -20,6 +20,15 @@ describe('checksOfNow', () => {
     // No checks yet: it is about the one that was asked for.
     expect(checksOfNow(null, 7, 7)).toBe(true);
     expect(checksOfNow(null, 7, 8)).toBe(false);
+  });
+});
+
+describe('failedText', () => {
+  it('does not call a step without an answer failed', () => {
+    const lost = Object.assign(new Error('timed out'), { code: 'TIMEOUT' });
+    expect(failedText('push on Studio Mac', lost)).toMatch(/^Asked to push on Studio Mac, but no answer came\. It may have gone through/);
+    expect(failedText('read the logs', lost, false)).toBe("Couldn't read the logs: timed out");
+    expect(failedText('push', new Error('No upstream'))).toBe("Couldn't push: No upstream");
   });
 });
 

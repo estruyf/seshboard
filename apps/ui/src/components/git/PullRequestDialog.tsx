@@ -102,8 +102,8 @@ export function PullRequestDialog({
   const baseButton = useRef<HTMLButtonElement>(null);
   const sourceButton = useRef<HTMLButtonElement>(null);
   const basePanel = useRef<HTMLDivElement>(null);
-  /** Stops listening for the running job's progress. */
-  const unlisten = useRef<(() => void) | null>(null);
+  /** Stops listening, for each job that may still run: one whose answer got lost is heard until another one has started. */
+  const listening = useRef(new Set<() => void>());
   const titleId = useId();
   const bodyId = useId();
   const busy = phase !== 'idle';
@@ -112,7 +112,6 @@ export function PullRequestDialog({
   /** The fields are filled in once: a connection that comes back never replaces what you typed. */
   const filled = useRef(false);
   const [reads, setReads] = useState(0);
-
 
   useEffect(() => {
     if (!git || filled.current) return;
@@ -148,8 +147,7 @@ export function PullRequestDialog({
   useEffect(() => {
     const dropped = droppedError(git !== null, busy);
     if (!dropped) return;
-    unlisten.current?.();
-    unlisten.current = null;
+    // Once it is back, the end is heard all the same.
     setPhase('idle');
     setError(dropped);
   }, [git, busy]);
@@ -177,10 +175,10 @@ export function PullRequestDialog({
   // It also goes away by itself: Full access was taken back, or the session is gone.
   const left = useStableCallback(() => {
     if (!made.current) keep();
-    if (!unlisten.current) return;
-    unlisten.current();
-    unlisten.current = null;
-    if (busy) toast('The pull request may still be made', { icon: 'pull-request', body: 'Look on GitHub before you try again.', data: { 'data-pr-left': true } });
+    const running = busy && listening.current.size > 0;
+    for (const off of listening.current) off();
+    listening.current.clear();
+    if (running && draft) toast(`The pull request for ${draft.branch} may still be made`, { icon: 'pull-request', body: 'Look on GitHub before you try again.', data: { 'data-pr-left': true } });
   });
   useEffect(() => left, []);
 
@@ -204,7 +202,6 @@ export function PullRequestDialog({
     setError(null);
     setShowOutput(false);
     setPhase('push');
-    unlisten.current?.();
     const off = git.onPr((progress) => {
       if (progress.jobId !== jobId) return;
       if (progress.step === 'push' || progress.step === 'create') {
@@ -213,10 +210,12 @@ export function PullRequestDialog({
         return setPhase(progress.step);
       }
       off();
-      unlisten.current = null;
+      listening.current.delete(off);
       setPhase('idle');
       if (progress.step === 'failed') return setError(progress.error);
       made.current = true;
+      listening.current.forEach((other) => other());
+      listening.current.clear();
       saveDraft(placeOf(draft.path), draft.branch, null);
       const page = pageAsked(web, progress.compareUrl);
       if (page) {
@@ -224,16 +223,22 @@ export function PullRequestDialog({
         openUrl(page);
       } else if (progress.pr) onCreated(progress.pr);
     });
-    unlisten.current = off;
+    listening.current.add(off);
     try {
       await git.call('git.prCreate', { jobId, seen: { path: draft.path, branch: draft.branch }, title: title.trim(), body, base, draft: isDraft, web });
+      // This one runs, so none from before does.
+      for (const other of listening.current) {
+        if (other === off) break;
+        other();
+        listening.current.delete(other);
+      }
     } catch (e) {
-      // Its end was heard, or the connection dropped: that is said already.
-      if (unlisten.current !== off) return;
+      // Its end was heard already.
+      if (!listening.current.has(off)) return;
       // Without an answer it may go on: how it goes is still heard.
       if (!lostAnswer(e)) {
         off();
-        unlisten.current = null;
+        listening.current.delete(off);
       }
       setPhase('idle');
       setError(createError(e));
@@ -406,7 +411,7 @@ export function PullRequestDialog({
       }
       onClose={close}
       onSubmit={() => void create()}
-      dismissable={!busy || !!there}
+      dismissable={!busy}
       data-pr-dialog
       footerStart={status}
       footer={

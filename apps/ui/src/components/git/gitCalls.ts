@@ -53,6 +53,11 @@ export const openFrom = (there: Pick<GitThere, 'openPage'> | undefined, url: str
 
 /** An error that only says no answer came: what was asked may have been done all the same. */
 export const lostAnswer = (error: unknown): boolean => ['DISCONNECTED', 'TIMEOUT'].includes((error as { code?: string } | null)?.code ?? '');
+/** What to say about a git step (`push on Studio Mac`) that ended in an error. A `change` without an answer may have been made, so that is not called a failure. */
+export const failedText = (what: string, error: unknown, change = true): string =>
+  change && lostAnswer(error)
+    ? `Asked to ${what}, but no answer came. It may have gone through, so look before you try again.`
+    : `Couldn't ${what}: ${error instanceof Error ? error.message : String(error)}`;
 
 /**
  * Whether what the button shows stays when its status couldn't be read. A computer that isn't reached takes nothing away,

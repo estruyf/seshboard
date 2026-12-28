@@ -225,7 +225,7 @@ The git button of a session on another computer (#551) is the local one with `th
 - **Only the branch you saw.** The window sends the folder and branch it shows (`seen`) with a commit, pull, push or pull request, and Commit in Changes the branch. That computer refuses it (`CHANGED`) when another one is checked out there now (`checkSeen`), and the window reads the branch again. A session here does the same.
 - **Commit** knows, as Changes does (`stagedCommits`), when an earlier commit got no answer. It then takes staged files only.
 - **`git.prCreate`** returns once it has started. `git.pr` tells the computer that asked how it goes, for as long as it has Full access. When no answer comes, or the connection drops meanwhile, the dialog says to look on GitHub before trying again, and what still comes in is shown. The dialog can be closed while it is created there: your text is kept.
-- **Its links** open as any other link of that session: a localhost one is that computer's ([Dev servers](#dev-servers)). GitHub's compare page opens only after Open on GitHub instead.
+- **Its links** open as any other link of that session: a localhost one is that computer's ([Dev servers](#dev-servers)). GitHub's compare page opens only when you press **Open on GitHub instead**.
 - **Checks have no event.** The window asks again every 30 seconds while some run, and for 2 minutes after a push, only while it has the focus. Fix failing checks puts the logs in the message box as text.
 - **What has started finishes.** Taking Full access back stops the next step, not a push or a pull request that is on its way.
 - **Never for an agent or a phone.**

@@ -100,6 +100,8 @@ describe('droppedError', () => {
 
   it('is also what a Create without an answer says, not that it failed', () => {
     for (const code of ['TIMEOUT', 'DISCONNECTED']) expect(createError(Object.assign(new Error('timed out after 30000ms'), { code })).message).toContain('Look on GitHub before you try again');
+    const lost = createError(Object.assign(new Error('x'), { code: 'TIMEOUT' }));
+    expect(noticeFor(lost, 'b')).toMatchObject({ tone: 'warn', title: 'No answer came.' });
     expect(createError(Object.assign(new Error('Busy here'), { code: 'BUSY' })).message).toBe('Busy here');
   });
 });

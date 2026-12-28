@@ -30,7 +30,7 @@ import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import { checksLine, checkTime, checkTitle, failedChecks, fixChecksDraft, MAX_FIX_CHECKS, MENU_CHECKS, someRunning } from './checks.ts';
 import { promptWithContext } from '../composer/contextItems.ts';
 import { CommitDialog } from './CommitDialog.tsx';
-import { checksOfNow, gitHere, gitThere, keepsStatus, lostAnswer, openFrom, type GitThere } from './gitCalls.ts';
+import { checksOfNow, failedText, gitHere, gitThere, keepsStatus, openFrom, type GitThere } from './gitCalls.ts';
 import { gitSummary, planGit, showsViewPr, STEP_LABEL, stepCount, type GitStep, FORK_READ_ONLY } from './gitPlan.ts';
 import { PullRequestDialog, type CreatedPr } from './PullRequestDialog.tsx';
 import { ariaKeysFor, formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
@@ -248,7 +248,6 @@ export function GitButton({
     const { terminalId } = await started.catch((error: unknown) => {
       // Another branch is checked out than the button shows: read it again.
       if ((error as { code?: string }).code === 'CHANGED') setVersion((v) => v + 1);
-      if (lostAnswer(error)) throw new Error('No answer came. It may have gone through: look at the terminals before you try again.');
       throw error;
     });
     const id = git!.terminal(terminalId);
@@ -260,8 +259,8 @@ export function GitButton({
   const commit = (message: string) =>
     inTerminal(there ? there.commits([], (staged) => git!.call('git.commit', { message, seen, ...(staged ? { staged } : {}) })) : git!.call('git.commit', { message, seen }));
   /** Shows why a git step failed: a toast (the button's tooltip alone is easy to miss), and the tooltip keeps it until the next try. */
-  const fail = (what: string, e: unknown) => {
-    const message = `Couldn't ${what}${there ? ` on ${there.name}` : ''}: ${e instanceof Error ? e.message : String(e)}`;
+  const fail = (what: string, e: unknown, change = true) => {
+    const message = failedText(`${what}${there ? ` on ${there.name}` : ''}`, e, change);
     setError(message);
     toast(message, { tone: 'error', durationMs: 10_000, data: { 'data-git-error': true } });
   };
@@ -271,18 +270,21 @@ export function GitButton({
     if (!git || pendingRef.current) return;
     pendingRef.current = true;
     setPending(true);
+    // Writing the commit message changes nothing yet.
+    let change = step !== 'commit';
     try {
       if (step === 'commit') {
         // Haiku writes the message from the change alone, in a call of its own: sending the session "commit this"
         // would have the model read the whole conversation again.
         setWriting(true);
         const { message } = await git.call('git.commitMessage', {}).finally(() => setWriting(false));
+        change = true;
         await commit(message);
         return;
       }
       await inTerminal(git.call('git.sync', { action: step, seen }));
     } catch (e) {
-      fail(STEP_LABEL[step].toLowerCase(), e);
+      fail(STEP_LABEL[step].toLowerCase(), e, change);
     } finally {
       pendingRef.current = false;
       setPending(false);
@@ -327,7 +329,7 @@ export function GitButton({
       if (draft.items.length) drafts.addContext(sessionId, draft.items);
       drafts.requestQuote(sessionId, draft.text, { plain: true });
     } catch (e) {
-      fail('read the logs of the failed checks', e);
+      fail('read the logs of the failed checks', e, false);
     } finally {
       setFixing(false);
     }

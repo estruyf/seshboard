@@ -77,6 +77,7 @@ export interface PrNotice {
 /** What the dialog says about a failure, and what it offers to do next. `computer`: the other computer it runs on. */
 export function noticeFor(error: PrError, branch: string, computer?: string): PrNotice {
   const on = computer ? ` on ${computer}` : '';
+  if (error === NO_ANSWER) return { tone: 'warn', title: 'No answer came.', detail: error.message, actions: [] };
   const output: NoticeAction[] = error.output ? ['output'] : [];
   switch (error.code) {
     case 'GH_MISSING':
@@ -108,7 +109,7 @@ export function draftProblem(draft: PrDraft): PrError | null {
 }
 
 /** Create was asked, and no answer came: it may be made all the same. */
-export const NO_ANSWER: PrError = { code: 'UNKNOWN', message: 'No answer came while it was being created. Look on GitHub before you try again.', output: null, pr: null };
+export const NO_ANSWER: PrError = { code: 'UNKNOWN', message: 'The pull request may still be made. Look on GitHub before you try again.', output: null, pr: null };
 /** Nothing says how a pull request went once the connection to where it is made is gone. */
 export const droppedError = (connected: boolean, creating: boolean): PrError | null => (connected || !creating ? null : NO_ANSWER);
 /** The page to open now it is done: only when you asked for it (`web`), so another computer never opens one by itself. */
