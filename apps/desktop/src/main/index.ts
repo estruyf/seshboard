@@ -17958,6 +17958,8 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
   };
   try {
     updatePreferences({ subSessionGroups: true, subSessionGroupsClosed: [] });
+    // The step before this one leaves a fork of the same session, until the watcher sees that its file is gone.
+    if (!(await waitInPage(win, `!${row}?.querySelector('[data-row-sub-sessions]')`, 12_000))) return `the parent still has sub-sessions of an earlier step: ${await js(`${row}?.innerText`)}`;
     for (let i = 0; i < 6; i++) forks.push(writeSmokeFork(source, parent));
     const counted = `Number(${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions) >= 6`;
     if (!(await waitInPage(win, counted, 5_000))) {

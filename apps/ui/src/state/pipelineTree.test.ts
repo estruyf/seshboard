@@ -297,13 +297,14 @@ describe('many sub-sessions, by state', () => {
     expect(rows.flatMap((r) => (r.kind === 'session' && r.child ? [r.child.position] : []))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
-  it('keeps five or fewer, and a pipeline’s steps, one plain list', () => {
-    expect(shape(list([row('parent'), ...kids.slice(0, 5)]))).toEqual(['parent', ...ids(kids.slice(0, 5))]);
+  it('keeps two or fewer, and a pipeline’s steps, one plain list', () => {
+    expect(shape(list([row('parent'), ...kids.slice(0, 2)]))).toEqual(['parent', ...ids(kids.slice(0, 2))]);
     const steps = run({}, ids(kids).map((sessionId, index) => ({ sessionId, index })));
     expect(shape(list([row('parent'), ...kids], { runs: [steps] }))).toEqual(['parent', ...ids(kids)]);
   });
 
-  it('labels six, and puts a reminder that came due under To review', () => {
+  it('labels three, and puts a reminder that came due under To review', () => {
+    expect(shape(list([row('parent'), ...kids.slice(0, 3)]))).toEqual(['parent', '[needs-you 1]', 'failed', '[review 1]', 'unread-1', '[open 1]', 'read-1']);
     const due = row('due', { summary: { parentId: 'parent', createdAt: NOW, remindedAt: NOW } as SessionSummary });
     expect(shape(list([row('parent'), ...kids.slice(0, 5), due]))).toEqual(['parent', '[needs-you 1]', 'failed', '[working 1]', 'busy', '[review 2]', 'unread-1', 'due', '[open 2]', 'read-1', 'read-2']);
   });

@@ -402,7 +402,7 @@ export type SubSessionGroup = 'needs-you' | SubSessionFold;
 const SUB_SESSION_ORDER: readonly SubSessionGroup[] = ['needs-you', 'working', 'pinned', 'review', 'open'];
 
 /** Up to this many sub-sessions stay one plain list: labels would take more room than they save. */
-const SUB_SESSIONS_UNGROUPED = 5;
+const SUB_SESSIONS_UNGROUPED = 2;
 
 /** How the list groups sub-sessions by state. Left out, they are one plain list in the order they started. */
 export interface SubGroups {
