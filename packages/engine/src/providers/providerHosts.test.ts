@@ -624,6 +624,47 @@ describe('ProviderHosts Up next', () => {
     expect(calls.at(-1)).toBe('send:wait for it');
   });
 
+  it('puts an agent’s steer in Up next behind Send now, at a usage limit, and when the provider refuses it', async () => {
+    let limited = false;
+    const { hosts, session, calls, last, turn, turns } = setup([], { limits: { of: (profileId) => (limited ? { profileId, kind: null, resetsAt: null, since: 0, message: null, sessionIds: [] } : null), hit: () => {}, ok: () => {} } });
+    const agent = (text: string) => hosts.send({ sessionId: ID, text, attachments: [], mode: 'steer', agent: true });
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+    turn.start();
+    expect((await agent('join in')).queued).toBe(false);
+    expect(calls.at(-1)).toBe('steer:join in');
+
+    // Refused: the turn goes on as it was, and the message waits.
+    const { send: takes } = session;
+    session.send = async () => Promise.reject(new Error('timed out'));
+    expect((await agent('refused')).queued).toBe(true);
+    expect(last()).toMatchObject({ state: 'running', error: null });
+    expect(last().queue.map((q) => q.text)).toEqual(['refused']);
+    // One of yours says so instead, and the turn goes on too.
+    await expect(send(hosts, 'mine', 'steer')).rejects.toThrow('timed out');
+    expect(last().state).toBe('running');
+    session.send = takes;
+
+    // Send now: the turn is being stopped, and your message has the next one.
+    session.interrupt = async () => void calls.push('interrupt');
+    await send(hosts, 'Do this now', 'now');
+    expect((await agent('report')).queued).toBe(true);
+    turn.end();
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('send:Do this now'));
+    turn.end();
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('send:refused'));
+    turn.end();
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('send:report'));
+    turn.end();
+    expect(turns).toHaveLength(4);
+
+    limited = true;
+    expect((await agent('at the limit')).queued).toBe(true);
+    expect(calls.at(-1)).toBe('send:report');
+    limited = false;
+    hosts.limitChanged('work-copilot');
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('send:at the limit'));
+  });
+
   it('queues while a turn runs, sends the next when it ends, and steers or stops it on request', async () => {
     const { hosts, calls, saved, last, turn, turns } = setup();
     await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
