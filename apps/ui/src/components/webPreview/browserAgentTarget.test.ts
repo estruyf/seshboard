@@ -23,7 +23,7 @@ vi.mock('../../state/webPreviewStore.ts', () => ({
     }),
   },
 }));
-vi.mock('../../state/browserHistory.ts', () => ({ markAgentOpen: () => {} }));
+vi.mock('../../state/browserHistory.ts', () => ({ markAgentOpen: (id: string) => store.did.push(`${id} marked in the history`) }));
 vi.mock('./webPreviewPages.ts', () => ({ previewPage: (id: string) => (store.live.has(id) ? { contentsId: () => (id === 'agents' ? 7 : 1), draw: () => {}, placed: false } : null) }));
 
 const { browserAgentTarget } = await import('./browserAgentTarget.ts');
@@ -49,7 +49,7 @@ describe('watching the agent’s page', () => {
     // Dropped to save memory.
     store.live.delete('agents');
     expect(await ask({ watch: true })).toMatchObject({ contentsId: 7 });
-    expect(store.did).toEqual(['agents woken']);
+    expect(store.did).toEqual(['agents marked in the history', 'agents woken']);
     // Closed there.
     store.tabs = [tab('yours')];
     expect(await ask({ watch: true })).toEqual({ contentsId: null, url: null });

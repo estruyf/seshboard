@@ -53,10 +53,10 @@ export async function browserAgentTarget(request: BrowserAgentTargetRequest): Pr
     const key = agentKey(sessionId, profileId);
     const own = agentTabs.get(key);
     // The pages it lands on go in the history as the agent's (`markAgentOpen`), marked before the load starts.
-    // A tab that was in another window meanwhile is yours (`BrowserTab.agent`).
+    // A tab you gave another address, or that was in another window meanwhile, is yours (`BrowserTab.agent`).
     if (tabOf(own)?.agent) {
       markAgentOpen(own!);
-      store.navigate(own!, request.open);
+      store.navigate(own!, request.open, { agent: true });
     } else {
       // Never one of yours on that address: another computer may see and use the agent's tab.
       const id = store.openTab(sessionId, request.open, { profileId, agent: true });
@@ -76,6 +76,7 @@ export async function browserAgentTarget(request: BrowserAgentTargetRequest): Pr
   let contentsId = previewPage(tab.id)?.contentsId() ?? null;
   // A page dropped to save memory (`livePages`) comes back when its tab is shown.
   if (contentsId === null && request.watch) {
+    markAgentOpen(tab.id);
     useWebPreview.getState().wakeTab(tab.id);
     contentsId = await contentsOf(tab.id);
   } else if (contentsId === null && request.ensure) {

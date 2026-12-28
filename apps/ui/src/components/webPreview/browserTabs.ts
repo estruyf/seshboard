@@ -49,7 +49,7 @@ export interface BrowserTab {
   profileId: string | null;
   /**
    * The session's agent opened it (`browserAgentTarget.ts`), so another computer may see it (docs/remote-access.md, The
-   * agent's page). Yours once it moves to another window or browser profile: neither takes this along.
+   * agent's page). Yours once you give it another address (`navigate`), or it moves to another window or browser profile.
    */
   agent?: boolean;
   /**
@@ -280,7 +280,7 @@ export function stepTab(state: TabsState, id: string, step: 1 | -1): TabsState {
 export const sameGroup = (a: Pick<BrowserTab, 'pinned'> | undefined, b: Pick<BrowserTab, 'pinned'> | undefined): boolean => !!a && !!b && a.pinned === b.pinned;
 
 /** Changes what a tab shows (its address, title, name, icon, width) without moving it. */
-export function updateTab(state: TabsState, id: string, change: Partial<Pick<BrowserTab, 'url' | 'title' | 'name' | 'favicon' | 'phone' | 'zoom' | 'muted' | 'audible' | 'seq' | 'lastShownAt'>>): TabsState {
+export function updateTab(state: TabsState, id: string, change: Partial<Pick<BrowserTab, 'url' | 'title' | 'name' | 'favicon' | 'phone' | 'zoom' | 'muted' | 'audible' | 'seq' | 'lastShownAt' | 'agent'>>): TabsState {
   let changed = false;
   const tabs = state.tabs.map((t) => {
     if (t.id !== id) return t;

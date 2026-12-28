@@ -30,6 +30,7 @@ describe('the agent’s tab, in the real tabs', () => {
     // It keeps to that tab.
     await ask('s1', { open: 'http://localhost:5173/about' });
     expect(ownerTabs(web(), 's1').map((t) => t.url)).toEqual(['https://portal.example/account', 'http://localhost:5173/about']);
+    expect(await ask('s1', { watch: true })).toMatchObject({ url: 'http://localhost:5173/about' });
   });
 
   it('is never what you get for an address you open yourself, or reopen', async () => {
@@ -58,6 +59,27 @@ describe('the agent’s tab, in the real tabs', () => {
     const switched = web().switchProfile(web().active.get('s1')!, 'work');
     expect(web().tabs.find((t) => t.id === switched)?.agent).toBe(false);
     expect(await ask('s1', { watch: true })).toEqual({ contentsId: null, url: null });
+  });
+
+  it('is yours once you give it an address, and the agent leaves it alone from then on', async () => {
+    await ask('s1', { open: 'http://localhost:5173/' });
+    const tab = web().active.get('s1')!;
+    web().navigate(tab, 'https://bank.example/account');
+    expect(await ask('s1', { watch: true })).toEqual({ contentsId: null, url: null });
+    // Its tools go on where they were.
+    expect(await ask('s1', {})).toMatchObject({ url: 'https://bank.example/account' });
+    await ask('s1', { open: 'http://localhost:5173/next' });
+    expect(ownerTabs(web(), 's1').map((t) => t.url)).toEqual(['https://bank.example/account', 'http://localhost:5173/next']);
+  });
+
+  it('stays the tab in front when the session comes back from a window of its own on the same page', async () => {
+    await ask('s1', { open: 'http://localhost:5173/' });
+    web().handOver('s1', { url: 'http://localhost:5173/', phone: true, seq: 1 });
+    expect(ownerTabs(web(), 's1')).toMatchObject([{ agent: true, phone: true }]);
+    // Somewhere else there: a tab of yours.
+    web().handOver('s1', { url: 'http://localhost:5173/mine', phone: false, seq: 2 });
+    expect(ownerTabs(web(), 's1').map((t) => t.url)).toEqual(['http://localhost:5173/', 'http://localhost:5173/mine']);
+    expect(await ask('s1', { watch: true })).toMatchObject({ url: 'http://localhost:5173/' });
   });
 
   it('gets its page back for someone who watches, behind your tab', async () => {
