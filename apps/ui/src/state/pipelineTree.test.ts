@@ -349,6 +349,7 @@ describe('many sub-sessions, by state', () => {
     expect(parent([row('parent'), ...kids])).toMatchObject({ parent: { open: false, count: 8, summary: '2 need you · 1 working · 2 to review' } });
     expect(parent([row('parent'), ...kids.filter((kid) => kid.id !== 'asks')])).toMatchObject({ parent: { summary: '1 needs you · 1 working · 2 to review' } });
     expect((list([row('parent'), ...kids])[1] as { parent: object }).parent).not.toHaveProperty('summary');
+    expect(parent([row('parent'), ...kids.slice(0, 5), row('pinned-failed', { pinned: true, error: true }, 'parent')])).toMatchObject({ parent: { summary: '2 need you · 1 working · 1 to review' } });
     const quiet = Array.from({ length: 6 }, (_, i) => row(`quiet-${i}`, {}, 'parent'));
     expect(parent([row('parent'), ...quiet])).toMatchObject({ parent: { open: false, count: 6 } });
     expect((parent([row('parent'), ...quiet]) as { parent: object }).parent).not.toHaveProperty('summary');

@@ -429,11 +429,12 @@ export function groupSubSessions(kids: readonly SessionRowData[], steps: Readonl
   return SUB_SESSION_ORDER.map((group) => ({ group, rows: kids.filter((kid) => subSessionGroup(kid) === group) })).filter((g) => g.rows.length > 0);
 }
 
-/** A closed parent's line: "2 need you · 1 working · 6 to review". Empty when nothing in it asks for a look. */
-export function subSessionSummary(groups: readonly { group: SubSessionGroup; rows: readonly SessionRowData[] }[]): string {
-  return groups
-    .flatMap(({ group, rows: { length } }) => (group === 'needs-you' ? [`${length} ${length === 1 ? 'needs' : 'need'} you`] : group === 'working' ? [`${length} working`] : group === 'review' ? [`${length} to review`] : []))
-    .join(' · ');
+/** A closed parent's line: "2 need you · 1 working · 6 to review", pinned ones too. Empty when nothing in it asks for a look. */
+export function subSessionSummary(kids: readonly SessionRowData[]): string {
+  const groups = kids.map((kid) => subSessionGroup({ ...kid, pinned: false }));
+  const count = (group: SubSessionGroup) => groups.filter((g) => g === group).length;
+  const [needsYou, working, review] = [count('needs-you'), count('working'), count('review')];
+  return [needsYou && `${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you`, working && `${working} working`, review && `${review} to review`].filter(Boolean).join(' · ');
 }
 
 /**
@@ -446,7 +447,7 @@ export function sessionPusher(list: SidebarListRow[], children: ReadonlyMap<stri
     const kids = seen.has(data.id) ? [] : (children.get(data.id) ?? []);
     const open = kids.length > 0 && openParents.has(data.id);
     const groups = subGroups ? groupSubSessions(kids, subGroups.steps) : null;
-    const summary = groups && !open ? subSessionSummary(groups) : '';
+    const summary = groups && !open ? subSessionSummary(kids) : '';
     list.push({ kind: 'session', data, archived, ...(kept ? { kept: true } : {}), ...(kids.length ? { parent: { open, count: kids.length, ...(summary ? { summary } : {}) } } : {}), ...(project !== undefined ? { project } : {}) });
     if (!open) return;
     seen.add(data.id);

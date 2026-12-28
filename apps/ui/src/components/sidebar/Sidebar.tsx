@@ -534,8 +534,8 @@ export const SessionRow = memo(function SessionRow({
         <span className="min-w-0 truncate">{childSummary ?? (remote ? tree.count : subSessionsWord(tree.count))} ·</span>
       </span>
     ) : null;
-  // What its sub-sessions ask for also goes before the lines that leave out the count: a question, an orchestrator's.
-  const summary = childSummary ? subCount : null;
+  // Before what the session waits for, at most half the line: the question itself keeps the rest.
+  const summary = childSummary && <span className="flex max-w-1/2 min-w-0">{subCount}</span>;
   const treeInActions = actions.length > 0 && tree !== undefined;
   const buttons = actions.length + (treeInActions ? 1 : 0);
   const chevron = tree && <TreeChevron open={tree.open} count={tree.count} noun={orchestrated ? 'session' : 'step'} className={hideForActions} onToggle={tree.onToggle} />;
@@ -640,7 +640,7 @@ export const SessionRow = memo(function SessionRow({
       style === 'compact' && note ? `Note: ${note}` : null,
       style === 'compact' && !inProject ? projectName : null,
       style === 'compact' ? branch : null,
-      style === 'compact' ? waitingFor : null,
+      style === 'compact' || childSummary ? waitingFor : null,
       childSummary ? `Sub-sessions: ${childSummary}` : null,
       limitText,
       starterCompanion ? `Started by ${starterCompanion.name}. ${starterCompanion.name} follows it.` : null,
@@ -812,7 +812,8 @@ export const SessionRow = memo(function SessionRow({
         ) : waitingFor ? (
           <>
             {summary}
-            <span className="min-w-0 flex-1 truncate font-medium text-warn">{waitingFor}</span>
+            {/* The counts already say it needs you. */}
+            <span className="min-w-0 flex-1 truncate font-medium text-warn">{childSummary ? waitingFor.replace('Needs you · ', '') : waitingFor}</span>
           </>
         ) : runShown ? (
           // Where the pipeline is: "Validate · 3 of 4 · switchboard", or a run row's "Run · Plan · 1 of 4 · switchboard".
@@ -823,7 +824,7 @@ export const SessionRow = memo(function SessionRow({
         ) : orchestrated ? (
           <span className="flex min-w-0 flex-1 items-center gap-1" data-row-orchestrator={orchestrated.workers.length}>
             <OrchestratorIcon size={11} />
-            {summary}
+            {childSummary && subCount}
             <span className="min-w-0 flex-1 truncate">{orchestratorRowLine(orchestrated.workers.length, filtered ? null : projectName)}</span>
           </span>
         ) : limitText ? (
