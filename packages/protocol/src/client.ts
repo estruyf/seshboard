@@ -90,6 +90,7 @@ export * from './browserSearch.ts';
 export * from './computerConstants.ts';
 export * from './computerMine.ts';
 export * from './remoteConstants.ts';
+export * from './remoteTranscript.ts';
 export * from './companionRemoteJobs.ts';
 export { companionChatAccess, type CompanionChatAccess } from './remoteCompanionChat.ts';
 export * from './agentPolicy.ts';

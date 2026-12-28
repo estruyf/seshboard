@@ -889,6 +889,9 @@ const hub: RemoteHub = new RemoteHub({
   watchTranscript: (sessionId, listener) => {
     const set = watchers.get(sessionId) ?? new Set();
     watchers.set(sessionId, set.add(listener));
+    // The whole conversation first, as the engine's watch sends it. Not Coach's: it stands for one too long to send whole,
+    // so the steps have earlier messages to ask for.
+    if (sessionId !== COACH_CHAT) queueMicrotask(() => set.has(listener) && listener({ sessionId, mode: 'replace', messages: transcript(sessionId), error: null }));
     return () => set.delete(listener);
   },
   send: async (sessionId, message, mode, images) => {

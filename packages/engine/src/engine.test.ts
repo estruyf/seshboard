@@ -213,7 +213,6 @@ describe('engine over a MessagePort', () => {
 
   it('never reverts what another computer did not see, also right after a look at the changes (#551)', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'seshboard-there-'));
-    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: repo });
     git('init', '-q');
     writeFileSync(join(repo, 'a.txt'), 'one\n');
@@ -224,6 +223,8 @@ describe('engine over a MessagePort', () => {
     const trashScopes: TrashScope[] = [];
     const host = connect({ trashed, trashScopes, remote: testRemote(), path: process.env.PATH, source: () => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] }) });
     const mine = connect({ remote: testRemote() });
+    // After both engines closed, which use it: Windows keeps a folder that is in use.
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
     await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
     await until(async () => (await host.client.call('sessions.list', {})).sessions.length === 1, WAIT);
     const { id } = await pairEngines(host, mine);

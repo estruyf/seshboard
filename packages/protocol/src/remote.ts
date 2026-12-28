@@ -566,6 +566,8 @@ export const RemoteTranscriptUpdate = z.object({
   sessionId: z.string(),
   mode: z.enum(['append', 'replace']),
   messages: z.array(RemoteMessage),
+  /** On a `replace` that was too long to send whole: it has the newest messages, and `transcript.get` the ones before. */
+  hasMore: z.boolean().optional(),
 });
 export type RemoteTranscriptUpdate = z.infer<typeof RemoteTranscriptUpdate>;
 

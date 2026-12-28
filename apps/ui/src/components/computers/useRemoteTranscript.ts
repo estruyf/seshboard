@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Contract, RemoteMessage, RpcClient } from '@seshboard/protocol/client';
+import { appendMessages, applyUpdate, NO_CONVERSATION, readOn, withEarlier, withNewest, type Contract, type RemoteConversation, type RemoteMessage, type RpcClient } from '@seshboard/protocol/client';
 import { callComputer, onComputerEvent } from './callComputer.ts';
-import { applyUpdate, appendMessages, prependMessages } from './computerSessions.ts';
+import { forgetTranscript, keepTranscript, keptTranscript } from './keptTranscripts.ts';
 
 /** How many messages a read asks for at a time, as the remote session's page does. */
 const PAGE = 100;
 
 export interface RemoteTranscriptState {
+  /** `loading`: what `messages` has is what this window kept, until that computer sends it as it is now. */
   status: 'idle' | 'loading' | 'ready' | 'error';
   messages: RemoteMessage[];
   /** Older messages wait on that computer: `loadEarlier` reads the page before the first one here. */
@@ -17,20 +18,20 @@ export interface RemoteTranscriptState {
 }
 
 /**
- * Watches a session on a paired computer, as its page does (`RemoteSessionView`): the last page first, then
+ * Watches a session on a paired computer, as its page does (`RemoteSessionView`): what this window kept, the last page, then
  * `transcript.updated` over the paired channel. That computer watches one session per connection, so a page of another
  * of its sessions open here takes the watch: each change of the session's `updatedAt` (from its session list) also
  * reads what came after the last message here, so the conversation stays live either way. Nothing while `ref` is null.
  */
 export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { computerId: string; sessionId: string } | null, updatedAt: number | null, watch = true): RemoteTranscriptState {
-  const [messages, setMessages] = useState<RemoteMessage[]>([]);
-  const [hasMore, setHasMore] = useState(false);
+  const [conversation, setConversation] = useState(NO_CONVERSATION);
+  const { messages, hasMore } = conversation;
   const [status, setStatus] = useState<RemoteTranscriptState['status']>('idle');
   const [error, setError] = useState<RemoteTranscriptState['error']>(null);
   const computerId = ref?.computerId ?? null;
   const sessionId = ref?.sessionId ?? null;
-  const latest = useRef<RemoteMessage[]>([]);
-  latest.current = messages;
+  const latest = useRef<RemoteConversation>(conversation);
+  latest.current = conversation;
 
   useEffect(() => {
     if (!client || !computerId || !sessionId) {
@@ -38,22 +39,39 @@ export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { c
       return;
     }
     let current = true;
-    setMessages([]);
-    setHasMore(false);
+    /** A `replace` came: a page landing after it was read earlier, and may miss what came since. */
+    let replaced = false;
+    /** That computer sent it, so it is worth keeping. */
+    let loaded = false;
+    setConversation(keptTranscript(computerId, sessionId) ?? NO_CONVERSATION);
     setError(null);
     setStatus('loading');
+    const arrived = () => {
+      loaded = true;
+      setError(null);
+      setStatus('ready');
+    };
     const off = onComputerEvent(client, computerId, 'transcript.updated', (update) => {
-      if (current && update.sessionId === sessionId) setMessages((m) => applyUpdate(m, update));
+      if (!current || update.sessionId !== sessionId) return;
+      if (update.mode === 'replace') {
+        replaced = true;
+        arrived();
+      }
+      setConversation((c) => applyUpdate(c, update));
     });
     void callComputer(client, computerId, 'transcript.get', { sessionId, limit: PAGE }).then(
       (page) => {
         if (!current) return;
-        setMessages(page.messages);
-        setHasMore(page.hasMore);
-        setStatus('ready');
+        arrived();
+        if (!replaced) setConversation((c) => withNewest(c, page));
       },
       (e: Error & { code?: string }) => {
         if (!current) return;
+        // Not shared with this computer any more: what this window kept goes too.
+        if (e.code === 'NOT_FOUND' || e.code === 'FORBIDDEN') {
+          forgetTranscript(computerId, sessionId);
+          setConversation(NO_CONVERSATION);
+        } else if (replaced) return;
         setError({ ...(e.code ? { code: e.code } : {}), message: e.message });
         setStatus('error');
       },
@@ -63,6 +81,7 @@ export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { c
     return () => {
       current = false;
       off();
+      if (loaded) keepTranscript(computerId, sessionId, latest.current);
       if (watch) void callComputer(client, computerId, 'transcript.unwatch', { sessionId }).catch(() => {});
     };
   }, [client, computerId, sessionId, watch]);
@@ -70,17 +89,15 @@ export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { c
   // What came since the last message here, each time its session list says it changed.
   useEffect(() => {
     if (!client || !computerId || !sessionId || status !== 'ready' || updatedAt === null) return;
-    const last = latest.current.at(-1);
+    const last = latest.current.messages.at(-1);
     let current = true;
-    void callComputer(client, computerId, 'transcript.get', { sessionId, limit: PAGE, ...(last ? { after: last.uuid } : {}) }).then(
-      (page) => {
-        if (!current) return;
-        // `reset`: the message it resumed from is gone (a rewind or compaction): the page is the conversation's end.
-        setMessages((m) => (page.reset || !last ? page.messages : appendMessages(m, page.messages)));
-        if (page.reset) setHasMore(page.hasMore);
-      },
-      () => {},
-    );
+    const get = (after?: string) => callComputer(client, computerId, 'transcript.get', { sessionId, limit: PAGE, ...(after ? { after } : {}) });
+    const land = (page: Awaited<ReturnType<typeof get>>) => {
+      // `reset`: the message it resumed from is gone (a rewind or compaction): the page is the conversation's end.
+      if (current) setConversation((c) => (page.reset || !last ? page : { ...c, messages: appendMessages(c.messages, page.messages) }));
+      return current;
+    };
+    void (last ? readOn(get, last.uuid, land) : get().then(land)).catch(() => {});
     return () => {
       current = false;
     };
@@ -88,12 +105,11 @@ export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { c
   }, [updatedAt]);
 
   const loadEarlier = useCallback(() => {
-    const first = latest.current[0];
+    const first = latest.current.messages[0];
     if (!client || !computerId || !sessionId || !first) return;
     void callComputer(client, computerId, 'transcript.get', { sessionId, before: first.uuid, limit: PAGE }).then(
       (page) => {
-        setMessages((m) => prependMessages(m, page.messages));
-        setHasMore(page.hasMore);
+        setConversation((c) => withEarlier(c, first.uuid, page));
       },
       () => {},
     );
