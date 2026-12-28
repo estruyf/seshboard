@@ -966,7 +966,12 @@ export async function runSideButtonsStep(win: BrowserWindow, deps: BrowserSmokeD
   await stay();
   if (!(await js(front('web')))) return 'a page that made up a press of the back button moved the app';
   await pressSide(page, 'back');
-  if (!(await waitInPage(win, front('changes'), 3_000))) return 'the back button in a page with nowhere to go did not bring Changes back';
+  if (!(await waitInPage(win, front('changes'), 3_000))) {
+    // Seen once in some thirty runs: say who had the press.
+    const waits = await page.executeJavaScriptInIsolatedWorld(1999, [{ code: 'typeof window.__seshboardSide' }]);
+    const app = await js(`JSON.stringify({ over: document.querySelector('[aria-modal="true"], [role="menu"], [data-popover]')?.outerHTML.slice(0, 200) ?? null, rail: [...document.querySelectorAll('${S} [data-rail-tool]')].map((tool) => tool.dataset.railTool + ' ' + tool.dataset.railState) })`);
+    return `the back button in a page with nowhere to go did not bring Changes back (${page.getTitle()}, can go back: ${page.navigationHistory.canGoBack()}, listener: ${waits}, app: ${app})`;
+  }
   await pressSide(win.webContents, 'back');
   if (!(await waitInPage(win, none, 3_000))) return 'the back button did not close Changes';
   await pressSide(win.webContents, 'forward');
