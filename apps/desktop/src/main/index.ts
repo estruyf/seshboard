@@ -59,7 +59,7 @@ import { installWebPreviewGuards } from './webPreview.ts';
 import { runWebPreviewStep } from './webPreviewSmoke.ts';
 import { installBrowserAgent } from './browserAgent.ts';
 import { runSessionBlockedStep } from './blockedSmoke.ts';
-import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrowserScriptsStep, runBrowserServerStep, type BlockedSmokeDeps } from './browserAgentSmoke.ts';
+import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrowserFullScreenStep, runBrowserScriptsStep, runBrowserServerStep, type BlockedSmokeDeps } from './browserAgentSmoke.ts';
 import { runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
@@ -8201,13 +8201,18 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   // 3d. Someone else's session, sent a message from here, is mine: it stays when the computer goes back to Mine.
   const theirs = `[...document.querySelectorAll(${JSON.stringify(row)})].find((r) => r.innerText.includes('Explain the tile renderer'))`;
   // An old session, and the list is virtualised: with more sessions above it, as late in a full run, it has to be scrolled to.
-  await js("document.querySelector('[data-session-list]').scrollTop = 0");
-  for (let i = 0; i < 12 && !(await js(`Boolean(${theirs})`)); i++) {
-    await js("document.querySelector('[data-session-list]').scrollTop += 200");
-    await settle(win);
-  }
+  /** Finds the row and runs `act` on it in one go: the list moves it as it is read, sent to and added. */
+  const onTheirs = async (act: string) => {
+    for (let i = 0; i < 24; i++) {
+      if (await js(`(() => { const row = ${theirs}; if (row) { ${act} } return Boolean(row); })()`)) return;
+      await js("(() => { const list = document.querySelector('[data-session-list]'); const end = list.scrollTop + list.clientHeight >= list.scrollHeight - 1; list.scrollTop = end ? 0 : list.scrollTop + 200; })()");
+      await settle(win);
+    }
+    throw new Error('“Explain the tile renderer” is not in the sidebar');
+  };
+  await onTheirs('');
   if (!(await waitInPage(win, `Boolean(${theirs}?.querySelector('[data-row-started-by="other"]'))`, 5_000))) return 'the other computer’s own session does not say who started it';
-  await js(`${theirs}.click()`);
+  await onTheirs('row.click();');
   if (!(await waitInPage(win, "document.querySelector('[data-remote-composer] [data-computer-composer]') && !document.querySelector('[data-remote-composer] [data-computer-composer]').disabled", 5_000))) return 'someone else’s session on the other computer has no message box';
   // Seshboard there stopped its agent: the card says where to turn the setting on, and has no switch for it here.
   const stopped = "document.querySelector('[data-blocked-card=\"scripts-off\"][data-blocked-state=\"open\"]')";
@@ -8217,9 +8222,26 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, "document.querySelector('[data-computer-send]') && !document.querySelector('[data-computer-send]').disabled", 3_000))) return 'Send stayed disabled in someone else’s session';
   await click('[data-computer-send]');
   if (!(await waitInPage(win, `${theirs}?.querySelector('[data-row-started-by]')?.dataset.rowStartedBy === 'me' && ${theirs}.querySelector('[data-row-started-by]').innerText === 'Me'`, 5_000))) return 'sending a message did not make someone else’s session mine (Me)';
+  // Left for a session here and opened again, it shows what this window kept at once: the message just sent, which the
+  // made-up computer doesn't have in its conversation. What that computer sends takes its place, with no message twice.
+  if (smokeSessionId) {
+    const talk = "document.querySelector('[data-remote-session] [data-transcript]')";
+    const sent = `Boolean(${talk}?.innerText.includes('what does the tile renderer cache?'))`;
+    if (!(await waitInPage(win, sent, 5_000))) return 'the message sent to the other computer does not show in its conversation';
+    openSession(smokeSessionId);
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-session]')", 5_000))) return 'a session here did not open over the remote one';
+    await js(`window.__kept = { sent: false, loading: false }; window.__keptWatch = new MutationObserver(() => { window.__kept.sent ||= ${sent}; window.__kept.loading ||= Boolean(document.querySelector('[data-remote-loading]')); }); window.__keptWatch.observe(document.body, { childList: true, subtree: true }); true`);
+    await onTheirs('row.click();');
+    const answered = await waitInPage(win, `window.__kept.sent && Boolean(${talk}?.querySelector('[data-message-key]')) && !${sent}`, 5_000);
+    const kept = (await js('window.__keptWatch.disconnect(); window.__kept')) as { sent: boolean; loading: boolean };
+    if (kept.loading || !kept.sent) return 'a remote session opened again loads its conversation instead of showing what this window kept';
+    if (!answered) return 'a remote session opened again does not take what the other computer sends';
+    const keys = (await js(`[...${talk}.querySelectorAll('[data-message-key]')].map((el) => el.dataset.messageKey)`)) as string[];
+    if (new Set(keys).size !== keys.length) return 'a remote session opened again shows a message twice';
+  }
   // Remove from my sessions, then Add to my sessions, from its menu: it says who started it again, then Me.
   const theirsMenu = async (entry: string) => {
-    await js(`(() => { const row = ${theirs}; const r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 })); })()`);
+    await onTheirs("const r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 }));");
     if (!(await waitInPage(win, `document.querySelector('[role=menu] ${entry}')`, 3_000))) return false;
     await click(`[role=menu] ${entry}`);
     return true;
@@ -16473,14 +16495,18 @@ async function runActivityPageStep(win: BrowserWindow): Promise<string> {
   if ((await selected()) !== today) return `it did not open on today, but on ${await selected()}`;
   if (!(await js(`document.querySelector('${view} [data-activity-later]').disabled`))) return 'a later week can be picked from today';
 
+  // The demo's sessions are hours old and the first commits two hours: just after midnight on a Monday they are in last week.
+  const monday = new Date();
+  monday.setHours(0, 0, 0, 0);
+  const demoWeek = Boolean(process.env.SESHBOARD_SMOKE_DEMO) && !(monday.getDay() === 1 && Date.now() - monday.getTime() < 3 * 3_600_000);
   // The transcripts' first read may still be going: wait for a day with sessions.
   const busiest = `[...document.querySelectorAll('${view} [data-activity-day]')].filter((d) => Number(d.dataset.activityDayCount) > 0).sort((a, b) => b.dataset.activityDayCount - a.dataset.activityDayCount)[0]`;
-  if (!(await waitInPage(win, `!!${busiest}`, 15_000))) return process.env.SESHBOARD_SMOKE_DEMO ? 'no day in the strip has sessions' : 'ok: no sessions this week to show';
+  if (!(await waitInPage(win, `!!${busiest}`, 15_000))) return demoWeek ? 'no day in the strip has sessions' : 'ok: no sessions this week to show';
   // A day's bar is its activity score, stacked from the time worked up, with a typical-day line and a legend.
   if (!(await waitInPage(win, `Number(${busiest}.dataset.activityDayScore) > 0 && !!${busiest}.querySelector('[data-activity-bar-part="time"]')`, 5_000))) return `the busiest day has no score bar: ${await js(`${busiest}.dataset.activityDayScore`)}`;
   if (!(await js(`!!document.querySelector('${view} [data-activity-typical]') && !!document.querySelector('${view} [data-activity-legend]')`))) return 'the strip has no typical-day line or legend';
   // The demo's sessions made commits this week (screenshot-demo.ts), so a bar has its Shipped part.
-  if (process.env.SESHBOARD_SMOKE_DEMO && !(await waitInPage(win, `!!document.querySelector('${view} [data-activity-bar-part="shipped"]')`, 5_000))) return 'no bar in the strip has a Shipped part, though the demo has commits';
+  if (demoWeek && !(await waitInPage(win, `!!document.querySelector('${view} [data-activity-bar-part="shipped"]')`, 5_000))) return 'no bar in the strip has a Shipped part, though the demo has commits';
   if (!(await js(`JSON.parse(${busiest}.dataset.tooltipRows ?? '[]').some((row) => row.label === 'Claude working') && ${busiest}.dataset.tooltipMeta.endsWith('a typical day')`))) return `the busiest day's tooltip has no breakdown: ${await js(`${busiest}.dataset.tooltip`)}`;
   await js(`${busiest}.click()`);
   const list = `${view} [data-activity-list]`;
@@ -22842,6 +22868,9 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser server: runs as this app, lists its tools, and says when it has no session', () => runBrowserServerStep(browserMcpServer()));
   await step('browser control: open, snapshot, type, click, screenshot and console on a local page, in the session’s own tab', () =>
     runBrowserAgentStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
+  );
+  await step('browser full screen: only a page on screen keeps it, and a tool that reads never gives it', () =>
+    runBrowserFullScreenStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
   );
   await step('browser files: open an HTML file by its path, its script beside it runs, a file above its folder is refused', () =>
     runBrowserFileStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }, app.getPath('userData')),
