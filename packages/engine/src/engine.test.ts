@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
@@ -88,6 +89,8 @@ const asDomPort = (port: MessagePort) => port as unknown as DomLikePort;
 
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
+/** Removes a folder that two engines used. Windows can hold it a moment longer, also after they closed: not at once, and no reason to fail. */
+const removeLater = (dir: string) => void rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
 
 function connect(extra: { worktreeFactsWaitMs?: number; fitModelsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; remote?: EngineOptions['remote']; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot']; spawnPty?: EngineOptions['spawnPty']; browser?: EngineOptions['browser'] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
@@ -224,8 +227,8 @@ describe('engine over a MessagePort', () => {
     const trashScopes: TrashScope[] = [];
     const host = connect({ trashed, trashScopes, remote: testRemote(), path: process.env.PATH, source: () => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] }) });
     const mine = connect({ remote: testRemote() });
-    // After both engines closed, which use it: Windows keeps a folder that is in use.
-    cleanups.push(() => rmSync(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+    // After both engines closed, which use it.
+    cleanups.push(() => removeLater(repo));
     await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
     await until(async () => (await host.client.call('sessions.list', {})).sessions.length === 1, WAIT);
     const { id } = await pairEngines(host, mine);
@@ -258,7 +261,7 @@ describe('engine over a MessagePort', () => {
 
   it('lists and searches a session’s folder for another computer, without what git ignores or what holds secrets (#551)', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'seshboard-there-'));
-    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    cleanups.push(() => removeLater(repo));
     execFileSync('git', ['init', '-q'], { cwd: repo });
     writeFileSync(join(repo, '.gitignore'), 'made.txt\n');
     writeFileSync(join(repo, 'made.txt'), 'needle\n');
