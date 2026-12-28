@@ -22,6 +22,7 @@ export { MAX_SIDE_QUESTION_LENGTH, threadTitle } from './sideQuestionConstants.t
 export { AUTO_MODEL, AUTO_TIERS, tierLabel, type AutoTier } from './autoModel.ts';
 export type { CatchUp, CatchUpNeedKind, CatchUpTests } from './catchUp.ts';
 export * from './remoteConstants.ts';
+export * from './remoteTranscript.ts';
 export * from './companionRemoteJobs.ts';
 export { companionChatAccess, type CompanionChatAccess } from './remoteCompanionChat.ts';
 export { branchOfBase, isBranchBase, type BranchBase, type WorktreeBase } from './worktreeBase.ts';

@@ -1,26 +1,9 @@
-import type { RemoteMessage, RemoteTranscriptUpdate, StreamDelta } from '@seshboard/protocol/remote-client';
+import type { RemoteMessage, StreamDelta } from '@seshboard/protocol/remote-client';
 
 /**
- * A session's conversation on the phone, kept as a list of messages by uuid. Pure functions, so the merging is easy
- * to check: pages from `transcript.get`, live updates from `transcript.updated`, and what Claude is writing now.
+ * What the phone shows of a session's conversation, and what Claude is writing now. Pure functions; pages and live
+ * updates are merged in `packages/protocol/src/remoteTranscript.ts`.
  */
-
-/** Adds `incoming` after `current`, keeping each message once (the newer copy wins). */
-export function appendMessages(current: readonly RemoteMessage[], incoming: readonly RemoteMessage[]): RemoteMessage[] {
-  if (!incoming.length) return current as RemoteMessage[];
-  const fresh = new Map(incoming.map((m) => [m.uuid, m]));
-  return [...current.filter((m) => !fresh.has(m.uuid)), ...incoming];
-}
-
-/** An older page goes in front. */
-export function prependMessages(current: readonly RemoteMessage[], older: readonly RemoteMessage[]): RemoteMessage[] {
-  const known = new Set(current.map((m) => m.uuid));
-  return [...older.filter((m) => !known.has(m.uuid)), ...current];
-}
-
-export function applyUpdate(current: readonly RemoteMessage[], update: RemoteTranscriptUpdate): RemoteMessage[] {
-  return update.mode === 'replace' ? [...update.messages] : appendMessages(current, update.messages);
-}
 
 /** What Claude is writing right now, from `session.stream`. */
 export interface Streaming {
