@@ -288,19 +288,25 @@ export async function runAndSendOutput(client: EngineClient, sessionId: string, 
  * Resolves once the terminal has exited (or is gone), or after `timeoutMs`. Restart on a running action
  * stops it first, and the engine only restarts a terminal that has exited.
  */
-export function waitForExit(id: string, timeoutMs: number): Promise<boolean> {
-  const exited = () => {
-    const t = useTerminals.getState().terminals.get(id);
+export const waitForExit = (id: string, timeoutMs: number): Promise<boolean> =>
+  waitForTerminals((terminals) => {
+    const t = terminals.get(id);
     return !t || t.exitCode !== null;
-  };
-  if (exited()) return Promise.resolve(true);
+  }, timeoutMs);
+
+/** Resolves once the terminal is listed. One just started on another computer can come after the answer that names it. */
+export const waitForListed = (id: string, timeoutMs: number): Promise<boolean> => waitForTerminals((terminals) => terminals.has(id), timeoutMs);
+
+function waitForTerminals(holds: (terminals: ReadonlyMap<string, TerminalInfo>) => boolean, timeoutMs: number): Promise<boolean> {
+  const done = () => holds(useTerminals.getState().terminals);
+  if (done()) return Promise.resolve(true);
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       off();
       resolve(false);
     }, timeoutMs);
     const off = useTerminals.subscribe(() => {
-      if (!exited()) return;
+      if (!done()) return;
       clearTimeout(timer);
       off();
       resolve(true);

@@ -4,7 +4,7 @@ import { REMOTE_FEATURE_TERMINALS, type TerminalInfo } from '@seshboard/protocol
 vi.hoisted(() => vi.stubGlobal('window', { addEventListener: () => {} }));
 vi.mock('../engine/useEngine.ts', () => ({ useEngineConnection: () => ({ status: 'connecting' }) }));
 
-const { followTerminalsThere, forgetRefused, openTerminal, restartTerminal, terminalOwnerThere, typedElsewhere, useTerminals } = await import('./terminalsStore.ts');
+const { followTerminalsThere, forgetRefused, openTerminal, restartTerminal, terminalOwnerThere, typedElsewhere, useTerminals, waitForExit, waitForListed } = await import('./terminalsStore.ts');
 const { useComputers } = await import('./computersStore.ts');
 
 const terminal = (id: string, sessionId: string, exitCode: number | null = null) => ({ id, sessionId, kind: 'shell', title: 'zsh', cwd: '/w', pid: 1, cols: 80, rows: 24, exitCode, startedAt: 5 }) as TerminalInfo;
@@ -12,6 +12,21 @@ const HERE = terminal('t1', 's1');
 const THERE = terminal('remote:pc:t1', 'remote:pc:s1');
 const OTHER = terminal('remote:mac:t1', 'remote:mac:s1');
 const ids = () => [...useTerminals.getState().terminals.keys()].sort();
+
+describe('waiting for a terminal', () => {
+  it('that was just started on another computer lasts until it is listed', async () => {
+    const id = 'remote:pc:new';
+    useTerminals.setState({ terminals: new Map() });
+    expect(await waitForListed(id, 5)).toBe(false);
+    const listed = waitForListed(id, 5_000);
+    const info = { id, sessionId: 'remote:pc:s1', exitCode: null } as TerminalInfo;
+    useTerminals.setState({ terminals: new Map([[id, info]]) });
+    expect(await listed).toBe(true);
+    const ended = waitForExit(id, 5_000);
+    useTerminals.setState({ terminals: new Map([[id, { ...info, exitCode: 0 }]]) });
+    expect(await ended).toBe(true);
+  });
+});
 
 describe('the terminals of other computers in the store', () => {
   beforeEach(() => {

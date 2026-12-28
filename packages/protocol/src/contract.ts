@@ -52,7 +52,7 @@ import { PlanHistory, UsageBreakdown, UsageGroup, UsagePeriod, UsageScan, UsageS
 import { ActionRunResult, ActionSuggestion, ListedAction, ProjectAction } from './actions.ts';
 import { CanvasListed, CanvasLogLine, CanvasSettings, MyCanvas } from './canvases.ts';
 import { CANVAS_ID } from './canvasPrefs.ts';
-import { ChangesBase, CheckLog, ChecksFinished, DiffImage, GithubStarStatus, GitChanges, GitSyncAction, PrChecks, PrDraft, PrProgress, WorktreeStatus } from './git.ts';
+import { ChangesBase, CheckLog, ChecksFinished, DiffImage, GithubStarStatus, GitChanges, GitSyncAction, PrChecks, PrDraft, PrProgress, SeenCheckout, WorktreeStatus } from './git.ts';
 import { Capabilities } from './capabilities.ts';
 import { WorktreeCleanupChange, WorktreeCleanupPreview, WorktreeCleanupRun, WorktreeCleanupState } from './worktreeCleanupSchema.ts';
 import { WorktreeFacts, WorktreeList, WorktreePullRequest, WorktreeRemoveItem, WorktreeRemoveResult, WorktreeSize } from './worktrees.ts';
@@ -1513,9 +1513,9 @@ export const contract = {
     /**
      * Fetches, pulls or pushes the branch checked out at `cwd`, in a terminal tab of the session so you can see the
      * result. A branch without an upstream is pushed with `-u`. Pull is refused (SESSION_BUSY) while Claude is working
-     * in this checkout. Pull requests go through `git.prCreate`.
+     * in this checkout. Pull requests go through `git.prCreate`. With `seen`, CHANGED when that isn't the checkout any more.
      */
-    'git.sync': { params: z.object({ sessionId: SessionId, cwd: AbsolutePath, action: GitSyncAction }), result: z.object({ terminalId: z.string() }) },
+    'git.sync': { params: z.object({ sessionId: SessionId, cwd: AbsolutePath, action: GitSyncAction, seen: SeenCheckout.optional() }), result: z.object({ terminalId: z.string() }) },
     /**
      * Fetches, or pulls the upstream into the branch checked out at `cwd`, without a session or terminal
      * (New session), and returns where the checkout stands afterwards. The pull only fast-forwards
@@ -1526,8 +1526,9 @@ export const contract = {
      * Commits with your message, in a terminal tab of the session so hooks and their output stay
      * visible. Commits what is staged; with nothing staged, every change (new files too) is staged
      * first. Refused (SESSION_BUSY) while Claude is working in this checkout, and NOTHING_TO_COMMIT on a clean one.
+     * With `staged` true it never stages anything. `seen` as for `git.sync`.
      */
-    'git.commit': { params: z.object({ sessionId: SessionId, cwd: AbsolutePath, message: z.string().trim().min(1).max(20_000) }), result: z.object({ terminalId: z.string() }) },
+    'git.commit': { params: z.object({ sessionId: SessionId, cwd: AbsolutePath, message: z.string().trim().min(1).max(20_000), staged: z.boolean().optional(), seen: SeenCheckout.optional() }), result: z.object({ terminalId: z.string() }) },
     /**
      * A commit message for what `git.commit` would commit now, written by Haiku on the session's profile from the
      * change alone (files, stat and a capped patch, plus recent subjects for the style), never the conversation, so it
@@ -1555,6 +1556,7 @@ export const contract = {
       params: z.object({
         jobId: z.string().min(1).max(100),
         cwd: AbsolutePath,
+        seen: SeenCheckout.optional(),
         title: z.string().trim().min(1).max(1_000),
         // Longer than GitHub takes, so the engine can say BODY_TOO_LONG rather than INVALID_PARAMS.
         body: z.string().max(2_000_000),

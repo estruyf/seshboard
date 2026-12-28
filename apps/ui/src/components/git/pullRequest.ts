@@ -1,4 +1,5 @@
 import { PR_BODY_LIMIT, type PrDraft, type PrError, type PrTemplate } from '@seshboard/protocol/client';
+import { lostAnswer } from './gitCalls.ts';
 
 /** Where the description started from: a template, the commit list, or nothing. */
 export type DescriptionSource = { kind: 'template'; path: string } | { kind: 'commits' } | { kind: 'empty' };
@@ -73,14 +74,16 @@ export interface PrNotice {
   actions: NoticeAction[];
 }
 
-/** What the dialog says about a failure, and what it offers to do next. */
-export function noticeFor(error: PrError, branch: string): PrNotice {
+/** What the dialog says about a failure, and what it offers to do next. `computer`: the other computer it runs on. */
+export function noticeFor(error: PrError, branch: string, computer?: string): PrNotice {
+  const on = computer ? ` on ${computer}` : '';
+  if (error === NO_ANSWER) return { tone: 'warn', title: 'No answer came.', detail: error.message, actions: [] };
   const output: NoticeAction[] = error.output ? ['output'] : [];
   switch (error.code) {
     case 'GH_MISSING':
-      return { tone: 'warn', title: "GitHub CLI isn't installed.", detail: 'Seshboard uses gh to create the pull request.', actions: ['install', 'web'] };
+      return { tone: 'warn', title: `GitHub CLI isn't installed${on}.`, detail: 'Seshboard uses gh to create the pull request.', actions: ['install', 'web'] };
     case 'GH_AUTH':
-      return { tone: 'warn', title: 'Not signed in to GitHub.', detail: 'Sign in once in a terminal; Seshboard picks it up.', actions: ['sign-in'] };
+      return { tone: 'warn', title: `Not signed in to GitHub${on}.`, detail: 'Sign in once in a terminal; Seshboard picks it up.', actions: ['sign-in'] };
     case 'PUSH_REJECTED':
       return { tone: 'error', title: 'Push rejected.', detail: error.message, actions: ['pull', ...output] };
     case 'PR_EXISTS':
@@ -104,6 +107,15 @@ export function draftProblem(draft: PrDraft): PrError | null {
   if (draft.gh.signedIn === false) return { code: 'GH_AUTH', message: 'Not signed in to GitHub.', output: null, pr: null };
   return null;
 }
+
+/** Create was asked, and no answer came: it may be made all the same. */
+export const NO_ANSWER: PrError = { code: 'UNKNOWN', message: 'The pull request may still be made. Look on GitHub before you try again.', output: null, pr: null };
+/** Nothing says how a pull request went once the connection to where it is made is gone. */
+export const droppedError = (connected: boolean, creating: boolean): PrError | null => (connected || !creating ? null : NO_ANSWER);
+/** The page to open now it is done: only when you asked for it (`web`), so another computer never opens one by itself. */
+export const pageAsked = (web: boolean, compareUrl: string | null): string | null => (web ? compareUrl : null);
+/** What to say when Create itself failed. */
+export const createError = (error: unknown): PrError => (lostAnswer(error) ? NO_ANSWER : { code: 'UNKNOWN', message: error instanceof Error ? error.message : String(error), output: null, pr: null });
 
 /** What you wrote in the dialog, kept when it closes without creating (Cancel, signing in, pulling first). */
 export interface SavedDraft {

@@ -40,6 +40,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **Use the terminal of a session on another computer.** With **Full access** there, the session's terminals show here in the same panel, under ⌘J and in the rail of tools. Open a new shell in the session's folder, type, and run or stop what is there. A `localhost` address it prints opens here. If the connection drops, the terminal keeps running there and comes back by itself. Full access lets this computer run any command there as you, so give it only to your own computers. Both computers need this version.
 - **Review the changes of a session on another computer.** Changes there is now the same panel as here. Comment on lines and put the comments in the session's message box. With **Full access** there, also stage and revert files. New files you revert go to the Trash on that computer. Commit takes what is staged, or everything when nothing is. Both computers need this version.
 - **Browse the files of a session on another computer.** With **Full access** there, Files shows the session's folder here: open a file, search in all of them, or go to one by name with Quick open. Put a file or lines of it in your message. You can read files, not edit them, and files that usually hold secrets are left out. Both computers need this version.
+- **Pull, push and create a pull request for a session on another computer.** With **Full access** there, the git button works in its header here: commit, pull, push, create a pull request, and follow its checks. Git and GitHub run on that computer, with its logins. If checks fail, put their logs in the session's message box for Claude to fix. Both computers need this version.
 
 ### Changed
 
@@ -57,6 +58,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **The git button and Create pull request only push the branch they show.** When another branch was checked out meanwhile, that one was pushed. Now nothing happens, and you see which branch it is on.
 - **⌘⌥F puts the keyboard in the search field at once.** When Files was closed or showed a file, Search in files opened without it, and you had to click the field first.
 - **A page in the browser no longer goes full screen while its panel is hidden.** It leaves full screen when you go to another view, and an agent that reads a page no longer counts as a click in it.
 - **A slow regular expression in Search in files no longer freezes Seshboard.** The search stops and asks for a simpler pattern.

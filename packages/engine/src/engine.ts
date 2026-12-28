@@ -158,7 +158,7 @@ import { currentGithubName, findCheckout, githubPage, githubRepo, githubRepos } 
 import { ChecksWatcher, readCheckLogs, readChecks } from './git/prChecks.ts';
 import { createPullRequest, defaultGh, draftRefusal, firstUsefulLine, ghStatus, parseRemoteUrl, PrFailure, prOf, readPrDraft, runGh } from './git/pullRequest.ts';
 import { githubStarStatus, StarFailure, starSeshboard } from './git/githubStar.ts';
-import { baseBranch, checkoutFacts, checkoutRoot, commitAll, DivergedError, fileDiff, git, listBranches, listChanges, listRemoteBranches, removeWorktree, revert, setProjectDefaultBranch, stage, stageForCommit, switchBranch, syncCommand, topLevel, updateCheckout, worktreeStatus } from './git/gitChanges.ts';
+import { baseBranch, checkoutFacts, checkoutRoot, checkSeen, commitAll, DivergedError, fileDiff, git, listBranches, listChanges, listRemoteBranches, removeWorktree, revert, setProjectDefaultBranch, nothingToCommit, stage, stageForCommit, switchBranch, syncCommand, topLevel, updateCheckout, worktreeStatus } from './git/gitChanges.ts';
 import { diffImages } from './git/diffImages.ts';
 import { deleteBranches, fetchAllRemotes, listBranchOverview } from './git/branches.ts';
 import { WorktreeFactsRunner } from './git/worktreeFacts.ts';
@@ -1349,6 +1349,11 @@ export function createEngine(options: EngineOptions): Engine {
   providerUpdates = providerChecks;
   providerChecks.sync();
   const files = new FileIndex();
+  /** Files may have changed in `path`: its checkout is looked at again, and its files are listed again when asked for. */
+  const filesChanged = (path: string) => {
+    gitStatus.touch(path);
+    files.forget(path);
+  };
   // The Files panel's own, with ignored files: nothing that reaches an agent or another device reads it.
   const fileTrees = new TreeListings();
   /** The search running for each `searchId` (one per window), so a newer one can cancel it. */
@@ -3047,6 +3052,7 @@ export function createEngine(options: EngineOptions): Engine {
   };
   touchGit = (id) => {
     const cwd = sessionCwd(id);
+    // Not `filesChanged`: this comes with every line a session writes, and listing a big folder again takes seconds.
     if (cwd) gitStatus.touch(cwd);
   };
   const catchUpStore = new CatchUpStore(cache.db);
@@ -3100,7 +3106,7 @@ export function createEngine(options: EngineOptions): Engine {
       terminalWaiters.delete(info.id);
       signInEnded(info);
       // A command run there (a commit, a pull, a switch) may have changed the checkout.
-      gitStatus.touch(info.cwd);
+      filesChanged(info.cwd);
     },
     log,
   });
@@ -4343,13 +4349,13 @@ export function createEngine(options: EngineOptions): Engine {
   });
   memoryWatcher.watch(null, [memory.personal().dir]);
 
-  /** What belongs to a session on another computer never runs here, as in `terminal.run`. */
-  const refuseThere = (sessionId: string) => {
-    if (sessionId.startsWith('remote:')) throw new RpcError('INVALID_PARAMS', 'What belongs to a session on another computer can’t run here');
+  /** Refuses what works in a folder here for a session on another computer: it would run on this one, in a tab of that session. */
+  const assertHere = (sessionId: string) => {
+    if (sessionId.startsWith('remote:')) throw new RpcError('INVALID_PARAMS', 'This session is on another computer, so that can’t run here');
   };
   /** Runs an action's command in a terminal tab of the session and returns the terminal id. */
   const runShellAction = async (sessionId: string, cwd: string, name: string, command: string, actionId?: string) => {
-    refuseThere(sessionId);
+    assertHere(sessionId);
     return (await terminals.open({ sessionId, cwd, kind: 'action', command, title: name, cols: 100, rows: 20, fork: false, env: profileEnv(sessionProfile(sessionId)), ...(actionId ? { actionId } : {}) })).id;
   };
   /** Terminals started by `actions.run`, so Restart can look the action up again. */
@@ -4520,7 +4526,7 @@ export function createEngine(options: EngineOptions): Engine {
     removed: (root, results) => {
       for (const { path } of results) worktreeSizes.delete(path);
       worktreeFacts.invalidate(results.map((r) => r.path));
-      gitStatus.touch(root);
+      filesChanged(root);
     },
     changed: () => broadcast('worktreeCleanup.changed', cleanup.state()),
     finished: (run) => broadcast('worktreeCleanup.finished', { run }),
@@ -5246,16 +5252,27 @@ export function createEngine(options: EngineOptions): Engine {
         list: async (folder, fresh) => files.listShared(folder, { checkout: await inCheckout(folder), fresh }),
         grep: (folder, query, searchId, skip) => searchIn(folder, { ...query, limit: REMOTE_GREP_LIMIT }, searchId, skip),
       },
-      commit: async (sessionId, message, staged) => {
+      // The window's own requests, so their rules hold (a session at work, a fork). Each takes what it knows of these.
+      git: (method, sessionId, params) => {
+        const cwd = sessionCwd(sessionId);
+        if (!cwd) throw new RpcError('NOT_FOUND', 'This session has no folder');
+        return callRpc!(method, { ...params, sessionId, cwd, projectBase: projectPrBase(projects.defaultsOf(resolver.resolve(cwd).root)) } as never);
+      },
+      commit: async (sessionId, message, staged, branch) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd || !resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
         await assertCheckoutIdle(cwd);
         try {
+          if (branch !== undefined) {
+            const now = await checkoutFacts(cwd);
+            checkSeen({ path: now.root, branch: now.branch }, { path: now.root, branch });
+          }
           return await commitAll(cwd, message, (await shell.ready).env, staged);
         } catch (error) {
+          if (error instanceof RpcError) throw error;
           throw new RpcError('GIT_FAILED', (error as Error).message);
         } finally {
-          gitStatus.touch(cwd);
+          filesChanged(cwd);
         }
       },
       clonePlan: (url, name) => clones.plan(url, name),
@@ -6762,6 +6779,7 @@ export function createEngine(options: EngineOptions): Engine {
     'canvases.copyToMine': ({ cwd, id }) => canvasCall(() => ({ id: canvases.copyToMine(cwd, id) })),
     'canvases.checkFolder': ({ folder }) => ({ problem: folder ? myFolderProblem(folder, seshboardDir) : null }),
     'actions.run': async ({ sessionId, projectRoot, cwd, id }) => {
+      assertHere(sessionId);
       const action = findAction(projectRoot, id);
       const vars = actionVars(sessionId, projectRoot, cwd);
       if (action.type === 'prompt') {
@@ -7416,7 +7434,7 @@ export function createEngine(options: EngineOptions): Engine {
       } catch (error) {
         throw new RpcError('GIT_FAILED', (error as Error).message);
       } finally {
-        gitStatus.touch(cwd);
+        filesChanged(cwd);
       }
     },
     'git.github': async ({ cwd }) => (resolver.resolve(cwd).gitDir ? githubPage(cwd) : null),
@@ -7426,7 +7444,7 @@ export function createEngine(options: EngineOptions): Engine {
       } catch (error) {
         throw new RpcError('GIT_FAILED', (error as Error).message);
       } finally {
-        gitStatus.touch(cwd);
+        filesChanged(cwd);
       }
       return {};
     },
@@ -7436,15 +7454,17 @@ export function createEngine(options: EngineOptions): Engine {
       } catch (error) {
         throw new RpcError('GIT_FAILED', (error as Error).message);
       } finally {
-        gitStatus.touch(cwd);
+        filesChanged(cwd);
       }
       return {};
     },
-    'git.sync': async ({ sessionId, cwd, action }) => {
+    'git.sync': async ({ sessionId, cwd, action, seen }) => {
+      assertHere(sessionId);
       if (!resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
       const status = await worktreeStatus(cwd).catch((error: Error) => {
         throw new RpcError('GIT_FAILED', error.message);
       });
+      if (action !== 'fetch') checkSeen(status, seen);
       // A fork's pull request Seshboard can't push to: nothing goes back from here (the header has push off too).
       if (action === 'push' && (githubOrigins.get(sessionId)?.readOnly || githubOrigins.readOnlyAt(status.path, status.branch))) throw new RpcError('READ_ONLY', FORK_READ_ONLY);
       const sync = syncCommand(status, action, (await terminals.shell()).quote);
@@ -7467,18 +7487,24 @@ export function createEngine(options: EngineOptions): Engine {
       } catch (error) {
         throw new RpcError(error instanceof DivergedError ? 'DIVERGED' : 'GIT_FAILED', (error as Error).message);
       } finally {
-        gitStatus.touch(cwd);
+        filesChanged(cwd);
       }
     },
-    'git.commit': async ({ sessionId, cwd, message }) => {
+    'git.commit': async ({ sessionId, cwd, message, staged, seen }) => {
       // Before it stages anything.
-      refuseThere(sessionId);
+      assertHere(sessionId);
       if (!resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
+      if (seen) {
+        const now = await checkoutFacts(cwd).catch((error: Error) => {
+          throw new RpcError('GIT_FAILED', error.message);
+        });
+        checkSeen({ path: now.root, branch: now.branch }, seen);
+      }
       await assertCheckoutIdle(cwd);
-      const files = await stageForCommit(cwd).catch((error: Error) => {
+      const files = await stageForCommit(cwd, staged).catch((error: Error) => {
         throw new RpcError('GIT_FAILED', error.message);
       });
-      if (files === 0) throw new RpcError('NOTHING_TO_COMMIT', 'There is nothing to commit.');
+      if (files === 0) throw new RpcError('NOTHING_TO_COMMIT', nothingToCommit(staged));
       // In a terminal tab: commit hooks can take a while, and their output is worth seeing.
       return { terminalId: await runShellAction(sessionId, cwd, 'Commit', `git commit -m ${(await terminals.shell()).quote(message)}`) };
     },
@@ -7509,16 +7535,20 @@ export function createEngine(options: EngineOptions): Engine {
       const [gh, existing] = await Promise.all([ghStatus(defaultGh(), status.path, env, host), prs]);
       return { ...draft, existingPr: prOf(existing, status.branch), gh };
     },
-    'git.prCreate': async ({ jobId, cwd, title, body, base, draft, web }) => {
+    'git.prCreate': async ({ jobId, cwd, seen, title, body, base, draft, web }) => {
       if (!resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
       const status = await worktreeStatus(cwd).catch((error: Error) => {
         throw new RpcError('GIT_FAILED', error.message);
       });
+      checkSeen(status, seen);
       if (githubOrigins.readOnlyAt(status.path, status.branch)) throw new RpcError('READ_ONLY', FORK_READ_ONLY);
       if (prJobs.has(status.path)) throw new RpcError('BUSY', 'A pull request is being created here already.');
       prJobs.add(status.path);
-      const progress = (step: PrProgress['step'], rest: Partial<Pick<PrProgress, 'pr' | 'compareUrl' | 'error'>> = {}) =>
-        broadcast('git.pr', { jobId, cwd, step, pr: null, compareUrl: null, error: null, ...rest });
+      const progress = (step: PrProgress['step'], rest: Partial<Pick<PrProgress, 'pr' | 'compareUrl' | 'error'>> = {}) => {
+        const event = { jobId, cwd, step, pr: null, compareUrl: null, error: null, ...rest };
+        broadcast('git.pr', event);
+        remote?.prProgress(event);
+      };
       // Pushing can take minutes (pre-push hooks): the call returns now, and the job reports through `git.pr`.
       void (async () => {
         try {
@@ -7584,7 +7614,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'worktree.finish': async ({ sessionId, cwd, action, deleteBranch }) => {
-      refuseThere(sessionId);
+      assertHere(sessionId);
       const status = await worktreeStatus(cwd).catch((error: Error) => {
         throw new RpcError('GIT_FAILED', error.message);
       });
@@ -7609,7 +7639,7 @@ export function createEngine(options: EngineOptions): Engine {
       } catch (error) {
         throw new RpcError('GIT_FAILED', (error as Error).message);
       } finally {
-        gitStatus.touch(status.root);
+        filesChanged(status.root);
       }
       return { terminalId: null };
     },
@@ -7724,7 +7754,7 @@ export function createEngine(options: EngineOptions): Engine {
       // A message sent meanwhile moved it to the main checkout: back it goes.
       const now = sessionCwd(sessionId);
       if (now && !isSameOrInside(now, path)) await moveSession(sessionId, now, path, 'asked');
-      gitStatus.touch(gone.root);
+      filesChanged(gone.root);
       sessions.refresh?.();
       void worktreeSetup(sessionId, gone.root, gone.name, branch)?.().catch((error: Error) => log('warn', `worktrees: setup in ${path} failed: ${error.message}`));
       return { path, branch };
@@ -7799,8 +7829,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'terminal.run': async ({ sessionId, cwd: asked, command, sendOutput }) => {
-      // A code block of a session on another computer would run here, in a folder of that computer's.
-      if (sessionId.startsWith('remote:')) throw new RpcError('INVALID_PARAMS', 'A code block of a session on another computer can’t run here');
+      assertHere(sessionId);
       // The run button of a session whose folder is gone runs where the session moved to (`moveIfGone`).
       const cwd = isFolder(asked) ? asked : ((await moveIfGone(sessionId)) ?? asked);
       const firstLine = command.split('\n')[0]!.trim();

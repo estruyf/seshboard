@@ -63,6 +63,10 @@ export type WorktreeStatus = z.infer<typeof WorktreeStatus>;
 export const GitSyncAction = z.enum(['fetch', 'pull', 'push']);
 export type GitSyncAction = z.infer<typeof GitSyncAction>;
 
+/** The checkout a window showed when you clicked (`WorktreeStatus`): a commit, pull, push or pull request is refused (CHANGED) when the session's is another one now. */
+export const SeenCheckout = z.object({ path: z.string().max(4096), branch: z.string().max(1_000).nullable() });
+export type SeenCheckout = z.infer<typeof SeenCheckout>;
+
 /** A pull request template in the checkout, by its path from the top folder. */
 export const PrTemplate = z.object({ path: z.string(), content: z.string() });
 export type PrTemplate = z.infer<typeof PrTemplate>;

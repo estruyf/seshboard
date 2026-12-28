@@ -80,7 +80,7 @@ export function useCatchUpActions({ card, cwd, changes }: { card: CatchUp; cwd: 
         files={changes?.files.length ?? card.signals.diff?.files ?? 0}
         onCommit={async (message) => {
           if (!client) throw new Error('Not connected to the engine');
-          const { terminalId } = await client.call('git.commit', { sessionId, cwd, message });
+          const { terminalId } = await client.call('git.commit', { sessionId, cwd, message, ...(changes ? { seen: { path: changes.root, branch: changes.branch } } : {}) });
           useTerminals.getState().togglePanel(sessionId, true);
           useTerminals.getState().setActive(sessionId, terminalId);
           useCatchUp.getState().markCommitted(card);

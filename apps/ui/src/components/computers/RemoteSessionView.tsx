@@ -22,7 +22,8 @@ import { useTerminalDock, useTerminalFront } from '../terminal/useTerminalDock.t
 import type { TerminalThere } from '../terminal/XTerm.tsx';
 import { useTerminals } from '../../state/terminalsStore.ts';
 import { useHeight } from '../ui/useHeight.ts';
-import { givesTerminals, refusesTerminals, whyNotThere } from './terminalThere.ts';
+import { givesGit, givesTerminals, refusesTerminals, whyNotThere } from './terminalThere.ts';
+import { GitButton } from '../git/GitButton.tsx';
 import { givesFiles, nextReading, type FilesPanelThere } from './filesThere.ts';
 import { FilesPanel } from '../files/FilesPanel.tsx';
 import { filesKey } from '../files/filesKeys.ts';
@@ -50,7 +51,7 @@ import { turnKey, useCatchUp } from '../../state/catchUpStore.ts';
 import { useChangesLayout } from '../changes/changesLayout.ts';
 import { ChangesPanel, type ChangesThere } from '../changes/ChangesPanel.tsx';
 import { submitReviewThere } from '../changes/submitReview.ts';
-import { commitListed, commitsOf, editsChanges, newestAnswer, stagesFirst } from './changesThere.ts';
+import { commitListed, commitsOf, editsChanges, newestAnswer, stagesFirst, type StagedCommits } from './changesThere.ts';
 import { RemoteCommitForm } from './RemoteCommitForm.tsx';
 import { RemoteRunCard } from './RemoteRunCard.tsx';
 import { useComputers } from '../../state/computersStore.ts';
@@ -396,8 +397,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         { label: 'Simple chat', checkbox: true, checked: simple, detail: 'Just the conversation, without tools and details', onSelect: () => useSimpleChat.getState().setSession(rowId, !simple), data: { 'data-simple-chat-toggle': true } },
         'separator',
         { label: 'Open folder in editor', disabled: true, onSelect: () => {} },
-        { label: 'Create pull request…', disabled: true, onSelect: () => {} },
-        ...(givesFiles(computer) && (terminalAvailable || companion) ? [] : [{ note: whyNotThere(computer) }]),
+        ...(givesFiles(computer) && givesGit(computer) && (terminalAvailable || companion) ? [] : [{ note: whyNotThere(computer) }]),
       ],
     });
 
@@ -529,11 +529,16 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       commitsOf(rowId),
       changesOpen && changes && !changes.error && !stale ? changes : null,
       () => callComputer(client, id, 'changes.get', { sessionId: session.id }),
-      (staged) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...staged }),
+      (saw) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...saw }),
     ).finally(refreshChanges);
     if (!result.ok) throw new Error(result.output || `The commit did not go through on ${name}.`);
     if (catchUp && left === 0) useCatchUp.getState().markCommitted(catchUp);
     toast(left ? `Committed on ${name}, ${left} changed ${left === 1 ? 'file is' : 'files are'} left` : `Committed on ${name}`);
+  };
+  // The git button's Commit waits for the files being staged too.
+  const gitCommits: StagedCommits = async (files, commit) => {
+    await stages.settled();
+    return commitsOf(rowId)(files, commit);
   };
   const diffThere = useStableCallback((path: string) => callComputer(client, id, 'changes.diff', { sessionId: session.id, path }));
   const changesThere: ChangesThere = {
@@ -572,6 +577,13 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const terminalBlocked = rightBlocked(null, bodyWidth);
   const { dock: terminalDock, maximized: terminalMaximized, onRight: terminalOnRight } = useTerminalDock(rowId, terminalShown, terminalBlocked);
   const terminalCount = useTerminals((s) => [...s.terminals.values()].filter((t) => t.sessionId === rowId && t.exitCode === null).length);
+  // A command there ended (a commit, a pull): what Changes and Files show may be out of date.
+  const terminalsEnded = useTerminals((s) => [...s.terminals.values()].filter((t) => t.sessionId === rowId && t.exitCode !== null).length);
+  useEffect(() => {
+    if (!terminalsEnded) return;
+    if (changesOpen) refreshChanges();
+    setFilesReading((r) => ({ ...r, version: r.version + 1 }));
+  }, [terminalsEnded]);
   const filesReady = givesFiles(computer);
   const filesState = useSessionFiles(rowId);
   // Open, it stays while the computer is away, as its terminals do.
@@ -1088,6 +1100,21 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             on {name}
           </ComputerChip>
           </>}
+          {!companion && !refusesTerminals(computer) && (
+            <GitButton
+              key={rowId}
+              sessionId={rowId}
+              cwd=""
+              busy={working}
+              active={pane.active}
+              activity={`${working}:${session.branch ?? ''}:${changes?.files.length ?? ''}`}
+              // Not the list's count: nothing watches that folder from here, so the button's own newer read counts.
+              uncommitted={null}
+              isWorktree={false}
+              projectBase={null}
+              there={{ computerId: id, sessionId: session.id, name, ready: givesGit(computer), draftKey: session.readOnly ? null : draftKey, commits: gitCommits, openPage: openThere }}
+            />
+          )}
           <Button
             variant="quiet"
             iconOnly
