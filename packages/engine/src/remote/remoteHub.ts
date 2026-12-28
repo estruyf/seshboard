@@ -2302,10 +2302,12 @@ export class RemoteHub {
             const jobId = `remote:${device.id}:${params.jobId}`;
             if (this.prJobs.has(jobId)) throw new RpcError('BUSY', 'This pull request is being created already.');
             this.prJobs.set(jobId, { deviceId: device.id, jobId: params.jobId });
-            return git('git.prCreate', sessionId, { ...params, jobId }).catch((error: unknown) => {
+            try {
+              return await git('git.prCreate', sessionId, { ...params, jobId });
+            } catch (error) {
               this.prJobs.delete(jobId);
               throw error;
-            });
+            }
           },
           'started a pull request',
         ),

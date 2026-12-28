@@ -1247,6 +1247,9 @@ describe('Remote hub', () => {
     // Full access went while it read: no answer.
     gitAsked = () => hub.setAccess(device, 'sessions');
     await expect(here.call(id, 'git.prCheckLogs', { sessionId: SESSION, checks: [{ name: 'test', workflow: 'CI', link: '' }] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    hub.setAccess(device, 'full');
+    // A push that started is answered all the same.
+    expect(await here.call(id, 'git.sync', { sessionId: SESSION, action: 'push' })).toEqual({ terminalId: 't1' });
     gitAsked = () => {};
     hub.setAccess(device, 'full');
 
