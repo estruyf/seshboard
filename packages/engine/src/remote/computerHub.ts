@@ -465,6 +465,7 @@ export class ComputerHub {
             delete entry.lastList;
             entry.update = null;
             entry.access = null;
+            entry.browser = false;
           }
           // Its updater, for Settings › Remote (`REMOTE_FEATURE_UPDATE`); `app.update.changed` keeps it current.
           if (state.kind === 'connected' && state.features.includes(REMOTE_FEATURE_UPDATE)) void this.readUpdate(computer.id, entry);

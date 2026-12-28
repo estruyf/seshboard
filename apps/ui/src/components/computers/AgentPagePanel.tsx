@@ -15,6 +15,7 @@ interface AgentPagePanelProps {
   name: string;
   /** It shows its agents' pages now: connected, and not turned off there. */
   ready: boolean;
+  connected: boolean;
   width: number;
   onWidth(width: number): void;
   full: boolean;
@@ -26,7 +27,7 @@ interface AgentPagePanelProps {
  * The page the agent of a session on another computer has open there (#551), apart from the session's own Browser, whose
  * pages run here: a picture, taken when the panel opens and on Refresh. Only looking: a click here does nothing there.
  */
-export function AgentPagePanel({ client, computerId, sessionId, name, ready, width, onWidth, full, onFull, onClose }: AgentPagePanelProps) {
+export function AgentPagePanel({ client, computerId, sessionId, name, ready, connected, width, onWidth, full, onFull, onClose }: AgentPagePanelProps) {
   /** The last answer: `page` is null while the agent has none open. */
   const [shown, setShown] = useState<{ page: { src: string; url: string } | null; at: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,8 +74,8 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
         <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label="Close the agent's page" onClick={onClose} data-agent-page-close />
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
-        {!ready && <Notice>{`${name} is not connected.`}</Notice>}
-        {error && (
+        {!ready && <Notice>{connected ? `${name} has not said yet whether it shows this computer its agents' pages.` : `${name} is not connected.`}</Notice>}
+        {ready && error && (
           <Notice tone="error" data-agent-page-error>
             {`No new picture: ${error}`}
           </Notice>

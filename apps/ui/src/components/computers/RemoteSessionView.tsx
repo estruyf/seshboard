@@ -22,7 +22,7 @@ import { useTerminalDock, useTerminalFront } from '../terminal/useTerminalDock.t
 import type { TerminalThere } from '../terminal/XTerm.tsx';
 import { useTerminals } from '../../state/terminalsStore.ts';
 import { useHeight } from '../ui/useHeight.ts';
-import { givesAgentPages, givesGit, givesTerminals, refusesTerminals, whyNotThere } from './terminalThere.ts';
+import { givesAgentPages, givesGit, givesTerminals, refusesAgentPages, refusesTerminals, whyNotThere } from './terminalThere.ts';
 import { AgentPagePanel } from './AgentPagePanel.tsx';
 import { GitButton } from '../git/GitButton.tsx';
 import { givesFiles, nextReading, type FilesPanelThere } from './filesThere.ts';
@@ -584,7 +584,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // The page its agent has open there. As Files, it stays open while that computer is away, and goes when it is turned off there.
   const [agentPageAsked, setAgentPageAsked] = useState(false);
   const agentPageReady = givesAgentPages(computer);
-  const agentPageOpen = agentPageAsked && (agentPageReady || !connected || !computer.access);
+  // Turned on there again, it doesn't look by itself.
+  if (agentPageAsked && refusesAgentPages(computer)) setAgentPageAsked(false);
+  const agentPageOpen = agentPageAsked && !refusesAgentPages(computer);
   const showAgentPage = (open: boolean) => {
     setAgentPageAsked(open);
     if (!open) return;
@@ -636,7 +638,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     if (open) uncover();
     useFilesPanel.getState().setOpen(rowId, open);
   };
-  const toggleAgentPageHere = () => showAgentPage(railStep(railState('agent-page'), othersOpen('agent-page')) !== 'close');
+  const toggleAgentPageHere = () => showAgentPage(terminalMaximized || railStep(railState('agent-page'), othersOpen('agent-page')) !== 'close');
   const webTabs = useTabCount(rowId);
   const railCounts = { changes: changesOpen ? (changes?.files.length ?? 0) : 0, terminal: terminalCount, web: browserOn ? webTabs : 0 };
   const railOrder = usePreferences((s) => s.prefs.railOrder);
@@ -1356,7 +1358,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           />
         )}
         {rightShown === 'agent-page' && (
-          <AgentPagePanel key={rowId} client={client} computerId={id} sessionId={session.id} name={name} ready={agentPageReady} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} onClose={() => showAgentPage(false)} />
+          <AgentPagePanel key={rowId} client={client} computerId={id} sessionId={session.id} name={name} ready={agentPageReady} connected={connected} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} onClose={() => showAgentPage(false)} />
         )}
         {/* Its pages run on this computer (webPreviewPages.ts), kept under the row's id, so they stay while another tab is in front. */}
         {rightShown === 'web' && web && <WebPreviewPanel sessionId={rowId} web={web} offers={offers} width={panelWidth} onWidth={setRightWidth} />}
