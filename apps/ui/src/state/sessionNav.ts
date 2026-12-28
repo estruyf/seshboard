@@ -7,12 +7,13 @@ import { useProjects } from './projectsStore.ts';
 import { currentRows } from './rowsStore.ts';
 import { markKept, useSessions } from './sessionsStore.ts';
 import { useSidebar } from './sidebarStore.ts';
-import { nextNeedsYou, sidebarGroups, sidebarOrder, stepSession } from './sidebarOrder.ts';
+import { forestNow, nextNeedsYou, sidebarGroups, sidebarOrder, stepSession } from './sidebarOrder.ts';
 import { inScope } from './sidebarRows.ts';
 import { useComputers } from './computersStore.ts';
 import { filterBySource } from './remoteRows.ts';
 import { currentRemoteRows, openRow, shownRowId } from './useRemoteRows.ts';
 import { waitingOrderNow } from './waitRequests.ts';
+import type { SidebarForest } from './pipelineTree.ts';
 
 /** What the HUD says after a jump: where you landed ("2 of 6"), or that there was nowhere to go. */
 export type HudMessage = { kind: 'session'; id: string; position: number; total: number } | { kind: 'note'; text: string };
@@ -32,6 +33,19 @@ export const useHud = create<HudState>()((set) => ({
   clear: () => set({ message: null }),
 }));
 
+/** The rows the sidebar lists, other computers' too. */
+function listedNow() {
+  const kept = keptSessionsNow();
+  const local = markKept(currentRows(), kept).filter((row) => inScope(row, usePreferences.getState().prefs.sessionScope));
+  return { rows: filterBySource([...local, ...currentRemoteRows()], useComputers.getState().hidden), kept };
+}
+
+/** Each parent's sub-sessions as the sidebar has them, for a list that holds only some of the rows (a project's page). */
+export function childrenNow(): SidebarForest['children'] {
+  const { rows, kept } = listedNow();
+  return forestNow(rows, { now: Date.now(), archiveAfterDays: usePreferences.getState().prefs.archiveAfterDays, kept }).children;
+}
+
 /**
  * The sessions in the sidebar's order, as ⌃⇥ walks them, other computers' too (the Computers filter applies). With the
  * sidebar open, the list you see (its search and project filter apply); minimal or closed, every session in scope, as
@@ -39,10 +53,8 @@ export const useHud = create<HudState>()((set) => ({
  */
 export function currentOrder() {
   const { filter } = useSessions.getState();
-  const { sessionScope: scope, archiveAfterDays, sidebarSort: sort } = usePreferences.getState().prefs;
-  const kept = keptSessionsNow();
-  const local = markKept(currentRows(), kept).filter((row) => inScope(row, scope));
-  const rows = filterBySource([...local, ...currentRemoteRows()], useComputers.getState().hidden);
+  const { archiveAfterDays, sidebarSort: sort } = usePreferences.getState().prefs;
+  const { rows, kept } = listedNow();
   const open = useSidebar.getState().state === 'open';
   const quick = quickInfoOf(useCatchUp.getState().cards);
   const now = Date.now();

@@ -5,7 +5,7 @@ import { REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_ST
 import type { ListedCompanion } from '../lib/companions.ts';
 import type { ConnectionState } from '../lib/connection.ts';
 import type { ListedPrompt, ListedRun, ListedSession, ListedSessions } from '../lib/everywhere.ts';
-import { childLine, keepOpenTrees, listTree, openTrees, runOfRow, treeLine, type ChildTone } from '../lib/runs.ts';
+import { childLine, keepOpenTrees, listTree, openTrees, runOfRow, treeLine, withSubSessions, type ChildTone } from '../lib/runs.ts';
 import { drawerPlaces, recentOf, type DrawerPlace } from '../lib/drawer.ts';
 import { FAB_START, nextFab } from '../lib/fab.ts';
 import { filterCounts, filterList, matchesSearch, visibleFilter, type ListFilter } from '../lib/filter.ts';
@@ -236,22 +236,28 @@ export function SessionList({
   const failed = () => toast("That didn't reach your computer.", { tone: 'error' });
   const clientOf = (session: ListedSession) => computerOf(session.computer).client;
 
-  /** Mark as read, with Undo where the computer can mark it unread again. */
+  /** A row with the sub-sessions under it: Mark as read and unread take them all. A search lists every session on its own. */
+  const treeOf = (session: ListedSession) => (flat ? [session] : withSubSessions(tree, session));
+  const unreadInTree = (session: ListedSession) => treeOf(session).some((s) => s.unread);
+  /** Marks these read or unread. They are one tree's, so on one computer. */
+  const setUnread = (client: NonNullable<ListComputer['client']>, changed: readonly ListedSession[], unread: boolean) =>
+    Promise.all(changed.map(({ sessionId }) => client.call(unread ? 'session.markUnread' : 'session.markRead', { sessionId })));
+  /** Mark as read, with Undo where the computer can mark it unread again. Undo takes back only what it changed. */
   const markRead = (session: ListedSession) => {
     const { client, features } = computerOf(session.computer);
-    const sessionId = session.sessionId;
-    void client
-      ?.call('session.markRead', { sessionId })
-      .then(() => toast('Marked as read', { detail: session.title, ...(features.includes(REMOTE_FEATURE_MARK_UNREAD) ? { action: { label: 'Undo', run: () => void client.call('session.markUnread', { sessionId }).catch(failed) } } : {}) }))
+    if (!client) return;
+    const changed = treeOf(session).filter((s) => s.unread);
+    void setUnread(client, changed, false)
+      .then(() => toast('Marked as read', { detail: session.title, ...(features.includes(REMOTE_FEATURE_MARK_UNREAD) ? { action: { label: 'Undo', run: () => void setUnread(client, changed, true).catch(failed) } } : {}) }))
       .catch(failed);
   };
   /** Mark as unread, to read it again later. With Undo, which marks it read. */
   const markUnread = (session: ListedSession) => {
     const client = clientOf(session);
-    const sessionId = session.sessionId;
-    void client
-      ?.call('session.markUnread', { sessionId })
-      .then(() => toast('Marked as unread', { detail: session.title, action: { label: 'Undo', run: () => void client.call('session.markRead', { sessionId }).catch(failed) } }))
+    if (!client) return;
+    const changed = treeOf(session).filter((s) => !s.unread);
+    void setUnread(client, changed, true)
+      .then(() => toast('Marked as unread', { detail: session.title, action: { label: 'Undo', run: () => void setUnread(client, changed, false).catch(failed) } }))
       .catch(failed);
   };
   /** A computer that can mark a session unread again (`REMOTE_FEATURE_MARK_UNREAD`). */
@@ -286,12 +292,12 @@ export function SessionList({
   const rowItems = (session: ListedSession): MenuItem[] => [
     ...(session.runRow
       ? []
-      : session.unread || !canMarkUnread(session)
-        ? [{ label: 'Mark as read', disabled: !clientOf(session) || !session.unread, onSelect: () => markRead(session) }]
+      : unreadInTree(session) || !canMarkUnread(session)
+        ? [{ label: 'Mark as read', disabled: !clientOf(session) || !unreadInTree(session), onSelect: () => markRead(session) }]
         : [{ label: 'Mark as unread', onSelect: () => markUnread(session) }]),
     { label: archiveLabel(session), disabled: !clientOf(session), onSelect: () => archive(session) },
   ];
-  const onSwipe = (session: ListedSession) => (action: SwipeAction) => (action === 'archive' ? archive(session) : session.unread ? markRead(session) : markUnread(session));
+  const onSwipe = (session: ListedSession) => (action: SwipeAction) => (action === 'archive' ? archive(session) : unreadInTree(session) ? markRead(session) : markUnread(session));
   /** What the line under the title counts: not what a computer that is away said last. */
   const live = labels ? tree.roots.filter((s) => computerOf(s.computer).online) : tree.roots;
   /** A row or card of a computer that is away, while another is connected: dimmed. */
@@ -422,7 +428,7 @@ export function SessionList({
       <li key={session.id} className={away ? 'opacity-60' : undefined} data-remote-away={away || undefined}>
         {/* A session that waits on you never swipes away: a prompt can't be dismissed by accident. */}
         {mode === 'phone' && session.status !== 'needs-you' ? (
-          <SwipeRow allowed={{ read: session.unread ? Boolean(clientOf(session)) : !session.runRow && canMarkUnread(session), archive: Boolean(clientOf(session)) }} unread={session.unread} onAction={onSwipe(session)}>
+          <SwipeRow allowed={{ read: !session.runRow && (unreadInTree(session) ? Boolean(clientOf(session)) : canMarkUnread(session)), archive: Boolean(clientOf(session)) }} unread={unreadInTree(session)} onAction={onSwipe(session)}>
             {row}
           </SwipeRow>
         ) : (

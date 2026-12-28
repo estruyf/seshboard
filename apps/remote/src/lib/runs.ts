@@ -62,6 +62,16 @@ export function listTree(sessions: readonly ListedSession[], runs: readonly List
   return { roots, children };
 }
 
+/** A session and the sub-sessions under it, at any depth: what Mark as read and unread on its row take. */
+export function withSubSessions({ children }: Pick<ListTree, 'children'>, session: ListedSession): ListedSession[] {
+  const own = children.get(session.id);
+  if (own) return [session, ...own];
+  // A sub-session: its top row's list is depth first, so each session comes after the one that started it.
+  const list = [...children.values()].find((kids) => kids.some((kid) => kid.id === session.id)) ?? [];
+  const ids = new Set([session.sessionId]);
+  return [session, ...list.filter((kid) => kid.parentId && ids.has(kid.parentId) && ids.add(kid.sessionId))];
+}
+
 /** A computer's run of a session: the run it started (or a run row's own), and the run and step it is a sub-session of. */
 export function runsOf(list: Pick<RemoteSessions, 'runs'>, sessionId: string): { parent: RemoteRunState | null; step: { state: RemoteRunState; index: number; round: number } | null } {
   const runs = list.runs ?? [];

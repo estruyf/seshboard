@@ -132,10 +132,21 @@ export function sidebarForest(
       children.set(node.id, stay);
       for (const kid of stay) parentOf.set(kid.id, node.id);
     }
-    return parent;
+    const unread: SessionRowData & TreeFacts = { ...parent, treeUnread: true };
+    return stay.some((kid) => readTargets(kid, children, false).length > 0) ? unread : parent;
   };
   for (const node of tree.roots) roots.push(liftAll(node));
   return { roots: [...roots, ...left], children, parentOf, steps: stepIds };
+}
+
+/**
+ * The rows Mark as read (or unread) on `row` changes: the row and its sub-sessions at any depth that aren't so yet. A
+ * run row has no read state of its own, and one on a computer that is away can't be changed now. `takesUnread`: whether
+ * another computer can mark a session unread (an older Seshboard can't).
+ */
+export function readTargets(row: SessionRowData, children: SidebarForest['children'], unread: boolean, takesUnread: (computerId: string) => boolean = () => true): SessionRowData[] {
+  const tree = (parent: SessionRowData): SessionRowData[] => [parent, ...(children.get(parent.id) ?? []).flatMap(tree)];
+  return tree(row).filter((r) => r.unread !== unread && (r.remote ? !r.remote.runRow && !r.remote.offline && (!unread || takesUnread(r.remote.computerId)) : r.summary !== null));
 }
 
 /** The run and round a sub-session is, from the runs. */
