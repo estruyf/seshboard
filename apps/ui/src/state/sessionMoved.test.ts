@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_TABS, ownerTabs } from '../components/webPreview/browserTabs.ts';
 import { useDiffComments } from './diffCommentsStore.ts';
+import { panelDraft, usePanelDrafts } from './panelDraftsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { commitsOf } from '../components/computers/changesThere.ts';
 import { moveSessionState } from './sessionMoved.ts';
@@ -43,6 +44,12 @@ describe('a session that goes on under another id', () => {
     expect(urls('s2')).toEqual(['http://localhost:3000/']);
     expect(web().panels.has('s2')).toBe(false);
     expect(Object.entries(useDiffComments.getState().comments).map(([id, list]) => [id, list.map((c) => c.body)])).toEqual([['s2', ['why?']]]);
+  });
+
+  it('keeps what you typed in its panels', () => {
+    usePanelDrafts.getState().write('s1', 'ask', 'Why this');
+    moveSessionState('s1', 's2');
+    expect(panelDraft(usePanelDrafts.getState().drafts, 's2', 'ask')).toBe('Why this');
   });
 
   it('keeps that the answer to its last commit there got lost', async () => {

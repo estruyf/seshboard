@@ -2,13 +2,14 @@ import { GitCommitHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import type { ChangedFile, Computer } from '@seshboard/protocol/client';
 import { modKey } from '../../lib/shortcuts.ts';
+import { usePanelDraft, usePanelDrafts } from '../../state/panelDraftsStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { commitNote, whyNoEdits } from './changesThere.ts';
 
 /** Commit at the bottom of a remote session's Changes: a message, and what the hooks said when it fails. `onCommit` rejects with that. */
-export function RemoteCommitForm({ computer, files, onCommit }: { computer: Computer; files: ChangedFile[]; onCommit(message: string): Promise<void> }) {
+export function RemoteCommitForm({ sessionId, computer, files, onCommit }: { sessionId: string; computer: Computer; files: ChangedFile[]; onCommit(message: string): Promise<void> }) {
   const connected = computer.state === 'connected';
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = usePanelDraft(sessionId, 'commit');
   const [committing, setCommitting] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
 
@@ -18,7 +19,7 @@ export function RemoteCommitForm({ computer, files, onCommit }: { computer: Comp
     setFailed(null);
     try {
       await onCommit(message.trim());
-      setMessage('');
+      usePanelDrafts.getState().clear(sessionId, 'commit', message);
     } catch (e) {
       setFailed((e as Error).message);
     } finally {

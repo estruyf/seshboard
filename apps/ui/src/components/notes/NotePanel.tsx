@@ -1,8 +1,9 @@
 import { NotebookPen, X } from 'lucide-react';
 import { PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
-import { useEffect, useId, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useId, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { cleanNote, SESSION_NOTE_MAX } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
+import { usePanelDraft, usePanelDrafts } from '../../state/panelDraftsStore.ts';
 import { saveNote } from '../../state/sessionNotes.ts';
 import { ASK_MAX_SHARE, ASK_MIN_WIDTH, askWidthForKey } from '../ask/askWidth.ts';
 import { Button } from '../ui/Button.tsx';
@@ -27,12 +28,11 @@ interface NotePanelProps {
 export function NotePanel({ sessionId, note, width, onWidth, full = false, onFull, onClose }: NotePanelProps) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
-  const [value, setValue] = useState(note ?? '');
+  // A note saved elsewhere (N on the row, catch-up's Use as note) shows here too, over what you were typing.
+  const [value, setValue] = usePanelDraft(sessionId, 'note', note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
-  // A note saved elsewhere (N on the row, catch-up's Use as note) shows here too.
-  useEffect(() => setValue(note ?? ''), [note]);
   const changed = cleanNote(value) !== note;
 
   const save = async (text: string | null) => {
@@ -41,6 +41,7 @@ export function NotePanel({ sessionId, note, width, onWidth, full = false, onFul
     setError(null);
     try {
       await saveNote(client, sessionId, text);
+      usePanelDrafts.getState().clear(sessionId, 'note', value);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

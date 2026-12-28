@@ -550,7 +550,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     stage: (paths, staged) => stages.stage(callComputer(client, id, 'changes.stage', { sessionId: session.id, paths, staged })),
     revert: (files) => callComputer(client, id, 'changes.revert', { sessionId: session.id, files: files.map(({ path, additions, deletions, stamp }) => ({ path, additions, deletions, ...(stamp ? { stamp } : {}) })) }),
     submit: session.readOnly ? null : () => submitReviewThere(rowId, draftKey, changes?.folder),
-    footer: <RemoteCommitForm computer={computer} files={changes?.files ?? []} onCommit={commitThere} />,
+    footer: <RemoteCommitForm sessionId={rowId} computer={computer} files={changes?.files ?? []} onCommit={commitThere} />,
   };
   const changesExpanded = useChangesLayout((s) => s.expanded);
   // While the terminal fills the view, a panel would open out of sight.

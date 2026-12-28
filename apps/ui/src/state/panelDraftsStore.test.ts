@@ -1,0 +1,39 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { panelDraft, usePanelDrafts } from './panelDraftsStore.ts';
+
+const store = () => usePanelDrafts.getState();
+const shown = (...args: Parameters<typeof panelDraft> extends [unknown, ...infer Rest] ? Rest : never) => panelDraft(store().drafts, ...args);
+
+beforeEach(() => usePanelDrafts.setState({ drafts: new Map() }));
+
+describe('what you typed in a side panel', () => {
+  it('is kept per session and field', () => {
+    store().write('a', 'ask', 'Why this');
+    store().write('a', 'commit', 'fix: totals');
+    expect([shown('a', 'ask'), shown('a', 'commit'), shown('b', 'ask')]).toEqual(['Why this', 'fix: totals', '']);
+  });
+
+  it('goes once it is sent, unless you typed on', () => {
+    store().write('a', 'ask', 'Why this?');
+    // A suggestion was asked instead.
+    store().clear('a', 'ask', 'What changed so far?');
+    expect(shown('a', 'ask')).toBe('Why this?');
+    store().clear('a', 'ask', 'Why this?');
+    expect(store().drafts.size).toBe(0);
+  });
+
+  it('changes the saved note until that is another one', () => {
+    store().write('a', 'note', '', 'push after review');
+    expect(shown('a', 'note', 'push after review')).toBe('');
+    // Saved from the row meanwhile.
+    expect(shown('a', 'note', 'waiting on Jan')).toBe('waiting on Jan');
+    store().write('a', 'note', 'waiting on Jan', 'waiting on Jan');
+    expect(store().drafts.size).toBe(0);
+  });
+
+  it('goes along with a session that goes on under another id', () => {
+    store().write('a', 'note', 'half', 'whole');
+    store().moveSession('a', 'b');
+    expect([shown('a', 'note', 'whole'), shown('b', 'note', 'whole')]).toEqual(['whole', 'half']);
+  });
+});
