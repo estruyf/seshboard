@@ -3009,6 +3009,28 @@ function bridgeCall(env: Record<string, string>, tool: string, args: Record<stri
   });
 }
 
+describe('a message from an agent on another computer (#419)', () => {
+  it('reaches a linked session while its turn runs', async () => {
+    const copilot = copilotSessions();
+    const host = connect({ path: process.env.PATH ?? '', remote: testRemote(), sdk: fakeSdk([]), copilot: { createClient: async () => copilot.client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
+    const mine = connect({ remote: testRemote() });
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-message-')));
+    cleanups.push(() => removeLater(repo));
+    await git(repo, ['init', '-q', '-b', 'main']);
+    await host.client.call('projects.add', { path: repo });
+    const { id: profileId } = await host.client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(host.dataDir, 'copilot'), provider: 'copilot' });
+    // Its turn never ends here: a message that waited for that would not arrive.
+    const { sessionId } = await host.client.call('session.create', { cwd: repo, prompt: 'Run the tests', profileId });
+    const { id: computerId } = await pairEngines(host, mine);
+    await host.client.call('remote.setAgents', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, policy: { level: 'message', projects: 'all', modeCap: 'none' } });
+    const agent = { sessionId: SESSION_ID, title: 'Windows smoke' };
+    const call = (method: ComputerMethod, params: object) => mine.client.call('computers.call', { computerId, method, params: { sessionId, agent, ...params } });
+    await call('links.create', { peer: agent });
+    await call('session.message', { text: 'The build is green' });
+    await until(async () => copilot.started.find((s) => s.id === sessionId)!.sends.some((s) => s.includes('The build is green')));
+  }, 120_000);
+});
+
 describe('a companion on another agent (#424), end to end', () => {
   it('runs on Copilot: its role and server, @Nova, a message behind a card, start_session under its rules, Activity, Pause and the phone', async () => {
     const copilot = copilotSessions();
@@ -3040,7 +3062,6 @@ describe('a companion on another agent (#424), end to end', () => {
     // @Nova from another session: it reaches Nova's chat, with that session linked.
     await rpc.call('companions.message', { id, text: 'check the build', fromSessionId: SESSION_ID, attachments: [] });
     await until(async () => own.sends.some((s) => s.includes('check the build')));
-    idle(sessionId!);
 
     // Another session's agent messages Nova: a card in that session first, then the message arrives.
     const other = await rpc.call('session.create', { cwd: repo, prompt: 'Hi', profileId });
@@ -3050,7 +3071,9 @@ describe('a companion on another agent (#424), end to end', () => {
     const messaged = bridgeCall(otherSession.options.mcpServers!.seshboard!.env, 'message_session', { session: 'companion:Nova', text: 'The build is green' });
     await rpc.call('session.respond', { requestId: await permissionIn(other.sessionId), decision: { behavior: 'allow' } });
     expect((await messaged).error).toBeFalsy();
+    // Steered: it arrives while Nova's turn on the question above still runs.
     await until(async () => own.sends.some((s) => s.includes('The build is green')));
+    idle(sessionId!);
 
     // start_session: Ask (a card in Nova's chat), then Allow (none), then Block (refused).
     const asked = bridgeCall(novaEnv, 'start_session', { project: repo, title: 'Fix the parser', prompt: 'Fix it.', workspace: 'current' });

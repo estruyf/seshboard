@@ -2275,7 +2275,7 @@ export function createEngine(options: EngineOptions): Engine {
         return;
       }
       // A companion's message to a session it started is talk, not new work: the focus limit leaves its turn out. Only
-      // when the session is quiet now: one at work keeps counting for its own turn, which the message waits behind.
+      // when the session is quiet now: one at work keeps counting for its own turn, which the message joins or waits behind.
       const busy = hosts.list().hosts.some((h) => h.sessionId === sessionId && (h.state === 'running' || h.state === 'starting' || h.state === 'needs-you'));
       const marks = !busy && !companions.ofSession(sessionId);
       if (marks) companionTurns.add(sessionId);
