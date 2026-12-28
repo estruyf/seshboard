@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ComputersStatus, RemoteArchivedSession, RemoteSessions } from '@seshboard/protocol/client';
+import type { ComputersStatus, ProjectIcon, RemoteArchivedSession, RemoteSessions } from '@seshboard/protocol/client';
 import type { RowAsk } from '../components/computers/computerUpdate.ts';
 import type { ComputerScope } from './remoteRows.ts';
 import { parseRemoteRowId, remoteRowId, type RemoteRef } from './remoteSelection.ts';
@@ -53,6 +53,8 @@ interface ComputersState {
   lists: ReadonlyMap<string, RemoteSessions>;
   /** Each computer's sessions in Done (`sessions.archived`), read while the sidebar's Done is open (`useRemoteDone`). */
   done: ReadonlyMap<string, readonly RemoteArchivedSession[]>;
+  /** The icons of the projects on paired computers, by `remoteProjectKey` (kept by the engine, so also while one is away). */
+  icons: ReadonlyMap<string, ProjectIcon>;
   /** The computer whose page the main area shows (view `remote`): no sessions there, or pair it again. */
   pageId: string | null;
   /** A session New session just started there, until its list has it: its pane says it is starting. */
@@ -107,6 +109,7 @@ export const useComputers = create<ComputersState>()((set) => ({
   status: null,
   lists: new Map(),
   done: new Map(),
+  icons: new Map(),
   pageId: null,
   starting: null,
   hidden: readHidden(),

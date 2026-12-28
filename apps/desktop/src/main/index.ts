@@ -8330,6 +8330,10 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   // The same rows as here: two letters for an icon (harbor-api is HA), and no monitor badge, as the Run on switch says where.
   const harbor = `[data-remote-new-session] [data-project-row][data-tooltip="harbor-api"] [data-project-initials]`;
   if (!(await waitInPage(win, `document.querySelector(${JSON.stringify(harbor)})?.dataset.projectInitials === 'HA'`, 3_000))) return `harbor-api on the other computer has no two letters (${await js(`document.querySelector(${JSON.stringify(harbor)})?.dataset.projectInitials`)})`;
+  // A project with a picture of its own there shows it here (`projects.icons`).
+  const picture = `[data-remote-new-session] [data-project-row][data-tooltip="tideline"] img[data-project-icon]`;
+  if (!(await waitInPage(win, `document.querySelector(${JSON.stringify(picture)})?.src.startsWith('data:image/svg+xml')`, 5_000))) return 'tideline on the other computer does not show its own icon in New session';
+  if (!(await js("Boolean(document.querySelector('[data-remote-badge] img[data-project-icon]'))"))) return 'no session of tideline on the other computer shows its icon in the sidebar';
   if (await js("Boolean(document.querySelector('[data-remote-new-session] [data-project-list] [data-remote-badge]'))")) return 'the projects on the other computer still have the monitor badge';
   await click(tideline);
   if (!(await waitInPage(win, `document.querySelector(${JSON.stringify(tideline)})?.getAttribute('aria-selected') === 'true'`, 3_000))) return 'New session on the other computer did not pick tideline';

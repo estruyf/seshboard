@@ -21,6 +21,7 @@ import { MAX_SUGGESTION } from './companionLook.ts';
 import { MAX_CHOICE, MAX_CHOICE_DETAIL, MAX_CHOICES, MAX_OWN_ANSWER, MAX_QUESTION, MAX_QUESTION_CONTEXT, QUESTION_ACTIONS } from './companionQuestion.ts';
 import { CompanionSummary } from './companionSummary.ts';
 import { SESSION_NOTE_MAX } from './sessionNote.ts';
+import { ProjectIcon } from './sessions.ts';
 import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
 import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
@@ -524,6 +525,17 @@ export type RemoteArchivedSession = z.infer<typeof RemoteArchivedSession>;
 export const RemoteProject = z.object({ id: ProjectId, name: z.string(), repo: z.string().max(200).nullable().optional() });
 export type RemoteProject = z.infer<typeof RemoteProject>;
 
+/**
+ * A project's icon as another computer gets it. Only an image in the answer itself: an address would make this computer
+ * load it. `hash` names what it shows, so an icon the caller has isn't sent again; `icon` null: it has none any more.
+ */
+export const RemoteProjectIcon = z.object({
+  id: ProjectId,
+  hash: z.string().max(64),
+  icon: ProjectIcon.refine((icon) => icon.kind !== 'image' || /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i.test(icon.dataUrl), 'Not an image').nullable(),
+});
+export type RemoteProjectIcon = z.infer<typeof RemoteProjectIcon>;
+
 /** A transcript block for the phone: images are only a placeholder, tool output is plain text. */
 export const RemoteBlock = z.discriminatedUnion('type', [
   z.object({ type: z.literal('text'), text: z.string() }),
@@ -912,6 +924,14 @@ export const remoteContract = {
     /** The sessions in Done, most recently done first. With `REMOTE_FEATURE_ARCHIVED`. */
     'sessions.archived': { params: z.object({}), result: z.object({ sessions: z.array(RemoteArchivedSession) }) },
     'projects.list': { params: z.object({}), result: z.object({ projects: z.array(RemoteProject) }) },
+    /**
+     * The icons of the projects you added and of the sessions listed, that differ from the ones the caller has (`known`,
+     * each project's `hash`). `more`: they didn't fit one answer, so it asks again with these. With `REMOTE_FEATURE_PROJECT_ICONS`.
+     */
+    'projects.icons': {
+      params: z.object({ known: z.record(ProjectId, z.string().max(64)) }),
+      result: z.object({ icons: z.array(RemoteProjectIcon), more: z.boolean() }),
+    },
     /** The branches New session offers for the project's folder, read from git each time. With `REMOTE_FEATURE_BRANCHES`. */
     'projects.branches': { params: z.object({ projectId: ProjectId }), result: RemoteBranches },
     /**

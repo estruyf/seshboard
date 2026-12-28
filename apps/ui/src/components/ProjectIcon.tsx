@@ -9,6 +9,7 @@ import { useCompanions } from '../state/companionsStore.ts';
 import { CompanionAvatar } from './companions/CompanionAvatar.tsx';
 import { useAvatarState } from './companions/useCompanionFace.ts';
 import { usePreferences } from '../state/preferencesStore.ts';
+import { useComputers } from '../state/computersStore.ts';
 import { useProjects } from '../state/projectsStore.ts';
 import { useThemes } from '../state/themeStore.ts';
 import { useComputerTint } from './computers/ComputerChip.tsx';
@@ -55,7 +56,8 @@ function sampleIcon(icon: Icon): Promise<string | null> {
  */
 export function useProjectColor(project: ProjectInfo | undefined, root: string | null): string | null {
   const question = useProjects((s) => isQuestionsFolder(root, s.questionsDirs) || companionOfFolder(root, s.companionFolders) !== null);
-  const icon = project?.icon ?? null;
+  const there = useComputers((s) => (root ? s.icons.get(root) : undefined));
+  const icon = project?.icon ?? there ?? null;
   // Compared by key: the projects list comes back as new objects on every reload.
   const key = icon ? iconKey(icon) : null;
   const [sampled, setSampled] = useState<{ key: string; color: string | null } | null>(null);
@@ -79,8 +81,8 @@ export function useProjectColor(project: ProjectInfo | undefined, root: string |
 
 /**
  * A project's icon: its image, its emoji, or its first letter on a coloured tile (`letters={2}`: two, for a project on
- * another computer, which has no icon here). Quick questions have their own, in neutral colours. `remote` marks a
- * project on another computer (named by `name`, its `root` is only a key): a 13px badge with a monitor at the bottom
+ * another computer without an icon). Quick questions have their own, in neutral colours. `remote` marks a
+ * project on another computer (named by `name`, its `root` is only a key, `remoteProjectKey`, which finds the icon that computer sent): a 13px badge with a monitor at the bottom
  * right, where it shows next to this computer's sessions and projects. As that computer's id, the badge takes its
  * colour; `true` leaves the colour to an element around it (`useComputerTint`).
  */
@@ -106,10 +108,12 @@ function ProjectTile({ project, root, size, name: given, letters }: { project: P
   // A companion's folder: its mark and its name, never the folder's id.
   const companion = useProjects((s) => (given === undefined ? (companionOfFolder(root, s.companionFolders)?.name ?? null) : null));
   const name = given ?? companion ?? project?.name ?? basename(root);
+  const there = useComputers((s) => s.icons.get(root));
+  const shown = project ?? (there ? { icon: there } : undefined);
   // Project colours off (Settings › Appearance): pictures and emoji in grey, letters in grey on a neutral tile.
   const colored = usePreferences((s) => s.prefs.projectColors);
   if (companion !== null) return <CompanionFolderAvatar root={root} size={size} fallback={<ProjectTileView project={project} name={name} size={size} letters={letters} colored={colored} companion />} />;
-  return <ProjectTileView project={project} name={name} size={size} letters={letters} colored={colored} question={question} />;
+  return <ProjectTileView project={shown} name={name} size={size} letters={letters} colored={colored} question={question} />;
 }
 
 /** A companion's folder where a project's icon goes (its chat's header, Home, panes): its head at 16 or 24, in its state now. */

@@ -62,7 +62,7 @@ import type { CatchUp } from '@seshboard/protocol/client';
 import { useReadMode } from '../../state/readModeStore.ts';
 import { remoteRowId } from '../../state/remoteSelection.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
-import { remoteProfileColor, remoteRowStatus } from '../../state/remoteRows.ts';
+import { remoteProfileColor, remoteProjectKey, remoteRowStatus } from '../../state/remoteRows.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
 import { statusLine } from '../../state/sidebarOrder.ts';
@@ -1083,7 +1083,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         <header className={`${companion ? COMPANION_HEADER : PANE_HEADER} ${remoteLine(pane)}`} data-companion-header={companion?.name} data-scrolled={!edge.atTop || undefined} data-remote-header {...paneHeader(pane)}>
           {companion ? companionHeader.heading(pane.tiled, simple) : <>
           <span className="flex shrink-0 @max-[400px]:hidden">
-            <ProjectIcon project={undefined} root={session.projectId} name={session.projectName} size={22} remote />
+            <ProjectIcon project={undefined} root={remoteProjectKey(id, session.projectId)} name={session.projectName} size={22} remote />
           </span>
           {/* With several panes this is the handle to drag the pane by (useTileDrag). */}
           <div className={`min-w-24 flex-1 @max-[400px]:min-w-16 ${handle.className}`} data-pane-handle={handle['data-pane-handle']}>

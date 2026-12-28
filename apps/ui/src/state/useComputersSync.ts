@@ -6,7 +6,7 @@ import { toast } from './toastStore.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { useComputers } from './computersStore.ts';
 import { moveRemoteDraft } from './remoteDrafts.ts';
-import { doneKey } from './remoteRows.ts';
+import { doneKey, remoteProjectKey } from './remoteRows.ts';
 import { parseRemoteRowId, remoteMoved } from './remoteSelection.ts';
 import { moveSessionState } from './sessionMoved.ts';
 import { useSessions } from './sessionsStore.ts';
@@ -44,8 +44,14 @@ export function useComputersSync(): void {
       }
       store().setStatus(status);
     };
+    const readIcons = () =>
+      void client.call('computers.icons', {}).then(
+        ({ icons }) => useComputers.setState({ icons: new Map(icons.map((i) => [remoteProjectKey(i.computerId, i.projectId), i.icon])) }),
+        () => {},
+      );
     const offs = [
       client.on('computers.changed', setStatus),
+      client.on('computers.iconsChanged', readIcons),
       // The engine checked it against the remote contract (`computerData.ts`).
       client.on('computers.event', (event) => {
         const { computerId, name, payload } = event;
@@ -63,6 +69,7 @@ export function useComputersSync(): void {
       }),
     ];
     void client.call('computers.status', {}).then(setStatus, () => {});
+    readIcons();
     return () => offs.forEach((off) => off());
   }, [client]);
 

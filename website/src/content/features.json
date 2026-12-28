@@ -1407,6 +1407,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:remote-project-icons",
+      "name": "Projects on another computer show the icon they have there, also while it is offline",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:remote-start-always-allow",
       "name": "Always allow on an agent's card to start a session on another computer, per computer and project, listed under the computer in Settings › Remote to ask again",
       "page": "other-computers"

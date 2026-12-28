@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
-import { COMPUTER_COLORS, COMPUTER_NOTIFY, COMPUTER_STARTED_MAX, fromBase64Url, toBase64Url, type ComputerColor, type ComputerNotify } from '@seshboard/protocol';
+import { COMPUTER_COLORS, COMPUTER_NOTIFY, COMPUTER_STARTED_MAX, fromBase64Url, toBase64Url, type ComputerColor, type ComputerNotify, type ProjectIcon, type RemoteProjectIcon } from '@seshboard/protocol';
 
 /** Another computer this app paired with, as a phone pairs with it. */
 export interface PairedComputer {
@@ -44,7 +44,7 @@ interface Row {
  * device key is in the system's keychain, so a copy of the database connects to nothing.
  */
 export class ComputerStore {
-  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'replace' | 'address' | 'name' | 'label' | 'color' | 'notify' | 'opensServers' | 'remove' | 'mine' | 'hasMine' | 'addMine' | 'trimMine' | 'removeMine' | 'dropMine', StatementSync>;
+  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'replace' | 'address' | 'name' | 'label' | 'color' | 'notify' | 'opensServers' | 'remove' | 'mine' | 'hasMine' | 'addMine' | 'trimMine' | 'removeMine' | 'dropMine' | 'icons' | 'iconHashes' | 'setIcon' | 'dropIcon' | 'dropIcons', StatementSync>;
 
   constructor(
     db: DatabaseSync,
@@ -71,6 +71,11 @@ export class ComputerStore {
       ),
       removeMine: db.prepare('DELETE FROM remote_started_sessions WHERE computer_id = ?'),
       dropMine: db.prepare('DELETE FROM remote_started_sessions WHERE computer_id = ? AND session_id = ?'),
+      icons: db.prepare('SELECT computer_id, project_id, icon_json FROM remote_project_icons'),
+      iconHashes: db.prepare('SELECT project_id, hash FROM remote_project_icons WHERE computer_id = ?'),
+      setIcon: db.prepare('INSERT OR REPLACE INTO remote_project_icons (computer_id, project_id, hash, icon_json) VALUES (?, ?, ?, ?)'),
+      dropIcon: db.prepare('DELETE FROM remote_project_icons WHERE computer_id = ? AND project_id = ?'),
+      dropIcons: db.prepare('DELETE FROM remote_project_icons WHERE computer_id = ?'),
     };
   }
 
@@ -146,8 +151,24 @@ export class ComputerStore {
     return Number(this.statements.dropMine.run(id, sessionId).changes) > 0;
   }
 
+  /** The icons of the projects on every paired computer, as last sent. */
+  icons(): Array<{ computerId: string; projectId: string; icon: ProjectIcon }> {
+    return (this.statements.icons.all() as unknown as Array<{ computer_id: string; project_id: string; icon_json: string }>).map((row) => ({ computerId: row.computer_id, projectId: row.project_id, icon: JSON.parse(row.icon_json) as ProjectIcon }));
+  }
+
+  /** The hash of each icon kept of that computer, by project. */
+  iconHashes(id: string): Record<string, string> {
+    return Object.fromEntries((this.statements.iconHashes.all(id) as unknown as Array<{ project_id: string; hash: string }>).map((row) => [row.project_id, row.hash]));
+  }
+
+  setIcon(id: string, { id: projectId, hash, icon }: RemoteProjectIcon): void {
+    if (icon) this.statements.setIcon.run(id, projectId, hash, JSON.stringify(icon));
+    else this.statements.dropIcon.run(id, projectId);
+  }
+
   remove(id: string): boolean {
     this.statements.removeMine.run(id);
+    this.statements.dropIcons.run(id);
     return Number(this.statements.remove.run(id).changes) > 0;
   }
 }

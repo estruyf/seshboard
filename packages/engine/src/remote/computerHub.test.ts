@@ -153,6 +153,31 @@ describe('Other computers', () => {
     await a.until((s) => s.computers[0]?.access === 'sessions');
   });
 
+  it('asks for project icons until it has them all, and takes none that is an address', async () => {
+    const icon = (id: string, dataUrl: string) => ({ id: id.repeat(16), hash: `hash-${id}`, icon: { kind: 'image', dataUrl } });
+    const known: Array<Record<string, string>> = [];
+    let next = [icon('a', 'data:image/png;base64,QUJD'), icon('b', 'data:image/svg+xml;base64,QUJD')];
+    const b = await otherComputer('Studio Mac', {
+      'projects.icons': (params: { known: Record<string, string> }) => {
+        known.push(params.known);
+        const [first, ...rest] = next.filter((i) => params.known[i.id] !== i.hash);
+        return { icons: first ? [first] : [], more: rest.length > 0 };
+      },
+      'projects.list': () => ({ projects: [] }),
+    });
+    let changes = 0;
+    const a = thisComputer(undefined, undefined, null, { onIcons: () => void changes++ });
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { computers } = await a.until(() => changes === 1);
+    expect(known).toEqual([{}, { [next[0]!.id]: 'hash-a' }]);
+    expect(a.hub.icons().map((i) => i.projectId)).toEqual(next.map((i) => i.id));
+    next = [icon('c', 'https://evil.example/pixel.png')];
+    await a.hub.call(computers[0]!.id, 'projects.list', {});
+    await vi.waitFor(() => expect(a.logs.some((line) => line.includes('project icons'))).toBe(true));
+    expect(a.hub.icons()).toHaveLength(2);
+  });
+
   it('asks again later each time, and stops once the computer is removed (#551)', async () => {
     const b = await otherComputer();
     const a = thisComputer(undefined, undefined, null, { accessRetryMs: 40 });

@@ -43,6 +43,8 @@ import {
   type ProfileColor,
   type ProfileDefaults,
   type ProjectDefaults,
+  type ProjectIcon,
+  type RemoteProjectIcon,
   type RemoteBranches,
   type ClonePlan,
   type CloneProgress,
@@ -154,6 +156,8 @@ const VAPID_KEY = 'remote.vapid';
 /** Each paired device's push subscription and the moments it wants, by device id. */
 const PUSH_KEY = 'remote.push';
 const CATCH_UP_WAIT_MS = 8_000;
+/** The most characters of icons one `projects.icons` answer has, well under the channel's line; the rest comes with the next. */
+const ICONS_CHARS = 1_500_000;
 /** How long a phone waits for a cleared session's new transcript to be listed before it stays on the old one. */
 const MOVE_WAIT_MS = 60_000;
 
@@ -199,6 +203,8 @@ export interface RemoteProject {
   defaults: ProjectDefaults;
   /** The project's own Claude profile (null: the default). */
   profileId: string | null;
+  /** Its picture or emoji (null: its letter), for a paired computer (`projects.icons`). */
+  icon?: ProjectIcon | null;
 }
 
 /** A Claude profile as Remote needs it: no folder, no account. */
@@ -1464,6 +1470,26 @@ export class RemoteHub {
       .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.name.localeCompare(b.name));
   }
 
+  /**
+   * The icons a paired computer doesn't have yet, as many as fit one answer. Only of projects it sees anyway: the ones
+   * you added, and those of the sessions it lists.
+   */
+  private icons(known: Readonly<Record<string, string>>): ResultOf<RemoteContract, 'projects.icons'> {
+    const seen = new Set([...this.list().sessions, ...this.archived()].map((s) => s.projectId));
+    const current = new Map<string, { hash: string; icon: ProjectIcon }>();
+    for (const { root, added, exists, icon } of this.options.projects()) {
+      const id = projectIdOf(root);
+      if (icon && exists && (added || seen.has(id))) current.set(id, { hash: createHash('sha256').update(JSON.stringify(icon)).digest('hex').slice(0, 16), icon });
+    }
+    const changed: RemoteProjectIcon[] = [
+      ...Object.keys(known).filter((id) => !current.has(id)).map((id) => ({ id, hash: '', icon: null })),
+      ...[...current].filter(([id, { hash }]) => known[id] !== hash).map(([id, entry]) => ({ id, ...entry })),
+    ];
+    let room = ICONS_CHARS;
+    const fits = changed.findIndex(({ icon }) => (room -= icon?.kind === 'image' ? icon.dataUrl.length : 0) < 0);
+    return { icons: fits < 0 ? changed : changed.slice(0, fits), more: fits >= 0 };
+  }
+
   private project(projectId: string): RemoteProject {
     const project = this.yourProjects().find((p) => projectIdOf(p.root) === projectId);
     if (!project) throw new RpcError('NOT_FOUND', 'No such project');
@@ -1943,6 +1969,7 @@ export class RemoteHub {
       'projects.list': async () => ({
         projects: await Promise.all(this.yourProjects().map(async (p) => ({ id: projectIdOf(p.root), name: p.name, repo: (await this.options.repoOf?.(p.root).catch(() => null)) ?? null }))),
       }),
+      'projects.icons': ({ known }) => this.icons(known),
       'projects.branches': ({ projectId }) => this.options.branches(this.project(projectId).root),
       'transcript.get': async ({ sessionId, before, after, limit }) => {
         this.checkSession(sessionId);

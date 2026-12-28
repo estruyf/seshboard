@@ -43,7 +43,7 @@ import {
   type TranscriptMessage,
   writeStub,
 } from '@seshboard/protocol';
-import { defaultWork, type AgentPageInput, type AgentPageLine, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, type RemoteStatus, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
+import { defaultWork, type AgentPageInput, type AgentPageLine, type ProjectIcon, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, type RemoteStatus, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges, revert, stage, worktreeStatus } from '../git/gitChanges.ts';
 import { FileIndex } from '../system/files.ts';
@@ -126,7 +126,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; agentPage?: { open: boolean; still?: boolean; busy?: Promise<void> }; filesRead?: () => void; gitAsked?: (method: string) => unknown; agentPageAsked?: () => unknown; nextPage?: () => Promise<{ at: number; line: AgentPageLine }>; statuses?: RemoteStatus[]; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; agentPage?: { open: boolean; still?: boolean; busy?: Promise<void> }; filesRead?: () => void; gitAsked?: (method: string) => unknown; agentPageAsked?: () => unknown; icons?: Record<string, ProjectIcon | null>; nextPage?: () => Promise<{ at: number; line: AgentPageLine }>; statuses?: RemoteStatus[]; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -211,7 +211,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       // Only Claude Code sessions here, never added to Seshboard: a phone doesn't see it.
       { root: SEEN_ONLY, name: 'Seen', exists: true, added: false, order: null, defaults: NO_DEFAULTS, profileId: null },
       { root: FIRST, name: 'Api', exists: true, added: true, order: 0, defaults: NO_DEFAULTS, profileId: 'work' },
-    ],
+    ].map((p) => ({ ...p, icon: options.icons?.[p.root] ?? null })),
     profiles: () => ({
       profiles: [
         { id: 'default', name: 'Personal', color: 'yellow', defaults: { model: null, effort: null, permissionMode: null, workspace: null, baseRef: null }, account: 'a'.repeat(64) },
@@ -559,6 +559,28 @@ describe('Remote hub', () => {
     hub.setPreviewApp(true);
     (await open(port, preview)).ws.close();
     onSite.ws.close();
+  });
+
+  it('gives a paired computer the project icons it lacks, which it keeps while this one is away', async () => {
+    const image = (fill: string): ProjectIcon => ({ kind: 'image', dataUrl: `data:image/png;base64,${fill.repeat(280_000)}` });
+    // Seen has only sessions the sidebar leaves out: its icon stays here.
+    const icons: Record<string, ProjectIcon | null> = { [ROOT]: image('A'), [FIRST]: { kind: 'emoji', value: '🚀' }, [SEEN_ONLY]: { kind: 'emoji', value: '🙈' } };
+    const { hub, port, on } = await setup({ icons });
+    await on();
+    const { here, id } = await pairComputerHere(hub, port);
+    const kept = () => Object.fromEntries(here.icons().map((i) => [i.projectId, i.icon]));
+    await until(() => here.icons().length === 2);
+    expect(kept()).toEqual({ [projectIdOf(ROOT)]: icons[ROOT], [projectIdOf(FIRST)]: icons[FIRST] });
+    // Changed and removed there: New session asks for its projects, and gets the new one.
+    icons[ROOT] = { kind: 'emoji', value: '🌍' };
+    icons[FIRST] = null;
+    await here.call(id, 'projects.list', {});
+    await until(() => here.icons().length === 1);
+    expect(kept()).toEqual({ [projectIdOf(ROOT)]: icons[ROOT] });
+    here.stop();
+    expect(kept()).toEqual({ [projectIdOf(ROOT)]: icons[ROOT] });
+    here.forget(id);
+    expect(here.icons()).toEqual([]);
   });
 
   it('gives a phone only what it needs, and only the sessions the sidebar lists', async () => {
