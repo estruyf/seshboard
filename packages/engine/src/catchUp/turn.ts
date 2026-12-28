@@ -1,4 +1,4 @@
-import { parsePeerMessage, replyWords, skimMarks, withoutContext } from '@seshboard/protocol';
+import { isSessionUpdate, parseAgentMessage, parsePeerMessage, replyWords, skimMarks, withoutContext } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 
 /** One tool call of a turn, as much of it as the catch-up needs. */
@@ -120,16 +120,28 @@ export function mergeMessages(file: readonly RawSessionMessage[], live: readonly
 }
 
 /**
+ * The prompts, each with its place in `main`. An agent's message (a session's words or a Session update) that Claude read
+ * between two steps began no turn: what Claude did before it belongs to the same turn, so it is left out.
+ */
+function promptsOf(main: readonly RawSessionMessage[]): Array<{ index: number; text: string }> {
+  const prompts: Array<{ index: number; text: string }> = [];
+  // Claude's last step was a tool call that has its result, so its turn goes on.
+  let midTurn = false;
+  main.forEach((m, index) => {
+    const text = promptText(m);
+    if (text === null) midTurn = m.type === 'user' && blocksOf(m).some((b) => b.type === 'tool_result');
+    else if (!midTurn || !(parseAgentMessage(text) || isSessionUpdate(text))) prompts.push({ index, text });
+  });
+  return prompts;
+}
+
+/**
  * The session's last turn: from its last prompt to the end. Null when there is no prompt, or Claude hasn't answered it
  * yet. Subagents' messages are left out (their work shows as the Task call).
  */
 export function lastTurn(messages: readonly RawSessionMessage[]): Turn | null {
   const main = messages.filter((m) => m.parent_tool_use_id === null);
-  const prompts: Array<{ index: number; text: string }> = [];
-  main.forEach((m, index) => {
-    const text = promptText(m);
-    if (text !== null) prompts.push({ index, text });
-  });
+  const prompts = promptsOf(main);
   const start = prompts.at(-1);
   if (!start) return null;
   const turn = main.slice(start.index + 1);
@@ -189,11 +201,8 @@ export function lastTurn(messages: readonly RawSessionMessage[]): Turn | null {
  */
 export function turnTexts(messages: readonly RawSessionMessage[]): string[] {
   const main = messages.filter((m) => m.parent_tool_use_id === null);
-  let start = -1;
-  main.forEach((m, index) => {
-    if (promptText(m) !== null) start = index;
-  });
-  if (start < 0) return [];
+  const start = promptsOf(main).at(-1)?.index;
+  if (start === undefined) return [];
   const texts: string[] = [];
   for (const message of main.slice(start + 1)) {
     if (message.type !== 'assistant') continue;

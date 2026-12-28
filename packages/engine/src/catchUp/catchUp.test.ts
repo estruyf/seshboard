@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { writeStub } from '@seshboard/protocol';
+import { writeAgentMessage, writeSessionUpdate, writeStub } from '@seshboard/protocol';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 import { commandKey, failedLine, pastTense, ranLine } from './commandText.ts';
 import { asksBack, fallbackSummary, needKind, replyLines, testsText, waitingNeed } from './fallback.ts';
 import { inScope, namedPaths, scopeCheck, signalsOf, testsSignal, type Signals } from './signals.ts';
 import { parseSummary, parseWhy, stubSummary, summaryInput, whyInput } from './summary.ts';
 import { isTestCommand, parseTestCounts } from './testCommands.ts';
-import { askOf, lastTurn, mergeMessages, promptText, type ToolCall, type Turn } from './turn.ts';
+import { askOf, lastTurn, mergeMessages, promptText, turnTexts, type ToolCall, type Turn } from './turn.ts';
 
 const user = (uuid: string, content: unknown): RawSessionMessage => ({ type: 'user', uuid, parent_tool_use_id: null, message: { role: 'user', content } });
 const assistant = (uuid: string, content: unknown[]): RawSessionMessage => ({ type: 'assistant', uuid, parent_tool_use_id: null, message: { role: 'assistant', content } });
@@ -189,6 +189,23 @@ describe('the turn', () => {
     ]);
     // A prompt Claude hasn't answered yet has no turn.
     expect(lastTurn([...messages, user('p2', 'And the banner too')])).toBeNull();
+  });
+
+  it('keeps the work before an agent’s message that Claude read between two steps in the same turn', () => {
+    const agent = writeAgentMessage({ sessionId: 'orc', title: 'Lead', computer: null, text: 'Also fix the typo in the README title' });
+    const update = writeSessionUpdate({ sessionId: 's2', title: 'Docs', end: 'finished', did: [], need: null, pr: null });
+    const edit = (id: string, file: string) => [assistant(`a-${id}`, [{ type: 'text', text: `Editing ${file}` }, toolUse(id, 'Edit', { file_path: file })]), toolResult(id, 'ok')];
+    const work = [user('p1', 'Rewrite the login flow and its tests'), ...edit('e1', '/login.ts')];
+    const steered = [...work, user('m1', agent), user('m2', update), ...edit('e2', '/README.md'), assistant('end', [{ type: 'text', text: 'Both done.' }])];
+    expect(lastTurn(steered)).toMatchObject({ ask: 'Rewrite the login flow and its tests', finalText: 'Both done.', tools: [{ file: '/login.ts' }, { file: '/README.md' }] });
+    expect(turnTexts(steered)).toEqual(['Editing /login.ts', 'Editing /README.md', 'Both done.']);
+
+    // After the turn's last words, or after you stopped it, the message begins a turn of its own.
+    for (const between of [assistant('end', [{ type: 'text', text: 'Done.' }]), user('stop', '[Request interrupted by user for tool use]')]) {
+      expect(lastTurn([...work, between, user('m1', agent), ...edit('e2', '/README.md')])!.tools.map((t) => t.file)).toEqual(['/README.md']);
+    }
+    // What you steer in yourself is what you asked last, as before.
+    expect(lastTurn([...work, user('p2', 'Also fix the typo in the README title'), ...edit('e2', '/README.md')])!.tools.map((t) => t.file)).toEqual(['/README.md']);
   });
 
   it('merges live messages the file doesn’t have yet, without subagents', () => {
