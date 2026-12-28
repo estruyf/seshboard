@@ -28,7 +28,7 @@ import { COLOR_PATTERN } from './color.ts';
 import { ActiveHours, AutomationSwitch } from './triggerSchema.ts';
 import { TERMINAL_SIZE, TerminalInfo as LocalTerminalInfo, TerminalKind } from './terminal.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
-import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
+import { REMOTE_ATTACHMENT_BYTES, REMOTE_CHANGED_FILES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
 import { UsageBreakdown, UsageGroup, UsagePeriod, UsageRow, UsageSnapshot, WindowCost } from './usage.ts';
 
@@ -677,6 +677,8 @@ export type RemoteBranches = z.infer<typeof RemoteBranches>;
 export const RemoteChangedFile = ChangedFile.pick({ path: true, status: true, additions: true, deletions: true }).extend({
   /** Fully staged. With `REMOTE_FEATURE_CHANGES_EDIT`. */
   staged: z.boolean().optional(),
+  /** The file on disk then (its size and time), for a computer: `changes.revert` takes it back, as a binary file has no line counts. */
+  stamp: z.string().max(100).optional(),
 });
 export type RemoteChangedFile = z.infer<typeof RemoteChangedFile>;
 
@@ -1146,7 +1148,7 @@ export const remoteContract = {
     'links.update': { params: z.object({ sessionId: SessionId, peerSessionId: SessionId, paused: z.boolean() }), result: z.object({}) },
     /** Removes this computer's row of a link with the calling computer. Best effort. With `REMOTE_FEATURE_AGENT_LINKS`. */
     'links.remove': { params: z.object({ sessionId: SessionId, peerSessionId: SessionId }), result: z.object({}) },
-    /** What changed in the session's checkout (its worktree when it has one), not committed yet. */
+    /** What changed in the session's checkout (its worktree when it has one), not committed yet: at most `REMOTE_CHANGED_FILES` files, and `error` says so when there are more. */
     'changes.get': {
       params: z.object({ sessionId: SessionId }),
       /** `folder`: the session's own folder from the top of the checkout, with `/`, empty for the top itself. The files' paths start at the top. */
@@ -1157,11 +1159,11 @@ export const remoteContract = {
     /**
      * Stages or unstages files, and puts files back to HEAD (new ones go to the Trash there), for a computer with Full
      * access; FORBIDDEN for anyone else (#551). Only files `changes.get` lists. A revert names the lines added and deleted
-     * in each file as you saw them: CHANGED when one has others now. With `REMOTE_FEATURE_CHANGES_EDIT`.
+     * in each file as you saw them, and its `stamp`: CHANGED when one has others now. With `REMOTE_FEATURE_CHANGES_EDIT`.
      */
-    'changes.stage': { params: z.object({ sessionId: SessionId, paths: z.array(z.string().min(1).max(4096)).min(1).max(5000), staged: z.boolean() }), result: z.object({}) },
+    'changes.stage': { params: z.object({ sessionId: SessionId, paths: z.array(z.string().min(1).max(4096)).min(1).max(REMOTE_CHANGED_FILES), staged: z.boolean() }), result: z.object({}) },
     'changes.revert': {
-      params: z.object({ sessionId: SessionId, files: z.array(z.object({ path: z.string().min(1).max(4096), additions: z.number().int().min(0), deletions: z.number().int().min(0) })).min(1).max(5000) }),
+      params: z.object({ sessionId: SessionId, files: z.array(z.object({ path: z.string().min(1).max(4096), additions: z.number().int().min(0), deletions: z.number().int().min(0), stamp: z.string().max(100).optional() })).min(1).max(REMOTE_CHANGED_FILES) }),
       result: z.object({}),
     },
     /**

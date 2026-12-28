@@ -10,6 +10,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import {
   APPROVAL_KINDS,
   BUILT_IN_PIPELINES,
+  REMOTE_CHANGED_FILES,
   REMOTE_DESKTOP_ORIGIN,
   generateKeyPair,
   parseRemoteLink,
@@ -361,7 +362,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     diff: async (_id, path) => fileDiff(repo, 'uncommitted', path),
     stage: async (cwd, paths, staged) => stage(cwd, paths, staged),
-    revert: async (cwd, paths) => void (await revert(cwd, paths)).untracked.forEach((path) => rmSync(path)),
+    revert: async (cwd, paths) => revert(cwd, paths, async (files) => files.forEach((path) => rmSync(path))),
     commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
     clonePlan: async (url, name) => ({ state: 'free', repo: { owner: 'o', name: 'n', branch: null, defaultBranch: null }, name: name ?? 'n', where: `~/Developer/${name ?? 'n'}` }),
     clone: async (jobId, url, name, onProgress) => {
@@ -1071,7 +1072,7 @@ describe('Remote hub', () => {
     await on();
     options.folder = repo;
     const { here, id, device } = await pairComputerHere(hub, port, () => {});
-    type Listed = { path: string; staged: boolean; additions: number; deletions: number };
+    type Listed = { path: string; staged: boolean; additions: number; deletions: number; stamp?: string };
     const list = async () => (await here.call(id, 'changes.get', { sessionId: SESSION })) as { files: Listed[]; folder?: string };
     const stage = (paths: string[], staged = true) => here.call(id, 'changes.stage', { sessionId: SESSION, paths, staged });
     const seen = new Map((await list()).files.map((f) => [f.path, f]));
@@ -1113,16 +1114,43 @@ describe('Remote hub', () => {
     await revert(['big.txt']);
     expect(await files()).toEqual([]);
 
+    // A binary file has no line counts: its size and time say that it was written again. A phone gets neither.
+    writeFileSync(join(repo, 'logo.png'), Buffer.from([0, 1, 2]));
+    await git(repo, ['add', '-f', 'logo.png']);
+    await git(repo, ['commit', '-qm', 'Logo']);
+    writeFileSync(join(repo, 'logo.png'), Buffer.from([0, 1, 2, 3]));
+    const logo = (await list()).files.map(({ path, additions, deletions, stamp }) => ({ path, additions, deletions, stamp }));
+    expect(logo).toMatchObject([{ path: 'logo.png', additions: 0, deletions: 0, stamp: expect.stringMatching(/^4:/) }]);
+    expect(((await remote.call('changes.get', { sessionId: SESSION })) as { files: Listed[] }).files[0]!.stamp).toBeUndefined();
+    writeFileSync(join(repo, 'logo.png'), Buffer.from([0, 1, 2, 3, 4]));
+    await expect(here.call(id, 'changes.revert', { sessionId: SESSION, files: logo })).rejects.toMatchObject({ code: 'CHANGED' });
+    expect(readFileSync(join(repo, 'logo.png'))).toHaveLength(5);
+    await here.call(id, 'changes.revert', { sessionId: SESSION, files: (await list()).files.map(({ path, additions, deletions, stamp }) => ({ path, additions, deletions, stamp })) });
+    expect(readFileSync(join(repo, 'logo.png'))).toHaveLength(3);
+
+    // A folder git should ignore: the list stops, and says so. What isn't in it can still be named.
+    mkdirSync(join(repo, 'many'));
+    for (let i = 0; i <= REMOTE_CHANGED_FILES; i++) writeFileSync(join(repo, 'many', `${i}`), '');
+    const many = (await list()) as { files: Listed[]; error?: string | null };
+    expect([many.files.length, many.error]).toEqual([REMOTE_CHANGED_FILES, `Only the first ${REMOTE_CHANGED_FILES} of ${REMOTE_CHANGED_FILES + 1} changed files are listed.`]);
+    rmSync(join(repo, 'many'), { recursive: true });
+
     // Where the session works in the checkout, for the paths in review comments.
     expect((await list()).folder).toBe('');
     mkdirSync(join(repo, 'apps', 'ui'), { recursive: true });
     options.folder = join(repo, 'apps', 'ui');
     expect((await list()).folder).toBe('apps/ui');
+    // Its folder becomes a repository of its own while git reads the list: the files are the listed checkout's.
+    writeFileSync(join(repo, 'top.txt'), 'top');
+    options.changesRead = () => void execFileSync('git', ['init', '-q'], { cwd: join(repo, 'apps', 'ui') });
+    await stage(['top.txt']);
+    delete options.changesRead;
+    expect((await git(repo, ['diff', '--cached', '--name-only'])).trim()).toBe('top.txt');
     options.folder = tmpdir();
     expect((await list()).folder).toBeUndefined();
 
     const log = readFileSync(join(logs, 'remote.log'), 'utf8');
-    for (const said of ['staged 2 files in session', 'unstaged 1 file in session', 'reverted 1 file in session']) expect(log).toContain(said);
+    for (const said of ['staged 2 files in session', 'unstaged 1 file in session', 'reverts 1 file in session']) expect(log).toContain(said);
   });
 
   it('gives a computer with Full access the terminals of the sessions it sees, until it loses it (#551)', async () => {

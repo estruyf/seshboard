@@ -139,8 +139,8 @@ export const COMPUTER_METHODS = [
 ] as const satisfies ReadonlyArray<MethodName<RemoteContract>>;
 export type ComputerMethod = (typeof COMPUTER_METHODS)[number];
 
-/** How long this computer waits for an answer that may take longer than most: a commit's hooks get 5 minutes there (`commitAll`). */
-export const COMPUTER_CALL_MS: { readonly [M in ComputerMethod]?: number } = { 'changes.commit': 330_000 };
+/** How long this computer waits for an answer that may take longer than most: a commit's hooks get 5 minutes there (`commitAll`), and thousands of files take a while. */
+export const COMPUTER_CALL_MS: { readonly [M in ComputerMethod]?: number } = { 'changes.commit': 330_000, 'changes.stage': 330_000, 'changes.revert': 330_000 };
 
 /**
  * The only methods the engine calls for an agent or a companion here (`ComputerHub.callForAgent`). Answering a card

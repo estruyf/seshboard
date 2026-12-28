@@ -419,30 +419,44 @@ export async function stage(cwd: string, paths: string[], staged: boolean): Prom
   else await git(root, ['rm', '--cached', '--quiet', '--', ...rels]);
 }
 
+/** Runs git for `paths` in parts, as thousands of paths don't fit in one command, and returns the files it names with `-z`. */
+async function named(root: string, args: string[], paths: readonly string[]): Promise<string[]> {
+  const files: string[] = [];
+  for (let i = 0; i < paths.length; i += PATHS_AT_ONCE) files.push(...(await git(root, [...args, '--', ...paths.slice(i, i + PATHS_AT_ONCE)])).split('\0').filter(Boolean));
+  return files;
+}
+const PATHS_AT_ONCE = 200;
+
 /**
- * Puts files HEAD has back as they are there (index and working tree), deleted ones included. Files HEAD
- * doesn't have are taken out of the index and returned for the caller to move to the Trash, so nothing is
- * deleted outright. Reverting the new name of a rename also brings back the old one.
+ * Puts files HEAD has back as they are there (index and working tree), deleted ones included. Reverting the new name of
+ * a rename also brings back the old one. What HEAD doesn't have goes to `trash` first, so nothing is deleted outright:
+ * the new files among `paths`, and new files where git would write (a new file under a renamed one's old name, one git
+ * no longer tracks, a folder in a file's place or a file in a folder's). When `trash` fails, nothing is reverted.
  */
-export async function revert(cwd: string, paths: string[]): Promise<{ root: string; untracked: string[] }> {
+export async function revert(cwd: string, paths: string[], trash: (files: string[], root: string) => Promise<void>): Promise<void> {
   const root = await topLevel(cwd);
-  const rels = paths.map((p) => insideRepo(root, p));
+  const rels = paths.map((p) => insideRepo(root, p).split(sep).join('/'));
   const renamed = await renames(root);
-  const tracked = new Set<string>();
-  const untracked: string[] = [];
-  for (const rel of rels) {
-    const from = renamed.get(rel);
-    if (from && (await inHead(root, from))) tracked.add(from);
-    // HEAD decides, not the index: a staged deletion is no longer in the index but must come back.
-    if (await inHead(root, rel)) tracked.add(rel);
-    else {
-      // Added but never committed: unstage it, then it's an untracked file.
-      if (await inIndex(root, rel)) await git(root, ['rm', '--cached', '--quiet', '--', rel]);
-      untracked.push(join(root, rel));
-    }
-  }
-  if (tracked.size) await git(root, ['restore', '--source=HEAD', '--staged', '--worktree', '--', ...tracked]);
-  return { root, untracked };
+  const wanted = [...new Set(rels.flatMap((rel) => [rel, ...(renamed.has(rel) ? [renamed.get(rel)!] : [])]))];
+  // HEAD decides, not the index: a staged deletion is no longer in the index but must come back.
+  const head = new Set((await hasHead(root)) ? await named(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], wanted) : []);
+  const back = wanted.filter((path) => head.has(path));
+  const parents = new Set(back.flatMap((path) => path.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))));
+  const isFile = (path: string) => lstat(join(root, path)).then((stat) => !stat.isDirectory(), () => false);
+  const fresh = new Set(rels.filter((path) => !head.has(path)));
+  for (const path of parents) if (await isFile(path)) fresh.add(path);
+  for (const path of await named(root, ['ls-files', '--others', '-z'], back)) fresh.add(path);
+  for (const path of await named(root, ['ls-files', '--cached', '-z'], back)) if (!head.has(path)) fresh.add(path);
+  // git lists a repository inside this one as a folder: the Trash takes files only, and it has changes of its own.
+  const nested = [...paths, ...fresh].find((path) => path.endsWith('/'));
+  if (nested) throw new GitError(`${nested} is a repository of its own. Revert its changes there.`);
+
+  const onDisk: string[] = [];
+  for (const path of fresh) if (await isFile(path)) onDisk.push(join(root, path));
+  if (onDisk.length) await trash(onDisk, root);
+  const indexed = new Set(await named(root, ['ls-files', '--cached', '-z'], [...fresh]));
+  await named(root, ['rm', '--cached', '--force', '--quiet'], [...fresh].filter((path) => indexed.has(path)));
+  await named(root, ['restore', '--source=HEAD', '--staged', '--worktree'], back);
 }
 
 /** Where a worktree stands before finishing it: what a merge, PR or removal would involve. */

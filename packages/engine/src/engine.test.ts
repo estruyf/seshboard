@@ -3095,6 +3095,16 @@ describe('a session whose folder was removed', () => {
     await expect(client.call('computers.terminals', { computerId: 'pc' })).rejects.toMatchObject(gone);
     // A code block of a session there doesn't run here.
     await expect(client.call('terminal.run', { sessionId: 'remote:pc:s1', cwd: tmpdir(), command: 'ls' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    // Nor does git or an action, and a commit stages nothing first.
+    const repo = mkdtempSync(join(tmpdir(), 'seshboard-not-there-'));
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    writeFileSync(join(repo, 'a.txt'), 'a');
+    const there = { sessionId: 'remote:pc:s1', cwd: repo };
+    await expect(client.call('git.commit', { ...there, message: 'No' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    expect(String(execFileSync('git', ['status', '--porcelain'], { cwd: repo }))).toBe('?? a.txt\n');
+    await client.call('actions.save', { projectRoot: repo, action: { id: 'list', name: 'List', command: 'ls' } });
+    await expect(client.call('actions.run', { ...there, projectRoot: repo, id: 'list' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     // An id the windows take for one there, that doesn't read back as a key, never reaches a terminal here.
     for (const bad of ['remote:pc:s1\n', 'remote:pc:s1 ', 'remote:pc:a\u2028b']) {
       await expect(client.call('terminal.open', { sessionId: bad, kind: 'shell', cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
