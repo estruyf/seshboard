@@ -16261,14 +16261,18 @@ async function runActivityPageStep(win: BrowserWindow): Promise<string> {
   if ((await selected()) !== today) return `it did not open on today, but on ${await selected()}`;
   if (!(await js(`document.querySelector('${view} [data-activity-later]').disabled`))) return 'a later week can be picked from today';
 
+  // The demo's sessions are hours old and the first commits two hours: just after midnight on a Monday they are in last week.
+  const monday = new Date();
+  monday.setHours(0, 0, 0, 0);
+  const demoWeek = Boolean(process.env.SESHBOARD_SMOKE_DEMO) && !(monday.getDay() === 1 && Date.now() - monday.getTime() < 3 * 3_600_000);
   // The transcripts' first read may still be going: wait for a day with sessions.
   const busiest = `[...document.querySelectorAll('${view} [data-activity-day]')].filter((d) => Number(d.dataset.activityDayCount) > 0).sort((a, b) => b.dataset.activityDayCount - a.dataset.activityDayCount)[0]`;
-  if (!(await waitInPage(win, `!!${busiest}`, 15_000))) return process.env.SESHBOARD_SMOKE_DEMO ? 'no day in the strip has sessions' : 'ok: no sessions this week to show';
+  if (!(await waitInPage(win, `!!${busiest}`, 15_000))) return demoWeek ? 'no day in the strip has sessions' : 'ok: no sessions this week to show';
   // A day's bar is its activity score, stacked from the time worked up, with a typical-day line and a legend.
   if (!(await waitInPage(win, `Number(${busiest}.dataset.activityDayScore) > 0 && !!${busiest}.querySelector('[data-activity-bar-part="time"]')`, 5_000))) return `the busiest day has no score bar: ${await js(`${busiest}.dataset.activityDayScore`)}`;
   if (!(await js(`!!document.querySelector('${view} [data-activity-typical]') && !!document.querySelector('${view} [data-activity-legend]')`))) return 'the strip has no typical-day line or legend';
   // The demo's sessions made commits this week (screenshot-demo.ts), so a bar has its Shipped part.
-  if (process.env.SESHBOARD_SMOKE_DEMO && !(await waitInPage(win, `!!document.querySelector('${view} [data-activity-bar-part="shipped"]')`, 5_000))) return 'no bar in the strip has a Shipped part, though the demo has commits';
+  if (demoWeek && !(await waitInPage(win, `!!document.querySelector('${view} [data-activity-bar-part="shipped"]')`, 5_000))) return 'no bar in the strip has a Shipped part, though the demo has commits';
   if (!(await js(`JSON.parse(${busiest}.dataset.tooltipRows ?? '[]').some((row) => row.label === 'Claude working') && ${busiest}.dataset.tooltipMeta.endsWith('a typical day')`))) return `the busiest day's tooltip has no breakdown: ${await js(`${busiest}.dataset.tooltip`)}`;
   await js(`${busiest}.click()`);
   const list = `${view} [data-activity-list]`;
