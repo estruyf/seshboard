@@ -887,7 +887,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // The rail's Files and ⌘⌥E: opened (or behind another tab) it comes to the front; in front, it closes.
   const toggleFilesHere = () => {
     const step = agentsToggleStep(showFiles, right.tab === 'files', right.open.length > 1);
-    useFilesPanel.getState().setOpen(sessionId, step !== 'close');
+    // Behind a terminal that fills the view Files is out of sight: it comes out instead.
+    if (terminalMaximized) useTerminals.getState().setMaximized(sessionId, false);
+    useFilesPanel.getState().setOpen(sessionId, terminalMaximized || step !== 'close');
   };
   // Picking a mod's tab tells Claude Code which pane is shown.
   const pickRightTab = (tab: RightTab) => {

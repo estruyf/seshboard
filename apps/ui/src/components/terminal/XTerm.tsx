@@ -4,7 +4,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Clipboard, Copy, ExternalLink, Globe, Link, MessageSquareText, Plus, Wrench } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useThemes } from '../../state/themeStore.ts';
 import { appKeyInTerminal, formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
@@ -14,6 +14,7 @@ import { contextMenuPoint, isContextMenuKey, type ContextMenuPoint } from '../..
 import { useDrafts } from '../../state/draftsStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { showMessageBox } from '../../state/showMessageBox.ts';
+import { useTerminals } from '../../state/terminalsStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { clickOpensLink, fromPointer, inAppAddress, linkAddress, misleadingLink, PLAIN_LINK, shownText, wantsSystemBrowser, wholeAddress, type LinkRange, type TerminalLink } from './linkRules.ts';
@@ -284,7 +285,13 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
     const offData = client.on('terminal.data', (message) => {
       if (message.id !== id) return;
       if (message.replay) showRecent(message.data);
-      else term.write(message.data);
+      else if (message.data) term.write(message.data);
+      if (!message.ended) return;
+      // It takes no keys any more, and is asked for again once its computer was away and is back.
+      attached = false;
+      shownRef.current = false;
+      term.options.disableStdin = true;
+      term.write(HIDE_CURSOR);
     });
     const offNotSent = client.on('terminal.notSent', (message) => message.id === id && onNotSentRef.current?.());
     // Everything shown makes way for the recent output. The reset goes through the same queue as the output, so what
@@ -424,13 +431,24 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
     if (!away) attachRef.current();
   }, [away]);
 
+  // One on another computer can come up by itself while you type elsewhere: it takes the keys only when you asked for it.
+  const remote = there !== undefined;
+  const asked = useTerminals((s) => remote && (s.keysFor === sessionId || s.keysFor === id));
   useEffect(() => {
     if (!active) return;
+    if (asked) useTerminals.getState().giveKeys(null);
     requestAnimationFrame(() => {
       fitRef.current?.fit();
-      termRef.current?.focus();
+      if (!remote || asked) termRef.current?.focus();
     });
-  }, [active]);
+  }, [active, remote, asked]);
+  // Its view goes while it has the keys (another dock, `/clear` there): the view that takes its place gets them.
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    return () => {
+      if (remote && host?.contains(document.activeElement)) useTerminals.getState().giveKeys(id);
+    };
+  }, [remote, id]);
 
   const copy = (text: string) => void navigator.clipboard.writeText(text).catch(() => {});
   const paste = () => void navigator.clipboard.readText().then((text) => text && termRef.current?.paste(text), () => {});

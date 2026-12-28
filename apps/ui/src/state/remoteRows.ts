@@ -445,7 +445,7 @@ export function offlineStartLine(name: string, lastSeen: number | null, now = Da
 }
 
 /**
- * The tooltip on what only works on that computer: "Terminal is on mystic. Not available from here." A plural
+ * The tooltip on what only works on that computer: "Editor is on mystic. Not available from here." A plural
  * ("Changes", "Files") takes "are".
  */
 export function onlyThereLine(feature: string, name: string): string {

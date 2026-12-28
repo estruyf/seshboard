@@ -70,8 +70,8 @@ export interface PaletteTerminal {
   open: boolean;
   maximized: boolean;
   dock: TerminalDock;
-  /** The active tab runs a project action: whether it is still running. */
-  action: { running: boolean } | null;
+  /** The active tab runs a project action: whether it is still running, and whether it can start again from here. */
+  action: { running: boolean; restarts: boolean } | null;
 }
 
 /** The browser's tab on screen, for the palette's page commands. */

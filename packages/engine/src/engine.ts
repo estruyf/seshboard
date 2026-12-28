@@ -291,6 +291,7 @@ import { continueInEditor, detectEditors, openInEditor } from './system/editors.
 import { CompanionHub } from './companion/companionHub.ts';
 import { companionSessions, companionStatus } from './companion/companionSessions.ts';
 import { remoteAutomation } from './remote/remoteAutomation.ts';
+import { inCheckout } from './remote/projectFiles.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
 import { agentStarterId, deviceAssignee, deviceStarter } from './remote/sessionOrigins.ts';
 import { AgentAccess } from './remote/agentAccess.ts';
@@ -4353,8 +4354,10 @@ export function createEngine(options: EngineOptions): Engine {
     if (sessionId.startsWith('remote:')) throw new RpcError('INVALID_PARAMS', 'This session is on another computer, so that can’t run here');
   };
   /** Runs an action's command in a terminal tab of the session and returns the terminal id. */
-  const runShellAction = async (sessionId: string, cwd: string, name: string, command: string, actionId?: string) =>
-    (await terminals.open({ sessionId, cwd, kind: 'action', command, title: name, cols: 100, rows: 20, fork: false, env: profileEnv(sessionProfile(sessionId)), ...(actionId ? { actionId } : {}) })).id;
+  const runShellAction = async (sessionId: string, cwd: string, name: string, command: string, actionId?: string) => {
+    assertHere(sessionId);
+    return (await terminals.open({ sessionId, cwd, kind: 'action', command, title: name, cols: 100, rows: 20, fork: false, env: profileEnv(sessionProfile(sessionId)), ...(actionId ? { actionId } : {}) })).id;
+  };
   /** Terminals started by `actions.run`, so Restart can look the action up again. */
   const actionRuns = new Map<string, { sessionId: string; projectRoot: string; cwd: string; id: string }>();
   /** Terminals whose runs report back to their session when they end: a code block run with its output, or an action set to. */
@@ -5246,7 +5249,7 @@ export function createEngine(options: EngineOptions): Engine {
       stage: async (cwd, paths, staged) => void (await callRpc!('git.stage', { cwd, paths, staged })),
       revert: async (cwd, paths) => void (await callRpc!('git.revert', { cwd, paths })),
       files: {
-        list: (folder) => files.listAll(folder),
+        list: async (folder, fresh) => files.listShared(folder, { checkout: await inCheckout(folder), fresh }),
         grep: (folder, query, searchId, skip) => searchIn(folder, { ...query, limit: REMOTE_GREP_LIMIT }, searchId, skip),
       },
       // The window's own requests, so their rules hold (a session at work, a fork). Each takes what it knows of these.
@@ -7447,8 +7450,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'git.revert': async ({ cwd, paths }) => {
       try {
-        const { root, untracked } = await revert(cwd, paths);
-        if (untracked.length) await trash(untracked, { repoRoot: root });
+        await revert(cwd, paths, (files, root) => trash(files, { repoRoot: root }));
       } catch (error) {
         throw new RpcError('GIT_FAILED', (error as Error).message);
       } finally {
@@ -7489,6 +7491,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'git.commit': async ({ sessionId, cwd, message, staged, seen }) => {
+      // Before it stages anything.
       assertHere(sessionId);
       if (!resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
       if (seen) {

@@ -220,13 +220,15 @@ describe('engine over a MessagePort', () => {
     git('add', '.');
     git('commit', '-qm', 'First');
     writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
-    const host = connect({ remote: testRemote(), source: () => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] }) });
+    const trashed: string[][] = [];
+    const trashScopes: TrashScope[] = [];
+    const host = connect({ trashed, trashScopes, remote: testRemote(), path: process.env.PATH, source: () => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] }) });
     const mine = connect({ remote: testRemote() });
     await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
     await until(async () => (await host.client.call('sessions.list', {})).sessions.length === 1, WAIT);
     const { id } = await pairEngines(host, mine);
     await host.client.call('remote.setAccess', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, access: 'full' });
-    const call = (method: 'changes.get' | 'changes.revert', params: Record<string, unknown> = {}) => mine.client.call('computers.call', { computerId: id, method, params: { sessionId: SESSION_ID, ...params } as never });
+    const call = (method: 'changes.get' | 'changes.stage' | 'changes.revert' | 'changes.commit', params: Record<string, unknown> = {}) => mine.client.call('computers.call', { computerId: id, method, params: { sessionId: SESSION_ID, ...params } as never });
     const { files } = (await call('changes.get')) as unknown as { files: Array<{ path: string; additions: number; deletions: number }> };
     expect(files).toMatchObject([{ path: 'a.txt', additions: 1, deletions: 0 }]);
     // An editor saves, within the second a list is kept.
@@ -236,6 +238,47 @@ describe('engine over a MessagePort', () => {
     expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
     await call('changes.revert', { files: [{ ...seen[0]!, additions: 2 }] });
     expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\n');
+
+    // Lines taken out since count as much as lines added.
+    writeFileSync(join(repo, 'a.txt'), '');
+    await expect(call('changes.revert', { files: [{ path: 'a.txt', additions: 0, deletions: 0 }] })).rejects.toMatchObject({ code: 'CHANGED' });
+    // A new file goes to the Trash there, never away.
+    writeFileSync(join(repo, 'new.txt'), 'new\n');
+    await call('changes.revert', { files: [{ path: 'new.txt', additions: 1, deletions: 0 }] });
+    expect([trashed, trashScopes]).toEqual([[[join(realpathSync(repo), 'new.txt')]], [{ repoRoot: realpathSync(repo) }]]);
+    // Commit takes only what is staged, when the window saw that.
+    git('config', 'user.name', 'T');
+    git('config', 'user.email', 't@example.com');
+    await call('changes.stage', { paths: ['new.txt'], staged: true });
+    await call('changes.commit', { message: 'Only new', staged: true });
+    expect(String(git('show', '--name-only', '--format=%s')).trim().split(/\n+/)).toEqual(['Only new', 'new.txt']);
+  }, 120_000);
+
+  it('lists and searches a session’s folder for another computer, without what git ignores or what holds secrets (#551)', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'seshboard-there-'));
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    writeFileSync(join(repo, '.gitignore'), 'made.txt\n');
+    writeFileSync(join(repo, 'made.txt'), 'needle\n');
+    writeFileSync(join(repo, '.env'), 'needle=made-up\n'.repeat(2_100));
+    writeFileSync(join(repo, 'a.txt'), 'needle\n');
+    const host = connect({ remote: testRemote(), source: () => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] }) });
+    const mine = connect({ remote: testRemote() });
+    await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
+    await until(async () => (await host.client.call('sessions.list', {})).sessions.length === 1, WAIT);
+    const { id } = await pairEngines(host, mine);
+    await host.client.call('remote.setAccess', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, access: 'full' });
+    const call = (method: 'files.list' | 'files.grep', params: Record<string, unknown> = {}) => mine.client.call('computers.call', { computerId: id, method, params: { sessionId: SESSION_ID, ...params } as never });
+    expect(await call('files.list')).toEqual({ files: ['.gitignore', 'a.txt'], truncated: false });
+    // The .env has more hits than the limit, and nothing says so.
+    expect(await call('files.grep', { query: 'needle', searchId: 'w' })).toMatchObject({ matches: [{ path: 'a.txt', line: 1 }], files: 1, truncated: false });
+    writeFileSync(join(repo, 'a.txt'), 'needle\n'.repeat(2_100));
+    const all = (await call('files.grep', { query: 'needle', searchId: 'w' })) as unknown as { matches: unknown[]; truncated: boolean };
+    expect(all.matches).toHaveLength(2_000);
+    expect(all.truncated).toBe(true);
+    // Git gave up on it: no list, rather than one with the ignored files.
+    writeFileSync(join(repo, '.git', 'index'), 'broken');
+    await expect(call('files.list')).rejects.toMatchObject({ code: 'UNAVAILABLE' });
   }, 120_000);
 
   it('uses a terminal of a session on another computer through the windows’ own requests (#551)', async () => {
@@ -3173,12 +3216,18 @@ describe('a session whose folder was removed', () => {
     await expect(client.call('computers.terminals', { computerId: 'pc' })).rejects.toMatchObject(gone);
     // A code block of a session there doesn't run here.
     await expect(client.call('terminal.run', { sessionId: 'remote:pc:s1', cwd: tmpdir(), command: 'ls' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
-    // Nor does git, a merge or an action of the project.
-    const there = { sessionId: 'remote:pc:s1', cwd: tmpdir() };
+    // Nor does git or an action, and a commit stages nothing first.
+    const repo = mkdtempSync(join(tmpdir(), 'seshboard-not-there-'));
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    writeFileSync(join(repo, 'a.txt'), 'a');
+    const there = { sessionId: 'remote:pc:s1', cwd: repo };
     await expect(client.call('git.sync', { ...there, action: 'push' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
-    await expect(client.call('git.commit', { ...there, message: 'x' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
-    await expect(client.call('worktree.finish', { ...there, action: 'merge' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
-    await expect(client.call('actions.run', { ...there, projectRoot: tmpdir(), id: 'a' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    await expect(client.call('git.commit', { ...there, message: 'No' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    expect(String(execFileSync('git', ['status', '--porcelain'], { cwd: repo }))).toBe('?? a.txt\n');
+    await expect(client.call('worktree.finish', { ...there, action: 'remove', deleteBranch: false })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    await client.call('actions.save', { projectRoot: repo, action: { id: 'list', name: 'List', command: 'ls' } });
+    await expect(client.call('actions.run', { ...there, projectRoot: repo, id: 'list' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     // An id the windows take for one there, that doesn't read back as a key, never reaches a terminal here.
     for (const bad of ['remote:pc:s1\n', 'remote:pc:s1 ', 'remote:pc:a\u2028b']) {
       await expect(client.call('terminal.open', { sessionId: bad, kind: 'shell', cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
