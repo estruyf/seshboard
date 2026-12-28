@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moveRailButton, railCanvases, railEntries, railLabel, railStep, railToolState, sameRailGroup, stepRailButton, toggleRailApp, toggleRailTool, type RailAvailable, type RailEntry } from './toolRail.ts';
+import { moveRailButton, railGroup, railCanvases, railEntries, railLabel, railStep, railToolState, sameRailGroup, stepRailButton, toggleRailApp, toggleRailTool, type RailAvailable, type RailEntry } from './toolRail.ts';
 
 const ALL: RailAvailable = { changes: true, terminal: true, web: true, files: true, ask: true, agents: true, commands: true, note: false, mods: ['notes'], apps: [] };
 const short = (entries: RailEntry[]) => entries.map((e) => (e.kind === 'divider' ? '|' : e.id)).join(' ');
@@ -39,6 +39,7 @@ describe('the agent\'s page on another computer', () => {
   it('goes last in the first group, whatever the order, and never moves', () => {
     expect(short(railEntries({ ...ALL, agentPage: true, mods: [] }, [], ['web', 'files', 'changes', 'terminal', 'ask', 'agents', 'commands', 'note']))).toBe('web files changes terminal agent-page | ask agents commands');
     expect(short(railEntries({ ...ALL, agentPage: true, mods: [] }, ['web', 'files', 'changes', 'terminal']))).toBe('agent-page | ask agents commands');
+    expect(railGroup('agent-page')).toBeNull();
     expect(sameRailGroup('agent-page', 'web')).toBe(false);
     expect(railLabel('agent-page', {})).toBe("Agent's page");
   });

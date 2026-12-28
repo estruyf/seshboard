@@ -307,6 +307,7 @@ import { ComputerHub } from './remote/computerHub.ts';
 import { terminalThere, terminalsHere } from './remote/computerTerminals.ts';
 import { StartAllows } from './remote/startAllows.ts';
 import { peerLine } from './remote/peerLine.ts';
+import { shownAddress } from './remote/shownAddress.ts';
 import { SessionTools } from './sessionTools/sessionTools.ts';
 import { simpleCard } from './sessionTools/cards.ts';
 import { FileIndex } from './system/files.ts';
@@ -5257,13 +5258,13 @@ export function createEngine(options: EngineOptions): Engine {
       agentPage: async (sessionId) => {
         const shot = await options.browser?.({ sessionId, tool: 'screenshot', args: {}, watch: true });
         if (!shot || shot.error) throw new RpcError('UNAVAILABLE', shot?.text ?? 'The browser is off there.');
-        return shot.image ? { data: shot.image.data, mimeType: 'image/jpeg', url: (shot.url ?? '').split(/[?#]/)[0]! } : null;
+        return shot.image ? { data: shot.image.data, mimeType: 'image/jpeg', url: shownAddress(shot.url ?? '') } : null;
       },
       nextAgentPage: async (sessionId, after) => {
         const next = await options.browser?.({ sessionId, tool: 'screenshot', args: {}, watch: { after } });
         if (next?.frame === undefined) throw new RpcError('UNAVAILABLE', next?.text ?? 'The browser is off there.');
         if (next.error) return { at: next.frame, line: { stopped: next.text.slice(0, 1_000) } };
-        return { at: next.frame, line: { page: next.image ? { data: next.image.data, url: (next.url ?? '').split(/[?#]/)[0]!.slice(0, 4_096) } : null } };
+        return { at: next.frame, line: { page: next.image ? { data: next.image.data, url: shownAddress(next.url ?? '') } : null } };
       },
       // The window's own requests, so their rules hold (a session at work, a fork). Each takes what it knows of these.
       git: (method, sessionId, params) => {

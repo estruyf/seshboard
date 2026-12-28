@@ -8,7 +8,8 @@ import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
 import { PageDebuggers } from './pageDebugger.ts';
 import { NOT_DRAWN, OFF, PageWatches } from './pageWatches.ts';
-import { shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
+import { PictureTurns, type Turn } from './pictureTurns.ts';
+import { answered, shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
 
 /*
  * Browser control (docs/browser.md): the engine hands each browser tool call to main, which drives the session's
@@ -36,8 +37,10 @@ const TARGET_MS = 8_000;
 const SHOT_WIDTH = 1280;
 /** How long one screenshot attempt may take: a page that isn't drawn may never answer. */
 const SHOT_MS = 5_000;
-/** How long a page stays drawn for a screenshot, and its window awake: longer than both attempts at a hidden one. */
-const DRAWN_MS = 2 * SHOT_MS + 2_000;
+/** How long a page stays drawn for a screenshot, and its window awake: longer than a hidden one's load and both attempts. */
+const DRAWN_MS = 3 * SHOT_MS + 2_000;
+/** The tools that take turns with a picture (pictureTurns.ts). */
+const TURNS: Partial<Record<BrowserToolRequest['tool'], Turn>> = { screenshot: 'picture', click: 'action', type: 'action', press: 'action', evaluate: 'script' };
 /** How long a repaint may take before `screenshot` captures again. */
 const REPAINT_MS = 250;
 
@@ -52,6 +55,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
   const agentPages = new AgentPages();
   // On Windows and Linux a hidden or covered window draws none of its pages unless it runs at full speed itself.
   const drawnWindows = new AgentPages(DRAWN_MS);
+  const turns = new PictureTurns();
   // Each page's console, from the moment it exists, so `console` can say what happened before Claude asked.
   const consoles = new Map<number, ConsoleEntry[]>();
   app.on('web-contents-created', (_event, contents) => {
@@ -201,11 +205,13 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     }
   };
 
-  /** The page as it is now, as a JPEG; or where it was and why no attempt gave one. */
-  const picture = async (win: BrowserWindow, page: WebContents, onScreen: boolean | null): Promise<{ data: string; mimeType: string } | { place: ShotPlace; errors: string[] }> => {
+  /** The page as it is now, as a JPEG; or where it was and why no attempt gave one. Null while its site hasn't answered. */
+  const picture = async (win: BrowserWindow, page: WebContents, onScreen: boolean | null): Promise<{ data: string; mimeType: string } | { place: ShotPlace; errors: string[] } | null> => {
     const place = { onScreen, windowHidden: win.isMinimized() || !win.isVisible() };
     const errors: string[] = [];
-    for (const attempt of shotAttempts(place)) {
+    const attempts = shotAttempts(place);
+    if (attempts[0] === 'devtools' && !(await answered(page, SHOT_MS))) return null;
+    for (const attempt of attempts) {
       const shot = await shoot(page, attempt);
       if (typeof shot === 'string') {
         errors.push(shot);
@@ -227,6 +233,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     drawnWindows.keepAwake(win.webContents);
     const found = await target(win, sessionId, null, false, null, true, false, true);
     if (found.error) return fail('Its window did not answer.');
+    if (win.isDestroyed()) return fail('The page closed there.');
     if (found.url === null) return { text: '' };
     const page = pageOf(win, found.contentsId);
     if (!page) return fail('The page did not load there.');
@@ -245,14 +252,19 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     const { win, page } = found;
     // One that was dropped to save memory loads again first.
     if (page.isLoading()) await Promise.race([settled(page, null), wait(SHOT_MS)]);
+    // Its window or tab can close meanwhile.
+    if (win.isDestroyed() || page.isDestroyed()) return fail('The page closed there.');
+    if (!page.getURL()) return fail('The page still loads there. Try again in a moment.');
     const shot = await picture(win, page, found.onScreen);
-    // The setting can be off by now: loading and drawing take seconds.
+    if (page.isDestroyed()) return fail('The page closed there.');
+    // Turned off while the picture was made.
     if (!deps.enabled()) return fail(OFF);
+    if (!shot) return fail('The page still loads there. Try again in a moment.');
     if ('errors' in shot) return fail(NOT_DRAWN);
     return { text: '', image: shot, url: addressOf(page) };
   };
 
-  const watches = new PageWatches({ enabled: deps.enabled, find: watchedPage, debuggers, addressOf: (page) => addressOf(page as WebContents) });
+  const watches = new PageWatches({ enabled: deps.enabled, find: (sessionId) => turns.take(sessionId, 'picture', () => watchedPage(sessionId)), debuggers, addressOf: (page) => addressOf(page as WebContents) });
 
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
     if (typeof request.watch === 'object') return watches.next(request.sessionId, request.watch.after);
@@ -268,7 +280,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       // A click or type names its element by ref: the card says which one, in the page's own words.
       const ref = typeof args.ref === 'string' ? args.ref : null;
       const page = ref && where.contentsId !== null ? pageOf(win, where.contentsId) : null;
-      const name = page ? ((await page.executeJavaScript(nameScript(ref!), true).catch(() => null)) as string | null) : null;
+      const name = page ? ((await page.executeJavaScript(nameScript(ref!)).catch(() => null)) as string | null) : null;
       return { text: '', url: where.url, profileId: where.profileId ?? null, target: name };
     }
 
@@ -306,15 +318,17 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     const page = pageOf(win, found.contentsId);
     if (!page) return fail('No page is open in this session’s browser. Open one with the open tool first: a web address or a file on this computer.');
     agentPages.keepAwake(page);
+    // Again: a page dropped to save memory took a while to come back.
+    if (tool === 'screenshot') drawnWindows.keepAwake(win.webContents);
 
     switch (tool) {
       case 'snapshot': {
-        const snapshot = (await page.executeJavaScript(SNAPSHOT_SCRIPT, true)) as { title: string; url: string; lines: string[]; truncated: boolean };
+        const snapshot = (await page.executeJavaScript(SNAPSHOT_SCRIPT)) as { title: string; url: string; lines: string[]; truncated: boolean };
         return { text: snapshotText(snapshot), url: page.getURL() };
       }
       case 'click': {
         const ref = String(args.ref ?? '');
-        const spot = (await page.executeJavaScript(locateScript(ref), true)) as { x: number; y: number; name: string; covered: boolean } | null;
+        const spot = (await page.executeJavaScript(locateScript(ref))) as { x: number; y: number; name: string; covered: boolean } | null;
         if (!spot) return fail(`No element ${ref} on the page now. Take a new snapshot.`);
         const before = page.getURL();
         // Input events are in the page's own pixels, which its zoom scales.
@@ -331,7 +345,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       case 'type': {
         const ref = String(args.ref ?? '');
         const text = String(args.text ?? '');
-        if (!(await page.executeJavaScript(focusScript(ref), true))) return fail(`No element ${ref} on the page now. Take a new snapshot.`);
+        if (!(await page.executeJavaScript(focusScript(ref)))) return fail(`No element ${ref} on the page now. Take a new snapshot.`);
         const before = page.getURL();
         if (text) await page.insertText(text);
         else for (const event of keyEvents('Backspace')!) page.sendInputEvent(event);
@@ -351,13 +365,14 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       }
       case 'screenshot': {
         const shot = await picture(win, page, found.onScreen ?? null);
+        if (!shot) return fail('The page is still loading, so there is nothing to capture yet. Try again in a moment.');
         if ('errors' in shot) return shotRefusal(shot.place, shot.errors);
         return { text: `A picture of ${describe(page)}.`, image: shot, url: page.getURL() };
       }
       case 'console':
         return { text: consoleText(consoles.get(page.id) ?? []), url: page.getURL() };
       case 'read': {
-        const read = (await page.executeJavaScript(READ_SCRIPT, true)) as { title: string; url: string; kind: string; text: string };
+        const read = (await page.executeJavaScript(READ_SCRIPT)) as { title: string; url: string; kind: string; text: string };
         return { text: readText(read, args.offset), url: page.getURL() };
       }
       case 'evaluate': {
@@ -373,6 +388,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         }
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timeout = new Promise<EvaluateResult>((resolve) => (timer = setTimeout(() => resolve({ kind: 'timeout', text: '' }), EVALUATE_MS)));
+        // `true` counts as a click in the page. Only the agent's own script gets it, never a tool that reads.
         const ran = page.executeJavaScript(evaluateSource(script), true).then(
           (value) => value as EvaluateResult,
           (error: Error) => ({ kind: 'error' as const, text: error?.message ?? String(error) }),
@@ -407,7 +423,10 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
   };
 
   return {
-    run: (request) =>
-      run(request).catch((error: Error) => fail(`The browser could not do that: ${error.message}`)),
+    run: (request) => {
+      // Someone who watches live takes a turn at each look (`watches`), not while the next picture is awaited.
+      const turn = typeof request.watch === 'object' ? undefined : TURNS[request.tool];
+      return (turn ? turns.take(request.sessionId, turn, () => run(request)) : run(request)).catch((error: Error) => fail(`The browser could not do that: ${error.message}`));
+    },
   };
 }

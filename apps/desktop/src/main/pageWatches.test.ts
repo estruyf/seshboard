@@ -80,6 +80,43 @@ describe('PageWatches', () => {
     expect(b.devtools.isAttached()).toBe(false);
   });
 
+  it('gives no picture of another address before a look says that the tab is still the agent’s', async () => {
+    const a = fakePage('https://a/');
+    const { now, next } = setup(a);
+    await next(0);
+    // The agent went on: the look comes at once, and its picture with it.
+    a.page.url = 'https://a/next';
+    a.change();
+    expect(await next(1, 100)).toMatchObject({ frame: 2, url: 'https://a/next', image: { data: 'https://a/ 3' } });
+    // An address typed in the tab made it the person's own.
+    now.found = { text: '' };
+    a.page.url = 'https://bank/';
+    a.change();
+    const after = await next(2, 100);
+    expect(after).toEqual({ text: '', frame: 3 });
+    expect(a.casting()).toBe(false);
+  });
+
+  it('counts a look only for the address the page was on when it began', async () => {
+    const a = fakePage('https://a/');
+    const { now, next, watches } = setup(a);
+    await next(0);
+    const done: Array<() => void> = [];
+    const look = () => new Promise<void>((resolve) => done.push(resolve));
+    now.wait = look();
+    await vi.advanceTimersByTimeAsync(2_000);
+    a.page.url = 'https://bank/';
+    a.change();
+    now.wait = look();
+    const answer = watches.next('s1', 1);
+    done[0]!();
+    await vi.advanceTimersByTimeAsync(50);
+    now.found = { text: '' };
+    done[1]!();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await answer).toEqual({ text: '', frame: 2 });
+  });
+
   it('starts again after something cut the connection off, and says why there is no picture', async () => {
     const a = fakePage('https://a/');
     const { next } = setup(a);

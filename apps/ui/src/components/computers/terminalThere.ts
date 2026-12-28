@@ -9,6 +9,10 @@ export const givesTerminals = (computer: Access): boolean => computer.state === 
 /** A computer that shows this one the pages its agents open, by a switch of its own under Full access. */
 export const givesAgentPages = (computer: Pick<Computer, 'state' | 'browser' | 'features'>): boolean => computer.state === 'connected' && computer.browser === true && computer.features.includes(REMOTE_FEATURE_AGENT_BROWSER);
 
+/** That computer does not show its agents' pages, or no longer: the panel closes, and its picture goes. One that is away, or back and yet to say, keeps it. */
+export const refusesAgentPages = (computer: Pick<Computer, 'state' | 'access' | 'browser' | 'features'>): boolean =>
+  computer.state === 'unpaired' || (computer.state === 'connected' && (!computer.features.includes(REMOTE_FEATURE_AGENT_BROWSER) || (!!computer.access && computer.browser !== true)));
+
 /** A computer where the git button of a session works from here now: its steps run in a terminal there, so it needs those too. */
 export const givesGit = (computer: Access): boolean => givesTerminals(computer) && computer.features.includes(REMOTE_FEATURE_GIT);
 

@@ -39,10 +39,10 @@ function pictureWrong(jpeg: string): string | null {
   return pixels.some((value, i) => i % 4 === 0 && value < 100) ? null : 'shows none of its text';
 }
 
-async function serve(): Promise<{ server: Server; url: string }> {
+async function serve(page = PAGE): Promise<{ server: Server; url: string }> {
   const server = createServer((_request, response) => {
     response.setHeader('content-type', 'text/html');
-    response.end(PAGE);
+    response.end(page);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/` };
@@ -119,6 +119,88 @@ export async function runBrowserAgentStep(win: BrowserWindow, deps: BrowserAgent
     return `ok: opened ${url} in the session's tab, listed in the session's History as the agent's, a snapshot with refs, typed and clicked (the page said Hello Ada), clicked a button in a hidden layer, a ${Math.round((shot.image.data.length * 3) / 4 / 1024)} KB picture, the console's error, a gone ref refused`;
   } finally {
     server.close();
+    deps.setPrefs(before);
+  }
+}
+
+/** A page that goes full screen as soon as it may (a click lets it), and counts how often it went in and out. */
+const FULL_SCREEN_PAGE = `<!doctype html><title>Smoke full screen</title><button>Press me</button><p id="out">In 0, out 0</p><script>
+let into = 0, out = 0;
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement) into++; else out++;
+  document.getElementById('out').textContent = 'In ' + into + ', out ' + out;
+});
+setInterval(() => { if (navigator.userActivation.isActive && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); }, 20);
+</script>`;
+
+/**
+ * Full screen: a tool that only reads doesn't let a page take it, a click on a page on screen does, the page gives it
+ * back when it goes out of sight, and a page out of sight never takes it.
+ */
+export async function runBrowserFullScreenStep(win: BrowserWindow, deps: BrowserAgentSmokeDeps): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const before = deps.prefs();
+  const { server, url } = await serve(FULL_SCREEN_PAGE);
+  let sessionId: string | null = null;
+  try {
+    deps.setPrefs({ browserEnabled: true, browserControl: true });
+    if (!(await js("!!document.querySelector('[data-current-session]')"))) {
+      await js("document.querySelector('[data-go-home]')?.click()");
+      await waitInPage(win, "!!document.querySelector('[data-session-list] [data-session-id]')", 3_000);
+      await js("document.querySelector('[data-session-list] [data-session-id]')?.click()");
+      await waitInPage(win, "!!document.querySelector('[data-current-session]')", 5_000);
+    }
+    sessionId = (await js("document.querySelector('[data-current-session]')?.dataset.currentSession ?? null")) as string | null;
+    if (!sessionId) return 'no session on screen';
+    const run = (tool: BrowserToolRequest['tool'], args: Record<string, unknown> = {}) => deps.run({ sessionId: sessionId!, tool, args });
+    /** Null once the page's count says `wanted`, or what it says instead. */
+    const counted = async (wanted: string) => {
+      let text = (await run('read')).text;
+      for (const until = performance.now() + 3_000; !text.includes(wanted) && performance.now() < until; text = (await run('read')).text) await new Promise((resolve) => setTimeout(resolve, 50));
+      return text.includes(wanted) ? null : text;
+    };
+    const press = async () => {
+      const ref = (await run('snapshot')).text.match(/button "Press me" \[ref=(e\d+)\]/)?.[1];
+      return ref ? run('click', { ref }) : { text: 'no button in the snapshot', error: true };
+    };
+    const filled = "!!document.fullscreenElement?.matches('[data-web-preview-page]')";
+
+    const opened = await run('open', { url });
+    if (opened.error || !opened.text.includes('Smoke full screen')) return `open: ${opened.text}`;
+    for (const tool of ['snapshot', 'read', 'where'] as const) await run(tool, { ref: 'e1' });
+    // A fixed wait, to show that nothing happens.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if ((await js(filled)) || (await counted('In 0, out 0'))) return 'the page went full screen after a tool that only reads';
+
+    // The app's window goes full screen with the page. CI's screen on Linux has no window manager for that: it left the
+    // window without its sidebar for the steps after this one.
+    const onScreen = process.platform !== 'linux';
+    if (onScreen) {
+      const clicked = await press();
+      if (clicked.error) return `the click: ${clicked.text}`;
+      if (!(await waitInPage(win, filled, 3_000))) return 'a click on a page on screen did not let it go full screen';
+    }
+    const count = onScreen ? 'In 1, out 1' : 'In 0, out 0';
+    await js("document.querySelector('[data-go-home]').click()");
+    if (!(await waitInPage(win, `!document.querySelector('[data-current-session]') && !(${filled})`, 3_000))) return 'the page kept the full screen when its panel went';
+    const left = await counted(count);
+    if (left) return `the page that went out of sight: ${left}`;
+
+    const hidden = await press();
+    if (hidden.error) return `the click out of sight: ${hidden.text}`;
+    // Main refuses it: the page never went in.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const again = await counted(count);
+    if (again || (await js(filled))) return `a page out of sight went full screen after a click: ${again}`;
+    return `ok: tools that read gave no full screen, ${onScreen ? 'a click on screen did, the page gave it back when it went out of sight, ' : ''}and a click out of sight gave none`;
+  } finally {
+    server.close();
+    await js('document.fullscreenElement && document.exitFullscreen()').catch(() => {});
+    // The steps after this one start from the session.
+    if (sessionId) {
+      await js(`document.querySelector('[data-session-list] [data-session-id="${sessionId}"]')?.click()`);
+      await waitInPage(win, `!!document.querySelector('[data-current-session="${sessionId}"]')`, 5_000);
+    }
     deps.setPrefs(before);
   }
 }
@@ -367,10 +449,10 @@ export interface BlockedSmokeDeps extends BrowserAgentSmokeDeps {
 
 /**
  * The blocked cards (docs/browser.md, When Seshboard stops the agent), in a stand-in session whose calls were really
- * refused: `evaluate` with scripts off, `screenshot` while the session isn't on screen, and one with the browser off.
+ * refused: `evaluate` with scripts off, and one with the browser off. The refusal of `screenshot` is made up.
  * One card per reason under its last call; its switch changes the setting at once and folds it to a line with the time,
  * Try again tells the agent, off again opens the card again, and Show browser opens the panel. Before that, a page goes
- * on after a click while it is hidden.
+ * on after a click while it is hidden, and gives its picture there.
  */
 export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmokeDeps): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -396,6 +478,8 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
   const cards = (code: string, state = '') => `document.querySelectorAll('${pane} [data-blocked-card="${code}"]${state && `[data-blocked-state="${state}"]`}')`;
   const inCard = (code: string, selector: string) => `document.querySelector('${pane} [data-blocked-card="${code}"] ${selector}')`;
   const show = async () => {
+    // The small window below closes the sidebar, which comes back a moment after the window has its size again.
+    if (!(await waitInPage(win, "!!document.querySelector('[data-session-list]')", 5_000))) return false;
     await js("document.querySelector('[data-session-list]').scrollTop = 0");
     await waitInPage(win, `!!${row}`, 5_000);
     await js(`${row}?.click()`);
@@ -432,28 +516,35 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     for (const window of ['', ' in a hidden window', ' in a small window']) {
       const [hidden, small] = [window.includes('hidden'), window.includes('small')];
       const [focused, size, least] = [win.isFocused(), win.getSize(), win.getMinimumSize()];
+      let shrank = true;
       if (hidden) win.hide();
       if (small) {
         win.setMinimumSize(480, 400);
         win.setSize(480, 420);
-        await waitInPage(win, 'innerWidth < 600', 2_000);
+        shrank = await waitInPage(win, 'innerWidth < 600', 2_000);
       }
       const shot = await run('screenshot');
       // Chromium draws only what is in the window: a page past its edge gives half a picture.
-      const cut = await js("(() => { const page = document.querySelector('[data-web-preview-page]').getBoundingClientRect(); return page.width > innerWidth || page.height > innerHeight; })()");
+      const cut = await js("(() => { const page = document.querySelector('[data-web-preview-faint]')?.getBoundingClientRect(); return !!page && (page.width > innerWidth || page.height > innerHeight); })()");
       if (hidden) focused ? win.show() : win.showInactive();
       if (small) {
         win.setSize(size[0]!, size[1]!);
         win.setMinimumSize(least[0]!, least[1]!);
-        await waitInPage(win, 'innerWidth >= 600', 2_000);
+        if (!(await waitInPage(win, 'innerWidth >= 600', 2_000))) return 'the window did not get its size back';
       }
       const where = `the hidden page${window}`;
+      if (!shrank) return 'the window did not get small';
       if (shot.error || !shot.image) return `a picture of ${where}: ${shot.text}`;
       const wrong = pictureWrong(shot.image.data);
       if (wrong) return `the picture of ${where} ${wrong}`;
       if (cut) return `${where} is larger than its window`;
       if (await js("!!document.querySelector('[data-current-session]') || !document.querySelector('[data-web-preview-page][data-web-preview-faint]')")) return `${where} was not drawn out of sight`;
     }
+    // Off screen again before the agent acts on it: a dropdown's menu is a window of its own, which you would see. The
+    // key comes while a picture is taken, which still gets there.
+    const [both] = await Promise.all([run('screenshot'), run('press', { key: 'Tab' })]);
+    if (both.error || !both.image) return `a picture with a key pressed meanwhile: ${both.text}`;
+    if (await js("!!document.querySelector('[data-web-preview-faint]')")) return 'the hidden page stayed in the window for a key';
 
     const seen = await watch();
     if (seen.error || !seen.image || seen.url !== url) return `a look at the hidden page from another computer: ${seen.text || seen.url}`;
@@ -491,7 +582,7 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
       if (off.blocked !== 'scripts-off') return `evaluate with scripts off: ${off.text}`;
       record('evaluate', { script }, off);
     }
-    // What a page that still gives no picture says (a minimized window on Windows can).
+    // What a page that still gives no picture says (one that hangs).
     record('screenshot', {}, blockedResult('browser-hidden'));
     write('assistant', [{ type: 'text', text: 'I can’t go on yet: scripts are off, and the panel is not on screen.' }]);
     if (!(await show())) return 'the stand-in session did not open again';

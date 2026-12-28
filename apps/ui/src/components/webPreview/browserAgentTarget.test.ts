@@ -9,8 +9,8 @@ vi.mock('../../state/webPreviewStore.ts', () => ({
     getState: () => ({
       tabs: store.tabs,
       active: new Map(store.front ? [['s1', store.front]] : []),
-      openTab: () => {
-        store.tabs.push(tab('agents'));
+      openTab: (_owner: string, _url: string, options: object) => {
+        store.tabs.push({ ...tab('agents'), ...options });
         store.live.add('agents');
         return 'agents';
       },
@@ -23,7 +23,7 @@ vi.mock('../../state/webPreviewStore.ts', () => ({
     }),
   },
 }));
-vi.mock('../../state/browserHistory.ts', () => ({ markAgentOpen: () => {} }));
+vi.mock('../../state/browserHistory.ts', () => ({ markAgentOpen: (id: string) => store.did.push(`${id} marked in the history`) }));
 vi.mock('./webPreviewPages.ts', () => ({ previewPage: (id: string) => (store.live.has(id) ? { contentsId: () => (id === 'agents' ? 7 : 1), draw: () => {}, placed: false } : null) }));
 
 const { browserAgentTarget } = await import('./browserAgentTarget.ts');
@@ -40,18 +40,19 @@ describe('watching the agent’s page', () => {
   it('never shows your own tab, and loads the agent’s again without moving anything on screen', async () => {
     // Without a tab of its own, the agent works in yours: its tools find that one, someone who watches doesn’t.
     expect(await ask({ ensure: true })).toMatchObject({ contentsId: 1 });
-    expect(await ask({ watch: true })).toEqual({ contentsId: null, url: null });
+    expect(await ask({ watch: true, draw: 1 })).toEqual({ contentsId: null, url: null });
 
     await ask({ open: 'https://agents.example/', ensure: true });
     store.did = [];
-    expect(await ask({ watch: true })).toMatchObject({ contentsId: 7, url: 'https://agents.example/' });
-    expect(store.did).toEqual([]);
+    expect(await ask({ watch: true, draw: 1 })).toMatchObject({ contentsId: 7, url: 'https://agents.example/' });
+    expect(store.did).toEqual(['agents woken']);
+    store.did = [];
     // Dropped to save memory.
     store.live.delete('agents');
-    expect(await ask({ watch: true })).toMatchObject({ contentsId: 7 });
-    expect(store.did).toEqual(['agents woken']);
+    expect(await ask({ watch: true, draw: 1 })).toMatchObject({ contentsId: 7 });
+    expect(store.did).toEqual(['agents marked in the history', 'agents woken']);
     // Closed there.
     store.tabs = [tab('yours')];
-    expect(await ask({ watch: true })).toEqual({ contentsId: null, url: null });
+    expect(await ask({ watch: true, draw: 1 })).toEqual({ contentsId: null, url: null });
   });
 });

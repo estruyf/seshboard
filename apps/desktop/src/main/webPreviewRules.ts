@@ -109,7 +109,7 @@ export function guardPreferences(preferences: Electron.WebPreferences, partition
   // The browser's pages have a canvas of their own, as in a browser: white, or dark for a page that says it is dark.
   // A see-through one (Electron's default) comes out black in a picture (pageStream.ts, browserShot.ts).
   if (!isCanvasPartition(partition)) preferences.transparent = false;
-  // A video's full screen stays in the panel instead of taking the window.
+  // For the page alone: the app's window still goes full screen with a video in it (measured on macOS, Electron 44).
   preferences.disableHtmlFullscreenWindowResize = true;
 }
 
@@ -250,7 +250,7 @@ export function popupTarget(url: string, browser = false, disposition?: string):
 
 /**
  * What a page may use without asking, as T3 Code allows it: writing to the clipboard (a site's Copy buttons),
- * fullscreen (kept inside the panel), pointer lock, and asking whether this computer is reachable (sign-in widgets
+ * fullscreen (over the app's window, so only for a page `onScreen`: a parked one would cover it too), pointer lock, and asking whether this computer is reachable (sign-in widgets
  * check first). Anything else, location, the camera, notifications, reading the clipboard, is refused.
  *
  * Local Network Access (a public page loading from this computer, such as SPFx's `debugManifestsFile` on
@@ -261,7 +261,7 @@ export function popupTarget(url: string, browser = false, disposition?: string):
  * `loopback-network`, allowed here; `local-network` (the LAN) and `local-network-access` stay refused.
  */
 const PAGE_PERMISSIONS: ReadonlySet<string> = new Set(['clipboard-sanitized-write', 'fullscreen', 'pointerLock', 'loopback-network']);
-export const pagePermissionAllowed = (permission: string): boolean => PAGE_PERMISSIONS.has(permission);
+export const pagePermissionAllowed = (permission: string, onScreen: boolean): boolean => PAGE_PERMISSIONS.has(permission) && (onScreen || permission !== 'fullscreen');
 
 /** The slice of Electron's `ContextMenuParams` the page's right-click menu reads. */
 export interface PageMenuParams {

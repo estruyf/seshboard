@@ -28,6 +28,12 @@ interface Live {
   startedAt: number;
   /** The stream gave a picture. */
   drew: boolean;
+  /** Where the page was when the last look found it the agent's. */
+  at: string | null;
+  /** A picture of the page somewhere else, until the next look. */
+  held: string | null;
+  /** Looks now. */
+  look: () => void;
   /** Called at each new picture or reason. */
   heard: Set<() => void>;
   idle?: ReturnType<typeof setTimeout>;
@@ -88,7 +94,7 @@ export class PageWatches {
 
   /** Watches a session's agent's page until nobody asks any more: the tab it works in now, wherever it goes. */
   private begin(sessionId: string): Live {
-    const it: Live = { frame: 0, last: { text: '' }, asking: 0, stream: null, startedAt: 0, drew: false, heard: new Set() };
+    const it: Live = { frame: 0, last: { text: '' }, asking: 0, stream: null, startedAt: 0, drew: false, at: null, held: null, look: () => {}, heard: new Set() };
     this.lives.set(sessionId, it);
     const say = (result: BrowserToolResult) => {
       it.last = result;
@@ -99,11 +105,18 @@ export class PageWatches {
     const sayOnce = (result: BrowserToolResult) => {
       if (!it.frame || it.last.image || it.last.text !== result.text) say(result);
     };
+    const show = (page: StreamedPage, data: string) => {
+      it.drew = true;
+      say({ text: '', image: { data, mimeType: 'image/jpeg' }, url: this.deps.addressOf(page) });
+    };
     const follow = async () => {
+      // Read before the look: an address typed in the tab makes it the person's own before the page is there.
+      const before = it.stream && !it.stream.page.isDestroyed() ? this.deps.addressOf(it.stream.page) : null;
       const found = await this.deps.find(sessionId);
       if (this.lives.get(sessionId) !== it) return;
       if (!('page' in found)) return drop(it), sayOnce(found);
       const { page } = found;
+      it.at = it.stream?.page === page ? before : this.deps.addressOf(page);
       // Its last picture would pass for live. Seshboard reloads a crashed page a few times, and then this goes on.
       if (page.isCrashed()) return drop(it), sayOnce(fail(CRASHED));
       if (it.stream?.page !== page || !it.stream.live) {
@@ -114,21 +127,30 @@ export class PageWatches {
         if (!again) it.startedAt = Date.now();
         it.drew = false;
         it.stream = PageStream.start(page, this.deps.debuggers, (data) => {
-          it.drew = true;
-          say({ text: '', image: { data, mimeType: 'image/jpeg' }, url: this.deps.addressOf(page) });
+          if (this.deps.addressOf(page) === it.at) return show(page, data);
+          // Somewhere else: it can be the person's own tab now, so nothing goes out before the next look.
+          it.held = data;
+          it.look();
         });
+      }
+      if (it.held && this.deps.addressOf(page) === it.at) {
+        show(page, it.held);
+        it.held = null;
       }
       if (!it.stream) sayOnce(fail('The page’s developer tools are open there.'));
       else if (!it.drew && Date.now() - it.startedAt > DRAW_MS) sayOnce(fail(NOT_DRAWN));
     };
     void (async () => {
       while (this.lives.get(sessionId) === it) {
+        const asked = new Promise<void>((resolve) => (it.look = resolve));
         await follow().catch((error: Error) => {
           if (this.lives.get(sessionId) !== it) return;
           drop(it);
           sayOnce(fail(`The page can’t be watched: ${error.message}`));
         });
-        await new Promise((resolve) => setTimeout(resolve, FOLLOW_MS));
+        let due: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([asked, new Promise((resolve) => (due = setTimeout(resolve, FOLLOW_MS)))]);
+        clearTimeout(due);
       }
     })();
     return it;
@@ -138,4 +160,5 @@ export class PageWatches {
 function drop(it: Live): void {
   it.stream?.stop();
   it.stream = null;
+  it.held = null;
 }
