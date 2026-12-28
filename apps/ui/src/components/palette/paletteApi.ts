@@ -60,6 +60,7 @@ import { useThemes } from '../../state/themeStore.ts';
 import { useWhy } from '../../state/whyStore.ts';
 import { useComposerTargets } from '../../state/composerTargets.ts';
 import { submitReview as submitReviewComments } from '../changes/submitReview.ts';
+import { openSearch } from '../files/filesKeys.ts';
 import { useSavedPromptsStore } from '../savedPrompts/savedPromptsStore.ts';
 import { sameScope } from '../savedPrompts/fillModel.ts';
 import { CREATE_CANVAS } from '../savedPrompts/builtInPrompts.ts';
@@ -283,17 +284,16 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       const id = useSessions.getState().selectedId;
       if (!id) return;
       const files = useFilesPanel.getState();
-      files.setOpen(id, !(files.get(id).open && frontTab(id) === 'files'));
+      const terminals = useTerminals.getState();
+      const open = terminals.maximizedFor.has(id) || !(files.get(id).open && frontTab(id) === 'files');
+      if (open) terminals.setMaximized(id, false);
+      files.setOpen(id, open);
     },
     // After the palette's own close, so Quick open takes focus.
     quickOpen: () => setTimeout(() => useQuickOpen.getState().toggle(quickOpenTarget())),
     searchInFiles: () => {
       const id = useSessions.getState().selectedId;
-      if (!id) return;
-      const files = useFilesPanel.getState();
-      files.setOpen(id, true);
-      files.setMode(id, 'search');
-      setTimeout(() => files.command(id, 'search'));
+      if (id) openSearch(id);
     },
     toggleAgents: () => {
       const id = useSessions.getState().selectedId;

@@ -7,11 +7,15 @@ import { fileManagerName } from '../../lib/platform.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useFilesPanel } from '../../state/filesPanelStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
+import { showMessageBox } from '../../state/showMessageBox.ts';
 import { startFromSelection } from '../../state/startUnderStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { useOpenIn } from '../OpenInButton.tsx';
-import { filesActionLabel, filesMenu, type FilesAction, type FilesMenuTarget } from './filesMenu.ts';
+import { pathThere, type FilesPanelThere, type FilesThere } from '../computers/filesThere.ts';
+import { promptWithContext } from '../composer/contextItems.ts';
+import { openSearch } from './filesKeys.ts';
+import { filesActionLabel, filesMenu, filesMenuThere, type FilesAction, type FilesMenuTarget } from './filesMenu.ts';
 import { insideFolder } from './touchedFiles.ts';
 import { fenceLanguage } from './viewerModel.ts';
 
@@ -25,11 +29,24 @@ export interface ViewerMenuActions {
 export type OpenFilesMenu = (target: FilesMenuTarget, event: MouseEvent | null, element: Element, viewer?: ViewerMenuActions) => void;
 
 /**
+ * Puts items in the session's message: chips, or for a session on another computer, whose message box has none, the text
+ * they stand for.
+ */
+export function addItems(sessionId: string, items: ContextItem[], there?: FilesThere): void {
+  if (!there) return useDrafts.getState().addContext(sessionId, items);
+  if (!there.draftKey) return;
+  const named = items.map((item) => ('path' in item && item.path ? { ...item, path: pathThere(item.path) } : item));
+  // The text is typed in the box, so the box has to be on screen.
+  showMessageBox(sessionId);
+  useDrafts.getState().requestQuote(there.draftKey, promptWithContext('', named, null), { plain: true });
+}
+
+/**
  * Adds files, folders and lines to the session's message, as the VS Code companion does from the editor: the chip goes
  * in the message box of the session the panel belongs to. A toast says what went in.
  */
-export function addToMessage(sessionId: string, items: ContextItem[], what: string): void {
-  useDrafts.getState().addContext(sessionId, items);
+export function addToMessage(sessionId: string, items: ContextItem[], what: string, there?: FilesThere): void {
+  addItems(sessionId, items, there);
   toast(`Added ${what} to the message`);
 }
 
@@ -37,7 +54,7 @@ export function addToMessage(sessionId: string, items: ContextItem[], what: stri
  * The Files panel's context menu: on a file or folder of the tree, the viewer and a tab. Its first items add to the
  * message, then open, then copy.
  */
-export function useFilesMenu(sessionId: string, cwd: string): { open: OpenFilesMenu; menu: ReactNode } {
+export function useFilesMenu(sessionId: string, cwd: string, there?: FilesPanelThere): { open: OpenFilesMenu; menu: ReactNode } {
   const [state, setState] = useState<{ target: FilesMenuTarget; at: ContextMenuPoint; viewer?: ViewerMenuActions } | null>(null);
   const editors = useHosts((s) => s.editors);
   const openIn = useOpenIn();
@@ -64,18 +81,19 @@ export function useFilesMenu(sessionId: string, cwd: string): { open: OpenFilesM
         return viewer?.selectedText ? void navigator.clipboard.writeText(viewer.selectedText).catch(failed('copy the selection')) : undefined;
       case 'new-session':
         // The file's path and lines go in the line under the text.
+        if (there) return viewer?.selectedText ? there.newSession(viewer.selectedText) : undefined;
         return viewer?.selectedText ? startFromSelection(viewer.selectedText, { kind: 'file', sessionId, path, lines: target.kind === 'viewer' ? target.lines : null }, { cwd, language: fenceLanguage(path) }) : undefined;
       case 'add-lines':
         return viewer?.addLines(false);
       case 'ask-lines':
         return viewer?.addLines(true);
       case 'add-file':
-        return addToMessage(sessionId, [{ kind: 'file', path, directory: false }], name);
+        return addToMessage(sessionId, [{ kind: 'file', path, directory: false }], name, there);
       case 'add-folder':
-        return addToMessage(sessionId, [{ kind: 'file', path, directory: true }], `${name}/`);
+        return addToMessage(sessionId, [{ kind: 'file', path, directory: true }], `${name}/`, there);
       case 'add-open-files': {
         const tabs = files.get(sessionId).tabs;
-        return addToMessage(sessionId, tabs.map((t): ContextItem => ({ kind: 'file', path: t.path, directory: false })), `${tabs.length} files`);
+        return addToMessage(sessionId, tabs.map((t): ContextItem => ({ kind: 'file', path: t.path, directory: false })), `${tabs.length} files`, there);
       }
       case 'open':
         return files.openFile(sessionId, path);
@@ -90,8 +108,7 @@ export function useFilesMenu(sessionId: string, cwd: string): { open: OpenFilesM
       case 'search-folder': {
         const folder = target.kind === 'folder' ? target.path : null;
         files.setSearch(sessionId, { include: folder ? `${folder}/**` : '' });
-        files.setMode(sessionId, 'search');
-        return files.command(sessionId, 'search');
+        return openSearch(sessionId);
       }
       case 'find':
         return files.command(sessionId, 'find');
@@ -115,7 +132,7 @@ export function useFilesMenu(sessionId: string, cwd: string): { open: OpenFilesM
   let menu: ReactNode = null;
   if (state) {
     const { target, viewer } = state;
-    const entries: MenuEntry[] = filesMenu(target).map((action) =>
+    const entries: MenuEntry[] = (there ? filesMenuThere(target, there.draftKey !== null) : filesMenu(target)).map((action) =>
       action === 'separator'
         ? 'separator'
         : {

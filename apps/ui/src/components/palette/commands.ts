@@ -429,7 +429,7 @@ const inGit = (ctx: PaletteContext) => withCwd(ctx) && ctx.git !== null && ctx.c
 const terminalOpen = (ctx: PaletteContext) => ctx.terminal.owner !== null && ctx.terminal.open;
 /** More than one pane is open, in the session view: the commands that arrange them. */
 const panes = (ctx: PaletteContext) => ctx.split && ctx.view === 'session';
-/** A session on another computer whose terminals can be used from here: the only thing of a session's it has in the palette. */
+/** A session on another computer whose terminals can be used from here. With its files (`filesThere`), all of a session's it has in the palette. */
 const terminalThere = (ctx: PaletteContext) => ctx.view === 'session' && ctx.session === null && ctx.terminal.owner !== null;
 /** Outside a session, where the window's own terminal is. */
 const appTerminal = (ctx: PaletteContext) => ctx.terminal.owner === APP_TERMINAL;
@@ -1136,9 +1136,9 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'browser-clear-all', title: 'Clear all browsing data…', group: 'general', icon: Trash2, keywords: 'browser sign out log out logout cookies cache storage everything', when: (ctx) => !!ctx.browser, run: (api) => api.browserAction('clear-all') },
   { id: 'browser-view', title: 'Go to Browser', group: 'general', shortcut: keysFor('browser.view'), icon: Globe, keywords: 'web page tabs pinned github', when: (ctx) => !!ctx.browser && ctx.view !== 'browser', run: (api) => api.openBrowserView() },
   { id: 'toggle-commands', title: 'Toggle commands', group: 'session', shortcut: keysFor('commands.toggle'), icon: ScrollText, keywords: 'background shell output monitor panel', when: hasSession, run: (api) => api.toggleCommands() },
-  { id: 'toggle-files', title: 'Toggle Files', group: 'session', shortcut: keysFor('files.toggle'), icon: Folder, keywords: 'files tree browse read explorer project viewer', when: withCwd, run: (api) => api.toggleFiles() },
+  { id: 'toggle-files', title: 'Toggle Files', group: 'session', shortcut: keysFor('files.toggle'), icon: Folder, keywords: 'files tree browse read explorer project viewer', when: (ctx) => withCwd(ctx) || ctx.filesThere, run: (api) => api.toggleFiles() },
   { id: 'go-to-file', title: 'Go to file…', group: 'general', shortcut: keysFor('files.quick-open'), icon: FileText, keywords: 'quick open file name find path', when: always, run: (api) => api.quickOpen() },
-  { id: 'search-in-files', title: 'Search in files', group: 'session', shortcut: keysFor('files.search'), icon: FileSearch, keywords: 'grep find text regex usages project', when: withCwd, run: (api) => api.searchInFiles() },
+  { id: 'search-in-files', title: 'Search in files', group: 'session', shortcut: keysFor('files.search'), icon: FileSearch, keywords: 'grep find text regex usages project', when: (ctx) => withCwd(ctx) || ctx.filesThere, run: (api) => api.searchInFiles() },
   { id: 'toggle-changes', title: 'Toggle changes', group: 'session', shortcut: keysFor('changes.toggle'), icon: FileDiff, keywords: 'diff git panel', when: inGit, run: (api) => api.toggleChanges() },
   { id: 'tools', title: 'Tools: MCP servers, skills, agents, plugins', group: 'session', icon: Blocks, keywords: 'mcp extensions capabilities', when: withCwd, run: (api) => api.showTools() },
   { id: 'open-in-new-window', title: 'Open in new window', group: 'session', shortcut: keysFor('session.new-window'), icon: AppWindow, keywords: 'pop out popout detach separate window monitor screen tile', when: hasSession, run: (api) => api.openInNewWindow() },

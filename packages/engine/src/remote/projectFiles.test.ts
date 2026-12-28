@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { canSymlink } from '../util/canSymlink.ts';
-import { projectFiles } from './projectFiles.ts';
+import { fitAnswer, inCheckout, projectFiles, sharedMatches, sharedRoot } from './projectFiles.ts';
 
 const cleanups: string[] = [];
 afterEach(() => {
@@ -139,5 +139,46 @@ describe('projectFiles', () => {
     expect(await opened(join(home, '.ssh'), home, 'notes.md')).toEqual([false]);
     expect(await projectFiles(['README.md'], null, home)).toEqual([null]);
     expect(await opened(join(home, 'gone'), home, 'README.md')).toEqual([false]);
+  });
+});
+
+describe('browsing a folder', () => {
+  it('shares no home folder, and no folder around it', async () => {
+    const { home, root } = project();
+    expect(await sharedRoot(root, home)).toBe(root);
+    expect(await sharedRoot(home, home)).toBeNull();
+    expect(await sharedRoot(dirname(home), home)).toBeNull();
+    expect(await sharedRoot(null, home)).toBeNull();
+  });
+
+  it('knows a folder in a checkout, also when git can’t read that checkout', async () => {
+    const dir = tempDir();
+    mkdirSync(join(dir, 'src'));
+    expect(await inCheckout(join(dir, 'src'))).toBe(false);
+    writeFileSync(join(dir, '.git'), 'not what git writes');
+    expect(await inCheckout(join(dir, 'src'))).toBe(true);
+    expect(await inCheckout(dir)).toBe(true);
+  });
+
+  it('sends as many items as fit in one answer, and says when it cut', () => {
+    // Each is 3 characters of JSON and a comma.
+    expect(fitAnswer(['a', 'b', 'c'], 12)).toEqual({ items: ['a', 'b', 'c'], cut: false });
+    expect(fitAnswer(['a', 'b', 'c'], 11)).toEqual({ items: ['a', 'b'], cut: true });
+    // 2 million characters without a room given: more keeps a slow link busy for longer than it waits for a ping.
+    expect(fitAnswer(Array.from({ length: 30 }, () => 'x'.repeat(100_000))).items).toHaveLength(19);
+  });
+
+  it.skipIf(process.platform === 'win32')('opens a few files at a time, however many a search found', async () => {
+    const { home, root } = project({ git: false });
+    const names = Array.from({ length: 400 }, (_, i) => `many/${i}.txt`);
+    write(root, Object.fromEntries(names.map((name) => [name, 'token'])));
+    const open = () => readdirSync('/dev/fd').length;
+    const before = open();
+    let most = 0;
+    const timer = setInterval(() => (most = Math.max(most, open())), 0);
+    const matches = names.map((path) => ({ path, line: 1, column: 1, length: 5, text: 'token', textStart: 0 }));
+    const found = await sharedMatches({ matches, files: 400, truncated: false }, root, home).finally(() => clearInterval(timer));
+    expect(found.matches).toHaveLength(400);
+    expect(most - before).toBeLessThan(150);
   });
 });

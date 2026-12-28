@@ -1,4 +1,4 @@
-import { REMOTE_FEATURE_TERMINALS, type Computer, type TerminalInfo } from '@seshboard/protocol/client';
+import { REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_TERMINALS, type Computer, type TerminalInfo } from '@seshboard/protocol/client';
 import { isRemoteRowId } from '../../state/remoteSelection.ts';
 
 type Access = Pick<Computer, 'name' | 'state' | 'access' | 'features'>;
@@ -19,13 +19,13 @@ export const refusesTerminals = (computer: Access): boolean =>
  */
 export const startsAgain = (terminal: Pick<TerminalInfo, 'id' | 'kind' | 'actionId'>): boolean => !isRemoteRowId(terminal.id) || terminal.kind === 'shell' || !!terminal.actionId;
 
-/** Why the terminal of a session there can't open here, in a sentence with what to do. */
-export function whyNoTerminal(computer: Access): string {
+/** Why the terminal or the files of a session there can't open here, in a sentence with what to do. */
+export function whyNotThere(computer: Access): string {
   const { name } = computer;
   if (computer.state === 'unpaired') return `${name} no longer knows this computer. Pair it again.`;
-  if (computer.state !== 'connected') return `Its terminal opens here once ${name} is connected.`;
-  if (!computer.features.includes(REMOTE_FEATURE_TERMINALS)) return `Update Seshboard on ${name} to use its terminal here.`;
+  if (computer.state !== 'connected') return `Its terminal and files open here once ${name} is connected.`;
+  if (![REMOTE_FEATURE_TERMINALS, REMOTE_FEATURE_FILES_BROWSE].every((f) => computer.features.includes(f))) return `Update Seshboard on ${name} to use its terminal and files here.`;
   if (computer.access === null) return `${name} has not said yet what this computer may do there. Try again in a moment.`;
-  if (computer.access !== 'full') return `To use its terminal, and to stage or revert its changes here, give this computer Full access on ${name}, in Settings › Remote.`;
+  if (computer.access !== 'full') return `To use its terminal and files, and to stage or revert its changes here, give this computer Full access on ${name}, in Settings › Remote.`;
   return `The terminals of ${name} did not load. Try again in a moment.`;
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { REMOTE_FEATURE_TERMINALS, type Computer } from '@seshboard/protocol/client';
-import { givesTerminals, refusesTerminals, startsAgain, whyNoTerminal } from './terminalThere.ts';
+import { REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_TERMINALS, type Computer } from '@seshboard/protocol/client';
+import { givesTerminals, refusesTerminals, startsAgain, whyNotThere } from './terminalThere.ts';
 
-const computer = (over: Partial<Computer> = {}) => ({ name: 'Studio Mac', state: 'connected', access: 'full', features: [REMOTE_FEATURE_TERMINALS], ...over }) as Computer;
+const computer = (over: Partial<Computer> = {}) => ({ name: 'Studio Mac', state: 'connected', access: 'full', features: [REMOTE_FEATURE_TERMINALS, REMOTE_FEATURE_FILES_BROWSE], ...over }) as Computer;
 
 describe('the terminals of another computer', () => {
   it('are used only while it is connected and gives Full access', () => {
@@ -19,12 +19,13 @@ describe('the terminals of another computer', () => {
   });
 
   it('say what to do when they can’t open', () => {
-    expect(whyNoTerminal(computer({ state: 'offline', features: [], access: null }))).toBe('Its terminal opens here once Studio Mac is connected.');
-    expect(whyNoTerminal(computer({ features: [], access: 'sessions' }))).toBe('Update Seshboard on Studio Mac to use its terminal here.');
-    expect(whyNoTerminal(computer({ access: 'sessions' }))).toContain('Full access on Studio Mac, in Settings › Remote');
+    expect(whyNotThere(computer({ state: 'offline', features: [], access: null }))).toBe('Its terminal and files open here once Studio Mac is connected.');
+    expect(whyNotThere(computer({ features: [], access: 'sessions' }))).toBe('Update Seshboard on Studio Mac to use its terminal and files here.');
+    expect(whyNotThere(computer({ features: [REMOTE_FEATURE_TERMINALS] }))).toBe('Update Seshboard on Studio Mac to use its terminal and files here.');
+    expect(whyNotThere(computer({ access: 'sessions' }))).toContain('Full access on Studio Mac, in Settings › Remote');
     // Back, but its answer didn't come yet: it may have Full access already.
-    expect(whyNoTerminal(computer({ access: null }))).toContain('has not said yet');
-    expect(whyNoTerminal(computer({ state: 'unpaired', access: null, features: [] }))).toContain('Pair it again');
+    expect(whyNotThere(computer({ access: null }))).toContain('has not said yet');
+    expect(whyNotThere(computer({ state: 'unpaired', access: null, features: [] }))).toContain('Pair it again');
   });
 
   it('start again from here only as a shell or a project action', () => {

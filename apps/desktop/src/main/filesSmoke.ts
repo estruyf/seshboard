@@ -641,3 +641,95 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
     rmSync(page, { force: true });
   }
 }
+
+/**
+ * Files of a session on another computer while that computer is away (part of its terminal's check, which drops the
+ * connection): `open` a file, `away` it stays through a look again and a search fails, `back` that search runs by itself.
+ */
+export function remoteFilesAway(win: BrowserWindow, root: string) {
+  const panel = `${root} [data-files-panel]`;
+  const click = (selector: string) => js(win, `document.querySelector(${JSON.stringify(selector)})?.click()`);
+  const text = `document.querySelector('${panel} [data-files-viewer="/src/webhooks/limit.ts"]')?.innerText.includes('token bucket')`;
+  return {
+    open: async () => {
+      await click(`${root} [data-tool-rail] [data-toggle-files]`);
+      for (const path of ['src', 'src/webhooks', 'src/webhooks/limit.ts']) {
+        const node = `${panel} [data-files-node="${path}"]`;
+        if (!(await waitInPage(win, `document.querySelector('${node}')`, 5_000))) return `Files beside the other computer’s terminal does not list ${path}`;
+        await click(node);
+      }
+      return (await waitInPage(win, text, 5_000)) ? null : 'a file of the other computer did not open beside its terminal';
+    },
+    // A terminal that filled the view took the panel away, so the file is read anew: that has to be in before the drop.
+    shown: async () => ((await waitInPage(win, text, 5_000)) ? null : 'the open file did not come back with Files'),
+    away: async () => {
+      await js(win, "window.dispatchEvent(new Event('focus'))");
+      // Something that must not happen: the text making way for an error.
+      if (await waitInPage(win, `!(${text})`, 700)) return `the open file went when the window came back while the other computer was away: ${await js(win, `document.querySelector('${panel}')?.innerText.slice(0, 300) ?? 'no panel'`)}`;
+      await click(`${panel} [data-files-mode-search]`);
+      if (!(await waitInPage(win, `document.querySelector('${panel} [data-files-search-input]')`, 2_000))) return 'Search did not open while the other computer was away';
+      await setFieldValue(win, `${panel} [data-files-search-input]`, 'perMinute');
+      // On a slow machine that computer can be back by now: then it found something.
+      return (await waitInPage(win, `document.querySelector('${panel} [data-files-search-error], ${panel} [data-files-result]')`, 5_000)) ? null : 'a search while the other computer is away gives no error';
+    },
+    back: async () => {
+      if (!(await waitInPage(win, `document.querySelector('${panel} [data-files-result="src/webhooks/router.ts:1"]')`, 5_000))) return 'the search that failed did not run again once the other computer was back';
+      await setFieldValue(win, `${panel} [data-files-search-input]`, '');
+      await click(`${panel} [data-files-mode-files]`);
+      // The folders closed again, for the check of Files itself after this. The file stays open: one alone has no close.
+      await click(`${panel} [data-files-show-tree]`);
+      for (const path of ['src/webhooks', 'src']) {
+        if (!(await waitInPage(win, `document.querySelector('${panel} [data-files-node="${path}"]')`, 3_000))) return 'the tree of the other computer did not come back after Search';
+        await click(`${panel} [data-files-node="${path}"]`);
+      }
+      await click(`${panel} [data-files-close]`);
+      return (await waitInPage(win, `!document.querySelector('${panel}')`, 3_000)) ? null : 'Files beside the other computer’s terminal did not close';
+    },
+  };
+}
+
+/**
+ * Files of a session on another computer (part of the other computers step, on the demo's finished session, `root` in the
+ * page): its tree without the `.env`, a file read-only and put in the message as text, Search and Quick open there.
+ */
+export async function remoteFiles(win: BrowserWindow, root: string, pics: FilesPictures['shot']): Promise<string | null> {
+  const panel = `${root} [data-files-panel]`;
+  const box = `${root} [data-remote-composer] textarea`;
+  const click = (selector: string) => js(win, `document.querySelector(${JSON.stringify(selector)})?.click()`);
+  const node = (path: string) => `${panel} [data-files-node="${path}"]`;
+  const file = '[data-files-viewer="/src/webhooks/limit.ts"]';
+  await click(`${root} [data-tool-rail] [data-toggle-files]`);
+  // A file left open by the terminal's check has the narrow panel to itself: back to the tree.
+  if (await waitInPage(win, `document.querySelector('${node('src')}, ${panel} [data-files-show-tree]')`, 5_000)) await click(`${panel} [data-files-show-tree]`);
+  if (!(await waitInPage(win, `document.querySelector('${node('src')}')`, 5_000))) return `Files of a remote session lists nothing (${await js(win, `document.querySelector('${panel}')?.innerText.slice(0, 200) ?? 'no panel'`)})`;
+  if (await js(win, `Boolean(document.querySelector('${node('.env')}, ${panel} [data-files-ignored-toggle]'))`)) return 'Files of a remote session names the .env, or offers ignored files';
+  await click(node('src'));
+  if (!(await waitInPage(win, `document.querySelector('${node('src/webhooks')}')`, 3_000))) return 'a folder of the other computer did not open in the tree';
+  await click(node('src/webhooks'));
+  if (!(await waitInPage(win, `document.querySelector('${node('src/webhooks/limit.ts')}')`, 3_000))) return 'the folder in it did not open';
+  await click(node('src/webhooks/limit.ts'));
+  if (!(await waitInPage(win, `document.querySelector('${panel} ${file}')?.innerText.includes('token bucket')`, 5_000))) return 'a file of the other computer did not open in Files';
+  if (await js(win, `Boolean(document.querySelector('${panel} [data-files-edit], ${panel} [aria-label="Open in editor"]'))`)) return 'Files of a remote session offers Edit or Open in editor';
+  await pics('computers-files.png');
+  // At Full the message box is out of sight: adding to it brings it back, and the text lands in it.
+  await js(win, `document.querySelector('${panel} [data-files-header] [data-panel-size="full"]')?.click()`);
+  await click(`${panel} [data-files-add-to-message]`);
+  if (!(await waitInPage(win, `document.querySelector('${box}')?.value === '@src/webhooks/limit.ts'`, 3_000))) return `Add file to message gave "${await js(win, `document.querySelector('${box}')?.value`)}" in the remote message box`;
+  await setFieldValue(win, box, '');
+
+  press(win, 'F', ['meta', 'alt']);
+  if (!(await waitInPage(win, `document.activeElement?.matches('${panel} [data-files-search-input]')`, 3_000))) return `⌘⌥F did not put the keyboard in Search of a remote session (mode ${await js(win, `document.querySelector('${panel}')?.dataset.filesMode`)}, focus on ${await js(win, 'document.activeElement?.outerHTML.slice(0, 120)')})`;
+  await setFieldValue(win, `${panel} [data-files-search-input]`, 'MADE_UP_KEY');
+  if (!(await waitInPage(win, `document.querySelector('${panel} [data-files-search-count]')?.innerText.includes('No matches')`, 5_000))) return 'Search on the other computer found the text of its .env';
+  await setFieldValue(win, `${panel} [data-files-search-input]`, 'perMinute');
+  if (!(await waitInPage(win, `document.querySelector('${panel} [data-files-result="src/webhooks/router.ts:1"]')`, 5_000))) return 'Search on the other computer found nothing';
+
+  press(win, 'P', ['meta', 'alt']);
+  if (!(await waitInPage(win, "document.activeElement?.matches('[data-quick-open-input]')", 3_000))) return '⌘⌥P did not open Quick open in a remote session';
+  await setFieldValue(win, '[data-quick-open-input]', 'router.ts:1');
+  if (!(await waitInPage(win, "document.querySelector('[data-quick-open-row=\"src/webhooks/router.ts\"][aria-selected=\"true\"]')", 5_000))) return 'Quick open did not find a file of the other computer';
+  press(win, 'Return');
+  if (!(await waitInPage(win, `document.querySelector('${panel} [data-files-viewer="/src/webhooks/router.ts"] [data-line="1"][data-line-marked]')`, 5_000))) return 'Quick open did not open the file of the other computer at its line';
+  await click(`${panel} [data-files-close]`);
+  return (await waitInPage(win, `!document.querySelector('${panel}')`, 3_000)) ? null : 'Files of a remote session did not close';
+}

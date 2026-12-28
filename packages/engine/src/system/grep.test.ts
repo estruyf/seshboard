@@ -87,6 +87,11 @@ describe.each([true, false])('grep (git: %s)', (git) => {
     expect(result.truncated).toBe(true);
   });
 
+  it('says nothing about a file it skips, not even that there was more', async () => {
+    const cwd = folder({ 'a.key': 'x\n'.repeat(50), 'z.txt': 'x\n' }, git);
+    expect(await search(cwd, 'x', { git, limit: 10, skip: (path) => path === 'a.key' })).toMatchObject({ matches: [{ path: 'z.txt', line: 1 }], files: 1, truncated: false });
+  });
+
   it('stops a pattern that would keep the engine busy, and says so', async () => {
     // Every split of the letters is tried before the `!`: about 10 seconds without a limit, where git's own search is done at once.
     const dir = folder({ 'a.txt': `${'a'.repeat(30)}!\n` }, git);
@@ -123,10 +128,17 @@ describe('grep outside git', () => {
 });
 
 describe('the pieces', () => {
+  it.skipIf(process.platform === 'win32')('keeps a file name with a line break in one piece', async () => {
+    const cwd = folder({ 'keys/\nREADME.md': 'secret plan\n', 'README.md': 'a plan\n' });
+    expect((await search(cwd, 'plan')).matches.map((m) => m.path).sort()).toEqual(['README.md', 'keys/\nREADME.md']);
+    expect((await search(cwd, 'plan', { skip: (path) => path.startsWith('keys/') })).matches.map((m) => m.text)).toEqual(['a plan']);
+  });
+
   it('expands globs to match at any depth and as folders', () => {
     expect(expandGlob('*.ts')).toEqual(['**/*.ts', '**/*.ts/**']);
     expect(expandGlob('src/')).toEqual(['**/src', '**/src/**']);
     expect(expandGlob('/src')).toEqual(['src', 'src/**']);
+    expect(expandGlob('//src')).toEqual(['src', 'src/**']);
     expect(expandGlob('src/**')).toEqual(['src/**']);
     expect(globRegExp('**/*.ts').test('a/b/c.ts')).toBe(true);
     expect(globRegExp('**/*.ts').test('c.ts')).toBe(true);

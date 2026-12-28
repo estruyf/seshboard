@@ -46,7 +46,7 @@ import { runCompanionNewsStep } from './companionNewsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
-import { runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
+import { remoteFiles, remoteFilesAway, runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
 import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneSendTapStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
@@ -6966,6 +6966,9 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   await setFieldValue(win, `${view} [data-remote-commit-message]`, '');
   await click(`${panel} [aria-label="Close changes"]`);
 
+  const files = await remoteFiles(win, view, (name) => shot(win, name));
+  if (files) return files;
+
   // Ask: a question, answered there, in the panel on the right.
   await click(`${view} [data-toggle-ask]`);
   if (!(await waitInPage(win, `document.querySelector('${view} [data-ask-panel] [data-ask-field]')`, 3_000))) return 'Ask on a remote session opened no panel';
@@ -7161,6 +7164,16 @@ async function remoteTerminal(win: BrowserWindow): Promise<string | null> {
   if (!(await waitInPage(win, `!${area}`, 3_000))) return 'the other computer’s terminal did not fill the view again';
   await js(`document.querySelector('${panel} [data-terminal-maximize]')?.click()`);
   if (!(await waitInPage(win, area, 3_000))) return 'the conversation did not come back after the terminal filled the view';
+  // Behind a terminal that fills the view, Files comes out from the rail instead of closing unseen.
+  const files = remoteFilesAway(win, '[data-remote-session]');
+  const opened = await files.open();
+  if (opened) return opened;
+  await click(`${panel} [data-terminal-maximize]`);
+  if (!(await waitInPage(win, `!${area}`, 3_000))) return 'the other computer’s terminal did not fill the view over Files';
+  await click('[data-remote-session] [data-toggle-files]');
+  if (!(await waitInPage(win, `${area} && document.querySelector('[data-remote-session] [data-files-panel]')?.checkVisibility()`, 3_000))) return 'Files closed behind the other computer’s terminal instead of coming to the front';
+  const reread = await files.shown();
+  if (reread) return reread;
   // The connection drops for a moment: the panel says so and stays, and once that computer is back it takes keys again.
   await js(`${shown}.querySelector('textarea').focus()`);
   await win.webContents.insertText('drop');
@@ -7168,8 +7181,12 @@ async function remoteTerminal(win: BrowserWindow): Promise<string | null> {
   if (!(await waitInPage(win, `document.querySelector('${panel} [data-terminal-away]')`, 8_000))) return 'the terminal does not say that the other computer is away';
   if ((await js(`${tabs}.length`)) !== 2) return 'the terminals of the other computer went while it was away';
   await shot(win, 'computers-terminal-away.png');
+  const away = await files.away();
+  if (away) return away;
   if (!(await waitInPage(win, `document.querySelector('${panel}') && !document.querySelector('${panel} [data-terminal-away]')`, 20_000))) return 'the terminal did not come back with the other computer';
   if (!(await waitInPage(win, `!${shown}.querySelector('textarea').readOnly`, 1_500))) return 'the terminal takes no keys right after the other computer came back';
+  const searched = await files.back();
+  if (searched) return searched;
   // Whether "drop" itself got through is unknown, and the panel may say so. What is typed from here on does.
   await click(`${panel} [data-terminal-notice] [aria-label="Dismiss"]`);
   await js(`${shown}.querySelector('textarea').focus()`);
@@ -8016,13 +8033,12 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const compacted = await checkCompactedLine(win, "document.querySelector('[data-remote-session] [data-transcript]')", () => shot(win, 'remote-compacted.png'));
   if (compacted) return `in a session on another computer, ${compacted}`;
 
-  // 3. The rail of tools: Changes and Ask, the browser while it is on, and the terminal once that computer gave Full
-  // access. Files needs the folder, which is on that computer, so the rail leaves it out.
+  // 3. The rail of tools: Changes and Ask, the browser while it is on, and Files and the terminal once that computer
+  // gave Full access.
   const rail = "[data-remote-session] [data-tool-rail]";
   if (!(await js(`Boolean(document.querySelector('${rail} [data-toggle-changes]') && document.querySelector('${rail} [data-toggle-ask]'))`))) return 'the remote session has no rail with Changes and Ask';
   if (preferences.get().browserEnabled && !(await js(`Boolean(document.querySelector('${rail} [data-toggle-web]'))`))) return 'the remote session’s rail has no Browser';
-  if (await js(`Boolean(document.querySelector('${rail} [data-toggle-files]'))`)) return 'the remote session’s rail offers Files, which needs its folder';
-  if (!(await waitInPage(win, `Boolean(document.querySelector('${rail} [data-toggle-terminal]'))`, 8_000))) return 'the remote session’s rail has no Terminal, though that computer gave Full access';
+  if (!(await waitInPage(win, `Boolean(document.querySelector('${rail} [data-toggle-terminal]') && document.querySelector('${rail} [data-toggle-files]'))`, 8_000))) return 'the remote session’s rail has no Terminal or no Files, though that computer gave Full access';
   await shot(win, 'computers-session.png');
 
   // 3a. A path in the reply to a file Claude wrote there opens in the preview, read by that computer (`files.read`),
@@ -23002,7 +23018,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('sync: restart banner on a running session', () => runSyncRestartStep(win), { timeoutMs: 120_000 });
   await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device, a computer’s access', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
-  await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 60_000 });
+  await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 90_000 });
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });
   await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off, Starts without asking', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });

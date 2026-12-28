@@ -255,6 +255,33 @@ describe('engine over a MessagePort', () => {
     expect(String(git('show', '--name-only', '--format=%s')).trim().split(/\n+/)).toEqual(['Only new', 'new.txt']);
   }, 120_000);
 
+  it('lists and searches a session’s folder for another computer, without what git ignores or what holds secrets (#551)', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'seshboard-there-'));
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    writeFileSync(join(repo, '.gitignore'), 'made.txt\n');
+    writeFileSync(join(repo, 'made.txt'), 'needle\n');
+    writeFileSync(join(repo, '.env'), 'needle=made-up\n'.repeat(2_100));
+    writeFileSync(join(repo, 'a.txt'), 'needle\n');
+    const host = connect({ remote: testRemote(), source: () => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] }) });
+    const mine = connect({ remote: testRemote() });
+    await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
+    await until(async () => (await host.client.call('sessions.list', {})).sessions.length === 1, WAIT);
+    const { id } = await pairEngines(host, mine);
+    await host.client.call('remote.setAccess', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, access: 'full' });
+    const call = (method: 'files.list' | 'files.grep', params: Record<string, unknown> = {}) => mine.client.call('computers.call', { computerId: id, method, params: { sessionId: SESSION_ID, ...params } as never });
+    expect(await call('files.list')).toEqual({ files: ['.gitignore', 'a.txt'], truncated: false });
+    // The .env has more hits than the limit, and nothing says so.
+    expect(await call('files.grep', { query: 'needle', searchId: 'w' })).toMatchObject({ matches: [{ path: 'a.txt', line: 1 }], files: 1, truncated: false });
+    writeFileSync(join(repo, 'a.txt'), 'needle\n'.repeat(2_100));
+    const all = (await call('files.grep', { query: 'needle', searchId: 'w' })) as unknown as { matches: unknown[]; truncated: boolean };
+    expect(all.matches).toHaveLength(2_000);
+    expect(all.truncated).toBe(true);
+    // Git gave up on it: no list, rather than one with the ignored files.
+    writeFileSync(join(repo, '.git', 'index'), 'broken');
+    await expect(call('files.list')).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  }, 120_000);
+
   it('uses a terminal of a session on another computer through the windows’ own requests (#551)', async () => {
     const at = Date.now();
     const folder = mkdtempSync(join(tmpdir(), 'seshboard-remote-terminal-'));

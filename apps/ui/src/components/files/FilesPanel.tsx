@@ -12,6 +12,7 @@ import { Button } from '../ui/Button.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { useWidth } from '../ui/useWidth.ts';
 import { BackToConversation, PanelSize } from '../webPreview/BrowserPane.tsx';
+import type { FilesPanelThere } from '../computers/filesThere.ts';
 import { parentFolders } from './fileTree.ts';
 import { FileSearch } from './FileSearch.tsx';
 import { useFilesMenu } from './FilesMenu.tsx';
@@ -28,7 +29,7 @@ const OUTLINE_PX = 760;
 
 interface FilesPanelProps {
   sessionId: string;
-  /** The folder it shows; null in a companion's chat until a project is picked (`place`). */
+  /** The folder it shows; null in a companion's chat until a project is picked (`place`). Empty with `there`: the folder is `/`. */
   cwd: string | null;
   width: number;
   onWidth(width: number): void;
@@ -39,13 +40,15 @@ interface FilesPanelProps {
   writes: ReadonlyMap<string, number>;
   /** A companion's chat: `switcher` changes the folder in the header, `picker` asks for the first one. */
   place?: { switcher: ReactNode; picker: ReactNode | null };
+  /** The session is on another computer, which reads its folder: read-only, without ignored files. */
+  there?: FilesPanelThere;
 }
 
 /**
  * Files on the session's rail: the project's tree and a viewer for any text file, or Search in files. Read-only on
  * purpose: Open in editor is one click away for anything else. Side, Half or Full like the browser.
  */
-export function FilesPanel({ sessionId, cwd: folder, width, onWidth, changes, changesBase, writes, place }: FilesPanelProps) {
+export function FilesPanel({ sessionId, cwd: folder, width, onWidth, changes, changesBase, writes, place, there }: FilesPanelProps) {
   // Without a folder (a companion's chat that asks first) only the header and the picker show.
   const cwd = folder ?? '';
   const connection = useEngineConnection();
@@ -61,10 +64,10 @@ export function FilesPanel({ sessionId, cwd: folder, width, onWidth, changes, ch
   const narrow = !full && measured < NARROW_PX;
   const front = frontTabOf(state);
   // Right-click and Shift+F10: Add to message (the session's), Open, Copy path, on the tree, the viewer and the tabs.
-  const filesMenu = useFilesMenu(sessionId, cwd);
+  const filesMenu = useFilesMenu(sessionId, cwd, there);
 
   const showIgnored = useFilesPanel((s) => s.showIgnored);
-  const project = useProjectTree(client, folder, { showIgnored, open: state.folders, changes: touched.changed.size });
+  const project = useProjectTree(there && !there.ready ? null : client, folder, { showIgnored, open: state.folders, changes: there?.version ?? touched.changed.size, there });
 
   // At Side, the tree and the viewer take turns: the viewer while a file is open, the tree from its ‹ Files.
   const [narrowTree, setNarrowTree] = useState(front === null);
@@ -161,13 +164,14 @@ export function FilesPanel({ sessionId, cwd: folder, width, onWidth, changes, ch
       changed={touched.changed}
       marks={marks?.path === tab.path ? marks.lines : undefined}
       onShowDiff={showDiff(tab.path)}
-      reloadKey={writes.get(tab.path) ?? 0}
+      reloadKey={there?.version ?? writes.get(tab.path) ?? 0}
       outline={full || measured > OUTLINE_PX}
       onFolder={showFolder}
       search={extra.search}
       lead={extra.lead}
       onContextMenu={filesMenu.open}
       inset={narrow}
+      there={there}
     />
   );
 
@@ -217,8 +221,8 @@ export function FilesPanel({ sessionId, cwd: folder, width, onWidth, changes, ch
   );
 
   let content: ReactNode;
-  if (!folder) content = place?.picker ?? null;
-  else if (state.mode === 'search') content = <FileSearch sessionId={sessionId} cwd={cwd} narrow={narrow} viewer={searchViewer} onContextMenu={filesMenu.open} />;
+  if (folder === null) content = place?.picker ?? null;
+  else if (state.mode === 'search') content = <FileSearch sessionId={sessionId} cwd={cwd} narrow={narrow} viewer={searchViewer} onContextMenu={filesMenu.open} there={there} />;
   else if (narrow)
     content =
       narrowTree || !front ? (
@@ -306,7 +310,7 @@ export function FilesPanel({ sessionId, cwd: folder, width, onWidth, changes, ch
             data-files-tree-toggle=""
           />
         )}
-        {folder && (
+        {folder !== null && (
         <SegmentedControl
           mode="radio"
           size="sm"
@@ -320,8 +324,8 @@ export function FilesPanel({ sessionId, cwd: folder, width, onWidth, changes, ch
         />
         )}
         {place?.switcher}
-        <span className="flex-1" />
-        {treeShown && (
+        <span className="min-w-0 flex-1 truncate text-ui text-muted">{there && `on ${there.name}`}</span>
+        {treeShown && !there && (
           <Button
             variant="quiet"
             size="sm"

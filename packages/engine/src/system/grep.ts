@@ -33,9 +33,14 @@ export interface GrepOptions {
   git: boolean;
   /** The folder's files, relative to `cwd`, for a search outside git. */
   files: () => Promise<string[]>;
+  /** Files to leave out as if they weren't there: none of their text is looked at, and they don't count for `limit`. */
+  skip?: (path: string) => boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
+
+/** What someone searches for, without where and how. */
+export type GrepQuery = Pick<GrepOptions, 'query' | 'regex' | 'caseSensitive' | 'wholeWord' | 'include' | 'exclude'>;
 
 export interface GrepMatch {
   /** Relative to `cwd`, with `/`. */
@@ -67,13 +72,17 @@ export function splitGlobs(list: string): string[] {
     .filter(Boolean);
 }
 
+/** Whether a list of globs has one out of the folder that is searched: up (`../other/**`), or from a drive (`C:/other`), which git takes as a full path. */
+export const leavesFolder = (list: string): boolean => splitGlobs(list).some((glob) => glob.split('/').includes('..') || /^\/*[a-z]:/i.test(glob));
+
 /**
  * What a glob the person typed means, as globs from the folder's root: one without a `/` matches at any depth
  * (`*.ts`, `README.md`), and each also matches as a folder (`src` and `src/` take everything in it).
+ * Every `/` in front goes: git takes what is left after one as a full path on the computer.
  */
 export function expandGlob(glob: string): string[] {
   const trimmed = glob.replace(/\/+$/, '');
-  const rooted = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed.includes('/') ? trimmed : `**/${trimmed}`;
+  const rooted = trimmed.startsWith('/') ? trimmed.replace(/^\/+/, '') : trimmed.includes('/') ? trimmed : `**/${trimmed}`;
   return rooted.endsWith('/**') ? [rooted] : [rooted, `${rooted}/**`];
 }
 
@@ -195,6 +204,8 @@ function gitGrep(git: string, options: GrepOptions, pattern: RegExp): Promise<Gr
     let truncated = false;
     let done = false;
     let rest = '';
+    /** The start of a path with a line break in it. */
+    let pathStart = '';
     let stderr = '';
     let exited = false;
     const finish = (result: GrepResult | RpcError) => {
@@ -223,9 +234,15 @@ function gitGrep(git: string, options: GrepOptions, pattern: RegExp): Promise<Gr
       const lines = (rest + chunk).split('\n');
       rest = lines.pop() ?? '';
       for (const raw of lines) {
-        // path NUL line NUL column NUL text
-        const [path, lineText, columnText, ...text] = raw.split('\0');
-        if (!path || !lineText) continue;
+        // path NUL line NUL column NUL text. Without a NUL it is part of a path: a name can hold a line break.
+        if (!raw.includes('\0')) {
+          pathStart += `${raw}\n`;
+          continue;
+        }
+        const [pathEnd, lineText, columnText, ...text] = raw.split('\0');
+        const path = pathStart + pathEnd;
+        pathStart = '';
+        if (!path || !lineText || options.skip?.(path)) continue;
         const line = Number(lineText);
         const content = text.join('\0').replace(/\r$/, '');
         let found = matchesInLine(path, line, content, pattern);
@@ -274,7 +291,7 @@ async function scan(options: GrepOptions, pattern: RegExp): Promise<GrepResult> 
   const matches: GrepMatch[] = [];
   let files = 0;
   const all = await options.files();
-  for (const path of inTime(() => all.filter(keep)).sort()) {
+  for (const path of inTime(() => all.filter(keep)).filter((file) => !options.skip?.(file)).sort()) {
     if (options.signal?.aborted) throw cancelled();
     if (Date.now() > deadline) return { matches, files, truncated: true };
     const text = await readText(join(options.cwd, path));

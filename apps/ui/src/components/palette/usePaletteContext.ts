@@ -52,7 +52,8 @@ import { useCompanionNews } from '../../state/companionNewsStore.ts';
 import { useOrderedCompanions } from '../../state/companionOrder.ts';
 import { companionTerminalFolder } from '../../state/companionTools.ts';
 import { useCompanionTools } from '../../state/companionToolsStore.ts';
-import { localSessionId } from '../../state/remoteSelection.ts';
+import { givesFiles } from '../computers/filesThere.ts';
+import { localSessionId, parseRemoteRowId } from '../../state/remoteSelection.ts';
 import { popoutSession } from '../../state/popoutsStore.ts';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
 import { useBrowserFavorites, useFavoriteOf } from '../../state/browserFavoritesStore.ts';
@@ -151,6 +152,7 @@ export function usePaletteContext(): PaletteContext {
   const boxes = useComposerTargets((s) => s.boxes);
   const editors = useHosts((s) => s.editors);
   const computers = useComputers((s) => s.status?.computers);
+  const there = computers?.find((c) => c.id === (selectedId ? parseRemoteRowId(selectedId)?.computerId : undefined));
   const companions = useOrderedCompanions();
   // Of a companion on another computer too.
   const companionNews = useCompanionNews((s) => (selectedId ? (s.count[selectedId] ?? 0) : 0));
@@ -304,6 +306,7 @@ export function usePaletteContext(): PaletteContext {
     computers: (computers ?? []).filter((c) => c.state === 'connected').map((c) => ({ id: c.id, name: c.name })),
     companions: companions.map((c) => ({ id: c.id, name: c.name })),
     companionNews,
+    filesThere: view === 'session' && there !== undefined && givesFiles(there),
     sync: syncState,
   };
 }

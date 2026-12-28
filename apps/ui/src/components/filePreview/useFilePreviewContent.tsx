@@ -18,7 +18,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { useFlash } from '../ui/useFlash.ts';
 import { FileMarkdown } from './FileMarkdown.tsx';
-import { RemoteFileContext, type RemoteFileSession } from './remotePreview.ts';
+import { afterFailedRead, RemoteFileContext, type RemoteFileSession } from './remotePreview.ts';
 import { SourceView } from './SourceView.tsx';
 
 /** The most text the preview limit allows (the engine's `MAX_PREVIEW_BYTES`), for the sentence that says why a file isn't shown. */
@@ -126,7 +126,11 @@ export function useFilePreviewContent(target: PreviewTarget, options: FilePrevie
         !cancelled &&
         // A file that did not change keeps its state, so a refocus does not redraw the page.
         setRead((prev) => (prev.state === 'ready' && prev.file.modified === file.modified && prev.file.size === file.size && prev.file.content === file.content && prev.file.image === file.image ? prev : { path, state: 'ready', file })),
-      (error: unknown) => !cancelled && setRead({ path, state: 'error', message: error instanceof Error ? error.message : String(error), code: (error as { code?: unknown })?.code === undefined ? null : String((error as { code?: unknown }).code) }),
+      (error: unknown) => {
+        if (cancelled) return;
+        const code = (error as { code?: unknown })?.code === undefined ? null : String((error as { code?: unknown }).code);
+        setRead((prev) => afterFailedRead<Read>(prev, { path, state: 'error', message: error instanceof Error ? error.message : String(error), code }, remote !== null));
+      },
     );
     return () => {
       cancelled = true;
