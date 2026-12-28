@@ -6,11 +6,12 @@ import { addedProjects } from '../../state/projectList.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { useSidebarFolds } from '../../state/sidebarFoldsStore.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
+import { openSetting } from '../settingsSearch/openSetting.ts';
 import { viewButtonLabel } from './sidebarView.ts';
 
 /**
  * The View button beside the project filter: Group by (State, Project or Computer), Sort (Recent or Quickest to unblock), Show
- * (Done and Compact rows), and Collapse all projects (or computers) while grouped by one. It says the grouping's name.
+ * (Done and Compact rows), Collapse all projects (or computers) while grouped by one, and the way to the sidebar's settings. It says the grouping's name.
  */
 export function SidebarViewButton({ projects, withProjects = false }: { /** The group headers on screen (projects or computers), for Collapse all. */ projects: readonly string[]; /** Minimal mode: the project filter is in this menu, as it has no row of its own. */ withProjects?: boolean }) {
   const prefs = usePreferences((s) => s.prefs);
@@ -51,6 +52,8 @@ export function SidebarViewButton({ projects, withProjects = false }: { /** The 
     ...(((prefs.sidebarGroup === 'project' && !filtered) || prefs.sidebarGroup === 'computer') && projects.length > 0
       ? (['separator', { label: `${allFolded ? 'Expand' : 'Collapse'} all ${prefs.sidebarGroup === 'computer' ? 'computers' : 'projects'}`, hint: formatKeys(keysFor('sidebar.fold-projects')), data: option('fold-all'), onSelect: () => useSidebarFolds.getState().foldAll(projects, !allFolded) }] as MenuEntry[])
       : []),
+    'separator',
+    { label: 'Sidebar settings…', data: option('settings'), onSelect: () => openSetting('sidebar-style') },
   ];
 
   return (

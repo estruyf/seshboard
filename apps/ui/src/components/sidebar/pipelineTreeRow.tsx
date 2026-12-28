@@ -1,5 +1,5 @@
 import { ChevronRight, ListTree } from 'lucide-react';
-import type { SidebarStyle } from '@seshboard/protocol/bridge';
+import type { SidebarStyle, SubSessionFold } from '@seshboard/protocol/bridge';
 import { memo, useMemo, type KeyboardEvent, type MouseEvent } from 'react';
 import { isContextMenuKey } from '../../lib/contextMenu.ts';
 import { childTone, stepMeta, stepOfSession, type ChildTone } from '../../state/pipelineTree.ts';
@@ -7,7 +7,7 @@ import { usePipelines } from '../../state/pipelinesStore.ts';
 import { workerTitle } from '../../state/orchestrator.ts';
 import { useOrchestrators } from '../../state/orchestratorStore.ts';
 import type { SessionRowData } from '../../state/sessionsStore.ts';
-import { rowStatus } from '../../state/sidebarRows.ts';
+import { groupLabel, rowStatus, type SidebarListRow } from '../../state/sidebarRows.ts';
 import { basename } from '../../lib/format.ts';
 import { useMinimal } from '../../state/preferencesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -49,6 +49,40 @@ export function TreeChevron({ open, count, noun = 'step', className = '', onTogg
     >
       <ChevronRight size={13} className={`transition-transform duration-100 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
     </span>
+  );
+}
+
+/** Each level of the tree moves a row and its guide line one step right. */
+const treeIndent = (level: number) => 14 * (level - 1);
+
+/** Under its parent, before its first row and between rows: the thin line that ties sub-sessions together. */
+const TreeGuide = ({ level, className }: { level: number; className: string }) => <span aria-hidden className={`absolute top-0 w-px bg-border ${className}`} style={{ left: treeIndent(level) + 7 }} data-tree-guide />;
+
+/**
+ * The label over a parent's sub-sessions in one state: "To review 6". Quieter than a section's header, so it doesn't
+ * read as one. Every group but Waiting for you closes with a click, or with ← →.
+ */
+export function SubGroupRow({ row, onToggle }: { row: Extract<SidebarListRow, { kind: 'sub-group' }>; onToggle(parentId: string, group: SubSessionFold, open: boolean): void }) {
+  const { group } = row;
+  const label = (
+    <>
+      <span className={group === 'needs-you' ? 'text-warn' : 'text-muted'}>{groupLabel(group)}</span>
+      <span className="text-faint tabular-nums">{row.count}</span>
+    </>
+  );
+  const line = 'flex h-5 w-full items-center gap-1.5 rounded-md px-2 text-left text-meta font-medium';
+  return (
+    <div className="relative flex h-full items-end pb-0.5" style={{ paddingLeft: treeIndent(row.level) + 12 }} data-sub-group={group} data-sub-group-parent={row.parentId}>
+      <TreeGuide level={row.level} className="bottom-0" />
+      {group === 'needs-you' ? (
+        <p className={line}>{label}</p>
+      ) : (
+        <button type="button" aria-expanded={row.open} onClick={() => onToggle(row.parentId, group, !row.open)} className={`${line} hover:bg-border/45`} data-sub-group-toggle={row.open}>
+          {label}
+          <ChevronRight size={12} className={`shrink-0 text-faint transition-transform duration-100 motion-reduce:transition-none ${row.open ? 'rotate-90' : ''}`} aria-hidden />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -130,11 +164,9 @@ export const PipelineStepRow = memo(function PipelineStepRow({
     return { x: rect.left + 24, y: rect.top + Math.min(rect.height, 40) };
   };
   const surface = selected ? 'bg-selected' : beside ? 'bg-border/45 ring-1 ring-inset ring-border' : 'hover:bg-border/45';
-  // Each level of the tree moves the row and its guide line one step right.
-  const indent = 14 * (level - 1);
   return (
-    <div className="relative h-full" style={{ paddingLeft: indent + 12 }} data-tree-child-row>
-      <span aria-hidden className="absolute top-0 bottom-1 w-px bg-border" style={{ left: indent + 7 }} data-tree-guide />
+    <div className="relative h-full" style={{ paddingLeft: treeIndent(level) + 12 }} data-tree-child-row>
+      <TreeGuide level={level} className="bottom-1" />
       <button
         type="button"
         role="treeitem"

@@ -1,7 +1,7 @@
 import type { SidebarSort } from '@seshboard/protocol/bridge';
 import type { QueueEntry } from './queue.ts';
 import type { SessionRowData } from './sessionsStore.ts';
-import { byWorkingSince, quickTier, rowStatus, sessionPusher, workingSince, type ProjectState, type ProjectSummaryPart, type QuickInfo, type SidebarListRow } from './sidebarRows.ts';
+import { byWorkingSince, quickTier, rowStatus, sessionPusher, workingSince, type ProjectState, type ProjectSummaryPart, type QuickInfo, type SidebarListRow, type SubGroups } from './sidebarRows.ts';
 
 /** What a session counts as in its project: needs you, working, to review (unread, failed or a reminder that came due), or open. */
 export function projectState(row: SessionRowData): ProjectState {
@@ -98,6 +98,7 @@ export interface ProjectRowOptions {
   /** The pipelines tree: each parent's sub-sessions, and the parents that are open. */
   children?: ReadonlyMap<string, readonly SessionRowData[]>;
   openParents?: ReadonlySet<string>;
+  subGroups?: SubGroups;
   /** Queued prompts (filters applied): each goes into its project, under a "Queued" label. */
   queue?: readonly QueueEntry[];
   /** Done is listed (open, or a search shows its matches). Closed, its header is docked under the list. */
@@ -141,7 +142,7 @@ export function buildProjectRows(active: readonly SessionRowData[], archived: re
     const rows = sortInProject(group.rows, sort, quick);
     const open = options.searching || !options.folded?.has(group.key);
     list.push({ kind: 'project', key: group.key, name: label(group), remote: group.remote, count: rows.length, open, first: list.length === 0 });
-    const push = sessionPusher(list, children, openParents, group.key);
+    const push = sessionPusher(list, children, openParents, group.key, options.subGroups);
     if (!open) {
       const parts = projectSummary(rows);
       if (parts.length) list.push({ kind: 'project-summary', key: group.key, parts });
@@ -163,12 +164,12 @@ export function buildProjectRows(active: readonly SessionRowData[], archived: re
   }
   if (options.snoozed?.length) {
     list.push({ kind: 'group', group: 'snoozed', count: options.snoozed.length, first: list.length === 0, open: true, unread: 0 });
-    const push = sessionPusher(list, children, openParents);
+    const push = sessionPusher(list, children, openParents, undefined, options.subGroups);
     for (const data of options.snoozed) push(data, false, false);
   }
   if (archived.length && options.archivedOpen) {
     list.push({ kind: 'archived', count: archived.length, open: true });
-    const push = sessionPusher(list, children, openParents);
+    const push = sessionPusher(list, children, openParents, undefined, options.subGroups);
     for (const data of archived) push(data, true, false);
   }
   return list;

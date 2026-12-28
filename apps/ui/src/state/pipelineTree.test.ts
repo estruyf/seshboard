@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PIPELINES, type LiveSession, type PipelineRunState, type SessionSummary } from '@seshboard/protocol/client';
 import { asksWords, childTone, parentRunLine, pipelinesRunning, runRowLine, sidebarForest, stepMeta, treeNeedsYouLine } from './pipelineTree.ts';
 import type { SessionRowData } from './sessionsStore.ts';
-import { buildListRows, buildSessionList, groupSessions, isActive, rowStatus } from './sidebarRows.ts';
+import { buildListRows, buildSessionList, groupSessions, isActive, rowStatus, type SubGroups } from './sidebarRows.ts';
+import { provideSubSessionGroups } from './pipelineTreeStore.ts';
 import { sidebarGroups } from './sidebarOrder.ts';
 
 const NOW = new Date(2026, 9, 20, 15, 0).getTime();
@@ -267,5 +268,65 @@ describe('the tree in words', () => {
     expect(pipelinesRunning([state, run({ id: 'run-2', status: 'done' })])).toBe('1 pipeline running');
     expect(pipelinesRunning([state, run({ id: 'run-2', status: 'waiting' })])).toBe('2 pipelines running');
     expect(pipelinesRunning([])).toBeNull();
+  });
+});
+
+describe('many sub-sessions, by state', () => {
+  const kids = [
+    row('read-1', {}, 'parent'),
+    row('unread-1', { unread: true }, 'parent'),
+    row('failed', { error: true }, 'parent'),
+    row('read-2', {}, 'parent'),
+    row('busy', { live: live('running') }, 'parent'),
+    row('unread-2', { unread: true }, 'parent'),
+    row('asks', { live: live('needs-you') }, 'parent'),
+    row('pin', { pinned: true }, 'parent'),
+  ];
+  const list = (rows: SessionRowData[], over: { open?: string[]; closed?: string[]; selectedId?: string; runs?: PipelineRunState[] } = {}) => {
+    const forest = sidebarForest(rows, over.runs ?? [], NOW);
+    const subGroups: SubGroups = { steps: forest.steps, isOpen: (parentId, group) => !over.closed?.includes(`${parentId}:${group}`), selectedId: over.selectedId ?? null };
+    return buildListRows(forest.roots, [], { now: NOW, archivedOpen: false, children: forest.children, openParents: new Set(over.open ?? ['parent']), subGroups });
+  };
+  const shape = (rows: ReturnType<typeof list>) => rows.flatMap((r) => (r.kind === 'session' ? [r.data.id] : r.kind === 'sub-group' ? [`[${r.group} ${r.count}${r.open ? '' : ' closed'}]`] : []));
+
+  it('labels them in the order of the list, what failed under Waiting for you, each group in the order they started', () => {
+    const rows = list([row('parent'), ...kids]);
+    expect(shape(rows)).toEqual(['parent', '[needs-you 2]', 'failed', 'asks', '[working 1]', 'busy', '[pinned 1]', 'pin', '[review 2]', 'unread-1', 'unread-2', '[open 2]', 'read-1', 'read-2']);
+    expect(rows.flatMap((r) => (r.kind === 'session' && r.child ? [r.child.position] : []))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it('keeps five or fewer, and a pipeline’s steps, one plain list', () => {
+    expect(shape(list([row('parent'), ...kids.slice(0, 5)]))).toEqual(['parent', ...ids(kids.slice(0, 5))]);
+    const steps = run({}, ids(kids).map((sessionId, index) => ({ sessionId, index })));
+    expect(shape(list([row('parent'), ...kids], { runs: [steps] }))).toEqual(['parent', ...ids(kids)]);
+  });
+
+  it('closes a group under one parent, and keeps the open session’s row and its place', () => {
+    const closed = list([row('parent'), ...kids], { closed: ['parent:open', 'parent:review'], selectedId: 'read-2' });
+    expect(shape(closed).slice(-4)).toEqual(['pin', '[review 2 closed]', '[open 2 closed]', 'read-2']);
+    expect(closed.at(-1)).toMatchObject({ child: { position: 8, count: 8 } });
+  });
+
+  it('keeps a closed group’s row when the open session is below it', () => {
+    const rows = [row('parent'), ...kids, row('deep', {}, 'read-1')];
+    expect(shape(list(rows, { closed: ['parent:open'], selectedId: 'deep' })).slice(-2)).toEqual(['[open 2 closed]', 'read-1']);
+  });
+
+  it('says on a closed parent what in it asks for a look', () => {
+    const parent = (rows: SessionRowData[]) => list(rows, { open: [] }).find((r) => r.kind === 'session');
+    expect(parent([row('parent'), ...kids])).toMatchObject({ parent: { open: false, count: 8, summary: '2 need you · 1 working · 2 to review' } });
+    const quiet = Array.from({ length: 6 }, (_, i) => row(`quiet-${i}`, {}, 'parent'));
+    expect(parent([row('parent'), ...quiet])).toMatchObject({ parent: { open: false, count: 6 } });
+    expect((parent([row('parent'), ...quiet]) as { parent: object }).parent).not.toHaveProperty('summary');
+  });
+
+  it('walks them in the same order with ⌃⇥', () => {
+    provideSubSessionGroups(() => true);
+    try {
+      const flat = sidebarGroups([row('parent'), ...kids], { now: NOW, archiveAfterDays: 2, runs: [], openParents: new Set(['parent']) }).flatMap((g) => ids(g.rows));
+      expect(flat).toEqual(['parent', 'failed', 'asks', 'busy', 'pin', 'unread-1', 'unread-2', 'read-1', 'read-2']);
+    } finally {
+      provideSubSessionGroups(() => false);
+    }
   });
 });

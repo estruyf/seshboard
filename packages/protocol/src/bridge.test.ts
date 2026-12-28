@@ -95,6 +95,12 @@ describe('sidebar view and rail preferences', () => {
     expect(sanitizePreferences({ sidebarShowDone: 'no' })).toEqual({});
   });
 
+  it('groups sub-sessions by state with every group open, and keeps only known groups closed', () => {
+    expect(DEFAULT_PREFERENCES).toMatchObject({ subSessionGroups: true, subSessionGroupsClosed: [] });
+    expect(sanitizePreferences({ subSessionGroups: false, subSessionGroupsClosed: ['open', 'needs-you', 'gone', 'working'] })).toEqual({ subSessionGroups: false, subSessionGroupsClosed: ['working', 'open'] });
+    expect(sanitizePreferences({ subSessionGroups: 1, subSessionGroupsClosed: 'open' })).toEqual({});
+  });
+
   it('keeps the known tools hidden from the rail, once each, in the rail order', () => {
     expect(sanitizePreferences({ railHidden: ['ask', 'changes', 'ask', 'nope', 3] })).toEqual({ railHidden: ['changes', 'ask'] });
     expect(sanitizePreferences({ railHidden: 'ask' })).toEqual({});

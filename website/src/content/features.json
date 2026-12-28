@@ -6167,6 +6167,11 @@
       "page": "sessions/sidebar"
     },
     {
+      "id": "feature:sub-session-groups",
+      "name": "More than five sub-sessions are grouped by state under their parent (Waiting for you, Working, Pinned, To review, Open), a closed parent says what asks for a look, and Settings › Appearance › Sidebar picks which groups start open or turns it off",
+      "page": "sessions/sidebar"
+    },
+    {
       "id": "feature:pipeline-another-round",
       "name": "Another round when a verdict still asks for changes after its rounds",
       "page": "sessions/pipelines"

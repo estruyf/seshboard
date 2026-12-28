@@ -52,6 +52,8 @@ export interface SidebarForest {
   children: Map<string, SessionRowData[]>;
   /** Each sub-session's parent. */
   parentOf: Map<string, string>;
+  /** The sessions that are a run's steps. */
+  steps: Set<string>;
 }
 
 /**
@@ -83,7 +85,13 @@ export function sidebarForest(
   // A step's session goes under its run's parent before its transcript says so (a session still starting).
   // So does a session an orchestrator started (`started`: session → its orchestrator, docs/orchestrator.md).
   const stepParent = new Map<string, string>(started);
-  for (const { run, steps } of all) for (const step of steps) if (step.sessionId) stepParent.set(step.sessionId, run.parentSessionId ?? run.id);
+  const stepIds = new Set<string>();
+  for (const { run, steps } of all)
+    for (const step of steps)
+      if (step.sessionId) {
+        stepParent.set(step.sessionId, run.parentSessionId ?? run.id);
+        stepIds.add(step.sessionId);
+      }
   // A session an agent on another computer started (#419) goes under that session's row, when this window lists it.
   const remoteRowOf = new Map<string, string>();
   for (const row of rows) if (row.remote) remoteRowOf.set(row.remote.sessionId, row.id);
@@ -127,7 +135,7 @@ export function sidebarForest(
     return parent;
   };
   for (const node of tree.roots) roots.push(liftAll(node));
-  return { roots: [...roots, ...left], children, parentOf };
+  return { roots: [...roots, ...left], children, parentOf, steps: stepIds };
 }
 
 /** The run and round a sub-session is, from the runs. */

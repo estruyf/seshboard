@@ -50,7 +50,7 @@ import { rowLimitLabel, stoppedBy } from '../../lib/usageLimit.ts';
 import { useShownSidebar, useSidebar } from '../../state/sidebarStore.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { openSessionManager } from '../../state/sessionManagerStore.ts';
-import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, groupLabel, doneReason, doneReasonLabel, headerSummary, inScope, isActive, rowStatus, sessionsByHeader, triageOrder, waitingLabel, type HeaderKey, type RowStatus, type SidebarListRow } from '../../state/sidebarRows.ts';
+import { archivedPlacement, archivedRevealTop, buildListRows, buildSessionList, groupLabel, doneReason, doneReasonLabel, headerSummary, inScope, isActive, rowStatus, sessionsByHeader, triageOrder, waitingLabel, type HeaderKey, type RowStatus, type SidebarListRow, type SubGroups } from '../../state/sidebarRows.ts';
 import { NO_PICKS, pickGroup, rangePick, stepPick, togglePick, visiblePicks, type Picks } from '../../state/sessionPicks.ts';
 import type { MenuEntry } from '../Menu.tsx';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
@@ -107,10 +107,10 @@ import { orchestratorInfo, orchestratorRowLine, startedBy } from '../../state/or
 import { subSessionsWord } from '../../state/subSessions.ts';
 import { useOrchestrators } from '../../state/orchestratorStore.ts';
 import { OrchestratorIcon } from '../orchestrator/OrchestratorOverview.tsx';
-import { usePipelineTree } from '../../state/pipelineTreeStore.ts';
+import { subGroupKey, usePipelineTree } from '../../state/pipelineTreeStore.ts';
 import { isRunRowId } from '../../state/runSelection.ts';
 import { askDeleteTree } from '../pipelines/RunTreeDialogs.tsx';
-import { PipelineStepRow, PipelineTile, TreeChevron } from './pipelineTreeRow.tsx';
+import { PipelineStepRow, PipelineTile, SubGroupRow, TreeChevron } from './pipelineTreeRow.tsx';
 import { quickActionForKey, quickActionsFor, quickRowOf, type QuickActionMethod } from './quickActions.ts';
 import { undoLastQuickAction } from './quickUndo.ts';
 import { RowActions, rowActionsWidth } from './RowActions.tsx';
@@ -122,6 +122,8 @@ const ARCHIVED_HEADER_HEIGHT = 34;
 const GROUP_HEADER_HEIGHT = 34;
 /** The faint "+N hidden" line under a closed section's kept row. */
 const HIDDEN_ROW_HEIGHT = 18;
+/** The label over a parent's sub-sessions in one state. */
+const SUB_GROUP_HEIGHT = 26;
 /** A project's header while grouped by project (32px, with 4px above it but the first), and the lines under one. */
 const PROJECT_ROW_HEIGHT = 36;
 const PROJECT_LINE_HEIGHT = 20;
@@ -139,6 +141,8 @@ const rowHeight = (row: SidebarListRow, style: SidebarStyle) =>
       ? SESSION_ROW_HEIGHT[style]
       : row.kind === 'hidden'
         ? HIDDEN_ROW_HEIGHT
+        : row.kind === 'sub-group'
+        ? SUB_GROUP_HEIGHT
         : row.kind === 'group' || row.kind === 'queue-header'
           ? GROUP_HEADER_HEIGHT - (row.first ? 6 : 0)
           : row.kind === 'project' || row.kind === 'computer'
@@ -339,6 +343,7 @@ export const SessionRow = memo(function SessionRow({
   treeLevel,
   expanded,
   childCount = 0,
+  childSummary,
   onToggleTree,
   onClick,
   onTogglePick,
@@ -383,6 +388,8 @@ export const SessionRow = memo(function SessionRow({
   /** A pipeline's parent: whether its sub-sessions show, and how many it has. A chevron opens or closes them. */
   expanded?: boolean;
   childCount?: number;
+  /** Closed, with many sub-sessions: what in them asks for a look ("2 need you · 6 to review"), in place of how many there are. */
+  childSummary?: string;
   onToggleTree?(id: string): void;
   onClick(event: MouseEvent, data: SessionRowData): void;
   onTogglePick(id: string): void;
@@ -524,7 +531,7 @@ export const SessionRow = memo(function SessionRow({
     tree && tree.count > 0 ? (
       <span className="flex shrink-0 items-center gap-1" data-row-sub-sessions={tree.count}>
         <ListTree size={11} className="shrink-0 text-pipeline" aria-hidden />
-        {remote ? tree.count : subSessionsWord(tree.count)} ·
+        {childSummary ?? (remote ? tree.count : subSessionsWord(tree.count))} ·
       </span>
     ) : null;
   const treeInActions = actions.length > 0 && tree !== undefined;
@@ -990,6 +997,10 @@ export function Sidebar() {
   const started = useMemo(() => startedBy(orchestrators, startedChildren), [orchestrators, startedChildren]);
   const forest = useMemo(() => sidebarForest(merged, runs.values(), now, archiveAfterDays, kept, remoteRuns, started), [merged, runs, now, archiveAfterDays, kept, remoteRuns, started]);
   const openParents = usePipelineTree((s) => s.open);
+  // Many sub-sessions are split by state under their parent (Settings › Appearance › Sidebar). A search opens every group.
+  const groupsOn = usePreferences((s) => s.prefs.subSessionGroups);
+  const groupsClosed = usePreferences((s) => s.prefs.subSessionGroupsClosed);
+  const groupsByHand = usePipelineTree((s) => s.groups);
   // Sessions read while open keep their section (`heldRead.ts`): the list regroups when one is released.
   const heldRead = useHeldRead((s) => s.ids);
   const { active, archived, snoozed } = useMemo(
@@ -1063,6 +1074,17 @@ export function Sidebar() {
           : (hostErrors.get(data.id)?.error?.split('\n')[0]?.trim() || null);
     return { state: wait.state, colour, ms: attentionShowWaiting ? wait.ms : null, detail };
   };
+  const subGroups = useMemo<SubGroups | undefined>(
+    () =>
+      groupsOn
+        ? {
+            steps: forest.steps,
+            isOpen: (parentId, group) => group === 'needs-you' || searching || (groupsByHand.get(subGroupKey(parentId, group)) ?? !groupsClosed.includes(group)),
+            selectedId: listSelected,
+          }
+        : undefined,
+    [groupsOn, groupsClosed, groupsByHand, forest, searching, listSelected],
+  );
   const rows = useMemo(
     () =>
       byComputer
@@ -1077,6 +1099,7 @@ export function Sidebar() {
             quick,
             children: forest.children,
             openParents,
+            subGroups,
             queue: queueEntries,
             archivedOpen: archivedAt === 'list',
             ...(searching ? { snoozed } : {}),
@@ -1091,6 +1114,7 @@ export function Sidebar() {
             quick,
             children: forest.children,
             openParents,
+            subGroups,
             queue: queueEntries,
             archivedOpen: archivedAt === 'list',
             ...(searching ? { snoozed } : {}),
@@ -1105,11 +1129,12 @@ export function Sidebar() {
         quick,
         children: forest.children,
         openParents,
+        subGroups,
         // Snoozed sessions are out of the list; a search still finds them, under Snoozed.
         ...(searching ? { snoozed } : {}),
         waiting: waitingOrder,
       }),
-    [active, archived, archivedAt, now, queueEntries, queueReady, closed, listSelected, sort, quick, forest, openParents, searching, snoozed, byProject, byComputer, computers, hidden, projectMap, folded, waitingOrder, heldRead],
+    [active, archived, archivedAt, now, queueEntries, queueReady, closed, listSelected, sort, quick, forest, openParents, subGroups, searching, snoozed, byProject, byComputer, computers, hidden, projectMap, folded, waitingOrder, heldRead],
   );
   // The projects (or computers) on screen, for ⌥-click and Collapse all.
   const projectKeys = useMemo(() => rows.flatMap((row) => (row.kind === 'project' || row.kind === 'computer' ? [row.key] : [])), [rows]);
@@ -1160,6 +1185,7 @@ export function Sidebar() {
     const asking = forest.children.get(data.id)?.find((child) => rowStatus(child) === 'needs-you');
     return treeNeedsYouLine(runOfParent(runs, data.id), asking ? { title: asking.title, toolName: waitingTool.get(asking.id)?.tool ?? null } : null);
   };
+  const toggleSubGroup = usePipelineTree.getState().setGroupOpen;
   const toggleParent = useCallback((id: string) => usePipelineTree.getState().toggle(id), []);
   const titleOf = (id: string) => forest.roots.find((row) => row.id === id)?.title ?? null;
 
@@ -1342,6 +1368,13 @@ export function Sidebar() {
     if (projectRow && matches(event.nativeEvent, 'sidebar.section-toggle')) {
       event.preventDefault();
       useSidebarFolds.getState().setFolded(projectRow.dataset.sidebarProject!, event.key === 'ArrowLeft');
+      return;
+    }
+    // ← → on the label of a group of sub-sessions close and open it.
+    const subGroupToggle = target.closest<HTMLElement>('[data-sub-group-toggle]');
+    if (subGroupToggle && matches(event.nativeEvent, 'sidebar.section-toggle')) {
+      event.preventDefault();
+      if ((event.key === 'ArrowRight') !== (subGroupToggle.dataset.subGroupToggle === 'true')) subGroupToggle.click();
       return;
     }
     // ← → on a pipeline's parent close and open it; ← on a sub-session goes to its parent, and on a session in a
@@ -1689,7 +1722,7 @@ export function Sidebar() {
                   key={item.key}
                   role="none"
                   data-list-row={item.index + 1}
-                  style={{ position: 'absolute', top: 0, left: 0, right: 0, height: item.size, transform: `translateY(${item.start}px)`, ...((row.kind === 'session' && row.project !== undefined) || row.kind === 'queue' ? { paddingLeft: byProject ? PROJECT_INDENT : 0 } : {}) }}
+                  style={{ position: 'absolute', top: 0, left: 0, right: 0, height: item.size, transform: `translateY(${item.start}px)`, ...(((row.kind === 'session' || row.kind === 'sub-group') && row.project !== undefined) || row.kind === 'queue' ? { paddingLeft: byProject ? PROJECT_INDENT : 0 } : {}) }}
                   // Archived sessions fade in once their header has landed, and out before it goes back to the dock.
                   className={row.kind === 'session' && row.archived ? `transition-opacity ${archivedMotion === 'closing' ? 'duration-100' : 'duration-150'} ${archivedMotion ? 'opacity-0' : ''}` : undefined}
                 >
@@ -1714,6 +1747,8 @@ export function Sidebar() {
                     </p>
                   ) : row.kind === 'group' || row.kind === 'queue-header' ? (
                     <GroupHeader row={row} sort={sort} selectAll={row.kind === 'group' ? selectAll(row.group) : null} onToggle={toggleSection} />
+                  ) : row.kind === 'sub-group' ? (
+                    <SubGroupRow row={row} onToggle={toggleSubGroup} />
                   ) : row.kind === 'hidden' ? (
                     <p className="flex h-full items-start justify-end px-3 text-meta text-faint" data-section-hidden={row.group}>
                       +{row.count} hidden
@@ -1770,6 +1805,7 @@ export function Sidebar() {
                       treeLevel={row.project !== undefined ? 2 : 1}
                       expanded={row.parent?.open}
                       childCount={row.parent?.count}
+                      childSummary={row.parent?.summary}
                       onToggleTree={toggleParent}
                       onClick={rowClick}
                       onTogglePick={togglePicked}
