@@ -15,6 +15,7 @@ import { QUICK_REPLY_DETAIL } from '../composer/quickReply.ts';
 import { MID_TURN_REPLY_DETAIL } from '../transcript/midTurnReply.ts';
 import { BROWSER_CONTROL_DETAIL, BROWSER_SCRIPTS_DETAIL } from '@seshboard/protocol/bridge';
 import { BROWSER_SEARCH_DETAIL, BROWSER_DETAIL, SITE_ACTIONS_DETAIL, VISUALS_DETAIL, WEB_PREVIEW_DETAIL } from '../general/visualsCopy.ts';
+import { SUB_SESSION_GROUPS_DETAIL, SUB_SESSION_GROUPS_OPEN_DETAIL } from '../sidebar/subSessionCopy.ts';
 import type { SettingEntry } from './searchSettings.ts';
 
 /**
@@ -208,6 +209,24 @@ export function settingsIndex(): SettingEntry[] {
       target: '[data-quick-actions-show]',
       // Only while Quick actions on hover is on.
       fallback: '[data-quick-actions-setting]',
+    },
+    {
+      id: 'sub-session-groups',
+      page: 'theme',
+      label: 'Group sub-sessions by state',
+      detail: SUB_SESSION_GROUPS_DETAIL,
+      keywords: 'sidebar subsessions child nested waiting working pinned review open list long',
+      target: '[data-sub-session-groups]',
+    },
+    {
+      id: 'sub-session-groups-open',
+      page: 'theme',
+      label: 'Groups that start open',
+      detail: SUB_SESSION_GROUPS_OPEN_DETAIL,
+      keywords: 'sidebar sub-sessions subsessions default closed collapsed expanded fold working pinned review open',
+      target: '[data-sub-session-groups-open]',
+      // Only while Group sub-sessions by state is on.
+      fallback: '[data-sub-session-groups]',
     },
 
     // Sessions

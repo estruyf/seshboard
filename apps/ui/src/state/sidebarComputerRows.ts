@@ -3,7 +3,7 @@ import type { QueueEntry } from './queue.ts';
 import { THIS_COMPUTER } from './remoteRows.ts';
 import type { SessionRowData } from './sessionsStore.ts';
 import { projectState, projectSummary, sortInProject } from './sidebarProjectRows.ts';
-import { sessionPusher, type QuickInfo, type SidebarListRow } from './sidebarRows.ts';
+import { sessionPusher, type QuickInfo, type SidebarListRow, type SubGroups } from './sidebarRows.ts';
 
 /** The fold key of a computer's group: kept apart from the projects' keys (folders) in the same folds store. */
 export const computerGroupKey = (computerId: string): string => `computer:${computerId}`;
@@ -24,6 +24,7 @@ export interface ComputerRowOptions {
   quick?: ReadonlyMap<string, QuickInfo>;
   children?: ReadonlyMap<string, readonly SessionRowData[]>;
   openParents?: ReadonlySet<string>;
+  subGroups?: SubGroups;
   /** Queued prompts: they wait on this computer, so they go under its header. */
   queue?: readonly QueueEntry[];
   /** Done is listed (open, or a search shows its matches). */
@@ -74,7 +75,7 @@ export function buildComputerRows(active: readonly SessionRowData[], archived: r
     const queued = local ? queue : [];
     const open = options.searching || !options.folded?.has(key);
     list.push({ kind: 'computer', key, computerId: local ? null : group.computerId, name: group.name, offline: group.offline, count: rows.length, open, first: list.length === 0 });
-    const push = sessionPusher(list, children, openParents);
+    const push = sessionPusher(list, children, openParents, undefined, options.subGroups);
     if (!open) {
       const parts = projectSummary(rows);
       if (parts.length) list.push({ kind: 'project-summary', key, parts });
@@ -97,12 +98,12 @@ export function buildComputerRows(active: readonly SessionRowData[], archived: r
   }
   if (options.snoozed?.length) {
     list.push({ kind: 'group', group: 'snoozed', count: options.snoozed.length, first: list.length === 0, open: true, unread: 0 });
-    const push = sessionPusher(list, children, openParents);
+    const push = sessionPusher(list, children, openParents, undefined, options.subGroups);
     for (const data of options.snoozed) push(data, false, false);
   }
   if (archived.length && options.archivedOpen) {
     list.push({ kind: 'archived', count: archived.length, open: true });
-    const push = sessionPusher(list, children, openParents);
+    const push = sessionPusher(list, children, openParents, undefined, options.subGroups);
     for (const data of archived) push(data, true, false);
   }
   return list;

@@ -21,6 +21,8 @@ const rowKey = (row: SidebarListRow): string =>
       ? `group-${row.group}`
       : row.kind === 'hidden'
         ? `hidden-${row.group}`
+        : row.kind === 'sub-group'
+        ? `sub-group-${row.parentId}-${row.group}`
         : row.kind === 'queue'
           ? `queue-${row.entry.item.id}`
           : row.kind === 'queue-header'

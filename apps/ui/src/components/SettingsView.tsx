@@ -6,7 +6,7 @@ import { PageOutline } from './settingsOutline/PageOutline.tsx';
 import { useSettingsOutlineOf } from './settingsOutline/useSettingsOutline.ts';
 import type { ConversationView, FileLinkClick, NewSessionMode, ProjectOrder, QuickActionsShow, SidebarStyle, ResumeAtLimit, StartupView, ToolActivity, TurnDetails, WhileWorking } from '@seshboard/protocol/bridge';
 import { GLOBAL_MODE_DETAIL, MODE_CHOICES, MODE_LABEL } from '../lib/modes.ts';
-import { BROWSER_CONTROL_DETAIL, BROWSER_SCRIPTS_DETAIL, NEW_SESSION_MODES } from '@seshboard/protocol/bridge';
+import { BROWSER_CONTROL_DETAIL, BROWSER_SCRIPTS_DETAIL, NEW_SESSION_MODES, SUB_SESSION_FOLDS } from '@seshboard/protocol/bridge';
 import { BROWSER_DETAIL, SITE_ACTIONS_DETAIL, VISUALS_DETAIL, WEB_PREVIEW_DETAIL } from './general/visualsCopy.ts';
 import { PROJECT_TAGS_DETAIL } from './newSession/projectTags.ts';
 import { SIDE_PANEL_DETAIL, SIDE_PANEL_HALF_DETAIL } from './transcript/sidePanelCopy.ts';
@@ -16,6 +16,8 @@ import { QUICK_REPLY_DETAIL } from './composer/quickReply.ts';
 import { MID_TURN_REPLY_DETAIL } from './transcript/midTurnReply.ts';
 import { formatTurnTime } from './transcript/turnFormat.ts';
 import { usePreferences } from '../state/preferencesStore.ts';
+import { groupLabel } from '../state/sidebarRows.ts';
+import { SUB_SESSION_GROUPS_DETAIL, SUB_SESSION_GROUPS_OPEN_DETAIL } from './sidebar/subSessionCopy.ts';
 import { MemorySettings } from './memory/MemorySettings.tsx';
 import { NewPromptButton, SavedPromptsSettings } from './savedPrompts/SavedPromptsSettings.tsx';
 import { NotificationsSettings } from './notifications/NotificationsSettings.tsx';
@@ -55,6 +57,7 @@ import { ThemeSettings } from './theme/ThemeSettings.tsx';
 import { LargeContextSettings, UsageSettings } from './usage/UsageSettings.tsx';
 import { AboutSettings, SettingsVersion } from './updates/AboutSettings.tsx';
 import { Button } from './ui/Button.tsx';
+import { Checkbox } from './ui/Checkbox.tsx';
 import { Choice } from './ui/Choice.tsx';
 import { Radio, RadioGroup } from './ui/Radio.tsx';
 import { SegmentedControl } from './ui/SegmentedControl.tsx';
@@ -345,6 +348,34 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
                   ]}
                   className="shrink-0"
                 />
+              </div>
+            )}
+            <Toggle
+              label="Group sub-sessions by state"
+              detail={SUB_SESSION_GROUPS_DETAIL}
+              checked={prefs.subSessionGroups}
+              attr="data-sub-session-groups"
+              onChange={(subSessionGroups) => update({ subSessionGroups })}
+            />
+            {prefs.subSessionGroups && (
+              <div className="-mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pl-4" data-setting-row>
+                <span>
+                  <span className="block text-ui">Groups that start open</span>
+                  <span className="block text-meta text-muted">{SUB_SESSION_GROUPS_OPEN_DETAIL}</span>
+                </span>
+                <span role="group" aria-label="Groups that start open" className="flex shrink-0 gap-4" data-sub-session-groups-open>
+                  {SUB_SESSION_FOLDS.map((group) => (
+                    <Checkbox
+                      key={group}
+                      checked={!prefs.subSessionGroupsClosed.includes(group)}
+                      onChange={(open) => update({ subSessionGroupsClosed: SUB_SESSION_FOLDS.filter((g) => (g === group ? !open : prefs.subSessionGroupsClosed.includes(g))) })}
+                      className="text-ui"
+                      dataAttrs={{ 'data-sub-session-group-open': group }}
+                    >
+                      {groupLabel(group)}
+                    </Checkbox>
+                  ))}
+                </span>
               </div>
             )}
           </Section>

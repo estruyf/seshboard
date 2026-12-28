@@ -1,4 +1,4 @@
-import { archivedSince as archivedSinceOf, ELICITATION_TOOL, isSnoozed, listedInMainList, type ListingState, type SessionScope, type SidebarSort, type StartupView } from '@seshboard/protocol/bridge';
+import { archivedSince as archivedSinceOf, ELICITATION_TOOL, isSnoozed, listedInMainList, type ListingState, type SessionScope, type SidebarSort, type StartupView, type SubSessionFold } from '@seshboard/protocol/bridge';
 import { isHeldRead } from './heldRead.ts';
 import type { QueueEntry } from './queue.ts';
 import type { SessionRowData } from './sessionsStore.ts';
@@ -337,7 +337,7 @@ export type SidebarListRow =
       archived: boolean;
       kept?: boolean;
       /** A parent in the pipelines tree: whether its sub-sessions show, and how many it has. */
-      parent?: { open: boolean; count: number };
+      parent?: { open: boolean; count: number; /** Closed, with its sub-sessions grouped: what in them asks for you (`subSessionSummary`). */ summary?: string };
       /** A sub-session, under its parent: its place among its siblings (from 1). */
       child?: { parentId: string; position: number; count: number; level: number };
       /** Grouped by project: the project it is listed under, so the row leaves out the project's icon and name. */
@@ -345,6 +345,8 @@ export type SidebarListRow =
     }
   | { kind: 'group'; group: SessionGroup; count: number; first: boolean; open: boolean; unread: number; /** Waiting for you: the waits added up, while the time shows. */ waitedMs?: number }
   | { kind: 'hidden'; group: SessionGroup; count: number }
+  /** Under an open parent with three or more sub-sessions: the label over those in one state (`groupSubSessions`). */
+  | { kind: 'sub-group'; parentId: string; group: SubSessionGroup; count: number; open: boolean; level: number; project?: string }
   | { kind: 'queue-header'; count: number; ready: number; open: boolean; first: boolean }
   | { kind: 'queue'; entry: QueueEntry }
   | { kind: 'archived'; count: number; open: boolean }
@@ -383,6 +385,7 @@ export interface ListRowOptions {
   /** The pipelines tree: each parent's sub-sessions, and the parents that are open (closed by default). */
   children?: ReadonlyMap<string, readonly SessionRowData[]>;
   openParents?: ReadonlySet<string>;
+  subGroups?: SubGroups;
   /** Snoozed sessions (Remind me later) to list under Snoozed, before Archived: the ones a search finds. */
   snoozed?: readonly SessionRowData[];
   /** Settings › Attention: what waits and since when (`WaitingOrder`). */
@@ -390,23 +393,81 @@ export interface ListRowOptions {
 }
 
 /**
- * Adds a session's row to `list` and, when it is an open parent in the pipelines tree, its sub-sessions under it (theirs
- * too). `project` marks rows listed under a project's header.
+ * The groups of a parent's sub-sessions: the main list's, with what failed under Waiting for you. What is finished and
+ * unread stays under To review, where the main list has it under Waiting for you too: of many sub-sessions, the ones that
+ * are stuck come first.
  */
-export function sessionPusher(list: SidebarListRow[], children: ReadonlyMap<string, readonly SessionRowData[]>, openParents: ReadonlySet<string>, project?: string) {
+export type SubSessionGroup = 'needs-you' | SubSessionFold;
+
+const SUB_SESSION_ORDER: readonly SubSessionGroup[] = ['needs-you', 'working', 'pinned', 'review', 'open'];
+
+/** Up to this many sub-sessions stay one plain list: labels would take more room than they save. */
+const SUB_SESSIONS_UNGROUPED = 2;
+
+/** How the list groups sub-sessions by state. Left out, they are one plain list in the order they started. */
+export interface SubGroups {
+  /** Sessions that are a pipeline's steps: a parent of one keeps the order of its steps, without labels. */
+  steps: ReadonlySet<string>;
+  isOpen(parentId: string, group: SubSessionGroup): boolean;
+  /** The open session: its row stays under its label while the group is closed. */
+  selectedId?: string | null;
+}
+
+/** Whether a group is open: Waiting for you always, every group while searching, else as set by hand, else as Settings says. */
+export const subGroupOpen = (group: SubSessionGroup, searching: boolean, byHand: boolean | undefined, startClosed: readonly SubSessionFold[]): boolean =>
+  group === 'needs-you' || searching || (byHand ?? !startClosed.includes(group));
+
+export function subSessionGroup(row: SessionRowData): SubSessionGroup {
+  const group = sessionGroup(row);
+  if (group === 'needs-you' || group === 'working' || group === 'pinned' || group === 'open') return group;
+  return rowStatus(row) === 'error' ? 'needs-you' : 'review';
+}
+
+/** A parent's sub-sessions by state, each group in the order they started; null when they stay one plain list. */
+export function groupSubSessions(kids: readonly SessionRowData[], steps: ReadonlySet<string>): { group: SubSessionGroup; rows: SessionRowData[] }[] | null {
+  if (kids.length <= SUB_SESSIONS_UNGROUPED || kids.some((kid) => steps.has(kid.id))) return null;
+  return SUB_SESSION_ORDER.map((group) => ({ group, rows: kids.filter((kid) => subSessionGroup(kid) === group) })).filter((g) => g.rows.length > 0);
+}
+
+/** A closed parent's line: "2 need you · 1 working · 6 to review", pinned ones too. Empty when nothing in it asks for a look. */
+export function subSessionSummary(kids: readonly SessionRowData[]): string {
+  const groups = kids.map((kid) => subSessionGroup({ ...kid, pinned: false }));
+  const count = (group: SubSessionGroup) => groups.filter((g) => g === group).length;
+  const [needsYou, working, review] = [count('needs-you'), count('working'), count('review')];
+  return [needsYou && `${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you`, working && `${working} working`, review && `${review} to review`].filter(Boolean).join(' · ');
+}
+
+/**
+ * Adds a session's row to `list` and, when it is an open parent in the pipelines tree, its sub-sessions under it (theirs
+ * too), by state when there are many (`subGroups`). `project` marks rows listed under a project's header.
+ */
+export function sessionPusher(list: SidebarListRow[], children: ReadonlyMap<string, readonly SessionRowData[]>, openParents: ReadonlySet<string>, project?: string, subGroups?: SubGroups) {
   // `seen` stops a loop of parents.
   const push = (data: SessionRowData, archived: boolean, kept: boolean, seen: Set<string> = new Set()) => {
     const kids = seen.has(data.id) ? [] : (children.get(data.id) ?? []);
     const open = kids.length > 0 && openParents.has(data.id);
-    list.push({ kind: 'session', data, archived, ...(kept ? { kept: true } : {}), ...(kids.length ? { parent: { open, count: kids.length } } : {}), ...(project !== undefined ? { project } : {}) });
+    // In Done they are all finished with: a label such as Open says the opposite there.
+    const groups = subGroups && !archived ? groupSubSessions(kids, subGroups.steps) : null;
+    const summary = groups && !open ? subSessionSummary(kids) : '';
+    list.push({ kind: 'session', data, archived, ...(kept ? { kept: true } : {}), ...(kids.length ? { parent: { open, count: kids.length, ...(summary ? { summary } : {}) } } : {}), ...(project !== undefined ? { project } : {}) });
     if (!open) return;
     seen.add(data.id);
-    kids.forEach((kid, i) => {
+    const level = seen.size + 1;
+    let position = 0;
+    const pushKid = (kid: SessionRowData) => {
       const at = list.length;
       push(kid, archived, false, seen);
       const row = list[at];
-      if (row?.kind === 'session') row.child = { parentId: data.id, position: i + 1, count: kids.length, level: seen.size + 1 };
-    });
+      if (row?.kind === 'session') row.child = { parentId: data.id, position, count: kids.length, level };
+    };
+    for (const { group, rows } of groups ?? [{ group: null, rows: kids }]) {
+      const unfolded = group === null || subGroups!.isOpen(data.id, group);
+      if (group !== null) list.push({ kind: 'sub-group', parentId: data.id, group, count: rows.length, open: unfolded, level, ...(project !== undefined ? { project } : {}) });
+      for (const kid of rows) {
+        position++;
+        if (unfolded || (subGroups?.selectedId && holdsSession(kid.id, subGroups.selectedId, children))) pushKid(kid);
+      }
+    }
     seen.delete(data.id);
   };
   return push;
@@ -429,7 +490,7 @@ export function buildListRows(active: readonly SessionRowData[], archived: reado
   const list: SidebarListRow[] = [];
   const closed = options.closed ?? new Set<SectionKey>();
   const children = options.children ?? new Map<string, readonly SessionRowData[]>();
-  const pushSession = sessionPusher(list, children, options.openParents ?? new Set<string>());
+  const pushSession = sessionPusher(list, children, options.openParents ?? new Set<string>(), undefined, options.subGroups);
   // The Queue only shows in Recent.
   const queue = options.sort === 'quickest' ? undefined : options.queue;
   const pushQueue = () => {

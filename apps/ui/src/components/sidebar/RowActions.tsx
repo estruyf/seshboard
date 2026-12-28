@@ -17,10 +17,11 @@ const ICON: Record<QuickActionMethod, ReactNode> = {
 /** Each button is 24px, with 2px between them, inside a pill with 2px of padding and a 1px border. */
 export const rowActionsWidth = (count: number) => count * 24 + (count - 1) * 2 + 2 * 2 + 2;
 
-/** A pipeline's parent in the toolbar: whether its steps show, and how many it has. */
+/** A parent in the toolbar: whether its sub-sessions show, how many it has, and what they are (a pipeline's are steps). */
 export interface RowActionsTree {
   open: boolean;
   count: number;
+  noun: 'step' | 'session';
   onToggle(): void;
 }
 
@@ -78,9 +79,9 @@ export function RowActions({ id, title, actions, tree, tabbable, onAction }: { i
         <button
           type="button"
           tabIndex={tabbable ? 0 : -1}
-          aria-label={`${tree.open ? 'Hide steps of' : 'Show steps of'} ${title}`}
+          aria-label={`${tree.open ? 'Hide' : 'Show'} ${tree.noun}s of ${title}`}
           aria-expanded={tree.open}
-          data-tooltip={tree.open ? 'Hide steps' : `Show ${tree.count} ${tree.count === 1 ? 'step' : 'steps'}`}
+          data-tooltip={tree.open ? `Hide ${tree.noun}s` : `Show ${tree.count} ${tree.noun}${tree.count === 1 ? '' : 's'}`}
           data-row-tree-toggle={tree.open}
           onMouseDown={(event) => event.stopPropagation()}
           onClick={(event) => {

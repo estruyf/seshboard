@@ -18196,6 +18196,94 @@ async function openComputers(win: BrowserWindow): Promise<boolean> {
   return waitInPage(win, "document.querySelector('[data-nav-computers-popover]')", 3_000);
 }
 
+/** A fork of a demo session, as Claude Code writes one: its records under a new id, each with `forkedFrom`. */
+function writeSmokeFork(source: string, parent: string): { id: string; file: string } {
+  const id = randomUUID();
+  const file = join(dirname(source), `${id}.jsonl`);
+  const records = readFileSync(source, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+  writeFileSync(file, `${records.map((r) => JSON.stringify({ ...r, ...(r.sessionId ? { sessionId: id } : {}), forkedFrom: { sessionId: parent, messageUuid: r.uuid ?? 'smoke' } })).join('\n')}\n`);
+  return { id, file };
+}
+
+/**
+ * Six forks of a demo session, one pinned and two unread: under their parent they show by state, a label closes its group
+ * with a click and opens it with →, the closed parent says what is to review, a group set to start closed does, and with
+ * Group sub-sessions by state off they are one plain list.
+ */
+async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
+  if (!process.env.SESHBOARD_SMOKE_DEMO) return 'ok: skipped, only in the demo home (npm run smoke:demo)';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  await showSessionsList(win);
+  const list = "document.querySelector('[data-session-list]')";
+  const parent = (await js(`[...${list}.querySelectorAll('[data-session-id]')].find((row) => row.textContent.includes('Refactor auth middleware'))?.dataset.sessionId ?? null`)) as string | null;
+  const projects = join(process.env.CLAUDE_CONFIG_DIR ?? '', 'projects');
+  const source = parent && readdirSync(projects).map((dir) => join(projects, dir, `${parent}.jsonl`)).find((file) => existsSync(file));
+  if (!parent || !source) return 'the demo session "Refactor auth middleware" is not in the sidebar, or has no transcript';
+  const before = preferences.get();
+  const row = `${list}.querySelector('[data-session-id="${parent}"]')`;
+  const labels = `[...${list}.querySelectorAll('[data-sub-group-parent="${parent}"]')]`;
+  const kids = `${list}.querySelectorAll('[data-tree-child-row]').length`;
+  const toggle = `${labels}.map((label) => label.querySelector('[data-sub-group-toggle]')).find(Boolean)`;
+  const forks: { id: string; file: string }[] = [];
+  /** An entry in the demo home's live registry: one fork that asks something. */
+  const waiting = join(process.env.CLAUDE_CONFIG_DIR ?? '', 'sessions', `${process.pid}.json`);
+  /** The labels as the list shows them: "pinned 1 · review 2 · open 3". */
+  const shown = `${labels}.map((label) => label.dataset.subGroup + ' ' + label.innerText.match(/\\d+/)?.[0]).join(' · ')`;
+  const press = async (fork: { id: string }, key: string) => {
+    await js(`${list}.querySelector('[data-session-id="${fork.id}"]')?.focus()`);
+    pressKey(win, key);
+  };
+  try {
+    updatePreferences({ subSessionGroups: true, subSessionGroupsClosed: [] });
+    // The step before this one leaves a fork of the same session, until the watcher sees that its file is gone.
+    if (!(await waitInPage(win, `!${row}?.querySelector('[data-row-sub-sessions]')`, 12_000))) return `the parent still has sub-sessions of an earlier step: ${await js(`${row}?.innerText`)}`;
+    for (let i = 0; i < 6; i++) forks.push(writeSmokeFork(source, parent));
+    const counted = `Number(${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions) >= 6`;
+    if (!(await waitInPage(win, counted, 5_000))) {
+      // Run on its own (--only), this step comes right after the first scan, when the watcher can miss the new files: write them again.
+      for (const { file } of forks) writeFileSync(file, readFileSync(file));
+      if (!(await waitInPage(win, counted, 8_000))) return `the parent’s row did not count the six forks: ${await js(`${row}?.innerText ?? 'no row'`)}`;
+    }
+    if ((await js(`${row}.querySelector('[data-tree-toggle]').dataset.treeToggle`)) !== 'true') await js(`${row}.querySelector('[data-tree-toggle]').click()`);
+    if (!(await waitInPage(win, `${kids} >= 6 && !!${toggle}`, 5_000))) return 'the open parent has no labels over its sub-sessions';
+    await press(forks[0]!, 'P');
+    if (!(await waitInPage(win, `${shown} === 'pinned 1 · open 5'`, 5_000))) return `P on a sub-session left the groups at ${await js(shown)}`;
+    await press(forks[1]!, 'U');
+    if (!(await waitInPage(win, `${shown} === 'pinned 1 · review 1 · open 4'`, 5_000))) return `U on a sub-session left the groups at ${await js(shown)}`;
+    await press(forks[2]!, 'U');
+    if (!(await waitInPage(win, `${shown} === 'pinned 1 · review 2 · open 3'`, 5_000))) return `U on a second sub-session left the groups at ${await js(shown)}`;
+    await shot(win, 'sub-session-groups.png');
+    const all = (await js(kids)) as number;
+    const group = (await js(`${toggle}.closest('[data-sub-group]').dataset.subGroup`)) as string;
+    await js(`${toggle}.click()`);
+    if (!(await waitInPage(win, `${toggle}?.dataset.subGroupToggle === 'false' && ${kids} < ${all}`, 3_000))) return `a click on ${group} did not close it`;
+    await js(`${toggle}.focus()`);
+    pressKey(win, 'Right');
+    if (!(await waitInPage(win, `${toggle}?.dataset.subGroupToggle === 'true' && ${kids} === ${all}`, 3_000))) return `→ on ${group} did not open it`;
+    await js(`${row}.querySelector('[data-tree-toggle]').click()`);
+    if (!(await waitInPage(win, `${kids} === 0 && ${row}.querySelector('[data-row-sub-sessions]')?.innerText.includes('2 to review')`, 3_000))) return 'the closed parent does not say 2 to review';
+    await shot(win, 'sub-session-groups-closed.png');
+    // One that asks something lifts the parent to Needs you: its line keeps the counts, and the label says them too.
+    mkdirSync(dirname(waiting), { recursive: true });
+    writeFileSync(waiting, JSON.stringify({ pid: process.pid, sessionId: forks[3]!.id, cwd: homedir(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'cli', status: 'waiting', statusUpdatedAt: Date.now(), updatedAt: Date.now() }));
+    if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('1 needs you · 2 to review') && ${row}.getAttribute('aria-label').includes('6 sub-sessions: 1 needs you, 2 to review')`, 8_000))) return `with one that asks something, the closed parent says: ${await js(`${row}?.innerText + ' | ' + ${row}?.getAttribute('aria-label')`)}`;
+    await shot(win, 'sub-session-groups-waiting.png');
+    rmSync(waiting, { force: true });
+    if (!(await waitInPage(win, `!${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('needs you')`, 8_000))) return 'the parent kept saying one needs you after it was answered';
+    await js(`${row}.querySelector('[data-tree-toggle]').click()`);
+    updatePreferences({ subSessionGroupsClosed: ['open'] });
+    if (!(await waitInPage(win, `${labels}.at(-1)?.dataset.subGroup === 'open' && ${labels}.at(-1).querySelector('[data-sub-group-toggle]').dataset.subGroupToggle === 'false' && ${kids} === ${all - 3}`, 3_000))) return 'Open, set to start closed, is not closed';
+    updatePreferences({ subSessionGroups: false });
+    if (!(await waitInPage(win, `${labels}.length === 0 && ${kids} === ${all}`, 3_000))) return 'with Group sub-sessions by state off, the labels stayed';
+    return `ok: ${all} sub-sessions as pinned 1, review 2 and open 3, ${group} closed with a click and opened with →, the closed parent says 2 to review and 1 needs you, Open starts closed when set to, one plain list with the setting off`;
+  } finally {
+    updatePreferences({ subSessionGroups: before.subSessionGroups, subSessionGroupsClosed: before.subSessionGroupsClosed });
+    rmSync(waiting, { force: true });
+    for (const { file } of forks) rmSync(file, { force: true });
+    await waitInPage(win, `!${row}?.querySelector('[data-row-sub-sessions]')`, 8_000);
+  }
+}
+
 /**
  * The Claude app keeps which session started which in its own files (`spawnedFrom`). Two demo sessions get such files
  * in the demo's made-up Claude app folder: the child nests under the parent, the parent's row says "1 sub-session",
@@ -18245,10 +18333,8 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
     const projects = join(process.env.CLAUDE_CONFIG_DIR ?? '', 'projects');
     const source = readdirSync(projects).map((dir) => join(projects, dir, `${parent}.jsonl`)).find((file) => existsSync(file));
     if (!source) return 'the parent’s transcript is not in the demo home';
-    const forkId = randomUUID();
-    forkFile = join(dirname(source), `${forkId}.jsonl`);
-    const records = readFileSync(source, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
-    writeFileSync(forkFile, `${records.map((r) => JSON.stringify({ ...r, ...(r.sessionId ? { sessionId: forkId } : {}), forkedFrom: { sessionId: parent, messageUuid: r.uuid ?? 'smoke' } })).join('\n')}\n`);
+    const { id: forkId, file } = writeSmokeFork(source, parent);
+    forkFile = file;
     if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions === '1' && !!${row}.querySelector('[data-tree-toggle]')`, 10_000))) return 'the parent’s row did not count the fork';
     if ((await js(`${row}.querySelector('[data-tree-toggle]').dataset.treeToggle`)) !== 'true') await js(`${row}.querySelector('[data-tree-toggle]').click()`);
     const fork = `document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${forkId}"]')`;
@@ -22661,6 +22747,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('pipelines: Stop the run, archive the run with its steps, then delete it', () => runArchiveRunStep(win));
   await step('orchestrator: instructions saved in a project, Run as › Orchestrator, three sessions in the overview and under its row, the groups follow, the way back', () => runOrchestratorStep(win), { timeoutMs: 60_000 });
   await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win));
+  await step('sub-session groups: six forks show by state under their parent, a label closes and opens its group, the setting turns the labels off', () => runSubSessionGroupsStep(win), { timeoutMs: 60_000 });
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
   await step('mcp elicitation: an MCP server’s form, page and secret on one card, as text, ⌘↵ sends the values from a field, a secret offers Decline only', () => runElicitationStep(win));
   await step('agent links: Link with a session… links two sessions, the header chip, Pause and Unlink', () => runAgentLinksStep(win));
