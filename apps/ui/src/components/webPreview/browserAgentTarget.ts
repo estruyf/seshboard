@@ -57,14 +57,19 @@ export async function browserAgentTarget(request: BrowserAgentTargetRequest): Pr
   const tab = tabExists(own) ? useWebPreview.getState().tabs.find((t) => t.id === own) : frontTab(useWebPreview.getState(), sessionId);
   if (!tab) return { contentsId: null, url: null };
   // A click, a key or a script may lead the page elsewhere: what it lands on is the agent's (`markAgentOpen`).
-  if (request.acts) markAgentOpen(tab.id);
+  if (request.acts) {
+    markAgentOpen(tab.id);
+    // Off screen again: a menu the page opens (a dropdown's) is a window of its own, not faint like the page.
+    previewPage(tab.id)?.draw(0);
+  }
   let contentsId = previewPage(tab.id)?.contentsId() ?? null;
-  // A page dropped to save memory (`livePages`) comes back when its tab is shown.
-  if (contentsId === null && request.ensure) {
+  // A page dropped to save memory (`livePages`) comes back when its tab is shown, or quietly for a screenshot.
+  if (request.draw) useWebPreview.getState().wakeTab(tab.id);
+  else if (contentsId === null && request.ensure) {
     useWebPreview.getState().selectTab(tab.id);
     useWebPreview.getState().open(sessionId);
-    contentsId = await contentsOf(tab.id);
-  } else if (contentsId === null && request.open) contentsId = await contentsOf(tab.id);
+  }
+  if (contentsId === null && (request.ensure || request.open)) contentsId = await contentsOf(tab.id);
   // A screenshot needs the page drawn, wherever it is: your tab in front and a closed panel stay as they are.
   const page = previewPage(tab.id);
   if (request.draw) page?.draw(request.draw);

@@ -428,28 +428,33 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     for (const window of ['', ' in a hidden window', ' in a small window']) {
       const [hidden, small] = [window.includes('hidden'), window.includes('small')];
       const [focused, size, least] = [win.isFocused(), win.getSize(), win.getMinimumSize()];
+      let shrank = true;
       if (hidden) win.hide();
       if (small) {
         win.setMinimumSize(480, 400);
         win.setSize(480, 420);
-        await waitInPage(win, 'innerWidth < 600', 2_000);
+        shrank = await waitInPage(win, 'innerWidth < 600', 2_000);
       }
       const shot = await run('screenshot');
       // Chromium draws only what is in the window: a page past its edge gives half a picture.
-      const cut = await js("(() => { const page = document.querySelector('[data-web-preview-page]').getBoundingClientRect(); return page.width > innerWidth || page.height > innerHeight; })()");
+      const cut = await js("(() => { const page = document.querySelector('[data-web-preview-faint]')?.getBoundingClientRect(); return !!page && (page.width > innerWidth || page.height > innerHeight); })()");
       if (hidden) focused ? win.show() : win.showInactive();
       if (small) {
         win.setSize(size[0]!, size[1]!);
         win.setMinimumSize(least[0]!, least[1]!);
-        await waitInPage(win, 'innerWidth >= 600', 2_000);
+        if (!(await waitInPage(win, 'innerWidth >= 600', 2_000))) return 'the window did not get its size back';
       }
       const where = `the hidden page${window}`;
+      if (!shrank) return 'the window did not get small';
       if (shot.error || !shot.image) return `a picture of ${where}: ${shot.text}`;
       const wrong = pictureWrong(shot.image.data);
       if (wrong) return `the picture of ${where} ${wrong}`;
       if (cut) return `${where} is larger than its window`;
       if (await js("!!document.querySelector('[data-current-session]') || !document.querySelector('[data-web-preview-page][data-web-preview-faint]')")) return `${where} was not drawn out of sight`;
     }
+    // Off screen again before the agent acts on it: a dropdown's menu is a window of its own, which you would see.
+    await run('press', { key: 'Tab' });
+    if (await js("!!document.querySelector('[data-web-preview-faint]')")) return 'the hidden page stayed in the window for a key';
 
     write('user', 'Check the tenant in the browser.');
     for (const script of ['document.title', 'await fetch("/_api/web")']) {

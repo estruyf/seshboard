@@ -90,6 +90,8 @@ interface WebPreviewState extends TabsState {
   /** A tab becomes a favourite's (shown in its tile), or a plain tab again (null). */
   linkFavorite(id: string, favoriteId: string | null): void;
   selectTab(id: string): void;
+  /** Gives a tab whose page was dropped to save memory its page back, without bringing it to the front. */
+  wakeTab(id: string): void;
   /**
    * Closes a tab. A session's last one leaves a New tab in its open panel (`closePanelTab`, which takes the options);
    * only the panel's own × and its toggle close the panel.
@@ -218,6 +220,7 @@ export const useWebPreview = create<WebPreviewState>()((set, get) => {
       return id;
     },
     selectTab: (id) => tabs((s) => showTab(s, id, Date.now())),
+    wakeTab: (id) => tabs((s) => updateTab(s, id, { lastShownAt: Date.now() })),
     closeTab: (id, options = {}) => {
       const tab = get().tabs.find((t) => t.id === id);
       if (!tab) return;

@@ -19,6 +19,10 @@ describe('onWhite', () => {
     const pixels = Uint8Array.from([0, 0, 0, 0, 10, 20, 30, 255, 0, 0, 100, 100]);
     onWhite(pixels);
     expect([...pixels]).toEqual([255, 255, 255, 255, 10, 20, 30, 255, 155, 155, 255, 255]);
+    // A colour above its opacity, which scaling a picture can give, doesn't wrap round to black.
+    const over = Uint8Array.from([200, 0, 0, 100]);
+    onWhite(over);
+    expect([...over]).toEqual([255, 155, 155, 255]);
   });
 });
 

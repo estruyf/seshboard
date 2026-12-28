@@ -249,6 +249,8 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     const page = pageOf(win, found.contentsId);
     if (!page) return fail('No page is open in this session’s browser. Open one with the open tool first: a web address or a file on this computer.');
     agentPages.keepAwake(page);
+    // Again: a page dropped to save memory took a while to come back.
+    if (tool === 'screenshot') drawnWindows.keepAwake(win.webContents);
 
     switch (tool) {
       case 'snapshot': {

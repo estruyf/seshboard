@@ -272,7 +272,7 @@ export function stepTab(state: TabsState, id: string, step: 1 | -1): TabsState {
 export const sameGroup = (a: Pick<BrowserTab, 'pinned'> | undefined, b: Pick<BrowserTab, 'pinned'> | undefined): boolean => !!a && !!b && a.pinned === b.pinned;
 
 /** Changes what a tab shows (its address, title, name, icon, width) without moving it. */
-export function updateTab(state: TabsState, id: string, change: Partial<Pick<BrowserTab, 'url' | 'title' | 'name' | 'favicon' | 'phone' | 'zoom' | 'muted' | 'audible' | 'seq'>>): TabsState {
+export function updateTab(state: TabsState, id: string, change: Partial<Pick<BrowserTab, 'url' | 'title' | 'name' | 'favicon' | 'phone' | 'zoom' | 'muted' | 'audible' | 'seq' | 'lastShownAt'>>): TabsState {
   let changed = false;
   const tabs = state.tabs.map((t) => {
     if (t.id !== id) return t;
