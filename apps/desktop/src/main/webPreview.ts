@@ -264,7 +264,7 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
       const pageSession = guardPartition(partition, deps);
       if (isCanvasPartition(partition)) canvasSessions.add(pageSession);
       preferences.partition = partition;
-      // A video's full screen fills the app's window and leaves the window its size.
+      // For the page alone: the app's window still goes full screen with a video in it (measured on macOS, Electron 44).
       preferences.disableHtmlFullscreenWindowResize = true;
     });
     // A canvas's page is guarded as a preview with the browser off: it stays on this computer, and other links open in the browser.
