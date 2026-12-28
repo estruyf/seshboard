@@ -207,14 +207,15 @@ Limits: no comparison with the base branch, an image shows as a binary file, and
 Files, Search in files and Quick open of a session on another computer (#551) are the local ones with `there` (`computers/filesThere.ts`), read-only. All three need Full access there.
 
 - **`files.list`, `files.search` and `files.grep`** take a session id, never a folder or an absolute path. The panel shows the session's folder as `/` and asks for paths from it. A file opens with `files.read` and `files.image`.
-- **The same rules as [the files of a session](#the-files-of-a-session)**: a file those refuse can't be opened, and a search never shows its text. The names go by the name alone: a file that looks like it holds secrets isn't listed, but a link that leads outside the folder is, and so is a file with a private key under an ordinary name. Files that usually hold secrets are skipped before the search reads them, so neither the count nor "the first 2,000 matches" says anything about them. Every other hit goes through `projectFiles` before it is sent.
+- **The same rules as [the files of a session](#the-files-of-a-session)**: a file those refuse can't be opened, and a search never shows its text. The names go by the name alone: a file that looks like it holds secrets isn't listed, but a link that leads outside the folder is, and so is a file with a private key under an ordinary name. Files that usually hold secrets are skipped before the search reads them, so neither the count nor "the first 2,000 matches" says anything about them. Every other hit goes through `projectFiles` before it is sent. Full access is checked again before an answer goes out. When git can't list a checkout there is no list, as only git knows what it ignores. A glob with `..` is refused.
 - **A session in the home folder** has nothing to browse: `NOT_FOUND`, and the panel says so.
 - **Add to message** and Ask Claude about these results put text in the message box, as it holds no items: an `@` mention from the session's folder, or the lines under their path.
-- **Read again** when the panel opens, when a turn ends, when the window comes back and when the computer is connected again. While it is away, the panel keeps the list.
-- **An answer is cut** at 3 MB (`fitAnswer`), under the channel's 4 MB line, and says `truncated`.
+- **Read again** when the panel opens, when a turn ends, when the window comes back and when the computer is connected again, also while a turn runs. While it is away, the panel keeps the list and the open file. A search that failed runs again once it is back.
+- **An answer is cut** at 2 million characters (`fitAnswer`) and says `truncated`: the answer to a ping waits behind it, so on a slow link more would end the connection.
+- **A companion's chat** shows the companion's own folder, with its notes.
 - **Never for an agent or a phone.**
 
-Limits: no ignored files, no Edit, no marks on what Claude changed, and a path in a reply still opens in the preview.
+Limits: no ignored files, no Edit, no marks on what Claude changed, and a path in a reply or a link in a Markdown file still opens in the preview.
 
 ### Links
 

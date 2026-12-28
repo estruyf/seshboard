@@ -28,7 +28,7 @@ import { COLOR_PATTERN } from './color.ts';
 import { ActiveHours, AutomationSwitch } from './triggerSchema.ts';
 import { TERMINAL_SIZE, TerminalInfo as LocalTerminalInfo, TerminalKind } from './terminal.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
-import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
+import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_GREP_LIMIT, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
 import { UsageBreakdown, UsageGroup, UsagePeriod, UsageRow, UsageSnapshot, WindowCost } from './usage.ts';
 
@@ -40,6 +40,8 @@ import { UsageBreakdown, UsageGroup, UsagePeriod, UsageRow, UsageSnapshot, Windo
  */
 
 const SessionId = z.string().min(1).max(200);
+/** A file's path in an answer to `files.list`, `files.search` and `files.grep`: as long as `files.resolve` takes one. */
+const BrowsedPath = z.string().max(4096);
 const Prompt = z.string().trim().min(1).max(MAX_PROMPT_LENGTH);
 /** A project as the phone knows it: an opaque id, never its path. */
 const ProjectId = z.string().regex(/^[a-f0-9]{16}$/);
@@ -1194,11 +1196,11 @@ export const remoteContract = {
      * secrets is never named. NOT_FOUND for a session whose folder isn't shared (the home folder). `truncated` when there
      * are more than fit. With `REMOTE_FEATURE_FILES_BROWSE`, as the next two.
      */
-    'files.list': { params: z.object({ sessionId: SessionId }), result: z.object({ files: z.array(z.string()), truncated: z.boolean() }) },
+    'files.list': { params: z.object({ sessionId: SessionId }), result: z.object({ files: z.array(BrowsedPath), truncated: z.boolean() }) },
     /** The same files by part of their name, best first, as Quick open lists them on that computer. */
     'files.search': {
       params: z.object({ sessionId: SessionId, query: z.string().max(500), limit: z.number().int().min(1).max(200).default(50) }),
-      result: z.object({ files: z.array(z.string()) }),
+      result: z.object({ files: z.array(BrowsedPath) }),
     },
     /**
      * Searches inside the same files: the app's `files.grep` without its limit (`REMOTE_GREP_LIMIT` always). A new search
@@ -1217,7 +1219,7 @@ export const remoteContract = {
         searchId: z.string().max(100),
       }),
       result: z.object({
-        matches: z.array(z.object({ path: z.string(), line: z.number(), column: z.number(), length: z.number(), text: z.string(), textStart: z.number() })),
+        matches: z.array(z.object({ path: BrowsedPath, line: z.number(), column: z.number(), length: z.number(), text: z.string(), textStart: z.number() })).max(REMOTE_GREP_LIMIT),
         files: z.number(),
         truncated: z.boolean(),
       }),

@@ -69,6 +69,9 @@ export function splitGlobs(list: string): string[] {
     .filter(Boolean);
 }
 
+/** Whether a list of globs has one that goes up (`../other/**`), out of the folder that is searched. */
+export const leavesFolder = (list: string): boolean => splitGlobs(list).some((glob) => glob.split('/').includes('..'));
+
 /**
  * What a glob the person typed means, as globs from the folder's root: one without a `/` matches at any depth
  * (`*.ts`, `README.md`), and each also matches as a folder (`src` and `src/` take everything in it).
@@ -182,6 +185,8 @@ function gitGrep(git: string, options: GrepOptions, pattern: RegExp): Promise<Gr
     let truncated = false;
     let done = false;
     let rest = '';
+    /** The start of a path with a line break in it. */
+    let pathStart = '';
     let stderr = '';
     let exited = false;
     const finish = (result: GrepResult | RpcError) => {
@@ -210,8 +215,14 @@ function gitGrep(git: string, options: GrepOptions, pattern: RegExp): Promise<Gr
       const lines = (rest + chunk).split('\n');
       rest = lines.pop() ?? '';
       for (const raw of lines) {
-        // path NUL line NUL column NUL text
-        const [path, lineText, columnText, ...text] = raw.split('\0');
+        // path NUL line NUL column NUL text. Without a NUL it is part of a path: a name can hold a line break.
+        if (!raw.includes('\0')) {
+          pathStart += `${raw}\n`;
+          continue;
+        }
+        const [pathEnd, lineText, columnText, ...text] = raw.split('\0');
+        const path = pathStart + pathEnd;
+        pathStart = '';
         if (!path || !lineText || options.skip?.(path)) continue;
         const line = Number(lineText);
         const content = text.join('\0').replace(/\r$/, '');

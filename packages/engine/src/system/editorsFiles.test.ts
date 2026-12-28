@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -168,6 +169,24 @@ describe('file search', () => {
     if (sep === '\\') expect(await index.resolve(dir, ['search\\suggestions.ts', '~\\repo\\docs'], home)).toEqual([join(dir, 'src', 'search', 'suggestions.ts'), join(dir, 'docs')]);
     // A network path is never looked at: on Windows that would send the user's login to the server.
     if (sep === '\\') expect(await index.resolve(dir, ['\\\\localhost\\c$\\Windows', '//localhost/c$/Windows'], home)).toEqual([null, null]);
+  });
+
+  it('lists a file in a conflict once, and no repository inside the folder', async () => {
+    const dir = tempDir();
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'pipe' });
+    const commit = (text: string) => (writeFileSync(join(dir, 'a.ts'), text), git(dir, 'add', 'a.ts'), git(dir, 'commit', '-q', '-m', text));
+    git(dir, 'init', '-q', '-b', 'main');
+    commit('one');
+    git(dir, 'checkout', '-q', '-b', 'other');
+    commit('two');
+    git(dir, 'checkout', '-q', 'main');
+    commit('three');
+    expect(() => git(dir, 'merge', 'other')).toThrow();
+    mkdirSync(join(dir, 'inner'));
+    git(join(dir, 'inner'), 'init', '-q');
+    writeFileSync(join(dir, 'inner', 'b.ts'), '');
+    expect(await new FileIndex().listAll(dir)).toEqual({ files: ['a.ts'], truncated: false });
+    expect(await new FileIndex().listShared(dir, { checkout: true, fresh: false })).toEqual({ files: ['a.ts'], truncated: false });
   });
 
   it('walks shallow folders first, skips the home folder\'s Library and stops at its time budget', async () => {

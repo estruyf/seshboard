@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { expandHome, isSameOrInside } from '@seshboard/protocol';
 import { gitList } from '../git/gitList.ts';
+import { mapLimit } from '../git/worktrees.ts';
 import type { GrepResult } from '../system/grep.ts';
 import { holdsPrivateKey, usuallySecret } from '../system/secretFiles.ts';
 
@@ -21,6 +22,8 @@ import { holdsPrivateKey, usuallySecret } from '../system/secretFiles.ts';
 
 /** How much of a file is looked at for a private key. */
 const START_BYTES = 8 * 1024;
+/** How many files are open at once: a search can name 2,000, and one that can't be opened would count as refused. */
+const OPEN_AT_ONCE = 50;
 
 /** The folder with its links resolved, or null when the session has none that can be shared. */
 export async function sharedRoot(folder: string | null, home = homedir()): Promise<string | null> {
@@ -115,21 +118,20 @@ async function ignored(files: readonly string[], root: string): Promise<Set<stri
 export async function projectFiles(paths: readonly string[], folder: string | null, home = homedir()): Promise<Array<string | null>> {
   const root = await sharedRoot(folder, home);
   if (!folder || !root) return paths.map(() => null);
-  const files = await Promise.all(
-    paths.map((path) => {
-      const asked = askedPath(path, folder, root, home);
-      return asked ? realFile(asked, root) : null;
-    }),
-  );
+  const files = await mapLimit(paths, OPEN_AT_ONCE, async (path) => {
+    const asked = askedPath(path, folder, root, home);
+    return asked ? realFile(asked, root) : null;
+  });
   const out = await ignored([...new Set(files.filter((file): file is string => file !== null))], root);
   return files.map((file) => (file && !out.has(file) ? file : null));
 }
 
 /**
- * The most JSON a list or a search sends (3 MB), under the channel's 4 MB line.
- * shortcut: about 60,000 paths, sent whole each time. Send only what changed when a big repository makes Files slow.
+ * The most JSON a list or a search sends (2 million characters). The answer to a ping waits behind it, so on a slow link
+ * a bigger one ends the connection.
+ * shortcut: about 40,000 paths, sent whole each time. Send only what changed when a big repository makes Files slow.
  */
-const ANSWER_CHARS = 3_000_000;
+const ANSWER_CHARS = 2_000_000;
 
 /** As many of `items` as fit in one answer. */
 export function fitAnswer<T>(items: readonly T[], room = ANSWER_CHARS): { items: T[]; cut: boolean } {

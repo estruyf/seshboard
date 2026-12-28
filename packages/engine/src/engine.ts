@@ -5236,7 +5236,7 @@ export function createEngine(options: EngineOptions): Engine {
       stage: async (cwd, paths, staged) => void (await callRpc!('git.stage', { cwd, paths, staged })),
       revert: async (cwd, paths) => void (await callRpc!('git.revert', { cwd, paths })),
       files: {
-        list: (folder) => files.listAll(folder),
+        list: (folder, fresh) => files.listShared(folder, { checkout: resolver.resolve(folder).gitDir !== null, fresh }),
         grep: (folder, query, searchId, skip) => searchIn(folder, { ...query, limit: REMOTE_GREP_LIMIT }, searchId, skip),
       },
       commit: async (sessionId, message, staged) => {
