@@ -5,6 +5,7 @@ import { Menu, useMenu } from '../Menu.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { ConfirmStrip } from './RemoteRows.tsx';
+import { sawPageText } from './remoteText.ts';
 
 const LABEL: Record<ComputerAccess, string> = { sessions: 'Sessions', full: 'Full access' };
 const HINT: Record<ComputerAccess, string> = { sessions: 'Follow and steer sessions here', full: 'Also terminals, dev servers, files and git here' };
@@ -16,7 +17,7 @@ const HINT: Record<ComputerAccess, string> = { sessions: 'Follow and steer sessi
  * are signed in to: that asks first too (`showsPages`: that computer does it for this one). `device`: the paired device it is here, null when it doesn't reach this computer.
  * One question per row: `otherAsks` says the row asks another one (Revoke, Remove), `onAsk` closes that when this opens.
  */
-export function AccessRow({ device, name, gives = null, showsPages = false, client, otherAsks, onAsk, onError }: { device: { id: string; access?: ComputerAccess | undefined; browser?: boolean | undefined } | null; name: string; gives?: ComputerAccess | null | undefined; showsPages?: boolean | undefined; client: RpcClient<Contract> | null; otherAsks: boolean; onAsk(): void; onError(message: string): void }) {
+export function AccessRow({ device, name, gives = null, showsPages = false, client, otherAsks, onAsk, onError }: { device: { id: string; access?: ComputerAccess | undefined; browser?: boolean | undefined; sawPage?: number | 'now' | null | undefined } | null; name: string; gives?: ComputerAccess | null | undefined; showsPages?: boolean | undefined; client: RpcClient<Contract> | null; otherAsks: boolean; onAsk(): void; onError(message: string): void }) {
   const menu = useMenu();
   const button = useRef<HTMLButtonElement>(null);
   const pages = useRef<HTMLButtonElement>(null);
@@ -67,6 +68,12 @@ export function AccessRow({ device, name, gives = null, showsPages = false, clie
           <Switch ref={pages} checked={device?.browser === true} onChange={(on) => (on ? ask('pages') : setPages(false))} dataAttrs={{ 'data-remote-agent-pages': true }} />
           <span>{`Let ${name} see and use the pages agents open here`}</span>
         </label>
+      )}
+      {/* Also once the switch is off: it says what was seen before. */}
+      {device?.sawPage && (
+        <p className="px-4 pb-1.5 pl-11 text-meta text-muted" data-remote-saw-page>
+          {sawPageText(name, device.sawPage)}
+        </p>
       )}
       {asking === 'pages' && access === 'full' && (
         <ConfirmStrip

@@ -53,3 +53,6 @@ export function remoteAge(at: number, now = Date.now()): string {
   if (days < 30) return `${days} days ago`;
   return new Date(at).toLocaleDateString();
 }
+
+/** When a computer last saw the page an agent has open here: "last saw an agent's page 5 minutes ago". */
+export const sawPageText = (name: string, at: number | 'now', now = Date.now()): string => (at === 'now' ? `${name} is looking at an agent's page now` : `${name} last saw an agent's page ${remoteAge(at, now)}`);

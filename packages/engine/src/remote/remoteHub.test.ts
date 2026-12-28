@@ -1024,6 +1024,7 @@ describe('Remote hub', () => {
 
     // Not with Full access alone, not without it, and never for a phone or an agent.
     await expect(look()).rejects.toMatchObject(refused);
+    expect(hub.status().devices.find((d) => d.id === device)!.sawPage).toBeNull();
     expect(() => hub.setBrowser(device, true)).toThrow(/with Full access/);
     hub.setAccess(device, 'full');
     expect(hub.status().devices.find((d) => d.id === device)).toMatchObject({ access: 'full', browser: false });
@@ -1048,7 +1049,13 @@ describe('Remote hub', () => {
     await expect(look()).rejects.toMatchObject({ code: 'NOT_FOUND' });
     archived.clear();
     agentPageAsked = () => null;
+    const saw = () => hub.status().devices.find((d) => d.id === device)!.sawPage;
+    const before = saw();
     expect(await look()).toEqual({ picture: null });
+    // Its row says when it last saw one: the picture that came, not a refusal or no page.
+    expect(before).toBeGreaterThan(Date.now() - 60_000);
+    expect(saw()).toBe(before);
+    expect(hub.status().devices.find((d) => d.id === phone)).not.toHaveProperty('sawPage');
     // The log has the one look that showed something.
     expect(readFileSync(join(logs, 'remote.log'), 'utf8').match(/looked at the page the agent has open in session/g)).toHaveLength(1);
     expect(readFileSync(join(logs, 'remote.log'), 'utf8')).toMatch(/can now see and use the pages agents open here[^]*can no longer see and use the pages agents open here/);
@@ -1088,6 +1095,8 @@ describe('Remote hub', () => {
     await until(() => lines.length === 1);
     expect(last()).toEqual(PAGE);
     expect(hub.status().watching).toEqual([{ sessionId: SESSION, name: 'MacBook Air' }]);
+    const saw = () => hub.status().devices.find((d) => d.id === device)!.sawPage;
+    expect(saw()).toBe('now');
     hub.rename(device, 'Studio');
     expect(hub.status().watching).toEqual([{ sessionId: SESSION, name: 'Studio' }]);
 
@@ -1095,6 +1104,7 @@ describe('Remote hub', () => {
     hub.setBrowser(device, false);
     await until(() => /pages its agents open/.test(last()?.stopped ?? ''));
     expect(hub.status().watching).toEqual([]);
+    expect(saw()).toBeGreaterThan(Date.now() - 60_000);
     expect(lines.filter((l) => 'page' in (l as object))).toEqual([PAGE]);
 
     // So does losing Full access, and leaving it here.
