@@ -3209,7 +3209,8 @@ export class Companions {
     const pr = this.deps.pr(sessionId);
     const update = writeSessionUpdate({ sessionId, title: starter.title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr: pr ? `#${pr.number} ${pr.state}, ${pr.url}` : null, questions: this.questionsAbout(companion.sessionId, sessionId), request: this.requestAround(companion.sessionId, sessionId) });
     this.noteTurnStart(companion.sessionId, null, '');
-    void this.deps.send(companion.sessionId, this.withRelayNote(companion.sessionId, update)).catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: the update about ${sessionId} did not go: ${error.message}`));
+    // Steered, not queued, for the same reason as `Orchestrator.report`.
+    void this.deps.send(companion.sessionId, this.withRelayNote(companion.sessionId, update), [], 'steer').catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: the update about ${sessionId} did not go: ${error.message}`));
   }
 
   /** A session went on under another id (/clear): a companion's chat, what it started and its asks follow it (the tables are moved already). */

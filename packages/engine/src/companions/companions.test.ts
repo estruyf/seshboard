@@ -303,6 +303,7 @@ describe('Companions: tools', () => {
     expect(sent[1]!.sessionId).toBe('own-1');
     expect(isSessionUpdate(sent[1]!.text)).toBe(true);
     expect(sent[1]!.text).toContain('Fixed the redirect');
+    expect(sent[1]!.mode).toBe('steer');
   });
 
   it('hears from what it started by default, and not with report_back: false', async () => {
