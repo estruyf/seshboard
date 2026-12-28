@@ -283,6 +283,19 @@ describe('Other computers', () => {
       expect([kept(), told()]).toEqual(['', 0]);
     });
 
+    it('are all asked for again after it connects again, also one refused before', async () => {
+      const { a, b, id, asked, list } = await withIcons((known) => ({ icons: lacks([{ ...emoji('a'), icon: { kind: 'symbol' } }], known), more: false }));
+      await list('a');
+      await list('a');
+      expect(asked).toHaveLength(1);
+      b.server.disconnect(b.devices.list()[0]!.id);
+      await a.until((s) => s.computers[0]?.state !== 'connected');
+      a.hub.retry(id);
+      await a.until((s) => s.computers[0]?.state === 'connected');
+      await list('a');
+      expect(asked).toEqual([{}, {}]);
+    });
+
     it('aren’t asked of an older Seshboard', async () => {
       const { a, id, asked, list } = await withIcons(() => ({ icons: [emoji('a')], more: false }));
       const entry = (a.hub as unknown as { links: Map<string, { state: { features: string[] } }> }).links.get(id)!;

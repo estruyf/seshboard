@@ -11,22 +11,47 @@ export interface ReadIcons {
 const AnswerShape = z.object({ icons: z.array(z.unknown()), more: z.boolean() });
 const NamedShape = RemoteProjectIcon.pick({ id: true, hash: true });
 
-/** The most `<use>` elements an SVG may have: nested ones multiply, and a small file with some 30 already hangs the window that draws it. */
-const SVG_USES_MAX = 8;
+/**
+ * The most references an SVG may have once it has an element that draws what it refers to. Nested ones multiply: ten
+ * masks of ten each, eight levels deep, is a few KB and hangs the window that draws it. Eight make some 20 copies at most.
+ */
+const SVG_REFERENCES_MAX = 8;
 
-/** An SVG that grows into far more than it looks: many `<use>`, or an entity of its own. Its text without zero bytes, as UTF-16 has them. */
+/** Text that hides what the rest of the SVG says: an entity, a style sheet or picture of its own, an escape. */
+const HIDES = /<!ENTITY|xml-stylesheet|&#|\\|data:/i;
+/** Elements that draw something else, or draw it once per point of a line. Icons hardly have them. */
+const REFUSED = /[<:](?:marker|image|foreignObject|feImage)(?![\w.-])/i;
+/** Elements drawn once for each reference to them. Gradients aren't: an icon may have any number. */
+const REPEATED = /[<:](?:use|mask|clipPath|pattern)(?![\w.-])/i;
+/** A reference, or a value that repeats one from elsewhere. */
+const REFERENCE = /href|url\(|var\(|inherit/gi;
+
+/**
+ * Whether an SVG could grow into far more than it looks while it is drawn, which hangs every window that shows it. Read
+ * as the text a parser sees: anything but UTF-8 is refused. An icon refused wrongly shows its project's letters.
+ */
 function heavySvg(dataUrl: string): boolean {
   if (!/^data:image\/svg/i.test(dataUrl)) return false;
-  const text = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64').toString('latin1').replaceAll('\0', '');
-  return /<!ENTITY/i.test(text) || (text.match(/<(?:[^\s<>/]+:)?use[\s/>]/gi)?.length ?? 0) > SVG_USES_MAX;
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64'));
+  } catch {
+    return true;
+  }
+  if (text.includes('\0') || /<\?xml[^>]*encoding\s*=\s*["'](?!utf-8["'])/i.test(text)) return true;
+  if (HIDES.test(text) || REFUSED.test(text)) return true;
+  if (!REPEATED.test(text)) return false;
+  // One rule of a style sheet can put its reference on any number of elements.
+  return (/[<:]style/i.test(text) && /url\(/i.test(text)) || (text.match(REFERENCE)?.length ?? 0) > SVG_REFERENCES_MAX;
 }
 
 const graphemes = new Intl.Segmenter();
 
 function shows({ icon }: RemoteProjectIcon): boolean {
   if (!icon) return true;
-  // One sign: a word would be drawn over the row's title.
-  return icon.kind === 'image' ? !heavySvg(icon.dataUrl) : [...graphemes.segment(icon.value)].length === 1;
+  if (icon.kind === 'image') return !heavySvg(icon.dataUrl);
+  // One picture, flag or keycap: a word, or a sign as wide as one, would be drawn over the row's title.
+  return [...graphemes.segment(icon.value)].length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(icon.value);
 }
 
 /**

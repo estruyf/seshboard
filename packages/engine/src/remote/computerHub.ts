@@ -652,6 +652,7 @@ export class ComputerHub {
     const now = this.options.now ?? Date.now;
     entry.iconsAt = now();
     let changed = false;
+    let refusals = 0;
     try {
       for (let round = 0, more = true; more && round < ICON_ROUNDS; round++) {
         const known = { ...this.store.iconHashes(id), ...Object.fromEntries(entry.refusedIcons) };
@@ -665,9 +666,10 @@ export class ComputerHub {
         for (const icon of answer.icons) entry.refusedIcons.delete(icon.id);
         const refused = [...answer.refused, ...kept.left];
         for (const { id: projectId, hash } of refused) if (entry.refusedIcons.size < COMPUTER_ICONS_MAX) entry.refusedIcons.set(projectId, hash);
-        if (refused.length) this.log('warn', `Other computers: ${refused.length} project icons of ${this.nameOf(id)} aren’t kept: this version can’t show them, or there are too many`);
+        refusals += refused.length;
         more = answer.more && answer.icons.length + answer.refused.length > 0;
       }
+      if (refusals) this.log('warn', `Other computers: ${refusals} project icons of ${this.nameOf(id)} aren’t kept: this version can’t show them, or there are too many`);
     } catch (error) {
       if (this.stopped || this.links.get(id) !== entry) return;
       this.log('warn', `Other computers: couldn't read the project icons of ${this.nameOf(id)}: ${(error as Error).message}`);

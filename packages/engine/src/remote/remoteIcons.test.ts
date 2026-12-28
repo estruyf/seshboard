@@ -22,16 +22,40 @@ describe('project icons from another computer', () => {
   });
 
   it('leaves out an SVG built to grow while it is drawn', () => {
-    const uses = (count: number, tag = 'use') => `<svg xmlns:s="http://www.w3.org/2000/svg">${`<${tag} href="#a"/>`.repeat(count)}</svg>`;
+    const ns = 'xmlns="http://www.w3.org/2000/svg"';
+    const uses = (count: number, tag = 'use') => `<svg ${ns} xmlns:s="http://www.w3.org/2000/svg">${`<${tag} href="#a"/>`.repeat(count)}</svg>`;
+    const refs = (element: string, attribute: string, count: number) => `<svg ${ns}><${element} id="a"/>${`<g ${attribute}/>`.repeat(count)}</svg>`;
     expect(kept(svg(uses(8)))).toBe(true);
-    expect(kept(svg(uses(9)))).toBe(false);
-    expect(kept(svg(uses(9, 's:use')))).toBe(false);
-    expect(kept(svg(uses(9), 'utf16le'))).toBe(false);
-    expect(kept(svg('<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg>&a;</svg>'))).toBe(false);
+    expect(kept(svg(refs('mask', 'mask="url(#a)"', 8)))).toBe(true);
+    const heavy = {
+      use: uses(9),
+      prefix: uses(9, 's:use'),
+      'a prefix with a byte that reads as a space': uses(9, 'à:use'),
+      mask: refs('mask', 'mask="url(#a)"', 9),
+      clipPath: refs('clipPath', 'clip-path="url(#a)"', 9),
+      'a variable': refs('mask', 'style="mask:var(--a)"', 9),
+      'inherited': refs('mask', 'mask="inherit"', 9),
+      'a style sheet': `<svg ${ns}><style>g{mask:url(#a)}</style><mask id="a"/></svg>`,
+      marker: `<svg ${ns}><marker id="a"/><path marker-mid="url(#a)"/></svg>`,
+      'an SVG inside': `<svg ${ns}><image href="data:image/svg+xml;base64,QUJD"/></svg>`,
+      'an SVG as a background': `<svg ${ns}><g style="mask:url(data:image/svg+xml;base64,QUJD)"/></svg>`,
+      'an escape': `<svg ${ns}><g style="mask:\\75 rl(#a)"/></svg>`,
+      'a character by number': `<svg ${ns}><g style="mask:&#117;rl(#a)"/></svg>`,
+      entity: '<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg>&a;</svg>',
+      encoding: '<?xml version="1.0" encoding="ISO-2022-JP"?><svg/>',
+    };
+    for (const [name, text] of Object.entries(heavy)) expect(kept(svg(text)), name).toBe(false);
+    expect(kept(svg('<svg/>', 'utf16le'))).toBe(false);
+  });
+
+  it('keeps an ordinary SVG: gradients, a cut-out, a style sheet', () => {
+    const gradients = Array.from({ length: 20 }, (_, i) => `<linearGradient id="g${i}"/><path fill="url(#g${i})"/>`).join('');
+    expect(kept(svg(`<?xml version="1.0" encoding="UTF-8"?><svg><style>.a{fill:url(#g0)}</style>${gradients}</svg>`))).toBe(true);
+    expect(kept(svg('<svg><title>Café</title><g clip-path="url(#c)"><path fill="url(#g)"/></g><defs><clipPath id="c"><rect/></clipPath></defs></svg>'))).toBe(true);
   });
 
   it('takes one sign for an emoji, not a word', () => {
-    for (const value of ['🚀', '👩‍💻', '🇧🇪', 'S']) expect(kept(emoji(value))).toBe(true);
-    expect(kept(emoji('WWWWWWWW'))).toBe(false);
+    for (const value of ['🚀', '👩‍💻', '🇧🇪', '❤', '1️⃣']) expect(kept(emoji(value))).toBe(true);
+    for (const value of ['WWWWWWWW', '🚀🚀', '﷽', '\n']) expect(kept(emoji(value))).toBe(false);
   });
 });
