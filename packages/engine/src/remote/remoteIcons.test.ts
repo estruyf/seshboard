@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { readIcons } from './remoteIcons.ts';
 
@@ -42,6 +43,19 @@ describe('project icons from another computer', () => {
       'an escape': `<svg ${ns}><g style="mask:\\75 rl(#a)"/></svg>`,
       'a character by number': `<svg ${ns}><g style="mask:&#117;rl(#a)"/></svg>`,
       entity: '<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg>&a;</svg>',
+      'a default from the document type': `<!DOCTYPE svg [<!ATTLIST g mask CDATA "url(#a)">]><svg ${ns}><mask id="a"/></svg>`,
+      'a document type that hides its brackets': `<!DOCTYPE svg SYSTEM ">" [<!ATTLIST g mask CDATA "url(#a)">]><svg ${ns}/>`,
+      pattern: `<svg ${ns}><pattern id="a"/><g fill="url(#a)"/></svg>`,
+      filter: `<svg ${ns}><filter id="a"><feBlend in="b" in2="b" result="b"/></filter></svg>`,
+      'a chain of shadows': `<svg ${ns}><filter id="a">${'<feDropShadow/>'.repeat(5)}</filter></svg>`,
+      'a filter in a style sheet': `<svg ${ns}><style>g{filter/**/:drop-shadow(0 0 1px red)}</style></svg>`,
+      'a word cut in two by a comment': `<svg ${ns}><style>g{fil<!-- -->ter:drop-shadow(0 0 1px red)}</style></svg>`,
+      'a gradient’s name for a mask': `<svg ${ns}><style>g{--fill:url(#a);mask:var(--fill)}</style></svg>`,
+      'a filter without an element': `<svg ${ns}><g filter="drop-shadow(0 0 1px red)"/></svg>`,
+      animation: `<svg ${ns}><path><set attributeName="x" begin="a.end"/></path></svg>`,
+      'tiny dashes': `<svg ${ns}><path stroke-dasharray=".00001"/></svg>`,
+      'a prefix that ends as a tag does': `<svg ${ns}><g\u1680:set/></svg>`,
+      'a style sheet of its own': '<?xml-stylesheet href="#a"?><svg/>',
       encoding: '<?xml version="1.0" encoding="ISO-2022-JP"?><svg/>',
     };
     for (const [name, text] of Object.entries(heavy)) expect(kept(svg(text)), name).toBe(false);
@@ -50,8 +64,12 @@ describe('project icons from another computer', () => {
 
   it('keeps an ordinary SVG: gradients, a cut-out, a style sheet', () => {
     const gradients = Array.from({ length: 20 }, (_, i) => `<linearGradient id="g${i}"/><path fill="url(#g${i})"/>`).join('');
-    expect(kept(svg(`<?xml version="1.0" encoding="UTF-8"?><svg><style>.a{fill:url(#g0)}</style>${gradients}</svg>`))).toBe(true);
+    expect(kept(svg(`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><!-- An icon --><svg><style><![CDATA[.a{fill:url(#g0)}]]></style>${gradients}</svg>`))).toBe(true);
     expect(kept(svg('<svg><title>Café</title><g clip-path="url(#c)"><path fill="url(#g)"/></g><defs><clipPath id="c"><rect/></clipPath></defs></svg>'))).toBe(true);
+  });
+
+  it('keeps Seshboard’s own icon, with its shadows and gradients', () => {
+    expect(kept(svg(readFileSync(new URL('../../../../apps/remote/public/favicon.svg', import.meta.url), 'utf8')))).toBe(true);
   });
 
   it('takes one sign for an emoji, not a word', () => {
