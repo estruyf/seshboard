@@ -59,7 +59,7 @@ function bodyOf(children: ReactNode, withoutList: boolean): ReactNode[] {
   });
 }
 
-/** The Decision's options as buttons: a click (or its number key, `useDecisionKeys`) sends it as your reply. */
+/** The Decision's options as buttons: a click (or its number key, `OpenDecision`) sends it as your reply. */
 function DecisionButtons({ options, choose, busy }: { options: readonly string[]; choose(index: number): void; busy: boolean }) {
   return (
     <div className="mt-2 mb-1 flex flex-col gap-1.5" data-decision-options>

@@ -12021,18 +12021,35 @@ async function runDecisionAnswerStep(win: BrowserWindow): Promise<string> {
     await new Promise((resolve) => setTimeout(resolve, 400));
     if (sent().length !== count) return '3 typed in the message box answered the Decision';
     await setFieldValue(win, `[data-current-session="${standIn}"] [data-composer]`, '').catch(() => {});
+    // Buttons you can't see, or in the pane that isn't active, don't take the key.
+    live();
+    if (!(await waitInPage(win, `${options}.length === 3 && !${options}[0].disabled`, 5_000))) return 'the buttons did not come back for the panes';
+    const ignores = async () => {
+      await js(`document.activeElement?.blur()`);
+      pressKey(win, '1');
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return sent().length === count;
+    };
+    // A style of the page, not of the row: the list may draw its rows again meanwhile.
+    const hidden = await win.webContents.insertCSS('[data-decision-scope] { display: none !important; }');
+    const quiet = await ignores();
+    await win.webContents.removeInsertedCSS(hidden);
+    if (!quiet) return '1 answered a Decision that is hidden';
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]').dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true }))`);
+    if (!(await waitInPage(win, `document.querySelector('[data-pane-active="true"]')?.dataset.pane === '${smokeSessionId}' && ${options}.length === 3`, 5_000))) return 'no second pane beside the Decision';
+    if (!(await ignores())) return "1 answered the Decision of the pane that isn't active";
+    await js(`document.querySelector('[data-pane="${smokeSessionId}"] [data-close-pane]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-split]') && !!${view}`, 3_000))) return 'the second pane did not close';
     // Options a button can't show word for word stay a list: a number key has nothing to pick then.
     const { record, say } = transcriptWriter();
     engine.send({ type: 'smokeLive', sessionId: standIn, messages: [record('user', 'Which file goes?'), say('> [!DECISION]\n> Which file goes?\n> 1. Delete `__init__.py`\n> 2. Keep both')] });
-    if (!(await waitInPage(win, `${view}?.innerText.includes('Delete __init__.py') && ${options}.length === 0`, 5_000))) return 'options a button would change are not a plain list';
-    await js(`document.activeElement?.blur()`);
-    pressKey(win, '1');
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    if (sent().length !== count) return `1 answered a Decision without buttons: ${JSON.stringify(sent().slice(count))}`;
-    return 'ok: the last Decision has 3 buttons and the older one is plain text; 2 sent "Move to v2", a click sent "Keep the old API" (bold left out), 3 in the message box stayed text, and 1 sent nothing for options that stay a list';
+    if (!(await waitInPage(win, `[...${view}.querySelectorAll('[data-decision-scope]')].some((el) => el.innerText.includes('Delete __init__.py')) && ${options}.length === 0`, 5_000))) return 'options a button would change are not a plain list';
+    if (!(await ignores())) return `1 answered a Decision without buttons: ${JSON.stringify(sent().slice(count))}`;
+    return 'ok: the last Decision has 3 buttons and the older one is plain text; 2 sent "Move to v2", a click sent "Keep the old API" (bold left out), 3 in the message box stayed text, and 1 sent nothing for hidden buttons, for the pane that is not active and for options that stay a list';
   } finally {
     updatePreferences({ replyHighlights: was });
     host('closed');
+    await js(`document.querySelector('[data-pane="${standIn}"] [data-close-pane]')?.click()`);
     await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
     await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
     try {

@@ -1963,7 +1963,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     if (result.sessionId !== sessionId) select(result.sessionId);
   };
 
-  sendRef.current = (text) => send(text, []);
+  sendRef.current = (text) => send(text, []).catch((e: Error) => setActionError(e.message));
 
   // Up next: the messages queued while Claude works. Edit brings one back into the message box. A session that isn't
   // running here (stopped, or from before the app quit) shows what the engine kept, waiting for you.

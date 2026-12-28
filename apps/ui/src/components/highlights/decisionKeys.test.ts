@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decisionKey } from './decisionKeys.ts';
 
-const press = (key: string, more: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing: boolean; defaultPrevented: boolean }> = {}) => ({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...more });
+const press = (key: string, more: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing: boolean; repeat: boolean; defaultPrevented: boolean }> = {}) => ({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...more });
 
 describe('number keys on an open Decision', () => {
   it('picks the option of the digit, while focus is outside a text field', () => {
@@ -19,5 +19,9 @@ describe('number keys on an open Decision', () => {
     expect(decisionKey(press('1', { metaKey: true }), 'body', 3)).toBeNull();
     expect(decisionKey(press('2', { defaultPrevented: true }), 'body', 3)).toBeNull();
     expect(decisionKey(press('2', { isComposing: true }), 'body', 3)).toBeNull();
+  });
+
+  it('answers once while the key is held down', () => {
+    expect(decisionKey(press('1', { repeat: true }), 'body', 3)).toBeNull();
   });
 });

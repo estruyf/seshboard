@@ -13,9 +13,11 @@ function keyTarget(el: Element | null): DecisionKeyTarget {
 
 /** Whether this view has the keys: not behind another view, not the other pane, no menu or dialog open. */
 function ownsKeys(el: HTMLElement): boolean {
-  if (el.closest('[inert]') || el.closest('[data-pane-active="false"]')) return false;
+  if (el.closest('[inert]')) return false;
   if (document.querySelector(OVERLAY_SELECTOR)) return false;
   const session = el.closest('[data-current-session]');
+  // A pane says it is not the active one on its header, beside the conversation (as for cards, `ownsShortcuts`).
+  if (session?.querySelector('[data-pane-active="false"]')) return false;
   const focused = document.activeElement;
   // Focus somewhere else in the window (the sidebar) is not an answer to this session.
   if (session && focused && focused !== document.body && !session.contains(focused)) return false;
@@ -42,8 +44,9 @@ function OpenDecision({ options, send, children }: { options: string[]; send(tex
     const onKey = (event: KeyboardEvent) => {
       const el = ref.current;
       if (!el || !ownsKeys(el)) return;
-      // Options that stay a list (a button would show other words, `sameOptions`) have no numbers to press.
-      if (!el.querySelector('[data-decision-option]')) return;
+      // Only what you can click: options that stay a list (a button would show other words, `sameOptions`) have no
+      // numbers to press, and neither has a conversation behind a panel in full view.
+      if (!el.querySelector('[data-decision-option]')?.checkVisibility()) return;
       const index = decisionKey(event, keyTarget(document.activeElement), latest.current.options.length);
       if (index === null) return;
       event.preventDefault();
