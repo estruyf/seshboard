@@ -19,6 +19,7 @@ describe('the terminals of another computer', () => {
   it('say what to do when they can’t open', () => {
     expect(whyNotThere(computer({ state: 'offline', features: [], access: null }))).toBe('Its terminal and files open here once Studio Mac is connected.');
     expect(whyNotThere(computer({ features: [], access: 'sessions' }))).toBe('Update Seshboard on Studio Mac to use its terminal and files here.');
+    expect(whyNotThere(computer({ features: [REMOTE_FEATURE_TERMINALS] }))).toBe('Update Seshboard on Studio Mac to use its terminal and files here.');
     expect(whyNotThere(computer({ access: 'sessions' }))).toContain('Full access on Studio Mac, in Settings › Remote');
   });
 });

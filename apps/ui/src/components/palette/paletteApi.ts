@@ -284,7 +284,10 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       const id = useSessions.getState().selectedId;
       if (!id) return;
       const files = useFilesPanel.getState();
-      files.setOpen(id, !(files.get(id).open && frontTab(id) === 'files'));
+      const terminals = useTerminals.getState();
+      const open = terminals.maximizedFor.has(id) || !(files.get(id).open && frontTab(id) === 'files');
+      if (open) terminals.setMaximized(id, false);
+      files.setOpen(id, open);
     },
     // After the palette's own close, so Quick open takes focus.
     quickOpen: () => setTimeout(() => useQuickOpen.getState().toggle(quickOpenTarget())),

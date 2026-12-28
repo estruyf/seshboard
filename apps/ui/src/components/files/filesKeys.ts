@@ -1,9 +1,12 @@
 import { matches } from '../../lib/shortcuts.ts';
 import { useFilesPanel } from '../../state/filesPanelStore.ts';
+import { useTerminals } from '../../state/terminalsStore.ts';
 
 /** Opens Search in files with the keyboard in its field. */
 export function openSearch(sessionId: string): void {
   const files = useFilesPanel.getState();
+  // A terminal that fills the view would keep it out of sight.
+  useTerminals.getState().setMaximized(sessionId, false);
   files.setOpen(sessionId, true);
   files.setMode(sessionId, 'search');
   // Once Search is on screen: its field only hears a request that comes after it.

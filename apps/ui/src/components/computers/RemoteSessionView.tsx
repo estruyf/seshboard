@@ -23,7 +23,7 @@ import type { TerminalThere } from '../terminal/XTerm.tsx';
 import { useTerminals } from '../../state/terminalsStore.ts';
 import { useHeight } from '../ui/useHeight.ts';
 import { givesTerminals, refusesTerminals, whyNotThere } from './terminalThere.ts';
-import { givesFiles, type FilesPanelThere } from './filesThere.ts';
+import { givesFiles, nextReading, type FilesPanelThere } from './filesThere.ts';
 import { FilesPanel } from '../files/FilesPanel.tsx';
 import { filesKey } from '../files/filesKeys.ts';
 import { useFilesPanel, useSessionFiles } from '../../state/filesPanelStore.ts';
@@ -550,17 +550,17 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const filesState = useSessionFiles(rowId);
   // Open, it stays while the computer is away, as its terminals do.
   const filesOpen = filesState.open && !refusesTerminals(computer);
-  const [filesVersion, setFilesVersion] = useState(0);
-  useEffect(() => {
-    if (filesReady && !working) setFilesVersion((v) => v + 1);
-  }, [filesReady, working]);
+  // While rendering, not in an effect: the panel then reads once for a change, not once more for the new version.
+  const [filesReading, setFilesReading] = useState({ ready: filesReady, working, version: 0 });
+  const nowReading = nextReading(filesReading, filesReady, working);
+  if (nowReading !== filesReading) setFilesReading(nowReading);
   const filesThere: FilesPanelThere = {
     computerId: id,
     sessionId: session.id,
     draftKey: session.readOnly ? null : draftKey,
     name,
     ready: filesReady,
-    version: filesVersion,
+    version: nowReading.version,
     newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }),
   };
   const right = rightPanel({ changes: changesOpen, ask: ask.open, web: web !== null, files: filesOpen, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
@@ -604,7 +604,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     showWebPanel(rowId);
   };
   const toggleFilesHere = () => {
-    const open = railStep(railState('files'), othersOpen('files')) !== 'close';
+    const open = terminalMaximized || railStep(railState('files'), othersOpen('files')) !== 'close';
     if (open) uncover();
     useFilesPanel.getState().setOpen(rowId, open);
   };
