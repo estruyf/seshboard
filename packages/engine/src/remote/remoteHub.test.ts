@@ -1366,7 +1366,7 @@ describe('Remote hub', () => {
     expect(whole(updates[0]!.messages)).toBe(1);
   });
 
-  it('sends a phone a splice as the whole list, since phones only know append and replace', async () => {
+  it('sends a change in a conversation from where it starts, since phones only know append and replace, and all of it once a message is gone', async () => {
     const { hub, port, on, transcriptListeners } = await setup();
     await on();
     const { remote } = await pair(hub, port);
@@ -1376,13 +1376,57 @@ describe('Remote hub', () => {
     const send = transcriptListeners.get(SESSION)!;
     send({ sessionId: SESSION, mode: 'replace', messages: ['a', 'b'].map(message) });
     send({ sessionId: SESSION, mode: 'append', messages: ['c'].map(message) });
+    // `appendMessages` moves c after s.
     send({ sessionId: SESSION, mode: 'splice', at: 2, messages: ['s', 'c'].map(message) });
-    await until(() => updates.length === 3);
+    // Read again and nothing changed: nothing is sent.
+    send({ sessionId: SESSION, mode: 'replace', messages: ['a', 'b', 's', 'c'].map(message) });
+    send({ sessionId: SESSION, mode: 'replace', messages: ['a', 'b', 's', 'c', 'd'].map(message) });
+    send({ sessionId: SESSION, mode: 'splice', at: 2, messages: ['d'].map(message) });
+    send({ sessionId: SESSION, mode: 'append', messages: ['e'].map(message) });
+    // One that came as an append can be gone too.
+    send({ sessionId: SESSION, mode: 'replace', messages: ['a', 'b', 'd'].map(message) });
+    await until(() => updates.length === 7);
     expect(updates.map((u) => [u.mode, u.messages.map((m) => m.uuid).join('')])).toEqual([
       ['replace', 'ab'],
       ['append', 'c'],
-      ['replace', 'absc'],
+      ['append', 'sc'],
+      ['append', 'd'],
+      ['replace', 'abd'],
+      ['append', 'e'],
+      ['replace', 'abd'],
     ]);
+  });
+
+  it('keeps the connection when a conversation is longer than one message may be', async () => {
+    const long = Array.from({ length: 50 }, (_, i): TranscriptMessage => ({ ...message(`m${i}`), blocks: [{ type: 'text', text: 'x'.repeat(190_000) }] }));
+    const { hub, port, on, transcriptListeners } = await setup({ transcript: long });
+    await on();
+    const { remote } = await pair(hub, port);
+    const updates: Array<{ mode: string; hasMore?: boolean | undefined; messages: Array<{ uuid: string }> }> = [];
+    remote.on('transcript.updated', (u) => void updates.push(u));
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    const send = transcriptListeners.get(SESSION)!;
+    send({ sessionId: SESSION, mode: 'replace', messages: long });
+    send({ sessionId: SESSION, mode: 'append', messages: [message('next')] });
+    // More at once than fits: an append would leave a gap.
+    send({ sessionId: SESSION, mode: 'append', messages: long.map((m) => ({ ...m, uuid: `${m.uuid}-2` })) });
+    await until(() => updates.length === 3);
+    expect(updates.map((u) => [u.mode, u.hasMore ?? false, u.messages.map((m) => m.uuid)])).toEqual([
+      ['replace', true, long.slice(-10).map((m) => m.uuid)],
+      ['append', false, ['next']],
+      ['replace', true, long.slice(-10).map((m) => `${m.uuid}-2`)],
+    ]);
+    // Its pages too: the newest that fit, the ones before those, and after a message the ones that follow it.
+    const page = async (from: { before?: string; after?: string; limit?: number }) => {
+      const { messages, hasMore } = await remote.call('transcript.get', { sessionId: SESSION, limit: 100, ...from });
+      return [messages[0]?.uuid, messages.at(-1)?.uuid, hasMore];
+    };
+    expect(await page({})).toEqual(['m40', 'm49', true]);
+    expect(await page({ limit: 5 })).toEqual(['m45', 'm49', true]);
+    expect(await page({ before: 'm40' })).toEqual(['m30', 'm39', true]);
+    expect(await page({ before: 'm10' })).toEqual(['m0', 'm9', false]);
+    expect(await page({ after: 'm4' })).toEqual(['m5', 'm14', true]);
+    expect(await page({ after: 'gone' })).toEqual(['m40', 'm49', true]);
   });
 
   it('stops following a session once it leaves the list, so nothing more of it reaches the phone', async () => {
