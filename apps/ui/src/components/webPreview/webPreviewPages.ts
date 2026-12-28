@@ -184,6 +184,8 @@ class PreviewPage {
       const id = this.contentsId();
       const owner = this.tab()?.owner;
       if (id && owner && owner !== BROWSER_OWNER) window.seshboard?.markSessionPage(id);
+      // Placed before it had an id: main hears it now.
+      this.tellPlaced();
       // The tab's zoom and mute, on each new document: Chromium keeps zoom per site, the tab keeps its own.
       this.applyTab();
     });
@@ -394,6 +396,19 @@ class PreviewPage {
     const next = rect ? { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` } : PARKED;
     const style = this.element.style;
     if (style.left !== next.left || style.top !== next.top || style.width !== next.width || style.height !== next.height) Object.assign(style, next);
+    this.tellPlaced();
+    // In full screen a page covers the whole window, also a parked one: it leaves it as it goes out of sight.
+    if (!rect && document.fullscreenElement === this.element) void document.exitFullscreen().catch(() => {});
+  }
+
+  /** What main knows of `placed`: it refuses a parked page's full screen. */
+  private told = false;
+  private tellPlaced() {
+    const placed = this.placed();
+    const id = placed === this.told ? null : this.contentsId();
+    if (id === null) return;
+    this.told = placed;
+    window.seshboard?.setPageOnScreen(id, placed);
   }
 
   /** Whether it is over its slot on screen now, not parked (a screenshot has nothing to capture while parked). */
