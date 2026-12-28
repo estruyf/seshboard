@@ -20,6 +20,7 @@ import {
   pinTab,
   rememberClosed,
   restore,
+  sameAddress,
   takeClosed,
   showTab,
   switchTabProfile,
@@ -86,7 +87,7 @@ interface WebPreviewState extends TabsState {
    * Opens `url` (null: an empty tab) for an owner, or shows the tab it has on that address. `favoriteId`: the
    * favourite's own tab, wherever it browsed; `profileId`: the browser profile of a new tab (null: Default). The tab's id.
    */
-  openTab(owner: string, url: string | null, options?: { focus?: boolean; favoriteId?: string | null; profileId?: string | null; fresh?: boolean }): string;
+  openTab(owner: string, url: string | null, options?: { focus?: boolean; favoriteId?: string | null; profileId?: string | null; agent?: boolean }): string;
   /** A tab becomes a favourite's (shown in its tile), or a plain tab again (null). */
   linkFavorite(id: string, favoriteId: string | null): void;
   selectTab(id: string): void;
@@ -111,7 +112,7 @@ interface WebPreviewState extends TabsState {
   /** Moves a tab one place earlier (-1) or later (1), inside its group (⌥ and an arrow on the tab). */
   step(id: string, step: 1 | -1): void;
   /** Asks a tab's page to load `url` (the address bar). */
-  navigate(id: string, url: string): void;
+  navigate(id: string, url: string, options?: { agent?: boolean }): void;
   /** The page moved on by itself (a link, back): remembered, not loaded again. */
   shown(id: string, url: string): void;
   titled(id: string, title: string): void;
@@ -213,7 +214,7 @@ export const useWebPreview = create<WebPreviewState>()((set, get) => {
     openTab: (owner, url, options = {}) => {
       let id = '';
       tabs((s) => {
-        const result = openTab(s, owner, url, { id: newId(), now: Date.now(), seq: ++seq, focus: options.focus, favoriteId: options.favoriteId, profileId: options.profileId, fresh: options.fresh });
+        const result = openTab(s, owner, url, { id: newId(), now: Date.now(), seq: ++seq, focus: options.focus, favoriteId: options.favoriteId, profileId: options.profileId, agent: options.agent });
         id = result.id;
         return result.state;
       });
@@ -265,7 +266,8 @@ export const useWebPreview = create<WebPreviewState>()((set, get) => {
     unpin: (id) => tabs((s) => unpinTab(s, id)),
     move: (id, index) => tabs((s) => moveTab(s, id, index)),
     step: (id, step) => tabs((s) => stepTab(s, id, step)),
-    navigate: (id, url) => tabs((s) => showTab(updateTab(s, id, { url, title: url, favicon: null, seq: ++seq }), id, Date.now())),
+    // An address you give the agent's tab makes it yours (`BrowserTab.agent`).
+    navigate: (id, url, options = {}) => tabs((s) => showTab(updateTab(s, id, { url, title: url, favicon: null, seq: ++seq, agent: options.agent === true }), id, Date.now())),
     shown: (id, url) => tabs((s) => updateTab(s, id, { url })),
     titled: (id, title) => tabs((s) => updateTab(s, id, { title })),
     rename: (id, name) => tabs((s) => updateTab(s, id, { name: cleanTabName(name) })),
@@ -296,7 +298,9 @@ export const useWebPreview = create<WebPreviewState>()((set, get) => {
         get().close(sessionId);
         return;
       }
-      const id = web.url ? get().openTab(sessionId, web.url) : (frontTab(get(), sessionId)?.id ?? get().openTab(sessionId, null));
+      const front = frontTab(get(), sessionId);
+      // The tab in front stays when it is on that address, also the agent's.
+      const id = front && (!web.url || sameAddress(front.url, web.url)) ? front.id : get().openTab(sessionId, web.url);
       get().setPhone(id, web.phone);
       set((s) => ({ panels: withValue(s.panels, sessionId) }));
     },

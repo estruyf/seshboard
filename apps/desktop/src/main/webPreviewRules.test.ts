@@ -241,12 +241,17 @@ describe('keys in a page, as T3 Code splits them', () => {
 
 describe('pagePermissionAllowed', () => {
   it("allows a site's copy buttons, fullscreen and pointer lock, and refuses the rest", () => {
-    for (const ok of ['clipboard-sanitized-write', 'fullscreen', 'pointerLock', 'loopback-network']) expect(pagePermissionAllowed(ok)).toBe(true);
-    for (const no of ['geolocation', 'media', 'notifications', 'clipboard-read', 'openExternal', 'local-fonts']) expect(pagePermissionAllowed(no)).toBe(false);
+    for (const ok of ['clipboard-sanitized-write', 'fullscreen', 'pointerLock', 'loopback-network']) expect(pagePermissionAllowed(ok, true)).toBe(true);
+    for (const no of ['geolocation', 'media', 'notifications', 'clipboard-read', 'openExternal', 'local-fonts']) expect(pagePermissionAllowed(no, true)).toBe(false);
+  });
+
+  it('refuses only fullscreen to a page out of sight, which would cover the window', () => {
+    for (const ok of ['clipboard-sanitized-write', 'pointerLock', 'loopback-network']) expect(pagePermissionAllowed(ok, false)).toBe(true);
+    expect(pagePermissionAllowed('fullscreen', false)).toBe(false);
   });
 
   it('takes no screen or mouse here for someone on another computer', () => {
-    expect(['fullscreen', 'pointerLock', 'clipboard-sanitized-write', 'media'].map((p) => pagePermissionAllowed(p, true))).toEqual([false, false, true, false]);
+    expect(['fullscreen', 'pointerLock', 'clipboard-sanitized-write', 'media'].map((p) => pagePermissionAllowed(p, true, true))).toEqual([false, false, true, false]);
   });
 });
 
@@ -376,9 +381,9 @@ describe('needsCanvas', () => {
 
 describe('guardPreferences', () => {
   it('gives a page no way to this app, and the browser’s an opaque canvas, unlike a canvas’s page', () => {
-    const page: Electron.WebPreferences = { preload: '/x.js', nodeIntegration: true, sandbox: false, webSecurity: false, transparent: true };
+    const page: Electron.WebPreferences = { preload: '/x.js', nodeIntegration: true, nodeIntegrationInSubFrames: true, sandbox: false, webSecurity: false, transparent: true };
     guardPreferences(page, WEB_PREVIEW_PARTITION);
-    expect(page).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, partition: WEB_PREVIEW_PARTITION, transparent: false });
+    expect(page).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webSecurity: true, disableHtmlFullscreenWindowResize: true, partition: WEB_PREVIEW_PARTITION, transparent: false });
     expect(page.preload).toBeUndefined();
     const canvas: Electron.WebPreferences = {};
     guardPreferences(canvas, canvasPartition('a'.repeat(32)));

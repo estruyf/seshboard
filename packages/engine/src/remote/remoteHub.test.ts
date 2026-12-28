@@ -43,7 +43,7 @@ import {
   type TranscriptMessage,
   writeStub,
 } from '@seshboard/protocol';
-import { defaultWork, type AgentPageInput, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
+import { defaultWork, type AgentPageInput, type AgentPageLine, type ApprovalCard, type ApprovalChoice, type RemoteAppUpdate, type RemoteLimitStanding, type RemoteStatus, REMOTE_FILE_IMAGE_BYTES, REMOTE_FILE_PATHS, REMOTE_FILE_TEXT_BYTES, type TranscriptUpdate } from '@seshboard/protocol';
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges, revert, stage, worktreeStatus } from '../git/gitChanges.ts';
 import { FileIndex } from '../system/files.ts';
@@ -126,7 +126,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; agentPage?: { open: boolean; still?: boolean; busy?: Promise<void> }; filesRead?: () => void; gitAsked?: (method: string) => unknown; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; agentPage?: { open: boolean; still?: boolean; busy?: Promise<void> }; filesRead?: () => void; gitAsked?: (method: string) => unknown; agentPageAsked?: () => unknown; nextPage?: () => Promise<{ at: number; line: AgentPageLine }>; statuses?: RemoteStatus[]; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -371,10 +371,12 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
     agentPage: async (sessionId) => {
       calls.push(`agentPage ${sessionId}`);
+      if (options.agentPageAsked?.() === null) return null;
       return { data: 'anBn', mimeType: 'image/jpeg', url: 'https://portal.example/apps' };
     },
     // One picture, then nothing changes.
     nextAgentPage: async (_id, after) => {
+      if (options.nextPage) return options.nextPage();
       if (after) await new Promise((r) => setTimeout(r, 20));
       if (after && options.agentPage?.still) await new Promise(() => {});
       if (options.agentPage) return { at: options.agentPage.open ? 1 : 2, line: { page: options.agentPage.open ? { data: 'anBn', url: 'https://portal.example/apps' } : null } };
@@ -415,7 +417,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       pushPreview: async () => ({ message: 'Add the toggle', files: 2, branch: 'worktree-toggle', base: 'main', problem: null }),
       write: async (runId, text) => (calls.push(`write ${runId} ${text}`), { sessionId: 'adopted' }),
     },
-    onStatus: () => {},
+    onStatus: (status) => void options.statuses?.push(status),
     onFromDevice: (event) => void fromDevice.push(event),
     log: () => {},
     findTool: () => (options.tools === false ? null : '/fake/cloudflared'),
@@ -1011,7 +1013,9 @@ describe('Remote hub', () => {
   });
 
   it('shows the page an agent has open only to a computer you turned it on for, under Full access (#551)', async () => {
-    const { hub, port, on, calls } = await setup();
+    const archived = new Set<string>();
+    let agentPageAsked: () => unknown = () => {};
+    const { hub, port, on, calls, db, dir: logs } = await setup({ archived, agentPageAsked: () => agentPageAsked() });
     await on();
     const { here, id, device } = await pairComputerHere(hub, port, () => {});
     const { remote } = await pair(hub, port);
@@ -1026,6 +1030,8 @@ describe('Remote hub', () => {
     await expect(look()).rejects.toMatchObject(refused);
     hub.setBrowser(device, true);
     const phone = hub.status().devices.find((d) => d.id !== device)!.id;
+    // Also when its row says so.
+    db.prepare("UPDATE remote_devices SET access = 'full', browser = 1 WHERE id = ?").run(phone);
     expect(() => hub.setBrowser(phone, true)).toThrow(/Only a computer/);
     await expect(remote.call('browser.picture', { sessionId: SESSION })).rejects.toMatchObject(refused);
     await expect(here.callForAgent(id, 'browser.picture', { sessionId: SESSION })).rejects.toMatchObject(refused);
@@ -1034,6 +1040,18 @@ describe('Remote hub', () => {
 
     await until(() => here.status().computers[0]?.browser === true);
     expect(await look()).toEqual({ picture: { data: 'anBn', mimeType: 'image/jpeg', url: 'https://portal.example/apps' } });
+    // Nothing leaves when it is taken away, or the session leaves the list, while the picture is made.
+    agentPageAsked = () => hub.setBrowser(device, false);
+    await expect(look()).rejects.toMatchObject(refused);
+    hub.setBrowser(device, true);
+    agentPageAsked = () => archived.add(SESSION);
+    await expect(look()).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    archived.clear();
+    agentPageAsked = () => null;
+    expect(await look()).toEqual({ picture: null });
+    // The log has the one look that showed something.
+    expect(readFileSync(join(logs, 'remote.log'), 'utf8').match(/looked at the page the agent has open in session/g)).toHaveLength(1);
+    expect(readFileSync(join(logs, 'remote.log'), 'utf8')).toMatch(/can now see and use the pages agents open here[^]*can no longer see and use the pages agents open here/);
     // Back to Sessions takes it away, and Full access again doesn't bring it back.
     hub.setAccess(device, 'sessions');
     hub.setAccess(device, 'full');
@@ -1070,6 +1088,8 @@ describe('Remote hub', () => {
     await until(() => lines.length === 1);
     expect(last()).toEqual(PAGE);
     expect(hub.status().watching).toEqual([{ sessionId: SESSION, name: 'MacBook Air' }]);
+    hub.rename(device, 'Studio');
+    expect(hub.status().watching).toEqual([{ sessionId: SESSION, name: 'Studio' }]);
 
     // The switch off ends it at once, and no new one starts.
     hub.setBrowser(device, false);
@@ -1276,6 +1296,43 @@ describe('Remote hub', () => {
     b.send({ text: 'refused' });
     await until(() => !hub.takenOver(SESSION));
     expect(acts().join()).not.toContain('refused');
+  });
+
+  it('ends only that computer’s live page at once when it is turned off, though nothing changes there, and lets no picture out after (#551)', async () => {
+    const statuses: RemoteStatus[] = [];
+    const asked: Array<(next: { at: number; line: AgentPageLine }) => void> = [];
+    const { hub, port, on } = await setup({ statuses, nextPage: () => new Promise((resolve) => asked.push(resolve)) });
+    await on();
+    const one = await pairComputerHere(hub, port);
+    const two = await pairComputerHere(hub, port);
+    two.device = hub.status().devices.find((d) => d.id !== one.device)!.id;
+    const lines: unknown[] = [];
+    const watch = ({ here, id }: typeof one) => here.pages.watch(`remote:${id}:${SESSION}`, { emit: (_name, payload) => void lines.push((payload as { line: unknown }).line), onDispose: () => {} });
+    // What the windows here hear, not what they would get on asking.
+    const signs = () => statuses.at(-1)!.watching;
+    for (const each of [one, two]) {
+      hub.setAccess(each.device, 'full');
+      hub.setBrowser(each.device, true);
+    }
+    const sign = { sessionId: SESSION, name: 'MacBook Air' };
+    // Two windows of one computer are one name.
+    watch(one);
+    watch(one);
+    await until(() => asked.length === 2 && signs()?.length === 1);
+    watch(two);
+    await until(() => asked.length === 3);
+    expect(signs()).toEqual([sign, sign]);
+
+    hub.setBrowser(one.device, false);
+    await until(() => signs()?.length === 1);
+    await until(() => lines.some((l) => /pages its agents open/.test((l as { stopped?: string }).stopped ?? '')));
+    expect(hub.status().watching).toEqual([sign]);
+
+    // Taken away while a picture is made, before anything else ends the stream.
+    hub.devices.setBrowser(two.device, false);
+    asked[2]!({ at: 1, line: { page: { data: 'anBn', url: '' } } });
+    await until(() => signs()?.length === 0);
+    expect(lines.filter((l) => 'page' in (l as object))).toEqual([]);
   });
 
   it('forwards a session’s dev servers to a computer with Full access, page and WebSocket, until it loses it (#551)', async () => {
@@ -2431,7 +2488,7 @@ describe('Remote hub', () => {
     expect(whole(updates[0]!.messages)).toBe(1);
   });
 
-  it('sends a phone a splice as the whole list, since phones only know append and replace', async () => {
+  it('sends a change in a conversation from where it starts, since phones only know append and replace, and all of it once a message is gone', async () => {
     const { hub, port, on, transcriptListeners } = await setup();
     await on();
     const { remote } = await pair(hub, port);
@@ -2441,13 +2498,57 @@ describe('Remote hub', () => {
     const send = transcriptListeners.get(SESSION)!;
     send({ sessionId: SESSION, mode: 'replace', messages: ['a', 'b'].map(message) });
     send({ sessionId: SESSION, mode: 'append', messages: ['c'].map(message) });
+    // `appendMessages` moves c after s.
     send({ sessionId: SESSION, mode: 'splice', at: 2, messages: ['s', 'c'].map(message) });
-    await until(() => updates.length === 3);
+    // Read again and nothing changed: nothing is sent.
+    send({ sessionId: SESSION, mode: 'replace', messages: ['a', 'b', 's', 'c'].map(message) });
+    send({ sessionId: SESSION, mode: 'replace', messages: ['a', 'b', 's', 'c', 'd'].map(message) });
+    send({ sessionId: SESSION, mode: 'splice', at: 2, messages: ['d'].map(message) });
+    send({ sessionId: SESSION, mode: 'append', messages: ['e'].map(message) });
+    // One that came as an append can be gone too.
+    send({ sessionId: SESSION, mode: 'replace', messages: ['a', 'b', 'd'].map(message) });
+    await until(() => updates.length === 7);
     expect(updates.map((u) => [u.mode, u.messages.map((m) => m.uuid).join('')])).toEqual([
       ['replace', 'ab'],
       ['append', 'c'],
-      ['replace', 'absc'],
+      ['append', 'sc'],
+      ['append', 'd'],
+      ['replace', 'abd'],
+      ['append', 'e'],
+      ['replace', 'abd'],
     ]);
+  });
+
+  it('keeps the connection when a conversation is longer than one message may be', async () => {
+    const long = Array.from({ length: 50 }, (_, i): TranscriptMessage => ({ ...message(`m${i}`), blocks: [{ type: 'text', text: 'x'.repeat(190_000) }] }));
+    const { hub, port, on, transcriptListeners } = await setup({ transcript: long });
+    await on();
+    const { remote } = await pair(hub, port);
+    const updates: Array<{ mode: string; hasMore?: boolean | undefined; messages: Array<{ uuid: string }> }> = [];
+    remote.on('transcript.updated', (u) => void updates.push(u));
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    const send = transcriptListeners.get(SESSION)!;
+    send({ sessionId: SESSION, mode: 'replace', messages: long });
+    send({ sessionId: SESSION, mode: 'append', messages: [message('next')] });
+    // More at once than fits: an append would leave a gap.
+    send({ sessionId: SESSION, mode: 'append', messages: long.map((m) => ({ ...m, uuid: `${m.uuid}-2` })) });
+    await until(() => updates.length === 3);
+    expect(updates.map((u) => [u.mode, u.hasMore ?? false, u.messages.map((m) => m.uuid)])).toEqual([
+      ['replace', true, long.slice(-10).map((m) => m.uuid)],
+      ['append', false, ['next']],
+      ['replace', true, long.slice(-10).map((m) => `${m.uuid}-2`)],
+    ]);
+    // Its pages too: the newest that fit, the ones before those, and after a message the ones that follow it.
+    const page = async (from: { before?: string; after?: string; limit?: number }) => {
+      const { messages, hasMore } = await remote.call('transcript.get', { sessionId: SESSION, limit: 100, ...from });
+      return [messages[0]?.uuid, messages.at(-1)?.uuid, hasMore];
+    };
+    expect(await page({})).toEqual(['m40', 'm49', true]);
+    expect(await page({ limit: 5 })).toEqual(['m45', 'm49', true]);
+    expect(await page({ before: 'm40' })).toEqual(['m30', 'm39', true]);
+    expect(await page({ before: 'm10' })).toEqual(['m0', 'm9', false]);
+    expect(await page({ after: 'm4' })).toEqual(['m5', 'm14', true]);
+    expect(await page({ after: 'gone' })).toEqual(['m40', 'm49', true]);
   });
 
   it('stops following a session once it leaves the list, so nothing more of it reaches the phone', async () => {

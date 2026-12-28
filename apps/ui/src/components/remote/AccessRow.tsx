@@ -63,10 +63,10 @@ export function AccessRow({ device, name, gives = null, showsPages = false, clie
         {gives && <span data-computer-gives={gives}>{`${name} gives this computer: ${LABEL[gives]}${showsPages ? ", with its agents' pages" : ''}`}</span>}
       </div>
       {access === 'full' && (
-        <div className="flex items-center gap-2 px-4 pb-1.5 pl-11 text-meta text-muted">
-          <Switch ref={pages} checked={device?.browser === true} onChange={(on) => (on ? ask('pages') : setPages(false))} label={`Let ${name} see and use the pages agents open here`} dataAttrs={{ 'data-remote-agent-pages': true }} />
-          <span>Let it see and use the pages agents open here</span>
-        </div>
+        <label className="flex cursor-pointer items-center gap-2 px-4 pb-1.5 pl-11 text-meta text-muted">
+          <Switch ref={pages} checked={device?.browser === true} onChange={(on) => (on ? ask('pages') : setPages(false))} dataAttrs={{ 'data-remote-agent-pages': true }} />
+          <span>{`Let ${name} see and use the pages agents open here`}</span>
+        </label>
       )}
       {asking === 'pages' && access === 'full' && (
         <ConfirmStrip

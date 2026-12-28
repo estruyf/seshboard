@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { BROWSER_OWNER, NO_TABS, ownerTabs } from '../components/webPreview/browserTabs.ts';
+import { BROWSER_OWNER, livePages, NO_TABS, ownerTabs } from '../components/webPreview/browserTabs.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { CONFIRM_CLOSE_MS, useWebPreview } from './webPreviewStore.ts';
 
@@ -74,5 +74,27 @@ describe("closing a session's last tab", () => {
     web().closeTab(web().active.get('s1')!);
     expect(urls('s1')).toEqual([]);
     expect(web().panels.has('s1')).toBe(false);
+  });
+});
+
+describe('wakeTab', () => {
+  it('gives a dropped tab its page back, with your tab in front and the panel closed', () => {
+    vi.useFakeTimers();
+    try {
+      const agents = web().openTab('s1', 'https://agent.test/');
+      for (let n = 0; n < 8; n++) {
+        vi.advanceTimersByTime(1);
+        web().openTab('s1', `https://yours.test/${n}`);
+      }
+      const yours = web().active.get('s1')!;
+      expect(livePages(web())).not.toContain(agents);
+      vi.advanceTimersByTime(1);
+      web().wakeTab(agents);
+      expect(livePages(web())[0]).toBe(agents);
+      expect(web().active.get('s1')).toBe(yours);
+      expect(web().panels.has('s1')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

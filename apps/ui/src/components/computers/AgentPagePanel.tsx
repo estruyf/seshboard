@@ -19,6 +19,7 @@ interface AgentPagePanelProps {
   name: string;
   /** It shows its agents' pages now: connected, and not turned off there. */
   ready: boolean;
+  connected: boolean;
   width: number;
   onWidth(width: number): void;
   full: boolean;
@@ -31,7 +32,7 @@ interface AgentPagePanelProps {
  * pages run here. It shows live. Where it can't (an older Seshboard there, a page that isn't drawn), it says why and
  * keeps a picture, with Refresh. Take over makes the picture work as the page: the agent can't use it until you give it back.
  */
-export function AgentPagePanel({ client, computerId, sessionId, name, ready, width, onWidth, full, onFull, onClose }: AgentPagePanelProps) {
+export function AgentPagePanel({ client, computerId, sessionId, name, ready, connected, width, onWidth, full, onFull, onClose }: AgentPagePanelProps) {
   /** The last answer: `page` is null while the agent has none open. */
   const [shown, setShown] = useState<{ page: { src: string; url: string } | null; at: number } | null>(null);
   /** Live: every change comes by itself. `off` says why not; its reason is null while the stream is being opened. */
@@ -66,16 +67,20 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
     if (back) send({ control: false }).catch(() => {});
   });
   const asking = useRef(false);
+  /** How many times the page came by itself: an answer to Refresh that was asked for before the last one is older than what shows. */
+  const came = useRef(0);
   const refresh = useStableCallback(async () => {
     if (asking.current || !ready) return;
     asking.current = true;
+    const before = came.current;
     setBusy(true);
     setError(null);
     try {
       const { picture } = await callComputer(client, computerId, 'browser.picture', { sessionId });
+      if (came.current !== before) return;
       setShown({ page: picture && { src: `data:${picture.mimeType};base64,${picture.data}`, url: picture.url }, at: Date.now() });
     } catch (e) {
-      setError((e as Error).message);
+      if (came.current === before) setError((e as Error).message);
     } finally {
       asking.current = false;
       setBusy(false);
@@ -90,7 +95,8 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
     const off = client.on('computers.page', ({ line, ...of }) => {
       if (of.computerId !== computerId || of.sessionId !== sessionId) return;
       if ('page' in line) {
-        pictured.current = true;
+        came.current++;
+        pictured.current = line.page !== null;
         setLive('on');
         setError(null);
         setShown({ page: line.page && { src: `data:image/jpeg;base64,${line.page.data}`, url: line.page.url }, at: Date.now() });
@@ -143,7 +149,7 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
         <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label="Close the agent's page" onClick={onClose} data-agent-page-close />
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
-        {!ready && <Notice>{`${name} is not connected.`}</Notice>}
+        {!ready && <Notice>{connected ? `${name} has not said yet whether it shows this computer its agents' pages.` : `${name} is not connected.`}</Notice>}
         {ready && stopped && <Notice data-agent-page-stopped>{`Not live: ${stopped}`}</Notice>}
         {control === 'on' && (
           <Notice icon={<MousePointerClick size={13} aria-hidden className="text-remote" />} actions={<Button variant="secondary" size="sm" shortcut="agent-page.give-back" onClick={giveBack} data-agent-page-give-back>Give back</Button>} data-agent-page-control>
@@ -155,7 +161,7 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
             {lost}
           </Notice>
         )}
-        {error && error !== stopped && (
+        {ready && error && error !== stopped && (
           <Notice tone="error" data-agent-page-error>
             {`No new picture: ${error}`}
           </Notice>

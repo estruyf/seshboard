@@ -567,6 +567,8 @@ export const RemoteTranscriptUpdate = z.object({
   sessionId: z.string(),
   mode: z.enum(['append', 'replace']),
   messages: z.array(RemoteMessage),
+  /** On a `replace` that was too long to send whole: it has the newest messages, and `transcript.get` the ones before. */
+  hasMore: z.boolean().optional(),
 });
 export type RemoteTranscriptUpdate = z.infer<typeof RemoteTranscriptUpdate>;
 
@@ -873,6 +875,9 @@ export type AgentPageAct = z.infer<typeof AgentPageAct>;
 /** A line of that stream to that computer: takes the page over or gives it back, or acts in it, which only counts while it is taken over. */
 export const AgentPageInput = z.union([z.object({ control: z.boolean() }), AgentPageAct]);
 export type AgentPageInput = z.infer<typeof AgentPageInput>;
+
+/** A line of that stream to that computer: one of its lines arrived, so the next may follow (`agentPageStream.ts`). */
+export const AgentPageTaken = z.object({ taken: z.literal(true) });
 
 /** What the asking computer may do there. A level this version doesn't know (from a newer one) reads as the least. */
 const ReadAccess = z.enum(COMPUTER_ACCESS).catch('sessions');
@@ -1402,9 +1407,9 @@ export const remoteContract = {
     /**
      * A picture of the page the session's agent has open now (#551), for a computer that was given that apart from Full
      * access; FORBIDDEN for anyone else. Only the tab the agent opened itself, never one of yours: null when it has none.
-     * `url` is without its query and hash, which can hold a sign-in. With `REMOTE_FEATURE_AGENT_BROWSER`.
+     * `url` is without its user, password, query and hash, which can hold a sign-in. With `REMOTE_FEATURE_AGENT_BROWSER`.
      */
-    'browser.picture': { params: z.object({ sessionId: SessionId }), result: z.object({ picture: z.object({ data: z.string(), mimeType: z.literal('image/jpeg'), url: z.string() }).nullable() }) },
+    'browser.picture': { params: z.object({ sessionId: SessionId }), result: z.object({ picture: z.object({ data: z.string(), mimeType: z.literal('image/jpeg'), url: z.string().max(2_000) }).nullable() }) },
     /** The dev servers a session runs now (#551), for a computer with Full access; FORBIDDEN for anyone else. With `REMOTE_FEATURE_SERVERS`. */
     'servers.list': { params: z.object({ sessionId: SessionId }), result: z.object({ servers: z.array(SessionServer) }) },
     /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shotAttempts, shotFailure, shotFailureText, shotRefusal } from './browserShot.ts';
+import { answered, shotAttempts, shotFailure, shotFailureText, shotRefusal } from './browserShot.ts';
 
 const onScreen = { onScreen: true, windowHidden: false };
 const parked = { onScreen: false, windowHidden: false };
@@ -11,6 +11,25 @@ describe('shotAttempts', () => {
 
   it('asks DevTools for a new frame first for a page behind its panel or a hidden window', () => {
     for (const place of [parked, { onScreen: true, windowHidden: true }, { onScreen: null, windowHidden: false }]) expect(shotAttempts(place)).toEqual(['devtools', 'capture']);
+  });
+});
+
+describe('answered', () => {
+  /** A page whose site answers at the `at`th look. */
+  const page = (at: number, gone = false) => {
+    let looks = 0;
+    return { getURL: () => (at > 1 ? 'https://a.example/' : ''), isWaitingForResponse: () => ++looks < at, isDestroyed: () => gone };
+  };
+
+  it('waits for the site to answer, and says when it does not', async () => {
+    const start = performance.now();
+    expect(await answered(page(3), 5_000)).toBe(true);
+    expect(performance.now() - start).toBeGreaterThan(80);
+    expect(await answered(page(Infinity), 60)).toBe(false);
+    // Just attached: no address yet.
+    expect(await answered(page(1), 60)).toBe(false);
+    // A page that is gone has its own answer.
+    expect(await answered(page(Infinity, true), 60)).toBe(true);
   });
 });
 

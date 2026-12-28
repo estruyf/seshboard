@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REMOTE_FEATURE_AGENT_BROWSER, REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT, REMOTE_FEATURE_TERMINALS, type Computer } from '@seshboard/protocol/client';
-import { givesAgentPages, givesGit, givesTerminals, refusesTerminals, startsAgain, whyNotThere } from './terminalThere.ts';
+import { givesAgentPages, givesGit, givesTerminals, refusesAgentPages, refusesTerminals, startsAgain, whyNotThere } from './terminalThere.ts';
 
 const computer = (over: Partial<Computer> = {}) => ({ name: 'Studio Mac', state: 'connected', access: 'full', features: [REMOTE_FEATURE_TERMINALS, REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT], ...over }) as Computer;
 
@@ -19,6 +19,12 @@ describe('the terminals of another computer', () => {
     const features = [REMOTE_FEATURE_AGENT_BROWSER];
     expect(givesAgentPages(computer({ browser: true, features }))).toBe(true);
     for (const over of [{}, { browser: false, features }, { browser: true }, { browser: true, features, state: 'offline' }] as Array<Partial<Computer>>) expect(givesAgentPages(computer(over))).toBe(false);
+  });
+
+  it('come with its agents’ pages until it says no, unpairs this one, or runs a version without them', () => {
+    const features = [REMOTE_FEATURE_AGENT_BROWSER];
+    for (const over of [{ browser: true, features }, { state: 'offline', access: null, features: [] }, { access: null, browser: false, features }] as Array<Partial<Computer>>) expect(refusesAgentPages(computer(over))).toBe(false);
+    for (const over of [{ browser: false, features }, { access: 'sessions', browser: false, features }, { access: null, features: [] }, { state: 'unpaired', access: null, features: [] }] as Array<Partial<Computer>>) expect(refusesAgentPages(computer(over))).toBe(true);
   });
 
   it('stay open while it is away, or back and yet to say what it allows, and close when it says no', () => {

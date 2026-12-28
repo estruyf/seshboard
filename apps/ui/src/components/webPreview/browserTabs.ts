@@ -48,6 +48,11 @@ export interface BrowserTab {
    */
   profileId: string | null;
   /**
+   * The session's agent opened it (`browserAgentTarget.ts`), so another computer may see it (docs/remote-access.md, The
+   * agent's page). Yours once you give it another address (`navigate`), or it moves to another window or browser profile.
+   */
+  agent?: boolean;
+  /**
    * The New tab an open panel got when its last tab closed (`closePanelTab`). While it is still empty and in front, the
    * next page opened takes its place. `quiet`: it doesn't take the focus (a page closed itself while you were elsewhere).
    */
@@ -162,13 +167,14 @@ export interface OpenOptions {
   favoriteId?: string | null;
   /** The browser profile the tab is in (null or left out: the Default one). Only a tab in the same profile is reused. */
   profileId?: string | null;
-  /** A tab of its own, also when one is on that address already. */
-  fresh?: boolean;
+  /** The session's agent opens it: a tab of its own (`BrowserTab.agent`), also when one is on that address already. */
+  agent?: boolean;
 }
 
 /**
  * Opens `url` for an owner, or shows the tab it already has on that address (`sameAddress`), in the same browser
- * profile, instead of opening another. A null `url` always opens a new, empty tab. Returns the tab that shows it.
+ * profile, instead of opening another. Never the agent's tab for you, or one of yours for the agent: another computer may
+ * see the agent's. A null `url` always opens a new, empty tab. Returns the tab that shows it.
  * The empty New tab that stood in for the last one closed goes once a page comes in front of it.
  */
 export function openTab(state: TabsState, owner: string, url: string | null, options: OpenOptions): { state: TabsState; id: string } {
@@ -184,12 +190,12 @@ function addTab(state: TabsState, owner: string, url: string | null, options: Op
   const profileId = options.profileId ?? null;
   const existing = favoriteId
     ? state.tabs.find((t) => t.owner === owner && t.favoriteId === favoriteId)
-    : url && !options.fresh
-      ? ownerTabs(state, owner).find((t) => !t.favoriteId && t.profileId === profileId && sameAddress(t.url, url))
+    : url && !options.agent
+      ? ownerTabs(state, owner).find((t) => !t.agent && !t.favoriteId && t.profileId === profileId && sameAddress(t.url, url))
       : undefined;
   if (existing) return { state: focus ? showTab(state, existing.id, options.now) : state, id: existing.id };
   const own = ownerTabs(state, owner);
-  const tab: BrowserTab = { id: options.id, owner, url, title: url ?? 'New tab', name: null, favicon: null, pinned: false, favoriteId, position: own.length, lastShownAt: focus ? options.now : 0, phone: false, zoom: 1, muted: false, audible: false, seq: options.seq, profileId };
+  const tab: BrowserTab = { id: options.id, owner, url, title: url ?? 'New tab', name: null, favicon: null, pinned: false, favoriteId, position: own.length, lastShownAt: focus ? options.now : 0, phone: false, zoom: 1, muted: false, audible: false, seq: options.seq, profileId, ...(options.agent ? { agent: true } : {}) };
   const tabs = [...state.tabs, tab];
   return { state: { tabs, active: focus || !state.active.has(owner) ? withActive(state.active, owner, tab.id) : state.active }, id: tab.id };
 }
@@ -274,7 +280,7 @@ export function stepTab(state: TabsState, id: string, step: 1 | -1): TabsState {
 export const sameGroup = (a: Pick<BrowserTab, 'pinned'> | undefined, b: Pick<BrowserTab, 'pinned'> | undefined): boolean => !!a && !!b && a.pinned === b.pinned;
 
 /** Changes what a tab shows (its address, title, name, icon, width) without moving it. */
-export function updateTab(state: TabsState, id: string, change: Partial<Pick<BrowserTab, 'url' | 'title' | 'name' | 'favicon' | 'phone' | 'zoom' | 'muted' | 'audible' | 'seq' | 'lastShownAt'>>): TabsState {
+export function updateTab(state: TabsState, id: string, change: Partial<Pick<BrowserTab, 'url' | 'title' | 'name' | 'favicon' | 'phone' | 'zoom' | 'muted' | 'audible' | 'seq' | 'lastShownAt' | 'agent'>>): TabsState {
   let changed = false;
   const tabs = state.tabs.map((t) => {
     if (t.id !== id) return t;
@@ -306,7 +312,7 @@ export function restore(state: TabsState, saved: readonly SavedTab[]): TabsState
 export function switchTabProfile(state: TabsState, id: string, profileId: string | null, options: { id: string; now: number; seq: number }): TabsState {
   const old = state.tabs.find((t) => t.id === id);
   if (!old || old.profileId === profileId) return state;
-  const tab: BrowserTab = { ...old, id: options.id, profileId, audible: false, seq: options.seq, lastShownAt: options.now };
+  const tab: BrowserTab = { ...old, agent: false, id: options.id, profileId, audible: false, seq: options.seq, lastShownAt: options.now };
   const front = state.active.get(old.owner) === id;
   return { tabs: state.tabs.map((t) => (t.id === id ? tab : t)), active: front ? withActive(state.active, old.owner, tab.id) : state.active };
 }

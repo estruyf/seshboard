@@ -64,3 +64,23 @@ export function shotFailureText(place: ShotPlace, errors: readonly string[]): st
   if (other) return `The screenshot failed: ${other.trim()}. ${fallback}`;
   return `The page did not draw a picture just now. Try again in a moment, or bring Seshboard’s window to the front. ${fallback}`;
 }
+
+/** The slice of a page's `WebContents` that `answered` needs. */
+export interface LoadingPage {
+  getURL(): string;
+  isWaitingForResponse(): boolean;
+  isDestroyed(): boolean;
+}
+
+/**
+ * Whether the page has something to draw, waiting up to `ms` for it: one that was dropped to save memory loads again
+ * for its picture, and DevTools gives no picture of a page asked before its site answered, not even later.
+ */
+export async function answered(page: LoadingPage, ms: number): Promise<boolean> {
+  const until = performance.now() + ms;
+  while (!page.isDestroyed() && (!page.getURL() || page.isWaitingForResponse())) {
+    if (performance.now() > until) return false;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return true;
+}

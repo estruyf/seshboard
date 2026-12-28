@@ -18,6 +18,8 @@ const keysToWindow = new Set<number>();
 /** The window took the focus back from a page main clicked in (`keepFocusScript`): what is typed goes there, until someone here uses the page. */
 export const sendKeysToWindow = (contentsId: number): void => void keysToWindow.add(contentsId);
 
+/** Pages over their panel (`setPageOnScreen`), not parked out of sight. */
+const pagesOnScreen = new WeakSet<WebContents>();
 /** Pages of a session's tabs (`markSessionPage`), not the Browser view's: their menu sends to the session's message. Contents ids. */
 const sessionPages = new Set<number>();
 
@@ -95,8 +97,10 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   const pageSession = session.fromPartition(partition);
   guardedSessions.set(partition, pageSession);
   // A few harmless ones are allowed (`pagePermissionAllowed`); the check answers as the request does.
-  pageSession.setPermissionRequestHandler((contents, permission, callback) => callback(pagePermissionAllowed(permission, usedElsewhere.has(contents.id))));
-  pageSession.setPermissionCheckHandler((contents, permission) => pagePermissionAllowed(permission, contents !== null && usedElsewhere.has(contents.id)));
+  // A canvas's page and a sign-in window have no place the window reports (`setPageOnScreen`).
+  const onScreen = (contents: WebContents | null) => isCanvasPartition(partition) || contents?.getType() !== 'webview' || pagesOnScreen.has(contents);
+  pageSession.setPermissionRequestHandler((contents, permission, callback) => callback(pagePermissionAllowed(permission, onScreen(contents), usedElsewhere.has(contents.id))));
+  pageSession.setPermissionCheckHandler((contents, permission) => pagePermissionAllowed(permission, onScreen(contents), contents !== null && usedElsewhere.has(contents.id)));
   pageSession.on('will-download', (event, item, contents) => {
     // Only a page in a window: anything else (a page that is gone) has nobody to tell where the file went.
     const host = contents?.hostWebContents;
@@ -170,6 +174,13 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
     const id = guest.id;
     sessionPages.add(id);
     guest.once('destroyed', () => sessionPages.delete(id));
+  });
+  // Whether a page is over its panel, or parked out of sight.
+  ipcMain.on(IpcChannel.webPreviewOnScreen, (event, contentsId: unknown, onScreen: unknown) => {
+    const guest = event.sender.getType() === 'window' ? guestOf(event.sender, contentsId) : null;
+    if (!guest) return;
+    if (onScreen === true) pagesOnScreen.add(guest);
+    else pagesOnScreen.delete(guest);
   });
   // Pick an element on a session's page, for its message; null when the pick ends without one.
   ipcMain.handle(IpcChannel.webPreviewPickElement, (event, contentsId: unknown) => {

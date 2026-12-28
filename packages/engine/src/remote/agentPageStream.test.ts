@@ -33,6 +33,7 @@ function fakePage() {
   };
   return page;
 }
+const TAKEN = '{"taken":true}\n';
 const picture = (data: string): AgentPageLine => ({ page: { data, url: 'http://localhost:5173/' } });
 
 describe('agentPageStream', () => {
@@ -63,16 +64,55 @@ describe('agentPageStream', () => {
     await tick();
     expect(page.asked).toEqual([0]);
     await read();
+    stream.write(TAKEN);
     await until(() => page.asked.length > 1);
     await read();
     expect(lines.map((l) => 'page' in l && l.page?.data.slice(0, 1))).toEqual(['1', '4']);
 
+    stream.write(TAKEN);
+    await until(() => page.asked.at(-1) === 4);
+    // An answer while it waits for a change doesn't ask twice.
+    const asked = page.asked.length;
+    stream.write(TAKEN);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(page.asked).toHaveLength(asked);
     page.still();
     await tick();
     expect(lines).toHaveLength(2);
     page.show({ stopped: 'No Seshboard window is open there.' });
     await read();
     expect(lines[2]).toEqual({ stopped: 'No Seshboard window is open there.' });
+  });
+
+  it('makes no more pictures than two the reader did not answer yet, however much the way there holds', async () => {
+    let made = 0;
+    const { stream } = agentPageStream(async (after) => (await new Promise((resolve) => setImmediate(resolve)), { at: after + 1, line: picture(`${++made}`) }), () => {});
+    cleanups.push(() => stream.destroy());
+    stream.resume();
+    const aWhile = () => new Promise((resolve) => setTimeout(resolve, 350));
+    await aWhile();
+    expect(made).toBe(2);
+    stream.write(TAKEN.slice(0, 5));
+    await aWhile();
+    expect(made).toBe(2);
+    stream.write(TAKEN.slice(5));
+    await until(() => made === 3);
+    // More answers than lines give no more room.
+    stream.write(TAKEN.repeat(9));
+    await until(() => made === 5);
+    await aWhile();
+    expect(made).toBe(5);
+  });
+
+  it('asks for at most ten a second, however fast the page changes and the reader answers', async () => {
+    let made = 0;
+    const { stream } = agentPageStream(async (after) => (await new Promise((resolve) => setImmediate(resolve)), { at: after + 1, line: picture(`${++made}`) }), () => {});
+    cleanups.push(() => stream.destroy());
+    stream.on('data', () => stream.write(TAKEN));
+    const started = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    expect(made).toBeGreaterThan(2);
+    expect(made).toBeLessThan((Date.now() - started) / 100 + 2);
   });
 
   it('ends when the page may no longer be seen, and at something it doesn’t know, without repeating it', async () => {
@@ -148,16 +188,131 @@ describe('ComputerPages', () => {
     expect(did).toEqual([{ key: 'Enter', shift: false }]);
     expect(() => pages.send('remote:pc:s1', { emit: () => {}, onDispose: () => {} }, { text: 'x' })).toThrow(/Not connected/);
 
+    // It answers each one, so more keep coming than may be under way.
+    for (const n of ['b', 'c', 'd']) {
+      page.show(picture(n));
+      await until(() => JSON.stringify(heard.at(-1)).includes(`"${n}"`));
+    }
+    heard.length = 1;
+
     // Cut off: it starts again with the page as it is then.
     streams[0]!.destroy();
     await until(() => heard.length === 4);
-    expect(heard.slice(1)).toEqual([of({ control: false }), of({ stopped: null }), of(picture('a'))]);
+    expect(heard.slice(1)).toEqual([of({ control: false }), of({ stopped: null }), of(picture('d'))]);
 
     refuse = new RpcError('FORBIDDEN', 'Turned off there');
     streams[1]!.destroy();
     await until(() => JSON.stringify(heard.at(-1)).includes('Turned off there'));
     await new Promise((r) => setTimeout(r, 60));
     expect(opened).toBe(3);
+  });
+
+  /** What a window hears of a stream that says these lines (a string as it is), and how often it was opened in 150 ms. */
+  const hears = async (...lines: unknown[]) => {
+    let opened = 0;
+    const pages = new ComputerPages({
+      retryMs: 20,
+      open: async () => {
+        opened++;
+        const stream = new Duplex({ read() {}, write: (_chunk, _encoding, done) => done() });
+        for (const line of lines) stream.push(`${typeof line === 'string' ? line : JSON.stringify(line)}\n`);
+        return stream;
+      },
+    });
+    cleanups.push(() => pages.stop());
+    const heard: Array<AgentPageLine | { stopped: null }> = [];
+    pages.watch('remote:pc:s1', { emit: (_name, payload) => void heard.push((payload as { line: AgentPageLine }).line), onDispose: () => {} });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    return { heard, opened };
+  };
+
+  it('closes the stream when the window closes, watches again, or stops while it is being opened', async () => {
+    const opened: Duplex[] = [];
+    let ready = Promise.resolve();
+    const pages = new ComputerPages({
+      open: async () => {
+        await ready;
+        const stream = new Duplex({ read() {}, write: (_chunk, _encoding, done) => done() });
+        opened.push(stream);
+        return stream;
+      },
+    });
+    let dispose = () => {};
+    const viewer = { emit: () => {}, onDispose: (fn: () => void) => void (dispose = fn) };
+    const left = () => opened.map((stream) => !stream.destroyed);
+    pages.watch('remote:pc:s1', viewer);
+    await tick();
+    pages.watch('remote:pc:s1', viewer);
+    await tick();
+    expect(left()).toEqual([false, true]);
+    dispose();
+    expect(left()).toEqual([false, false]);
+
+    let open = () => {};
+    ready = new Promise<void>((resolve) => (open = resolve));
+    pages.watch('remote:pc:s1', viewer);
+    pages.detach('remote:pc:s1', viewer);
+    open();
+    await tick();
+    expect(left()).toEqual([false, false, false]);
+  });
+
+  it('shows nothing any more once the window watches no more, also of what came before', async () => {
+    const stream = new Duplex({ read() {}, write: (_chunk, _encoding, done) => done() });
+    const pages = new ComputerPages({ open: async () => stream });
+    const heard: unknown[] = [];
+    const viewer = { emit: (_name: string, payload: unknown) => void heard.push(payload), onDispose: () => {} };
+    pages.watch('remote:pc:s1', viewer);
+    stream.push([picture('a'), picture('b')].map((line) => `${JSON.stringify(line)}\n`).join(''));
+    await until(() => heard.length === 1);
+    pages.detach('remote:pc:s1', viewer);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(heard).toHaveLength(1);
+  });
+
+  it('goes on trying, not all the time, after a no that can change', async () => {
+    let opened = 0;
+    const pages = new ComputerPages({ retryMs: 20, open: () => (opened++, Promise.reject(new RpcError('UNAVAILABLE', 'Not connected'))) });
+    cleanups.push(() => pages.stop());
+    pages.watch('remote:pc:s1', { emit: () => {}, onDispose: () => {} });
+    await new Promise((resolve) => setTimeout(resolve, 110));
+    expect(opened).toBeGreaterThan(1);
+    expect(opened).toBeLessThan(8);
+  });
+
+  it('ends on a line this version can’t read, and says why instead of trying forever', async () => {
+    for (const line of [{ newer: 1 }, 'no JSON', picture('x'.repeat(REMOTE_PAGE_BYTES + 1))]) {
+      expect(await hears(line)).toEqual({ heard: [{ control: false }, { stopped: 'Update Seshboard to see this page live' }], opened: 1 });
+    }
+  });
+
+  it('shows what that computer says on one line, without hidden characters, and no longer than it may be', async () => {
+    const { heard } = await hears({ stopped: 'No\u202e\npage' }, { page: { data: 'a', url: 'http://a/\u202eb' } });
+    expect(heard).toEqual([{ stopped: 'No  page' }, { page: { data: 'a', url: 'http://a/ b' } }]);
+    const said: unknown[] = [];
+    const pages = new ComputerPages({ open: () => Promise.reject(new RpcError('FORBIDDEN', 'x'.repeat(5_000))) });
+    pages.watch('remote:pc:s1', { emit: (_name, payload) => void said.push((payload as { line: { stopped?: string } }).line.stopped?.length), onDispose: () => {} });
+    await until(() => said.length === 2);
+    expect(said).toEqual([undefined, 1_000]);
+  });
+
+  it('answers a picture, and not who has the page', async () => {
+    const answers: string[] = [];
+    const stream = new Duplex({ read() {}, write: (chunk: Buffer, _encoding, done) => (answers.push(chunk.toString()), done()) });
+    const pages = new ComputerPages({ open: async () => stream });
+    cleanups.push(() => pages.stop());
+    const heard: unknown[] = [];
+    pages.watch('remote:pc:s1', { emit: (_name, payload) => void heard.push((payload as { line: unknown }).line), onDispose: () => {} });
+    stream.push([{ control: true }, picture('a')].map((line) => `${JSON.stringify(line)}\n`).join(''));
+    await until(() => answers.length === 1 && heard.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(heard).toEqual([{ control: true }, picture('a')]);
+    expect(answers).toEqual([TAKEN]);
+  });
+
+  it('takes a large picture slower', async () => {
+    const { heard } = await hears(picture('x'.repeat(2_000_000)), picture('b'));
+    expect(heard).toHaveLength(1);
   });
 
   it('gives the window at most twenty pictures a second, however many that computer sends', async () => {

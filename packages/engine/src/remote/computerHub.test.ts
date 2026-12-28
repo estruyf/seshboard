@@ -208,9 +208,9 @@ describe('Other computers', () => {
     b.answerNext(true);
     await a.hub.add(b.pairLink());
     const { computers } = await a.until((s) => s.computers[0]?.access === 'sessions');
-    b.server.each((rpc) => rpc.emit('access.changed', { access: 'full' }));
+    b.server.each((rpc) => rpc.emit('access.changed', { access: 'full', browser: true }));
     await a.until((s) => s.computers[0]?.access === 'full');
-    // Taken back while away; the answer when it is back takes a while.
+    // It can be taken back while away. The answer when it is back takes a while.
     let answer = (_value: unknown) => {};
     b.answerAccess(() => new Promise((resolve) => (answer = resolve)));
     const asked = b.accessAsked();
@@ -219,9 +219,9 @@ describe('Other computers', () => {
     a.hub.retry(computers[0]!.id);
     // Connected, and its ask is there, waiting for the answer.
     await a.until((s) => s.computers[0]?.state === 'connected' && b.accessAsked() > asked);
-    expect(a.hub.status().computers[0]!.access).toBeNull();
-    answer({ access: 'sessions' });
-    await a.until((s) => s.computers[0]?.access === 'sessions');
+    expect(a.hub.status().computers[0]).toMatchObject({ access: null, browser: false });
+    answer({ access: 'full', browser: true });
+    await a.until((s) => s.computers[0]?.access === 'full' && s.computers[0].browser === true);
   });
 
   it('pairs with another computer after Allow there, connects, and passes requests and events on', async () => {
@@ -407,15 +407,17 @@ describe('Other computers', () => {
     expect(away.computers[0]!.access).toBeNull();
   });
 
-  it('lets the terminals that wait try at once when it has Full access, not before (#551)', async () => {
+  it('lets the terminals and pages that wait try at once when it has Full access, not before (#551)', async () => {
     const b = await otherComputer();
     const a = thisComputer();
     const retry = vi.spyOn(a.hub.terminals, 'retry');
+    const pages = vi.spyOn(a.hub.pages, 'retry');
     b.answerAccess(() => ({ access: 'full' }));
     b.answerNext(true);
     await a.hub.add(b.pairLink());
     const { computers } = await a.until((s) => s.computers[0]?.access === 'full');
     expect(retry.mock.calls).toEqual([[computers[0]!.id]]);
+    expect(pages.mock.calls).toEqual(retry.mock.calls);
     b.server.each((rpc) => rpc.emit('access.changed', { access: 'sessions' }));
     await a.until((s) => s.computers[0]?.access === 'sessions');
     expect(retry).toHaveBeenCalledTimes(1);

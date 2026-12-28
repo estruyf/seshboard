@@ -6,6 +6,7 @@ import type { PageNavigation, PickedElement } from '@seshboard/protocol/bridge';
 import { BROWSER_OWNER, nextZoom } from './browserTabs.ts';
 import { crashReloadDelay } from './crashRecovery.ts';
 import { throttled } from '../../lib/throttled.ts';
+import { PARKED, pagePlace } from './pagePlace.ts';
 
 /*
  * The web previews' pages, one `<webview>` per browser tab (`browserTabs.ts`), kept at the end of the window's body
@@ -71,9 +72,6 @@ const ERR_ABORTED = -3;
  */
 const NOTE_MS = 300;
 
-/** Where a page goes while its slot isn't on show: still running, out of sight. */
-// Never larger than the window: Chromium draws only the part in it, so a small one's picture would be cut off (`draw`).
-const PARKED = { left: '-100000px', top: '0px', width: 'min(800px, 100vw)', height: 'min(600px, 100vh)' };
 
 export const usePreviewPages = create<{ pages: ReadonlyMap<string, PageState> }>()(() => ({ pages: new Map() }));
 
@@ -159,6 +157,8 @@ class PreviewPage {
       const id = this.contentsId();
       const owner = this.tab()?.owner;
       if (id && owner && owner !== BROWSER_OWNER) window.seshboard?.markSessionPage(id);
+      // Placed before it had an id: main hears it now.
+      this.tellPlaced();
       // The tab's zoom and mute, on each new document: Chromium keeps zoom per site, the tab keeps its own.
       this.applyTab();
     });
@@ -368,21 +368,32 @@ class PreviewPage {
   placed = false;
   private drawnUntil = 0;
 
-  /** Keeps it drawn for `ms` from now, also while its slot isn't on show. */
+  /** Keeps it drawn for `ms` from now, also while its slot isn't on show; 0 ends that. */
   draw(ms: number) {
-    this.drawnUntil = Date.now() + ms;
+    this.drawnUntil = performance.now() + ms;
     placePages();
+  }
+
+  /** What main knows of `placed`: it refuses full screen to a page out of sight. */
+  private told = false;
+  private tellPlaced() {
+    const id = this.placed === this.told ? null : this.contentsId();
+    if (id === null) return;
+    this.told = this.placed;
+    window.seshboard?.setPageOnScreen(id, this.placed);
   }
 
   /** Over `rect`, or with null out of sight: parked off screen, or in the window but too faint to see (`draw`). */
   place(rect: DOMRect | null) {
     this.placed = rect !== null;
-    const faint = !rect && Date.now() < this.drawnUntil;
+    const { faint, box: next } = pagePlace(rect, performance.now(), this.drawnUntil);
     // An attribute and not a style: `setPointer` has the pointer in the element's style (styles.css).
     if (this.element.hasAttribute('data-web-preview-faint') !== faint) this.element.toggleAttribute('data-web-preview-faint', faint);
-    const next = rect ? { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` } : faint ? { ...PARKED, left: '0px' } : PARKED;
     const style = this.element.style;
     if (style.left !== next.left || style.top !== next.top || style.width !== next.width || style.height !== next.height) Object.assign(style, next);
+    this.tellPlaced();
+    // In full screen a page covers the whole window, also one out of sight: it leaves it as it goes there.
+    if (!rect && document.fullscreenElement === this.element) void document.exitFullscreen().catch(() => {});
   }
 
   /** While the panel is resized: the page would take the pointer as it crosses it. */

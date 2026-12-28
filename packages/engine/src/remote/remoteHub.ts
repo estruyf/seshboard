@@ -144,7 +144,7 @@ import { agentPageStream, type NextAgentPage } from './agentPageStream.ts';
 import { noTerminal, terminalStream, type SharedTerminals } from './terminalStream.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
-import { capDiff, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
+import { capDiff, changedSince, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, thatFit, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
 
 const SETTINGS_KEY = 'remote.settings';
 /** The app's theme, kept so a phone that connects before a window opened gets it too. */
@@ -724,7 +724,10 @@ export class RemoteHub {
 
   /** Each computer once per session it watches, whatever the number of its windows. */
   private watchers(): NonNullable<RemoteStatus['watching']> {
-    const each = new Map([...this.watching.values()].map(({ device, sessionId }) => [`${device.id} ${sessionId}`, { sessionId, name: device.name, ...(this.taken.get(sessionId)?.device.id === device.id ? { control: true as const } : {}) }]));
+    if (!this.watching.size) return [];
+    // As they are called now: a device can get another name while it watches.
+    const names = new Map(this.devices.list().map((d) => [d.id, d.name]));
+    const each = new Map([...this.watching.values()].map(({ device, sessionId }) => [`${device.id} ${sessionId}`, { sessionId, name: names.get(device.id) ?? device.name, ...(this.taken.get(sessionId)?.device.id === device.id ? { control: true as const } : {}) }]));
     return [...each.values()];
   }
 
@@ -1517,7 +1520,7 @@ export class RemoteHub {
   }
 
   /** The agent's page of a session, for a computer that sees those now: checked again for every picture. */
-  private checkAgentPage(device: RemoteDevice, sessionId: string): void {
+  private checkAgentPage(device: { id: string }, sessionId: string): void {
     if (!this.devices.browser(device.id)) throw new RpcError('FORBIDDEN', `${this.server.computerName()} doesn't show this computer the pages its agents open`);
     this.checkSession(sessionId);
   }
@@ -1927,19 +1930,31 @@ export class RemoteHub {
       'transcript.get': async ({ sessionId, before, after, limit }) => {
         this.checkSession(sessionId);
         const page = transcriptPage(await this.options.readTranscript(sessionId), { before, after, limit });
-        return { ...page, messages: toRemote(sessionId, page.messages) };
+        const all = toRemote(sessionId, page.messages);
+        // A page after a message goes on from it, so it keeps its oldest: the rest comes with the next one.
+        const messages = thatFit(all, after !== undefined && !page.reset ? 'oldest' : 'newest');
+        return { ...page, messages, hasMore: page.hasMore || messages.length < all.length };
       },
       'transcript.watch': ({ sessionId }, phone) => {
         this.checkSession(sessionId);
         if (this.watches.has(phone)) unwatch(phone);
         else phone.onDispose(() => unwatch(phone));
-        // What this connection was sent, so a `splice` (which phones and other computers don't know) goes as the whole list.
+        // What this connection was sent: phones and other computers know no `splice`, and a long conversation is too much
+        // to send again for each small change. So a change goes as an `append` from where it starts (a message they have
+        // moves to the new end), and as a `replace` only when one is gone or the change is too long.
         let shown: TranscriptMessage[] = [];
+        let first = true;
         const stop = this.options.watchTranscript(sessionId, (update) => {
           if (update.error) return;
+          const before = shown;
           shown = update.mode === 'replace' ? update.messages : update.mode === 'splice' ? shown.slice(0, update.at ?? 0).concat(update.messages) : shown.concat(update.messages);
-          const mode = update.mode === 'append' ? 'append' : 'replace';
-          phone.emit('transcript.updated', { sessionId, mode, messages: toRemote(sessionId, mode === 'append' ? update.messages : shown) });
+          const added = update.mode === 'append' ? update.messages : first ? null : changedSince(before, shown, update.mode === 'splice' ? update.at : undefined);
+          first = false;
+          if (added?.length === 0) return;
+          const all = toRemote(sessionId, added ?? shown);
+          const messages = thatFit(all, 'newest');
+          const cut = messages.length < all.length;
+          phone.emit('transcript.updated', { sessionId, mode: added && !cut ? 'append' : 'replace', messages, ...(cut ? { hasMore: true } : {}) });
         });
         this.watches.set(phone, { deviceId: device.id, sessionId, stop });
         phone.emit('upNext.changed', { sessionId, queue: this.options.upNext(sessionId) });
@@ -2690,10 +2705,10 @@ export class RemoteHub {
       'access.get': () => ({ access: this.devices.access(device.id), browser: this.devices.browser(device.id) }),
       'browser.picture': async ({ sessionId }) => {
         this.checkAgentPage(device, sessionId);
-        this.log('info', `Remote: ${device.name} looked at the page the agent has open in session ${sessionId}`);
         const picture = await this.options.agentPage(sessionId);
-        // It was taken away while the picture was made.
+        // It can be taken away, or the session leave the list, while the picture is made.
         this.checkAgentPage(device, sessionId);
+        if (picture) this.log('info', `Remote: ${device.name} looked at the page the agent has open in session ${sessionId}`);
         return { picture };
       },
       'servers.list': async ({ sessionId }) => {

@@ -214,7 +214,6 @@ describe('engine over a MessagePort', () => {
 
   it('never reverts what another computer did not see, also right after a look at the changes (#551)', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'seshboard-there-'));
-    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: repo });
     git('init', '-q');
     writeFileSync(join(repo, 'a.txt'), 'one\n');
@@ -225,6 +224,8 @@ describe('engine over a MessagePort', () => {
     const trashScopes: TrashScope[] = [];
     const host = connect({ trashed, trashScopes, remote: testRemote(), path: process.env.PATH, source: () => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: Date.now(), cwd: repo }] }) });
     const mine = connect({ remote: testRemote() });
+    // After both engines closed, which use it: Windows keeps a folder that is in use.
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
     await host.client.call('companion.focus', { sessionId: null, scope: 'all' });
     await until(async () => (await host.client.call('sessions.list', {})).sessions.length === 1, WAIT);
     const { id } = await pairEngines(host, mine);
@@ -3213,8 +3214,12 @@ describe('a session whose folder was removed', () => {
       source,
       browser: async (request) => {
         asked.push(request);
-        // Live: a picture, then the reason there is none.
-        if (typeof request.watch === 'object' && 'after' in request.watch) return request.watch.after ? (await new Promise((r) => setTimeout(r, 20)), { text: 'No Seshboard window is open there.', error: true, frame: 2 }) : { ...answer, frame: 1 };
+        // Live: a picture, then no page, then the reason there is none.
+        if (typeof request.watch === 'object' && 'after' in request.watch) {
+          const frame = Math.min(request.watch.after + 1, 3);
+          if (frame > 1) await new Promise((r) => setTimeout(r, 20));
+          return [{ ...answer, frame }, { text: '', frame }, { text: 'No Seshboard window is open there.', error: true, frame }][frame - 1]!;
+        }
         return answer;
       },
     });
@@ -3239,9 +3244,9 @@ describe('a session whose folder was removed', () => {
     const heard: unknown[] = [];
     mine.client.on('computers.page', (event) => heard.push(event));
     await mine.client.call('computers.watchPage', { computerId, sessionId: SESSION_ID });
-    await until(async () => heard.length === 2, WAIT);
+    await until(async () => heard.length === 3, WAIT);
     const of = (line: unknown) => ({ computerId, sessionId: SESSION_ID, line });
-    expect(heard).toEqual([of({ page: { data: 'anBn', url: 'https://portal.example/apps' } }), of({ stopped: 'No Seshboard window is open there.' })]);
+    expect(heard).toEqual([of({ page: { data: 'anBn', url: 'https://portal.example/apps' } }), of({ page: null }), of({ stopped: 'No Seshboard window is open there.' })]);
     expect((await host.client.call('remote.status', {})).watching).toHaveLength(1);
     // Taken over: what is done here reaches the page there, and someone there can take it back.
     const input = (what: AgentPageInput) => mine.client.call('computers.pageInput', { computerId, sessionId: SESSION_ID, input: what });

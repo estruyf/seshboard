@@ -1,11 +1,16 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { AgentPageLine, RpcError, type AgentPageInput } from '@seshboard/protocol';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
+import { peerLine } from './peerLine.ts';
 import { ENDED, StreamViews, type View, type Viewer } from './streamViews.ts';
-import { readLines } from './terminalStream.ts';
+import { readLines, UnreadableLine } from './terminalStream.ts';
 
 /** The least time between two pictures: a computer that never stops sending can't flood the window, and has to wait itself. */
 const PAUSE_MS = 50;
+/** A large picture waits longer: this many characters each millisecond, about what a terminal there may print. */
+const PACE = 5_000;
+
+const TAKEN = `${JSON.stringify({ taken: true })}\n`;
 
 /**
  * The windows that watch the page an agent on another computer has open there (#551), by the session's
@@ -37,19 +42,29 @@ export class ComputerPages extends StreamViews {
         view.stream = stream;
         for await (const line of readLines(stream)) {
           if (view.closed) return;
-          tell(AgentPageLine.parse(line));
-          await delay(PAUSE_MS, undefined, { ref: false });
+          const parsed = AgentPageLine.safeParse(line);
+          if (!parsed.success) throw new UnreadableLine('A line of the page isn’t one this version reads');
+          const said = parsed.data;
+          if ('stopped' in said) tell({ stopped: peerLine(said.stopped, 1_000) });
+          else if ('control' in said) tell({ control: said.control });
+          else tell({ page: said.page && { ...said.page, url: peerLine(said.page.url, 4_096) } });
+          // Before the pause, which would slow a far computer down: the next line isn't read until after it. Who has the
+          // page comes between the pictures and is not one of them.
+          if (!('control' in said)) stream.write(TAKEN);
+          await delay(Math.max(PAUSE_MS, ('page' in said ? (said.page?.data.length ?? 0) : 0) / PACE), undefined, { ref: false });
         }
       } catch (error) {
-        // Cut off, or a line this version can't read: it starts over below.
-        if (error instanceof RpcError) refused = error;
+        // A line this version can't read (from a newer Seshboard there) would come again after each start: the view ends.
+        if (error instanceof UnreadableLine) refused = new RpcError('UNREADABLE', 'Update Seshboard to see this page live');
+        // Anything else is a cut: it starts over below.
+        else if (error instanceof RpcError) refused = error;
       }
       view.stream?.destroy();
       view.stream = null;
       if (view.closed) return;
       // That computer gave the page back to its agent with the stream.
       tell({ control: false });
-      tell({ stopped: refused?.message ?? null });
+      tell({ stopped: refused && peerLine(refused.message, 1_000) });
       if (refused && ENDED.has(refused.code)) return;
       await this.pause(view);
     }
