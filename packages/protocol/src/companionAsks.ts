@@ -232,6 +232,8 @@ function steeredIn(items: readonly ChatItem[], index: number): boolean {
   // A message: yours, which the companion has not begun on yet, or another one steered in.
   if (last?.as !== 'work' && last?.as !== 'message') return false;
   const at = items[index]!.at;
+  // It asked you something and said nothing more: that ended the turn, so a report after it is about its own thread.
+  if (last.tool && toolOf(last.tool.name) === 'ask_user') return false;
   // Of calls made together, the last one listed isn't always the last one done.
   let from = last.doneAt ?? last.at;
   for (let i = before; from !== null && items[i]?.as === 'work'; i--) from = Math.max(from, items[i]!.doneAt ?? 0);

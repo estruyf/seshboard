@@ -44,6 +44,13 @@ describe('readThreads', () => {
     expect(model(null).threadOf.get('answer')).toBe('ask');
   });
 
+  it('keeps a report in its own thread when your turn ended with a question to you', () => {
+    at = 0;
+    const question: ChatItem = { key: 'w', at: 5, as: 'work', tool: { id: 'w', name: 'mcp__seshboard__ask_user', input: { question: 'Book it?', choices: ['Yes'] }, result: { text: 'Asked.', isError: false } } };
+    const model = read([you('ask'), starts('a', LOGIN), says('on it'), you('Q'), question, { ...report('r1', LOGIN), at: 6 }, { ...says('told'), at: 7 }], [LOGIN]);
+    expect(model.threadOf.get('told')).toBe('ask');
+  });
+
   it('answers you in the chat when a session’s message was steered into your turn, and starts sessions under your message', () => {
     at = 0;
     const work = (key: string): ChatItem => ({ key, at: ++at, as: 'work' });
