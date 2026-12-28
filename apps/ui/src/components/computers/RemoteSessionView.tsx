@@ -3,7 +3,7 @@ import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestr
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
-import { agentName, apiRetryLine, textAfterSend, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
+import { agentName, apiRetryLine, applyUpdate, NO_CONVERSATION, textAfterSend, triggerOriginOf, withEarlier, withNewest, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, modKey, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { draftAfterSend, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
@@ -92,7 +92,8 @@ import { ComputerPrompt } from './ComputerPrompt.tsx';
 import { CompanionCardView } from '../companions/CompanionCardView.tsx';
 import { cardCompanionOf, RemoteCardHandlers, useRemoteCompanionCards, useRemoteCompanionOf } from './RemoteCompanionCards.tsx';
 import { withCompanionCards } from './remoteCardRows.ts';
-import { applyStream, applyUpdate, awayBanner, inBackground, NOT_STREAMING, prependMessages, remoteDisplay, remoteItems, toolsSummary, type RemoteTool, type Streaming } from './computerSessions.ts';
+import { applyStream, awayBanner, inBackground, NOT_STREAMING, remoteDisplay, remoteItems, toolsSummary, type RemoteTool, type Streaming } from './computerSessions.ts';
+import { keepTranscript, keptTranscript } from './keptTranscripts.ts';
 import { RemoteAttachButton, RemoteAttachmentList, useRemoteAttachments } from './RemoteAttachments.tsx';
 import { useRemoteOptions } from './RemoteChips.tsx';
 import { remoteModelChoice, remoteModelLabel, remoteTakesEffort } from './remoteNewSession.ts';
@@ -195,10 +196,16 @@ function useNow(active: boolean): number {
  * (`pane`): dragged by its title, beside local ones and other remote ones.
  */
 export function RemoteSessionView({ client, computer, session, prompts, pane }: { client: RpcClient<Contract>; computer: Computer; session: RemoteSession; prompts: RemotePrompt[]; pane: PaneProps }) {
-  const [messages, setMessages] = useState<RemoteMessage[]>([]);
-  const [hasMore, setHasMore] = useState(false);
+  // What it showed when you left it, at once, until that computer sends it as it is now.
+  const [conversation, setConversation] = useState(() => keptTranscript(computer.id, session.id) ?? NO_CONVERSATION);
+  const { messages, hasMore } = conversation;
   const [error, setError] = useState<string | null>(null);
+  /** That computer sent it: before that, what shows is what this window kept. */
   const [loaded, setLoaded] = useState(false);
+  /** That computer sent it over this connection: only then is its end the session's end, to mark read or to answer. */
+  const [upToDate, setUpToDate] = useState(false);
+  const shown = useRef({ conversation, loaded });
+  shown.current = { conversation, loaded };
   const [streaming, setStreaming] = useState<Streaming>(NOT_STREAMING);
   /** Its Up next and how it stands with its usage limit, kept up to date by the watch below. */
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
@@ -230,16 +237,33 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const rowId = remoteRowId({ computerId: id, sessionId: session.id });
   const handle = paneHandle(pane);
 
+  useEffect(() => () => void (shown.current.loaded && keepTranscript(id, session.id, shown.current.conversation)), [id, session.id]);
+
   useEffect(() => {
+    setUpToDate(false);
     if (!connected) return;
     let current = true;
+    const arrived = () => {
+      setLoaded(true);
+      setUpToDate(true);
+      setError(null);
+    };
+    /** The watch's own start came: a page landing after it was read earlier, and may miss what came since. */
+    let replaced = false;
     setError(null);
     setStreaming(NOT_STREAMING);
     setQueue([]);
     setLimit(null);
     setCatchUp(null);
     const offs = [
-      onComputerEvent(client, id, 'transcript.updated', (update) => update.sessionId === session.id && setMessages((m) => applyUpdate(m, update))),
+      onComputerEvent(client, id, 'transcript.updated', (update) => {
+        if (update.sessionId !== session.id) return;
+        if (update.mode === 'replace') {
+          replaced = true;
+          arrived();
+        }
+        setConversation((c) => applyUpdate(c, update));
+      }),
       onComputerEvent(client, id, 'upNext.changed', (event) => event.sessionId === session.id && setQueue(event.queue)),
       onComputerEvent(client, id, 'midTurnReplies.changed', (event) => event.sessionId === session.id && useMidTurnReplies.getState().set(rowId, event.replies)),
       onComputerEvent(client, id, 'limits.changed', (event) => event.sessionId === session.id && setLimit(event.limit)),
@@ -251,12 +275,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     void callComputer(client, id, 'transcript.get', { sessionId: session.id, limit: PAGE }).then(
       (page) => {
         if (!current) return;
-        atBottom.current = true;
-        setMessages(page.messages);
-        setHasMore(page.hasMore);
-        setLoaded(true);
+        arrived();
+        if (!replaced) setConversation((c) => withNewest(c, page));
       },
-      (e: Error) => current && setError(e.message),
+      (e: Error) => current && !replaced && setError(e.message),
     );
     void callComputer(client, id, 'catchup.get', { sessionId: session.id }).then((r) => current && setCatchUp(r.catchUp), () => {});
     void callComputer(client, id, 'transcript.watch', { sessionId: session.id }).catch(() => {});
@@ -270,9 +292,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // Looking at it reads it, as a session here: after the seconds set in Settings › Projects and sessions when you opened it unread,
   // only while this window is in front, and never just because the connection came back. Read while open, its row
   // keeps its section until you leave it. This computer keeps a turn you sent from here unread until then
-  // (`RemoteReadState`), whatever that computer says.
+  // (`RemoteReadState`), whatever that computer says. What this window kept doesn't count: the new reply isn't in it yet.
   useMarkRead(
-    connected ? client : null,
+    connected && upToDate ? client : null,
     rowId,
     { unread: session.unread, updatedAt: session.updatedAt },
     () => holdRead(rowId),
@@ -291,8 +313,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     if (!first) return;
     await callComputer(client, id, 'transcript.get', { sessionId: session.id, before: first.uuid, limit: PAGE }).then((page) => {
       atBottom.current = false;
-      setMessages((m) => prependMessages(m, page.messages));
-      setHasMore(page.hasMore);
+      setConversation((c) => withEarlier(c, first.uuid, page));
     });
   };
 
@@ -901,7 +922,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // The reply the session waits on you with: its Decision can be answered from here (Highlights in replies).
   const lastSaid = useMemo(() => items.findLast((item) => item.kind === 'text' || item.kind === 'user'), [items]);
   const answerOnThere = useStableCallback((text: string) => callComputer(client, id, 'session.send', { sessionId: session.id, text, mode: 'queue', images: [] }).catch((e: Error) => toast(e.message)));
-  const latestReplyKey = !working && status !== 'needs-you' && prompts.length === 0 && lastSaid?.kind === 'text' ? lastSaid.key : null;
+  // Only once that computer sent the conversation: what this window kept may end in a question answered since.
+  const latestReplyKey = upToDate && !working && status !== 'needs-you' && prompts.length === 0 && lastSaid?.kind === 'text' ? lastSaid.key : null;
   const latestReply = useMemo<LatestReply | null>(() => (latestReplyKey ? { replyKey: latestReplyKey, send: answerOnThere } : null), [latestReplyKey, answerOnThere]);
   const sendSimple = useStableCallback((text: string) => {
     atBottom.current = true;
@@ -1047,8 +1069,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         >
           <div className={`grid ${CHAT_COLUMN} grid-cols-[minmax(0,1fr)] ${simple ? '' : 'gap-3'} pt-3 pb-6`} data-chat-list>
             {error && <Notice tone="error">{error}</Notice>}
-            {!loaded && !error && (
-              <p className="p-8 text-center text-ui text-muted" role="status">
+            {!loaded && !messages.length && !error && (
+              <p data-remote-loading="" className="p-8 text-center text-ui text-muted" role="status">
                 {connected ? 'Loading the conversation…' : `The conversation loads once ${name} is back.`}
               </p>
             )}

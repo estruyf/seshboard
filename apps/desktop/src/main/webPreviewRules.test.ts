@@ -241,8 +241,13 @@ describe('keys in a page, as T3 Code splits them', () => {
 
 describe('pagePermissionAllowed', () => {
   it("allows a site's copy buttons, fullscreen and pointer lock, and refuses the rest", () => {
-    for (const ok of ['clipboard-sanitized-write', 'fullscreen', 'pointerLock', 'loopback-network']) expect(pagePermissionAllowed(ok)).toBe(true);
-    for (const no of ['geolocation', 'media', 'notifications', 'clipboard-read', 'openExternal', 'local-fonts']) expect(pagePermissionAllowed(no)).toBe(false);
+    for (const ok of ['clipboard-sanitized-write', 'fullscreen', 'pointerLock', 'loopback-network']) expect(pagePermissionAllowed(ok, true)).toBe(true);
+    for (const no of ['geolocation', 'media', 'notifications', 'clipboard-read', 'openExternal', 'local-fonts']) expect(pagePermissionAllowed(no, true)).toBe(false);
+  });
+
+  it('refuses only fullscreen to a page out of sight, which would cover the window', () => {
+    for (const ok of ['clipboard-sanitized-write', 'pointerLock', 'loopback-network']) expect(pagePermissionAllowed(ok, false)).toBe(true);
+    expect(pagePermissionAllowed('fullscreen', false)).toBe(false);
   });
 });
 
