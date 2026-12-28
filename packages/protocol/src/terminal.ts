@@ -4,6 +4,9 @@ import { z } from 'zod';
 export const TerminalKind = z.enum(['shell', 'claude', 'action']);
 export type TerminalKind = z.infer<typeof TerminalKind>;
 
+/** How large a terminal may be shown. */
+export const TERMINAL_SIZE = { cols: z.number().int().min(2).max(1000), rows: z.number().int().min(1).max(500) };
+
 export const TerminalInfo = z.object({
   id: z.string(),
   /** The session this terminal belongs to (panels are per session); null for the window's own terminal, outside sessions. */

@@ -50,6 +50,8 @@ async function otherComputer(name = 'Studio Mac', more: Record<string, unknown> 
     computerName: () => name,
     origins: () => [APP_ORIGIN, REMOTE_DESKTOP_ORIGIN],
     log: () => {},
+    // With `terminals.list` in `more`: a Seshboard that has streams and terminals (#551).
+    ...(more['terminals.list'] ? { onStream: async () => Promise.reject(new RpcError('UNAVAILABLE', 'No streams in this test')) } : {}),
     handlers: (device) =>
       ({
         'sessions.list': () => ({ sessions: [], prompts: [{ requestId: 'r1', sessionId: 's1', toolName: 'Bash', input: { command: device.name }, title: null, description: null, alwaysLabel: null, createdAt: 1 }] }),
@@ -397,6 +399,32 @@ describe('Other computers', () => {
     b.server.stop();
     const away = await a.until((s) => s.computers[0]?.state !== 'connected');
     expect(away.computers[0]!.access).toBeNull();
+  });
+
+  it('asks an older Seshboard there for its terminals never, and passes on only terminal lists it can read (#551)', async () => {
+    const older = await otherComputer();
+    const a = thisComputer();
+    older.answerNext(true);
+    await a.hub.add(older.pairLink());
+    const { computers } = await a.until((s) => s.computers[0]?.state === 'connected');
+    await expect(a.hub.listTerminals(computers[0]!.id)).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'Update Seshboard on Studio Mac to use its terminals here' });
+    // A window that shows one of its terminals isn't left trying again for good.
+    await expect(a.hub.terminals.attach(`remote:${computers[0]!.id}:t1`, { emit: (() => {}) as never, onDispose: () => {} })).rejects.toMatchObject({ code: 'UNREADABLE', message: 'Update Seshboard on Studio Mac to use its terminals here' });
+
+    let answer: unknown = { terminals: 'garbage' };
+    const newer = await otherComputer('Mac mini', { 'terminals.list': () => answer });
+    const b = thisComputer();
+    newer.answerNext(true);
+    await b.hub.add(newer.pairLink());
+    const id = (await b.until((s) => s.computers[0]?.state === 'connected')).computers[0]!.id;
+    // Its own server checks what it sends, so only a changed Seshboard there sends this: as if from one.
+    const { link } = (b.hub as unknown as { links: Map<string, { link: { call: (method: string, params: unknown) => Promise<unknown> } }> }).links.get(id)!;
+    const call = link.call.bind(link);
+    link.call = async (method, params) => (method === 'terminals.list' ? answer : call(method, params));
+    await expect(b.hub.listTerminals(id)).rejects.toMatchObject({ code: 'UNREADABLE' });
+    link.call = call;
+    answer = { terminals: [{ id: 't1', sessionId: 's1', kind: 'shell', title: 'zsh', cwd: '/', pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: 1, urls: [] }] };
+    expect((await b.hub.listTerminals(id)).map((t) => t.id)).toEqual([`remote:${id}:t1`]);
   });
 
   it('says to update a computer without dev servers (#551)', async () => {

@@ -4,6 +4,7 @@ import {
   REMOTE_FEATURE_ACCESS,
   REMOTE_FEATURE_SEND_REOPENS,
   REMOTE_FEATURE_SERVERS,
+  REMOTE_FEATURE_TERMINALS,
   REMOTE_FEATURE_SET_MINE,
   REMOTE_FEATURE_AGENTS_PEER,
   fromBase64Url,
@@ -20,6 +21,7 @@ import {
   type ForwardedServer,
   type RemoteStreamRequest,
   type SessionServer,
+  type TerminalInfo,
   type ComputerColor,
   type ComputerNotify,
   type RemoteSession,
@@ -28,12 +30,17 @@ import {
   type ComputerMethod,
   type ComputerPairing,
   type ComputersStatus,
+  type MethodName,
+  type ParamsOf,
+  type RemoteContract,
+  type ResultOf,
   type KeyPair,
   unreadableLine,
   COMPUTER_NAME_MAX,
 } from '@seshboard/protocol';
 import { checkEvent, checkResult, checkServers, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
+import { ComputerTerminals, terminalHere, terminalsHere } from './computerTerminals.ts';
 import { peerLine } from './peerLine.ts';
 import { PortForwards } from './portForwards.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
@@ -101,6 +108,15 @@ export class ComputerHub {
     nameOf: (id) => this.nameOf(id),
     ownPort: () => this.options.remotePort?.() ?? null,
   });
+  /** The windows' views of terminals there (#551). */
+  readonly terminals = new ComputerTerminals({
+    open: async (id, request) => {
+      const link = this.linkOf(id);
+      // An older Seshboard there would refuse each try alike: the view ends with the reason instead of trying again.
+      if (link.current.kind === 'connected' && !link.current.features.includes(REMOTE_FEATURE_TERMINALS)) throw new RpcError('UNREADABLE', `Update Seshboard on ${this.nameOf(id)} to use its terminals here`);
+      return link.openStream(request);
+    },
+  });
 
   constructor(private readonly options: ComputerHubOptions) {
     this.store = new ComputerStore(options.db, options.now);
@@ -123,6 +139,7 @@ export class ComputerHub {
     this.stopped = true;
     this.pairingAbort?.abort();
     this.forwards.stop();
+    this.terminals.stop();
     for (const { link } of this.links.values()) link.stop();
     this.links.clear();
   }
@@ -225,6 +242,8 @@ export class ComputerHub {
     this.links.get(id)?.link.stop();
     this.links.delete(id);
     this.forwards.end(id);
+    this.terminals.end(id);
+    this.noTerminals(id);
     this.agentAccess.remove('out', id);
     this.startAllows.forget(id);
     this.readState.forget(id);
@@ -294,12 +313,49 @@ export class ComputerHub {
   }
 
   private async sessionServers(id: string, sessionId: string): Promise<SessionServer[]> {
-    const link = this.linkOf(id);
-    const { current } = link;
-    if (current.kind === 'connected' && !current.features.includes(REMOTE_FEATURE_SERVERS)) throw new RpcError('UNAVAILABLE', `Update Seshboard on ${this.nameOf(id)} to open its dev servers here`);
-    const servers = checkServers(await link.call('servers.list', { sessionId }));
+    const servers = checkServers(await this.askUnread(id, 'servers.list', { sessionId }, REMOTE_FEATURE_SERVERS, 'open its dev servers here'));
     if (!servers) throw new RpcError('UNREADABLE', unreadableLine(this.nameOf(id), null));
     return servers;
+  }
+
+  /** The terminals of its sessions, with the ids this computer's windows use. For a person's window only, as everything below. */
+  async listTerminals(id: string): Promise<TerminalInfo[]> {
+    return terminalsHere(id, (await this.askTerminals(id, 'terminals.list', {})).terminals);
+  }
+
+  async openTerminal(id: string, sessionId: string, cols: number, rows: number): Promise<TerminalInfo> {
+    return terminalHere(id, await this.askTerminals(id, 'terminals.open', { sessionId, cols, rows }));
+  }
+
+  async restartTerminal(id: string, terminalId: string): Promise<TerminalInfo> {
+    return terminalHere(id, await this.askTerminals(id, 'terminals.restart', { id: terminalId }));
+  }
+
+  async endTerminal(id: string, terminalId: string, how: 'stop' | 'close'): Promise<void> {
+    await this.askTerminals(id, `terminals.${how}`, { id: terminalId });
+  }
+
+  private askTerminals<M extends 'terminals.list' | 'terminals.open' | 'terminals.restart' | 'terminals.stop' | 'terminals.close'>(id: string, method: M, params: ParamsOf<RemoteContract, M>): Promise<ResultOf<RemoteContract, M>> {
+    return this.ask(id, method, params, REMOTE_FEATURE_TERMINALS, 'use its terminals here');
+  }
+
+  /** A request the windows have no `computers.call` for, its answer checked. `to`: what an older Seshboard there has to be updated for. */
+  private async ask<M extends MethodName<RemoteContract>>(id: string, method: M, params: ParamsOf<RemoteContract, M>, feature: string, to: string): Promise<ResultOf<RemoteContract, M>> {
+    const parsed = remoteContract.requests[method].result.safeParse(await this.askUnread(id, method, params, feature, to));
+    if (!parsed.success) throw new RpcError('UNREADABLE', unreadableLine(this.nameOf(id), null));
+    return parsed.data as ResultOf<RemoteContract, M>;
+  }
+
+  private async askUnread<M extends MethodName<RemoteContract>>(id: string, method: M, params: ParamsOf<RemoteContract, M>, feature: string, to: string): Promise<unknown> {
+    const link = this.linkOf(id);
+    const { current } = link;
+    if (current.kind === 'connected' && !current.features.includes(feature)) throw new RpcError('UNAVAILABLE', `Update Seshboard on ${this.nameOf(id)} to ${to}`);
+    return link.call(method, params);
+  }
+
+  /** Its terminals are out of reach (Full access gone, or forgotten), and it no longer sends their list: the windows hear it from here. */
+  private noTerminals(id: string): void {
+    this.options.onEvent({ computerId: id, name: 'terminals.changed', payload: { terminals: [] } });
   }
 
   private linkOf(id: string): ComputerLink {
@@ -434,9 +490,12 @@ export class ComputerHub {
           }
           if (name === 'access.changed') {
             entry.access = (value as { access: ComputerAccess }).access;
-            // Newer than any answer to an \`access.get\` still on its way (\`readAccess\`).
+            // Newer than any answer to an `access.get` still on its way (`readAccess`).
             entry.accessChanges++;
-            if (entry.access !== 'full') this.forwards.end(computer.id);
+            if (entry.access !== 'full') {
+              this.forwards.end(computer.id);
+              this.noTerminals(computer.id);
+            }
             this.changed();
           }
           if (name === 'session.idChanged') {

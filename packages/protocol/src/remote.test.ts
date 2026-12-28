@@ -110,6 +110,11 @@ describe('the remote contracts', () => {
       'sessions.archived',
       'sessions.find',
       'sessions.list',
+      'terminals.close',
+      'terminals.list',
+      'terminals.open',
+      'terminals.restart',
+      'terminals.stop',
       'theme.get',
       'transcript.get',
       'transcript.unwatch',
@@ -120,8 +125,14 @@ describe('the remote contracts', () => {
       'usage.windowCosts',
     ]);
     expect(Object.keys(remoteContract.events).sort()).toEqual(['access.changed', 'app.icon', 'app.update.changed', 'automation.changed', 'catchup.changed', 'companion.asks',
-      'companion.cards', 'companion.relays', 'companion.seen', 'limits.changed', 'midTurnReplies.changed', 'projects.cloneProgress', 'session.ask', 'session.idChanged', 'session.stream', 'sessions.changed', 'theme.changed', 'transcript.updated', 'upNext.changed', 'usage.changed']);
+      'companion.cards', 'companion.relays', 'companion.seen', 'limits.changed', 'midTurnReplies.changed', 'projects.cloneProgress', 'session.ask', 'session.idChanged', 'session.stream', 'sessions.changed', 'terminals.changed', 'theme.changed', 'transcript.updated', 'upNext.changed', 'usage.changed']);
     expect(Object.keys(remotePairContract.requests)).toEqual(['pair.request']);
+  });
+
+  it('read a terminal of a kind a newer Seshboard has as a shell, so the rest still shows (#551)', () => {
+    const terminal = { id: 't', sessionId: 's', kind: 'notebook', title: 'zsh', cwd: '/', pid: 1, cols: 80, rows: 24, exitCode: null, startedAt: 1, urls: [] };
+    expect(remoteContract.requests['terminals.list'].result.parse({ terminals: [terminal] }).terminals[0]!.kind).toBe('shell');
+    expect(remoteContract.events['terminals.changed'].parse({ terminals: [{ ...terminal, kind: 'claude' }] }).terminals[0]!.kind).toBe('claude');
   });
 
   it('never let a window or an agent call a computer’s dev servers directly: only `computers.forward` does (#551)', () => {
