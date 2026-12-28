@@ -1279,6 +1279,7 @@ export class RemoteHub {
     for (const watch of this.watches.values()) watch.stop();
     this.watches.clear();
     this.visible.clear();
+    for (const { saw, device } of this.watching.values()) if (saw) this.devices.sawPage(device.id);
     this.watching.clear();
     for (const [sessionId, by] of this.taken) this.letGo(sessionId, by);
     this.taken.clear();
