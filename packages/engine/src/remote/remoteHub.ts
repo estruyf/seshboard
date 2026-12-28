@@ -1432,6 +1432,12 @@ export class RemoteHub {
     this.accessChanged(deviceId);
   }
 
+  /** The agent's page of a session, for a computer that sees those now: checked again for every picture. */
+  private checkAgentPage(device: { id: string }, sessionId: string): void {
+    if (!this.devices.browser(device.id)) throw new RpcError('FORBIDDEN', `${this.server.computerName()} doesn't show this computer the pages its agents open`);
+    this.checkSession(sessionId);
+  }
+
   private accessChanged(deviceId: string): void {
     const now = { access: this.devices.access(deviceId), browser: this.devices.browser(deviceId) };
     this.server.each((rpc, id) => id === deviceId && rpc.emit('access.changed', now));
@@ -2565,12 +2571,11 @@ export class RemoteHub {
       },
       'access.get': () => ({ access: this.devices.access(device.id), browser: this.devices.browser(device.id) }),
       'browser.picture': async ({ sessionId }) => {
-        if (!this.devices.browser(device.id)) throw new RpcError('FORBIDDEN', `${this.server.computerName()} doesn't show this computer the pages its agents open`);
-        this.checkSession(sessionId);
-        this.log('info', `Remote: ${device.name} looked at the page the agent has open in session ${sessionId}`);
+        this.checkAgentPage(device, sessionId);
         const picture = await this.options.agentPage(sessionId);
-        // It was taken away while the picture was made.
-        if (!this.devices.browser(device.id)) throw new RpcError('FORBIDDEN', `${this.server.computerName()} doesn't show this computer the pages its agents open`);
+        // It can be taken away, or the session leave the list, while the picture is made.
+        this.checkAgentPage(device, sessionId);
+        if (picture) this.log('info', `Remote: ${device.name} looked at the page the agent has open in session ${sessionId}`);
         return { picture };
       },
       'servers.list': async ({ sessionId }) => {

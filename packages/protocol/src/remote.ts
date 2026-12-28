@@ -1367,9 +1367,9 @@ export const remoteContract = {
     /**
      * A picture of the page the session's agent has open now (#551), for a computer that was given that apart from Full
      * access; FORBIDDEN for anyone else. Only the tab the agent opened itself, never one of yours: null when it has none.
-     * `url` is without its query and hash, which can hold a sign-in. With `REMOTE_FEATURE_AGENT_BROWSER`.
+     * `url` is without its user, password, query and hash, which can hold a sign-in. With `REMOTE_FEATURE_AGENT_BROWSER`.
      */
-    'browser.picture': { params: z.object({ sessionId: SessionId }), result: z.object({ picture: z.object({ data: z.string(), mimeType: z.literal('image/jpeg'), url: z.string() }).nullable() }) },
+    'browser.picture': { params: z.object({ sessionId: SessionId }), result: z.object({ picture: z.object({ data: z.string(), mimeType: z.literal('image/jpeg'), url: z.string().max(2_000) }).nullable() }) },
     /** The dev servers a session runs now (#551), for a computer with Full access; FORBIDDEN for anyone else. With `REMOTE_FEATURE_SERVERS`. */
     'servers.list': { params: z.object({ sessionId: SessionId }), result: z.object({ servers: z.array(SessionServer) }) },
     /**

@@ -126,7 +126,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; filesRead?: () => void; gitAsked?: (method: string) => unknown; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; filesRead?: () => void; gitAsked?: (method: string) => unknown; agentPageAsked?: () => unknown; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -370,6 +370,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
     agentPage: async (sessionId) => {
       calls.push(`agentPage ${sessionId}`);
+      if (options.agentPageAsked?.() === null) return null;
       return { data: 'anBn', mimeType: 'image/jpeg', url: 'https://portal.example/apps' };
     },
     git: (async (method: string, sessionId: string, params: object) => {
@@ -999,7 +1000,9 @@ describe('Remote hub', () => {
   });
 
   it('shows the page an agent has open only to a computer you turned it on for, under Full access (#551)', async () => {
-    const { hub, port, on, calls } = await setup();
+    const archived = new Set<string>();
+    let agentPageAsked: () => unknown = () => {};
+    const { hub, port, on, calls, db, dir: logs } = await setup({ archived, agentPageAsked: () => agentPageAsked() });
     await on();
     const { here, id, device } = await pairComputerHere(hub, port, () => {});
     const { remote } = await pair(hub, port);
@@ -1014,6 +1017,8 @@ describe('Remote hub', () => {
     await expect(look()).rejects.toMatchObject(refused);
     hub.setBrowser(device, true);
     const phone = hub.status().devices.find((d) => d.id !== device)!.id;
+    // Also when its row says so.
+    db.prepare("UPDATE remote_devices SET access = 'full', browser = 1 WHERE id = ?").run(phone);
     expect(() => hub.setBrowser(phone, true)).toThrow(/Only a computer/);
     await expect(remote.call('browser.picture', { sessionId: SESSION })).rejects.toMatchObject(refused);
     await expect(here.callForAgent(id, 'browser.picture', { sessionId: SESSION })).rejects.toMatchObject(refused);
@@ -1022,6 +1027,18 @@ describe('Remote hub', () => {
 
     await until(() => here.status().computers[0]?.browser === true);
     expect(await look()).toEqual({ picture: { data: 'anBn', mimeType: 'image/jpeg', url: 'https://portal.example/apps' } });
+    // Nothing leaves when it is taken away, or the session leaves the list, while the picture is made.
+    agentPageAsked = () => hub.setBrowser(device, false);
+    await expect(look()).rejects.toMatchObject(refused);
+    hub.setBrowser(device, true);
+    agentPageAsked = () => archived.add(SESSION);
+    await expect(look()).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    archived.clear();
+    agentPageAsked = () => null;
+    expect(await look()).toEqual({ picture: null });
+    // The log has the one look that showed something.
+    expect(readFileSync(join(logs, 'remote.log'), 'utf8').match(/looked at the page the agent has open in session/g)).toHaveLength(1);
+    expect(readFileSync(join(logs, 'remote.log'), 'utf8')).toMatch(/can now see the pages agents open here[^]*can no longer see the pages agents open here/);
     // Back to Sessions takes it away, and Full access again doesn't bring it back.
     hub.setAccess(device, 'sessions');
     hub.setAccess(device, 'full');

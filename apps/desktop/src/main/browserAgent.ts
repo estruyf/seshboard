@@ -224,7 +224,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
    * without an open page, or why there is none, in words for them. Nothing opens or moves on this screen.
    */
   const watch = async (sessionId: string): Promise<BrowserToolResult> => {
-    if (!deps.enabled()) return fail('The browser is off there.');
+    if (!deps.enabled()) return fail('Agents may not use the browser there now.');
     const win = deps.windowFor(sessionId);
     if (!win || win.isDestroyed()) return fail('No Seshboard window is open there.');
     drawnWindows.keepAwake(win.webContents);
@@ -235,7 +235,11 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     if (!page) return fail('The page did not load there.');
     // One that was dropped to save memory loads again first.
     if (page.isLoading()) await Promise.race([settled(page, null), wait(SHOT_MS)]);
+    // Its window or tab can close meanwhile.
+    if (win.isDestroyed() || page.isDestroyed()) return fail('The page closed there.');
+    if (!page.getURL()) return fail('The page still loads there. Try again in a moment.');
     const shot = await picture(win, page, found.onScreen ?? null);
+    if (page.isDestroyed()) return fail('The page closed there.');
     if ('errors' in shot) return fail('The page did not draw a picture. Its window can be minimized, or that computer locked.');
     return { text: '', image: shot, url: addressOf(page) };
   };
