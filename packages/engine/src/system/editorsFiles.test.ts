@@ -182,6 +182,7 @@ describe('file search', () => {
     git(dir, 'checkout', '-q', 'main');
     commit('three');
     expect(() => git(dir, 'merge', 'other')).toThrow();
+    expect(git(dir, 'ls-files', '--unmerged').toString()).toContain('a.ts');
     mkdirSync(join(dir, 'inner'));
     git(join(dir, 'inner'), 'init', '-q');
     writeFileSync(join(dir, 'inner', 'b.ts'), '');

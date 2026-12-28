@@ -291,6 +291,7 @@ import { continueInEditor, detectEditors, openInEditor } from './system/editors.
 import { CompanionHub } from './companion/companionHub.ts';
 import { companionSessions, companionStatus } from './companion/companionSessions.ts';
 import { remoteAutomation } from './remote/remoteAutomation.ts';
+import { inCheckout } from './remote/projectFiles.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
 import { agentStarterId, deviceAssignee, deviceStarter } from './remote/sessionOrigins.ts';
 import { AgentAccess } from './remote/agentAccess.ts';
@@ -5236,7 +5237,7 @@ export function createEngine(options: EngineOptions): Engine {
       stage: async (cwd, paths, staged) => void (await callRpc!('git.stage', { cwd, paths, staged })),
       revert: async (cwd, paths) => void (await callRpc!('git.revert', { cwd, paths })),
       files: {
-        list: (folder, fresh) => files.listShared(folder, { checkout: resolver.resolve(folder).gitDir !== null, fresh }),
+        list: async (folder, fresh) => files.listShared(folder, { checkout: await inCheckout(folder), fresh }),
         grep: (folder, query, searchId, skip) => searchIn(folder, { ...query, limit: REMOTE_GREP_LIMIT }, searchId, skip),
       },
       commit: async (sessionId, message, staged) => {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { canSymlink } from '../util/canSymlink.ts';
-import { fitAnswer, projectFiles, sharedMatches, sharedRoot } from './projectFiles.ts';
+import { fitAnswer, inCheckout, projectFiles, sharedMatches, sharedRoot } from './projectFiles.ts';
 
 const cleanups: string[] = [];
 afterEach(() => {
@@ -149,6 +149,15 @@ describe('browsing a folder', () => {
     expect(await sharedRoot(home, home)).toBeNull();
     expect(await sharedRoot(dirname(home), home)).toBeNull();
     expect(await sharedRoot(null, home)).toBeNull();
+  });
+
+  it('knows a folder in a checkout, also when git can’t read that checkout', async () => {
+    const dir = tempDir();
+    mkdirSync(join(dir, 'src'));
+    expect(await inCheckout(join(dir, 'src'))).toBe(false);
+    writeFileSync(join(dir, '.git'), 'not what git writes');
+    expect(await inCheckout(join(dir, 'src'))).toBe(true);
+    expect(await inCheckout(dir)).toBe(true);
   });
 
   it('sends as many items as fit in one answer, and says when it cut', () => {

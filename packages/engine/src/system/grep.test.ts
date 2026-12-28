@@ -121,6 +121,7 @@ describe('the pieces', () => {
     expect(expandGlob('*.ts')).toEqual(['**/*.ts', '**/*.ts/**']);
     expect(expandGlob('src/')).toEqual(['**/src', '**/src/**']);
     expect(expandGlob('/src')).toEqual(['src', 'src/**']);
+    expect(expandGlob('//src')).toEqual(['src', 'src/**']);
     expect(expandGlob('src/**')).toEqual(['src/**']);
     expect(globRegExp('**/*.ts').test('a/b/c.ts')).toBe(true);
     expect(globRegExp('**/*.ts').test('c.ts')).toBe(true);

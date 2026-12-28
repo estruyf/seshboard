@@ -129,7 +129,11 @@ export class FileIndex {
   async listShared(cwd: string, options: { checkout: boolean; fresh: boolean }): Promise<{ files: string[]; truncated: boolean }> {
     if (options.fresh) this.cache.delete(cwd);
     const { files, walked } = await this.read(cwd);
-    if (walked && options.checkout) throw new RpcError('UNAVAILABLE', 'Git could not list the files of this folder. Try again in a moment.');
+    if (walked && options.checkout) {
+      // Not kept: the next one asks git again.
+      this.cache.delete(cwd);
+      throw new RpcError('UNAVAILABLE', 'Git could not list the files of this folder. Try again in a moment.');
+    }
     return shownFiles(files);
   }
 

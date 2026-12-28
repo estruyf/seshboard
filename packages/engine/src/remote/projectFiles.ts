@@ -82,6 +82,9 @@ function repositories(): (path: string) => Promise<string | null> {
   return (path) => above(dirname(path));
 }
 
+/** Whether git has a say in what a folder lists: a `.git` in it or above it, also one git can't read. */
+export const inCheckout = async (folder: string): Promise<boolean> => (await repositories()(join(await realpath(folder), 'file'))) !== null;
+
 /** The ones of `files` (real paths inside `root`) that git ignores, or can't tell about. */
 async function ignored(files: readonly string[], root: string): Promise<Set<string>> {
   const repositoryOf = repositories();

@@ -1173,15 +1173,22 @@ describe('Remote hub', () => {
     expect(calls).toContain(`files.grep ${device}:w`);
     // Asked for by name, it is as if it weren't there.
     expect(await here.call(id, 'files.grep', { sessionId: SESSION, query: 'token', include: '.env', searchId: 'w' })).toEqual({ matches: [], files: 0, truncated: false });
-    for (const globs of [{ include: '../**' }, { exclude: 'src\\..\\..' }]) await expect(here.call(id, 'files.grep', { sessionId: SESSION, query: 'token', ...globs, searchId: 'w' })).rejects.toMatchObject({ code: 'INVALID_QUERY' });
+    for (const globs of [{ include: '../**' }, { exclude: 'src\\..\\..' }, { include: 'C:/Users/**' }, { exclude: '/c:\\Users' }]) await expect(here.call(id, 'files.grep', { sessionId: SESSION, query: 'token', ...globs, searchId: 'w' })).rejects.toMatchObject({ code: 'INVALID_QUERY' });
+
+    // From a `/` is from the session's folder, however many there are.
+    expect(await here.call(id, 'files.grep', { sessionId: SESSION, query: 'token', include: '//src/**', exclude: '//etc/passwd', searchId: 'w' })).toMatchObject({ files: 1, truncated: false });
 
     // A list is read again each time: what a turn just made is in it, and Quick open finds it from then on.
     write('src/new-token.ts', '');
     expect(await here.call(id, 'files.list', { sessionId: SESSION })).toMatchObject({ files: ['.gitignore', 'notes.txt', 'src/new-token.ts', 'src/token.ts'] });
     expect(await here.call(id, 'files.search', { sessionId: SESSION, query: 'new-token' })).toEqual({ files: ['src/new-token.ts'] });
     // Without git nobody knows what is ignored: no list then.
+    const gitIndex = readFileSync(join(folder, '.git', 'index'));
     writeFileSync(join(folder, '.git', 'index'), 'broken');
     for (const [method, params] of asks().slice(0, 2)) await expect(here.call(id, method, params)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    // And once git can again, neither waits.
+    writeFileSync(join(folder, '.git', 'index'), gitIndex);
+    expect(await here.call(id, 'files.search', { sessionId: SESSION, query: 'new-token' })).toEqual({ files: ['src/new-token.ts'] });
   });
 
   it('names nothing in a folder that is not shared, and cuts a list that does not fit in one answer (#551)', async () => {

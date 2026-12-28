@@ -2254,7 +2254,7 @@ export class RemoteHub {
       'files.search': async ({ sessionId, query, limit }) => ({ files: bestMatches((await this.browsedFiles(device, sessionId, false)).files, query, limit) }),
       'files.grep': ({ sessionId, searchId, ...query }) =>
         this.browse(device, sessionId, async (folder) => {
-          if (leavesFolder(query.include) || leavesFolder(query.exclude)) throw new RpcError('INVALID_QUERY', 'Include and Leave out take paths in this folder, without ..');
+          if (leavesFolder(query.include) || leavesFolder(query.exclude)) throw new RpcError('INVALID_QUERY', 'Include and Leave out take paths in this folder, without .. or a drive');
           return sharedMatches(await this.options.files.grep(folder, query, `${device.id}:${searchId}`, usuallySecret), folder);
         }),
       'push.key': () => ({ publicKey: this.vapid().publicKey }),

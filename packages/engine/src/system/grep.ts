@@ -69,16 +69,17 @@ export function splitGlobs(list: string): string[] {
     .filter(Boolean);
 }
 
-/** Whether a list of globs has one that goes up (`../other/**`), out of the folder that is searched. */
-export const leavesFolder = (list: string): boolean => splitGlobs(list).some((glob) => glob.split('/').includes('..'));
+/** Whether a list of globs has one out of the folder that is searched: up (`../other/**`), or from a drive (`C:/other`), which git takes as a full path. */
+export const leavesFolder = (list: string): boolean => splitGlobs(list).some((glob) => glob.split('/').includes('..') || /^\/*[a-z]:/i.test(glob));
 
 /**
  * What a glob the person typed means, as globs from the folder's root: one without a `/` matches at any depth
  * (`*.ts`, `README.md`), and each also matches as a folder (`src` and `src/` take everything in it).
+ * Every `/` in front goes: git takes what is left after one as a full path on the computer.
  */
 export function expandGlob(glob: string): string[] {
   const trimmed = glob.replace(/\/+$/, '');
-  const rooted = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed.includes('/') ? trimmed : `**/${trimmed}`;
+  const rooted = trimmed.startsWith('/') ? trimmed.replace(/^\/+/, '') : trimmed.includes('/') ? trimmed : `**/${trimmed}`;
   return rooted.endsWith('/**') ? [rooted] : [rooted, `${rooted}/**`];
 }
 
