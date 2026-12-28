@@ -209,6 +209,7 @@ export class RemoteServer {
 
   constructor(private readonly options: RemoteServerOptions) {
     this.backoff = options.backoff ?? new Backoff();
+    options.devices.connected = (id) => [...this.connections.values()].some((connection) => connection.deviceId === id);
   }
 
   private computerName(): string {
@@ -236,13 +237,14 @@ export class RemoteServer {
   stop(): void {
     for (const socket of [...this.connections.keys(), ...this.pending]) socket.terminate();
     this.pending.clear();
-    const had = this.connections.size > 0;
+    const had = this.list();
     for (const connection of this.connections.values()) connection.rpc.dispose();
     this.connections.clear();
     this.server?.close();
     this.server?.closeAllConnections();
     this.server = null;
-    if (had) this.connectionsChanged();
+    for (const { deviceId } of had) this.options.devices.touch(deviceId);
+    if (had.length) this.connectionsChanged();
   }
 
   get listening(): boolean {
@@ -435,6 +437,8 @@ export class RemoteServer {
       const connection = this.connections.get(ws);
       if (!connection) return;
       this.connections.delete(ws);
+      // Before anything reads the list: it was in use until now.
+      this.options.devices.touch(connection.deviceId);
       this.options.log('info', `Remote: ${connection.name} disconnected (${code}) after ${Math.round((Date.now() - connection.since) / 1000)} s`);
       this.connectionsChanged();
     });
