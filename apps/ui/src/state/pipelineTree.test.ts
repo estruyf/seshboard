@@ -295,6 +295,25 @@ describe('Mark as read and unread on a parent', () => {
     expect(ids(readTargets(parent, forest.children, true))).toEqual(['parent', 'a']);
   });
 
+  it('sees one that is only unread two levels down', () => {
+    const forest = sidebarForest([row('parent'), kid('mid', 'parent'), kid('leaf', 'mid', { unread: true })], [], NOW);
+    expect(unreadInTree(forest.roots[0]!)).toBe(true);
+    expect(ids(readTargets(forest.roots[0]!, forest.children, false))).toEqual(['leaf']);
+  });
+
+  it('leaves out other computers’ rows it can’t change: away, too old for unread, a run row', () => {
+    const there = (id: string, computerId: string, over: object = {}, unread = false) =>
+      row(id, { summary: null, unread, remote: { computerId, computerName: computerId, sessionId: id, projectId: 'p', projectName: 'site', status: null, waitingTool: null, workingSince: null, profile: null, offline: false, lastSeen: null, parentRowId: 'parent', ...over } });
+    const away = sidebarForest([row('parent'), there('gone', 'c1', { offline: true }, true)], [], NOW);
+    // Nothing to do now, so the parent doesn't offer Mark as read.
+    expect(unreadInTree(away.roots[0]!)).toBe(false);
+    expect(ids(readTargets(away.roots[0]!, away.children, false))).toEqual([]);
+    const forest = sidebarForest([row('parent'), there('new', 'c1'), there('old', 'c2'), there('run', 'c1', { runRow: true })], [], NOW);
+    expect(ids(readTargets(forest.roots[0]!, forest.children, true, (id) => id === 'c1'))).toEqual(['parent', 'new']);
+    const unread = sidebarForest([row('parent'), there('old', 'c2', {}, true)], [], NOW);
+    expect(ids(readTargets(unread.roots[0]!, unread.children, false, () => false))).toEqual(['old']);
+  });
+
   it('skips a run row, which has no read state', () => {
     const state = run({ parentSessionId: null }, [{ sessionId: 'step' }]);
     const forest = sidebarForest([row('step', { unread: true })], [state], NOW);

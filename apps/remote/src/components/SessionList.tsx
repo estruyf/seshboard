@@ -5,7 +5,7 @@ import { REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_ST
 import type { ListedCompanion } from '../lib/companions.ts';
 import type { ConnectionState } from '../lib/connection.ts';
 import type { ListedPrompt, ListedRun, ListedSession, ListedSessions } from '../lib/everywhere.ts';
-import { childLine, keepOpenTrees, listTree, openTrees, runOfRow, treeLine, type ChildTone } from '../lib/runs.ts';
+import { childLine, keepOpenTrees, listTree, openTrees, runOfRow, treeLine, withSubSessions, type ChildTone } from '../lib/runs.ts';
 import { drawerPlaces, recentOf, type DrawerPlace } from '../lib/drawer.ts';
 import { FAB_START, nextFab } from '../lib/fab.ts';
 import { filterCounts, filterList, matchesSearch, visibleFilter, type ListFilter } from '../lib/filter.ts';
@@ -237,7 +237,7 @@ export function SessionList({
   const clientOf = (session: ListedSession) => computerOf(session.computer).client;
 
   /** A row with the sub-sessions under it: Mark as read and unread take them all. A search lists every session on its own. */
-  const treeOf = (session: ListedSession) => (flat ? [session] : [session, ...(tree.children.get(session.id) ?? [])]);
+  const treeOf = (session: ListedSession) => (flat ? [session] : withSubSessions(tree, session));
   const unreadInTree = (session: ListedSession) => treeOf(session).some((s) => s.unread);
   /** Marks these read or unread. They are one tree's, so on one computer. */
   const setUnread = (client: NonNullable<ListComputer['client']>, changed: readonly ListedSession[], unread: boolean) =>
@@ -428,7 +428,7 @@ export function SessionList({
       <li key={session.id} className={away ? 'opacity-60' : undefined} data-remote-away={away || undefined}>
         {/* A session that waits on you never swipes away: a prompt can't be dismissed by accident. */}
         {mode === 'phone' && session.status !== 'needs-you' ? (
-          <SwipeRow allowed={{ read: unreadInTree(session) ? Boolean(clientOf(session)) : !session.runRow && canMarkUnread(session), archive: Boolean(clientOf(session)) }} unread={unreadInTree(session)} onAction={onSwipe(session)}>
+          <SwipeRow allowed={{ read: !session.runRow && (unreadInTree(session) ? Boolean(clientOf(session)) : canMarkUnread(session)), archive: Boolean(clientOf(session)) }} unread={unreadInTree(session)} onAction={onSwipe(session)}>
             {row}
           </SwipeRow>
         ) : (

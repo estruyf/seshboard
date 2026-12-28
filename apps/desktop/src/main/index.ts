@@ -18266,6 +18266,19 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!${review}`, 5_000))) return 'U on the parent left its sub-sessions unread';
     await js("[...document.querySelectorAll('[data-quick-action-toast]')].at(-1)?.querySelector('[data-toast-undo]')?.click()");
     if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('2 to review')`, 5_000))) return 'Undo after U on the parent did not make its two sub-sessions unread again';
+    // Its menu does the same, without an Undo: the two are made unread again by hand for what follows.
+    await js(`${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 200 }))`);
+    if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-mark-read]')", 3_000))) return 'the menu of a read parent with unread sub-sessions has no Mark as read';
+    await js("document.querySelector('[role=menu] [data-mark-read]').click()");
+    if (!(await waitInPage(win, `!${review}`, 5_000))) return 'Mark as read in the parent’s menu left its sub-sessions unread';
+    await js(`${row}.querySelector('[data-tree-toggle]').click()`);
+    if (!(await waitInPage(win, `${kids} === ${all}`, 3_000))) return 'the parent did not open again after Mark as read';
+    for (const [i, fork] of [forks[1]!, forks[2]!].entries()) {
+      await press(fork, 'U');
+      if (!(await waitInPage(win, `${shown} === 'pinned 1 · review ${i + 1} · open ${4 - i}'`, 5_000))) return `U after Mark as read left the groups at ${await js(shown)}`;
+    }
+    await js(`${row}.querySelector('[data-tree-toggle]').click()`);
+    if (!(await waitInPage(win, `${kids} === 0 && ${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('2 to review')`, 5_000))) return 'U on the two sub-sessions did not make them unread again';
     // One that asks something lifts the parent to Needs you: its line keeps the counts, and the label says them too.
     mkdirSync(dirname(waiting), { recursive: true });
     writeFileSync(waiting, JSON.stringify({ pid: process.pid, sessionId: forks[3]!.id, cwd: homedir(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'cli', status: 'waiting', statusUpdatedAt: Date.now(), updatedAt: Date.now() }));

@@ -1207,7 +1207,7 @@ export function Sidebar() {
   const pickedRows = rows.flatMap((r) => (r.kind === 'session' && picked.has(r.data.id) ? [r.data] : []));
   const multi = picked.size > 1;
   const headerSessions = useMemo(() => sessionsByHeader(rows), [rows]);
-  const menus = useSessionMenu(order, () => setPicks(NO_PICKS), forest.children);
+  const menus = useSessionMenu(order, () => setPicks(NO_PICKS), () => forest.children);
   const { showMenu: setMenu, requestDelete: setDeleting, requestRename: setRenaming, flagAll } = menus;
   const togglePicked = useStableCallback((id: string) => setPicks((p) => togglePick(p, id, selectedId, order)));
   /** "Select all" for a header while picking (Archived only while it's open, when its sessions are listed). */

@@ -19,7 +19,7 @@ import { useProjects } from '../../state/projectsStore.ts';
 import { projectOf } from '../../state/queue.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { forestNow, sidebarGroups, sidebarOrder } from '../../state/sidebarOrder.ts';
+import { sidebarGroups, sidebarOrder } from '../../state/sidebarOrder.ts';
 import type { SessionRowData } from '../../state/sessionsStore.ts';
 import { buildSessionList, GROUP_LABEL as SESSION_GROUP_LABEL, rowStatus, waitingLabel } from '../../state/sidebarRows.ts';
 import { useListedRows, useQueue } from '../../state/useQueue.ts';
@@ -220,8 +220,7 @@ export function ProjectSessions({ root, name }: { root: string; name: string }) 
   const [archivedOpen, setArchivedOpen] = useState<boolean | null>(null);
   const showArchived = archivedOpen ?? groups.length === 0;
   const order = useMemo(() => [...sidebarOrder(groups), ...(showArchived ? archived : [])].map((row) => row.id), [groups, archived, showArchived]);
-  const children = useMemo(() => forestNow(rows, { now, archiveAfterDays, kept }).children, [rows, now, archiveAfterDays, kept]);
-  const menus = useSessionMenu(order, undefined, children);
+  const menus = useSessionMenu(order);
   const waitingTool = useMemo(() => new Map([...permissions.values()].map((p) => [p.sessionId, p.toolName])), [permissions]);
   const startHere = () => {
     useProjects.getState().startIn(root);

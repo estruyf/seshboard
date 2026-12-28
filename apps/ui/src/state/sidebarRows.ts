@@ -13,7 +13,7 @@ export type RowStatus = 'needs-you' | 'running' | 'error' | 'unread' | 'backgrou
  */
 export interface TreeFacts {
   treeStatus?: RowStatus;
-  /** A sub-session listed under it, at any depth, is unread. */
+  /** Mark as read has something to do under it (`readTargets`): a sub-session at any depth is unread. */
   treeUnread?: boolean;
 }
 
