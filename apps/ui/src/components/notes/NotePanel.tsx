@@ -3,7 +3,7 @@ import { PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
 import { useId, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { cleanNote, SESSION_NOTE_MAX } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { usePanelDraft, usePanelDrafts } from '../../state/panelDraftsStore.ts';
+import { usePanelDraft } from '../../state/panelDraftsStore.ts';
 import { saveNote } from '../../state/sessionNotes.ts';
 import { ASK_MAX_SHARE, ASK_MIN_WIDTH, askWidthForKey } from '../ask/askWidth.ts';
 import { Button } from '../ui/Button.tsx';
@@ -41,7 +41,6 @@ export function NotePanel({ sessionId, note, width, onWidth, full = false, onFul
     setError(null);
     try {
       await saveNote(client, sessionId, text);
-      usePanelDrafts.getState().clear(sessionId, 'note', value);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -133,6 +132,7 @@ export function NotePanel({ sessionId, note, width, onWidth, full = false, onFul
         />
         <p className="text-meta text-muted">
           {value.length} / {SESSION_NOTE_MAX}
+          {changed && <span data-note-panel-unsaved> · Not saved</span>}
         </p>
         {error && (
           <p id={`${id}-error`} role="alert" className="text-meta text-error">
@@ -143,6 +143,11 @@ export function NotePanel({ sessionId, note, width, onWidth, full = false, onFul
           {note && (
             <Button size="sm" className="mr-auto" disabled={busy} onClick={() => void save(null)} data-note-panel-clear>
               Clear
+            </Button>
+          )}
+          {changed && (
+            <Button size="sm" disabled={busy} onClick={() => setValue(note ?? '')} data-note-panel-discard>
+              Discard
             </Button>
           )}
           <Button type="submit" variant="primary" size="sm" kbd="↵" disabled={busy || !changed} aria-busy={busy || undefined} data-note-panel-save>

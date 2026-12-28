@@ -1,8 +1,8 @@
 import { GitCommitHorizontal } from 'lucide-react';
-import { useState } from 'react';
 import type { ChangedFile, Computer } from '@seshboard/protocol/client';
 import { modKey } from '../../lib/shortcuts.ts';
-import { usePanelDraft, usePanelDrafts } from '../../state/panelDraftsStore.ts';
+import { usePanelDraft } from '../../state/panelDraftsStore.ts';
+import { runRemoteCommit, useRemoteCommit } from '../../state/remoteCommitsStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { commitNote, whyNoEdits } from './changesThere.ts';
 
@@ -10,21 +10,10 @@ import { commitNote, whyNoEdits } from './changesThere.ts';
 export function RemoteCommitForm({ sessionId, computer, files, onCommit }: { sessionId: string; computer: Computer; files: ChangedFile[]; onCommit(message: string): Promise<void> }) {
   const connected = computer.state === 'connected';
   const [message, setMessage] = usePanelDraft(sessionId, 'commit');
-  const [committing, setCommitting] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const { committing, failed } = useRemoteCommit(sessionId);
 
-  const commit = async () => {
-    if (committing || !message.trim() || !connected || files.length === 0) return;
-    setCommitting(true);
-    setFailed(null);
-    try {
-      await onCommit(message.trim());
-      usePanelDrafts.getState().clear(sessionId, 'commit', message);
-    } catch (e) {
-      setFailed((e as Error).message);
-    } finally {
-      setCommitting(false);
-    }
+  const commit = () => {
+    if (message.trim() && connected && files.length > 0) void runRemoteCommit(sessionId, message, onCommit);
   };
 
   return (
@@ -32,7 +21,7 @@ export function RemoteCommitForm({ sessionId, computer, files, onCommit }: { ses
       className="grid shrink-0 gap-2 p-3"
       onSubmit={(event) => {
         event.preventDefault();
-        void commit();
+        commit();
       }}
       data-remote-commit-form
     >
@@ -42,7 +31,7 @@ export function RemoteCommitForm({ sessionId, computer, files, onCommit }: { ses
         onKeyDown={(event) => {
           if (event.key === 'Enter' && modKey(event)) {
             event.preventDefault();
-            void commit();
+            commit();
           }
         }}
         rows={2}

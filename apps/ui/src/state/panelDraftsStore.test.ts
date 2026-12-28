@@ -32,8 +32,23 @@ describe('what you typed in a side panel', () => {
   });
 
   it('goes along with a session that goes on under another id', () => {
+    store().write('a', 'ask', 'Why');
+    store().write('a', 'note', 'first note');
+    store().moveSession('a', 'b');
+    expect([shown('a', 'ask'), shown('b', 'ask'), shown('b', 'note')]).toEqual(['', 'Why', 'first note']);
+    // A saved note stays with the old id, so a change to it does too.
     store().write('a', 'note', 'half', 'whole');
     store().moveSession('a', 'b');
-    expect([shown('a', 'note', 'whole'), shown('b', 'note', 'whole')]).toEqual(['whole', 'half']);
+    expect([shown('a', 'note', 'whole'), shown('b', 'note')]).toEqual(['half', 'first note']);
+  });
+
+  it('drops a change to a note that is another one now, for good', () => {
+    store().write('a', 'note', 'half typed');
+    store().noteSaved('a', 'waiting on Jan');
+    expect(shown('a', 'note')).toBe('');
+    // Typed on while it was saved.
+    store().write('a', 'note', 'waiting on Jan and Piet', 'waiting on Jan');
+    store().noteSaved('a', 'waiting on Jan');
+    expect(shown('a', 'note', 'waiting on Jan')).toBe('waiting on Jan and Piet');
   });
 });

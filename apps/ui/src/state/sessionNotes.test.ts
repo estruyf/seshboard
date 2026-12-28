@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { SessionSummary } from '@seshboard/protocol/client';
+import { panelDraft, usePanelDrafts } from './panelDraftsStore.ts';
 import { saveNote } from './sessionNotes.ts';
 import { useSessions } from './sessionsStore.ts';
 
@@ -21,5 +22,14 @@ describe('saveNote', () => {
     expect(noteOf()).toBe('push after review');
     await expect(saveNote(null, 'a', null)).rejects.toThrow('Not connected');
     expect(noteOf()).toBe('push after review');
+  });
+
+  it('takes what was typed in the Note panel once it is saved, and leaves it when that fails', async () => {
+    const typed = () => panelDraft(usePanelDrafts.getState().drafts, 'a', 'note', noteOf());
+    usePanelDrafts.getState().write('a', 'note', 'waiting on Jan', noteOf());
+    await expect(saveNote(null, 'a', typed())).rejects.toThrow('Not connected');
+    expect(typed()).toBe('waiting on Jan');
+    await saveNote({ call: async () => {} }, 'a', typed());
+    expect([typed(), usePanelDrafts.getState().drafts.size]).toEqual(['waiting on Jan', 0]);
   });
 });

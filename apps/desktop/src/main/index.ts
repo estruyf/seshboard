@@ -6980,7 +6980,7 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   await click(`${panel} [aria-label="Close changes"]`);
   if (!(await waitInPage(win, `!document.querySelector('${panel}')`, 3_000))) return 'Changes on a remote session did not close';
   await click(`${view} [data-toggle-changes]`);
-  if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-commit-message]')?.value === 'Smoke: fail on purpose'`, 5_000))) return 'closing Changes threw away the commit message';
+  if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-commit-message]')?.value === 'Smoke: fail on purpose' && document.querySelector('${view} [data-remote-commit-failed]')`, 5_000))) return 'closing Changes threw away the commit message, or why it failed';
   await setFieldValue(win, `${view} [data-remote-commit-message]`, '');
   await click(`${panel} [aria-label="Close changes"]`);
 
@@ -19086,7 +19086,11 @@ async function runSessionNoteStep(win: BrowserWindow): Promise<string> {
   await js(`${panel}.querySelector('[data-note-close]').click()`);
   if (!(await waitInPage(win, `!${panel}`, 3_000))) return 'the Note panel did not close with a change in it';
   await js(`${headerNote}.click()`);
-  if (!(await waitInPage(win, `${panel}?.querySelector('[data-note-panel-input]')?.value === ${JSON.stringify(changed)}`, 3_000))) return 'closing the Note panel threw away the change';
+  if (!(await waitInPage(win, `${panel}?.querySelector('[data-note-panel-input]')?.value === ${JSON.stringify(changed)} && !!${panel}.querySelector('[data-note-panel-unsaved]')`, 3_000))) return 'closing the Note panel threw away the change, or the panel does not say it is not saved';
+  await shot(win, 'session-note-unsaved.png');
+  await js(`${panel}.querySelector('[data-note-panel-discard]').click()`);
+  if (!(await waitInPage(win, `${panel}?.querySelector('[data-note-panel-input]')?.value === ${JSON.stringify(text)} && !${panel}.querySelector('[data-note-panel-unsaved], [data-note-panel-discard]')`, 3_000))) return 'Discard did not put the saved note back';
+  await setFieldValue(win, `[data-current-session="${smokeSessionId}"] [data-note-panel-input]`, changed);
   await js(`${panel}.querySelector('[data-note-panel-save]').click()`);
   if (!(await waitInPage(win, `(${headerNote}?.getAttribute('aria-label') ?? '').includes(${JSON.stringify(changed)}) && ((${row}?.querySelector('[data-row-note]')?.innerText ?? '') + (${row}?.dataset.tooltip ?? '')).includes(${JSON.stringify(changed)})`, 3_000))) return 'a change in the Note panel did not show on the header and the row';
   await js(`${panel}.querySelector('[data-note-close]').click()`);

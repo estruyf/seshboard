@@ -18,7 +18,9 @@ interface PanelDraftsState {
   write(sessionId: string, field: PanelField, text: string, base?: string | null): void;
   /** `text` was sent or saved: it goes, unless you typed on meanwhile. */
   clear(sessionId: string, field: PanelField, text: string): void;
-  /** A session went on under another id (/clear): its drafts go along. */
+  /** A session's note was saved, here or from its row: a change to another note goes. */
+  noteSaved(sessionId: string, note: string | null): void;
+  /** A session went on under another id (/clear): its drafts go along, but not a change to its note, which stays behind. */
   moveSession(from: string, to: string): void;
 }
 
@@ -39,11 +41,16 @@ export const usePanelDrafts = create<PanelDraftsState>()((set) => {
       const key = keyOf(sessionId, field);
       if (usePanelDrafts.getState().drafts.get(key)?.text === text) put(key, null);
     },
+    noteSaved: (sessionId, note) => {
+      const key = keyOf(sessionId, 'note');
+      const draft = usePanelDrafts.getState().drafts.get(key);
+      if (draft && draft.base !== note) put(key, null);
+    },
     moveSession: (from, to) => {
       if (from === to) return;
       for (const field of ['ask', 'commit', 'note'] as const) {
         const draft = usePanelDrafts.getState().drafts.get(keyOf(from, field));
-        if (!draft) continue;
+        if (!draft || draft.base !== null || usePanelDrafts.getState().drafts.has(keyOf(to, field))) continue;
         put(keyOf(to, field), draft);
         put(keyOf(from, field), null);
       }

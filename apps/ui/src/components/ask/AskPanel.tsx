@@ -66,15 +66,15 @@ export function AskPanel(props: AskPanelProps) {
   const focus = useAsk((s) => (s.focus?.sessionId === sessionId ? s.focus.nonce : 0));
   useEffect(() => {
     if (!focus) return;
-    // Ask about this (from reading mode) starts the field with the selection quoted, the caret under it.
+    // Ask about this (from reading mode) puts the selection quoted in the field, under what you typed, and the caret under it.
     const prefill = useAsk.getState().focus?.prefill;
     useAsk.setState({ focus: null });
-    if (prefill) setText(prefill);
+    if (prefill) setText(text.trim() ? `${text.trimEnd()}\n\n${prefill}` : prefill);
     requestAnimationFrame(() => {
       const field = fieldRef.current;
       if (!field) return;
       field.focus();
-      if (prefill) field.setSelectionRange(prefill.length, prefill.length);
+      if (prefill) field.setSelectionRange(field.value.length, field.value.length);
     });
   }, [focus]);
 

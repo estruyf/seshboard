@@ -49,6 +49,7 @@ import { AskPanel } from '../ask/AskPanel.tsx';
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
 import { catchUpShow } from '../catchUp/catchUpModel.ts';
 import { turnKey, useCatchUp } from '../../state/catchUpStore.ts';
+import { nothingToCommit } from '../../state/remoteCommitsStore.ts';
 import { useChangesLayout } from '../changes/changesLayout.ts';
 import { ChangesPanel, type ChangesThere } from '../changes/ChangesPanel.tsx';
 import { submitReviewThere } from '../changes/submitReview.ts';
@@ -502,6 +503,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       callComputer(client, id, 'changes.get', { sessionId: session.id }),
       (result) => {
         stages.listed();
+        if (result.files.length === 0) nothingToCommit(rowId);
         setChanges({ root: '', baseBranch: null, base: 'uncommitted', ...result, files: result.files.map((f) => ({ ...f, staged: f.staged ?? false })) });
       },
       // The list stays when it can't be read again, with a comment you are writing in it.

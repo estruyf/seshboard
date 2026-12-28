@@ -1,4 +1,5 @@
 import { cleanNote } from '@seshboard/protocol/client';
+import { usePanelDrafts } from './panelDraftsStore.ts';
 import { useSessions } from './sessionsStore.ts';
 
 /**
@@ -12,6 +13,7 @@ export async function saveNote(client: { call(method: 'sessions.setNote', params
   try {
     if (!client) throw new Error('Not connected to the engine');
     await client.call('sessions.setNote', { sessionId, note });
+    usePanelDrafts.getState().noteSaved(sessionId, note);
   } catch (error) {
     // Only when nothing newer came in meanwhile (another save, or the engine's own change).
     if ((useSessions.getState().sessions.get(sessionId)?.note ?? null) === note) useSessions.getState().patchSummary(sessionId, { note: previous });
