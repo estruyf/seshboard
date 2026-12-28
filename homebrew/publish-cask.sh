@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 #
-# Stamps homebrew/seshboard.rb with a released version and its checksum, and with --push commits it
+# Stamps homebrew/seshboard.rb with a released version and its checksums, and with --push commits it
 # to the Homebrew tap.
 #
 #   ./homebrew/publish-cask.sh              stamp the cask and print it
 #   ./homebrew/publish-cask.sh --push       also push it to the tap
 #
 #   VERSION=1.2.3       the version to publish, default: apps/desktop/package.json
-#   ZIP=path/to.zip     the archive to hash, default: the one in apps/desktop/dist, and failing that
-#                       the asset attached to the release
+#   DIST=path/to        the folder with the two archives to hash, default: apps/desktop/dist. One that
+#                       isn't there is downloaded from the release
 #   TAP_REPO            default: estruyf/homebrew-tap
 #   HOMEBREW_TAP_TOKEN  a token with write access to the tap; --push needs it
 #
-# The cask in this repository is the source of truth. Everything except `version` and `sha256` is
+# The cask in this repository is the source of truth. Everything except `version` and the checksums is
 # edited here by hand and carried into the tap on the next release, so the tap is never edited directly.
 
 set -euo pipefail
@@ -34,40 +34,40 @@ if [ -z "${VERSION:-}" ]; then
   VERSION="$(node -p "require('./apps/desktop/package.json').version")"
 fi
 VERSION="${VERSION#v}"
-NAME="Seshboard-$VERSION-arm64-mac.zip"
+DIST="${DIST:-apps/desktop/dist}"
+DOWNLOADS="$(mktemp -d)"
+trap 'rm -rf "$DOWNLOADS"' EXIT
 
-# Prefer the archive the build just produced: it is the exact bytes attached to the release, so
-# hashing it can't race the CDN.
-if [ -z "${ZIP:-}" ]; then
-  if [ -f "apps/desktop/dist/$NAME" ]; then
-    ZIP="apps/desktop/dist/$NAME"
-  else
-    ZIP="$(mktemp -d)/$NAME"
-    echo "==> Downloading $NAME from the release"
-    curl -fsSL -o "$ZIP" "https://github.com/estruyf/seshboard/releases/download/v$VERSION/$NAME"
+# The checksum of the archive for one architecture. Prefers the one the build just produced: it is the
+# exact bytes attached to the release, so hashing it can't race the CDN.
+checksum() {
+  local name="Seshboard-$VERSION-$1-mac.zip"
+  local zip="$DIST/$name"
+  if [ ! -f "$zip" ]; then
+    zip="$DOWNLOADS/$name"
+    echo "==> Downloading $name from the release" >&2
+    curl -fsSL -o "$zip" "https://github.com/estruyf/seshboard/releases/download/v$VERSION/$name"
   fi
-fi
+  shasum -a 256 "$zip" | cut -d' ' -f1
+}
 
-if [ ! -f "$ZIP" ]; then
-  echo "no archive to hash: $ZIP" >&2
-  exit 1
-fi
-
-SHA="$(shasum -a 256 "$ZIP" | cut -d' ' -f1)"
+ARM="$(checksum arm64)"
+INTEL="$(checksum x64)"
 echo "==> Seshboard $VERSION"
-echo "    archive $ZIP"
-echo "    sha256  $SHA"
+echo "    sha256 arm64  $ARM"
+echo "    sha256 x64    $INTEL"
 
 # Rewritten through a temp file because BSD and GNU sed disagree about -i.
 TMP="$(mktemp)"
 sed -e "s|^  version \".*\"$|  version \"$VERSION\"|" \
-    -e "s|^  sha256 \".*\"$|  sha256 \"$SHA\"|" \
+    -e "s|^  sha256 arm:   \".*\",$|  sha256 arm:   \"$ARM\",|" \
+    -e "s|^         intel: \".*\"$|         intel: \"$INTEL\"|" \
     "$CASK" > "$TMP"
 mv "$TMP" "$CASK"
 
 # A reshaped cask would make those substitutions quietly match nothing, which is how a tap ends up
 # serving the previous release's checksum.
-if ! grep -q "^  version \"$VERSION\"$" "$CASK" || ! grep -q "^  sha256 \"$SHA\"$" "$CASK"; then
+if ! grep -q "^  version \"$VERSION\"$" "$CASK" || ! grep -q "arm:   \"$ARM\",$" "$CASK" || ! grep -q "intel: \"$INTEL\"$" "$CASK"; then
   echo "::error::$CASK was not stamped. Check its version and sha256 lines." >&2
   exit 1
 fi
@@ -92,7 +92,7 @@ if [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
 fi
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+trap 'rm -rf "$WORK" "$DOWNLOADS"' EXIT
 
 # The token rides in the URL, the usual CI shape: Actions masks the secret in the log, and the
 # checkout is thrown away with the runner.

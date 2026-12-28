@@ -31,7 +31,7 @@ const outDir = join(appDir, '.smoke');
 rmSync(outDir, { recursive: true, force: true });
 
 // --packaged runs the built app (npm run dist) instead of the development build: Seshboard.app, or on Windows
-// and Linux the unpacked folder for this computer's architecture.
+// and Linux the unpacked folder, for this computer's architecture.
 const packaged = process.argv.includes('--packaged');
 const unpacked = (os: string) => join(appDir, 'dist', process.arch === 'arm64' ? `${os}-arm64-unpacked` : `${os}-unpacked`);
 const packagedApp = () =>
@@ -39,7 +39,7 @@ const packagedApp = () =>
     ? join(unpacked('win'), 'Seshboard.exe')
     : process.platform === 'linux'
       ? join(unpacked('linux'), 'seshboard')
-      : join(appDir, 'dist', 'mac-arm64', 'Seshboard.app', 'Contents', 'MacOS', 'Seshboard');
+      : join(appDir, 'dist', process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Seshboard.app', 'Contents', 'MacOS', 'Seshboard');
 const command = packaged ? packagedApp() : (createRequire(import.meta.url)('electron') as unknown as string);
 const started = performance.now();
 const childEnv: NodeJS.ProcessEnv = { ...process.env };

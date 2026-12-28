@@ -80,14 +80,14 @@ See [all features](https://seshboard.app/features/).
 
 ## Requirements
 
-- A Mac with Apple Silicon, a PC with Windows 10 or 11, or Linux (x64 or Arm64)
+- A Mac with Apple Silicon or Intel (macOS 13 or later), a PC with Windows 10 or 11, or Linux (x64 or Arm64)
 - [Claude Code](https://github.com/anthropics/claude-code) installed and signed in (`claude` works in your terminal)
 
 What works differently on Windows is in [Windows support](docs/windows-support.md), and on Linux in [Seshboard on Linux](https://seshboard.app/getting-started/linux/).
 
 ## Install
 
-Download the `.dmg` from the [latest release](https://github.com/estruyf/seshboard/releases/latest), open it and drag Seshboard to Applications.
+Download the `.dmg` from the [latest release](https://github.com/estruyf/seshboard/releases/latest), `arm64` for Apple Silicon or `x64` for Intel, open it and drag Seshboard to Applications.
 
 On Windows, download `Seshboard-<version>-setup.exe` from the same release and run it. It installs for you only, without admin rights, and updates itself.
 

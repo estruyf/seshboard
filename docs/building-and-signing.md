@@ -6,16 +6,18 @@ How to package Seshboard as a Mac app, and how to sign and notarise it with an A
 
 ## Building the app
 
-Needs macOS on Apple Silicon, Node 24+, npm 11+ and Swift (Xcode or its Command Line Tools, `xcode-select --install`). Swift builds the Dock tile plug-in ([`native/dock-tile`](../apps/desktop/native/dock-tile/DockTilePlugIn.swift)), which keeps the chosen app icon in the Dock after Seshboard quits. `scripts/afterPack.mjs` builds it into `Contents/PlugIns`, and `scripts/macSign.mjs` signs it, since electron-builder skips that folder.
+Needs macOS, Node 24+, npm 11+ and Swift (Xcode or its Command Line Tools, `xcode-select --install`). Swift builds the Dock tile plug-in ([`native/dock-tile`](../apps/desktop/native/dock-tile/DockTilePlugIn.swift)), which keeps the chosen app icon in the Dock after Seshboard quits. `scripts/afterPack.mjs` builds it into `Contents/PlugIns`, and `scripts/macSign.mjs` signs it, since electron-builder skips that folder.
 
 ```bash
 npm install
 npm run dist
 ```
 
-This builds `apps/desktop/dist/mac-arm64/Seshboard.app` and `apps/desktop/dist/Seshboard-<version>-arm64.dmg`. Open the `.dmg` and drag Seshboard to Applications.
+This builds two apps, whatever Mac you build on: for Apple Silicon `apps/desktop/dist/mac-arm64/Seshboard.app` and `Seshboard-<version>-arm64.dmg`, for Intel `apps/desktop/dist/mac/Seshboard.app` and `Seshboard-<version>-x64.dmg`. Open the `.dmg` for your Mac and drag Seshboard to Applications.
 
-It also writes what the in-app updater needs: `Seshboard-<version>-arm64-mac.zip` (Squirrel.Mac installs from the zip, not the `.dmg`), its `.blockmap`, and the update feed `latest-mac.yml`. Inside the app, `Contents/Resources/app-update.yml` tells the updater where to look (the GitHub releases of `estruyf/seshboard`, from the `publish` section of `electron-builder.yml`). electron-builder never uploads anything itself (`--publish never`); the release workflow does.
+It also writes what the in-app updater needs: `Seshboard-<version>-arm64-mac.zip` and `Seshboard-<version>-x64-mac.zip` (Squirrel.Mac installs from the zip, not the `.dmg`), their `.blockmap`s, and the update feed `latest-mac.yml`. The feed lists both, and the updater picks by the name: an Apple Silicon Mac takes the one with `arm64`, also when the Intel app runs there, and an Intel Mac never does. Keep `arm64` in that name.
+
+The Intel app starts on Apple Silicon through Rosetta, but far too slowly to test with (about a minute to open). The `macos-15-intel` runner in [`check.yml`](../.github/workflows/check.yml) tests on a real Intel Mac. Inside the app, `Contents/Resources/app-update.yml` tells the updater where to look (the GitHub releases of `estruyf/seshboard`, from the `publish` section of `electron-builder.yml`). electron-builder never uploads anything itself (`--publish never`); the release workflow does.
 
 ### Preview builds
 
@@ -64,7 +66,7 @@ spctl -a -vv apps/desktop/dist/mac-arm64/Seshboard.app
 xcrun stapler validate apps/desktop/dist/mac-arm64/Seshboard.app
 ```
 
-`spctl` should say `accepted` and `source=Notarized Developer ID`.
+The Intel app is in `dist/mac`. `spctl` should say `accepted` and `source=Notarized Developer ID`.
 
 The `.dmg` itself isn't signed or notarised (electron-builder doesn't by default). That's fine for installing: the app inside carries its own stapled ticket.
 
@@ -159,9 +161,9 @@ Linux packages aren't signed: the release attaches them as they are, next to the
 The workflow then builds for macOS, Windows and Linux side by side, and publishes them together. The macOS job:
 
 1. runs the typecheck and unit tests;
-2. builds the app on an Apple Silicon runner, with the version taken from the tag;
-3. signs it with your Developer ID, and notarises and staples it;
-4. checks the signature, that Gatekeeper accepts it as notarised, and the update feed (`latest-mac.yml`).
+2. builds the app for Apple Silicon and for Intel, with the version taken from the tag;
+3. signs both with your Developer ID, and notarises and staples them;
+4. checks each one's signature and processor, that Gatekeeper accepts it as notarised, and that the update feed (`latest-mac.yml`) lists both.
 
 The Windows job, on a Windows runner:
 
@@ -178,10 +180,10 @@ The Linux job runs on an x64 and an Arm64 Ubuntu runner:
 
 Only when all of them have passed, the publish job:
 
-1. attaches `Seshboard-X.Y.Z-arm64.dmg`, the `.zip` and its `.blockmap`, `Seshboard-X.Y.Z-setup.exe` and its `.blockmap`, and the Linux AppImages, `.deb`s and `.rpm`s to the release, then the update feeds last, so a feed never points at a file that isn't there yet;
+1. attaches `Seshboard-X.Y.Z-arm64.dmg` and `Seshboard-X.Y.Z-x64.dmg`, their `.zip`s and `.blockmap`s, `Seshboard-X.Y.Z-setup.exe` and its `.blockmap`, and the Linux AppImages, `.deb`s and `.rpm`s to the release, then the update feeds last, so a feed never points at a file that isn't there yet;
 2. fails if a `latest*.yml` ended up on a draft or pre-release;
 3. fills in the release notes from the CHANGELOG section, if you left them empty. The in-app updater shows these notes (cleaned up and shortened) for the new version;
-4. for a Stable release, stamps the Homebrew cask with the version and the `.zip`'s checksum and pushes it to [estruyf/homebrew-tap](https://github.com/estruyf/homebrew-tap) (see [Homebrew](homebrew.md)).
+4. for a Stable release, stamps the Homebrew cask with the version and the checksums of both `.zip`s and pushes it to [estruyf/homebrew-tap](https://github.com/estruyf/homebrew-tap) (see [Homebrew](homebrew.md)).
 
 When any build fails, nothing is attached: the release never offers one platform without the others. Fix the cause and re-run the failed jobs (the publish job runs once both pass).
 
@@ -245,7 +247,7 @@ There is no client secret. The Windows job runs in the GitHub environment `windo
 npm run smoke:packaged
 ```
 
-Runs the smoke test (see [Development](development.md)) against `dist/mac-arm64/Seshboard.app` instead of the development build, or on Windows against `dist/win-unpacked/Seshboard.exe` (`win-arm64-unpacked` on an Arm PC), or on Linux against `dist/linux-unpacked/switchboard` (`linux-arm64-unpacked`).
+Runs the smoke test (see [Development](development.md)) against `dist/mac-arm64/Seshboard.app` (`dist/mac/Seshboard.app` on an Intel Mac) instead of the development build, or on Windows against `dist/win-unpacked/Seshboard.exe` (`win-arm64-unpacked` on an Arm PC), or on Linux against `dist/linux-unpacked/switchboard` (`linux-arm64-unpacked`).
 
 ## Testing updates with the mock server
 

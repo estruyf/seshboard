@@ -13,8 +13,8 @@ import { windowsBuildConfig } from './windowsBuildConfig.mjs';
 const appDir = join(import.meta.dirname, '..');
 
 const PLATFORM_ARGS = {
-  // The .dmg, .zip and folder are Apple Silicon only (electron-builder.yml).
-  darwin: ['--mac', '--arm64'],
+  // The .dmg, .zip and folder for Apple Silicon and for Intel (electron-builder.yml).
+  darwin: ['--mac'],
   win32: ['--win'],
   // The AppImage, .deb and .rpm for this machine's architecture (node-pty is compiled for it).
   linux: ['--linux'],
@@ -33,7 +33,7 @@ if (process.platform === 'linux' && spawnSync('rpmbuild', ['--version']).error) 
 }
 /** The app's archive in each build this OS makes. */
 const ARCHIVES = {
-  darwin: ['mac-arm64/Seshboard.app/Contents/Resources/app.asar'],
+  darwin: ['mac-arm64/Seshboard.app/Contents/Resources/app.asar', 'mac/Seshboard.app/Contents/Resources/app.asar'],
   win32: ['win-unpacked/resources/app.asar', 'win-arm64-unpacked/resources/app.asar'],
   linux: ['linux-unpacked/resources/app.asar', 'linux-arm64-unpacked/resources/app.asar'],
 };

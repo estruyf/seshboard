@@ -1,8 +1,11 @@
 cask "seshboard" do
-  version "0.0.7"
-  sha256 "6020522178b743e3bdfb798a589d61a0215089b80b465b183afd23db50549616"
+  arch arm: "arm64", intel: "x64"
 
-  url "https://github.com/estruyf/seshboard/releases/download/v#{version}/Seshboard-#{version}-arm64-mac.zip"
+  version "0.0.7"
+  sha256 arm:   "6020522178b743e3bdfb798a589d61a0215089b80b465b183afd23db50549616",
+         intel: "0000000000000000000000000000000000000000000000000000000000000000"
+
+  url "https://github.com/estruyf/seshboard/releases/download/v#{version}/Seshboard-#{version}-#{arch}-mac.zip"
   name "Seshboard"
   desc "Desktop app for managing Claude Code sessions"
   homepage "https://github.com/estruyf/seshboard"
@@ -15,10 +18,9 @@ cask "seshboard" do
   # Seshboard updates itself from the release feed, so `brew upgrade` leaves it alone rather than
   # race the in-app updater. The tap still moves on every release, which is what `--greedy` and a
   # fresh `brew install` read.
-  # Only an Apple Silicon build is released, and LSMinimumSystemVersion is 13.0 (Electron's floor).
+  # LSMinimumSystemVersion is 13.0 (Electron's floor).
   # The in-app updater has no floor of its own, so `macos` has to move whenever Electron's does.
   auto_updates true
-  depends_on arch: :arm64
   depends_on macos: :ventura
 
   app "Seshboard.app"

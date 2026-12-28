@@ -3822,6 +3822,11 @@
       "page": "getting-started/install"
     },
     {
+      "id": "feature:install-intel-mac",
+      "name": "Seshboard on Intel Macs",
+      "page": "getting-started/install"
+    },
+    {
       "id": "feature:instruction-changed-in-git",
       "name": "Changed in git with Show in Changes",
       "page": "memory/adding-memory"

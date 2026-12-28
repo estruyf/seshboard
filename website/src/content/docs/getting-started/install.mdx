@@ -18,7 +18,7 @@ Seshboard is a desktop app for macOS, Windows and Linux for running and keeping 
 
 ## Requirements
 
-- A Mac with Apple Silicon, a PC with Windows 10 or 11 (x64 or Arm64), or a Linux computer (x64 or Arm64).
+- A Mac with Apple Silicon or Intel on macOS 13 or later, a PC with Windows 10 or 11 (x64 or Arm64), or a Linux computer (x64 or Arm64).
 - [Claude Code](https://github.com/anthropics/claude-code) installed and signed in. If `claude` works in your terminal, you are ready. If it doesn't, Seshboard shows you how to install it when it opens; see [First launch](/getting-started/first-launch/#if-claude-code-isnt-installed).
 - On Windows: [Git for Windows](https://gitforwindows.org), for Claude Code and for the [Changes](/terminal-changes-git/changes/) panel and [git](/terminal-changes-git/git/) features. PowerShell 7 is recommended; the Windows PowerShell every PC has works too.
 
@@ -28,7 +28,7 @@ Seshboard is a desktop app for macOS, Windows and Linux for running and keeping 
 
 <Steps>
 
-1. Download the `.dmg` from the [latest release](https://github.com/estruyf/seshboard/releases/latest).
+1. Download the `.dmg` for your Mac from the [latest release](https://github.com/estruyf/seshboard/releases/latest): `Seshboard-<version>-arm64.dmg` for Apple Silicon (M1 and later), `Seshboard-<version>-x64.dmg` for Intel. The Intel one is very slow on Apple Silicon.
 2. Open it and drag **Seshboard** to **Applications**.
 3. Open Seshboard from Applications or Spotlight.
 
@@ -110,7 +110,7 @@ npm run dist
 
 <OnlyOn os="mac">
 
-Then open `apps/desktop/dist/Seshboard-<version>-arm64.dmg` and drag Seshboard to Applications. A build you make yourself updates like a release.
+Then open `apps/desktop/dist/Seshboard-<version>-arm64.dmg`, or `-x64.dmg` on an Intel Mac, and drag Seshboard to Applications. A build you make yourself updates like a release.
 
 </OnlyOn>
 

@@ -44,14 +44,18 @@ mac:
     - from: resources/app-icons
       to: app-icons
       filter: ['*.png', '!*-256.png']
+  # One app for Apple Silicon (arm64) and one for Intel (x64), in dist/mac-arm64 and dist/mac.
   target:
     - target: dmg
-      arch: [arm64]
-    # The in-app updater (Squirrel.Mac) installs from the .zip, described by latest-mac.yml.
+      arch: [arm64, x64]
+    # The in-app updater (Squirrel.Mac) installs from the .zip, described by latest-mac.yml. It lists both, and the
+    # updater tells them apart by `arm64` in the name.
     - target: zip
-      arch: [arm64]
+      arch: [arm64, x64]
     - target: dir
-      arch: [arm64]
+      arch: [arm64, x64]
+  # The architecture in every name: electron-builder leaves x64 out of its own.
+  artifactName: ${productName}-${version}-${arch}-mac.${ext}
   darkModeSupport: true
   # Signing: electron-builder finds your "Developer ID Application" identity in the keychain on its own;
   # without one the app is built unsigned. Notarisation runs when APPLE_KEYCHAIN_PROFILE is set
@@ -64,6 +68,7 @@ mac:
   sign: scripts/macSign.mjs
 dmg:
   title: Seshboard
+  artifactName: ${productName}-${version}-${arch}.${ext}
 win:
   icon: build/icon.ico
   files:

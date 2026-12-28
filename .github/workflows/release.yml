@@ -1,8 +1,8 @@
 # Builds Seshboard for a GitHub release, for macOS, Windows and Linux, and publishes them all at once.
 #
 # Runs when a release is published on GitHub (for a tag like v0.2.0):
-# - mac: builds the app on an Apple Silicon runner, signs and notarises it, with the .zip and the update feed
-#   the in-app updater reads (latest-mac.yml);
+# - mac: builds the app for Apple Silicon and for Intel, signs and notarises both, with their .zips and the one
+#   update feed the in-app updater reads (latest-mac.yml);
 # - windows: builds the installer (x64 and Arm64 in one), signs it with Azure Trusted Signing (or a .pfx), with
 #   its update feed (latest.yml);
 # - linux: builds the AppImage, .deb and .rpm on an x64 and an Arm64 runner (node-pty is compiled for the machine
@@ -22,7 +22,7 @@
 # Unreleased section, unless it has a section of its own.
 #
 # Dry run: run this workflow by hand (Actions → Release → Run workflow). Every build is made, signed (the Mac
-# one notarised; Linux isn't signed) and checked, with a version like 1.2.3-dryrun.42, and kept as workflow artifacts for a week.
+# ones notarised; Linux isn't signed) and checked, with a version like 1.2.3-dryrun.42, and kept as workflow artifacts for a week.
 # Nothing is published: there is no publish job, no feed and no Homebrew update.
 #
 # Nothing for macOS or Windows is ever attached unsigned: without the signing settings the run fails.
@@ -107,11 +107,17 @@ jobs:
 
       - name: Check the signature and notarisation
         run: |
-          app=apps/desktop/dist/mac-arm64/Seshboard.app
-          codesign --verify --deep --strict --verbose=2 "$app"
-          xcrun stapler validate "$app"
-          spctl -a -vv "$app" 2>&1 | tee spctl.txt
-          grep -q "source=Notarized Developer ID" spctl.txt
+          check() {
+            app="apps/desktop/dist/$1/Seshboard.app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            xcrun stapler validate "$app"
+            spctl -a -vv "$app" 2>&1 | tee spctl.txt
+            grep -q "source=Notarized Developer ID" spctl.txt
+            archs=$(lipo -archs "$app/Contents/MacOS/Seshboard")
+            [ "$archs" == "$2" ] || { echo "::error::$app is built for $archs, not $2."; exit 1; }
+          }
+          check mac-arm64 arm64
+          check mac x86_64
 
       - name: Check the update feed
         run: |
@@ -119,15 +125,17 @@ jobs:
           ls -la
           feeds=$(ls *-mac.yml 2>/dev/null || true)
           expected="$FEED-mac.yml"
-          # Only one architecture is built today. When an Intel build is added, merge its files into the
-          # same latest-mac.yml (one `files` entry per arch) instead of uploading a second feed over it.
+          # One feed for Apple Silicon and Intel, with a .zip for each: the updater picks the one for its Mac.
           if [ "$FEED" != "none" ] && [ "$feeds" != "$expected" ]; then
             echo "::error::Expected exactly $expected, found: ${feeds:-nothing}."
             exit 1
           fi
           if [ "$FEED" != "none" ]; then
             grep -q "^version: $VERSION\$" "$expected" || { echo "::error::$expected is not for $VERSION."; cat "$expected"; exit 1; }
-            ls Seshboard-*-mac.zip >/dev/null
+            for arch in arm64 x64; do
+              zip="Seshboard-$VERSION-$arch-mac.zip"
+              { [ -f "$zip" ] && grep -q "url: $zip\$" "$expected"; } || { echo "::error::$expected has no $zip, or it wasn't built."; cat "$expected"; exit 1; }
+            done
           fi
 
       - name: Keep the build for the publish job

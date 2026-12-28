@@ -28,7 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest, ubuntu-24.04]
+        # Apple Silicon, Intel (a release has a build for each), Windows and Linux.
+        os: [macos-15, macos-15-intel, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     # The renderer's build needs more than Node's default heap on the macOS runner, which has the least memory (as in
