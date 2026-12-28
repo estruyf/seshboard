@@ -6,7 +6,7 @@ import { PageStream, type StreamedPage } from './pageStream.ts';
 function fakePage() {
   const sent: string[] = [];
   let attached = false;
-  const state = { refuses: '' };
+  const state = { refuses: '', cast: {} as object };
   const events = new EventEmitter();
   const devtools = Object.assign(events, {
     isAttached: () => attached,
@@ -14,6 +14,7 @@ function fakePage() {
     detach: () => ((attached = false), void events.emit('detach')),
     sendCommand: async (method: string, params?: { sessionId?: number }) => {
       sent.push(params?.sessionId ? `ack ${params.sessionId}` : method);
+      if (method === 'Page.startScreencast') state.cast = params!;
       if (method === state.refuses) throw new Error('Not attached to an active page');
     },
   });
@@ -53,10 +54,12 @@ describe('PageDebuggers', () => {
 
 describe('PageStream', () => {
   it('asks for the next picture once the last was taken, and for the page as it is now when some were skipped', () => {
-    const { page, sent, picture } = fakePage();
+    const { page, sent, state, picture } = fakePage();
     const seen: string[] = [];
     const stream = PageStream.start(page, new PageDebuggers(), (jpeg) => seen.push(jpeg))!;
     expect(sent.splice(0)).toEqual(['Page.startScreencast']);
+    // Small enough for a line (`REMOTE_PAGE_BYTES`).
+    expect(state.cast).toMatchObject({ format: 'jpeg', maxWidth: 1280, maxHeight: 1280 });
     picture(1);
     expect(sent).toEqual([]);
     stream.more();
@@ -65,7 +68,11 @@ describe('PageStream', () => {
     for (const n of [2, 3, 4]) picture(n);
     stream.more();
     expect(sent.splice(0)).toEqual(['ack 2', 'ack 3', 'ack 4', 'Page.stopScreencast', 'Page.startScreencast']);
-    expect(seen).toEqual(['p1', 'p2', 'p3', 'p4']);
+    // Two are enough to have dropped a change.
+    for (const n of [5, 6]) picture(n);
+    stream.more();
+    expect(sent).toEqual(['ack 5', 'ack 6', 'Page.stopScreencast', 'Page.startScreencast']);
+    expect(seen).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'p6']);
   });
 
   it('ends when Chromium refuses to start it, as while the page moves to another site, and not at another refusal', async () => {

@@ -1,4 +1,5 @@
 import { Duplex } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { AgentPageTaken, type AgentPageLine } from '@seshboard/protocol';
 import { lineReader } from './terminalStream.ts';
 
@@ -7,6 +8,8 @@ export type NextAgentPage = (after: number) => Promise<{ at: number; line: Agent
 
 /** How many lines may be under way: one that arrives, and the next one behind it, so a slow answer doesn't halve the pace. */
 const UNDER_WAY = 2;
+/** The least time between two lines. */
+const FRAME_MS = 100;
 
 /**
  * The page a session's agent has open here, live, for the computer that watches it (#551). The next picture is asked for
@@ -19,10 +22,13 @@ export function agentPageStream(next: NextAgentPage): Duplex {
   let asking = false;
   let wanted = false;
   let underWay = 0;
+  let sentAt = 0;
   const ask = async () => {
     if (asking || !wanted || underWay >= UNDER_WAY) return;
     asking = true;
     try {
+      await delay(sentAt + FRAME_MS - Date.now(), undefined, { ref: false });
+      if (stream.destroyed) return;
       for (;;) {
         const { at: now, line } = await next(at);
         if (stream.destroyed) return;
@@ -30,6 +36,7 @@ export function agentPageStream(next: NextAgentPage): Duplex {
         at = now;
         asking = wanted = false;
         underWay++;
+        sentAt = Date.now();
         return void stream.push(`${JSON.stringify(line)}\n`);
       }
     } catch (error) {

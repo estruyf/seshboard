@@ -70,6 +70,12 @@ describe('agentPageStream', () => {
     expect(lines.map((l) => 'page' in l && l.page?.data.slice(0, 1))).toEqual(['1', '4']);
 
     stream.write(TAKEN);
+    await until(() => page.asked.at(-1) === 4);
+    // An answer while it waits for a change doesn't ask twice.
+    const asked = page.asked.length;
+    stream.write(TAKEN);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(page.asked).toHaveLength(asked);
     page.still();
     await tick();
     expect(lines).toHaveLength(2);
@@ -83,17 +89,29 @@ describe('agentPageStream', () => {
     const stream = agentPageStream(async (after) => (await new Promise((resolve) => setImmediate(resolve)), { at: after + 1, line: picture(`${++made}`) }));
     cleanups.push(() => stream.destroy());
     stream.resume();
-    await tick();
+    const aWhile = () => new Promise((resolve) => setTimeout(resolve, 350));
+    await aWhile();
     expect(made).toBe(2);
     stream.write(TAKEN.slice(0, 5));
-    await tick();
+    await aWhile();
     expect(made).toBe(2);
     stream.write(TAKEN.slice(5));
     await until(() => made === 3);
     // More answers than lines give no more room.
     stream.write(TAKEN.repeat(9));
-    await tick();
+    await aWhile();
     expect(made).toBe(5);
+  });
+
+  it('asks for at most ten a second, however fast the page changes and the reader answers', async () => {
+    let made = 0;
+    const stream = agentPageStream(async (after) => (await new Promise((resolve) => setImmediate(resolve)), { at: after + 1, line: picture(`${++made}`) }));
+    cleanups.push(() => stream.destroy());
+    stream.on('data', () => stream.write(TAKEN));
+    const started = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    expect(made).toBeGreaterThan(2);
+    expect(made).toBeLessThan((Date.now() - started) / 100 + 2);
   });
 
   it('ends when the page may no longer be seen, and takes nothing from the other side', async () => {
@@ -173,6 +191,47 @@ describe('ComputerPages', () => {
     await new Promise((resolve) => setTimeout(resolve, 150));
     return { heard, opened };
   };
+
+  it('closes the stream when the window closes, watches again, or stops while it is being opened', async () => {
+    const opened: Duplex[] = [];
+    let ready = Promise.resolve();
+    const pages = new ComputerPages({
+      open: async () => {
+        await ready;
+        const stream = new Duplex({ read() {}, write: (_chunk, _encoding, done) => done() });
+        opened.push(stream);
+        return stream;
+      },
+    });
+    let dispose = () => {};
+    const viewer = { emit: () => {}, onDispose: (fn: () => void) => void (dispose = fn) };
+    const left = () => opened.map((stream) => !stream.destroyed);
+    pages.watch('remote:pc:s1', viewer);
+    await tick();
+    pages.watch('remote:pc:s1', viewer);
+    await tick();
+    expect(left()).toEqual([false, true]);
+    dispose();
+    expect(left()).toEqual([false, false]);
+
+    let open = () => {};
+    ready = new Promise<void>((resolve) => (open = resolve));
+    pages.watch('remote:pc:s1', viewer);
+    pages.detach('remote:pc:s1', viewer);
+    open();
+    await tick();
+    expect(left()).toEqual([false, false, false]);
+  });
+
+  it('goes on trying, not all the time, after a no that can change', async () => {
+    let opened = 0;
+    const pages = new ComputerPages({ retryMs: 20, open: () => (opened++, Promise.reject(new RpcError('UNAVAILABLE', 'Not connected'))) });
+    cleanups.push(() => pages.stop());
+    pages.watch('remote:pc:s1', { emit: () => {}, onDispose: () => {} });
+    await new Promise((resolve) => setTimeout(resolve, 110));
+    expect(opened).toBeGreaterThan(1);
+    expect(opened).toBeLessThan(8);
+  });
 
   it('ends on a line this version can’t read, and says why instead of trying forever', async () => {
     for (const line of [{ newer: 1 }, 'no JSON', picture('x'.repeat(REMOTE_PAGE_BYTES + 1))]) {

@@ -4,8 +4,6 @@ import { PageStream, type StreamedPage } from './pageStream.ts';
 
 /** How often the agent's page is looked up again, and kept drawn. */
 const FOLLOW_MS = 2_000;
-/** The least time between two pictures. */
-const FRAME_MS = 100;
 /** How long a page may take to draw its first picture. */
 const DRAW_MS = 5_000;
 /** How long to wait for the page to change before saying nothing did, and how long after the last question to stop. */
@@ -24,8 +22,6 @@ interface Live {
   /** The number of `last`, 0 before the first. */
   frame: number;
   last: BrowserToolResult;
-  /** When `last` came. */
-  at: number;
   /** Questions waiting for an answer now. */
   asking: number;
   stream: PageStream | null;
@@ -65,16 +61,13 @@ export class PageWatches {
     clearTimeout(it.idle);
     it.asking++;
     try {
-      if (it.frame <= after || !it.frame) {
+      if (it.frame <= after) {
         let hear = () => {};
         const next = new Promise<void>((resolve) => it.heard.add((hear = resolve)));
-        await new Promise((resolve) => setTimeout(resolve, Math.max(0, it.at + FRAME_MS - Date.now())));
-        if (it.frame <= after || !it.frame) {
-          it.stream?.more();
-          const late = setTimeout(hear, NEXT_MS);
-          await next;
-          clearTimeout(late);
-        }
+        it.stream?.more();
+        const late = setTimeout(hear, NEXT_MS);
+        await next;
+        clearTimeout(late);
         it.heard.delete(hear);
       }
       // `find` hears of a setting only at the next look: no picture goes out until then.
@@ -93,12 +86,11 @@ export class PageWatches {
 
   /** Watches a session's agent's page until nobody asks any more: the tab it works in now, wherever it goes. */
   private begin(sessionId: string): Live {
-    const it: Live = { frame: 0, last: { text: '' }, at: 0, asking: 0, stream: null, startedAt: 0, drew: false, heard: new Set() };
+    const it: Live = { frame: 0, last: { text: '' }, asking: 0, stream: null, startedAt: 0, drew: false, heard: new Set() };
     this.lives.set(sessionId, it);
     const say = (result: BrowserToolResult) => {
       it.last = result;
       it.frame = ++this.frames;
-      it.at = Date.now();
       for (const hear of it.heard) hear();
     };
     /** Something other than a picture, said once. */
