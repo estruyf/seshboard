@@ -7925,6 +7925,21 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `document.querySelector(${JSON.stringify(row)})`, 10_000))) return 'no session of the other computer in the sidebar';
   const rows = (await js(`document.querySelectorAll(${JSON.stringify(row)}).length`)) as number;
   if (!(await js(`[...document.querySelectorAll(${JSON.stringify(row)})].every((r) => r.querySelector('[data-computer-chip="Smoke Mac"]'))`))) return 'a remote row has no chip with the computer’s name';
+  // With no status the chip ends under the age: no empty slot after it.
+  if (await js(`Boolean(document.querySelector(${JSON.stringify(`${row} [data-computer-chip] + [aria-hidden]`)}))`)) return 'an empty status slot sits after the computer’s chip in a row';
+  // A long computer name is cut inside its row, never past the row's edge. The name is put back after.
+  // The pointer away first: a row under it hides its chip.
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 });
+  const chipFits = await waitInPage(win, `[...document.querySelectorAll(${JSON.stringify(`${row} [data-computer-chip]`)})].every((chip) => {
+    const text = chip.querySelector('span').firstChild;
+    const name = text.nodeValue;
+    text.nodeValue = 'A computer with quite a long name';
+    const box = chip.getBoundingClientRect();
+    const line = chip.parentElement.getBoundingClientRect();
+    text.nodeValue = name;
+    return box.width > 0 && box.right <= line.right + 1 && box.width <= line.width * 0.45 + 1;
+  })`, 2_000);
+  if (!chipFits) return 'a long computer name does not show, or runs past its row, in the sidebar';
   // Green, picked in Settings: its rows and its strip chip draw the remote token in the profile green.
   const green = (selector: string) => js(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el && getComputedStyle(el).getPropertyValue('--sb-remote').trim() === getComputedStyle(document.documentElement).getPropertyValue('--sb-profile-green').trim(); })()`) as Promise<boolean>;
   const rowTinted = await green(row);

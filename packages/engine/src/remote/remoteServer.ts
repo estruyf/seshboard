@@ -233,6 +233,7 @@ export class RemoteServer {
 
   constructor(private readonly options: RemoteServerOptions) {
     this.backoff = options.backoff ?? new Backoff();
+    options.devices.connected = (id) => [...this.connections.values()].some((connection) => connection.deviceId === id);
   }
 
   computerName(): string {
@@ -262,13 +263,14 @@ export class RemoteServer {
     this.pending.clear();
     this.streams.clear();
     this.refusalsLogged.clear();
-    const had = this.connections.size > 0;
+    const had = this.list();
     for (const connection of this.connections.values()) connection.rpc.dispose();
     this.connections.clear();
     this.server?.close();
     this.server?.closeAllConnections();
     this.server = null;
-    if (had) this.connectionsChanged();
+    for (const { deviceId } of had) this.options.devices.touch(deviceId);
+    if (had.length) this.connectionsChanged();
   }
 
   get listening(): boolean {
@@ -334,6 +336,8 @@ export class RemoteServer {
     const path = decodePath(request.url ?? '');
     if (path !== '/ws' || !this.options.origins().includes(origin)) {
       this.options.log('warn', `Remote: refused a socket from ${address}: ${path !== '/ws' ? `path ${JSON.stringify(path ?? request.url)}` : `origin ${JSON.stringify(origin)} isn't the remote app's`}`);
+      // Node leaves an upgraded socket without a listener: a caller that is gone already mustn't throw here.
+      socket.on('error', () => {});
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -372,6 +376,8 @@ export class RemoteServer {
 
   private accept(ws: WebSocket, from: Caller): void {
     this.pending.add(ws);
+    // A frame `ws` refuses (too large, malformed): it closes the socket itself, and an error nobody hears is thrown.
+    ws.on('error', (error) => this.options.log('warn', `Remote: closed a socket from ${from.address}: ${error.message}`));
     const timeout = this.options.helloTimeoutMs ?? 5_000;
     const timer = setTimeout(() => {
       // Not counted: a slow network (or a computer too busy to answer) isn't someone guessing.
@@ -545,6 +551,8 @@ export class RemoteServer {
       const connection = this.connections.get(ws);
       if (!connection) return;
       this.connections.delete(ws);
+      // Before anything reads the list: it was in use until now.
+      this.options.devices.touch(connection.deviceId);
       if (!this.list().some((c) => c.deviceId === connection.deviceId)) this.closeStreams(connection.deviceId);
       this.options.log('info', `Remote: ${connection.name} disconnected (${code}) after ${Math.round((Date.now() - connection.since) / 1000)} s`);
       this.connectionsChanged();
