@@ -1,11 +1,12 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { generateKeyPair, pairingCode, pskFromSecret, RpcError, type FrameSocket, type RemoteContract, type RemotePairContract } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
-import { DeviceStore } from './devices.ts';
+import { DEVICE_EXPIRY_MS, DeviceStore } from './devices.ts';
 import { Pairing, PAIRING_MAX_FAILURES, type PairingState } from './pairing.ts';
 import { Backoff, clientAddress, CLOSE, decodePath, deviceKind, RemoteServer, unknownKey } from './remoteServer.ts';
 import { APP_ORIGIN, client, handshake, open } from './testPhone.ts';
@@ -20,11 +21,11 @@ const noRun = (): never => {
   throw new RpcError('NOT_FOUND', 'No such run');
 };
 
-async function setup(options: { backoff?: Backoff; onBlocked?: () => void } = {}) {
+async function setup({ now, ...options }: { backoff?: Backoff; onBlocked?: () => void; now?: () => number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'seshboard-remote-'));
   const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
   const identity = generateKeyPair();
-  const devices = new DeviceStore(cache.db);
+  const devices = new DeviceStore(cache.db, now);
   const states: PairingState[] = [];
   let onRequest: (state: PairingState) => void = () => {};
   /** The sessions a phone interrupted: what reached a handler. */
@@ -220,6 +221,61 @@ describe('Remote server', () => {
     expect((await handshake(env.port, 'connect', phone, env.identity.publicKey)).code).toBe(CLOSE.unknownDevice);
   });
 
+  it('keeps a device that stays connected, and counts its 30 days from when it went away', async () => {
+    const clock = { now: 1_000 };
+    const env = await setup({ now: () => clock.now });
+    const connect = async (phone: Awaited<ReturnType<typeof pairPhone>>['phone']) => {
+      const socket = await handshake(env.port, 'connect', phone, env.identity.publicKey);
+      await client<RemoteContract>(socket.frames, socket.session!).call('hello', { client: { version: '1' } });
+      return socket;
+    };
+    const { phone, deviceId } = await pairPhone(env);
+    const away = await pairPhone(env, 'Old phone');
+    const first = await connect(phone);
+
+    // Both were last seen 40 days ago, but one is still connected: it stays, by its key too, and can be revoked.
+    clock.now += DEVICE_EXPIRY_MS + 10 * 24 * 60 * 60 * 1000;
+    expect(env.devices.find(phone.publicKey)?.id).toBe(deviceId);
+    expect(env.devices.add('Again', phone.publicKey).id).toBe(deviceId);
+    expect(env.devices.list().map((d) => d.id)).toEqual([deviceId]);
+    expect(env.devices.find(away.phone.publicKey)).toBeNull();
+    // Read while connected, the time is kept up: nothing is lost when the app doesn't get to close.
+    expect(env.devices.list()[0]!.lastSeenAt).toBe(clock.now);
+
+    // Nothing reads the list for 40 days, then it disconnects: last seen now.
+    clock.now += DEVICE_EXPIRY_MS + 10 * 24 * 60 * 60 * 1000;
+    env.server.disconnect(deviceId);
+    await first.closed;
+    await expect.poll(() => env.server.list()).toEqual([]);
+    expect(env.devices.list()).toMatchObject([{ id: deviceId, lastSeenAt: clock.now }]);
+
+    // The same when Remote is turned off while it is connected.
+    await connect(phone);
+    clock.now += DEVICE_EXPIRY_MS;
+    env.server.stop();
+    expect(env.devices.list()).toMatchObject([{ id: deviceId, lastSeenAt: clock.now }]);
+
+    // Really away for 30 days: gone.
+    clock.now += DEVICE_EXPIRY_MS;
+    expect(env.devices.find(phone.publicKey)).toBeNull();
+    expect(env.devices.list()).toEqual([]);
+  });
+
+  it('does not bring back a revoked device when its connection closes', async () => {
+    const env = await setup();
+    const { phone, deviceId } = await pairPhone(env);
+    const connected = await handshake(env.port, 'connect', phone, env.identity.publicKey);
+    await client<RemoteContract>(connected.frames, connected.session!).call('hello', { client: { version: '1' } });
+    env.devices.revoke(deviceId);
+    // Still connected here: being in use never makes up for a Revoke.
+    expect(env.devices.find(phone.publicKey)).toBeNull();
+    env.server.disconnect(deviceId);
+    await connected.closed;
+    await expect.poll(() => env.server.list()).toEqual([]);
+    expect(env.devices.find(phone.publicKey)).toBeNull();
+    expect(env.devices.list()).toEqual([]);
+  });
+
   it('refuses a phone revoked between its handshake and its first message', async () => {
     const env = await setup();
     const { phone, deviceId } = await pairPhone(env);
@@ -357,6 +413,32 @@ describe('Remote server', () => {
       request({ host: '127.0.0.1', port: env.port, path: '/' }, (res) => (res.resume(), resolve(res.statusCode!))).on('error', reject).end();
     });
     expect(status).toBe(404);
+  });
+
+  // An error nobody listens for is thrown: Vitest fails the run on it, as it would reach the engine.
+  it('closes a socket whose frame is too large, says why, and goes on', async () => {
+    const env = await setup();
+    const large = await open(env.port);
+    large.ws.send(new Uint8Array(70_000));
+    expect(await large.closed).toBe(1009);
+    expect(env.logs).toEqual(['Remote: closed a socket from 127.0.0.1: Max payload size exceeded']);
+    await pairPhone(env);
+  });
+
+  it('refuses a caller that is gone before it hears so', async () => {
+    const env = await setup();
+    const thrown: unknown[] = [];
+    const hear = (error: unknown) => void thrown.push(error);
+    process.on('uncaughtException', hear);
+    cleanups.push(() => process.off('uncaughtException', hear));
+    for (let i = 0; i < 20; i++) {
+      const socket = connect({ port: env.port, host: '127.0.0.1' });
+      await new Promise<void>((resolve) => socket.once('connect', resolve));
+      socket.write('GET /ws HTTP/1.1\r\nHost: x\r\nOrigin: https://evil.example\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n', () => socket.resetAndDestroy());
+      await new Promise<void>((resolve) => socket.once('close', () => resolve()));
+    }
+    await expect(open(env.port, 'https://evil.example')).rejects.toThrow('HTTP 403');
+    expect(thrown).toEqual([]);
   });
 });
 

@@ -884,7 +884,7 @@ const hub: RemoteHub = new RemoteHub({
   readTranscript: async (sessionId) => transcript(sessionId),
   // `native`, as the engine resolves paths: on Windows the other one keeps a short name (`RUNNER~1`) in the temp folder.
   scratchpadRoots: async () => [realpathSync.native(dir)],
-  terminals: demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: () => void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 2_500)) }),
+  terminals: demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: () => void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 2_500)), onSessionsOnly: () => hub.status().devices.forEach((device) => device.kind === 'computer' && hub.setAccess(device.id, 'sessions')) }),
   sessionFolder: () => projectDir,
   watchTranscript: (sessionId, listener) => {
     const set = watchers.get(sessionId) ?? new Set();
@@ -1028,8 +1028,9 @@ const hub: RemoteHub = new RemoteHub({
   diff: async () => ({ diff: DIFF, truncated: false }),
   // Not a git checkout: the engine's own scan.
   files: { list: (folder) => new FileIndex().listAll(folder), grep: (cwd, query, _searchId, skip) => grep({ cwd, ...query, limit: REMOTE_GREP_LIMIT, git: false, files: () => new FileIndex().list(cwd), skip }) },
-  commit: async (_sessionId, message) => {
-    if (/fail/i.test(message)) return { ok: false, output: 'husky - pre-commit hook\n> eslint src\n\nsrc/webhooks/limit.ts\n  12:5  error  Unexpected console statement  no-console\n\n1 problem (1 error, 0 warnings)\nhusky - pre-commit script failed (code 1)' };
+  commit: async (_sessionId, message, staged) => {
+    // Says what it was asked for, for the smoke step.
+    if (/fail/i.test(message)) return { ok: false, output: `git commit (${staged ? 'only what is staged' : 'every change'})\n` + 'husky - pre-commit hook\n> eslint src\n\nsrc/webhooks/limit.ts\n  12:5  error  Unexpected console statement  no-console\n\n1 problem (1 error, 0 warnings)\nhusky - pre-commit script failed (code 1)' };
     committed = true;
     return { ok: true, sha: '9b8e7d2c4f1a6b3e5d7c9a0b1c2d3e4f5a6b7c8d' };
   },

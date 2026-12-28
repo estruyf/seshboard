@@ -4343,9 +4343,15 @@ export function createEngine(options: EngineOptions): Engine {
   });
   memoryWatcher.watch(null, [memory.personal().dir]);
 
+  /** What belongs to a session on another computer never runs here, as in `terminal.run`. */
+  const refuseThere = (sessionId: string) => {
+    if (sessionId.startsWith('remote:')) throw new RpcError('INVALID_PARAMS', 'What belongs to a session on another computer can’t run here');
+  };
   /** Runs an action's command in a terminal tab of the session and returns the terminal id. */
-  const runShellAction = async (sessionId: string, cwd: string, name: string, command: string, actionId?: string) =>
-    (await terminals.open({ sessionId, cwd, kind: 'action', command, title: name, cols: 100, rows: 20, fork: false, env: profileEnv(sessionProfile(sessionId)), ...(actionId ? { actionId } : {}) })).id;
+  const runShellAction = async (sessionId: string, cwd: string, name: string, command: string, actionId?: string) => {
+    refuseThere(sessionId);
+    return (await terminals.open({ sessionId, cwd, kind: 'action', command, title: name, cols: 100, rows: 20, fork: false, env: profileEnv(sessionProfile(sessionId)), ...(actionId ? { actionId } : {}) })).id;
+  };
   /** Terminals started by `actions.run`, so Restart can look the action up again. */
   const actionRuns = new Map<string, { sessionId: string; projectRoot: string; cwd: string; id: string }>();
   /** Terminals whose runs report back to their session when they end: a code block run with its output, or an action set to. */
@@ -7426,8 +7432,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'git.revert': async ({ cwd, paths }) => {
       try {
-        const { root, untracked } = await revert(cwd, paths);
-        if (untracked.length) await trash(untracked, { repoRoot: root });
+        await revert(cwd, paths, (files, root) => trash(files, { repoRoot: root }));
       } catch (error) {
         throw new RpcError('GIT_FAILED', (error as Error).message);
       } finally {
@@ -7466,6 +7471,8 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'git.commit': async ({ sessionId, cwd, message }) => {
+      // Before it stages anything.
+      refuseThere(sessionId);
       if (!resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
       await assertCheckoutIdle(cwd);
       const files = await stageForCommit(cwd).catch((error: Error) => {
@@ -7577,6 +7584,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'worktree.finish': async ({ sessionId, cwd, action, deleteBranch }) => {
+      refuseThere(sessionId);
       const status = await worktreeStatus(cwd).catch((error: Error) => {
         throw new RpcError('GIT_FAILED', error.message);
       });

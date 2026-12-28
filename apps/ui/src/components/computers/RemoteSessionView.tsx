@@ -50,7 +50,7 @@ import { turnKey, useCatchUp } from '../../state/catchUpStore.ts';
 import { useChangesLayout } from '../changes/changesLayout.ts';
 import { ChangesPanel, type ChangesThere } from '../changes/ChangesPanel.tsx';
 import { submitReviewThere } from '../changes/submitReview.ts';
-import { commitListed, editsChanges, newestAnswer, stagedCommits } from './changesThere.ts';
+import { commitListed, commitsOf, editsChanges, newestAnswer, stagesFirst } from './changesThere.ts';
 import { RemoteCommitForm } from './RemoteCommitForm.tsx';
 import { RemoteRunCard } from './RemoteRunCard.tsx';
 import { useComputers } from '../../state/computersStore.ts';
@@ -473,11 +473,15 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const [changesOpen, setChangesOpen] = useState(false);
   const [changes, setChanges] = useState<(GitChanges & { folder?: string }) | null>(null);
   const [changesRead] = useState(newestAnswer);
+  const [stages] = useState(stagesFirst);
   const refreshChanges = useStableCallback(() => {
     if (!connected) return;
     changesRead.ask(
       callComputer(client, id, 'changes.get', { sessionId: session.id }),
-      (result) => setChanges({ root: '', baseBranch: null, base: 'uncommitted', ...result, files: result.files.map((f) => ({ ...f, staged: f.staged ?? false })) }),
+      (result) => {
+        stages.listed();
+        setChanges({ root: '', baseBranch: null, base: 'uncommitted', ...result, files: result.files.map((f) => ({ ...f, staged: f.staged ?? false })) });
+      },
       // The list stays when it can't be read again, with a comment you are writing in it.
       (e) => setChanges((last) => ({ ...last, root: '', branch: null, baseBranch: null, base: 'uncommitted', files: last?.files ?? [], error: e.message })),
     );
@@ -497,28 +501,29 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     window.addEventListener('focus', refreshChanges);
     return () => window.removeEventListener('focus', refreshChanges);
   }, [changesOpen, refreshChanges]);
-  const [commitStaged] = useState(stagedCommits);
   const commitThere = async (message: string) => {
-    const result = await commitListed(
+    const stale = await stages.settled();
+    const { result, left } = await commitListed(
       computer,
-      commitStaged,
-      changesOpen && changes && !changes.error ? changes : null,
+      commitsOf(rowId),
+      changesOpen && changes && !changes.error && !stale ? changes : null,
       () => callComputer(client, id, 'changes.get', { sessionId: session.id }),
       (staged) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...staged }),
     ).finally(refreshChanges);
     if (!result.ok) throw new Error(result.output || `The commit did not go through on ${name}.`);
-    if (catchUp) useCatchUp.getState().markCommitted(catchUp);
-    toast(`Committed on ${name}`);
+    if (catchUp && left === 0) useCatchUp.getState().markCommitted(catchUp);
+    toast(left ? `Committed on ${name}, ${left} changed ${left === 1 ? 'file is' : 'files are'} left` : `Committed on ${name}`);
   };
   const diffThere = useStableCallback((path: string) => callComputer(client, id, 'changes.diff', { sessionId: session.id, path }));
   const changesThere: ChangesThere = {
     name,
     editable: editsChanges(computer),
+    folder: changes?.folder,
     diff: diffThere,
-    stage: (paths, staged) => callComputer(client, id, 'changes.stage', { sessionId: session.id, paths, staged }),
-    revert: (files) => callComputer(client, id, 'changes.revert', { sessionId: session.id, files: files.map(({ path, additions, deletions }) => ({ path, additions, deletions })) }),
+    stage: (paths, staged) => stages.stage(callComputer(client, id, 'changes.stage', { sessionId: session.id, paths, staged })),
+    revert: (files) => callComputer(client, id, 'changes.revert', { sessionId: session.id, files: files.map(({ path, additions, deletions, stamp }) => ({ path, additions, deletions, ...(stamp ? { stamp } : {}) })) }),
     submit: session.readOnly ? null : () => submitReviewThere(rowId, draftKey, changes?.folder),
-    footer: <RemoteCommitForm computer={computer} files={changes?.files.length ?? 0} onCommit={commitThere} />,
+    footer: <RemoteCommitForm computer={computer} files={changes?.files ?? []} onCommit={commitThere} />,
   };
   const changesExpanded = useChangesLayout((s) => s.expanded);
   // While the terminal fills the view, a panel would open out of sight.
@@ -564,7 +569,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }),
   };
   const right = rightPanel({ changes: changesOpen, ask: ask.open, web: web !== null, files: filesOpen, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
-  useTerminalFront(rowId, terminalOnRight, right.tab, pane.active);
+  useTerminalFront(rowId, terminalOnRight, right.tab, pane.active, terminalAvailable);
   useShownTab(rowId, right.tab);
   /** What the right side shows: nothing beside a terminal that fills the view. */
   const rightShown = terminalMaximized ? null : right.tab;
@@ -758,7 +763,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       event.preventDefault();
       toast(`The files are on ${name}`, { icon: 'computer', body: whyNotThere(computer), data: { 'data-files-there': true } });
     }
-    if (!terminalAvailable && matches(event, 'terminal.toggle')) {
+    if (!terminalAvailable && (matches(event, 'terminal.toggle') || matches(event, 'terminal.maximize'))) {
       event.preventDefault();
       if (companion) toast('No terminal in a companion’s chat', { icon: 'computer', body: `Open it in a session of the project, on ${name}.`, data: { 'data-terminal-there': true } });
       else toast(`The terminal is on ${name}`, { icon: 'computer', body: whyNotThere(computer), data: { 'data-terminal-there': true } });
@@ -778,7 +783,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     client,
     computer,
     draftKey,
-    changes,
+    // A closed panel's list isn't kept up to date.
+    changes: changesOpen ? changes : null,
     changesOpen,
     onChanges: showChanges,
     onCommit: commitThere,

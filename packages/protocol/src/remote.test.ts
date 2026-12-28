@@ -176,6 +176,9 @@ describe('the remote contracts', () => {
   it('take a session id for changes, never a folder', () => {
     expect(remoteContract.requests['changes.get'].params.safeParse({ sessionId: 's', cwd: '/tmp' }).data).toEqual({ sessionId: 's' });
     expect(remoteContract.requests['changes.commit'].params.safeParse({ sessionId: 's', message: '  ' }).success).toBe(false);
+    // A revert says what you saw, or it is not one.
+    const revert = (file: object) => remoteContract.requests['changes.revert'].params.safeParse({ sessionId: 's', files: [file] }).success;
+    expect([revert({ path: 'a', additions: 1, deletions: 0 }), revert({ path: 'a', additions: 1 }), revert({ path: 'a', deletions: 0 })]).toEqual([true, false, false]);
   });
 
   it('take only colours in a theme, by token name', () => {

@@ -10,6 +10,10 @@ async function hiddenAfter(text: string): Promise<boolean> {
 }
 
 describe('replaced', () => {
+  it('empties the terminal first, so nothing shows twice', () => {
+    expect(replaced('~ % ').startsWith('\x1bc')).toBe(true);
+  });
+
   it('shows the cursor again, unless a program in the recent output hid it', async () => {
     expect(await hiddenAfter(replaced('~ % '))).toBe(false);
     expect(await hiddenAfter(replaced('\x1b[?1049h\x1b[?25lvim'))).toBe(true);

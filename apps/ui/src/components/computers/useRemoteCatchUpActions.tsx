@@ -8,7 +8,7 @@ import { moveOn, passOrderNow } from '../../state/catchUpPass.ts';
 import { remoteRowId } from '../../state/remoteSelection.ts';
 import type { CatchUpActions } from '../catchUp/useCatchUpActions.tsx';
 import { CommitDialog } from '../git/CommitDialog.tsx';
-import { commitNote } from './changesThere.ts';
+import { commitCount, commitNote } from './changesThere.ts';
 import { setRemoteFlags } from './remoteActions.ts';
 
 /**
@@ -67,8 +67,8 @@ export function useRemoteCatchUpActions({
     committing && card ? (
       <CommitDialog
         branch={changes?.branch ?? null}
-        files={changes?.files.length ?? card.signals.diff?.files ?? 0}
-        note={commitNote(computer)}
+        files={changes ? commitCount(computer, changes.files) : card.signals.diff?.files ?? 0}
+        note={commitNote(computer, changes?.files)}
         onCommit={onCommit}
         onClose={() => setCommitting(false)}
       />

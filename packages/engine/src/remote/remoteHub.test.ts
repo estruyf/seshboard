@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createDecipheriv, createECDH, hkdfSync } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import {
   APPROVAL_KINDS,
   BUILT_IN_PIPELINES,
+  REMOTE_CHANGED_FILES,
   REMOTE_DESKTOP_ORIGIN,
   generateKeyPair,
   parseRemoteLink,
@@ -365,7 +366,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     diff: async (_id, path) => fileDiff(repo, 'uncommitted', path),
     stage: async (cwd, paths, staged) => stage(cwd, paths, staged),
-    revert: async (cwd, paths) => void (await revert(cwd, paths)).untracked.forEach((path) => rmSync(path)),
+    revert: async (cwd, paths) => revert(cwd, paths, async (files) => files.forEach((path) => rmSync(path))),
     commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
     files: {
       list: async (folder, fresh) => (options.filesRead?.(), options.listed ? { files: options.listed, truncated: false } : index.listShared(folder, { checkout: true, fresh })),
@@ -1079,7 +1080,7 @@ describe('Remote hub', () => {
     await on();
     options.folder = repo;
     const { here, id, device } = await pairComputerHere(hub, port, () => {});
-    type Listed = { path: string; staged: boolean; additions: number; deletions: number };
+    type Listed = { path: string; staged: boolean; additions: number; deletions: number; stamp?: string };
     const list = async () => (await here.call(id, 'changes.get', { sessionId: SESSION })) as { files: Listed[]; folder?: string };
     const stage = (paths: string[], staged = true) => here.call(id, 'changes.stage', { sessionId: SESSION, paths, staged });
     const seen = new Map((await list()).files.map((f) => [f.path, f]));
@@ -1096,6 +1097,7 @@ describe('Remote hub', () => {
 
     // Only files the list has, in a session it sees: nothing happens when one of them isn't.
     for (const path of ['../../etc/passwd', '.git/config', 'committed.txt']) await expect(revert(['a.txt', path])).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(stage(['a.txt', 'committed.txt'])).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(revert(['a.txt'], HIDDEN)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(await files()).toEqual([['a.txt', false], ['big.txt', false]]);
 
@@ -1121,17 +1123,59 @@ describe('Remote hub', () => {
     await revert(['big.txt']);
     expect(await files()).toEqual([]);
 
+    // A binary file has no line counts: its size and time say that it was written again. A phone gets neither.
+    writeFileSync(join(repo, 'logo.png'), Buffer.from([0, 1, 2]));
+    await git(repo, ['add', '-f', 'logo.png']);
+    await git(repo, ['commit', '-qm', 'Logo']);
+    writeFileSync(join(repo, 'logo.png'), Buffer.from([0, 1, 2, 3]));
+    const logo = (await list()).files.map(({ path, additions, deletions, stamp }) => ({ path, additions, deletions, stamp }));
+    expect(logo).toMatchObject([{ path: 'logo.png', additions: 0, deletions: 0, stamp: expect.stringMatching(/^4:/) }]);
+    expect(((await remote.call('changes.get', { sessionId: SESSION })) as { files: Listed[] }).files[0]!.stamp).toBeUndefined();
+    writeFileSync(join(repo, 'logo.png'), Buffer.from([0, 1, 2, 3, 4]));
+    await expect(here.call(id, 'changes.revert', { sessionId: SESSION, files: logo })).rejects.toMatchObject({ code: 'CHANGED' });
+    expect(readFileSync(join(repo, 'logo.png'))).toHaveLength(5);
+    // Of the same size.
+    const same = (await list()).files.map(({ path, additions, deletions, stamp }) => ({ path, additions, deletions, stamp }));
+    writeFileSync(join(repo, 'logo.png'), Buffer.from([0, 9, 9, 9, 9]));
+    utimesSync(join(repo, 'logo.png'), 1_000, 1_000);
+    await expect(here.call(id, 'changes.revert', { sessionId: SESSION, files: same })).rejects.toMatchObject({ code: 'CHANGED' });
+    await here.call(id, 'changes.revert', { sessionId: SESSION, files: (await list()).files.map(({ path, additions, deletions, stamp }) => ({ path, additions, deletions, stamp })) });
+    expect(readFileSync(join(repo, 'logo.png'))).toHaveLength(3);
+
     // Where the session works in the checkout, for the paths in review comments.
     expect((await list()).folder).toBe('');
     mkdirSync(join(repo, 'apps', 'ui'), { recursive: true });
     options.folder = join(repo, 'apps', 'ui');
     expect((await list()).folder).toBe('apps/ui');
+    // Its folder becomes a repository of its own while git reads the list: the files are the listed checkout's.
+    writeFileSync(join(repo, 'top.txt'), 'top');
+    options.changesRead = () => void execFileSync('git', ['init', '-q'], { cwd: join(repo, 'apps', 'ui') });
+    await stage(['top.txt']);
+    expect((await git(repo, ['diff', '--cached', '--name-only'])).trim()).toBe('top.txt');
+    // The session moves to another folder meanwhile.
+    options.changesRead = () => void (options.folder = join(repo, 'apps', 'ui'));
+    options.folder = repo;
+    await stage(['top.txt'], false);
+    options.folder = repo;
+    await here.call(id, 'changes.revert', { sessionId: SESSION, files: [{ path: 'top.txt', additions: 1, deletions: 0 }] });
+    delete options.changesRead;
+    expect(existsSync(join(repo, 'top.txt'))).toBe(false);
     options.folder = tmpdir();
     expect((await list()).folder).toBeUndefined();
 
     const log = readFileSync(join(logs, 'remote.log'), 'utf8');
-    for (const said of ['staged 2 files in session', 'unstaged 1 file in session', 'reverted 1 file in session']) expect(log).toContain(said);
-  });
+    for (const said of ['staged 2 files in session', 'unstaged 1 file in session', 'reverts 1 file in session']) expect(log).toContain(said);
+  }, 120_000);
+
+  it('lists at most so many changed files, and says so (a folder git should ignore)', async () => {
+    const { hub, port, on, repo } = await setup({});
+    await on();
+    const { here, id } = await pairComputerHere(hub, port, () => {});
+    mkdirSync(join(repo, 'many'));
+    for (let i = 0; i < REMOTE_CHANGED_FILES; i++) writeFileSync(join(repo, 'many', `${i}`), '');
+    const { files, error } = (await here.call(id, 'changes.get', { sessionId: SESSION })) as { files: unknown[]; error: string };
+    expect([files.length, error]).toEqual([REMOTE_CHANGED_FILES, `Only the first ${REMOTE_CHANGED_FILES} of ${REMOTE_CHANGED_FILES + 2} changed files are listed.`]);
+  }, 120_000);
 
   it('lets a computer with Full access browse and search the session’s folder, never what holds secrets (#551)', async () => {
     const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-browse-')));

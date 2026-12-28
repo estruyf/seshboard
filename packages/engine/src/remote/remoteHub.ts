@@ -89,6 +89,7 @@ import {
   pausedByImport,
   runOfParent,
   withRunStub,
+  REMOTE_CHANGED_FILES,
   REMOTE_DIFF_LINES,
   REMOTE_FILE_IMAGE_BYTES,
   REMOTE_FILE_TEXT_BYTES,
@@ -118,7 +119,7 @@ import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { DeviceStore, type RemoteDevice } from './devices.ts';
 import { checkAttachments, promptWithFiles, pruneRemoteFiles, saveRemoteFiles } from './remoteFiles.ts';
 import { fitAnswer, sharedMatches, sharedRoot } from './projectFiles.ts';
-import { folderIn, notShared, opensThere, scratchpadRoots, sessionFiles, sharesText, type SessionOfFiles, type SharedFile } from './sessionFiles.ts';
+import { fileStamp, folderIn, notShared, opensThere, scratchpadRoots, sessionFiles, sharesText, type SessionOfFiles, type SharedFile } from './sessionFiles.ts';
 import { readPreview, readPreviewImage } from '../system/filePreview.ts';
 import { bestMatches } from '../system/files.ts';
 import { leavesFolder, type GrepQuery, type GrepResult } from '../system/grep.ts';
@@ -1545,9 +1546,9 @@ export class RemoteHub {
 
   /**
    * Full access, and only files the change list has: the paths come from the other computer, so they may not name anything
-   * else. Returns the folder that was checked, for what follows: a session can move to another one meanwhile.
+   * else. Returns the checkout that was checked, for what follows: a session can move to another one meanwhile.
    */
-  private async checkChanged(device: { id: string }, sessionId: string, files: ReadonlyArray<{ path: string; additions?: number; deletions?: number }>): Promise<string> {
+  private async checkChanged(device: { id: string }, sessionId: string, files: ReadonlyArray<{ path: string; additions?: number; deletions?: number; stamp?: string }>): Promise<string> {
     const allowed = () => {
       if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
       this.checkSession(sessionId);
@@ -1555,13 +1556,15 @@ export class RemoteHub {
     allowed();
     const cwd = this.options.sessionFolder(sessionId);
     if (!cwd) throw new RpcError('NOT_FOUND', 'This session has no folder');
-    const listed = new Map((await this.options.changesNow(cwd)).files.map((f) => [f.path, f]));
+    const changes = await this.options.changesNow(cwd);
+    const listed = new Map(changes.files.map((f) => [f.path, f]));
+    const stamps = await Promise.all(files.map((f) => (f.stamp === undefined ? undefined : fileStamp(changes.root, f.path))));
     // Git can take seconds, and Full access can be gone by then.
     allowed();
     if (!files.every((f) => listed.has(f.path))) throw new RpcError('NOT_FOUND', files.length === 1 ? 'That file has no changes any more' : 'Some of those files have no changes any more');
-    const other = files.find((f) => f.additions !== undefined && (f.additions !== listed.get(f.path)!.additions || f.deletions !== listed.get(f.path)!.deletions));
+    const other = files.find((f, i) => f.stamp !== stamps[i] || (f.additions !== undefined && (f.additions !== listed.get(f.path)!.additions || f.deletions !== listed.get(f.path)!.deletions)));
     if (other) throw new RpcError('CHANGED', `${other.path} changed again since you saw it. Close this and look at its changes first`);
-    return cwd;
+    return changes.root;
   }
 
   /** What `read` finds in the session's folder, for a computer with Full access: only a project's, by the rules of `projectFiles.ts`. */
@@ -2205,7 +2208,15 @@ export class RemoteHub {
         const changes = await this.options.changes(sessionId);
         if (!changes) return { branch: null, files: [], error: 'This session has no folder.' };
         const folder = await folderIn(changes.root, this.options.sessionFolder(sessionId));
-        return { ...(folder !== null ? { folder } : {}), branch: changes.branch, error: changes.error, files: changes.files.map(({ path, status, additions, deletions, staged }) => ({ path, status, additions, deletions, staged })) };
+        const files = changes.files.slice(0, REMOTE_CHANGED_FILES);
+        const stamps = device.kind === 'computer' ? await Promise.all(files.map((f) => fileStamp(changes.root, f.path))) : [];
+        const more = changes.files.length - files.length;
+        return {
+          ...(folder !== null ? { folder } : {}),
+          branch: changes.branch,
+          error: changes.error ?? (more > 0 ? `Only the first ${files.length} of ${changes.files.length} changed files are listed.` : null),
+          files: files.map(({ path, status, additions, deletions, staged }, i) => ({ path, status, additions, deletions, staged, ...(stamps[i] ? { stamp: stamps[i] } : {}) })),
+        };
       },
       'changes.diff': async ({ sessionId, path }) => {
         this.checkSession(sessionId);
@@ -2223,7 +2234,7 @@ export class RemoteHub {
       'changes.revert': async ({ sessionId, files }) => {
         const cwd = await this.checkChanged(device, sessionId, files);
         const paths = files.map((f) => f.path);
-        this.log('info', `Remote: ${device.name} reverted ${paths.length} ${paths.length === 1 ? 'file' : 'files'} in session ${sessionId}`);
+        this.log('info', `Remote: ${device.name} reverts ${paths.length} ${paths.length === 1 ? 'file' : 'files'} in session ${sessionId}`);
         await this.options.revert(cwd, paths);
         return {};
       },
