@@ -129,6 +129,15 @@ describe('sync wording', () => {
     ]);
   });
 
+  it('syncs Highlights in replies only once someone changed them, so a default never replaces a choice', () => {
+    const off = { enabled: false, cap: 2, overrides: [], own: [] };
+    expect(syncedPreferences({ theme: 'dark', replyHighlights: { ...off, enabled: true } })).toEqual({ theme: 'dark' });
+    expect(syncedPreferences({ replyHighlights: off })).toEqual({});
+    expect(syncedPreferences({ replyHighlights: { ...off, chosen: true } })).toEqual({ replyHighlights: { ...off, chosen: true } });
+    // An earlier version's saved default is left out on its way in too.
+    expect(preferencesFromSync({ theme: 'dark', replyHighlights: off }, { navRailOrder: [] })).toEqual({ theme: 'dark' });
+  });
+
   it('clones only GitHub repositories from here', () => {
     expect(githubRepoOf('github.com/acme/infra')).toBe('acme/infra');
     expect(githubRepoOf('github.com/acme/app#apps/web')).toBe('acme/app');

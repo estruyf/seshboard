@@ -3,6 +3,7 @@ import {
   cappedCount,
   decisionOptions,
   decisionReply,
+  chosenHighlights,
   DEFAULT_HIGHLIGHT_SETTINGS,
   highlightFor,
   highlightInstructions,
@@ -13,6 +14,7 @@ import {
   resolveHighlights,
   sanitizeHighlightProfiles,
   sanitizeHighlightSettings,
+  syncedHighlights,
   tokenFromName,
   type HighlightSettings,
 } from './highlights.ts';
@@ -76,25 +78,28 @@ describe('openDecision', () => {
 });
 
 describe('cappedCount', () => {
-  it('leaves Decision and What I changed out', () => {
-    expect(cappedCount(replyHighlights('> [!DECISION]\n> 1. a\n> 2. b\n\n> [!CHANGED]\n> x\n\n> [!WARNING]\n> y'))).toBe(1);
+  it('leaves Deleted, Decision and What I changed out', () => {
+    expect(cappedCount(replyHighlights('> [!DELETED]\n> x\n\n> [!DECISION]\n> 1. a\n> 2. b\n\n> [!CHANGED]\n> x\n\n> [!WARNING]\n> y'))).toBe(1);
   });
 });
 
 describe('highlightInstructions', () => {
   it('lists the blocks that are on, with the cap and what it leaves out', () => {
     const text = highlightInstructions(on())!;
-    expect(text).toContain('At most 2 per reply (not counting [!DECISION], [!CHANGED]), only when one applies:');
-    expect(text).toContain('- [!DELETED] I removed or overwrote files, branches or data, even when asked to.');
+    expect(text).toContain('At most 2 per reply (not counting [!DELETED], [!DECISION], [!CHANGED]), only when one applies:');
+    expect(text).toContain('- [!DELETED] I removed or overwrote files, branches or data, even when asked to. Say how to restore it, or that it can\'t be.');
     expect(text).toContain('- [!DECISION] I need you to choose before I go on. List 2 to 4 options as "1. …", then stop.');
     expect(text).toContain('- [!WARNING]');
     // Only Warning of GitHub's is on at first.
     for (const token of ['NOTE', 'TIP', 'IMPORTANT', 'CAUTION']) expect(text).not.toContain(`[!${token}]`);
-    expect(text.endsWith('Never wrap plain explanations in a block.')).toBe(true);
+    expect(text).toContain('Never wrap plain explanations in a block.');
+    // Deleted is asked for once more at the end, only while the block is on.
+    expect(text.endsWith('the reply must have a "> [!DELETED]" block.')).toBe(true);
+    expect(highlightInstructions(on({ overrides: [{ token: 'DELETED', enabled: false }] }))).not.toContain('DELETED');
   });
 
-  it('stays near 120 tokens with the starter set (about 4 characters a token)', () => {
-    expect(highlightInstructions(on())!.length / 4).toBeLessThan(160);
+  it('stays near 190 tokens with the starter set (about 4 characters a token)', () => {
+    expect(highlightInstructions(on())!.length / 4).toBeLessThan(200);
   });
 
   it('puts your own block\'s sentence in word for word, with its example on one line', () => {
@@ -113,7 +118,7 @@ describe('highlightInstructions', () => {
   });
 
   it('goes only to the profiles picked, and to none with the switch off', () => {
-    expect(highlightInstructionsFor(DEFAULT_HIGHLIGHT_SETTINGS, null, 'default')).toBeNull();
+    expect(highlightInstructionsFor(on({ enabled: false }), null, 'default')).toBeNull();
     expect(highlightInstructionsFor(on(), null, 'work')).not.toBeNull();
     expect(highlightInstructionsFor(on(), ['work'], 'work')).not.toBeNull();
     expect(highlightInstructionsFor(on(), ['work'], 'default')).toBeNull();
@@ -122,8 +127,25 @@ describe('highlightInstructions', () => {
 });
 
 describe('settings', () => {
-  it('is off by default with a cap of 2', () => {
-    expect(sanitizeHighlightSettings(undefined)).toEqual({ enabled: false, cap: 2, overrides: [], own: [] });
+  it('is on by default with a cap of 2', () => {
+    expect(sanitizeHighlightSettings(undefined)).toEqual({ enabled: true, cap: 2, overrides: [], own: [] });
+  });
+
+  it('tells a choice from the old default', () => {
+    const oldDefault = { enabled: false, cap: 2, overrides: [], own: [] };
+    expect(chosenHighlights(oldDefault)).toBeNull();
+    expect(chosenHighlights(undefined)).toBeNull();
+    // Turned off since, or off with anything else changed: a choice, marked as one from then on.
+    expect(chosenHighlights({ ...oldDefault, chosen: true })).toEqual({ ...oldDefault, chosen: true });
+    for (const change of [{ cap: 3 }, { overrides: [{ token: 'NOTE', enabled: true }] }, { own: [blocked] }]) expect(chosenHighlights({ ...oldDefault, ...change })).toMatchObject({ enabled: false, chosen: true });
+    expect(chosenHighlights({ ...oldDefault, enabled: true })?.enabled).toBe(true);
+  });
+
+  it('syncs a choice only, never the default', () => {
+    expect(syncedHighlights(DEFAULT_HIGHLIGHT_SETTINGS)).toBeNull();
+    expect(syncedHighlights({ enabled: false, cap: 2, overrides: [], own: [] })).toBeNull();
+    expect(syncedHighlights({ ...DEFAULT_HIGHLIGHT_SETTINGS, chosen: true })?.enabled).toBe(true);
+    expect(syncedHighlights({ ...DEFAULT_HIGHLIGHT_SETTINGS, enabled: false, chosen: true })?.enabled).toBe(false);
   });
 
   it('keeps changes to built-in blocks and your own, and drops what is broken', () => {

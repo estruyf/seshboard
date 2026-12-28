@@ -1,4 +1,4 @@
-import { isSameOrInside, SYNC_PASSPHRASE_MIN, type SessionHostInfo, type SyncApplied, type SyncDevice, type SyncGroup, type SyncIssue, type SyncProject, type SyncStatus } from '@seshboard/protocol/client';
+import { isSameOrInside, SYNC_PASSPHRASE_MIN, syncedHighlights, type SessionHostInfo, type SyncApplied, type SyncDevice, type SyncGroup, type SyncIssue, type SyncProject, type SyncStatus } from '@seshboard/protocol/client';
 
 /**
  * What Settings › Sync and backup, the sidebar footer, Home and a session's banner say about device sync (docs/device-sync.md).
@@ -183,7 +183,8 @@ const isCompanionSlot = (slot: unknown) => typeof slot === 'string' && slot.star
 export function syncedPreferences(prefs: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(
     Object.keys(prefs)
-      .filter((key) => !LOCAL_PREFERENCES.has(key))
+      // Highlights in replies nobody touched stay here: this computer's default must not replace a choice made on another.
+      .filter((key) => !LOCAL_PREFERENCES.has(key) && (key !== 'replyHighlights' || syncedHighlights(prefs[key])))
       .sort()
       .map((key) => [key, key === 'navRailOrder' && Array.isArray(prefs[key]) ? (prefs[key] as unknown[]).filter((slot) => !isCompanionSlot(slot)) : prefs[key]]),
   );

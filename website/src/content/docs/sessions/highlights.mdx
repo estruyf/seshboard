@@ -13,7 +13,7 @@ A long reply can hide the one thing you need: a file it deleted, a choice it wai
 
 The blocks are GitHub's alerts: a line such as `> [!DELETED]` and then the text as a quote. A terminal, VS Code and GitHub show them as quotes, so nothing breaks where Seshboard isn't drawing them.
 
-It is off by default. Turn it on in [Settings › Conversation › Highlights in replies](/settings/#conversation).
+It is on by default. Turn it off in [Settings › Conversation › Highlights in replies](/settings/#conversation). If you turned it off before, it stays off.
 
 ## The blocks
 
@@ -27,7 +27,7 @@ It is off by default. Turn it on in [Settings › Conversation › Highlights in
 
 GitHub's **Note**, **Tip**, **Important** and **Caution** are there too, off until you switch them on. A block Seshboard doesn't know, such as `[!PERF]`, shows as a plain note under its own name.
 
-The agent uses at most 2 blocks per reply (you can change it). Decision and What I changed don't count.
+The agent uses at most 2 blocks per reply (you can change it). Deleted, Decision and What I changed don't count.
 
 ## Answer a Decision
 
@@ -60,7 +60,7 @@ Your own blocks sync between your computers with your other settings. Never put 
 
 ## What the agent gets
 
-**What the agent gets**, in the same place, shows the exact text Seshboard adds to a session's instructions: the blocks that are on, when to use each, and the limit. It is about 140 tokens, and it is not a message from you.
+**What the agent gets**, in the same place, shows the exact text Seshboard adds to a session's instructions: the blocks that are on, when to use each, and the limit. It is about 190 tokens, and it is not a message from you.
 
 | Agent | How it gets the text |
 |---|---|
@@ -68,7 +68,7 @@ Your own blocks sync between your computers with your other settings. Never put 
 | GitHub Copilot | Appended to its system message. |
 | Codex | As developer instructions. |
 | Mistral Vibe | In the agent's instructions. |
-| Antigravity | Only in sessions started after you turn it on: it keeps the instructions a conversation started with. |
+| Antigravity | Only in sessions started while it is on: it keeps the instructions a conversation started with. |
 
 A change applies to sessions you start or resume after it. With more than one profile, **For** picks the profiles that get it.
 
