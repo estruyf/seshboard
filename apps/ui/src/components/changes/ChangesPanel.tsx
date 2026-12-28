@@ -68,14 +68,14 @@ export interface ChangesThere {
 const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, version, load, folder }: { id: string; sessionId: string; root: string; cwd: string; base: ChangesBase; path: string; version: string; load?: ChangesThere['diff']; folder?: string }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
-  const [state, setState] = useState<{ diff: string; truncated: boolean } | { error: string } | null>(null);
+  const [state, setState] = useState<{ diff: string; truncated: boolean; old?: string } | { error: string } | null>(null);
   useEffect(() => {
     if (!client) return;
     let cancelled = false;
     (load ? load(path) : client.call('git.diff', { cwd, base, path })).then(
       (result) => !cancelled && setState(result),
-      // Read again over a connection that just dropped: the diff stays, with the comment you are writing in it.
-      (error: Error) => !cancelled && setState((last) => (load && last && 'diff' in last ? last : { error: `Couldn't load the diff: ${error.message}` })),
+      // Read again over a connection that just dropped: the diff stays, with the comment you are writing in it, and says it is old.
+      (error: Error) => !cancelled && setState((last) => (load && last && 'diff' in last ? { ...last, old: `This diff may be old, it couldn't be read again: ${error.message}` } : { error: `Couldn't load the diff: ${error.message}` })),
     );
     return () => {
       cancelled = true;
@@ -243,6 +243,11 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
   const stale = comments.filter((c) => !anchors.get(c.id));
   return (
     <div ref={containerRef} id={id} className="@container/diff mx-1 mb-1 overflow-x-auto overscroll-x-contain rounded-md bg-bg font-mono text-ui select-text" data-file-diff data-diff-wrap={wrap}>
+      {state.old && (
+        <p role="alert" className="sticky left-0 px-3 py-1 font-sans text-meta text-error">
+          {state.old}
+        </p>
+      )}
       <div className={wrap ? '' : 'w-max min-w-full'}>
         {/* Comments whose lines are gone show first, with the lines they quote. */}
         {stale.map((c) => card(c, true))}

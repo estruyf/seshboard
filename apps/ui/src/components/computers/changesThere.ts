@@ -66,9 +66,11 @@ export function stagesFirst() {
     /** Waits for them, and says whether the list on screen is from before. Rejects when one failed: what you picked isn't staged. */
     async settled(): Promise<boolean> {
       const before = stale;
-      await Promise.all(running).catch((error: Error) => {
-        throw new Error(`Nothing is committed, as the files could not be staged: ${error.message}`);
-      });
+      // Again for a file ticked meanwhile.
+      while (running.size)
+        await Promise.all(running).catch((error: Error) => {
+          throw new Error(`Nothing is committed, as the files could not be staged: ${error.message}`);
+        });
       return before || stale;
     },
   };
@@ -77,17 +79,13 @@ export function stagesFirst() {
 type Files = ReadonlyArray<{ staged?: boolean }>;
 /**
  * Commit there: `shown` is the list an open panel keeps up to date. Without it (the catch-up's Commit) the list is read
- * first. An older Seshboard there doesn't know `staged` and commits everything. `all`: no file of the list stays behind.
+ * first. An older Seshboard there doesn't know `staged` and commits everything. `left`: how many changed files there are
+ * after it, null when that isn't known. Only a new list says so, as this one doesn't tell that part of a file is staged.
  */
-export async function commitListed<T>(computer: Access, commitStaged: StagedCommits, shown: { files: Files } | null, read: () => Promise<{ files: Files }>, commit: (params: { staged?: boolean }) => Promise<T>): Promise<{ result: T; all: boolean }> {
+export async function commitListed<T extends { ok: boolean }>(computer: Access, commitStaged: StagedCommits, shown: { files: Files } | null, read: () => Promise<{ files: Files }>, commit: (params: { staged?: boolean }) => Promise<T>): Promise<{ result: T; left: number | null }> {
   const { files } = shown ?? (await read());
-  let all = true;
-  const result = await commitStaged(files.map((f) => ({ staged: f.staged ?? false })), (staged) => {
-    if (!knowsStaged(computer)) return commit({});
-    all = !staged || files.every((f) => f.staged);
-    return commit({ staged });
-  });
-  return { result, all };
+  const result = await commitStaged(files.map((f) => ({ staged: f.staged ?? false })), (staged) => commit(knowsStaged(computer) ? { staged } : {}));
+  return { result, left: result.ok ? await read().then((list) => list.files.length, () => null) : null };
 }
 
 /** Passes on only the newest question's answer, so a slow one never comes over what was asked after it. */

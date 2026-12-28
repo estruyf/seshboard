@@ -35,6 +35,10 @@ it('Submit for a session there puts the comments in its box as text, with the fi
   useDiffComments.getState().add(ROW, '', 'apps/web/b.ts', { side: 'new', start: 1, end: 1, lines: [] }, 'Why?', 'apps/ui');
   submitReviewThere(ROW, 'draft');
   expect(quote.mock.calls[1]![1]).toContain('## ../web/b.ts');
+  // The session moved to the top of the checkout since.
+  useDiffComments.getState().add(ROW, '', 'apps/web/b.ts', { side: 'new', start: 1, end: 1, lines: [] }, 'Why?', 'apps/ui');
+  submitReviewThere(ROW, 'draft', '');
+  expect(quote.mock.calls[2]![1]).toContain('## apps/web/b.ts');
 });
 
 it('Submit brings the message box back when a panel or the terminal fills the view', () => {

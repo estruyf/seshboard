@@ -499,7 +499,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   }, [changesOpen, refreshChanges]);
   const commitThere = async (message: string) => {
     const stale = await stages.settled();
-    const { result, all } = await commitListed(
+    const { result, left } = await commitListed(
       computer,
       commitsOf(rowId),
       changesOpen && changes && !changes.error && !stale ? changes : null,
@@ -507,8 +507,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       (staged) => callComputer(client, id, 'changes.commit', { sessionId: session.id, message, ...staged }),
     ).finally(refreshChanges);
     if (!result.ok) throw new Error(result.output || `The commit did not go through on ${name}.`);
-    if (catchUp && all) useCatchUp.getState().markCommitted(catchUp);
-    toast(all ? `Committed on ${name}` : `Committed what was staged on ${name}`);
+    if (catchUp && left === 0) useCatchUp.getState().markCommitted(catchUp);
+    toast(left ? `Committed on ${name}, ${left} changed ${left === 1 ? 'file is' : 'files are'} left` : `Committed on ${name}`);
   };
   const diffThere = useStableCallback((path: string) => callComputer(client, id, 'changes.diff', { sessionId: session.id, path }));
   const changesThere: ChangesThere = {
@@ -518,7 +518,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     diff: diffThere,
     stage: (paths, staged) => stages.stage(callComputer(client, id, 'changes.stage', { sessionId: session.id, paths, staged })),
     revert: (files) => callComputer(client, id, 'changes.revert', { sessionId: session.id, files: files.map(({ path, additions, deletions, stamp }) => ({ path, additions, deletions, ...(stamp ? { stamp } : {}) })) }),
-    submit: session.readOnly ? null : () => submitReviewThere(rowId, draftKey),
+    submit: session.readOnly ? null : () => submitReviewThere(rowId, draftKey, changes?.folder),
     footer: <RemoteCommitForm computer={computer} files={changes?.files ?? []} onCommit={commitThere} />,
   };
   const changesExpanded = useChangesLayout((s) => s.expanded);
@@ -751,7 +751,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     client,
     computer,
     draftKey,
-    changes,
+    // A closed panel's list isn't kept up to date.
+    changes: changesOpen ? changes : null,
     changesOpen,
     onChanges: showChanges,
     onCommit: commitThere,

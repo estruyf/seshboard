@@ -33,23 +33,28 @@ describe('stagedCommits', () => {
 
 describe('commitListed', () => {
   const read = async () => ({ files: [{ staged: true }] });
-  const commit = async (params: { staged?: boolean }) => params;
+  const asked = async (over: Partial<Computer>, shown: { files: Array<{ staged: boolean }> } | null) => {
+    let params: object = {};
+    await commitListed(computer(over), stagedCommits(), shown, read, async (p) => ((params = p), { ok: true }));
+    return params;
+  };
 
   it('goes by the list on screen, or reads it first without one', async () => {
-    expect(await commitListed(computer(), stagedCommits(), { files: [{ staged: false }] }, read, commit)).toEqual({ result: { staged: false }, all: true });
-    expect(await commitListed(computer(), stagedCommits(), null, read, commit)).toEqual({ result: { staged: true }, all: true });
-  });
-
-  it('says whether files of the list stay behind', async () => {
-    const all = async (files: Array<{ staged: boolean }>, over: Partial<Computer> = {}) => (await commitListed(computer(over), stagedCommits(), { files }, read, commit)).all;
-    expect(await all([{ staged: true }, { staged: false }])).toBe(false);
-    expect(await all([{ staged: true }, { staged: true }])).toBe(true);
-    expect(await all([{ staged: false }, { staged: false }])).toBe(true);
-    expect(await all([{ staged: true }, { staged: false }], { features: [] })).toBe(true);
+    expect(await asked({}, { files: [{ staged: false }] })).toEqual({ staged: false });
+    expect(await asked({}, null)).toEqual({ staged: true });
   });
 
   it('says nothing about staged files to an older Seshboard', async () => {
-    expect(await commitListed(computer({ features: [] }), stagedCommits(), null, read, commit)).toEqual({ result: {}, all: true });
+    expect(await asked({ features: [] }, null)).toEqual({});
+  });
+
+  it('says how many files are left, from a list read after the commit', async () => {
+    const left = async (ok: boolean, after: () => Promise<{ files: [] | [{ staged: boolean }] }>) => (await commitListed(computer(), stagedCommits(), { files: [{ staged: false }] }, after, async () => ({ ok }))).left;
+    expect(await left(true, async () => ({ files: [] }))).toBe(0);
+    // Part of it was staged, which the list before doesn't say.
+    expect(await left(true, async () => ({ files: [{ staged: false }] }))).toBe(1);
+    expect(await left(true, () => Promise.reject(new Error('gone')))).toBeNull();
+    expect(await left(false, async () => ({ files: [] }))).toBeNull();
   });
 });
 
@@ -81,11 +86,26 @@ describe('stagesFirst', () => {
     const waiting = stages.settled().then((stale) => (settled = stale));
     await new Promise((resolve) => setTimeout(resolve));
     expect(settled).toBeNull();
+    const two = pending();
+    void stages.stage(two.answer);
     one.resolve();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(settled).toBeNull();
+    two.resolve();
     await waiting;
     expect(settled).toBe(true);
     expect(await stages.settled()).toBe(true);
     stages.listed();
+    expect(await stages.settled()).toBe(false);
+  });
+
+  it('goes by a new list also when it came in while Commit waited, as what Commit saw is from before', async () => {
+    const stages = stagesFirst();
+    const one = pending();
+    void stages.stage(one.answer).then(() => stages.listed());
+    const waiting = stages.settled();
+    one.resolve();
+    expect(await waiting).toBe(true);
     expect(await stages.settled()).toBe(false);
   });
 
