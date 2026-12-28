@@ -3051,7 +3051,8 @@ export function createEngine(options: EngineOptions): Engine {
   };
   touchGit = (id) => {
     const cwd = sessionCwd(id);
-    if (cwd) filesChanged(cwd);
+    // Not `filesChanged`: this comes with every line a session writes, and listing a big folder again takes seconds.
+    if (cwd) gitStatus.touch(cwd);
   };
   const catchUpStore = new CatchUpStore(cache.db);
   for (const card of options.demoUsage?.catchUps ?? []) catchUpStore.save(card);
@@ -4347,6 +4348,10 @@ export function createEngine(options: EngineOptions): Engine {
   });
   memoryWatcher.watch(null, [memory.personal().dir]);
 
+  /** Refuses what works in a folder here for a session on another computer: it would run on this one, in a tab of that session. */
+  const assertHere = (sessionId: string) => {
+    if (sessionId.startsWith('remote:')) throw new RpcError('INVALID_PARAMS', 'This session is on another computer, so that can’t run here');
+  };
   /** Runs an action's command in a terminal tab of the session and returns the terminal id. */
   const runShellAction = async (sessionId: string, cwd: string, name: string, command: string, actionId?: string) =>
     (await terminals.open({ sessionId, cwd, kind: 'action', command, title: name, cols: 100, rows: 20, fork: false, env: profileEnv(sessionProfile(sessionId)), ...(actionId ? { actionId } : {}) })).id;
@@ -6771,6 +6776,7 @@ export function createEngine(options: EngineOptions): Engine {
     'canvases.copyToMine': ({ cwd, id }) => canvasCall(() => ({ id: canvases.copyToMine(cwd, id) })),
     'canvases.checkFolder': ({ folder }) => ({ problem: folder ? myFolderProblem(folder, seshboardDir) : null }),
     'actions.run': async ({ sessionId, projectRoot, cwd, id }) => {
+      assertHere(sessionId);
       const action = findAction(projectRoot, id);
       const vars = actionVars(sessionId, projectRoot, cwd);
       if (action.type === 'prompt') {
@@ -7451,6 +7457,7 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'git.sync': async ({ sessionId, cwd, action, seen }) => {
+      assertHere(sessionId);
       if (!resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
       const status = await worktreeStatus(cwd).catch((error: Error) => {
         throw new RpcError('GIT_FAILED', error.message);
@@ -7482,12 +7489,13 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'git.commit': async ({ sessionId, cwd, message, staged, seen }) => {
+      assertHere(sessionId);
       if (!resolver.resolve(cwd).gitDir) throw new RpcError('NOT_A_REPO', 'Not a git repository');
       if (seen) {
-        const status = await worktreeStatus(cwd).catch((error: Error) => {
+        const now = await checkoutFacts(cwd).catch((error: Error) => {
           throw new RpcError('GIT_FAILED', error.message);
         });
-        checkSeen(status, seen);
+        checkSeen({ path: now.root, branch: now.branch }, seen);
       }
       await assertCheckoutIdle(cwd);
       const files = await stageForCommit(cwd, staged).catch((error: Error) => {
@@ -7603,6 +7611,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'worktree.finish': async ({ sessionId, cwd, action, deleteBranch }) => {
+      assertHere(sessionId);
       const status = await worktreeStatus(cwd).catch((error: Error) => {
         throw new RpcError('GIT_FAILED', error.message);
       });
@@ -7817,8 +7826,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'terminal.run': async ({ sessionId, cwd: asked, command, sendOutput }) => {
-      // A code block of a session on another computer would run here, in a folder of that computer's.
-      if (sessionId.startsWith('remote:')) throw new RpcError('INVALID_PARAMS', 'A code block of a session on another computer can’t run here');
+      assertHere(sessionId);
       // The run button of a session whose folder is gone runs where the session moved to (`moveIfGone`).
       const cwd = isFolder(asked) ? asked : ((await moveIfGone(sessionId)) ?? asked);
       const firstLine = command.split('\n')[0]!.trim();

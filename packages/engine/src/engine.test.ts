@@ -3091,6 +3091,7 @@ describe('a session whose folder was removed', () => {
     await git(repo, ['remote', 'add', 'origin', bare]);
     await git(repo, ['commit', '-q', '--allow-empty', '-m', 'First']);
     await git(repo, ['push', '-q', '-u', 'origin', 'main']);
+    await git(repo, ['push', '-q', 'origin', 'main:dev']);
     await git(repo, ['switch', '-q', '-c', 'feat/there']);
     await git(repo, ['commit', '-q', '--allow-empty', '-m', 'Made there']);
     // Never the machine's own gh.
@@ -3115,6 +3116,10 @@ describe('a session whose folder was removed', () => {
     expect((await mine.client.call('computers.terminals', { computerId })).terminals).toEqual([expect.objectContaining({ id: `remote:${computerId}:${terminalId}`, sessionId: `remote:${computerId}:${SESSION_ID}`, title: 'Push' })]);
     expect(cwds).toEqual([repo]);
     expect(await ask('git.prDraft')).toMatchObject({ branch: 'feat/there', base: 'main', commits: ['Made there'], gh: { installed: false } });
+    // The project's own default branch there, once it has one.
+    await host.client.call('projects.add', { path: repo });
+    await host.client.call('projects.setDefaults', { root: repo, defaults: { defaultBranch: 'dev' } });
+    expect(await ask('git.prDraft')).toMatchObject({ base: 'dev' });
 
     // The branch is pushed there, and this computer hears each step, up to the gh that isn't there.
     const steps: string[] = [];
@@ -3139,14 +3144,16 @@ describe('a session whose folder was removed', () => {
     const changed = { code: 'CHANGED', message: expect.stringContaining('on wip/private now, not on feat/there') };
     await expect(ask('git.prCreate', { jobId: 'job-2', title: 'Made there', body: '', base: 'main', seen })).rejects.toMatchObject(changed);
     await expect(ask('git.sync', { action: 'push', seen })).rejects.toMatchObject(changed);
+    await expect(ask('git.sync', { action: 'pull', seen })).rejects.toMatchObject(changed);
     await expect(ask('git.commit', { message: 'Mine', seen })).rejects.toMatchObject(changed);
     expect(cwds).toEqual([repo]);
-    expect((await git(bare, ['branch', '--format=%(refname:short)'])).trim().split('\n')).toEqual(['feat/there', 'main']);
+    expect((await git(bare, ['branch', '--format=%(refname:short)'])).trim().split('\n')).toEqual(['dev', 'feat/there', 'main']);
     // A fetch changes nothing there, and the same branch in another folder is another checkout too.
     await ask('git.sync', { action: 'fetch', seen });
     await expect(ask('git.sync', { action: 'push', seen: { path: '/elsewhere', branch: 'wip/private' } })).rejects.toMatchObject({ code: 'CHANGED' });
     // After a commit whose answer got lost: what isn't staged stays out.
     await expect(ask('changes.commit', { message: 'Mine', branch: 'feat/there' })).rejects.toMatchObject(changed);
+    await expect(ask('changes.commit', { message: 'Mine', branch: null })).rejects.toMatchObject({ code: 'CHANGED' });
     await expect(ask('git.commit', { message: 'Again', staged: true })).rejects.toMatchObject({ code: 'NOTHING_TO_COMMIT', message: expect.stringContaining('Nothing is staged any more') });
     expect(await git(repo, ['diff', '--cached', '--name-only'])).toBe('');
     expect(await ask('changes.commit', { message: 'Pulled', branch: 'wip/private' })).toMatchObject({ ok: true });
@@ -3166,6 +3173,12 @@ describe('a session whose folder was removed', () => {
     await expect(client.call('computers.terminals', { computerId: 'pc' })).rejects.toMatchObject(gone);
     // A code block of a session there doesn't run here.
     await expect(client.call('terminal.run', { sessionId: 'remote:pc:s1', cwd: tmpdir(), command: 'ls' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    // Nor does git, a merge or an action of the project.
+    const there = { sessionId: 'remote:pc:s1', cwd: tmpdir() };
+    await expect(client.call('git.sync', { ...there, action: 'push' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    await expect(client.call('git.commit', { ...there, message: 'x' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    await expect(client.call('worktree.finish', { ...there, action: 'merge' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    await expect(client.call('actions.run', { ...there, projectRoot: tmpdir(), id: 'a' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     // An id the windows take for one there, that doesn't read back as a key, never reaches a terminal here.
     for (const bad of ['remote:pc:s1\n', 'remote:pc:s1 ', 'remote:pc:a\u2028b']) {
       await expect(client.call('terminal.open', { sessionId: bad, kind: 'shell', cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
@@ -3178,6 +3191,20 @@ describe('a session whose folder was removed', () => {
     await client.call('terminal.resize', { id, cols: 90, rows: 30 });
     await client.call('terminal.detach', { id });
     expect(cwds).toEqual([]);
+  });
+
+  it('keeps the file list of @-mentions while a session writes: only a git step or a terminal that ends drops it', async () => {
+    const { repo, source, remove } = await worktreeSession();
+    const { client } = connect({ source, sdk: fakeSdk([]) });
+    await indexed(client);
+    await remove();
+    const found = async () => (await client.call('files.search', { cwd: repo, query: 'fresh', limit: 5 })).files;
+    expect(await found()).toEqual([]);
+    writeFileSync(join(repo, 'fresh.txt'), 'x');
+    await client.call('session.send', { sessionId: SESSION_ID, text: 'What is left?', attachments: [], fork: false });
+    expect(await found()).toEqual([]);
+    await client.call('git.stage', { cwd: repo, paths: ['fresh.txt'], staged: true });
+    expect(await found()).toEqual(['fresh.txt']);
   });
 
   it('starts Claude Code in the main checkout for the next message, and keeps it there after a restart of the app', async () => {

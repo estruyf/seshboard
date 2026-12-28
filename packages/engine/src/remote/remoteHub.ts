@@ -1711,12 +1711,20 @@ export class RemoteHub {
     });
   }
 
-  /** Runs one of the git button's requests for a computer with Full access. `did`: for the log, what it did there. */
+  /**
+   * Runs one of the git button's requests for a computer with Full access. `did`: for the log, what it did there, once
+   * done: a refused one did nothing. One without `did` only reads, and gives no answer when access went meanwhile.
+   */
   private async gitFor<T>(device: RemoteDevice, sessionId: string, run: (git: SharedGit) => Promise<T>, did?: string): Promise<T> {
-    if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
-    this.checkSession(sessionId);
+    const check = () => {
+      if (this.devices.access(device.id) !== 'full') throw noFullAccess(this.server.computerName());
+      this.checkSession(sessionId);
+    };
+    check();
+    const result = await run(this.options.git);
     if (did) this.log('info', `Remote: ${device.name} ${did} in session ${sessionId}`);
-    return run(this.options.git);
+    else check();
+    return result;
   }
 
   /** A pull request here moved on: the computer that asked for it hears, for as long as it has Full access. */
@@ -2292,6 +2300,7 @@ export class RemoteHub {
           async (git) => {
             // As a clone's: job ids are the device's own, so another device can't take over what this one hears.
             const jobId = `remote:${device.id}:${params.jobId}`;
+            if (this.prJobs.has(jobId)) throw new RpcError('BUSY', 'This pull request is being created already.');
             this.prJobs.set(jobId, { deviceId: device.id, jobId: params.jobId });
             return git('git.prCreate', sessionId, { ...params, jobId }).catch((error: unknown) => {
               this.prJobs.delete(jobId);

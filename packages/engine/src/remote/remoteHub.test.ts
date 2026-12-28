@@ -124,7 +124,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; gitAsked?: (method: string) => unknown; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -367,6 +367,8 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
     git: (async (method: string, sessionId: string, params: object) => {
       calls.push(`${method} ${sessionId} ${JSON.stringify(params)}`);
+      const answer = options.gitAsked?.(method);
+      if (answer) return answer;
       if (method === 'worktree.status') return worktreeStatus(repo);
       if (method === 'github.origin') return { origin: null };
       return method === 'git.sync' ? { terminalId: 't1' } : {};
@@ -1175,7 +1177,8 @@ describe('Remote hub', () => {
   });
 
   it('runs the git button for a session with Full access only, and tells the computer that asked how its pull request goes (#551)', async () => {
-    const { hub, port, on, calls } = await setup();
+    let gitAsked: (method: string) => unknown = () => {};
+    const { hub, port, on, calls, dir: logs } = await setup({ gitAsked: (method) => gitAsked(method) });
     await on();
     const events: Array<{ name: string; payload: unknown }> = [];
     const { here, id, device } = await pairComputerHere(hub, port, (event) => events.push(event));
@@ -1210,11 +1213,54 @@ describe('Remote hub', () => {
     expect(await here.call(id, 'git.sync', { sessionId: SESSION, action: 'push' })).toEqual({ terminalId: 't1' });
     expect(ran().at(-1)).toBe(`git.sync ${SESSION} {"action":"push"}`);
 
+    expect(here.status().computers[0]!.features).toContain('git');
+    // Each takes along what was asked, and nothing else. (The answers here are made up, so some don't pass.)
+    const checks = [{ name: 'test', workflow: 'CI', link: 'a' }, { name: 'lint', workflow: 'CI', link: 'b' }];
+    const seen = { path: '/x', branch: null };
+    for (const [method, params] of [
+      ['git.sync', { action: 'pull', seen }],
+      ['git.commitMessage', {}],
+      ['git.commit', { message: 'Fix it', staged: true, seen }],
+      ['git.prDraft', { base: 'dev' }],
+      ['git.prFor', {}],
+      ['git.prReady', { number: 7 }],
+      ['git.prChecks', { afterPush: true }],
+      ['git.prCheckLogs', { checks }],
+    ] as const) {
+      await here.call(id, method, { sessionId: SESSION, ...params }).catch(() => {});
+      const [asked, session, ...rest] = ran().at(-1)!.split(' ');
+      expect([asked, session, JSON.parse(rest.join(' '))]).toEqual([method, SESSION, params]);
+    }
+    gitAsked = (method) => (method === 'github.origin' ? { origin: { readOnly: true } } : null);
+    expect(await here.call(id, 'git.status', { sessionId: SESSION })).toMatchObject({ readOnly: true });
+
+    // The log says what was done, not what was refused.
+    const log = () => readFileSync(join(logs, 'remote.log'), 'utf8');
+    expect(log().match(/started a git push in session/g)).toHaveLength(1);
+    expect(log()).toMatch(/started a commit in session[^]*marked pull request #7 ready in session/);
+    const before = log();
+    gitAsked = () => {
+      throw new RpcError('CHANGED', 'Another branch');
+    };
+    for (const [method, params] of asks()) await expect(here.call(id, method, params)).rejects.toMatchObject({ code: 'CHANGED' });
+    expect(log()).toBe(before);
+    // Full access went while it read: no answer.
+    gitAsked = () => hub.setAccess(device, 'sessions');
+    await expect(here.call(id, 'git.prCheckLogs', { sessionId: SESSION, checks: [{ name: 'test', workflow: 'CI', link: '' }] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    gitAsked = () => {};
+    hub.setAccess(device, 'full');
+
     // Progress goes to the computer that asked, of its own job only, and stops once it ended.
     const heard = () => events.filter((e) => e.name === 'git.pr').map((e) => (e.payload as { jobId: string; step: string }).step);
+    const heardByPhone: unknown[] = [];
+    remote.on('git.pr', (event) => heardByPhone.push(event));
     const progress = { cwd: '/x', pr: null, compareUrl: null, error: null };
-    await here.call(id, 'git.prCreate', pullRequest);
+    await here.call(id, 'git.prCreate', { ...pullRequest, draft: true, web: true, seen });
+    expect(JSON.parse(ran().at(-1)!.slice(`git.prCreate ${SESSION} `.length))).toEqual({ jobId: `remote:${device}:job-1`, title: 'Fix it', body: '', base: 'main', draft: true, web: true, seen });
     const job = (name: string) => `remote:${device}:${name}`;
+    expect(log()).toContain('started a pull request in session');
+    // The same one again doesn't take over what is heard of the first.
+    await expect(here.call(id, 'git.prCreate', pullRequest)).rejects.toMatchObject({ code: 'BUSY' });
     expect(ran().at(-1)).toContain(`"jobId":"${job('job-1')}"`);
     // A job of this computer's own, or another device's, with the same id.
     hub.prProgress({ ...progress, jobId: 'job-1', step: 'push' });
@@ -1225,6 +1271,8 @@ describe('Remote hub', () => {
     await until(() => heard().length >= 2);
     expect(heard()).toEqual(['push', 'done']);
     expect(events.filter((e) => e.name === 'git.pr').map((e) => (e.payload as { jobId: string }).jobId)).toEqual(['job-1', 'job-1']);
+    await remote.call('sessions.list', {});
+    expect(heardByPhone).toEqual([]);
     // Without Full access it hears nothing more.
     await here.call(id, 'git.prCreate', { ...pullRequest, jobId: 'job-2' });
     hub.setAccess(device, 'sessions');

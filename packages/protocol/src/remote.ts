@@ -1253,7 +1253,8 @@ export const remoteContract = {
       params: z.object({
         sessionId: SessionId,
         seen: SeenCheckout.optional(),
-        jobId: z.string().min(1).max(100),
+        // Shorter than the app's own: that computer puts the asking one's id in front.
+        jobId: z.string().min(1).max(50),
         title: z.string().trim().min(1).max(1_000),
         body: z.string().max(2_000_000),
         base: z.string().min(1).max(250),
