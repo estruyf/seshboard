@@ -2,6 +2,7 @@ import type { Contract, FilesTree, RpcClient } from '@seshboard/protocol/client'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { callComputer } from '../computers/callComputer.ts';
 import type { FilesThere } from '../computers/filesThere.ts';
+import { awayCode } from '../filePreview/remotePreview.ts';
 import { buildTree, openLazyFolders, type FileTreeNode, type FolderContents } from './fileTree.ts';
 
 type Listing = Pick<FilesTree, 'files' | 'truncated'> & Partial<Pick<FilesTree, 'ignored' | 'closed'>>;
@@ -54,7 +55,11 @@ export function useProjectTree(client: RpcClient<Contract> | null, cwd: string |
           setRead({ key, list: result });
           setError(null);
         },
-        (e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)),
+        (e: unknown) => {
+          // The list of a computer that can't be reached now stays: it is read again once that computer is back.
+          if (cancelled || (computerId && listCache.has(key) && awayCode((e as { code?: unknown } | null)?.code))) return;
+          setError(e instanceof Error ? e.message : String(e));
+        },
       );
       // Open folders are read again and keep what they show until then; closed ones are read afresh when they open.
       const shown = new Set(now.current.root ? openLazyFolders(now.current.root, now.current.open).map((n) => n.path) : []);
