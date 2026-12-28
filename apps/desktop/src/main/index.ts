@@ -18260,6 +18260,12 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
     await js(`${row}.querySelector('[data-tree-toggle]').click()`);
     if (!(await waitInPage(win, `${kids} === 0 && ${row}.querySelector('[data-row-sub-sessions]')?.innerText.includes('2 to review')`, 3_000))) return 'the closed parent does not say 2 to review';
     await shot(win, 'sub-session-groups-closed.png');
+    // U on the parent, read itself, marks its unread sub-sessions read. Undo makes those two unread again, no others.
+    const review = `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('to review')`;
+    await press({ id: parent }, 'U');
+    if (!(await waitInPage(win, `!${review}`, 5_000))) return 'U on the parent left its sub-sessions unread';
+    await js("[...document.querySelectorAll('[data-quick-action-toast]')].at(-1)?.querySelector('[data-toast-undo]')?.click()");
+    if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('2 to review')`, 5_000))) return 'Undo after U on the parent did not make its two sub-sessions unread again';
     // One that asks something lifts the parent to Needs you: its line keeps the counts, and the label says them too.
     mkdirSync(dirname(waiting), { recursive: true });
     writeFileSync(waiting, JSON.stringify({ pid: process.pid, sessionId: forks[3]!.id, cwd: homedir(), startedAt: Date.now(), kind: 'interactive', entrypoint: 'cli', status: 'waiting', statusUpdatedAt: Date.now(), updatedAt: Date.now() }));
@@ -18272,7 +18278,7 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `${labels}.at(-1)?.dataset.subGroup === 'open' && ${labels}.at(-1).querySelector('[data-sub-group-toggle]').dataset.subGroupToggle === 'false' && ${kids} === ${all - 3}`, 3_000))) return 'Open, set to start closed, is not closed';
     updatePreferences({ subSessionGroups: false });
     if (!(await waitInPage(win, `${labels}.length === 0 && ${kids} === ${all}`, 3_000))) return 'with Group sub-sessions by state off, the labels stayed';
-    return `ok: ${all} sub-sessions as pinned 1, review 2 and open 3, ${group} closed with a click and opened with →, the closed parent says 2 to review and 1 needs you, Open starts closed when set to, one plain list with the setting off`;
+    return `ok: ${all} sub-sessions as pinned 1, review 2 and open 3, ${group} closed with a click and opened with →, the closed parent says 2 to review and 1 needs you, U on it reads both and Undo takes that back, Open starts closed when set to, one plain list with the setting off`;
   } finally {
     updatePreferences({ subSessionGroups: before.subSessionGroups, subSessionGroupsClosed: before.subSessionGroupsClosed });
     rmSync(waiting, { force: true });

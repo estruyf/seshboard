@@ -154,7 +154,8 @@ export function remoteSessionEntries(
   client: RpcClient<Contract> | null,
   computer: Pick<Computer, 'id' | 'name' | 'state' | 'features'>,
   session: Pick<RemoteSession, 'id' | 'title' | 'pinned' | 'unread' | 'projectId' | 'projectName'> & Pick<RemoteTarget, 'runRow' | 'treeRunId'> & { done?: { steps: number } | null; parentId?: string | null; mine?: boolean },
-  options: { open: boolean },
+  /** `setUnread`: Mark as read or unread from the sidebar, which takes the sub-sessions along; else only this session. */
+  options: { open: boolean; setUnread?: (unread: boolean) => void },
 ): MenuEntry[] {
   const away = computer.state !== 'connected';
   const target: RemoteTarget = { computerId: computer.id, sessionId: session.id, runRow: session.runRow ?? false, treeRunId: session.treeRunId ?? null };
@@ -186,10 +187,11 @@ export function remoteSessionEntries(
       { label: `New session in ${session.projectName}`, disabled: away, onSelect: () => newSessionOn(computer.id, session.projectId), data: { 'data-remote-new-session': true } },
     ];
   }
+  const setUnread = options.setUnread ?? ((unread: boolean) => setRemoteUnread(client, computer.id, session.id, unread));
   const read: MenuEntry[] = session.unread
-    ? [{ label: 'Mark as read', disabled: away, onSelect: () => setRemoteUnread(client, computer.id, session.id, false), data: { 'data-mark-read': true } }]
+    ? [{ label: 'Mark as read', disabled: away, onSelect: () => setUnread(false), data: { 'data-mark-read': true } }]
     : computer.features.includes(REMOTE_FEATURE_MARK_UNREAD)
-      ? [{ label: 'Mark as unread', disabled: away, onSelect: () => setRemoteUnread(client, computer.id, session.id, true), data: { 'data-mark-unread': true } }]
+      ? [{ label: 'Mark as unread', disabled: away, onSelect: () => setUnread(true), data: { 'data-mark-unread': true } }]
       : [];
   return [
     ...(options.open

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PIPELINES, type LiveSession, type PipelineRunState, type SessionSummary } from '@seshboard/protocol/client';
-import { asksWords, childTone, parentRunLine, pipelinesRunning, runRowLine, sidebarForest, stepMeta, treeNeedsYouLine } from './pipelineTree.ts';
+import { asksWords, childTone, parentRunLine, pipelinesRunning, readTargets, runRowLine, sidebarForest, stepMeta, treeNeedsYouLine } from './pipelineTree.ts';
 import type { SessionRowData } from './sessionsStore.ts';
-import { buildListRows, buildSessionList, groupSessions, isActive, rowStatus, subGroupOpen, type SubGroups } from './sidebarRows.ts';
+import { buildListRows, buildSessionList, groupSessions, isActive, rowStatus, subGroupOpen, unreadInTree, type SubGroups } from './sidebarRows.ts';
 import { provideSubSessionGroups } from './pipelineTreeStore.ts';
 import { buildComputerRows } from './sidebarComputerRows.ts';
 import { buildProjectRows } from './sidebarProjectRows.ts';
@@ -270,6 +270,37 @@ describe('the tree in words', () => {
     expect(pipelinesRunning([state, run({ id: 'run-2', status: 'done' })])).toBe('1 pipeline running');
     expect(pipelinesRunning([state, run({ id: 'run-2', status: 'waiting' })])).toBe('2 pipelines running');
     expect(pipelinesRunning([])).toBeNull();
+  });
+});
+
+describe('Mark as read and unread on a parent', () => {
+  const kid = (id: string, parentId: string, over: Partial<SessionRowData> = {}) => row(id, over, parentId);
+
+  it('takes its sub-sessions at any depth, and only those it changes', () => {
+    const forest = sidebarForest([row('parent'), kid('a', 'parent', { unread: true }), kid('b', 'parent'), kid('a-1', 'b', { unread: true }), row('other', { unread: true })], [], NOW);
+    const parent = forest.roots.find((r) => r.id === 'parent')!;
+    expect(parent.unread).toBe(false);
+    expect(unreadInTree(parent)).toBe(true);
+    expect(ids(readTargets(parent, forest.children, false))).toEqual(['a', 'a-1']);
+    expect(ids(readTargets(parent, forest.children, true))).toEqual(['parent', 'b']);
+    // On a sub-session: it and what is under it.
+    expect(ids(readTargets(forest.children.get('parent')!.find((r) => r.id === 'b')!, forest.children, false))).toEqual(['a-1']);
+  });
+
+  it('says read once they all are, and leaves out one marked done', () => {
+    const forest = sidebarForest([row('parent'), kid('a', 'parent'), kid('done', 'parent', { unread: true, archivedAt: NOW, updatedAt: NOW - HOUR })], [], NOW);
+    const parent = forest.roots.find((r) => r.id === 'parent')!;
+    expect(ids(forest.children.get('parent')!)).toEqual(['a']);
+    expect(unreadInTree(parent)).toBe(false);
+    expect(ids(readTargets(parent, forest.children, true))).toEqual(['parent', 'a']);
+  });
+
+  it('skips a run row, which has no read state', () => {
+    const state = run({ parentSessionId: null }, [{ sessionId: 'step' }]);
+    const forest = sidebarForest([row('step', { unread: true })], [state], NOW);
+    expect(unreadInTree(forest.roots[0]!)).toBe(true);
+    expect(ids(readTargets(forest.roots[0]!, forest.children, true))).toEqual([]);
+    expect(ids(readTargets(forest.roots[0]!, forest.children, false))).toEqual(['step']);
   });
 });
 

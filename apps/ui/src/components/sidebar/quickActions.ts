@@ -3,7 +3,7 @@ import type { PipelineRunState } from '@seshboard/protocol/client';
 import type { ShortcutId } from '../../lib/shortcuts.ts';
 import { runGoesOn, treeRunsOf } from '../../state/runTree.ts';
 import type { SessionRowData } from '../../state/sessionsStore.ts';
-import { rowStatus, type RowStatus } from '../../state/sidebarRows.ts';
+import { rowStatus, unreadInTree, type RowStatus } from '../../state/sidebarRows.ts';
 import { rowStartOf, type RowPlaces, type RowStart } from './rowStart.ts';
 
 // The buttons a session row shows under the pointer (Settings › Appearance, "Quick actions on hover"), and which of the
@@ -21,6 +21,7 @@ export interface QuickActionRow {
   /** Listed under Archived. */
   archived: boolean;
   pinned: boolean;
+  /** It or a sub-session under it is unread: Mark as read and unread take the whole tree. */
   unread: boolean;
   /** It can be pinned and archived: it has a transcript here, or it is on another computer that is online. */
   flags: boolean;
@@ -60,7 +61,7 @@ export function quickRowOf(data: SessionRowData, archived: boolean, context: { h
     status: rowStatus(data),
     archived,
     pinned: data.pinned,
-    unread: data.unread,
+    unread: unreadInTree(data),
     // Another computer's run row has no flags of its own: Done archives its tree there (`runs.archive`).
     flags: remote ? !remote.offline && !remote.runRow : data.summary !== null,
     readable: !remote && data.summary !== null,

@@ -1,7 +1,7 @@
 import { sidebarTree, type PipelineRunState, type PipelineStepStatus, type RunView, type TreeStatus } from '@seshboard/protocol/client';
 import { isRunRow, runIsActive, runTreeStatus } from './pipelines.ts';
 import type { SessionRowData } from './sessionsStore.ts';
-import { isActive, rowStatus, type RowStatus, type TreeFacts } from './sidebarRows.ts';
+import { isActive, rowStatus, unreadInTree, type RowStatus, type TreeFacts } from './sidebarRows.ts';
 
 // Pipelines (#179) in the sidebar: sub-sessions nest under their parent, a run started from New session is a row of
 // its own (a run row), and a parent takes the most urgent state of its own and its children's. A tree goes to Archived
@@ -132,10 +132,21 @@ export function sidebarForest(
       children.set(node.id, stay);
       for (const kid of stay) parentOf.set(kid.id, node.id);
     }
-    return parent;
+    // Only what stays listed under it: Mark as read on the parent doesn't reach one that left for Done.
+    const unread: SessionRowData & TreeFacts = { ...parent, treeUnread: true };
+    return stay.some(unreadInTree) ? unread : parent;
   };
   for (const node of tree.roots) roots.push(liftAll(node));
   return { roots: [...roots, ...left], children, parentOf, steps: stepIds };
+}
+
+/**
+ * The rows Mark as read (or unread) on `row` changes: the row and its sub-sessions at any depth that aren't so yet. A
+ * run row has no read state of its own.
+ */
+export function readTargets(row: SessionRowData, children: SidebarForest['children'], unread: boolean): SessionRowData[] {
+  const tree = (parent: SessionRowData): SessionRowData[] => [parent, ...(children.get(parent.id) ?? []).flatMap(tree)];
+  return tree(row).filter((r) => r.unread !== unread && (r.remote ? !r.remote.runRow : r.summary !== null));
 }
 
 /** The run and round a sub-session is, from the runs. */

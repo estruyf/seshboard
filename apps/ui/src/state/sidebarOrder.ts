@@ -43,11 +43,15 @@ export function sidebarGroups(
     waiting?: WaitingOrder;
   },
 ): { group: SessionGroup; rows: SessionRowData[] }[] {
-  const forest = sidebarForest(rows, options.runs ?? treeRuns(), options.now, options.archiveAfterDays, options.kept, options.remoteRuns ?? remoteTreeRunsNow(), startedNow());
+  const forest = forestNow(rows, options);
   const { active } = buildSessionList(forest.roots, { search: options.search ?? '', project: options.project ?? null, now: options.now, archiveAfterDays: options.archiveAfterDays, children: forest.children });
   const open = options.openParents ?? usePipelineTree.getState().open;
   return groupsFor(active, options.sort, options.quick, options.waiting).map(({ group, rows: inGroup }) => ({ group, rows: withOpenChildren(inGroup, forest, open) }));
 }
+
+/** The tree `sidebarGroups` lists, with this window's runs unless given others. */
+export const forestNow = (rows: readonly SessionRowData[], options: Pick<Parameters<typeof sidebarGroups>[1], 'now' | 'archiveAfterDays' | 'runs' | 'remoteRuns' | 'kept'>): SidebarForest =>
+  sidebarForest(rows, options.runs ?? treeRuns(), options.now, options.archiveAfterDays, options.kept, options.remoteRuns ?? remoteTreeRunsNow(), startedNow());
 
 /** Rows with the sub-sessions of the open parents after each, as the open sidebar lists them. Closed groups count too, as closed sections do. */
 function withOpenChildren(rows: readonly SessionRowData[], forest: SidebarForest, open: ReadonlySet<string>): SessionRowData[] {

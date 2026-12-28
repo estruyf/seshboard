@@ -4703,7 +4703,7 @@
     },
     {
       "id": "feature:mark-unread",
-      "name": "Mark as read or Mark as unread in the session menu",
+      "name": "Mark as read or Mark as unread in the session menu, on a parent with its sub-sessions",
       "page": "sessions/catch-up"
     },
     {

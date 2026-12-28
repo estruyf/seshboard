@@ -13,10 +13,15 @@ export type RowStatus = 'needs-you' | 'running' | 'error' | 'unread' | 'backgrou
  */
 export interface TreeFacts {
   treeStatus?: RowStatus;
+  /** A sub-session listed under it, at any depth, is unread. */
+  treeUnread?: boolean;
 }
 
 /** A parent's state with its sub-sessions', when the tree lifted it. */
 const liftedStatus = (row: SessionRowData): RowStatus | undefined => (row as SessionRowData & TreeFacts).treeStatus;
+
+/** Whether the row or a sub-session under it is unread: Mark as read has something to do. */
+export const unreadInTree = (row: SessionRowData): boolean => row.unread || ((row as SessionRowData & TreeFacts).treeUnread ?? false);
 
 export function rowStatus(row: SessionRowData): RowStatus {
   const lifted = liftedStatus(row);
