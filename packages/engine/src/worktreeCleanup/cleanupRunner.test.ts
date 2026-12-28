@@ -400,7 +400,8 @@ describe('when it runs', () => {
     await merged('rest');
     const start = Date.now();
     const w = world({}, start);
-    w.cleanup.save({ enabled: true });
+    // Its own time stays days away: the clock below moves on from the real one, past Monday 09:00 on some runs.
+    w.cleanup.save({ enabled: true, day: (new Date(start).getDay() + 3) % 7 });
     // As the history is when Seshboard quits while `half` is being removed: `first` went, `half`'s folder is still there.
     const row = w.store.start('schedule');
     const item = { root: repo, project: 'App', branch: null, code: null, reason: null, bytes: 10, branchDeleted: false, recoveryRef: null };

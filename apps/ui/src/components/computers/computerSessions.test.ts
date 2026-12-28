@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CANVAS_RETURNED, type Computer, type RemoteMessage, type RemoteSession, type RemoteSessions } from '@seshboard/protocol/client';
-import { appendMessages, applyStream, applyUpdate, awayBanner, computerLine, inBackground, newProblems, NOT_STREAMING, prependMessages, remoteDisplay, remoteEditLines, remoteItems, remoteTurns, sessionGroups, toolLine, toolsSummary, visibleMessages, waitingCount } from './computerSessions.ts';
+import { appendMessages, CANVAS_RETURNED, type Computer, type RemoteMessage, type RemoteSession, type RemoteSessions } from '@seshboard/protocol/client';
+import { applyStream, awayBanner, computerLine, inBackground, newProblems, NOT_STREAMING, remoteDisplay, remoteEditLines, remoteItems, remoteTurns, sessionGroups, toolLine, toolsSummary, visibleMessages, waitingCount } from './computerSessions.ts';
 
 const message = (uuid: string, text = uuid, extra: Partial<RemoteMessage> = {}): RemoteMessage => ({ uuid, role: 'assistant', timestamp: 1, parentToolUseId: null, blocks: [{ type: 'text', text }], ...extra });
 const session = (id: string, status: RemoteSession['status']): RemoteSession => ({
@@ -19,13 +19,6 @@ const session = (id: string, status: RemoteSession['status']): RemoteSession => 
 });
 
 describe('another computer’s conversation', () => {
-  it('keeps each message once, the newer copy winning', () => {
-    const merged = appendMessages([message('a'), message('b')], [message('b', 'b2'), message('c')]);
-    expect(merged.map((m) => [m.uuid, (m.blocks[0] as { text: string }).text])).toEqual([['a', 'a'], ['b', 'b2'], ['c', 'c']]);
-    expect(prependMessages([message('b')], [message('a'), message('b', 'old')]).map((m) => m.uuid)).toEqual(['a', 'b']);
-    expect(applyUpdate([message('a')], { sessionId: 's', mode: 'replace', messages: [message('z')] }).map((m) => m.uuid)).toEqual(['z']);
-  });
-
   it('follows what Claude is writing', () => {
     let streaming = applyStream(NOT_STREAMING, { sessionId: 's', kind: 'text', text: 'Hel' });
     streaming = applyStream(streaming, { sessionId: 's', kind: 'text', text: 'lo' });
@@ -124,9 +117,9 @@ describe('the remote transcript', () => {
     const page = [message('a1', '', { blocks: [read('t1'), chart, read('t2')] })];
     expect(remoteItems(page).map((i) => i.kind)).toEqual(['tools', 'visual', 'tools']);
     // Live: the call comes first, then its result, which changes nothing but whether it failed.
-    const live = applyUpdate([message('u', 'Draw it', { role: 'user' })], { sessionId: 's', mode: 'append', messages: [message('a2', '', { blocks: [chart] })] });
+    const live = appendMessages([message('u', 'Draw it', { role: 'user' })], [message('a2', '', { blocks: [chart] })]);
     expect(remoteItems(live).at(-1)).toMatchObject({ kind: 'visual', key: 'a2:0', tool: { id: 'v1', truncated: false, failed: false, result: null } });
-    const failed = applyUpdate(live, { sessionId: 's', mode: 'append', messages: [message('r', '', { role: 'user', blocks: [{ type: 'tool_result', toolUseId: 'v1', isError: true, text: 'no', truncated: false }] })] });
+    const failed = appendMessages(live, [message('r', '', { role: 'user', blocks: [{ type: 'tool_result', toolUseId: 'v1', isError: true, text: 'no', truncated: false }] })]);
     expect(remoteItems(failed).at(-1)).toMatchObject({ kind: 'visual', tool: { failed: true } });
   });
 
