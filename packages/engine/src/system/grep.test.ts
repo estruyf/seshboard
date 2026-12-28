@@ -87,6 +87,16 @@ describe.each([true, false])('grep (git: %s)', (git) => {
     expect(result.truncated).toBe(true);
   });
 
+  it('stops a pattern that would keep the engine busy, and says so', async () => {
+    // Every split of the letters is tried before the `!`: about 10 seconds without a limit, where git's own search is done at once.
+    const dir = folder({ 'a.txt': `${'a'.repeat(30)}!\n` }, git);
+    const started = performance.now();
+    await expect(search(dir, '(a+)+$|!', { git, regex: true })).rejects.toMatchObject({ code: 'INVALID_QUERY', message: expect.stringContaining('takes too long') });
+    expect(performance.now() - started).toBeLessThan(5_000);
+    // The next one works.
+    expect((await search(dir, 'a+!', { git, regex: true })).matches).toHaveLength(1);
+  });
+
   it('is cancelled by its signal', async () => {
     const cwd = folder(FILES, git);
     const controller = new AbortController();
@@ -102,6 +112,13 @@ describe('grep in a git checkout', () => {
     mkdirSync(join(cwd, 'dist'));
     writeFileSync(join(cwd, 'dist', 'out.txt'), 'needle\n');
     expect((await search(cwd, 'needle')).matches.map((m) => m.path)).toEqual(['a.txt', 'new.txt']);
+  });
+});
+
+describe('grep outside git', () => {
+  it('stops globs that would keep the engine busy', async () => {
+    const dir = folder({ [`${'a'.repeat(36)}b`]: 'text\n' }, false);
+    await expect(search(dir, 'text', { git: false, include: '*a'.repeat(12) })).rejects.toMatchObject({ code: 'INVALID_QUERY' });
   });
 });
 
