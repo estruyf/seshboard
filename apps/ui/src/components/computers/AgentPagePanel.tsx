@@ -36,6 +36,8 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const asking = useRef(false);
+  /** Pictures come by themselves now: an answer to Refresh that comes later is older than what shows. */
+  const coming = useRef(false);
   const refresh = useStableCallback(async () => {
     if (asking.current || !ready) return;
     asking.current = true;
@@ -43,9 +45,10 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
     setError(null);
     try {
       const { picture } = await callComputer(client, computerId, 'browser.picture', { sessionId });
+      if (coming.current) return;
       setShown({ page: picture && { src: `data:${picture.mimeType};base64,${picture.data}`, url: picture.url }, at: Date.now() });
     } catch (e) {
-      setError((e as Error).message);
+      if (!coming.current) setError((e as Error).message);
     } finally {
       asking.current = false;
       setBusy(false);
@@ -60,12 +63,13 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
     const off = client.on('computers.page', ({ line, ...of }) => {
       if (of.computerId !== computerId || of.sessionId !== sessionId) return;
       if ('page' in line) {
-        pictured.current = true;
+        pictured.current = coming.current = true;
         setLive('on');
         setError(null);
         setShown({ page: line.page && { src: `data:image/jpeg;base64,${line.page.data}`, url: line.page.url }, at: Date.now() });
         return;
       }
+      coming.current = false;
       setLive({ off: line.stopped });
       // Not live from the start: one picture, as Refresh takes.
       if (line.stopped === null || pictured.current) return;
@@ -75,6 +79,7 @@ export function AgentPagePanel({ client, computerId, sessionId, name, ready, wid
     client.call('computers.watchPage', ids).catch((e: Error) => setLive({ off: e.message }));
     return () => {
       off();
+      coming.current = false;
       setLive({ off: null });
       client.call('computers.unwatchPage', ids).catch(() => {});
     };

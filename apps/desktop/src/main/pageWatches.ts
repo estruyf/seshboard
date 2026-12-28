@@ -13,6 +13,8 @@ const NEXT_MS = 10_000;
 
 export const NOT_DRAWN = 'The page did not draw a picture. Its window can be minimized, or that computer locked.';
 
+export const OFF = 'The browser is off there.';
+
 export const CRASHED = 'The page crashed there.';
 
 const fail = (text: string): BrowserToolResult => ({ text, error: true });
@@ -36,6 +38,8 @@ interface Live {
 }
 
 export interface PageWatchesDeps {
+  /** The browser, and agents in it, are on in the settings. */
+  enabled(): boolean;
   /** The page a session's agent works in, drawn; or what someone who looks from another computer is told. */
   find(sessionId: string): Promise<{ page: StreamedPage } | BrowserToolResult>;
   debuggers: PageDebuggers;
@@ -73,7 +77,8 @@ export class PageWatches {
         }
         it.heard.delete(hear);
       }
-      return { ...it.last, frame: it.frame || after };
+      // `find` hears of a setting only at the next look: no picture goes out until then.
+      return { ...(this.deps.enabled() ? it.last : fail(OFF)), frame: it.frame || after };
     } finally {
       it.asking--;
       if (!it.asking && this.lives.get(sessionId) === it) {

@@ -7,7 +7,7 @@ import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, e
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
 import { PageDebuggers } from './pageDebugger.ts';
-import { NOT_DRAWN, PageWatches } from './pageWatches.ts';
+import { NOT_DRAWN, OFF, PageWatches } from './pageWatches.ts';
 import { shotAttempts, shotRefusal, type ShotAttempt, type ShotPlace } from './browserShot.ts';
 
 /*
@@ -221,7 +221,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
 
   /** The page a session's agent opened, drawn wherever it is; or what someone who looks from another computer is told. */
   const watchedPage = async (sessionId: string): Promise<{ win: BrowserWindow; page: WebContents; onScreen: boolean | null } | BrowserToolResult> => {
-    if (!deps.enabled()) return fail('The browser is off there.');
+    if (!deps.enabled()) return fail(OFF);
     const win = deps.windowFor(sessionId);
     if (!win || win.isDestroyed()) return fail('No Seshboard window is open there.');
     drawnWindows.keepAwake(win.webContents);
@@ -250,7 +250,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     return { text: '', image: shot, url: addressOf(page) };
   };
 
-  const watches = new PageWatches({ find: watchedPage, debuggers, addressOf: (page) => addressOf(page as WebContents) });
+  const watches = new PageWatches({ enabled: deps.enabled, find: watchedPage, debuggers, addressOf: (page) => addressOf(page as WebContents) });
 
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
     if (typeof request.watch === 'object') return watches.next(request.sessionId, request.watch.after);

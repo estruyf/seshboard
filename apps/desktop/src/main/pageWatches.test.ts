@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserToolResult } from '@seshboard/protocol/bridge';
 import { PageDebuggers } from './pageDebugger.ts';
 import type { StreamedPage } from './pageStream.ts';
-import { CRASHED, NOT_DRAWN, PageWatches } from './pageWatches.ts';
+import { CRASHED, NOT_DRAWN, OFF, PageWatches } from './pageWatches.ts';
 
 /** A page that gives a picture when a stream starts, as Chromium does, and at each `change` while one runs. */
 function fakePage(url: string, draws = true) {
@@ -26,9 +26,9 @@ function fakePage(url: string, draws = true) {
 }
 
 const setup = (first: { page: StreamedPage } | BrowserToolResult) => {
-  const now = { found: first, owner: 's1' };
+  const now = { found: first, owner: 's1', on: true };
   const debuggers = new PageDebuggers();
-  const watches = new PageWatches({ find: async (sessionId) => (sessionId === now.owner ? now.found : { text: '' }), debuggers, addressOf: (page) => (page as unknown as { url: string }).url });
+  const watches = new PageWatches({ enabled: () => now.on, find: async (sessionId) => (sessionId === now.owner ? now.found : { text: '' }), debuggers, addressOf: (page) => (page as unknown as { url: string }).url });
   /** The answer once enough time passed for it. */
   const next = async (after: number, ms = 200) => {
     const answer = watches.next('s1', after);
@@ -94,6 +94,15 @@ describe('PageWatches', () => {
     expect(await next(1, 2_200)).toMatchObject({ frame: 2, error: true, text: CRASHED });
     a.state.crashed = false;
     expect(await next(2, 2_200)).toMatchObject({ frame: 3, image: { data: 'https://a/ 2' } });
+  });
+
+  it('gives no picture any more from the moment the browser is turned off', async () => {
+    const a = fakePage('https://a/');
+    const { now, next } = setup(a);
+    await next(0);
+    a.change();
+    now.on = false;
+    expect(await next(1)).toEqual({ text: OFF, error: true, frame: 2 });
   });
 
   it('stops when nobody asks any more, and a new watcher right after that keeps its pictures', async () => {

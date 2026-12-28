@@ -1063,6 +1063,8 @@ describe('Remote hub', () => {
     await until(() => lines.length === 1);
     expect(last()).toEqual(PAGE);
     expect(hub.status().watching).toEqual([{ sessionId: SESSION, name: 'MacBook Air' }]);
+    hub.rename(device, 'Studio');
+    expect(hub.status().watching).toEqual([{ sessionId: SESSION, name: 'Studio' }]);
 
     // The switch off ends it at once, and no new one starts.
     hub.setBrowser(device, false);

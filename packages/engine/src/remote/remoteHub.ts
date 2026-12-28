@@ -705,7 +705,10 @@ export class RemoteHub {
 
   /** Each computer once per session it watches, whatever the number of its windows. */
   private watchers(): { sessionId: string; name: string }[] {
-    const each = new Map([...this.watching.values()].map(({ device, sessionId }) => [`${device.id} ${sessionId}`, { sessionId, name: device.name }]));
+    if (!this.watching.size) return [];
+    // As they are called now: a device can get another name while it watches.
+    const names = new Map(this.devices.list().map((d) => [d.id, d.name]));
+    const each = new Map([...this.watching.values()].map(({ device, sessionId }) => [`${device.id} ${sessionId}`, { sessionId, name: names.get(device.id) ?? device.name }]));
     return [...each.values()];
   }
 
