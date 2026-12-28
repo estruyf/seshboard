@@ -34,14 +34,60 @@ export function stagedCommits() {
 }
 export type StagedCommits = ReturnType<typeof stagedCommits>;
 
+/** Each session's, by its row: a lost answer still counts after you looked at another session. */
+const commits = new Map<string, StagedCommits>();
+export function commitsOf(rowId: string): StagedCommits {
+  const own = commits.get(rowId) ?? stagedCommits();
+  commits.set(rowId, own);
+  return own;
+}
+/** The session went on under another id (/clear). */
+export function moveCommits(from: string, to: string): void {
+  const own = commits.get(from);
+  if (!own) return;
+  commits.delete(from);
+  commits.set(to, own);
+}
+
+/** Keeps Commit behind the files being staged there, which it would else pass: it would find nothing staged and take every change. */
+export function stagesFirst() {
+  const running = new Set<Promise<unknown>>();
+  let stale = false;
+  return {
+    stage<T>(answer: Promise<T>): Promise<T> {
+      stale = true;
+      running.add(answer);
+      const done = () => void running.delete(answer);
+      answer.then(done, done);
+      return answer;
+    },
+    /** The list came in; each stage asks for it again once it is done. */
+    listed: () => void (stale = running.size > 0),
+    /** Waits for them, and says whether the list on screen is from before. Rejects when one failed: what you picked isn't staged. */
+    async settled(): Promise<boolean> {
+      const before = stale;
+      await Promise.all(running).catch((error: Error) => {
+        throw new Error(`Nothing is committed, as the files could not be staged: ${error.message}`);
+      });
+      return before || stale;
+    },
+  };
+}
+
 type Files = ReadonlyArray<{ staged?: boolean }>;
 /**
  * Commit there: `shown` is the list an open panel keeps up to date. Without it (the catch-up's Commit) the list is read
- * first. An older Seshboard there doesn't know `staged` and commits everything.
+ * first. An older Seshboard there doesn't know `staged` and commits everything. `all`: no file of the list stays behind.
  */
-export async function commitListed<T>(computer: Access, commitStaged: StagedCommits, shown: { files: Files } | null, read: () => Promise<{ files: Files }>, commit: (params: { staged?: boolean }) => Promise<T>): Promise<T> {
+export async function commitListed<T>(computer: Access, commitStaged: StagedCommits, shown: { files: Files } | null, read: () => Promise<{ files: Files }>, commit: (params: { staged?: boolean }) => Promise<T>): Promise<{ result: T; all: boolean }> {
   const { files } = shown ?? (await read());
-  return commitStaged(files.map((f) => ({ staged: f.staged ?? false })), (staged) => commit(knowsStaged(computer) ? { staged } : {}));
+  let all = true;
+  const result = await commitStaged(files.map((f) => ({ staged: f.staged ?? false })), (staged) => {
+    if (!knowsStaged(computer)) return commit({});
+    all = !staged || files.every((f) => f.staged);
+    return commit({ staged });
+  });
+  return { result, all };
 }
 
 /** Passes on only the newest question's answer, so a slow one never comes over what was asked after it. */
@@ -60,6 +106,21 @@ export function newestAnswer() {
   };
 }
 
+/** How many files Commit takes there. */
+export const commitCount = (computer: Access, files: Files): number => (knowsStaged(computer) && files.filter((f) => f.staged).length) || files.length;
+
 /** What Commit takes there, under the message. */
-export const commitNote = (computer: Access): string =>
-  knowsStaged(computer) ? `Commits what is staged on ${computer.name}, or every change when nothing is. It doesn’t push.` : `Commits every change on ${computer.name}. It doesn’t push.`;
+export function commitNote(computer: Access, files: Files = []): string {
+  const { name } = computer;
+  if (!knowsStaged(computer)) return `Commits every change on ${name}. It doesn’t push.`;
+  const count = commitCount(computer, files);
+  if (count < files.length) return `Commits only what is staged on ${name}: ${count} of ${files.length} files. It doesn’t push.`;
+  return `Commits what is staged on ${name}, or every change when nothing is. It doesn’t push.`;
+}
+
+/** Why files can't be staged and reverted there from here; null when they can, or while it isn't connected. */
+export function whyNoEdits(computer: Access): string | null {
+  const { name } = computer;
+  if (computer.state !== 'connected' || editsChanges(computer)) return null;
+  return knowsStaged(computer) ? `To stage or revert files here, give this computer Full access on ${name}, in Settings › Remote.` : `Update Seshboard on ${name} to stage or revert files here.`;
+}

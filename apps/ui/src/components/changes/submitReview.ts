@@ -28,13 +28,13 @@ export function submitReview(sessionId: string, cwd: string | null): boolean {
 }
 
 /**
- * Submit for a session on another computer: its message box has no items, so the comments go in it as text. `folder` is
- * the session's own in the checkout, where Claude there looks for the files (an older Seshboard doesn't say).
+ * Submit for a session on another computer: its message box has no items, so the comments go in it as text, with
+ * the files from the session's own folder (an older Seshboard doesn't say which that is).
  */
-export function submitReviewThere(sessionId: string, draftKey: string, folder = ''): void {
+export function submitReviewThere(sessionId: string, draftKey: string): void {
   const comments = useDiffComments.getState().comments[sessionId] ?? [];
   if (comments.length === 0) return;
-  const { text, item } = reviewDraft(comments, (comment) => fromFolder(comment.path, folder));
+  const { text, item } = reviewDraft(comments, (comment) => fromFolder(comment.path, comment.folder ?? ''));
   showMessageBox(sessionId);
   useDrafts.getState().requestQuote(draftKey, `${text}\n\n${item.text}`, { plain: true });
   useDiffComments.getState().clear(sessionId);

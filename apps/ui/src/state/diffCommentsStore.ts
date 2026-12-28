@@ -7,8 +7,8 @@ import type { CommentTarget, DiffComment } from '../components/changes/diffComme
  */
 interface DiffCommentsState {
   comments: Record<string, readonly DiffComment[]>;
-  /** A comment on lines of `path`, a file in the checkout at `root`. */
-  add(sessionId: string, root: string, path: string, target: CommentTarget, body: string): void;
+  /** A comment on lines of `path`, a file in the checkout at `root`. `folder`: `DiffComment`'s. */
+  add(sessionId: string, root: string, path: string, target: CommentTarget, body: string, folder?: string): void;
   edit(sessionId: string, id: string, body: string): void;
   remove(sessionId: string, id: string): void;
   clear(sessionId: string): void;
@@ -32,7 +32,7 @@ export const useDiffComments = create<DiffCommentsState>()((set) => {
     });
   return {
     comments: {},
-    add: (sessionId, root, path, target, body) => update(sessionId, (list) => [...list, { id: `comment-${(nextId++).toString(36)}`, root, path, ...target, body }]),
+    add: (sessionId, root, path, target, body, folder) => update(sessionId, (list) => [...list, { id: `comment-${(nextId++).toString(36)}`, root, path, ...(folder ? { folder } : {}), ...target, body }]),
     edit: (sessionId, id, body) => update(sessionId, (list) => list.map((c) => (c.id === id ? { ...c, body } : c))),
     remove: (sessionId, id) => update(sessionId, (list) => list.filter((c) => c.id !== id)),
     clear: (sessionId) => update(sessionId, () => NONE),

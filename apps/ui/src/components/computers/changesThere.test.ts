@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REMOTE_FEATURE_CHANGES_EDIT, type Computer } from '@seshboard/protocol/client';
-import { commitListed, commitNote, editsChanges, newestAnswer, stagedCommits } from './changesThere.ts';
+import { commitCount, commitListed, commitNote, commitsOf, editsChanges, moveCommits, newestAnswer, stagedCommits, stagesFirst, whyNoEdits } from './changesThere.ts';
 
 const computer = (over: Partial<Computer> = {}) => ({ name: 'Studio Mac', state: 'connected', access: 'full', features: [REMOTE_FEATURE_CHANGES_EDIT], ...over }) as Computer;
 
@@ -36,12 +36,67 @@ describe('commitListed', () => {
   const commit = async (params: { staged?: boolean }) => params;
 
   it('goes by the list on screen, or reads it first without one', async () => {
-    expect(await commitListed(computer(), stagedCommits(), { files: [{ staged: false }] }, read, commit)).toEqual({ staged: false });
-    expect(await commitListed(computer(), stagedCommits(), null, read, commit)).toEqual({ staged: true });
+    expect(await commitListed(computer(), stagedCommits(), { files: [{ staged: false }] }, read, commit)).toEqual({ result: { staged: false }, all: true });
+    expect(await commitListed(computer(), stagedCommits(), null, read, commit)).toEqual({ result: { staged: true }, all: true });
+  });
+
+  it('says whether files of the list stay behind', async () => {
+    const all = async (files: Array<{ staged: boolean }>, over: Partial<Computer> = {}) => (await commitListed(computer(over), stagedCommits(), { files }, read, commit)).all;
+    expect(await all([{ staged: true }, { staged: false }])).toBe(false);
+    expect(await all([{ staged: true }, { staged: true }])).toBe(true);
+    expect(await all([{ staged: false }, { staged: false }])).toBe(true);
+    expect(await all([{ staged: true }, { staged: false }], { features: [] })).toBe(true);
   });
 
   it('says nothing about staged files to an older Seshboard', async () => {
-    expect(await commitListed(computer({ features: [] }), stagedCommits(), null, read, commit)).toEqual({});
+    expect(await commitListed(computer({ features: [] }), stagedCommits(), null, read, commit)).toEqual({ result: {}, all: true });
+  });
+});
+
+describe('commitsOf', () => {
+  it('still knows of a lost answer when you come back to the session, also after /clear', async () => {
+    const asked: boolean[] = [];
+    await expect(commitsOf('remote:pc:s1')([{ staged: false }], () => Promise.reject(new Error('timed out')))).rejects.toThrow();
+    moveCommits('remote:pc:s1', 'remote:pc:s2');
+    for (const row of ['remote:pc:s1', 'remote:pc:s2']) await commitsOf(row)([{ staged: false }], async (staged) => asked.push(staged));
+    expect(asked).toEqual([false, true]);
+  });
+});
+
+describe('stagesFirst', () => {
+  const pending = () => {
+    let resolve!: () => void, reject!: (error: Error) => void;
+    const answer = new Promise<void>((res, rej) => ([resolve, reject] = [res, rej]));
+    return { answer, resolve, reject };
+  };
+
+  it('lets Commit wait for the files being staged, and says the list is from before until it comes in again', async () => {
+    const stages = stagesFirst();
+    expect(await stages.settled()).toBe(false);
+    const one = pending();
+    void stages.stage(one.answer);
+    // A list asked for before.
+    stages.listed();
+    let settled: boolean | null = null;
+    const waiting = stages.settled().then((stale) => (settled = stale));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(settled).toBeNull();
+    one.resolve();
+    await waiting;
+    expect(settled).toBe(true);
+    expect(await stages.settled()).toBe(true);
+    stages.listed();
+    expect(await stages.settled()).toBe(false);
+  });
+
+  it('stops the commit that waits when a file could not be staged, not a later one', async () => {
+    const stages = stagesFirst();
+    const one = pending();
+    stages.stage(one.answer).catch(() => {});
+    const waiting = stages.settled();
+    one.reject(new Error('index.lock'));
+    await expect(waiting).rejects.toThrow('Nothing is committed, as the files could not be staged: index.lock');
+    expect(await stages.settled()).toBe(true);
   });
 });
 
@@ -79,5 +134,16 @@ describe('Changes of a session on another computer', () => {
   it('say what Commit takes: an older Seshboard commits everything', () => {
     expect(commitNote(computer({ access: 'sessions' }))).toContain('what is staged on Studio Mac');
     expect(commitNote(computer({ features: [] }))).toBe('Commits every change on Studio Mac. It doesn’t push.');
+    const some = [{ staged: true }, { staged: false }, { staged: false }];
+    expect(commitNote(computer(), some)).toContain('Commits only what is staged on Studio Mac: 1 of 3 files.');
+    expect(commitNote(computer({ features: [] }), some)).toContain('every change');
+    expect([commitCount(computer(), some), commitCount(computer({ features: [] }), some), commitCount(computer(), [{ staged: false }])]).toEqual([1, 3, 1]);
+  });
+
+  it('say why files can’t be staged or reverted', () => {
+    expect(whyNoEdits(computer())).toBeNull();
+    expect(whyNoEdits(computer({ state: 'offline', access: 'sessions' }))).toBeNull();
+    expect(whyNoEdits(computer({ access: 'sessions' }))).toContain('Full access on Studio Mac');
+    expect(whyNoEdits(computer({ access: 'sessions', features: [] }))).toContain('Update Seshboard on Studio Mac');
   });
 });

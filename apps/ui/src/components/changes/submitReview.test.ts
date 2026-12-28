@@ -18,19 +18,23 @@ const { useWebPreview } = await import('../../state/webPreviewStore.ts');
 const ROW = 'remote:pc:s1';
 
 beforeEach(() => {
-  useDiffComments.setState({ comments: { [ROW]: [{ id: 'c1', root: '', path: 'apps/ui/src/a.ts', side: 'new', start: 3, end: 3, lines: [{ kind: 'add', text: 'a()' }], body: 'Rename.' }] } } as never);
+  useDiffComments.setState({ comments: { [ROW]: [{ id: 'c1', root: '', path: 'apps/ui/src/a.ts', folder: 'apps/ui', side: 'new', start: 3, end: 3, lines: [{ kind: 'add', text: 'a()' }], body: 'Rename.' }] } } as never);
 });
 
 it('Submit for a session there puts the comments in its box as text, with the files from the session’s folder, and takes them out of Changes', () => {
   const quote = vi.fn();
   useDrafts.setState({ requestQuote: quote });
-  submitReviewThere(ROW, 'draft', 'apps/ui');
+  submitReviewThere(ROW, 'draft');
   expect(quote).toHaveBeenCalledOnce();
   expect(quote.mock.calls[0]![0]).toBe('draft');
   expect(quote.mock.calls[0]![1]).toContain('## src/a.ts');
   expect(useDiffComments.getState().comments[ROW] ?? []).toEqual([]);
-  submitReviewThere(ROW, 'draft', 'apps/ui');
+  submitReviewThere(ROW, 'draft');
   expect(quote).toHaveBeenCalledOnce();
+  // As the panel writes one.
+  useDiffComments.getState().add(ROW, '', 'apps/web/b.ts', { side: 'new', start: 1, end: 1, lines: [] }, 'Why?', 'apps/ui');
+  submitReviewThere(ROW, 'draft');
+  expect(quote.mock.calls[1]![1]).toContain('## ../web/b.ts');
 });
 
 it('Submit brings the message box back when a panel or the terminal fills the view', () => {

@@ -51,11 +51,13 @@ export interface ChangesThere {
   name: string;
   /** It gives this one Full access: files can be staged and reverted there. */
   editable: boolean;
+  /** The session's own folder in the checkout, kept with each comment. */
+  folder?: string;
   /** The same function every time: a new one reads open diffs again. */
   diff(path: string): Promise<{ diff: string; truncated: boolean }>;
   stage(paths: string[], staged: boolean): Promise<unknown>;
-  /** Refused when a file changed again since `files` was read. */
-  revert(files: ChangedFile[]): Promise<unknown>;
+  /** Refused when a file changed again since `files` was read (`stamp` in `changes.get`). */
+  revert(files: Array<ChangedFile & { stamp?: string }>): Promise<unknown>;
   /** Puts the comments in its message box; null when it has none. */
   submit: (() => void) | null;
   /** Commit there, at the bottom. */
@@ -63,7 +65,7 @@ export interface ChangesThere {
 }
 
 /** One file's diff, loaded when it's opened: by `load` for a session on another computer. */
-const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, version, load }: { id: string; sessionId: string; root: string; cwd: string; base: ChangesBase; path: string; version: string; load?: ChangesThere['diff'] }) {
+const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, version, load, folder }: { id: string; sessionId: string; root: string; cwd: string; base: ChangesBase; path: string; version: string; load?: ChangesThere['diff']; folder?: string }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [state, setState] = useState<{ diff: string; truncated: boolean } | { error: string } | null>(null);
@@ -72,7 +74,8 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
     let cancelled = false;
     (load ? load(path) : client.call('git.diff', { cwd, base, path })).then(
       (result) => !cancelled && setState(result),
-      (error: Error) => !cancelled && setState({ error: `Couldn't load the diff: ${error.message}` }),
+      // Read again over a connection that just dropped: the diff stays, with the comment you are writing in it.
+      (error: Error) => !cancelled && setState((last) => (load && last && 'diff' in last ? last : { error: `Couldn't load the diff: ${error.message}` })),
     );
     return () => {
       cancelled = true;
@@ -215,7 +218,7 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
       key="editor"
       target={t}
       onSave={(body) => {
-        add(sessionId, root, path, t, body);
+        add(sessionId, root, path, t, body, folder);
         setTarget(null);
       }}
       onCancel={() => setTarget(null)}
@@ -516,7 +519,8 @@ export const ChangesPanel = memo(function ChangesPanel({
         {changes === null ? (
           <p className="p-4 text-ui text-muted">Loading…</p>
         ) : files.length === 0 ? (
-          <p className="p-4 text-ui text-muted">{base === 'uncommitted' ? 'No uncommitted changes.' : `Nothing on ${changes.branch ?? 'this branch'} that isn't on ${changes.baseBranch ?? 'its base'}.`}</p>
+          // With an error above it, nothing is known about the changes.
+          !changes.error && <p className="p-4 text-ui text-muted">{base === 'uncommitted' ? 'No uncommitted changes.' : `Nothing on ${changes.branch ?? 'this branch'} that isn't on ${changes.baseBranch ?? 'its base'}.`}</p>
         ) : (
           files.map((file, index) => {
             const status = STATUS[file.status];
@@ -606,7 +610,7 @@ export const ChangesPanel = memo(function ChangesPanel({
                     )}
                   </span>
                 </div>
-                {isOpen && <FileDiff id={diffId} sessionId={sessionId} root={changes.root} cwd={cwd} base={base} path={file.path} version={`${load}:${file.additions}:${file.deletions}:${file.staged}`} load={there?.diff} />}
+                {isOpen && <FileDiff id={diffId} sessionId={sessionId} root={changes.root} cwd={cwd} base={base} path={file.path} version={`${load}:${file.additions}:${file.deletions}:${file.staged}`} load={there?.diff} folder={there?.folder} />}
               </div>
             );
           })
