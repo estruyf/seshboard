@@ -807,7 +807,7 @@ export function settingsIndex(): SettingEntry[] {
       target: '[data-remote-idle-line]',
       fallback: '[data-remote-settings]',
     },
-    { id: 'remote-access', page: 'remote', label: 'What a computer may do here', detail: 'Sessions, or Full access: also terminals, dev servers, files and git.', keywords: 'full access sessions computer permission level trust terminal files git paired', target: '[data-remote-access]', fallback: '[data-remote-settings]' },
+    { id: 'remote-access', page: 'remote', label: 'What a computer may do here', detail: 'Sessions, or Full access: also terminals, dev servers, files and git, and the pages agents open if you turn that on.', keywords: 'full access sessions computer permission level trust terminal files git paired agents pages browser logins picture', target: '[data-remote-access]', fallback: '[data-remote-settings]' },
     { id: 'remote-rename', page: 'remote', label: 'Rename a device', detail: 'Give a paired device a name you recognise.', keywords: 'rename name device phone label', target: '[data-remote-devices]', fallback: '[data-remote-settings]' },
     { id: 'remote-reconnect', page: 'remote', label: 'Reconnect a paired device', detail: 'After a quick tunnel restarted with a new address.', keywords: 'show the address to paired phones new address changed tunnel restarted', target: '[data-remote-link]', fallback: '[data-remote-settings]' },
     { id: 'remote-tunnel', page: 'remote', label: 'Connection', detail: 'Cloudflare quick tunnel, Tailscale, ngrok or your own address.', keywords: 'reach this computer through tunnel cloudflare cloudflared tailscale ngrok proxy address change', target: '[data-remote-connection]', fallback: '[data-remote-settings]' },

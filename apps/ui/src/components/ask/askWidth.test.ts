@@ -29,6 +29,7 @@ describe('the right panel', () => {
     expect(rightPanel(open(true, false), 'ask')).toEqual({ tab: 'changes', tabs: false, open: ['changes'] });
     expect(rightPanel(open(false, true), 'changes')).toEqual({ tab: 'ask', tabs: false, open: ['ask'] });
     expect(rightPanel(open(false, false), 'ask')).toEqual({ tab: null, tabs: false, open: [] });
+    expect(rightPanel({ ...open(true, false), 'agent-page': true }, 'agent-page')).toEqual({ tab: 'agent-page', tabs: true, open: ['changes', 'agent-page'] });
   });
 
   it('puts Agents with the others, and falls back to the first open one when the picked tab is closed', () => {
@@ -71,6 +72,7 @@ describe('the right panel', () => {
     expect(readTab('terminal')).toBe('terminal');
     expect(readTab('commands')).toBe('commands');
     expect(readTab('note')).toBe('note');
+    expect(readTab('agent-page')).toBe('agent-page');
     expect(readTab(null)).toBe('changes');
     expect(readTab('junk')).toBe('changes');
   });

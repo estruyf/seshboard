@@ -208,9 +208,9 @@ describe('Other computers', () => {
     b.answerNext(true);
     await a.hub.add(b.pairLink());
     const { computers } = await a.until((s) => s.computers[0]?.access === 'sessions');
-    b.server.each((rpc) => rpc.emit('access.changed', { access: 'full' }));
+    b.server.each((rpc) => rpc.emit('access.changed', { access: 'full', browser: true }));
     await a.until((s) => s.computers[0]?.access === 'full');
-    // Taken back while away; the answer when it is back takes a while.
+    // It can be taken back while away. The answer when it is back takes a while.
     let answer = (_value: unknown) => {};
     b.answerAccess(() => new Promise((resolve) => (answer = resolve)));
     const asked = b.accessAsked();
@@ -219,9 +219,9 @@ describe('Other computers', () => {
     a.hub.retry(computers[0]!.id);
     // Connected, and its ask is there, waiting for the answer.
     await a.until((s) => s.computers[0]?.state === 'connected' && b.accessAsked() > asked);
-    expect(a.hub.status().computers[0]!.access).toBeNull();
-    answer({ access: 'sessions' });
-    await a.until((s) => s.computers[0]?.access === 'sessions');
+    expect(a.hub.status().computers[0]).toMatchObject({ access: null, browser: false });
+    answer({ access: 'full', browser: true });
+    await a.until((s) => s.computers[0]?.access === 'full' && s.computers[0].browser === true);
   });
 
   it('pairs with another computer after Allow there, connects, and passes requests and events on', async () => {
@@ -395,6 +395,12 @@ describe('Other computers', () => {
     // A level from a newer version there reads as the least.
     b.server.each((rpc) => rpc.emit('access.changed', { access: 'everything' as never }));
     await a.until((s) => s.computers[0]?.access === 'sessions');
+    // Its agents' pages apart from that, and only with it.
+    expect(a.hub.status().computers[0]!.browser).toBe(false);
+    b.server.each((rpc) => rpc.emit('access.changed', { access: 'full', browser: true }));
+    await a.until((s) => s.computers[0]?.browser === true);
+    b.server.each((rpc) => rpc.emit('access.changed', { access: 'sessions', browser: true }));
+    await a.until((s) => s.computers[0]?.access === 'sessions' && !s.computers[0].browser);
     // Gone: it may have been taken back since.
     b.server.stop();
     const away = await a.until((s) => s.computers[0]?.state !== 'connected');

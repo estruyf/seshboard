@@ -126,7 +126,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; filesRead?: () => void; gitAsked?: (method: string) => unknown; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; filesRead?: () => void; gitAsked?: (method: string) => unknown; agentPageAsked?: () => unknown; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -368,6 +368,11 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     stage: async (cwd, paths, staged) => stage(cwd, paths, staged),
     revert: async (cwd, paths) => revert(cwd, paths, async (files) => files.forEach((path) => rmSync(path))),
     commit: async (_id, message, staged) => commitAll(repo, message, {}, staged),
+    agentPage: async (sessionId) => {
+      calls.push(`agentPage ${sessionId}`);
+      if (options.agentPageAsked?.() === null) return null;
+      return { data: 'anBn', mimeType: 'image/jpeg', url: 'https://portal.example/apps' };
+    },
     git: (async (method: string, sessionId: string, params: object) => {
       calls.push(`${method} ${sessionId} ${JSON.stringify(params)}`);
       const answer = options.gitAsked?.(method);
@@ -940,11 +945,11 @@ describe('Remote hub', () => {
     const id = hub.status().devices[0]!.id;
     // A phone: sessions, and it can't get more, also when its row says so.
     expect(hub.status().devices[0]!.access).toBeUndefined();
-    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
     expect(() => hub.setAccess(id, 'full')).toThrow(/Only a paired computer/);
     expect(() => hub.setAccess(id, 'sessions')).toThrow(/Only a paired computer/);
     db.prepare("UPDATE remote_devices SET access = 'full' WHERE id = ?").run(id);
-    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
     db.prepare("UPDATE remote_devices SET access = 'sessions', kind = 'computer' WHERE id = ?").run(id);
 
     const heard: string[] = [];
@@ -955,10 +960,10 @@ describe('Remote hub', () => {
     hub.setAccess(id, 'full');
     expect(cut).not.toHaveBeenCalled();
     // The connection it already had counts too.
-    expect(await remote.call('access.get', {})).toEqual({ access: 'full' });
+    expect(await remote.call('access.get', {})).toEqual({ access: 'full', browser: false });
     hub.setAccess(id, 'sessions');
     expect(cut).toHaveBeenCalledWith(id);
-    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
     expect(heard).toEqual(['full', 'sessions']);
 
     // Another paired device hears nothing of it.
@@ -966,23 +971,25 @@ describe('Remote hub', () => {
     const overheard: string[] = [];
     other.remote.on('access.changed', ({ access }) => overheard.push(access));
     hub.setAccess(id, 'full');
-    expect(await remote.call('access.get', {})).toEqual({ access: 'full' });
-    expect(await other.remote.call('access.get', {})).toEqual({ access: 'sessions' });
+    expect(await remote.call('access.get', {})).toEqual({ access: 'full', browser: false });
+    expect(await other.remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
     expect(overheard).toEqual([]);
     expect(heard).toEqual(['full', 'sessions', 'full']);
 
     // Allowed again without a revoke (paired again from there): a new pairing, so back at Sessions, and it hears so.
+    hub.setBrowser(id, true);
     await pair(hub, port, APP_ORIGIN, keys);
     expect(hub.status().devices.find((d) => d.id === id)?.access).toBe('sessions');
-    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions' });
-    expect(heard).toEqual(['full', 'sessions', 'full', 'sessions']);
+    expect(await remote.call('access.get', {})).toEqual({ access: 'sessions', browser: false });
+    expect(heard).toEqual(['full', 'sessions', 'full', 'full', 'sessions']);
 
     // A level this version doesn't know, as a newer one may have stored, reads as Sessions.
     db.prepare("UPDATE remote_devices SET access = 'everything' WHERE id = ?").run(id);
     expect(hub.devices.access(id)).toBe('sessions');
 
-    // Revoked with Full access: the same computer paired again starts at Sessions.
+    // Revoked with Full access: the same computer paired again starts at Sessions. The agents' pages went with the pairing.
     hub.setAccess(id, 'full');
+    expect(hub.devices.browser(id)).toBe(false);
     hub.revoke(id);
     expect(hub.devices.access(id)).toBe('sessions');
     expect(() => hub.setAccess(id, 'full')).toThrow(/No such device/);
@@ -990,6 +997,57 @@ describe('Remote hub', () => {
     expect(hub.devices.access(id)).toBe('sessions');
     const again = hub.devices.add('Studio Mac', keys.publicKey, 'computer');
     expect(hub.devices.access(again.id)).toBe('sessions');
+  });
+
+  it('shows the page an agent has open only to a computer you turned it on for, under Full access (#551)', async () => {
+    const archived = new Set<string>();
+    let agentPageAsked: () => unknown = () => {};
+    const { hub, port, on, calls, db, dir: logs } = await setup({ archived, agentPageAsked: () => agentPageAsked() });
+    await on();
+    const { here, id, device } = await pairComputerHere(hub, port, () => {});
+    const { remote } = await pair(hub, port);
+    const look = (sessionId = SESSION) => here.call(id, 'browser.picture', { sessionId });
+    const refused = { code: 'FORBIDDEN' };
+
+    // Not with Full access alone, not without it, and never for a phone or an agent.
+    await expect(look()).rejects.toMatchObject(refused);
+    expect(() => hub.setBrowser(device, true)).toThrow(/with Full access/);
+    hub.setAccess(device, 'full');
+    expect(hub.status().devices.find((d) => d.id === device)).toMatchObject({ access: 'full', browser: false });
+    await expect(look()).rejects.toMatchObject(refused);
+    hub.setBrowser(device, true);
+    const phone = hub.status().devices.find((d) => d.id !== device)!.id;
+    // Also when its row says so.
+    db.prepare("UPDATE remote_devices SET access = 'full', browser = 1 WHERE id = ?").run(phone);
+    expect(() => hub.setBrowser(phone, true)).toThrow(/Only a computer/);
+    await expect(remote.call('browser.picture', { sessionId: SESSION })).rejects.toMatchObject(refused);
+    await expect(here.callForAgent(id, 'browser.picture', { sessionId: SESSION })).rejects.toMatchObject(refused);
+    await expect(look(HIDDEN)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(calls.filter((c) => c.startsWith('agentPage'))).toEqual([]);
+
+    await until(() => here.status().computers[0]?.browser === true);
+    expect(await look()).toEqual({ picture: { data: 'anBn', mimeType: 'image/jpeg', url: 'https://portal.example/apps' } });
+    // Nothing leaves when it is taken away, or the session leaves the list, while the picture is made.
+    agentPageAsked = () => hub.setBrowser(device, false);
+    await expect(look()).rejects.toMatchObject(refused);
+    hub.setBrowser(device, true);
+    agentPageAsked = () => archived.add(SESSION);
+    await expect(look()).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    archived.clear();
+    agentPageAsked = () => null;
+    expect(await look()).toEqual({ picture: null });
+    // The log has the one look that showed something.
+    expect(readFileSync(join(logs, 'remote.log'), 'utf8').match(/looked at the page the agent has open in session/g)).toHaveLength(1);
+    expect(readFileSync(join(logs, 'remote.log'), 'utf8')).toMatch(/can now see the pages agents open here[^]*can no longer see the pages agents open here/);
+    // Back to Sessions takes it away, and Full access again doesn't bring it back.
+    hub.setAccess(device, 'sessions');
+    hub.setAccess(device, 'full');
+    expect(hub.devices.browser(device)).toBe(false);
+    await expect(look()).rejects.toMatchObject(refused);
+    // Nor does pairing again.
+    hub.setBrowser(device, true);
+    hub.revoke(device);
+    expect(hub.devices.browser(device)).toBe(false);
   });
 
   it('forwards a session’s dev servers to a computer with Full access, page and WebSocket, until it loses it (#551)', async () => {

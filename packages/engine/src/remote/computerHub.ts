@@ -465,6 +465,7 @@ export class ComputerHub {
             delete entry.lastList;
             entry.update = null;
             entry.access = null;
+            entry.browser = false;
           }
           // Its updater, for Settings › Remote (`REMOTE_FEATURE_UPDATE`); `app.update.changed` keeps it current.
           if (state.kind === 'connected' && state.features.includes(REMOTE_FEATURE_UPDATE)) void this.readUpdate(computer.id, entry);
@@ -490,7 +491,7 @@ export class ComputerHub {
             this.changed();
           }
           if (name === 'access.changed') {
-            entry.access = (value as { access: ComputerAccess }).access;
+            this.setAccess(entry, value as { access: ComputerAccess; browser?: boolean });
             // Newer than any answer to an `access.get` still on its way (`readAccess`).
             entry.accessChanges++;
             if (entry.access !== 'full') {
@@ -521,7 +522,7 @@ export class ComputerHub {
     const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, opensServers: computer.opensServers, agents: this.agentAccess.get('out', computer.id).level, startsAllowed: this.startAllows.list(computer.id), mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
     switch (state.kind) {
       case 'connected':
-        return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, access: entry?.access ?? null, lastSeen: null, peer: entry?.peer ?? null };
+        return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, access: entry?.access ?? null, browser: entry?.browser ?? false, lastSeen: null, peer: entry?.peer ?? null };
       case 'connecting':
         return { ...base, state: 'connecting', message: null, retryAt: null, version: null, features: [], update: null, access: null, peer: entry?.peer ?? null };
       case 'offline':
@@ -622,7 +623,7 @@ export class ComputerHub {
       const parsed = remoteContract.requests['access.get'].result.safeParse(await entry.link.call('access.get', {}));
       // An `access.changed` that came while it asked is newer than this answer, which may arrive after it.
       if (!parsed.success || !current() || entry.accessChanges !== changes) return;
-      entry.access = parsed.data.access;
+      this.setAccess(entry, parsed.data);
       this.changed();
       if (entry.access === 'full') this.terminals.retry(id);
     } catch (error) {
@@ -634,6 +635,11 @@ export class ComputerHub {
       }, wait);
       again.unref?.();
     }
+  }
+
+  private setAccess(entry: LinkEntry, { access, browser }: { access: ComputerAccess; browser?: boolean | undefined }): void {
+    entry.access = access;
+    entry.browser = access === 'full' && browser === true;
   }
 
   private setPairing(pairing: ComputerPairing): void {
@@ -666,6 +672,8 @@ interface LinkEntry {
   update: RemoteAppUpdate | null;
   /** What it lets this computer do, while connected (`REMOTE_FEATURE_ACCESS`). */
   access: ComputerAccess | null;
+  /** It shows this one the pages its agents open; read only while connected, as `access`. */
+  browser?: boolean;
   /** How many `access.changed` it sent, so an older `access.get` answer can't overwrite a newer change. */
   accessChanges: number;
 }

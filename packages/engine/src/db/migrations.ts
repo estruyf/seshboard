@@ -1768,4 +1768,8 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE remote_computers ADD COLUMN opens_servers INTEGER NOT NULL DEFAULT 0;
   `,
+  // v127: whether a computer with Full access also sees the pages agents open here (#551). A new pairing starts without.
+  `
+  ALTER TABLE remote_devices ADD COLUMN browser INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

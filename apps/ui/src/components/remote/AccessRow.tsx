@@ -3,6 +3,7 @@ import { ChevronDown, KeyRound } from 'lucide-react';
 import { COMPUTER_ACCESS, type ComputerAccess, type Contract, type RpcClient } from '@seshboard/protocol/client';
 import { Menu, useMenu } from '../Menu.tsx';
 import { Button } from '../ui/Button.tsx';
+import { Switch } from '../ui/Toggle.tsx';
 import { ConfirmStrip } from './RemoteRows.tsx';
 
 const LABEL: Record<ComputerAccess, string> = { sessions: 'Sessions', full: 'Full access' };
@@ -11,24 +12,30 @@ const HINT: Record<ComputerAccess, string> = { sessions: 'Follow and steer sessi
 /**
  * What a paired computer may do here (#551), a line under its row in Settings › Remote with a menu, and what it lets
  * this one do there (`gives`). Full access lets it run anything here as you, so picking it asks first; going back to
- * Sessions doesn't. `device`: the paired device it is here, null when it doesn't reach this computer.
+ * Sessions doesn't. Under Full access, a switch of its own shows it the pages agents open here, which can show what you
+ * are signed in to: that asks first too (`showsPages`: that computer does it for this one). `device`: the paired device it is here, null when it doesn't reach this computer.
  * One question per row: `otherAsks` says the row asks another one (Revoke, Remove), `onAsk` closes that when this opens.
  */
-export function AccessRow({ device, name, gives = null, client, otherAsks, onAsk, onError }: { device: { id: string; access?: ComputerAccess | undefined } | null; name: string; gives?: ComputerAccess | null | undefined; client: RpcClient<Contract> | null; otherAsks: boolean; onAsk(): void; onError(message: string): void }) {
+export function AccessRow({ device, name, gives = null, showsPages = false, client, otherAsks, onAsk, onError }: { device: { id: string; access?: ComputerAccess | undefined; browser?: boolean | undefined } | null; name: string; gives?: ComputerAccess | null | undefined; showsPages?: boolean | undefined; client: RpcClient<Contract> | null; otherAsks: boolean; onAsk(): void; onError(message: string): void }) {
   const menu = useMenu();
   const button = useRef<HTMLButtonElement>(null);
-  const [asking, setAsking] = useState(false);
+  const pages = useRef<HTMLButtonElement>(null);
+  const [asking, setAsking] = useState<'access' | 'pages' | null>(null);
   const access = device?.access;
   // The question goes with what it asks about: a computer that no longer reaches this one, or isn't a row here, drops it.
-  if (asking && (!access || otherAsks)) setAsking(false);
+  if (asking && (!access || otherAsks || (asking === 'pages' && access !== 'full'))) setAsking(null);
   if (menu.at && !access) menu.close();
   if (!access && !gives) return null;
   const set = (next: ComputerAccess) => device && void client?.call('remote.setAccess', { deviceId: device.id, access: next }).catch((e: Error) => onError(e.message));
+  const setPages = (on: boolean) => device && void client?.call('remote.setBrowser', { deviceId: device.id, on }).catch((e: Error) => onError(e.message));
+  const ask = (question: 'access' | 'pages') => {
+    setAsking(question);
+    onAsk();
+  };
   const pick = (next: ComputerAccess) => {
     if (next === access) return;
     if (next !== 'full') return set(next);
-    setAsking(true);
-    onAsk();
+    ask('access');
   };
   return (
     <>
@@ -53,16 +60,34 @@ export function AccessRow({ device, name, gives = null, client, otherAsks, onAsk
             </Button>
           </>
         )}
-        {gives && <span data-computer-gives={gives}>{`${name} gives this computer: ${LABEL[gives]}`}</span>}
+        {gives && <span data-computer-gives={gives}>{`${name} gives this computer: ${LABEL[gives]}${showsPages ? ", with its agents' pages" : ''}`}</span>}
       </div>
-      {asking && access && (
+      {access === 'full' && (
+        <label className="flex cursor-pointer items-center gap-2 px-4 pb-1.5 pl-11 text-meta text-muted">
+          <Switch ref={pages} checked={device?.browser === true} onChange={(on) => (on ? ask('pages') : setPages(false))} dataAttrs={{ 'data-remote-agent-pages': true }} />
+          <span>{`Show ${name} the pages agents open here`}</span>
+        </label>
+      )}
+      {asking === 'pages' && access === 'full' && (
+        <ConfirmStrip
+          question={`Show ${name} the pages agents open here? This browser has your logins, so a picture can show anything you are signed in to.`}
+          action="Show pages"
+          returnTo={pages}
+          onCancel={() => setAsking(null)}
+          onConfirm={() => {
+            setAsking(null);
+            setPages(true);
+          }}
+        />
+      )}
+      {asking === 'access' && access && (
         <ConfirmStrip
           question={`Give ${name} full access? Anyone who uses it can run anything on this computer as you, and read and change your files.`}
           action="Give full access"
           returnTo={button}
-          onCancel={() => setAsking(false)}
+          onCancel={() => setAsking(null)}
           onConfirm={() => {
-            setAsking(false);
+            setAsking(null);
             set('full');
           }}
         />
