@@ -13,6 +13,8 @@ export interface GitThere extends RemoteRef {
   draftKey: string | null;
   /** Shared with its Changes: a commit whose answer never came there counts for this button's too. */
   commits: StagedCommits;
+  /** Opens a localhost page of that computer (`openPageThere`): on this one, `show`ing the address would open something else. False for any other link. */
+  openPage(url: string, show: (url: string) => void): boolean;
 }
 
 type GitMethod = Extract<keyof RemoteContract['requests'], `git.${string}`>;
@@ -45,6 +47,17 @@ export const gitHere = (client: RpcClient<Contract>, sessionId: string, cwd: str
 
 /** Whether checks read after a push still count: theirs is the pull request open now, not the one when it was asked. */
 export const checksOfNow = (of: number | null, asked: number | null, open: number | null): boolean => (of ?? asked) === open;
+
+/** Opens an address git or gh gave, with `show`: one on that computer's localhost never as this computer's own. */
+export const openFrom = (there: Pick<GitThere, 'openPage'> | undefined, url: string, show: (url: string) => void): void => void (there?.openPage(url, show) || show(url));
+
+/** An error that only says no answer came: what was asked may have been done all the same. */
+export const lostAnswer = (error: unknown): boolean => ['DISCONNECTED', 'TIMEOUT'].includes((error as { code?: string } | null)?.code ?? '');
+/** What to say about a git step (`push on Studio Mac`) that ended in an error. A `change` without an answer may have been made, so that is not called a failure. */
+export const failedText = (what: string, error: unknown, change = true): string =>
+  change && lostAnswer(error)
+    ? `Asked to ${what}, but no answer came. It may have gone through, so look before you try again.`
+    : `Couldn't ${what}: ${error instanceof Error ? error.message : String(error)}`;
 
 /**
  * Whether what the button shows stays when its status couldn't be read. A computer that isn't reached takes nothing away,

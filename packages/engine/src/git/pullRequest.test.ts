@@ -238,6 +238,26 @@ process.stdout.write('https://github.com/o/r/pull/123\\n');
     expect((await git(remote, ['rev-parse', 'feat/x'])).trim()).toBe((await run('rev-parse', 'HEAD')).trim());
   });
 
+  it('makes no pull request when another branch is checked out by the time the push is done', async () => {
+    writeFileSync(join(repo, '.git', 'hooks', 'pre-push'), '#!/bin/sh\ngit switch -q main\n');
+    const error = await create().catch((e: PrFailure) => e.error);
+    expect(error).toMatchObject({ code: 'UNKNOWN', message: expect.stringContaining('main is checked out now, not feat/x') });
+    expect(() => ghLog()).toThrow();
+  });
+
+  it('makes none when no branch is checked out by then', async () => {
+    writeFileSync(join(repo, '.git', 'hooks', 'pre-push'), '#!/bin/sh\ngit checkout -q --detach\n');
+    expect(await create().catch((e: PrFailure) => e.error)).toMatchObject({ message: expect.stringContaining('No branch is checked out now') });
+    expect(() => ghLog()).toThrow();
+  });
+
+  it('makes one from a pushed branch that shares its name with a tag', async () => {
+    await run('push', '-q', '-u', 'origin', 'feat/x');
+    await run('tag', 'feat/x');
+    await create();
+    expect(ghLog().argv).toContain('create');
+  });
+
   it('says the remote has commits this branch lacks when the push is turned down', async () => {
     await run('push', '-q', '-u', 'origin', 'feat/x');
     const other = join(scratch, 'other');

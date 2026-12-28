@@ -29,8 +29,10 @@ export interface DeviceRecord {
   revokedAt: number | null;
 }
 
-/** A device that hasn't connected for this long is refused, as if revoked, and leaves the list. */
+/** A device that hasn't been connected for this long is refused, as if revoked, and leaves the list. */
 export const DEVICE_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
+/** How far a connected device's last-seen time may fall behind before a read writes it again. */
+const REFRESH_MS = 60 * 60 * 1000;
 
 interface Row {
   id: string;
@@ -49,6 +51,8 @@ interface Row {
  */
 export class DeviceStore {
   private readonly statements: Record<'list' | 'byKey' | 'insert' | 'touch' | 'rename' | 'access' | 'setAccess' | 'browser' | 'setBrowser' | 'revoke' | 'retireKey', StatementSync>;
+  /** Whether a device is connected now: it is in use, however long ago it connected. The server sets it. */
+  connected: (id: string) => boolean = () => false;
 
   constructor(
     db: DatabaseSync,
@@ -104,7 +108,7 @@ export class DeviceStore {
     return row ? { name: row.name, kind: toDevice(row).kind, createdAt: row.created_at, revokedAt: row.revoked_at } : null;
   }
 
-  /** It connected now, through `address` (the engine's public address then; null keeps the one it had). */
+  /** It connected or disconnected now, through `address` (the engine's public address then; null keeps the one it had). */
   touch(id: string, address: string | null = null): void {
     this.statements.touch.run(this.now(), address, id);
   }
@@ -145,8 +149,13 @@ export class DeviceStore {
 
   private expire(row: Row): boolean {
     if (row.revoked_at !== null) return false;
-    const last = row.last_seen_at ?? row.created_at;
-    if (this.now() - last < DEVICE_EXPIRY_MS) return false;
+    const age = this.now() - (row.last_seen_at ?? row.created_at);
+    if (this.connected(row.id)) {
+      // Written now and then, not only when it disconnects: a crash must not leave the time it connected.
+      if (age >= REFRESH_MS) this.touch(row.id);
+      return false;
+    }
+    if (age < DEVICE_EXPIRY_MS) return false;
     this.statements.revoke.run(this.now(), row.id);
     return true;
   }

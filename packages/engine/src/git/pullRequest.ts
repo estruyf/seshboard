@@ -302,6 +302,10 @@ export async function createPullRequest(
     return { compareUrl: compareUrl(where, request.base, branch, request.title) };
   }
 
+  // gh makes it from the branch that is checked out, and the push (with its hooks) can take minutes.
+  const now = (await git(status.path, ['branch', '--show-current']).catch(() => '')).trim();
+  if (now !== branch) throw new PrFailure(failure('UNKNOWN', `${now || 'No branch'} is checked out now, not ${branch}. ${branch} is pushed, but no pull request was made.`));
+
   options.onStep('create');
   const create = () => runGh(options.gh, prCreateArgs(request), { cwd: status.path, env: options.env, input: request.body, timeout: 2 * 60_000 });
   const result = await create();

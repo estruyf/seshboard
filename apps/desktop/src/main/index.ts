@@ -46,7 +46,7 @@ import { runCompanionNewsStep } from './companionNewsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
-import { remoteFiles, runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
+import { remoteFiles, remoteFilesAway, runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { remoteGit } from './remoteGitSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
 import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneSendTapStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
@@ -6972,6 +6972,7 @@ async function remoteSessionExtras(win: BrowserWindow, row: string): Promise<str
   await setFieldValue(win, `${view} [data-remote-commit-message]`, 'Smoke: fail on purpose');
   await click(`${view} [data-remote-commit]`);
   if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-commit-failed]')?.innerText.includes('pre-commit')`, 5_000))) return 'a commit the hook turned down shows no output';
+  if (!(await js(`document.querySelector('${view} [data-remote-commit-failed]').innerText.includes('only what is staged') && document.querySelector('${view} [data-remote-commit-note]').innerText.includes('1 of 5 files')`))) return 'Commit on a remote session does not say, or not ask for, only what is staged';
   await setFieldValue(win, `${view} [data-remote-commit-message]`, '');
   await click(`${panel} [aria-label="Close changes"]`);
 
@@ -7123,7 +7124,8 @@ async function remoteRunRows(win: BrowserWindow, row: string, computerId: string
 }
 
 /**
- * The terminal of a remote session (#551), with the browser on: the panel opens on the terminal the session has there, a
+ * The terminal of a remote session (#551), with the browser on: the panel opens on the terminal the session has there and
+ * keeps the front and the keys whatever happens there, a
  * new tab starts a shell on that computer, what is typed gets there, a localhost address it prints opens here, the panel
  * fills the view and gives it back, a dropped connection comes back in the same tab, and × closes the tab there. Null when all of it holds.
  */
@@ -7135,11 +7137,33 @@ async function remoteTerminal(win: BrowserWindow): Promise<string | null> {
   const tabs = `document.querySelectorAll('${panel} [data-terminal-tab]')`;
   await click('[data-remote-session] [data-toggle-terminal]');
   if (!(await waitInPage(win, `[...${tabs}].map((t) => t.innerText.trim()).join() === 'npm run docs'`, 5_000))) return 'the terminal of a remote session did not open on the one it has there';
+  // What happens there takes neither the front nor the keys: a shell someone opens there (`n`), and the panel that comes
+  // back by itself after Full access was gone for a moment (`x`) while you type in the message box.
+  const keysIn = (selector: string) => `Boolean(document.activeElement?.closest(${JSON.stringify(selector)}))`;
+  if (!(await waitInPage(win, `${keysIn(`${panel} [data-terminal*=":docs-"]`)} && !document.activeElement.readOnly`, 3_000))) return 'the terminal of a remote session did not take the keys when you opened it';
+  await win.webContents.insertText('n');
+  if (!(await waitInPage(win, `${tabs}.length === 2`, 5_000))) return 'a shell opened on the other computer did not show here';
+  await settle(win);
+  if (!(await js(`${keysIn(`${panel} [data-terminal*=":docs-"]`)} && document.activeElement.checkVisibility()`))) return 'a shell opened on the other computer came in front of the terminal in use here';
+  // Docked on the right, then below: each has its own code for the keys.
+  for (const dock of ['right', 'bottom']) {
+    await click(`${panel} [data-terminal-dock]`);
+    if (!(await waitInPage(win, `document.querySelector('${panel}[data-terminal-dock-side="${dock}"]') && ${keysIn(`${panel} [data-terminal*=":docs-"]`)} && !document.activeElement.readOnly`, 5_000))) return `the terminal of a remote session did not dock (${dock}) with the keys`;
+    await js(`document.querySelector('${panel}').dataset.smokeBefore = ''`);
+    await win.webContents.insertText('x');
+    await js("document.querySelector('[data-remote-session] [data-composer-area] textarea').focus()");
+    await win.webContents.insertText('.');
+    if (!(await waitInPage(win, `document.querySelector('${panel}:not([data-smoke-before]) [data-terminal]')`, 10_000))) return 'the terminal did not close and come back when Full access was gone for a moment';
+    await new Promise((r) => setTimeout(r, 400));
+    if (!(await js(keysIn('[data-remote-session] [data-composer-area]')))) return `the terminal that came back by itself took the keys from the message box (${dock})`;
+  }
+  await click(`${panel} [data-terminal-tab]:last-child [data-terminal-tab-close]`);
+  if (!(await waitInPage(win, `${tabs}.length === 1`, 5_000))) return '× did not close the shell that was opened on the other computer';
   await click(`${panel} [data-new-terminal]`);
   if (!(await waitInPage(win, `${tabs}.length === 2`, 5_000))) return `a new terminal did not start on the other computer: ${await js(`document.querySelector('${panel} [data-terminal-notice]')?.innerText ?? 'no notice'`)}`;
   const shown = `[...document.querySelectorAll('${panel} [data-terminal]')].find((el) => el.checkVisibility())`;
-  if (!(await waitInPage(win, `${shown}?.dataset.terminal.startsWith('remote:') && ${shown}.querySelector('textarea')`, 5_000))) return 'the new terminal of the other computer is not on screen';
-  await js(`${shown}.querySelector('textarea').focus()`);
+  if (!(await waitInPage(win, `${shown}?.dataset.terminal.startsWith('remote:') && !${shown}.dataset.terminal.includes(':docs-') && ${shown}.querySelector('textarea')`, 5_000))) return 'the new terminal of the other computer is not on screen';
+  if (!(await waitInPage(win, `${shown}.contains(document.activeElement)`, 3_000))) return 'a new terminal on the other computer did not take the keys';
   if (!(await typeInShell(win, 'link', () => existsSync(typed) && readFileSync(typed, 'utf8').split('\n').includes('link')))) return 'what was typed did not reach the other computer’s shell';
   // The address is on the first row: a click opens the page through that computer, so on another port than it prints.
   await settle(win);
@@ -7168,6 +7192,16 @@ async function remoteTerminal(win: BrowserWindow): Promise<string | null> {
   if (!(await waitInPage(win, `!${area}`, 3_000))) return 'the other computer’s terminal did not fill the view again';
   await js(`document.querySelector('${panel} [data-terminal-maximize]')?.click()`);
   if (!(await waitInPage(win, area, 3_000))) return 'the conversation did not come back after the terminal filled the view';
+  // Behind a terminal that fills the view, Files comes out from the rail instead of closing unseen.
+  const files = remoteFilesAway(win, '[data-remote-session]');
+  const opened = await files.open();
+  if (opened) return opened;
+  await click(`${panel} [data-terminal-maximize]`);
+  if (!(await waitInPage(win, `!${area}`, 3_000))) return 'the other computer’s terminal did not fill the view over Files';
+  await click('[data-remote-session] [data-toggle-files]');
+  if (!(await waitInPage(win, `${area} && document.querySelector('[data-remote-session] [data-files-panel]')?.checkVisibility()`, 3_000))) return 'Files closed behind the other computer’s terminal instead of coming to the front';
+  const reread = await files.shown();
+  if (reread) return reread;
   // The connection drops for a moment: the panel says so and stays, and once that computer is back it takes keys again.
   await js(`${shown}.querySelector('textarea').focus()`);
   await win.webContents.insertText('drop');
@@ -7175,8 +7209,12 @@ async function remoteTerminal(win: BrowserWindow): Promise<string | null> {
   if (!(await waitInPage(win, `document.querySelector('${panel} [data-terminal-away]')`, 8_000))) return 'the terminal does not say that the other computer is away';
   if ((await js(`${tabs}.length`)) !== 2) return 'the terminals of the other computer went while it was away';
   await shot(win, 'computers-terminal-away.png');
+  const away = await files.away();
+  if (away) return away;
   if (!(await waitInPage(win, `document.querySelector('${panel}') && !document.querySelector('${panel} [data-terminal-away]')`, 20_000))) return 'the terminal did not come back with the other computer';
   if (!(await waitInPage(win, `!${shown}.querySelector('textarea').readOnly`, 1_500))) return 'the terminal takes no keys right after the other computer came back';
+  const searched = await files.back();
+  if (searched) return searched;
   // Whether "drop" itself got through is unknown, and the panel may say so. What is typed from here on does.
   await click(`${panel} [data-terminal-notice] [aria-label="Dismiss"]`);
   await js(`${shown}.querySelector('textarea').focus()`);
@@ -7955,6 +7993,21 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `document.querySelector(${JSON.stringify(row)})`, 10_000))) return 'no session of the other computer in the sidebar';
   const rows = (await js(`document.querySelectorAll(${JSON.stringify(row)}).length`)) as number;
   if (!(await js(`[...document.querySelectorAll(${JSON.stringify(row)})].every((r) => r.querySelector('[data-computer-chip="Smoke Mac"]'))`))) return 'a remote row has no chip with the computer’s name';
+  // With no status the chip ends under the age: no empty slot after it.
+  if (await js(`Boolean(document.querySelector(${JSON.stringify(`${row} [data-computer-chip] + [aria-hidden]`)}))`)) return 'an empty status slot sits after the computer’s chip in a row';
+  // A long computer name is cut inside its row, never past the row's edge. The name is put back after.
+  // The pointer away first: a row under it hides its chip.
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 });
+  const chipFits = await waitInPage(win, `[...document.querySelectorAll(${JSON.stringify(`${row} [data-computer-chip]`)})].every((chip) => {
+    const text = chip.querySelector('span').firstChild;
+    const name = text.nodeValue;
+    text.nodeValue = 'A computer with quite a long name';
+    const box = chip.getBoundingClientRect();
+    const line = chip.parentElement.getBoundingClientRect();
+    text.nodeValue = name;
+    return box.width > 0 && box.right <= line.right + 1 && box.width <= line.width * 0.45 + 1;
+  })`, 2_000);
+  if (!chipFits) return 'a long computer name does not show, or runs past its row, in the sidebar';
   // Green, picked in Settings: its rows and its strip chip draw the remote token in the profile green.
   const green = (selector: string) => js(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el && getComputedStyle(el).getPropertyValue('--sb-remote').trim() === getComputedStyle(document.documentElement).getPropertyValue('--sb-profile-green').trim(); })()`) as Promise<boolean>;
   const rowTinted = await green(row);
@@ -22878,7 +22931,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('sync: restart banner on a running session', () => runSyncRestartStep(win), { timeoutMs: 120_000 });
   await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device, a computer’s access', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
-  await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 60_000 });
+  await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 90_000 });
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });
   await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off, Starts without asking', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });
