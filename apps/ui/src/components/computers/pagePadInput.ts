@@ -18,10 +18,13 @@ export function placeIn(box: { left: number; top: number; width: number; height:
   return { x: part(at.clientX, box.left, box.width), y: part(at.clientY, box.top, box.height) };
 }
 
-/** What was typed in the text area, which it leaves empty. Nothing while an input method is still composing. */
-export function takeTyped(area: { value: string }, composing: boolean): AgentPageAct[] {
-  if (composing) return [];
-  const text = area.value;
+/**
+ * What was typed in the text area, which it leaves empty. Nothing while an input method is still composing, and nothing
+ * of undo and redo: Chromium keeps what was typed before, also a password, and would bring it back in another field.
+ */
+export function takeTyped(area: { value: string }, input: { isComposing?: boolean; inputType?: string }): AgentPageAct[] {
+  if (input.isComposing) return [];
+  const text = input.inputType?.startsWith('history') ? '' : area.value;
   area.value = '';
   return Array.from({ length: Math.ceil(text.length / TEXT_MAX) }, (_, i) => ({ text: text.slice(i * TEXT_MAX, (i + 1) * TEXT_MAX) }));
 }

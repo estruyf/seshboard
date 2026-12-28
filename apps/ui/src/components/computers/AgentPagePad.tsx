@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import type { AgentPageAct } from '@seshboard/protocol/client';
 import { holdTyping } from '../../lib/holdTyping.ts';
-import { matches, modKey } from '../../lib/shortcuts.ts';
+import { matches } from '../../lib/shortcuts.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
-import { pageKeyOf } from './pageKeys.ts';
+import { isOwnShortcut, pageKeyOf } from './pageKeys.ts';
 import { PadPointer, placeIn, takeTyped } from './pagePadInput.ts';
 
 /** How long after a shortcut the view can still go because of it. */
@@ -58,8 +58,8 @@ export function AgentPagePad({ label, onAct, onGiveBack }: AgentPagePadProps) {
     area.current?.focus({ preventScroll: true });
     if (event.button === 0) pointer.press(placeOf(event), event.detail);
   };
-  const type = (composing: boolean) => {
-    const typed = takeTyped(area.current!, composing);
+  const type = (input: { isComposing?: boolean; inputType?: string }) => {
+    const typed = takeTyped(area.current!, input);
     if (typed.length) pointer.flush();
     typed.forEach(act);
   };
@@ -67,8 +67,7 @@ export function AgentPagePad({ label, onAct, onGiveBack }: AgentPagePadProps) {
     if (event.nativeEvent.isComposing) return;
     const back = matches(event.nativeEvent, 'agent-page.give-back');
     const key = back ? null : pageKeyOf(event);
-    // Not Ctrl+Alt: on Windows that is how some characters are typed.
-    if (!back && !key && modKey(event) && !(event.ctrlKey && event.altKey)) shortcutAt.current = performance.now();
+    if (!back && !key && isOwnShortcut(event)) shortcutAt.current = performance.now();
     if (!back && !key) return;
     event.preventDefault();
     event.stopPropagation();
@@ -93,8 +92,8 @@ export function AgentPagePad({ label, onAct, onGiveBack }: AgentPagePadProps) {
       onContextMenu={(event) => event.preventDefault()}
       onDrop={(event) => event.preventDefault()}
       onKeyDown={onKeyDown}
-      onInput={(event) => type((event.nativeEvent as InputEvent).isComposing)}
-      onCompositionEnd={() => type(false)}
+      onInput={(event) => type(event.nativeEvent as InputEvent)}
+      onCompositionEnd={() => type({})}
       data-agent-page-pad
     />
   );

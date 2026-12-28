@@ -12,3 +12,9 @@ export function pageKeyOf(event: { key: string; shiftKey: boolean; altKey: boole
   const key = PAGE_KEYS.find((k) => k === (event.key === ' ' ? 'Space' : event.key));
   return key && key !== 'SelectAll' ? { key, shift: event.shiftKey } : null;
 }
+
+/** A shortcut of Seshboard's own, which can lead to another view. Not Ctrl+Alt: on Windows that is how some characters are typed. Nor Paste, or the modifier alone. */
+export function isOwnShortcut(event: { key: string; altKey: boolean; metaKey: boolean; ctrlKey: boolean }): boolean {
+  if (event.ctrlKey && event.altKey) return false;
+  return (modKey(event) || event.ctrlKey) && !['Meta', 'Control', 'Shift', 'Alt', 'v', 'V'].includes(event.key);
+}

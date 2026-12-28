@@ -15,7 +15,7 @@ export function holdTyping(label: string): void {
   area.addEventListener('input', (event) => !(event as InputEvent).isComposing && empty());
   area.addEventListener('compositionend', empty);
   area.addEventListener('keydown', (event) => {
-    if (event.isComposing || (event.key !== 'Escape' && event.key !== 'Tab')) return;
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || (event.key !== 'Escape' && event.key !== 'Tab')) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.key === 'Escape') area.blur();

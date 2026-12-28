@@ -73,12 +73,20 @@ it('a place outside the picture is its nearest edge', () => {
 
 it('types what an input method made once it is done, and a long paste in parts', () => {
   const area = { value: 'に' };
-  expect(takeTyped(area, true)).toEqual([]);
+  expect(takeTyped(area, { isComposing: true })).toEqual([]);
   expect(area.value).toBe('に');
   area.value = '日本';
-  expect(takeTyped(area, false)).toEqual([{ text: '日本' }]);
+  expect(takeTyped(area, {})).toEqual([{ text: '日本' }]);
   // The input that follows the end of composing finds it empty.
-  expect(takeTyped(area, false)).toEqual([]);
+  expect(takeTyped(area, {})).toEqual([]);
   area.value = 'x'.repeat(250_000);
-  expect(takeTyped(area, false).map((a) => ('text' in a ? a.text.length : 0))).toEqual([100_000, 100_000, 50_000]);
+  expect(takeTyped(area, {}).map((a) => ('text' in a ? a.text.length : 0))).toEqual([100_000, 100_000, 50_000]);
+});
+
+it('types nothing of what undo and redo bring back', () => {
+  const area = { value: 'hunter2' };
+  expect(takeTyped(area, { inputType: 'historyRedo' })).toEqual([]);
+  expect(area.value).toBe('');
+  area.value = 'x';
+  expect(takeTyped(area, { inputType: 'insertText' })).toEqual([{ text: 'x' }]);
 });

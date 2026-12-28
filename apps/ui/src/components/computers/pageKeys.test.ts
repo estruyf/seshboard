@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { pageKeyOf } from './pageKeys.ts';
+import { isOwnShortcut, pageKeyOf } from './pageKeys.ts';
 
 const press = (key: string, mods: Partial<Record<'shiftKey' | 'altKey' | 'metaKey' | 'ctrlKey', boolean>> = {}) => pageKeyOf({ key, shiftKey: false, altKey: false, metaKey: false, ctrlKey: false, ...mods });
 
@@ -20,5 +20,12 @@ describe('pageKeyOf', () => {
     vi.stubGlobal('window', { seshboard: { platform: 'win32' } });
     expect(press('a', { ctrlKey: true })).toEqual({ key: 'SelectAll', shift: false });
     expect(press('@', { ctrlKey: true, altKey: true })).toBeNull();
+  });
+
+  it('knows the shortcuts that can lead to another view', () => {
+    const own = (key: string, mods: { metaKey?: true; ctrlKey?: true; altKey?: true }) => isOwnShortcut({ key, altKey: false, metaKey: false, ctrlKey: false, ...mods });
+    vi.stubGlobal('window', { seshboard: { platform: 'darwin' } });
+    expect([own('j', { metaKey: true }), own('Tab', { ctrlKey: true })]).toEqual([true, true]);
+    expect([own('v', { metaKey: true }), own('Meta', { metaKey: true }), own('@', { ctrlKey: true, altKey: true }), own('x', {})]).toEqual([false, false, false, false]);
   });
 });
