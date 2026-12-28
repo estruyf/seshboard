@@ -12021,7 +12021,15 @@ async function runDecisionAnswerStep(win: BrowserWindow): Promise<string> {
     await new Promise((resolve) => setTimeout(resolve, 400));
     if (sent().length !== count) return '3 typed in the message box answered the Decision';
     await setFieldValue(win, `[data-current-session="${standIn}"] [data-composer]`, '').catch(() => {});
-    return 'ok: the last Decision has 3 buttons and the older one is plain text; 2 sent "Move to v2", a click sent "Keep the old API" (bold left out), and 3 in the message box stayed text';
+    // Options a button can't show word for word stay a list: a number key has nothing to pick then.
+    const { record, say } = transcriptWriter();
+    engine.send({ type: 'smokeLive', sessionId: standIn, messages: [record('user', 'Which file goes?'), say('> [!DECISION]\n> Which file goes?\n> 1. Delete `__init__.py`\n> 2. Keep both')] });
+    if (!(await waitInPage(win, `${view}?.innerText.includes('Delete __init__.py') && ${options}.length === 0`, 5_000))) return 'options a button would change are not a plain list';
+    await js(`document.activeElement?.blur()`);
+    pressKey(win, '1');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    if (sent().length !== count) return `1 answered a Decision without buttons: ${JSON.stringify(sent().slice(count))}`;
+    return 'ok: the last Decision has 3 buttons and the older one is plain text; 2 sent "Move to v2", a click sent "Keep the old API" (bold left out), 3 in the message box stayed text, and 1 sent nothing for options that stay a list';
   } finally {
     updatePreferences({ replyHighlights: was });
     host('closed');

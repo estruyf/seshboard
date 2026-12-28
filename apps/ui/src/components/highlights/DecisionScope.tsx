@@ -22,7 +22,7 @@ function ownsKeys(el: HTMLElement): boolean {
   return true;
 }
 
-/** An open Decision's answer: buttons in the block, number keys while the view has them. */
+/** An open Decision's answer: buttons in the block, and their number keys while the view has the keys. */
 function OpenDecision({ options, send, children }: { options: string[]; send(text: string): Promise<unknown>; children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -42,6 +42,8 @@ function OpenDecision({ options, send, children }: { options: string[]; send(tex
     const onKey = (event: KeyboardEvent) => {
       const el = ref.current;
       if (!el || !ownsKeys(el)) return;
+      // Options that stay a list (a button would show other words, `sameOptions`) have no numbers to press.
+      if (!el.querySelector('[data-decision-option]')) return;
       const index = decisionKey(event, keyTarget(document.activeElement), latest.current.options.length);
       if (index === null) return;
       event.preventDefault();
