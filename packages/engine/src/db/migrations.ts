@@ -1760,4 +1760,8 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (computer_id, project_root)
   );
   `,
+  // v125: what a paired computer may do here (#551): `sessions` as before, or `full`. Every new pairing starts there (`RemoteHub`, `onPaired`).
+  `
+  ALTER TABLE remote_devices ADD COLUMN access TEXT NOT NULL DEFAULT 'sessions';
+  `,
 ];

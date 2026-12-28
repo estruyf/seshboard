@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
   AGENT_COMPUTER_METHODS,
+  REMOTE_FEATURE_ACCESS,
   REMOTE_FEATURE_SEND_REOPENS,
   REMOTE_FEATURE_SET_MINE,
   REMOTE_FEATURE_AGENTS_PEER,
@@ -14,6 +15,7 @@ import {
   RpcError,
   type RemoteAppUpdate,
   type Computer,
+  type ComputerAccess,
   type ComputerColor,
   type ComputerNotify,
   type RemoteSession,
@@ -58,6 +60,8 @@ export interface ComputerHubOptions {
   /** How long a request to a computer waits for its answer (`ComputerLinkOptions.callTimeoutMs`); tests pass less. */
   callTimeoutMs?: number;
   now?: () => number;
+  /** How long after a failed `access.get` it is asked again the first time, doubled each time after (tests pass their own). */
+  accessRetryMs?: number;
 }
 
 /**
@@ -329,6 +333,8 @@ export class ComputerHub {
       problem: null,
       listProblem: null,
       update: null,
+      access: null,
+      accessChanges: 0,
       link: new ComputerLink({
         address: computer.address,
         enginePublicKey: computer.enginePublicKey,
@@ -344,13 +350,15 @@ export class ComputerHub {
           entry.state = state;
           // Connected again: it may have been updated since.
           if (state.kind === 'connected') entry.problem = entry.listProblem = null;
-          // Away: its list and its updater are out of date; it sends them again when it is back.
+          // Away: its list, its updater and what it allows are out of date; it sends them again when it is back.
           if (state.kind !== 'connected') {
             delete entry.lastList;
             entry.update = null;
+            entry.access = null;
           }
           // Its updater, for Settings › Remote (`REMOTE_FEATURE_UPDATE`); `app.update.changed` keeps it current.
           if (state.kind === 'connected' && state.features.includes(REMOTE_FEATURE_UPDATE)) void this.readUpdate(computer.id, entry);
+          if (state.kind === 'connected' && state.features.includes(REMOTE_FEATURE_ACCESS)) void this.readAccess(computer.id, entry);
           // Which of this computer's devices it is, and what each side lets agents do (#419): one tile in Settings › Remote.
           if (state.kind === 'connected') void this.readPeer(computer.id, entry);
           if (state.kind === 'connected' && state.name && state.name !== this.store.find(computer.enginePublicKey)?.name) this.store.setName(computer.id, state.name);
@@ -365,6 +373,12 @@ export class ComputerHub {
           if (name === 'sessions.changed') value = this.listed(computer.id, entry, value as RemoteSessions);
           if (name === 'app.update.changed') {
             entry.update = value as RemoteAppUpdate;
+            this.changed();
+          }
+          if (name === 'access.changed') {
+            entry.access = (value as { access: ComputerAccess }).access;
+            // Newer than any answer to an \`access.get\` still on its way (\`readAccess\`).
+            entry.accessChanges++;
             this.changed();
           }
           this.options.onEvent({ computerId: computer.id, name, payload: value as ComputerEvent['payload'] });
@@ -382,13 +396,13 @@ export class ComputerHub {
     const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, agents: this.agentAccess.get('out', computer.id).level, startsAllowed: this.startAllows.list(computer.id), mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
     switch (state.kind) {
       case 'connected':
-        return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, lastSeen: null, peer: entry?.peer ?? null };
+        return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, access: entry?.access ?? null, lastSeen: null, peer: entry?.peer ?? null };
       case 'connecting':
-        return { ...base, state: 'connecting', message: null, retryAt: null, version: null, features: [], update: null, peer: entry?.peer ?? null };
+        return { ...base, state: 'connecting', message: null, retryAt: null, version: null, features: [], update: null, access: null, peer: entry?.peer ?? null };
       case 'offline':
-        return { ...base, state: 'offline', message: offlineMessage(state.failure, name), retryAt: state.retryAt, version: null, features: [], update: null, peer: entry?.peer ?? null };
+        return { ...base, state: 'offline', message: offlineMessage(state.failure, name), retryAt: state.retryAt, version: null, features: [], update: null, access: null, peer: entry?.peer ?? null };
       case 'unpaired':
-        return { ...base, state: 'unpaired', message: `${name} no longer knows this computer. Pair it again.`, retryAt: null, version: null, features: [], update: null, peer: null };
+        return { ...base, state: 'unpaired', message: `${name} no longer knows this computer. Pair it again.`, retryAt: null, version: null, features: [], update: null, access: null, peer: null };
     }
   }
 
@@ -470,6 +484,32 @@ export class ComputerHub {
     }
   }
 
+  /**
+   * Asks a computer that was just connected what this one may do there (#551); `access.changed` keeps it current. When
+   * the answer doesn't come it asks again while this connection lasts, each time later (`attempt`), up to every 5 minutes.
+   */
+  private async readAccess(id: string, entry: LinkEntry, attempt = 0): Promise<void> {
+    const { state } = entry;
+    const changes = entry.accessChanges;
+    // Still this connection: a new one asks by itself, and an answer or a retry for an older one is out of date.
+    const current = () => !this.stopped && this.links.get(id) === entry && entry.state === state;
+    try {
+      const parsed = remoteContract.requests['access.get'].result.safeParse(await entry.link.call('access.get', {}));
+      // An `access.changed` that came while it asked is newer than this answer, which may arrive after it.
+      if (!parsed.success || !current() || entry.accessChanges !== changes) return;
+      entry.access = parsed.data.access;
+      this.changed();
+    } catch (error) {
+      if (!current()) return;
+      this.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} what this computer may do there: ${(error as Error).message}`);
+      const wait = Math.min((this.options.accessRetryMs ?? 10_000) * 2 ** attempt, ACCESS_RETRY_MAX_MS);
+      const again = setTimeout(() => {
+        if (current() && entry.accessChanges === changes) void this.readAccess(id, entry, attempt + 1);
+      }, wait);
+      again.unref?.();
+    }
+  }
+
   private setPairing(pairing: ComputerPairing): void {
     this.pairing = pairing;
     this.changed();
@@ -498,6 +538,10 @@ interface LinkEntry {
   peer?: Computer['peer'];
   /** Its updater, while connected (`REMOTE_FEATURE_UPDATE`). */
   update: RemoteAppUpdate | null;
+  /** What it lets this computer do, while connected (`REMOTE_FEATURE_ACCESS`). */
+  access: ComputerAccess | null;
+  /** How many `access.changed` it sent, so an older `access.get` answer can't overwrite a newer change. */
+  accessChanges: number;
 }
 
 /**
@@ -557,6 +601,9 @@ export function pairingMessage(error: unknown): string {
   }
   return error instanceof Error ? error.message : String(error);
 }
+
+/** The longest wait before `access.get` is asked again (`ComputerHub.readAccess`). */
+const ACCESS_RETRY_MAX_MS = 5 * 60_000;
 
 /** The requests from here that start a turn in a session there: its end is unread here (`RemoteReadState`). */
 const TURNS_FROM_HERE: ReadonlySet<ComputerMethod> = new Set<ComputerMethod>(['session.create', 'session.send', 'companion.relay', 'session.queue.sendNow', 'session.respond']);

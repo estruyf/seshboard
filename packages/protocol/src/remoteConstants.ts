@@ -293,6 +293,12 @@ export const REMOTE_FEATURE_APPROVAL_CARDS = 'approval.cards';
 export const REMOTE_FEATURE_ELICITATION_FORMS = 'elicitation.forms';
 
 /**
+ * In `hello`'s `features`: `access.get` and `access.changed` say what the calling computer may do there (`COMPUTER_ACCESS`,
+ * #551). One without it knows no Full access.
+ */
+export const REMOTE_FEATURE_ACCESS = 'access';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */
