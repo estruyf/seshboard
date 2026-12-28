@@ -3119,6 +3119,7 @@ describe('a session whose folder was removed', () => {
     const there = { sessionId: 'remote:pc:s1', cwd: repo };
     await expect(client.call('git.commit', { ...there, message: 'No' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     expect(String(execFileSync('git', ['status', '--porcelain'], { cwd: repo }))).toBe('?? a.txt\n');
+    await expect(client.call('worktree.finish', { ...there, action: 'remove', deleteBranch: false })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     await client.call('actions.save', { projectRoot: repo, action: { id: 'list', name: 'List', command: 'ls' } });
     await expect(client.call('actions.run', { ...there, projectRoot: repo, id: 'list' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     // An id the windows take for one there, that doesn't read back as a key, never reaches a terminal here.

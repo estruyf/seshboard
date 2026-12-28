@@ -4330,7 +4330,7 @@ export function createEngine(options: EngineOptions): Engine {
 
   /** What belongs to a session on another computer never runs here, as in `terminal.run`. */
   const refuseThere = (sessionId: string) => {
-    if (sessionId.startsWith('remote:')) throw new RpcError('INVALID_PARAMS', 'An action of a session on another computer can’t run here');
+    if (sessionId.startsWith('remote:')) throw new RpcError('INVALID_PARAMS', 'What belongs to a session on another computer can’t run here');
   };
   /** Runs an action's command in a terminal tab of the session and returns the terminal id. */
   const runShellAction = async (sessionId: string, cwd: string, name: string, command: string, actionId?: string) => {
@@ -7575,6 +7575,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
     'worktree.finish': async ({ sessionId, cwd, action, deleteBranch }) => {
+      refuseThere(sessionId);
       const status = await worktreeStatus(cwd).catch((error: Error) => {
         throw new RpcError('GIT_FAILED', error.message);
       });
