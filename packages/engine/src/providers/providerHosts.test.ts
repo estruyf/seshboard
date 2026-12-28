@@ -665,6 +665,53 @@ describe('ProviderHosts Up next', () => {
     await vi.waitFor(() => expect(calls.at(-1)).toBe('send:at the limit'));
   });
 
+  it('keeps an agent’s steer when the turn is stopped or ends meanwhile, and says so when it can’t start a turn', async () => {
+    const { hosts, session, calls, last, turn } = setup();
+    const agent = (text: string) => hosts.send({ sessionId: ID, text, attachments: [], mode: 'steer', agent: true });
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+    // The turn ends while the provider refuses the steer: it starts the next one, not left in Up next.
+    turn.start();
+    const { send: takes, interrupt } = session;
+    session.send = async () => {
+      session.send = takes;
+      turn.end();
+      throw new Error('no turn to steer');
+    };
+    await agent('too late');
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('send:too late'));
+
+    // You stopped it: the message waits for you with the rest.
+    session.interrupt = async () => {};
+    turn.start();
+    await hosts.interrupt(ID);
+    expect((await agent('after stop')).queued).toBe(true);
+    turn.end();
+    expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped' });
+    session.interrupt = interrupt;
+
+    session.send = async () => Promise.reject(new Error('signed out'));
+    await expect(agent('no turn')).rejects.toThrow('signed out');
+    expect(last().queue.map((q) => q.text)).toEqual(['after stop']);
+  });
+
+  it('still tries your unsent message again after an agent’s went to Up next at a usage limit', async () => {
+    let limited = false;
+    const { hosts, session, calls, last, turn } = setup([], { limits: { of: (profileId) => (limited ? { profileId, kind: null, resetsAt: null, since: 0, message: null, sessionIds: [] } : null), hit: () => {}, ok: () => {} } });
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+    turn.start();
+    turn.end();
+    const { send: takes } = session;
+    session.send = async () => Promise.reject(new Error('offline'));
+    await expect(send(hosts, 'mine')).rejects.toThrow('offline');
+    expect(last()).toMatchObject({ state: 'error', unsent: 1 });
+    session.send = takes;
+    limited = true;
+    await hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });
+    limited = false;
+    await hosts.retry(ID);
+    expect(calls).toContain('send:mine');
+  });
+
   it('queues while a turn runs, sends the next when it ends, and steers or stops it on request', async () => {
     const { hosts, calls, saved, last, turn, turns } = setup();
     await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });

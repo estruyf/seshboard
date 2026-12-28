@@ -256,6 +256,7 @@ export class ProviderHosts {
     // The provider reads its instructions only when the session starts: when they are out of date (a companion's projects
     // changed), an idle session closes here and resumes below with the text as it is now.
     const running = this.hosts.get(params.sessionId);
+    const unsent = this.undelivered.get(params.sessionId);
     if (!running?.inTurn) this.undelivered.set(params.sessionId, { text: params.text, attachments: params.attachments });
     if (running && !running.inTurn && !running.adapter.driver?.keepsSystemText && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
     const [host] = await Promise.all([this.hostFor(params.sessionId), this.warm(params.text)]);
@@ -264,7 +265,9 @@ export class ProviderHosts {
     const message: StoredUpNext = { id: randomUUID(), text: params.text, attachments: params.attachments, createdAt: Date.now() };
     const waits = agentSteer && (host.stopping !== false || !!this.deps.limits?.of(host.info.profileId));
     if (waits || (host.inTurn && (mode !== 'steer' || host.session?.canSteer?.() === false))) {
-      this.undelivered.delete(params.sessionId);
+      // Up next has this one now. What Try again would send stays what it was: a message of yours that never arrived.
+      if (unsent) this.undelivered.set(params.sessionId, unsent);
+      else this.undelivered.delete(params.sessionId);
       if (mode === 'now') {
         host.queue.unshift(message);
         this.queueChanged(host);
