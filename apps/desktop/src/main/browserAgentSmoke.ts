@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { BrowserWindow } from 'electron';
+import { nativeImage, type BrowserWindow } from 'electron';
 import { BLOCKED, BROWSER_TOOLS, blockedResult, toCallToolResult, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
 import { isLocalFilePage } from '@seshboard/protocol/client';
 import { waitInPage } from './pageDriver.ts';
@@ -29,6 +29,15 @@ const PAGE = `<!doctype html><title>Smoke form</title>
 <p id="out">Nobody yet</p>
 <div style="visibility: hidden"><p>Layer text</p><div role="dialog" style="visibility: visible"><button onclick="document.getElementById('out').textContent = 'Layer clicked'">In a layer</button></div><button>Still hidden</button></div>
 <script>console.error('smoke: something broke')</script>`;
+
+/** What is wrong with a picture of a page with dark text and no background of its own: white low on the right, text somewhere. */
+function pictureWrong(jpeg: string): string | null {
+  const image = nativeImage.createFromBuffer(Buffer.from(jpeg, 'base64'));
+  const { width, height } = image.getSize();
+  const pixels = image.toBitmap();
+  if (pixels[(Math.floor(height * 0.9) * width + Math.floor(width * 0.9)) * 4]! < 250) return 'is not white where the page has no background';
+  return pixels.some((value, i) => i % 4 === 0 && value < 100) ? null : 'shows none of its text';
+}
 
 async function serve(page = PAGE): Promise<{ server: Server; url: string }> {
   const server = createServer((_request, response) => {
@@ -90,6 +99,8 @@ export async function runBrowserAgentStep(win: BrowserWindow, deps: BrowserAgent
 
     const shot = await run('screenshot');
     if (shot.error || !shot.image?.data || shot.image.mimeType !== 'image/jpeg') return `screenshot: ${shot.text}`;
+    const wrong = pictureWrong(shot.image.data);
+    if (wrong) return `the picture ${wrong}`;
     const logged = await run('console');
     if (!logged.text.includes('[error] smoke: something broke')) return `console: ${logged.text}`;
     const gone = await run('click', { ref: 'e999' });
@@ -436,10 +447,10 @@ export interface BlockedSmokeDeps extends BrowserAgentSmokeDeps {
 
 /**
  * The blocked cards (docs/browser.md, When Seshboard stops the agent), in a stand-in session whose calls were really
- * refused: `evaluate` with scripts off, `screenshot` while the session isn't on screen, and one with the browser off.
+ * refused: `evaluate` with scripts off, and one with the browser off. The refusal of `screenshot` is made up.
  * One card per reason under its last call; its switch changes the setting at once and folds it to a line with the time,
  * Try again tells the agent, off again opens the card again, and Show browser opens the panel. Before that, a page goes
- * on after a click while it is hidden.
+ * on after a click while it is hidden, and gives its picture there.
  */
 export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmokeDeps): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -465,6 +476,8 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
   const cards = (code: string, state = '') => `document.querySelectorAll('${pane} [data-blocked-card="${code}"]${state && `[data-blocked-state="${state}"]`}')`;
   const inCard = (code: string, selector: string) => `document.querySelector('${pane} [data-blocked-card="${code}"] ${selector}')`;
   const show = async () => {
+    // The small window below closes the sidebar, which comes back a moment after the window has its size again.
+    if (!(await waitInPage(win, "!!document.querySelector('[data-session-list]')", 5_000))) return false;
     await js("document.querySelector('[data-session-list]').scrollTop = 0");
     await waitInPage(win, `!!${row}`, 5_000);
     await js(`${row}?.click()`);
@@ -492,9 +505,40 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     let after = await run('snapshot');
     for (const until = performance.now() + 4_000; !after.text.includes('text: Went on') && performance.now() < until; after = await run('snapshot')) await new Promise((resolve) => setTimeout(resolve, 100));
     if (!after.text.includes('text: Went on')) return `the hidden page did not go on after the click:\n${after.text}`;
-    // A picture does need it on screen.
-    const shot = await run('screenshot');
-    if (!shot.error || shot.blocked !== 'browser-hidden') return `a picture of the hidden page: ${shot.text}`;
+    // Its picture too, on Home, with the window hidden and with it as small as a pop-out can be: the page as it is now, white where it has no background, and
+    // nothing in the window moves for it.
+    for (const window of ['', ' in a hidden window', ' in a small window']) {
+      const [hidden, small] = [window.includes('hidden'), window.includes('small')];
+      const [focused, size, least] = [win.isFocused(), win.getSize(), win.getMinimumSize()];
+      let shrank = true;
+      if (hidden) win.hide();
+      if (small) {
+        win.setMinimumSize(480, 400);
+        win.setSize(480, 420);
+        shrank = await waitInPage(win, 'innerWidth < 600', 2_000);
+      }
+      const shot = await run('screenshot');
+      // Chromium draws only what is in the window: a page past its edge gives half a picture.
+      const cut = await js("(() => { const page = document.querySelector('[data-web-preview-faint]')?.getBoundingClientRect(); return !!page && (page.width > innerWidth || page.height > innerHeight); })()");
+      if (hidden) focused ? win.show() : win.showInactive();
+      if (small) {
+        win.setSize(size[0]!, size[1]!);
+        win.setMinimumSize(least[0]!, least[1]!);
+        if (!(await waitInPage(win, 'innerWidth >= 600', 2_000))) return 'the window did not get its size back';
+      }
+      const where = `the hidden page${window}`;
+      if (!shrank) return 'the window did not get small';
+      if (shot.error || !shot.image) return `a picture of ${where}: ${shot.text}`;
+      const wrong = pictureWrong(shot.image.data);
+      if (wrong) return `the picture of ${where} ${wrong}`;
+      if (cut) return `${where} is larger than its window`;
+      if (await js("!!document.querySelector('[data-current-session]') || !document.querySelector('[data-web-preview-page][data-web-preview-faint]')")) return `${where} was not drawn out of sight`;
+    }
+    // Off screen again before the agent acts on it: a dropdown's menu is a window of its own, which you would see. The
+    // key comes while a picture is taken, which still gets there.
+    const [both] = await Promise.all([run('screenshot'), run('press', { key: 'Tab' })]);
+    if (both.error || !both.image) return `a picture with a key pressed meanwhile: ${both.text}`;
+    if (await js("!!document.querySelector('[data-web-preview-faint]')")) return 'the hidden page stayed in the window for a key';
 
     write('user', 'Check the tenant in the browser.');
     for (const script of ['document.title', 'await fetch("/_api/web")']) {
@@ -502,7 +546,8 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
       if (off.blocked !== 'scripts-off') return `evaluate with scripts off: ${off.text}`;
       record('evaluate', { script }, off);
     }
-    record('screenshot', {}, shot);
+    // What a page that still gives no picture says (one that hangs).
+    record('screenshot', {}, blockedResult('browser-hidden'));
     write('assistant', [{ type: 'text', text: 'I can’t go on yet: scripts are off, and the panel is not on screen.' }]);
     if (!(await show())) return 'the stand-in session did not open again';
     if (!(await waitInPage(win, `${cards('scripts-off', 'open')}.length === 1 && ${cards('browser-hidden', 'open')}.length === 1`, 5_000)))
@@ -556,7 +601,7 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     await deps.shot('browser-blocked-off');
     await js(`${inCard('browser-off', '[data-blocked-switch]')}.click()`);
     if (!(await waitInPage(win, `${cards('browser-off', 'fixed')}.length === 1`, 3_000)) || !deps.prefs().browserEnabled || !deps.prefs().browserControl) return 'the switch did not turn the browser on';
-    return `ok: a hidden page went on after a click, one card per reason at its last call, the switch turned scripts on at once and off again, Try again and Show browser told the agent once each, and the browser\'s switch turned it on${again ? ' (the picture at the second try)' : ''}`;
+    return `ok: a hidden page went on after a click and gave its picture out of sight, also in a hidden window, one card per reason at its last call, the switch turned scripts on at once and off again, Try again and Show browser told the agent once each, and the browser\'s switch turned it on${again ? ' (the picture after Show browser at the second try)' : ''}`;
   } finally {
     server.close();
     deps.host(sessionId, 'closed');

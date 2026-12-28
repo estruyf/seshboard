@@ -530,7 +530,7 @@ export async function runSessionBrowserStep(win: BrowserWindow, deps: BrowserSmo
 
   // Full: the page takes the session area and nothing covers it (the point in its middle is the page).
   await js(`${q(`${P} [data-web-preview-size="full"]`)}.click()`);
-  const wide = `(() => { const page = [...document.querySelectorAll('[data-web-preview-page]')].find((p) => p.style.left !== '-100000px'); if (!page) return false; const r = page.getBoundingClientRect(); return r.width > window.innerWidth * 0.6 && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === page; })()`;
+  const wide = `(() => { const page = [...document.querySelectorAll('[data-web-preview-page]:not([data-web-preview-faint])')].find((p) => p.style.left !== '-100000px'); if (!page) return false; const r = page.getBoundingClientRect(); return r.width > window.innerWidth * 0.6 && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === page; })()`;
   if (!(await waitInPage(win, `${q(`${P}[data-web-preview-full]`)} && ${wide}`, 3_000))) return 'in Full the page is not on screen across the session area';
   if (await js(`${q(`[data-current-session="${id}"] [data-transcript]`)}?.checkVisibility()`)) return 'in Full the conversation still shows';
   await js(`${q(`${P} [data-web-preview-conversation]`)}.click()`);

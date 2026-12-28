@@ -1652,3 +1652,10 @@ html[data-blurred] :is(.companion-ring-spin, .companion-ring-pulse) {
     animation: none !important;
   }
 }
+
+/* A browser page drawn for its picture while its panel isn't on show (webPreviewPages.ts, `draw`): in the window, or
+   nothing is drawn, but too faint to see and out of the pointer's way. At 0 its picture never comes. */
+[data-web-preview-faint] {
+  opacity: 0.001;
+  pointer-events: none !important;
+}

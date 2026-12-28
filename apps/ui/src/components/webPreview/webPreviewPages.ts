@@ -5,12 +5,14 @@ import { noteVisit } from '../../state/browserHistory.ts';
 import type { PageNavigation, PickedElement } from '@seshboard/protocol/bridge';
 import { BROWSER_OWNER, nextZoom } from './browserTabs.ts';
 import { crashReloadDelay } from './crashRecovery.ts';
+import { PARKED, pagePlace } from './pagePlace.ts';
 
 /*
  * The web previews' pages, one `<webview>` per browser tab (`browserTabs.ts`), kept at the end of the window's body
  * rather than in the panel: the session view unmounts when you switch to another session, and Electron drops a
  * `<webview>`'s page when it is removed or moved. Each page is drawn over its panel's slot (`registerSlot`), in fixed
  * position, and parked off screen while the slot isn't on show (another tab in front, another session, a hidden pane).
+ * A parked page draws nothing, so one whose picture is asked for is in the window meanwhile, too faint to see (`draw`).
  * Pages are keyed by tab id; the host keeps only the ones shown most recently (`livePages`). Why `<webview>` and not
  * `WebContentsView`, the workarounds that needs and when to move: docs/browser.md.
  */
@@ -96,9 +98,6 @@ function throttled<T>(ms: number, run: (value: T) => void): { push(value: T): vo
     },
   };
 }
-
-/** Where a page goes while its slot isn't on show: still running, out of sight. */
-const PARKED = { left: '-100000px', top: '0px', width: '800px', height: '600px' };
 
 export const usePreviewPages = create<{ pages: ReadonlyMap<string, PageState> }>()(() => ({ pages: new Map() }));
 
@@ -391,29 +390,36 @@ class PreviewPage {
     }
   }
 
-  /** Over `rect`, or parked off screen with null. */
+  /** Over its slot now, for you to see. */
+  placed = false;
+  private drawnUntil = 0;
+
+  /** Keeps it drawn for `ms` from now, also while its slot isn't on show; 0 ends that. */
+  draw(ms: number) {
+    this.drawnUntil = performance.now() + ms;
+    placePages();
+  }
+
+  /** What main knows of `placed`: it refuses full screen to a page out of sight. */
+  private told = false;
+  private tellPlaced() {
+    const id = this.placed === this.told ? null : this.contentsId();
+    if (id === null) return;
+    this.told = this.placed;
+    window.seshboard?.setPageOnScreen(id, this.placed);
+  }
+
+  /** Over `rect`, or with null out of sight: parked off screen, or in the window but too faint to see (`draw`). */
   place(rect: DOMRect | null) {
-    const next = rect ? { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` } : PARKED;
+    this.placed = rect !== null;
+    const { faint, box: next } = pagePlace(rect, performance.now(), this.drawnUntil);
+    // An attribute and not a style: `setPointer` has the pointer in the element's style (styles.css).
+    if (this.element.hasAttribute('data-web-preview-faint') !== faint) this.element.toggleAttribute('data-web-preview-faint', faint);
     const style = this.element.style;
     if (style.left !== next.left || style.top !== next.top || style.width !== next.width || style.height !== next.height) Object.assign(style, next);
     this.tellPlaced();
-    // In full screen a page covers the whole window, also a parked one: it leaves it as it goes out of sight.
+    // In full screen a page covers the whole window, also one out of sight: it leaves it as it goes there.
     if (!rect && document.fullscreenElement === this.element) void document.exitFullscreen().catch(() => {});
-  }
-
-  /** What main knows of `placed`: it refuses a parked page's full screen. */
-  private told = false;
-  private tellPlaced() {
-    const placed = this.placed();
-    const id = placed === this.told ? null : this.contentsId();
-    if (id === null) return;
-    this.told = placed;
-    window.seshboard?.setPageOnScreen(id, placed);
-  }
-
-  /** Whether it is over its slot on screen now, not parked (a screenshot has nothing to capture while parked). */
-  placed(): boolean {
-    return this.element.style.left !== PARKED.left;
   }
 
   /** While the panel is resized: the page would take the pointer as it crosses it. */

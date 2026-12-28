@@ -6,7 +6,8 @@ import { isBrowserSession } from './webPreview.ts';
 import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, nameScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
-import { shotAttempts, shotRefusal, type ShotAttempt } from './browserShot.ts';
+import { PictureTurns, type Turn } from './pictureTurns.ts';
+import { answered, onWhite, shotAttempts, shotRefusal, type ShotAttempt } from './browserShot.ts';
 
 /*
  * Browser control (docs/browser.md): the engine hands each browser tool call to main, which drives the session's
@@ -34,6 +35,10 @@ const TARGET_MS = 8_000;
 const SHOT_WIDTH = 1280;
 /** How long one screenshot attempt may take: a page that isn't drawn may never answer. */
 const SHOT_MS = 5_000;
+/** How long a page stays drawn for a screenshot, and its window awake: longer than a hidden one's load and both attempts. */
+const DRAWN_MS = 3 * SHOT_MS + 2_000;
+/** The tools that take turns with a picture (pictureTurns.ts). */
+const TURNS: Partial<Record<BrowserToolRequest['tool'], Turn>> = { screenshot: 'picture', click: 'action', type: 'action', press: 'action', evaluate: 'script' };
 /** How long a repaint may take before `screenshot` captures again. */
 const REPAINT_MS = 250;
 
@@ -46,6 +51,9 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: BrowserToolRequest): Promise<BrowserToolResult> } {
   // A page an agent works in runs at full speed while its panel is hidden.
   const agentPages = new AgentPages();
+  // On Windows and Linux a hidden or covered window draws none of its pages unless it runs at full speed itself.
+  const drawnWindows = new AgentPages(DRAWN_MS);
+  const turns = new PictureTurns();
   // Each page's console, from the moment it exists, so `console` can say what happened before Claude asked.
   const consoles = new Map<number, ConsoleEntry[]>();
   app.on('web-contents-created', (_event, contents) => {
@@ -120,7 +128,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     });
   });
 
-  const target = (win: BrowserWindow, sessionId: string, open: string | null, ensure: boolean, profileId: string | null = null, show = false, acts = false) =>
+  const target = (win: BrowserWindow, sessionId: string, open: string | null, ensure: boolean, profileId: string | null = null, draw = false, acts = false) =>
     new Promise<BrowserAgentTarget>((resolve) => {
       const requestId = nextId++;
       const timer = setTimeout(() => {
@@ -134,7 +142,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
           resolve(answer);
         },
       });
-      const request: BrowserAgentTargetRequest = { requestId, sessionId, open, ensure, ...(open ? { profileId } : {}), ...(show ? { show } : {}), ...(acts ? { acts } : {}) };
+      const request: BrowserAgentTargetRequest = { requestId, sessionId, open, ensure, ...(open ? { profileId } : {}), ...(draw ? { draw: DRAWN_MS } : {}), ...(acts ? { acts } : {}) };
       win.webContents.send(IpcChannel.browserAgentTarget, request);
     });
 
@@ -236,7 +244,8 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
 
     // The engine refuses too, and asks per site; this is the last word.
     if (isScriptTool(tool) && !deps.scripts()) return blockedResult('scripts-off');
-    // A screenshot brings the agent's tab in front and the panel open first, so the page is drawn.
+    // A screenshot has the page drawn, wherever it is, in a window that draws.
+    if (tool === 'screenshot') drawnWindows.keepAwake(win.webContents);
     // A tool that acts on the page may lead to another: the window marks what it lands on as the agent's.
     const acts = tool === 'click' || tool === 'type' || tool === 'press' || tool === 'evaluate';
     const found = await target(win, request.sessionId, null, true, null, tool === 'screenshot', acts);
@@ -244,6 +253,8 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     const page = pageOf(win, found.contentsId);
     if (!page) return fail('No page is open in this session’s browser. Open one with the open tool first: a web address or a file on this computer.');
     agentPages.keepAwake(page);
+    // Again: a page dropped to save memory took a while to come back.
+    if (tool === 'screenshot') drawnWindows.keepAwake(win.webContents);
 
     switch (tool) {
       case 'snapshot': {
@@ -291,7 +302,9 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         const place = { onScreen: found.onScreen ?? null, windowHidden: win.isMinimized() || !win.isVisible() };
         const errors: string[] = [];
         let image: NativeImage | null = null;
-        for (const attempt of shotAttempts(place)) {
+        const attempts = shotAttempts(place);
+        if (attempts[0] === 'devtools' && !(await answered(page, SHOT_MS))) return fail('The page is still loading, so there is nothing to capture yet. Try again in a moment.');
+        for (const attempt of attempts) {
           const shot = await shoot(page, attempt);
           if (typeof shot !== 'string') {
             image = shot;
@@ -305,6 +318,9 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
           return shotRefusal(place, errors);
         }
         if (image.getSize().width > SHOT_WIDTH) image = image.resize({ width: SHOT_WIDTH });
+        const pixels = image.toBitmap();
+        onWhite(pixels);
+        image = nativeImage.createFromBitmap(pixels, image.getSize());
         return { text: `A picture of ${describe(page)}.`, image: { data: image.toJPEG(80).toString('base64'), mimeType: 'image/jpeg' }, url: page.getURL() };
       }
       case 'console':
@@ -362,6 +378,6 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
 
   return {
     run: (request) =>
-      run(request).catch((error: Error) => fail(`The browser could not do that: ${error.message}`)),
+      (TURNS[request.tool] ? turns.take(request.sessionId, TURNS[request.tool]!, () => run(request)) : run(request)).catch((error: Error) => fail(`The browser could not do that: ${error.message}`)),
   };
 }
