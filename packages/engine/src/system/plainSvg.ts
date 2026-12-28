@@ -2,7 +2,8 @@
  * What an SVG nobody picked by hand (from a repository or another computer) may be made of: plain shapes, gradients, a
  * shadow, and a few cut-outs. An SVG has many ways to grow while it is drawn (nested masks, filters, animations, entities,
  * an SVG inside it), and 2 KB of one hangs every window that shows it. So this lists what an icon needs, not what is known
- * to be bad. Each `<` starts one of these. The patterns here stop at the next `<`, so a hostile file can't make them slow.
+ * to be bad. Each `<` starts one of these. In the patterns here each repeat
+ * stops at the next `<`, and no two in a row can take the same text, so a hostile file can't make them slow.
  */
 const PLAIN_TAG = /<(?:\/?(?:svg|g|path|rect|circle|ellipse|line|polyline|polygon|title|desc|metadata|defs|linearGradient|radialGradient|stop|style|clipPath|mask|use|symbol|filter|feDropShadow)[ \t\r\n/>]|!--|!\[CDATA\[|\?xml[ \t\r\n]|!DOCTYPE[^[<>]*>)/g;
 /** Characters written so the words here don't show, a file of its own, tiny dashes, and a filter other than `filter="url(#…)"`. */
