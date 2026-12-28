@@ -12,10 +12,16 @@ async function open(sessionId: string) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const page = { nodeType: 9, addEventListener() {}, activeElement: null, defaultView: { HTMLIFrameElement: class {} } };
   const root = createRoot({ nodeType: 1, nodeName: 'DIV', tagName: 'DIV', namespaceURI: 'http://www.w3.org/1999/xhtml', ownerDocument: page, addEventListener() {} } as never);
+  const asked: string[] = [];
   let answer: { ok(page: unknown): void; fail(error: unknown): void };
   let listener: (event: unknown) => void = () => {};
   const client = {
-    call: (_: string, { method }: { method: string }) => new Promise((ok, fail) => void (method === 'transcript.get' && (answer = { ok, fail }))),
+    call: (_: string, { method, params }: { method: string; params: { before?: string; after?: string } }) =>
+      new Promise((ok, fail) => {
+        if (method !== 'transcript.get') return;
+        asked.push(params.after ? `>${params.after}` : params.before ? `<${params.before}` : 'newest');
+        answer = { ok, fail };
+      }),
     on: (_: string, l: typeof listener) => ((listener = l), () => {}),
   } as unknown as RpcClient<Contract>;
   let state!: RemoteTranscriptState;
@@ -23,11 +29,12 @@ async function open(sessionId: string) {
   const draw = (at: number) => act(async () => root.render(createElement(View, { at })));
   await draw(1);
   return {
+    asked,
     shows: () => `${state.status} ${state.messages.map((m) => m.uuid).join('')}${state.hasMore ? ' more' : ''}`,
     page: (uuids: string, hasMore = false, reset = false) => act(async () => answer.ok({ messages: list(uuids), hasMore, reset })),
     refuse: (code: string) => act(async () => answer.fail(Object.assign(new Error('no'), { code }))),
     update: (mode: string, uuids: string, hasMore?: boolean) => act(async () => listener({ computerId: 'mac', name: 'transcript.updated', payload: { sessionId, mode, messages: list(uuids), hasMore } })),
-    changed: () => draw(2),
+    changed: (at = 2) => draw(at),
     earlier: () => act(async () => state.loadEarlier()),
     leave: () => act(async () => root.unmount()),
   };
@@ -42,6 +49,7 @@ it('shows what you left at once, as loading, until that computer sent it', async
   await first.earlier();
   await first.page('ab');
   expect(first.shows()).toBe('ready abcd');
+  expect(first.asked).toEqual(['newest', '<c']);
   await first.leave();
   const again = await open('s');
   expect(again.shows()).toBe('loading abcd');
@@ -80,6 +88,20 @@ it.each(['NOT_FOUND', 'FORBIDDEN'])('lets go of a session that computer does not
   expect((await open(code)).shows()).toBe('loading ');
 });
 
+it('takes the live conversation when the page fails, before or after it', async () => {
+  const before = await open('v');
+  await before.refuse('UNAVAILABLE');
+  expect(before.shows()).toBe('error ');
+  await before.update('replace', 'ab');
+  expect(before.shows()).toBe('ready ab');
+  await before.leave();
+  const after = await open('v');
+  await after.update('replace', 'abc');
+  await after.refuse('UNAVAILABLE');
+  expect(after.shows()).toBe('ready abc');
+  await after.leave();
+});
+
 it('reads on to the newest message when more than a page came since', async () => {
   const one = await open('u');
   await one.page('ab');
@@ -87,5 +109,10 @@ it('reads on to the newest message when more than a page came since', async () =
   await one.page('cd', true);
   await one.page('ef');
   expect(one.shows()).toBe('ready abcdef');
+  expect(one.asked).toEqual(['newest', '>b', '>d']);
+  // Closed halfway: it asks for no more.
+  await one.changed(3);
   await one.leave();
+  await one.page('gh', true);
+  expect(one.asked).toEqual(['newest', '>b', '>d', '>f']);
 });

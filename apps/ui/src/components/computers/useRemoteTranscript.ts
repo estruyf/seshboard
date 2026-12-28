@@ -46,16 +46,23 @@ export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { c
     setConversation(keptTranscript(computerId, sessionId) ?? NO_CONVERSATION);
     setError(null);
     setStatus('loading');
+    const arrived = () => {
+      loaded = true;
+      setError(null);
+      setStatus('ready');
+    };
     const off = onComputerEvent(client, computerId, 'transcript.updated', (update) => {
       if (!current || update.sessionId !== sessionId) return;
-      if (update.mode === 'replace') replaced = true;
+      if (update.mode === 'replace') {
+        replaced = true;
+        arrived();
+      }
       setConversation((c) => applyUpdate(c, update));
     });
     void callComputer(client, computerId, 'transcript.get', { sessionId, limit: PAGE }).then(
       (page) => {
         if (!current) return;
-        loaded = true;
-        setStatus('ready');
+        arrived();
         if (!replaced) setConversation((c) => withNewest(c, page));
       },
       (e: Error & { code?: string }) => {
@@ -64,7 +71,7 @@ export function useRemoteTranscript(client: RpcClient<Contract> | null, ref: { c
         if (e.code === 'NOT_FOUND' || e.code === 'FORBIDDEN') {
           forgetTranscript(computerId, sessionId);
           setConversation(NO_CONVERSATION);
-        }
+        } else if (replaced) return;
         setError({ ...(e.code ? { code: e.code } : {}), message: e.message });
         setStatus('error');
       },

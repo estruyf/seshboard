@@ -193,6 +193,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const [error, setError] = useState<string | null>(null);
   /** That computer sent it: before that, what shows is what this window kept. */
   const [loaded, setLoaded] = useState(false);
+  /** That computer sent it over this connection: only then is its end the session's end, to mark read or to answer. */
+  const [upToDate, setUpToDate] = useState(false);
   const shown = useRef({ conversation, loaded });
   shown.current = { conversation, loaded };
   const [streaming, setStreaming] = useState<Streaming>(NOT_STREAMING);
@@ -229,8 +231,14 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   useEffect(() => () => void (shown.current.loaded && keepTranscript(id, session.id, shown.current.conversation)), [id, session.id]);
 
   useEffect(() => {
+    setUpToDate(false);
     if (!connected) return;
     let current = true;
+    const arrived = () => {
+      setLoaded(true);
+      setUpToDate(true);
+      setError(null);
+    };
     /** The watch's own start came: a page landing after it was read earlier, and may miss what came since. */
     let replaced = false;
     setError(null);
@@ -241,7 +249,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     const offs = [
       onComputerEvent(client, id, 'transcript.updated', (update) => {
         if (update.sessionId !== session.id) return;
-        if (update.mode === 'replace') replaced = true;
+        if (update.mode === 'replace') {
+          replaced = true;
+          arrived();
+        }
         setConversation((c) => applyUpdate(c, update));
       }),
       onComputerEvent(client, id, 'upNext.changed', (event) => event.sessionId === session.id && setQueue(event.queue)),
@@ -255,10 +266,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     void callComputer(client, id, 'transcript.get', { sessionId: session.id, limit: PAGE }).then(
       (page) => {
         if (!current) return;
-        setLoaded(true);
+        arrived();
         if (!replaced) setConversation((c) => withNewest(c, page));
       },
-      (e: Error) => current && setError(e.message),
+      (e: Error) => current && !replaced && setError(e.message),
     );
     void callComputer(client, id, 'catchup.get', { sessionId: session.id }).then((r) => current && setCatchUp(r.catchUp), () => {});
     void callComputer(client, id, 'transcript.watch', { sessionId: session.id }).catch(() => {});
@@ -274,7 +285,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // keeps its section until you leave it. This computer keeps a turn you sent from here unread until then
   // (`RemoteReadState`), whatever that computer says. What this window kept doesn't count: the new reply isn't in it yet.
   useMarkRead(
-    connected && loaded ? client : null,
+    connected && upToDate ? client : null,
     rowId,
     { unread: session.unread, updatedAt: session.updatedAt },
     () => holdRead(rowId),
@@ -823,7 +834,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const lastSaid = useMemo(() => items.findLast((item) => item.kind === 'text' || item.kind === 'user'), [items]);
   const answerOnThere = useStableCallback((text: string) => callComputer(client, id, 'session.send', { sessionId: session.id, text, mode: 'queue', images: [] }).catch((e: Error) => toast(e.message)));
   // Only once that computer sent the conversation: what this window kept may end in a question answered since.
-  const latestReplyKey = loaded && !working && status !== 'needs-you' && prompts.length === 0 && lastSaid?.kind === 'text' ? lastSaid.key : null;
+  const latestReplyKey = upToDate && !working && status !== 'needs-you' && prompts.length === 0 && lastSaid?.kind === 'text' ? lastSaid.key : null;
   const latestReply = useMemo<LatestReply | null>(() => (latestReplyKey ? { replyKey: latestReplyKey, send: answerOnThere } : null), [latestReplyKey, answerOnThere]);
   const sendSimple = useStableCallback((text: string) => {
     atBottom.current = true;
