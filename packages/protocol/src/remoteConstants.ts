@@ -312,6 +312,8 @@ export const REMOTE_FEATURE_TERMINALS = 'terminals';
 
 /** In `hello`'s `features`: `changes.stage`, `changes.revert`, and `staged` in `changes.get` and `changes.commit` (#551). */
 export const REMOTE_FEATURE_CHANGES_EDIT = 'changes.edit';
+/** The most files `changes.get` lists, and `changes.stage` and `changes.revert` take: a folder git should ignore can have so many that the answer is too long for the channel. */
+export const REMOTE_CHANGED_FILES = 5_000;
 
 /** In `hello`'s `features`: `files.list`, `files.search` and `files.grep`, to browse a session's folder (#551). */
 export const REMOTE_FEATURE_FILES_BROWSE = 'files.browse';

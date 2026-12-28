@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT, REMOTE_FEATURE_TERMINALS, type Computer } from '@seshboard/protocol/client';
-import { givesGit, givesTerminals, refusesTerminals, whyNotThere } from './terminalThere.ts';
+import { givesGit, givesTerminals, refusesTerminals, startsAgain, whyNotThere } from './terminalThere.ts';
 
 const computer = (over: Partial<Computer> = {}) => ({ name: 'Studio Mac', state: 'connected', access: 'full', features: [REMOTE_FEATURE_TERMINALS, REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT], ...over }) as Computer;
 
@@ -19,11 +19,26 @@ describe('the terminals of another computer', () => {
     for (const over of [{ state: 'offline', access: null, features: [] }, { state: 'connecting', access: null, features: [] }, { access: null }] as Array<Partial<Computer>>) expect(refusesTerminals(computer(over))).toBe(false);
     expect(refusesTerminals(computer({ access: 'sessions' }))).toBe(true);
     expect(refusesTerminals(computer({ state: 'unpaired', access: null }))).toBe(true);
+    // It came back as an older Seshboard.
+    expect(refusesTerminals(computer({ access: null, features: [] }))).toBe(true);
   });
 
   it('say what to do when they can’t open', () => {
     expect(whyNotThere(computer({ state: 'offline', features: [], access: null }))).toBe('Its terminal, files and git work here once Studio Mac is connected.');
     expect(whyNotThere(computer({ features: [], access: 'sessions' }))).toBe('Update Seshboard on Studio Mac to use its terminal, files and git here.');
+    expect(whyNotThere(computer({ features: [REMOTE_FEATURE_TERMINALS, REMOTE_FEATURE_FILES_BROWSE] }))).toContain('Update Seshboard on Studio Mac');
     expect(whyNotThere(computer({ access: 'sessions' }))).toContain('Full access on Studio Mac, in Settings › Remote');
+    // Back, but its answer didn't come yet: it may have Full access already.
+    expect(whyNotThere(computer({ access: null }))).toContain('has not said yet');
+    expect(whyNotThere(computer({ state: 'unpaired', access: null, features: [] }))).toContain('Pair it again');
+  });
+
+  it('start again from here only as a shell or a project action', () => {
+    const there = { id: 'remote:pc:t1', kind: 'action' } as const;
+    expect(startsAgain(there)).toBe(false);
+    expect(startsAgain({ ...there, kind: 'claude' })).toBe(false);
+    expect(startsAgain({ ...there, kind: 'shell' })).toBe(true);
+    expect(startsAgain({ ...there, actionId: 'a1' })).toBe(true);
+    expect(startsAgain({ ...there, id: 't1' })).toBe(true);
   });
 });

@@ -7,6 +7,9 @@ export const MAX_FIX_CHECKS = 20;
 
 export const failedChecks = (checks: readonly PrCheck[]) => checks.filter((check) => check.bucket === 'fail');
 
+/** Whether some still run. `summary` says `fail` once one failed, with others still running. */
+export const someRunning = (checks: PrChecks | null): boolean => checks?.checks.some((check) => check.bucket === 'pending') ?? false;
+
 const count = (n: number, word = 'check') => `${n} ${n === 1 ? word : `${word}s`}`;
 
 /** "3 checks passed", "1 of 5 checks failed", "2 checks running", "1 of 5 checks failed, 2 running", or why gh couldn't say. */

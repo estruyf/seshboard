@@ -14,15 +14,17 @@ import { Dialog } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Popover } from '../ui/Popover.tsx';
 import { filterBranches } from '../worktree/branchMenu.ts';
-import type { GitCalls, GitThere } from './gitCalls.ts';
+import { lostAnswer, type GitCalls, type GitThere } from './gitCalls.ts';
 import {
   counterText,
+  createError,
   defaultSource,
   defaultTitle,
   draftProblem,
   droppedError,
   noticeFor,
   overLimit,
+  pageAsked,
   pushLine,
   sameSource,
   saveDraft,
@@ -33,7 +35,6 @@ import {
   type DescriptionSource,
   type NoticeAction,
 } from './pullRequest.ts';
-import { openWebLink } from '../../state/browserActions.ts';
 
 /** Where the GitHub CLI's install instructions are. */
 const GH_INSTALL_URL = 'https://cli.github.com';
@@ -59,6 +60,7 @@ export function PullRequestDialog({
   git,
   there,
   projectBase,
+  openUrl,
   onClose,
   onCreated,
   onPullFirst,
@@ -71,6 +73,8 @@ export function PullRequestDialog({
   there?: GitThere;
   /** The project's default branch (Project › Settings), which the base starts on when the remote has it. */
   projectBase: string | null;
+  /** Opens a web page, one of the session's computer too. */
+  openUrl(url: string): void;
   onClose(): void;
   onCreated(pr: CreatedPr): void;
   /** The push was turned down: pull in a terminal tab, then come back. The dialog has closed and kept its text. */
@@ -98,18 +102,16 @@ export function PullRequestDialog({
   const baseButton = useRef<HTMLButtonElement>(null);
   const sourceButton = useRef<HTMLButtonElement>(null);
   const basePanel = useRef<HTMLDivElement>(null);
-  /** Stops listening for the running job's progress. */
-  const unlisten = useRef<(() => void) | null>(null);
+  /** Stops listening, for each job that may still run: one whose answer got lost is heard until another one has started. */
+  const listening = useRef(new Set<() => void>());
   const titleId = useId();
   const bodyId = useId();
   const busy = phase !== 'idle';
-  /** Your text is kept per checkout; one there is known by its session. */
-  const place = there ? sessionId : cwd;
+  /** Your text is kept per checkout. */
+  const placeOf = (path: string) => (there ? `remote:${there.computerId}:${path}` : cwd);
   /** The fields are filled in once: a connection that comes back never replaces what you typed. */
   const filled = useRef(false);
   const [reads, setReads] = useState(0);
-
-  useEffect(() => () => unlisten.current?.(), []);
 
   useEffect(() => {
     if (!git || filled.current) return;
@@ -118,7 +120,7 @@ export function PullRequestDialog({
     git.call('git.prDraft', {}).then(
       async (read) => {
         if (cancelled) return;
-        const kept = savedDraft(place, read.branch);
+        const kept = savedDraft(placeOf(read.path), read.branch);
         let loaded = read;
         // A base picked last time: read the commits and diff against it.
         if (kept && kept.base !== read.base) loaded = await git.call('git.prDraft', { base: kept.base }).catch(() => read);
@@ -139,14 +141,13 @@ export function PullRequestDialog({
     return () => {
       cancelled = true;
     };
-  }, [git, place, reads]);
+  }, [git, cwd, reads]);
 
   // Nothing says how it went once the connection is gone: say so, rather than wait for good.
   useEffect(() => {
     const dropped = droppedError(git !== null, busy);
     if (!dropped) return;
-    unlisten.current?.();
-    unlisten.current = null;
+    // Once it is back, the end is heard all the same.
     setPhase('idle');
     setError(dropped);
   }, [git, busy]);
@@ -161,14 +162,25 @@ export function PullRequestDialog({
 
   const edited = title !== prefill.current.title || body !== prefill.current.body;
   const keep = () => {
-    if (draft) saveDraft(place, draft.branch, edited || base !== draft.base || isDraft ? { title, body, source, base, draft: isDraft } : null);
+    if (draft) saveDraft(placeOf(draft.path), draft.branch, edited || base !== draft.base || isDraft ? { title, body, source, base, draft: isDraft } : null);
   };
   const close = () => {
-    // Nothing stops gh halfway: the dialog stays until it has finished.
-    if (busy) return;
+    // Nothing stops gh halfway: the dialog stays until it has finished. What another computer never says can't hold it open.
+    if (busy && !there) return;
     keep();
     onClose();
   };
+  /** The pull request is made, so there is no text to keep. */
+  const made = useRef(false);
+  // It also goes away by itself: Full access was taken back, or the session is gone.
+  const left = useStableCallback(() => {
+    if (!made.current) keep();
+    const running = busy && listening.current.size > 0;
+    for (const off of listening.current) off();
+    listening.current.clear();
+    if (running && draft) toast(`The pull request for ${draft.branch} may still be made`, { icon: 'pull-request', body: 'Look on GitHub before you try again.', data: { 'data-pr-left': true } });
+  });
+  useEffect(() => left, []);
 
   const over = overLimit(body);
   const problem = draft ? draftProblem(draft) : null;
@@ -190,28 +202,46 @@ export function PullRequestDialog({
     setError(null);
     setShowOutput(false);
     setPhase('push');
-    unlisten.current?.();
     const off = git.onPr((progress) => {
       if (progress.jobId !== jobId) return;
-      if (progress.step === 'push' || progress.step === 'create') return setPhase(progress.step);
+      if (progress.step === 'push' || progress.step === 'create') {
+        // Also after its answer got lost.
+        setError(null);
+        return setPhase(progress.step);
+      }
       off();
-      unlisten.current = null;
+      listening.current.delete(off);
       setPhase('idle');
       if (progress.step === 'failed') return setError(progress.error);
-      saveDraft(place, draft.branch, null);
-      if (progress.compareUrl) {
+      made.current = true;
+      listening.current.forEach((other) => other());
+      listening.current.clear();
+      saveDraft(placeOf(draft.path), draft.branch, null);
+      const page = pageAsked(web, progress.compareUrl);
+      if (page) {
         onClose();
-        openWebLink(progress.compareUrl, sessionId);
+        openUrl(page);
       } else if (progress.pr) onCreated(progress.pr);
     });
-    unlisten.current = off;
+    listening.current.add(off);
     try {
       await git.call('git.prCreate', { jobId, seen: { path: draft.path, branch: draft.branch }, title: title.trim(), body, base, draft: isDraft, web });
+      // This one runs, so none from before does.
+      for (const other of listening.current) {
+        if (other === off) break;
+        other();
+        listening.current.delete(other);
+      }
     } catch (e) {
-      off();
-      unlisten.current = null;
+      // Its end was heard already.
+      if (!listening.current.has(off)) return;
+      // Without an answer it may go on: how it goes is still heard.
+      if (!lostAnswer(e)) {
+        off();
+        listening.current.delete(off);
+      }
       setPhase('idle');
-      setError({ code: 'UNKNOWN', message: e instanceof Error ? e.message : String(e), output: null, pr: null });
+      setError(createError(e));
       if ((e as { code?: string }).code === 'CHANGED') fillAgain();
     }
   };
@@ -328,7 +358,7 @@ export function PullRequestDialog({
               if (!shown?.pr) return;
               // The dialog would cover the session's browser.
               onClose();
-              openWebLink(shown.pr.url, sessionId);
+              openUrl(shown.pr.url);
             }} data-pr-action={kind}>
             View PR #{shown?.pr?.number}
           </Button>
@@ -391,8 +421,8 @@ export function PullRequestDialog({
               Use commit titles only
             </Button>
           )}
-          <Button onClick={close} disabled={busy} kbd={busy ? undefined : 'Esc'}>
-            Cancel
+          <Button onClick={close} disabled={busy && !there} kbd={busy && !there ? undefined : 'Esc'}>
+            {busy && there ? 'Close' : 'Cancel'}
           </Button>
           <Button variant="primary" disabled={!canCreate} onClick={() => void create()} shortcut={busy ? undefined : 'pr.create'} icon={busy ? spinner(true) : <GitPullRequest size={13} aria-hidden />} data-pr-submit>
             {busy ? 'Creating…' : 'Create pull request'}

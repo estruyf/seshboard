@@ -23,6 +23,17 @@ describe('What another computer sends', () => {
     expect(checked).toEqual({ ok: true, value: { sessions: [session('s1')], prompts: [], runs: [] }, dropped: 5 });
   });
 
+  it('refuses a file list or a search no computer sends: a window would hang or blank on it', () => {
+    const deep = 'a/'.repeat(10_000);
+    expect(checkResult('files.list', { files: ['src/a.ts'], truncated: false }).ok).toBe(true);
+    expect(checkResult('files.list', { files: [deep], truncated: false }).ok).toBe(false);
+    expect(checkResult('files.search', { files: [deep] }).ok).toBe(false);
+    const found = (count: number, path = 'a.ts') => ({ matches: Array.from({ length: count }, () => ({ path, line: 1, column: 1, length: 1, text: 'a', textStart: 0 })), files: 1, truncated: false });
+    expect(checkResult('files.grep', found(2_000)).ok).toBe(true);
+    expect(checkResult('files.grep', found(2_001)).ok).toBe(false);
+    expect(checkResult('files.grep', found(1, deep)).ok).toBe(false);
+  });
+
   it('keeps the orchestrators this version can read', () => {
     const orchestrator = { sessionId: 's1', createdAt: 1, workers: [{ sessionId: null, itemId: 'q1', title: 'Then this', startedAt: 2 }] };
     const checked = checkSessions({ sessions: [session('s1')], prompts: [], orchestrators: [orchestrator, { sessionId: 's2' }] });
