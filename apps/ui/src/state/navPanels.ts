@@ -8,14 +8,15 @@ import { useFilesPanel } from './filesPanelStore.ts';
 import type { PanePanels } from './navHistory.ts';
 import { isNoteOpen, useNotePanel } from './notePanelStore.ts';
 import { browserElsewhere } from './popoutsStore.ts';
-import { frontTab, restoreFront, useRightPanel } from './rightPanelStore.ts';
+import { frontTab, keepFront, restoreFront, useRightPanel } from './rightPanelStore.ts';
 import { useTerminals } from './terminalsStore.ts';
 import { browserOn, useWebPreview } from './webPreviewStore.ts';
 import { ownerTabs } from '../components/webPreview/browserTabs.ts';
 
 /*
  * A session's panels as back and forward step through them. Read from the stores, not from the view: a pane that back
- * just put on screen isn't drawn yet. A mod's pane (Claude Code opens those) and Agent's page aren't in it.
+ * just put on screen isn't drawn yet. A mod's pane (Claude Code opens those) and Agent's page can be in
+ * front again, but aren't opened or closed.
  */
 
 /** The panels a session has open, and the one in front on the right side. */
@@ -36,8 +37,8 @@ export function panelsOf(sessionId: string): PanePanels {
   // A terminal docked below is open too, but never in front on the right.
   const onRight = isOpen.terminal && useTerminals.getState().dock === 'right';
   const front = rightPanel({ ...isOpen, terminal: onRight }, tab, [], canvases).tab;
-  // A mod's pane or Agent's page picked last: what is in front isn't known here.
-  return { open, front: tab in SET || canvasOfTab(tab) !== null ? front : null };
+  // A mod's pane or Agent's page is in front as picked: whether it is still open isn't known here.
+  return { open, front: tab in SET || canvasOfTab(tab) !== null ? front : tab };
 }
 
 /** Opens or closes one panel, by its tab: a new panel in the side has to be here too. */
@@ -57,7 +58,10 @@ const SET: Record<PanelTab, (sessionId: string, on: boolean) => void> = {
     if (browserOn() && ownerTabs(web, id).length === 0) web.reopenTab(id);
     web.open(id);
   },
-  terminal: (id, on) => useTerminals.getState().togglePanel(id, on),
+  terminal: (id, on) => {
+    if (on) keepFront(id);
+    useTerminals.getState().togglePanel(id, on);
+  },
 };
 
 function setPanel(sessionId: string, tab: RightTab, on: boolean): void {

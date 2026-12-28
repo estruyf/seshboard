@@ -5,7 +5,7 @@ import { emptyHistory } from './navHistory.ts';
 
 // The panels' stores read the window's width and preferences when they load.
 vi.stubGlobal('window', { addEventListener: () => {}, innerWidth: 1600, innerHeight: 1000 });
-const { goInHistory, goToPlace, startRecording, useNavHistory } = await import('./navHistoryStore.ts');
+const { goInHistory, goToPlace, pressSideButton, startRecording, useNavHistory } = await import('./navHistoryStore.ts');
 const { settingsOrigin } = await import('./navHistory.ts');
 const { openChanges, useChangesPanel } = await import('./changesPanelStore.ts');
 const { useFilesPanel } = await import('./filesPanelStore.ts');
@@ -187,6 +187,10 @@ function recording(...ids: string[]) {
       goInHistory(-1);
       vi.advanceTimersByTime(1000);
     },
+    forward() {
+      goInHistory(1);
+      vi.advanceTimersByTime(1000);
+    },
     index: () => useNavHistory.getState().history.index,
     stop() {
       stop();
@@ -352,26 +356,60 @@ describe('the panels in back and forward', () => {
     r.stop();
   });
 
-  it('makes no step of a mod’s pane in front, and leaves it there', () => {
+  it('closes a panel that forward opened again', () => {
     const r = recording('a');
     r.go(() => useSessions.getState().select('a'));
-    r.go(() => showPanels('a', { open: ['files', 'changes'], front: 'changes' }));
-    const steps = r.index();
-    r.go(() => useRightPanel.getState().setTab('a', 'mod:pane'));
-    expect(r.index()).toBe(steps);
-    r.go(() => openUsage(null));
+    r.go(() => useFilesPanel.getState().setOpen('a', true));
     r.back();
-    expect(frontTab('a')).toBe('mod:pane');
+    // Any change of the stores notes what is on screen.
+    useSessions.setState({});
+    r.forward();
+    expect(panelsOf('a').open).toEqual(['files']);
+    r.back();
+    expect(panelsOf('a').open).toEqual([]);
     r.stop();
   });
 
-  it('holds the front against a panel that opens with it, for a moment', () => {
+  it('leaves a press of the button to a dialog or menu that is open', () => {
+    const r = recording('a');
+    r.go(() => useSessions.getState().select('a'));
+    const at = r.index();
+    vi.stubGlobal('document', { querySelector: () => ({}) });
+    pressSideButton(-1);
+    expect(r.index()).toBe(at);
+    vi.stubGlobal('document', { querySelector: () => null });
+    pressSideButton(-1);
+    expect(r.index()).toBe(at - 1);
+    r.stop();
+  });
+
+  it('brings a mod’s pane back in front, and skips no panel around it', () => {
+    const r = recording('a');
+    const front = (tab: RightTab) => r.go(() => useRightPanel.getState().setTab('a', tab));
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => showPanels('a', { open: ['files', 'changes'], front: 'files' }));
+    front('mod:pane');
+    front('changes');
+    r.go(() => openUsage(null));
+    r.back();
+    expect(frontTab('a')).toBe('changes');
+    r.back();
+    expect(frontTab('a')).toBe('mod:pane');
+    r.back();
+    expect(panelsOf('a')).toEqual({ open: ['files', 'changes'], front: 'files' });
+    r.forward();
+    r.forward();
+    expect(frontTab('a')).toBe('changes');
+    r.stop();
+  });
+
+  it('holds the front against a terminal that opens with it, for a moment and only there', () => {
     fakeClock();
-    vi.advanceTimersByTime(1000);
-    expect(frontKept()).toBe(false);
+    showPanels('a', { open: ['changes'], front: 'changes' });
+    expect(frontKept('a')).toBe(false);
     showPanels('a', { open: ['changes', 'terminal'], front: 'changes' });
-    expect(frontKept()).toBe(true);
+    expect([frontKept('a'), frontKept('b')]).toEqual([true, false]);
     vi.advanceTimersByTime(1000);
-    expect(frontKept()).toBe(false);
+    expect(frontKept('a')).toBe(false);
   });
 });

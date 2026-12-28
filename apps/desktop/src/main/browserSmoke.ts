@@ -950,6 +950,7 @@ export async function runSideButtonsStep(win: BrowserWindow, deps: BrowserSmokeD
   const shows = (title: string) => until(() => page.getTitle() === title && !page.isLoading(), 5_000);
   // Nowhere to go forward, in the page or the app: the next press in the same page still counts.
   await pressSide(page, 'forward');
+  await stay();
   await pressSide(page, 'back');
   if (!(await shows('Smoke sides'))) return 'the back button in the page did not go back in the page';
   await stay();
@@ -977,7 +978,35 @@ export async function runSideButtonsStep(win: BrowserWindow, deps: BrowserSmokeD
   if (!(await waitInPage(win, front('changes'), 3_000))) return 'Changes is not in front after the browser closed';
   await js(`${changes}.click()`);
   if (!(await waitInPage(win, none, 3_000))) return 'Changes did not close';
-  return 'ok: back and forward in the page, then from the page to Changes, then to no panel; forward to Changes and to the browser';
+
+  // A terminal docked right that back opens again behind Changes stays behind it.
+  const terminal = q(`${S} [data-toggle-terminal]`);
+  const dock = q(`${S} [data-terminal-dock]`);
+  await js(`${terminal}.click()`);
+  if (!(await waitInPage(win, dock, 5_000))) return 'the terminal did not open';
+  const below = (await js(`${dock}.dataset.terminalDock === 'bottom'`)) as boolean;
+  if (below) await js(`${dock}.click()`);
+  if (!(await waitInPage(win, front('terminal'), 3_000))) return 'the terminal docked right is not in front';
+  await js(`${changes}.click()`);
+  if (!(await waitInPage(win, front('changes'), 3_000))) return 'Changes did not open over the terminal';
+  await stay();
+  // To the front and closed at once: only passed through, so it is no step of its own.
+  await js(`(async () => { ${terminal}.click(); await new Promise((r) => setTimeout(r, 100)); ${terminal}.click(); })()`);
+  const terminalClosed = `${q(`${S} [data-rail-tool="terminal"]`)}?.dataset.railState === 'closed'`;
+  if (!(await waitInPage(win, `${terminalClosed} && ${front('changes')}`, 3_000))) return 'the terminal did not close behind Changes';
+  await stay();
+  await pressSide(win.webContents, 'back');
+  if (!(await waitInPage(win, `!(${terminalClosed})`, 3_000))) return 'the back button did not open the terminal again';
+  await stay();
+  if (!(await js(front('changes')))) return 'the terminal the back button opened took the front from Changes';
+  await js(`${terminal}.click()`);
+  if (!(await waitInPage(win, `${front('terminal')} && ${dock}`, 3_000))) return 'the terminal did not come to the front';
+  if (below) await js(`${dock}.click()`);
+  await js(`${terminal}.click()`);
+  await waitInPage(win, terminalClosed, 3_000);
+  await js(`${front('changes')} && ${changes}.click()`);
+  if (!(await waitInPage(win, none, 3_000))) return 'the terminal and Changes did not close';
+  return 'ok: back and forward in the page, then from the page to Changes, then to no panel; forward to Changes and to the browser; a terminal came back behind Changes';
 }
 
 /**

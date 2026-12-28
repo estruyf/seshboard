@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyHistory, HISTORY_LIMIT, PASSING_MS, record, settingsOrigin, step, type NavHistory, type NavPlace } from './navHistory.ts';
+import { emptyHistory, HISTORY_LIMIT, PASSING_MS, record, sameStop, settingsOrigin, step, type NavHistory, type NavPlace } from './navHistory.ts';
 import { leaf } from './tiling.ts';
 import type { RightTab } from '../components/ask/askWidth.ts';
 
@@ -39,6 +39,12 @@ describe('record', () => {
     const both = panels('a', ['files', 'changes'], 'files');
     const switched = panels('a', ['files', 'changes'], 'changes');
     expect(visit(session('a'), changes, both, switched, session('a')).entries).toEqual([session('a'), changes, both, switched, session('a')]);
+  });
+
+  it('takes the same panels in another order as the same stop', () => {
+    const at = (...open: RightTab[]): NavPlace => ({ view: 'session', layout: null, active: 'a', panels: { a: { open, front: 'canvas:x' } } });
+    expect(sameStop(at('canvas:x', 'canvas:y'), at('canvas:y', 'canvas:x'))).toBe(true);
+    expect(sameStop(at('canvas:x', 'canvas:y'), at('canvas:x'))).toBe(false);
   });
 
   it('takes back the entry of a panel closed at once', () => {

@@ -176,8 +176,7 @@ const note = () => {
   const place = currentPlace();
   const now = Date.now();
   noteSeen(place);
-  const since = now - landedAt;
-  const next = (since >= 0 && since < PASSING_MS ? settle(history, place) : null) ?? record(history, place, now);
+  const next = (now - landedAt < PASSING_MS ? settle(history, place) : null) ?? record(history, place, now);
   if (next !== history) useNavHistory.setState({ history: next });
 };
 

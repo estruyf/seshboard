@@ -3,7 +3,7 @@ import type { ProjectTab } from './projectPageStore.ts';
 import type { MainView, SettingsSection } from './sessionsStore.ts';
 import { leafIds, type Tile } from './tiling.ts';
 
-/** The panels a pane has open, and the one in front on the right side (null: none there, or one the history leaves out, such as a mod's pane). */
+/** The panels a pane has open, and the one in front on the right side: also a mod's pane or Agent's page, which `open` leaves out. Null with none there. */
 export interface PanePanels {
   open: readonly RightTab[];
   front: RightTab | null;
@@ -46,11 +46,11 @@ type SessionPlace = Extract<NavPlace, { view: 'session' }>;
 
 const samePanes = (a: SessionPlace, b: SessionPlace) => JSON.stringify(leafIds(a.layout).sort()) === JSON.stringify(leafIds(b.layout).sort());
 
-/** The same panels open, in any order. An unknown front (null) is no difference: the terminal docked elsewhere, or a mod's pane in front. */
+/** The same panels open, in any order, with the same one in front. */
 function samePanels(a: SessionPlace['panels'] = {}, b: SessionPlace['panels'] = {}): boolean {
   return Object.keys({ ...a, ...b }).every((id) => {
     const [x, y] = [a[id], b[id]];
-    return !!x && !!y && JSON.stringify([...x.open].sort()) === JSON.stringify([...y.open].sort()) && (x.front === y.front || !x.front || !y.front);
+    return !!x && !!y && JSON.stringify([...x.open].sort()) === JSON.stringify([...y.open].sort()) && x.front === y.front;
   });
 }
 

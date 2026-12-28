@@ -102,14 +102,13 @@ export const frontTab = (owner: string): RightTab => {
   return tabs.get(owner) ?? tab;
 };
 
-/** Until when a panel that opens leaves the front as it is: back or forward opened it, and says which one is in front. */
-let frontKeptUntil = 0;
-/** Puts the session's panel in front without changing the window's default tab, over a panel that opens with it. */
-export function restoreFront(owner: string, tab: RightTab): void {
-  frontKeptUntil = Date.now() + 300;
-  useRightPanel.setState((s) => ({ tabs: new Map(s.tabs).set(owner, tab) }));
-}
-export const frontKept = (): boolean => Date.now() < frontKeptUntil;
+/** Puts the session's panel in front without changing the window's default tab. */
+export const restoreFront = (owner: string, tab: RightTab): void => useRightPanel.setState((s) => ({ tabs: new Map(s.tabs).set(owner, tab) }));
+
+/** Until when a session's terminal that opens leaves the front as it is: back or forward opened it, and says which panel is in front. */
+const frontKeptUntil = new Map<string, number>();
+export const keepFront = (owner: string): void => void frontKeptUntil.set(owner, Date.now() + 300);
+export const frontKept = (owner: string): boolean => Date.now() < (frontKeptUntil.get(owner) ?? 0);
 
 /** The session's side panel takes the whole session area (Full), for the panels that share it. */
 export function useSidePanelFull(owner: string): boolean {

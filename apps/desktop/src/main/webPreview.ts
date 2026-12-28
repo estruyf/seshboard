@@ -438,7 +438,7 @@ const SIDE_BUTTON = `new Promise((resolve) => {
     event.preventDefault();
     end(event.button);
   };
-  const onLeave = () => end(null);
+  const onLeave = (event) => event.isTrusted && end(null);
   addEventListener('mouseup', onUp, true);
   addEventListener('pagehide', onLeave);
 })`;
