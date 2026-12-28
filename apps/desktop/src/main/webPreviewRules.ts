@@ -234,7 +234,7 @@ export function popupTarget(url: string, browser = false, disposition?: string):
 
 /**
  * What a page may use without asking, as T3 Code allows it: writing to the clipboard (a site's Copy buttons),
- * fullscreen (kept inside the panel), pointer lock, and asking whether this computer is reachable (sign-in widgets
+ * fullscreen (over the app's window, so only for a page `onScreen`: a parked one would cover it too), pointer lock, and asking whether this computer is reachable (sign-in widgets
  * check first). Anything else, location, the camera, notifications, reading the clipboard, is refused.
  *
  * Local Network Access (a public page loading from this computer, such as SPFx's `debugManifestsFile` on
@@ -245,7 +245,7 @@ export function popupTarget(url: string, browser = false, disposition?: string):
  * `loopback-network`, allowed here; `local-network` (the LAN) and `local-network-access` stay refused.
  */
 const PAGE_PERMISSIONS: ReadonlySet<string> = new Set(['clipboard-sanitized-write', 'fullscreen', 'pointerLock', 'loopback-network']);
-export const pagePermissionAllowed = (permission: string): boolean => PAGE_PERMISSIONS.has(permission);
+export const pagePermissionAllowed = (permission: string, onScreen: boolean): boolean => PAGE_PERMISSIONS.has(permission) && (onScreen || permission !== 'fullscreen');
 
 /** The slice of Electron's `ContextMenuParams` the page's right-click menu reads. */
 export interface PageMenuParams {
