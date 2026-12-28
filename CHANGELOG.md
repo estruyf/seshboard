@@ -53,6 +53,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A device that stays connected for a month keeps its place in Paired devices.** **Settings › Remote** counts the 30 days from when it was last connected, not from when it connected.
+- **A long computer name no longer runs out of its row in the sidebar.** The name of the computer a session or project is on is cut to fit, so the name or branch beside it stays readable. On a session it makes room for the row's buttons under the pointer. Screen readers now say which computer it is.
 - **A session you started hears from it while it still works.** Its Session update no longer waits in Up next until its turn and background tasks end. Claude reads it at its next step, so a session that checks on another, or runs a dev server, gets the update.
 - **What you type while a message goes to another computer stays.** The message box there emptied itself once the message arrived, also of what you typed or attached since. The phone's message box did the same.
 - **A session you start quickly also adds its folder to your projects.** When you pressed Start before New session had looked at the folder, the folder wasn't added. New session in the command palette too.
