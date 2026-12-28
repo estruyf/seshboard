@@ -1,11 +1,18 @@
+import type { RightTab } from '../components/ask/askWidth.ts';
 import type { ProjectTab } from './projectPageStore.ts';
 import type { MainView, SettingsSection } from './sessionsStore.ts';
 import { leafIds, type Tile } from './tiling.ts';
 
+/** The panels a pane has open, and the one in front on the right side (null: none there). */
+export interface PanePanels {
+  open: readonly RightTab[];
+  front: RightTab | null;
+}
+
 /** A place the main area can show, as the mouse's back and forward buttons return to it. Home is a session place with no session. */
 export type NavPlace =
-  /** `thread`: a job's thread was open beside the active companion chat (its job), a step of its own too. */
-  | { view: 'session'; layout: Tile | null; active: string | null; thread?: string }
+  /** `thread`: a job's thread was open beside the active companion chat (its job), a step of its own too. `panels`: of each pane that has any open, by its session. */
+  | { view: 'session'; layout: Tile | null; active: string | null; thread?: string; panels?: Readonly<Record<string, PanePanels>> }
   | { view: 'new' }
   | { view: 'settings'; section: SettingsSection; from: Exclude<MainView, 'settings'> }
   | { view: 'projects' }
@@ -35,12 +42,16 @@ export const emptyHistory: NavHistory = { entries: [], index: -1, at: 0 };
 
 const samePlace = (a: NavPlace, b: NavPlace) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Another tab of the same project, page of Settings, or arrangement, sizes or active pane of the same sessions: it changes the entry instead of adding one. */
+/** Another arrangement, sizes or active pane of the same sessions: it changes the entry instead of adding one. */
 function sameStop(a: NavPlace, b: NavPlace): boolean {
   // The same sessions in any arrangement (panes moved, swapped, resized, another one active) are the same stop; opening or closing a pane is a new one.
-  // So is opening another job's thread beside a companion's chat.
-  if (a.view === 'session' && b.view === 'session') return (a.thread ?? null) === (b.thread ?? null) && JSON.stringify(leafIds(a.layout).sort()) === JSON.stringify(leafIds(b.layout).sort());
-  if (a.view === 'project' && b.view === 'project') return a.root === b.root;
+  // So is opening another job's thread beside a companion's chat, and opening, closing or switching a panel in a pane.
+  if (a.view === 'session' && b.view === 'session') {
+    const stop = (p: typeof a) => JSON.stringify([p.thread ?? null, leafIds(p.layout).sort(), p.panels ?? null]);
+    return stop(a) === stop(b);
+  }
+  if (a.view === 'project' && b.view === 'project') return a.root === b.root && a.tab === b.tab;
+  if (a.view === 'settings' && b.view === 'settings') return a.section === b.section;
   // Another remote session is another stop, as another local one is.
   if (a.view === 'remote' && b.view === 'remote') return a.computerId === b.computerId;
   if (a.view === 'canvas' && b.view === 'canvas') return a.id === b.id;
@@ -58,7 +69,12 @@ export function record(history: NavHistory, place: NavPlace, now: number): NavHi
   const current = history.entries[history.index];
   if (current && samePlace(current, place)) return history;
   if (current && sameStop(current, place)) return replaceCurrent(history, place, history.at);
-  if (current && history.at && now - history.at < PASSING_MS) return replaceCurrent(history, place, now);
+  if (current && history.at && now - history.at < PASSING_MS) {
+    // Opened and closed again at once (a panel): back where it was, not a second entry of the same place.
+    const before = history.entries[history.index - 1];
+    if (before && samePlace(before, place)) return { entries: history.entries.slice(0, history.index), index: history.index - 1, at: 0 };
+    return replaceCurrent(history, place, now);
+  }
   const entries = [...history.entries.slice(0, history.index + 1), place].slice(-HISTORY_LIMIT);
   return { entries, index: entries.length - 1, at: now };
 }
@@ -72,15 +88,18 @@ export function step(history: NavHistory, direction: 1 | -1, usable: (place: Nav
 }
 
 /**
- * The page of Settings a project page was opened from (Memory's list of projects), or null. Closing Settings opened
- * over the same project also puts it right after Settings: that is a return, not an open from Settings.
+ * The Settings entry a project page was opened from (Memory's list of projects), whatever tabs were opened in it since,
+ * or null. Closing Settings opened over the same project also puts it right after Settings: that is a return, not an
+ * open from Settings.
  */
-export function settingsOrigin(history: NavHistory, root: string | null): SettingsSection | null {
+export function settingsOrigin(history: NavHistory, root: string | null): Extract<NavPlace, { view: 'settings' }> | null {
   const { entries, index } = history;
-  const here = entries[index];
-  const before = entries[index - 1];
-  if (here?.view !== 'project' || here.root !== root || before?.view !== 'settings') return null;
-  const under = entries[index - 2];
-  if (before.from === 'project' && under?.view === 'project' && under.root === root) return null;
-  return before.section;
+  const isIt = (place: NavPlace | undefined) => place?.view === 'project' && place.root === root;
+  if (!isIt(entries[index])) return null;
+  let i = index;
+  while (isIt(entries[i])) i--;
+  const before = entries[i];
+  if (before?.view !== 'settings') return null;
+  while (entries[i]?.view === 'settings') i--;
+  return before.from === 'project' && isIt(entries[i]) ? null : before;
 }

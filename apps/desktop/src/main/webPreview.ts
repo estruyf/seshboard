@@ -419,12 +419,26 @@ function showPageMenu(host: WebContents, guest: WebContents, params: Electron.Co
   menu.popup(owner ? { window: owner } : {});
 }
 
-/** The mouse's back and forward buttons in a page go back and ahead in it: a listener in a world of our own, apart from the page's scripts. */
-const MOUSE_NAVIGATION = `addEventListener('mouseup', (event) => {
-  if (event.button === 3) { event.preventDefault(); history.back(); }
-  else if (event.button === 4) { event.preventDefault(); history.forward(); }
-}, true);`;
-/** The isolated world `MOUSE_NAVIGATION` runs in, the picker's too. */
+/**
+ * Resolves with the mouse's back (3) or forward (4) button once it is pressed in a page: a listener in a world of our
+ * own, apart from the page's scripts. Only a real press: a page must not step through the app's places by itself. One
+ * waits at a time, or one press would count twice: a newer one ends the one before, with null.
+ */
+const SIDE_BUTTON = `new Promise((resolve) => {
+  window.__seshboardSide?.(null);
+  const end = window.__seshboardSide = (button) => {
+    removeEventListener('mouseup', onUp, true);
+    window.__seshboardSide = null;
+    resolve(button);
+  };
+  const onUp = (event) => {
+    if (!event.isTrusted || (event.button !== 3 && event.button !== 4)) return;
+    event.preventDefault();
+    end(event.button);
+  };
+  addEventListener('mouseup', onUp, true);
+})`;
+/** The isolated world `SIDE_BUTTON` runs in, the picker's too. */
 const SESHBOARD_WORLD = PICKER_WORLD;
 
 function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardDeps): void {
@@ -469,8 +483,19 @@ function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardD
   const sound = audibleHold((audible) => send(host, { kind: 'audio', contentsId: guest.id, audible }));
   guest.on('audio-state-changed', (event) => sound.set(event.audible));
   guest.once('destroyed', () => sound.dispose());
+  // The mouse's back and forward buttons in a page go through its own list, and at its end through the app's places.
+  const followSideButtons = async (): Promise<void> => {
+    const button: unknown = await guest.executeJavaScriptInIsolatedWorld(SESHBOARD_WORLD, [{ code: SIDE_BUTTON }]);
+    if (guest.isDestroyed() || (button !== 3 && button !== 4)) return;
+    const history = guest.navigationHistory;
+    if (button === 3 && history.canGoBack()) history.goBack();
+    else if (button === 4 && history.canGoForward()) history.goForward();
+    else send(host, { kind: 'history', contentsId: guest.id, direction: button === 3 ? -1 : 1 });
+    return followSideButtons();
+  };
   guest.on('dom-ready', () => {
-    void guest.executeJavaScriptInIsolatedWorld(SESHBOARD_WORLD, [{ code: MOUSE_NAVIGATION }]).catch(() => {});
+    // It ends with the page.
+    void followSideButtons().catch(() => {});
     // A text, JSON or XML response in the dark: its canvas in its own scheme, or white text sits on the white page.
     void guest.executeJavaScriptInIsolatedWorld(SESHBOARD_WORLD, [{ code: 'document.contentType' }])
       .then((type: unknown) => typeof type === 'string' && needsCanvas(type) && !guest.isDestroyed() ? guest.insertCSS(CANVAS_CSS, { cssOrigin: 'user' }) : undefined)

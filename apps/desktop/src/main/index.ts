@@ -65,7 +65,7 @@ import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, r
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
 import { checkCompactedLine, runCompactedStep } from './compactedSmoke.ts';
 import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByComputerStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
-import { runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
+import { runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runSideButtonsStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
 import { RendererQueue } from './rendererQueue.ts';
 import { runScreenshotTour } from './screenshotTour.ts';
 import { SmokeRun } from './smokeRunner.ts';
@@ -23071,6 +23071,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser window: a session\'s tabs move to a window of their own, the agent finds the page there, Move back and closing put them back', () =>
     runBrowserWindowStep(win, { ...browserDeps, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, shotOf: (target, name) => shot(target, name) }), { timeoutMs: 60_000 });
   await step('browser pick: an element picked on a session\'s page and the page\'s menu send to the message', () => runBrowserPickStep(win, browserDeps), { timeoutMs: 45_000 });
+  await step('back and forward: the mouse buttons go through the page, then the session\'s panels', () => runSideButtonsStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('browser download: a link to a file saves it in the Downloads folder, with a toast to show it', () => runBrowserDownloadStep(win, browserDeps));
   await step('browser link: seshboard://open opens its page in the Browser view, once, refuses file:, and with the browser off has its switch', () => runBrowserLinkStep(win, browserDeps));
   await step('browser outside link: with the browser off, an outside link goes to the browser', () => runBrowserOutsideLinkStep(win, browserDeps));

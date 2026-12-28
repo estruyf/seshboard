@@ -161,7 +161,7 @@ A computer's page (`ComputerView` with `ComputerOverviewBody`, the `remote` view
 
 ## Back and forward
 
-The mouse's back and forward buttons step through the places shown (`state/navHistoryStore.ts`). It watches `useSessions` and `useProjectPage`, so a view needs no code to be remembered, only a place in `NavPlace` (`state/navHistory.ts`) when it adds state of its own. Another tab of the same project, page of Settings or active pane changes the current entry instead of adding one, and a place left within 600ms (⌃⇥ walking) gives its entry to the next. A project opened from a Settings page has that page in its breadcrumb (Settings › Memory), which goes back there.
+The mouse's back and forward buttons step through the places shown (`state/navHistoryStore.ts`). It watches the stores, so a view needs no code to be remembered, only a place in `NavPlace` (`state/navHistory.ts`) when it adds state of its own. A session's panels are part of its place (`state/navPanels.ts`: which are open and which is in front, read from their stores): a new panel in the side goes there too. Mods' panes, Agent's page and what a panel has on show (a file, a browser tab) aren't. Another tab of a project or page of Settings is a place of its own; another active pane or arrangement changes the current entry instead of adding one, and a place left within 600ms (⌃⇥ walking) gives its entry to the next. A project opened from a Settings page has that page in its breadcrumb (Settings › Memory), which goes back there. A press in a browser page or canvas goes through that page's own list first; at its end main hands it to the window (`history` in `WebPreviewEvent`).
 
 ## Settings search
 

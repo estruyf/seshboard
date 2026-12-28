@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import { guardMemoryEdits } from './memoryStore.ts';
 import { emptyHistory, record, step, type NavHistory, type NavPlace } from './navHistory.ts';
+import { panelsOf, showPanels, subscribePanels } from './navPanels.ts';
 import { useComputers } from './computersStore.ts';
 import { parseRemoteRowId } from './remoteSelection.ts';
 import { useProjectPage } from './projectPageStore.ts';
@@ -20,7 +21,8 @@ function currentPlace(): NavPlace {
   switch (s.view) {
     case 'session': {
       const thread = openThreadOf(s.selectedId);
-      return { view: 'session', layout: s.layout, active: s.selectedId, ...(thread ? { thread } : {}) };
+      const panels = leafIds(s.layout).sort().map((id) => [id, panelsOf(id)] as const).filter(([, { open }]) => open.length > 0);
+      return { view: 'session', layout: s.layout, active: s.selectedId, ...(thread ? { thread } : {}), ...(panels.length ? { panels: Object.fromEntries(panels) } : {}) };
     }
     case 'settings':
       return { view: 'settings', section: s.settingsSection, from: s.settingsFrom };
@@ -71,6 +73,8 @@ function show(place: NavPlace) {
       useSessions.setState({ view: 'session', layout, paneIds: leafIds(layout), selectedId: active });
       // The thread beside a companion's chat comes back with its place, or closes.
       if (active) useCompanionThread.getState().setThread(active, place.thread ?? null);
+      // So do each pane's panels.
+      for (const id of leafIds(layout)) showPanels(id, place.panels?.[id] ?? { open: [], front: null });
       break;
     }
     case 'settings':
@@ -107,11 +111,20 @@ export function useCanGoInHistory(direction: 1 | -1): boolean {
 
 /** Back (-1) or forward (1) through the places shown, as the mouse's back and forward buttons do. */
 export function goInHistory(direction: 1 | -1): void {
-  if (step(useNavHistory.getState().history, direction, usable) === null) return;
+  goTo((history) => step(history, direction, usable));
+}
+
+/** Back or forward to a place that is in the history, over the ones between. */
+export function goToPlace(place: NavPlace): void {
+  goTo(({ entries }) => (entries.includes(place) ? entries.indexOf(place) : null));
+}
+
+function goTo(find: (history: NavHistory) => number | null): void {
+  if (find(useNavHistory.getState().history) === null) return;
   // With unsaved memory edits this runs after the question, so it reads the history then.
   guardMemoryEdits(() => {
     const history = useNavHistory.getState().history;
-    const index = step(history, direction, usable);
+    const index = find(history);
     if (index === null) return;
     restoring = true;
     try {
@@ -146,7 +159,10 @@ export function startRecording(): () => void {
   const stopCanvas = useCanvasView.subscribe(note);
   // And the thread open beside a companion's chat.
   const stopThread = useCompanionThread.subscribe(note);
+  // And each pane's panels.
+  const stopPanels = subscribePanels(note);
   return () => {
+    stopPanels();
     stopThread();
     stopCanvas();
     stopSessions();

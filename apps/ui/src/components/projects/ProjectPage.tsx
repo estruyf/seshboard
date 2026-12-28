@@ -29,7 +29,7 @@ import { useTriggers } from '../../state/triggersStore.ts';
 import { MemoryTab } from '../memory/MemoryTab.tsx';
 import { useMemoryList } from '../memory/useMemoryList.ts';
 import { guardMemoryEdits } from '../../state/memoryStore.ts';
-import { goInHistory, useNavHistory } from '../../state/navHistoryStore.ts';
+import { goToPlace, useNavHistory } from '../../state/navHistoryStore.ts';
 import { settingsOrigin } from '../../state/navHistory.ts';
 import { settingsSectionLabel } from '../settingsSections.ts';
 import { menuPoint } from './menuPoint.ts';
@@ -174,8 +174,8 @@ export function ProjectPage({ list, narrow = false, onShowList }: { list: readon
         {/* Opened from a page of Settings (Memory's list of projects): the way back there. */}
         {fromSettings && (
           <nav aria-label="Breadcrumb" className="no-drag -mt-1 mb-1 flex items-center gap-0.5 text-ui text-muted">
-            <Button variant="quiet" size="sm" icon={<ChevronLeft size={13} aria-hidden />} onClick={() => goInHistory(-1)} data-project-breadcrumb-settings data-project-breadcrumb-settings-page={fromSettings}>
-              Settings › {settingsSectionLabel(fromSettings)}
+            <Button variant="quiet" size="sm" icon={<ChevronLeft size={13} aria-hidden />} onClick={() => goToPlace(fromSettings)} data-project-breadcrumb-settings data-project-breadcrumb-settings-page={fromSettings.section}>
+              Settings › {settingsSectionLabel(fromSettings.section)}
             </Button>
           </nav>
         )}

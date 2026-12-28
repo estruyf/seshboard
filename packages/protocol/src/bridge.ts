@@ -285,6 +285,8 @@ export type WebPreviewEvent =
   | { kind: 'favicon'; contentsId: number; url: string }
   /** The page started or stopped playing sound. */
   | { kind: 'audio'; contentsId: number; audible: boolean }
+  /** The mouse's back (-1) or forward (1) button in a page with nowhere to go that way: the window goes through its places. */
+  | { kind: 'history'; contentsId: number; direction: 1 | -1 }
   /** Quote in message, from a session's page: the selected text and the page it is on. */
   | { kind: 'quote'; contentsId: number; text: string; url: string }
   /** Add element to message, from a session's page: the element under the right-click. */
@@ -1860,7 +1862,7 @@ export interface SeshboardBridge {
   showSession(sessionId: string): void;
   /** From a pop-out: brings the main window to the front and presses these keys there. */
   forwardKeys(keys: ForwardedKeys): void;
-  /** A browser page opened a window or a download was refused (the browser on), or a session's page sent a quote or an element. */
+  /** A browser page opened a window or a download was refused (the browser on), a session's page sent a quote or an element, or the mouse's back or forward button found no page to go to. */
   onWebPreviewEvent(listener: (event: WebPreviewEvent) => void): () => void;
   /**
    * A page of a session's tab (`contentsId`), not the Browser view's: its right-click menu then offers Quote in message
