@@ -46,7 +46,7 @@ import { runCompanionNewsStep } from './companionNewsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
-import { remoteFiles, runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
+import { remoteFiles, remoteFilesAway, runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
 import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneSendTapStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
@@ -7140,6 +7140,16 @@ async function remoteTerminal(win: BrowserWindow): Promise<string | null> {
   if (!(await waitInPage(win, `!${area}`, 3_000))) return 'the other computer’s terminal did not fill the view again';
   await js(`document.querySelector('${panel} [data-terminal-maximize]')?.click()`);
   if (!(await waitInPage(win, area, 3_000))) return 'the conversation did not come back after the terminal filled the view';
+  // Behind a terminal that fills the view, Files comes out from the rail instead of closing unseen.
+  const files = remoteFilesAway(win, '[data-remote-session]');
+  const opened = await files.open();
+  if (opened) return opened;
+  await click(`${panel} [data-terminal-maximize]`);
+  if (!(await waitInPage(win, `!${area}`, 3_000))) return 'the other computer’s terminal did not fill the view over Files';
+  await click('[data-remote-session] [data-toggle-files]');
+  if (!(await waitInPage(win, `${area} && document.querySelector('[data-remote-session] [data-files-panel]')?.checkVisibility()`, 3_000))) return 'Files closed behind the other computer’s terminal instead of coming to the front';
+  const reread = await files.shown();
+  if (reread) return reread;
   // The connection drops for a moment: the panel says so and stays, and once that computer is back it takes keys again.
   await js(`${shown}.querySelector('textarea').focus()`);
   await win.webContents.insertText('drop');
@@ -7147,8 +7157,12 @@ async function remoteTerminal(win: BrowserWindow): Promise<string | null> {
   if (!(await waitInPage(win, `document.querySelector('${panel} [data-terminal-away]')`, 8_000))) return 'the terminal does not say that the other computer is away';
   if ((await js(`${tabs}.length`)) !== 2) return 'the terminals of the other computer went while it was away';
   await shot(win, 'computers-terminal-away.png');
+  const away = await files.away();
+  if (away) return away;
   if (!(await waitInPage(win, `document.querySelector('${panel}') && !document.querySelector('${panel} [data-terminal-away]')`, 20_000))) return 'the terminal did not come back with the other computer';
   if (!(await waitInPage(win, `!${shown}.querySelector('textarea').readOnly`, 1_500))) return 'the terminal takes no keys right after the other computer came back';
+  const searched = await files.back();
+  if (searched) return searched;
   // Whether "drop" itself got through is unknown, and the panel may say so. What is typed from here on does.
   await click(`${panel} [data-terminal-notice] [aria-label="Dismiss"]`);
   await js(`${shown}.querySelector('textarea').focus()`);
