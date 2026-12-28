@@ -156,6 +156,7 @@ async function setup({ now, ...options }: { backoff?: Backoff; onBlocked?: () =>
       'app.update.check': () => ({}),
       'app.update.install': () => ({}),
       'app.update.cancel': () => ({}),
+      'servers.list': () => ({ servers: [] }),
       'access.get': () => ({ access: 'sessions' as const }),
     }),
   });

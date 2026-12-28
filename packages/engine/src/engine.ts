@@ -4941,6 +4941,7 @@ export function createEngine(options: EngineOptions): Engine {
       identity: options.remote.identity,
       ...(options.remote.runAppUpdate ? { runAppUpdate: options.remote.runAppUpdate } : {}),
       sources: () => ({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }),
+      terminals: () => terminals.list(),
       triggerSessions: () => triggers.sessions(),
       looseEnds: () => looseEnds?.all() ?? new Map(),
       // The phone's triggers and switches (`automation.*`): the engine's own requests, so their rules hold. Turning on sends
@@ -5153,6 +5154,7 @@ export function createEngine(options: EngineOptions): Engine {
       findSessions,
       brief: (sessionId, label) => links.briefElsewhere(label, sessionId),
       followedSession: (sessionId) => continuedAs.resolve(sessionId),
+      earlierSessions: (sessionId) => continuedAs.before(sessionId),
       agentMessage: async (sessionId, text) => {
         // Queued as an agent's message: not a person's prompt, so it doesn't reset the target's message limits.
         await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
@@ -5247,6 +5249,7 @@ export function createEngine(options: EngineOptions): Engine {
       onPaired: (computerId) => void pairBackWanted.add(computerId),
       deviceKey: options.remote.deviceKey,
       engineKey: () => remote?.engineKey() ?? null,
+      remotePort: () => remote?.port ?? null,
       onStatus: (status) => {
         broadcast('computers.changed', status);
         // A companion's session on a computer that came or went: its panel on the phone shows it (#424).
@@ -8030,8 +8033,8 @@ export function createEngine(options: EngineOptions): Engine {
       requireComputers().askStartsAgain(id, root);
       return {};
     },
-    'computers.update': ({ id, name, color, notify, agents }) => {
-      requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}), ...(agents !== undefined ? { agents } : {}) });
+    'computers.update': ({ id, name, color, notify, agents, opensServers }) => {
+      requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}), ...(agents !== undefined ? { agents } : {}), ...(opensServers !== undefined ? { opensServers } : {}) });
       return {};
     },
     'computers.setMine': ({ id, sessionId, mine }) => {
@@ -8043,6 +8046,12 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'computers.call': async ({ computerId, method, params }) => (await requireComputers().call(computerId, method, params)) as JsonValue,
+    'computers.servers': async ({ computerId, sessionId }) => ({ servers: await requireComputers().servers(computerId, sessionId) }),
+    'computers.forward': async ({ computerId, sessionId }) => ({ servers: await requireComputers().forward(computerId, sessionId) }),
+    'computers.unforward': ({ computerId, sessionId }) => {
+      requireComputers().unforward(computerId, sessionId);
+      return {};
+    },
     'claudeUpdate.get': () => claudeUpdater.state,
     'claudeUpdate.check': () => {
       void claudeUpdater.check();

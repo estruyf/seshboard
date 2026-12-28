@@ -80,6 +80,8 @@ describe('ContinuedSessions', () => {
     expect(continued.resolve('a')).toBe('c');
     expect(continued.resolve('b')).toBe('c');
     expect(continued.resolve('c')).toBe('c');
+    expect(continued.before('c')).toEqual(['a', 'b']);
+    expect(continued.before('a')).toEqual([]);
     continued.set('c', 'a');
     continued.set('x', 'x');
     expect(continued.resolve('a')).toBe('c');

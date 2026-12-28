@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { COMPUTER_ACCESS, COMPUTER_COLORS, COMPUTER_METHODS, COMPUTER_NAME_MAX, COMPUTER_NOTIFY } from './computerConstants.ts';
-import { RemoteAppUpdate } from './remote.ts';
+import { RemoteAppUpdate, SessionServer } from './remote.ts';
 import { AGENT_LEVELS } from './agentPolicy.ts';
 
 /**
@@ -47,6 +47,8 @@ export const Computer = z.object({
   agents: z.enum(AGENT_LEVELS).optional(),
   /** The projects here whose sessions agents here start there without a card (Always allow on the card), by folder here. */
   startsAllowed: z.array(z.object({ root: z.string(), name: z.string() })).optional(),
+  /** Dev servers of its sessions may open on this computer: asked once, before the first. Left out: not yet. */
+  opensServers: z.boolean().optional(),
   /**
    * The sessions that are mine there, the most recent last: started there from this computer (New session, Run on) or
    * acted on from here (a message, an answer, a resume). `isMine` reads it, for the sidebar's Mine filter and Only mine.
@@ -103,6 +105,10 @@ export const ComputersStatus = z.object({
   pairing: ComputerPairing,
 });
 export type ComputersStatus = z.infer<typeof ComputersStatus>;
+
+/** A dev server of a session on another computer, and its address on this one while the session is forwarded (its port differs when it was taken here). */
+export const ForwardedServer = SessionServer.extend({ localUrl: z.string().nullable() });
+export type ForwardedServer = z.infer<typeof ForwardedServer>;
 
 /** An event from another computer (its remote contract's), passed on to the windows as is. */
 export const ComputerEvent = z.object({ computerId: z.string(), name: z.string(), payload: z.json() });

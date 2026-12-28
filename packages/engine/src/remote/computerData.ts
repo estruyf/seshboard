@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { remoteContract, RemoteCompanion, RemoteOrchestrator, RemotePrompt, RemoteRunState, RemoteSession, RemoteWaiting, type ComputerMethod } from '@seshboard/protocol';
+import { remoteContract, RemoteCompanion, RemoteOrchestrator, RemotePrompt, RemoteRunState, RemoteSession, RemoteWaiting, SessionServer, type ComputerMethod } from '@seshboard/protocol';
 
 /**
  * What another computer sends, checked against the remote contract before a window sees it. That computer may run
@@ -58,6 +58,12 @@ export function checkSessions(value: unknown): CheckedData {
     (orchestrators ? orchestrators.length - list.orchestrators!.length : 0) +
     (companions ? companions.length - list.companions!.length : 0);
   return { ok: true, value: list, dropped };
+}
+
+/** A session's dev servers (`servers.list`) this version can read; null when it isn't a list at all. */
+export function checkServers(value: unknown): SessionServer[] | null {
+  const shape = z.object({ servers: z.array(z.unknown()) }).safeParse(value);
+  return shape.success ? keep(SessionServer, shape.data.servers) : null;
 }
 
 function checkWith(schema: z.ZodType, value: unknown): CheckedData {

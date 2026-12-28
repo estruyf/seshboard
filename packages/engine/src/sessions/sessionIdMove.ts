@@ -62,4 +62,9 @@ export class ContinuedSessions {
     for (let step = 0; step < 1_000 && this.next.has(current); step++) current = this.next.get(current)!;
     return current;
   }
+
+  /** The ids a session had before, over every /clear. */
+  before(id: string): string[] {
+    return [...this.next.keys()].filter((from) => from !== id && this.resolve(from) === id);
+  }
 }

@@ -9,6 +9,7 @@ import { cantSendThere, ComputerHub, type ComputerHubOptions, mineOf, offlineMes
 import { dialWebSocket, LinkError, retryDelay, type Dial } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
 import { Pairing, type PairingState } from './pairing.ts';
+import { PortForwards } from './portForwards.ts';
 import { CLOSE, RemoteServer } from './remoteServer.ts';
 import { APP_ORIGIN } from './testPhone.ts';
 import { COMPUTER_STARTED_MAX, REMOTE_DESKTOP_ORIGIN, REMOTE_FEATURE_SEND_REOPENS } from '@seshboard/protocol';
@@ -398,6 +399,26 @@ describe('Other computers', () => {
     expect(away.computers[0]!.access).toBeNull();
   });
 
+  it('says to update a computer without dev servers (#551)', async () => {
+    const older = await otherComputer();
+    const a = thisComputer();
+    older.answerNext(true);
+    await a.hub.add(older.pairLink());
+    const { computers } = await a.until((s) => s.computers[0]?.state === 'connected');
+    await expect(a.hub.servers(computers[0]!.id, 's1')).rejects.toThrow('Update Seshboard on Studio Mac to open its dev servers here');
+  });
+
+  it('passes on a session that went on under another id, never one without a proper id', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    await a.until((s) => s.computers[0]?.state === 'connected');
+    for (const to of ['', `s2\nforged`, 'x'.repeat(201), 's2']) b.server.each((rpc) => rpc.emit('session.idChanged', { from: 's1', to }));
+    await a.until(() => a.events.some((e) => e.name === 'session.idChanged'));
+    expect(a.events.filter((e) => e.name === 'session.idChanged').map((e) => e.payload)).toEqual([{ from: 's1', to: 's2' }]);
+  });
+
   it('passes on only what this version can read, and says what it left out', async () => {
     const b = await otherComputer();
     const a = thisComputer();
@@ -711,11 +732,15 @@ describe('Other computers', () => {
     b.answerNext(true);
     await a.hub.add(b.pairLink());
     const first = await a.until((s) => s.computers[0]?.state === 'connected');
+    const ended = vi.spyOn(PortForwards.prototype, 'end');
+    cleanups.push(() => ended.mockRestore());
     b.newKey();
     b.answerNext(true);
     await a.hub.add(b.pairLink());
     const status = await a.until((s) => s.computers.length === 1 && s.computers[0]!.id !== first.computers[0]!.id && s.computers[0]!.state === 'connected');
     expect(status.computers[0]).toMatchObject({ address: b.address, state: 'connected' });
+    // Its dev servers' ports here go with it.
+    expect(ended).toHaveBeenCalledWith(first.computers[0]!.id);
   });
 
   it('drops Always allow for agents\' starts when the earlier pairing is replaced', async () => {

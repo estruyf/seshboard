@@ -14,6 +14,8 @@ interface DiffCommentsState {
   clear(sessionId: string): void;
   /** Claude's edits moved the lines: the comments take their new line numbers. */
   move(sessionId: string, moves: ReadonlyArray<{ id: string; start: number; end: number }>): void;
+  /** A session went on under another id (/clear): its comments go along. */
+  moveSession(from: string, to: string): void;
 }
 
 let nextId = 0;
@@ -41,6 +43,11 @@ export const useDiffComments = create<DiffCommentsState>()((set) => {
           return moved ? { ...c, start: moved.start, end: moved.end } : c;
         }),
       ),
+    moveSession: (from, to) =>
+      set((s) => {
+        const { [from]: moved, ...comments } = s.comments;
+        return moved && from !== to ? { comments: { ...comments, [to]: [...(comments[to] ?? NONE), ...moved] } } : s;
+      }),
   };
 });
 

@@ -3,6 +3,7 @@ import {
   AGENT_COMPUTER_METHODS,
   REMOTE_FEATURE_ACCESS,
   REMOTE_FEATURE_SEND_REOPENS,
+  REMOTE_FEATURE_SERVERS,
   REMOTE_FEATURE_SET_MINE,
   REMOTE_FEATURE_AGENTS_PEER,
   fromBase64Url,
@@ -16,6 +17,9 @@ import {
   type RemoteAppUpdate,
   type Computer,
   type ComputerAccess,
+  type ForwardedServer,
+  type RemoteStreamRequest,
+  type SessionServer,
   type ComputerColor,
   type ComputerNotify,
   type RemoteSession,
@@ -28,9 +32,10 @@ import {
   unreadableLine,
   COMPUTER_NAME_MAX,
 } from '@seshboard/protocol';
-import { checkEvent, checkResult, type CheckedData } from './computerData.ts';
+import { checkEvent, checkResult, checkServers, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
 import { peerLine } from './peerLine.ts';
+import { PortForwards } from './portForwards.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
@@ -45,6 +50,8 @@ export interface ComputerHubOptions {
   onPaired?(computerId: string): void;
   /** This computer's Remote key, so a computer can say which of its paired devices this one is (#419). Null while Remote is off. */
   engineKey?(): string | null;
+  /** The port Remote listens on here, which no server of a session there gets (`PortForwards`). */
+  remotePort?(): number | null;
   /**
    * This app's device key, which main keeps in the system's keychain: one key for every computer it pairs with, as
    * an SSH key. Asked for only once a computer is paired or pairing starts; null when the keychain can't be used.
@@ -68,6 +75,10 @@ export interface ComputerHubOptions {
  * Other computers: the computers this app paired with, as a phone pairs with them, and a connection to each
  * (docs/remote-access.md). The app's windows see their sessions through `call` and the events passed on.
  */
+/** What a session id from another computer may look like: one short line. */
+// eslint-disable-next-line no-control-regex
+const sessionIdLike = (id: unknown) => typeof id === 'string' && /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]{1,200}$/.test(id);
+
 export class ComputerHub {
   private readonly store: ComputerStore;
   /** What agents here may do on each computer (#419, `agent_access`, direction `out`). */
@@ -82,6 +93,14 @@ export class ComputerHub {
   private pairingAbort: AbortController | null = null;
   private device: KeyPair | null = null;
   private stopped = false;
+  /** Dev servers of sessions there, on this computer's `localhost` (#551). */
+  private readonly forwards = new PortForwards({
+    list: (id, sessionId) => this.sessionServers(id, sessionId),
+    open: async (id, sessionId, port) => this.linkOf(id).openStream({ kind: 'server', sessionId, port } satisfies RemoteStreamRequest),
+    log: (level, message) => this.log(level, message),
+    nameOf: (id) => this.nameOf(id),
+    ownPort: () => this.options.remotePort?.() ?? null,
+  });
 
   constructor(private readonly options: ComputerHubOptions) {
     this.store = new ComputerStore(options.db, options.now);
@@ -103,6 +122,7 @@ export class ComputerHub {
   stop(): void {
     this.stopped = true;
     this.pairingAbort?.abort();
+    this.forwards.stop();
     for (const { link } of this.links.values()) link.stop();
     this.links.clear();
   }
@@ -204,20 +224,23 @@ export class ComputerHub {
   forget(id: string): void {
     this.links.get(id)?.link.stop();
     this.links.delete(id);
+    this.forwards.end(id);
     this.agentAccess.remove('out', id);
     this.startAllows.forget(id);
     this.readState.forget(id);
     if (this.store.remove(id)) this.changed();
   }
 
-  /** Names or colours a computer here only, or picks which of its notifications show; an empty name goes back to its own. */
-  update(id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify; agents?: AgentLevel }): void {
+  /** What you set for a computer here only; an empty name goes back to its own. */
+  update(id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify; agents?: AgentLevel; opensServers?: boolean }): void {
     const computer = this.store.list().find((c) => c.id === id);
     if (!computer) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
     if (changes.name !== undefined) this.store.setLabel(id, changes.name.trim() === computer.name ? '' : changes.name);
     if (changes.color !== undefined) this.store.setColor(id, changes.color);
     if (changes.notify !== undefined) this.store.setNotify(id, changes.notify);
     if (changes.agents !== undefined) this.agentAccess.set('out', id, { ...this.agentAccess.get('out', id), level: changes.agents });
+    if (changes.opensServers !== undefined) this.store.setOpensServers(id, changes.opensServers);
+    if (changes.opensServers === false) this.forwards.end(id);
     this.changed();
   }
 
@@ -253,6 +276,36 @@ export class ComputerHub {
 
   retry(id: string): void {
     this.links.get(id)?.link.retryNow();
+  }
+
+  /** The dev servers a session there runs; `forward` also opens them on this computer (`PortForwards`). For a person's window only, never an agent. */
+  servers(id: string, sessionId: string): Promise<ForwardedServer[]> {
+    return this.forwards.servers(id, sessionId);
+  }
+
+  async forward(id: string, sessionId: string): Promise<ForwardedServer[]> {
+    // Its programs on this computer's `localhost`: only once you said yes for that computer. The window asks.
+    if (this.store.list().some((c) => c.id === id && !c.opensServers)) throw new RpcError('FORBIDDEN', `Dev servers from ${this.nameOf(id)} may not open on this computer yet`);
+    return this.forwards.forward(id, sessionId);
+  }
+
+  unforward(id: string, sessionId: string): void {
+    this.forwards.unforward(id, sessionId);
+  }
+
+  private async sessionServers(id: string, sessionId: string): Promise<SessionServer[]> {
+    const link = this.linkOf(id);
+    const { current } = link;
+    if (current.kind === 'connected' && !current.features.includes(REMOTE_FEATURE_SERVERS)) throw new RpcError('UNAVAILABLE', `Update Seshboard on ${this.nameOf(id)} to open its dev servers here`);
+    const servers = checkServers(await link.call('servers.list', { sessionId }));
+    if (!servers) throw new RpcError('UNREADABLE', unreadableLine(this.nameOf(id), null));
+    return servers;
+  }
+
+  private linkOf(id: string): ComputerLink {
+    const entry = this.links.get(id);
+    if (!entry) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
+    return entry.link;
   }
 
   /**
@@ -362,7 +415,11 @@ export class ComputerHub {
           // Which of this computer's devices it is, and what each side lets agents do (#419): one tile in Settings › Remote.
           if (state.kind === 'connected') void this.readPeer(computer.id, entry);
           if (state.kind === 'connected' && state.name && state.name !== this.store.find(computer.enginePublicKey)?.name) this.store.setName(computer.id, state.name);
-          if (state.kind === 'unpaired') this.log('info', `Other computers: ${computer.address} no longer knows this computer`);
+          if (state.kind === 'unpaired') {
+            this.log('info', `Other computers: ${computer.address} no longer knows this computer`);
+            // Revoked there: its servers can't be reached any more.
+            this.forwards.end(computer.id);
+          }
           this.changed();
         },
         onEvent: (name, payload) => {
@@ -379,7 +436,14 @@ export class ComputerHub {
             entry.access = (value as { access: ComputerAccess }).access;
             // Newer than any answer to an \`access.get\` still on its way (\`readAccess\`).
             entry.accessChanges++;
+            if (entry.access !== 'full') this.forwards.end(computer.id);
             this.changed();
+          }
+          if (name === 'session.idChanged') {
+            const { from, to } = value as { from: string; to: string };
+            // An id that can't be a session's moves nothing, here or in a window: the forward's id reaches the log.
+            if (!sessionIdLike(from) || !sessionIdLike(to)) return;
+            this.forwards.move(computer.id, from, to);
           }
           this.options.onEvent({ computerId: computer.id, name, payload: value as ComputerEvent['payload'] });
         },
@@ -393,7 +457,7 @@ export class ComputerHub {
     const entry = this.links.get(computer.id);
     const state = entry?.state ?? { kind: 'connecting' as const };
     const name = shownName(computer);
-    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, agents: this.agentAccess.get('out', computer.id).level, startsAllowed: this.startAllows.list(computer.id), mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
+    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, opensServers: computer.opensServers, agents: this.agentAccess.get('out', computer.id).level, startsAllowed: this.startAllows.list(computer.id), mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
     switch (state.kind) {
       case 'connected':
         return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, access: entry?.access ?? null, lastSeen: null, peer: entry?.peer ?? null };

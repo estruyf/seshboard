@@ -1,7 +1,7 @@
 import { app, MessageChannelMain, nativeImage, Notification, type BrowserWindow, type NativeImage } from 'electron';
 import { ATTENTION_LABEL, badgeCount, heldSummary, isPaused, resolveSound, untilTurnedOff, waitedText, type HeldKind, type SessionAttention } from '@seshboard/protocol/bridge';
 import { createRpcClient, promptLabel, type ComputerNotify, type ComputersStatus, type Contract, type LaterItem, type PipelineRunState, type QueueAuto, type QueueStarted, type RemoteSessions, type RpcClient, type ScheduleRunEvent } from '@seshboard/protocol/client';
-import { RemoteAttention } from './remoteAttention.ts';
+import { RemoteAttention, remoteRowId } from './remoteAttention.ts';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
 import { alertFor, attentionChannels, attentionStateOf, heldKindOf, louder, type Alert, type AlertPrefs } from './alerts.ts';
 import { Attention, type AttentionEvent } from './attention.ts';
@@ -298,13 +298,19 @@ export class Notifier {
     on('computers.changed', computers);
     void client.call('computers.status', {}).then(computers, () => {});
     on('computers.event', ({ computerId, name, payload }) => {
+      if (name === 'session.idChanged') {
+        // Its browser window here is kept under its row id.
+        const { from, to } = payload as unknown as { from: string; to: string };
+        this.options.sessionMoved?.(remoteRowId(computerId, from), remoteRowId(computerId, to));
+      }
       if (name !== 'sessions.changed') return;
       const info = this.computerInfo.get(computerId);
       this.handle(this.remote.onList({ id: computerId, name: info?.name ?? 'another computer', notify: info?.notify ?? 'all', mineHere: info?.mineHere ?? [] }, payload as unknown as RemoteSessions));
     });
-    // Of other computers' events, only their lists.
+    // Of other computers' events, only their lists and the sessions that went on under another id.
     wanted.delete('computers.event');
     wanted.add('computers.event:sessions.changed');
+    wanted.add('computers.event:session.idChanged');
     void client.call('events.only', { names: [...wanted] }).catch(() => {});
 
     // Seed state silently: only changes from here on deserve a notification.
