@@ -77,6 +77,7 @@ async function probe(win, place, awake) {
   });
 
   // A page that stands still: one picture of it. It sets no background, which a stream draws black unless told otherwise.
+  // Only before the page is first drawn, so a slow computer can still say black here. That is no failure.
   await cdp('Emulation.setDefaultBackgroundColorOverride', { color: { r: 255, g: 255, b: 255, a: 1 } });
   const start = Date.now();
   // Said apart from "none": a stream that didn't start is not a page that isn't drawn.
@@ -112,7 +113,7 @@ async function probe(win, place, awake) {
   for (const type of ['keyDown', 'char', 'keyUp']) page.sendInputEvent({ type, keyCode: 'a' });
   await wait(80);
   const [clicked, typed] = await js("[clicks === 1, document.querySelector('input').value === 'a']");
-  // "visible" with nothing awake: Chromium doesn't slow this window, so the case says nothing about a slowed one.
+  // "visible" while the window isn't awake: Chromium doesn't slow it, so the case says nothing about a slowed one.
   const host = await win.webContents.executeJavaScript('document.visibilityState');
   return { place, awake, host, first, stream, delays: delays.join(','), single, clicked, typed, tookFocus: win.isFocused() };
 }
