@@ -439,8 +439,12 @@ describe('when(): git, actions, terminal, panes', () => {
     const open = { owner: 's1', cwd: '/work/app', open: true, maximized: false, dock: 'bottom' as const, action: null };
     expect(groupIds(inSession({}, { terminal: open }), 'terminal')).toEqual(['hide-terminal', 'maximize-terminal', 'dock-right']);
     expect(groupIds(inSession({}, { terminal: { ...open, dock: 'right' } }), 'terminal')).toContain('dock-below');
-    expect(groupIds(inSession({}, { terminal: { ...open, action: { running: true } } }), 'terminal')).toEqual(expect.arrayContaining(['stop-action', 'restart-action']));
-    expect(groupIds(inSession({}, { terminal: { ...open, action: { running: false } } }), 'terminal')).not.toContain('stop-action');
+    expect(groupIds(inSession({}, { terminal: { ...open, action: { running: true, restarts: true } } }), 'terminal')).toEqual(expect.arrayContaining(['stop-action', 'restart-action']));
+    expect(groupIds(inSession({}, { terminal: { ...open, action: { running: false, restarts: true } } }), 'terminal')).not.toContain('stop-action');
+    // A CLI on another computer can be stopped from here, but not started again.
+    const cli = groupIds(inSession({}, { terminal: { ...open, action: { running: true, restarts: false } } }), 'terminal');
+    expect(cli).toContain('stop-action');
+    expect(cli).not.toContain('restart-action');
   });
 
   it('offers the terminal of a session on another computer only once that computer gives it', () => {

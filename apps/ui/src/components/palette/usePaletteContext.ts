@@ -34,7 +34,8 @@ import { useSidebar } from '../../state/sidebarStore.ts';
 import { useCanGoInHistory } from '../../state/navHistoryStore.ts';
 import { parentSplit } from '../../state/tiling.ts';
 import { neighbour, type Way } from '../../state/tilingGeometry.ts';
-import { terminalOwnerThere, useTerminals } from '../../state/terminalsStore.ts';
+import { terminalOwnerThere, terminalsOf, useTerminals } from '../../state/terminalsStore.ts';
+import { startsAgain } from '../computers/terminalThere.ts';
 import { useThemes } from '../../state/themeStore.ts';
 import { activeComposer, useComposerTargets } from '../../state/composerTargets.ts';
 import { draftRoot } from '../../state/drafts.ts';
@@ -231,7 +232,7 @@ export function usePaletteContext(): PaletteContext {
       : chatCompanion
         ? companionTerminalFolder(chatCompanion, listedProjects.filter((p) => p.exists), toolPicks[chatCompanion.id]?.terminal)
         : (session?.cwd ?? null);
-  const activeTerminal = owner ? (terminals.get(activeTerminals.get(owner) ?? '') ?? [...terminals.values()].filter((t) => t.sessionId === ownerSession(owner)).at(-1)) : undefined;
+  const activeTerminal = owner ? (terminals.get(activeTerminals.get(owner) ?? '') ?? terminalsOf(terminals, ownerSession(owner)).at(-1)) : undefined;
 
   return {
     popout: popoutSession !== null,
@@ -245,7 +246,7 @@ export function usePaletteContext(): PaletteContext {
       open: owner !== null && openFor.has(owner),
       maximized: owner !== null && maximizedFor.has(owner),
       dock,
-      action: owner && activeTerminal?.kind === 'action' && activeTerminal.sessionId === ownerSession(owner) ? { running: activeTerminal.exitCode === null } : null,
+      action: owner && activeTerminal?.kind === 'action' && activeTerminal.sessionId === ownerSession(owner) ? { running: activeTerminal.exitCode === null, restarts: startsAgain(activeTerminal) } : null,
     },
     split: paneCount > 1,
     splitDirection: paneCount > 1 && selectedId ? (parentSplit(layout, selectedId)?.split.direction ?? null) : null,

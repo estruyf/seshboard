@@ -549,7 +549,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const { dock: terminalDock, maximized: terminalMaximized, onRight: terminalOnRight } = useTerminalDock(rowId, terminalShown, terminalBlocked);
   const terminalCount = useTerminals((s) => [...s.terminals.values()].filter((t) => t.sessionId === rowId && t.exitCode === null).length);
   const right = rightPanel({ changes: changesOpen, ask: ask.open, web: web !== null, files: false, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
-  useTerminalFront(rowId, terminalOnRight, right.tab, pane.active);
+  useTerminalFront(rowId, terminalOnRight, right.tab, pane.active, terminalAvailable);
   useShownTab(rowId, right.tab);
   /** What the right side shows: nothing beside a terminal that fills the view. */
   const rightShown = terminalMaximized ? null : right.tab;
@@ -731,7 +731,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     } else if (matches(event, 'web.toggle') && railAvailable.web) {
       event.preventDefault();
       toggleWebHere();
-    } else if (!terminalAvailable && matches(event, 'terminal.toggle')) {
+    } else if (!terminalAvailable && (matches(event, 'terminal.toggle') || matches(event, 'terminal.maximize'))) {
       event.preventDefault();
       if (companion) toast('No terminal in a companion’s chat', { icon: 'computer', body: `Open it in a session of the project, on ${name}.`, data: { 'data-terminal-there': true } });
       else toast(`The terminal is on ${name}`, { icon: 'computer', body: whyNoTerminal(computer), data: { 'data-terminal-there': true } });
