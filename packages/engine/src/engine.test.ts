@@ -2958,14 +2958,19 @@ describe('worktrees.list in a repository with many worktrees', () => {
  */
 function copilotSessions() {
   let count = 0;
-  const started: Array<{ id: string; options: CopilotSessionOptions; sends: string[]; emit: (event: CopilotEvent) => void }> = [];
+  const started: Array<{ id: string; options: CopilotSessionOptions; sends: string[]; refuses: number; emit: (event: CopilotEvent) => void }> = [];
   const open = (id: string, options: CopilotSessionOptions): CopilotSdkSession => {
-    const record = { id, options, sends: [] as string[], emit: (_event: CopilotEvent) => {} };
+    /** `refuses`: how many of the next messages it takes no answer to. */
+    const record = { id, options, sends: [] as string[], refuses: 0, emit: (_event: CopilotEvent) => {} };
     started.push(record);
     return {
       sessionId: id,
       on: (handler) => ((record.emit = handler), () => {}),
-      send: async ({ prompt }) => (record.sends.push(prompt), `m${record.sends.length}`),
+      send: async ({ prompt }) => {
+        if (record.refuses-- > 0) throw new Error('timed out');
+        record.refuses = 0;
+        return record.sends.push(prompt), `m${record.sends.length}`;
+      },
       abort: async () => {},
       setModel: async () => {},
       disconnect: async () => {},
@@ -3027,7 +3032,12 @@ describe('a message from an agent on another computer (#419)', () => {
     const call = (method: ComputerMethod, params: object) => mine.client.call('computers.call', { computerId, method, params: { sessionId, agent, ...params } });
     await call('links.create', { peer: agent });
     await call('session.message', { text: 'The build is green' });
-    await until(async () => copilot.started.find((s) => s.id === sessionId)!.sends.some((s) => s.includes('The build is green')));
+    const there = copilot.started.find((s) => s.id === sessionId)!;
+    await until(async () => there.sends.some((s) => s.includes('The build is green')));
+    // Sent as an agent's: one Copilot refuses waits in Up next instead of failing.
+    there.refuses = 1;
+    await call('session.message', { text: 'And the docs' });
+    expect((await host.client.call('hosts.list', {})).hosts.find((h) => h.sessionId === sessionId)).toMatchObject({ state: 'running', queue: [{ text: expect.stringContaining('And the docs') }] });
   }, 120_000);
 });
 
@@ -3073,6 +3083,11 @@ describe('a companion on another agent (#424), end to end', () => {
     expect((await messaged).error).toBeFalsy();
     // Steered: it arrives while Nova's turn on the question above still runs.
     await until(async () => own.sends.some((s) => s.includes('The build is green')));
+    // As an agent's: one Copilot refuses waits in Up next instead of failing.
+    own.refuses = 1;
+    expect((await bridgeCall(otherSession.options.mcpServers!.seshboard!.env, 'message_session', { session: 'companion:Nova', text: 'And the docs' })).error).toBeFalsy();
+    idle(sessionId!);
+    await until(async () => own.sends.some((s) => s.includes('And the docs')));
     idle(sessionId!);
 
     // start_session: Ask (a card in Nova's chat), then Allow (none), then Block (refused).
