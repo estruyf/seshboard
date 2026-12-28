@@ -7070,7 +7070,8 @@ async function remoteRunRows(win: BrowserWindow, row: string, computerId: string
 }
 
 /**
- * The terminal of a remote session (#551), with the browser on: the panel opens on the terminal the session has there, a
+ * The terminal of a remote session (#551), with the browser on: the panel opens on the terminal the session has there and
+ * keeps the front and the keys whatever happens there, a
  * new tab starts a shell on that computer, what is typed gets there, a localhost address it prints opens here, the panel
  * fills the view and gives it back, a dropped connection comes back in the same tab, and × closes the tab there. Null when all of it holds.
  */
@@ -7082,10 +7083,26 @@ async function remoteTerminal(win: BrowserWindow): Promise<string | null> {
   const tabs = `document.querySelectorAll('${panel} [data-terminal-tab]')`;
   await click('[data-remote-session] [data-toggle-terminal]');
   if (!(await waitInPage(win, `[...${tabs}].map((t) => t.innerText.trim()).join() === 'npm run docs'`, 5_000))) return 'the terminal of a remote session did not open on the one it has there';
+  // What happens there takes neither the front nor the keys: a shell someone opens there (`n`), and the panel that comes
+  // back by itself after Full access was gone for a moment (`x`) while you type in the message box.
+  const keysIn = (selector: string) => `Boolean(document.activeElement?.closest(${JSON.stringify(selector)}))`;
+  if (!(await waitInPage(win, `${keysIn(`${panel} [data-terminal*=":docs-"]`)} && !document.activeElement.readOnly`, 3_000))) return 'the terminal of a remote session did not take the keys when you opened it';
+  await win.webContents.insertText('n');
+  if (!(await waitInPage(win, `${tabs}.length === 2`, 5_000))) return 'a shell opened on the other computer did not show here';
+  await settle(win);
+  if (!(await js(`${keysIn(`${panel} [data-terminal*=":docs-"]`)} && document.activeElement.checkVisibility()`))) return 'a shell opened on the other computer came in front of the terminal in use here';
+  await js(`document.querySelector('${panel}').dataset.smokeBefore = ''`);
+  await win.webContents.insertText('x');
+  await js("document.querySelector('[data-remote-session] [data-composer-area] textarea').focus()");
+  if (!(await waitInPage(win, `document.querySelector('${panel}:not([data-smoke-before]) [data-terminal]')`, 10_000))) return 'the terminal did not close and come back when Full access was gone for a moment';
+  await new Promise((r) => setTimeout(r, 400));
+  if (!(await js(keysIn('[data-remote-session] [data-composer-area]')))) return 'the terminal that came back by itself took the keys from the message box';
+  await click(`${panel} [data-terminal-tab]:last-child [data-terminal-tab-close]`);
+  if (!(await waitInPage(win, `${tabs}.length === 1`, 5_000))) return '× did not close the shell that was opened on the other computer';
   await click(`${panel} [data-new-terminal]`);
   if (!(await waitInPage(win, `${tabs}.length === 2`, 5_000))) return `a new terminal did not start on the other computer: ${await js(`document.querySelector('${panel} [data-terminal-notice]')?.innerText ?? 'no notice'`)}`;
   const shown = `[...document.querySelectorAll('${panel} [data-terminal]')].find((el) => el.checkVisibility())`;
-  if (!(await waitInPage(win, `${shown}?.dataset.terminal.startsWith('remote:') && ${shown}.querySelector('textarea')`, 5_000))) return 'the new terminal of the other computer is not on screen';
+  if (!(await waitInPage(win, `${shown}?.dataset.terminal.startsWith('remote:') && !${shown}.dataset.terminal.includes(':docs-') && ${shown}.querySelector('textarea')`, 5_000))) return 'the new terminal of the other computer is not on screen';
   await js(`${shown}.querySelector('textarea').focus()`);
   if (!(await typeInShell(win, 'link', () => existsSync(typed) && readFileSync(typed, 'utf8').split('\n').includes('link')))) return 'what was typed did not reach the other computer’s shell';
   // The address is on the first row: a click opens the page through that computer, so on another port than it prints.
