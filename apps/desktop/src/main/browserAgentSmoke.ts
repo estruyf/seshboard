@@ -574,7 +574,7 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     }
     if (corner !== 'lime') return `the live page did not end as the page did: ${corner} after ${pictures} pictures`;
     // Taken over, still hidden, also at another zoom: a click, typed text, Select all, a key and the wheel land where the picture shows them.
-    await page.executeJavaScript(`{ const pad = document.createElement('div'); pad.id = 'pad'; pad.innerHTML = '<input style="position:fixed;left:40%;top:40%;width:20%;height:10%"><button style="position:fixed;left:40%;top:60%;width:20%;height:10%">Go</button><a href="/dragged" style="position:fixed;left:10%;top:40%;width:20%;height:10%">Drag me</a><div id="drop" style="position:fixed;left:10%;top:60%;width:20%;height:10%"></div><div style="height:4000px"></div>'; document.body.append(pad); window.clicks = 0; pad.querySelector('button').onclick = () => window.clicks++; const drop = pad.querySelector('#drop'); drop.ondragover = (e) => e.preventDefault(); drop.ondrop = (e) => { e.preventDefault(); window.dropped = new URL(e.dataTransfer.getData('text/uri-list')).pathname; }; } 0`);
+    await page.executeJavaScript(`{ const pad = document.createElement('div'); pad.id = 'pad'; pad.innerHTML = '<input style="position:fixed;left:40%;top:40%;width:20%;height:10%"><button style="position:fixed;left:40%;top:60%;width:20%;height:10%">Go</button><a href="/dragged" style="position:fixed;left:10%;top:40%;width:20%;height:10%">Drag me</a><div id="drop" style="position:fixed;left:10%;top:60%;width:20%;height:10%"></div><div style="height:4000px"></div>'; document.body.append(pad); window.clicks = 0; pad.querySelector('button').onclick = () => window.clicks++; const drop = pad.querySelector('#drop'); drop.ondragover = (e) => { e.preventDefault(); window.over = true; }; drop.ondrop = (e) => { e.preventDefault(); window.dropped = new URL(e.dataTransfer.getData('text/uri-list')).pathname; }; } 0`);
     // Meanwhile someone types in this window: the focus and their keys stay there, also a key Chromium still gives the page, and nothing here closes.
     await js(`{ const typing = document.createElement('textarea'); typing.dataset.smokeTyping = ''; document.body.append(typing); typing.focus(); window.smokeLeft = 0; typing.onblur = () => window.smokeLeft++; } 0`);
     const act = (what: AgentPageAct) => deps.run({ sessionId, tool: 'screenshot', args: {}, watch: { act: what } });
@@ -587,7 +587,7 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
       // The picture's size is of the last picture.
       await new Promise((resolve) => setTimeout(resolve, 300));
       live = await next(live.frame ?? 0);
-      await page.executeJavaScript("window.clicks = 0; window.dropped = ''; scrollTo(0, 0); document.querySelector('#pad input').value = ''; 0");
+      await page.executeJavaScript("window.clicks = 0; window.dropped = ''; window.over = false; scrollTo(0, 0); document.querySelector('#pad input').value = ''; 0");
       await clickAt(0.5, 0.45);
       const typed = await act({ text: 'wrong' });
       if (typed.error) return `a page someone took over: ${typed.text}`;
@@ -599,6 +599,10 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
         await act({ mouse: 'drag', x: 0.2, y, clicks: 1 });
         await new Promise((resolve) => setTimeout(resolve, 40));
       }
+      // As someone who looks does: they let go once the page shows the link over its place. A slow page starts the drag late, and one
+      // that starts after the button came up is called off, with the click behind it.
+      const over = () => page.executeJavaScript('window.over') as Promise<boolean>;
+      for (const until = performance.now() + 3_000; !(await over()) && performance.now() < until; await new Promise((resolve) => setTimeout(resolve, 40))) await act({ mouse: 'drag', x: 0.2, y: 0.65, clicks: 1 });
       await act({ mouse: 'up', x: 0.2, y: 0.65, clicks: 1 });
       await clickAt(0.5, 0.65);
       await act({ scroll: { x: 0, y: 300 }, x: 0.5, y: 0.2 });
