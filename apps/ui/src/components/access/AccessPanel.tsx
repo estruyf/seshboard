@@ -169,7 +169,11 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
   }, [client, sessionId, cwd, working, runsHere]);
   // Only from the running session: asking for a folder's would start Claude Code just to look.
   useEffect(() => {
-    if (!client || !cwd || !runsHere) return setServers(null);
+    if (!client || !cwd || !runsHere) {
+      setServers(null);
+      setServersError(null);
+      return;
+    }
     let current = true;
     let again: ReturnType<typeof setTimeout> | undefined;
     const read = () =>
@@ -228,7 +232,7 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
           {cwd ? <Row title={path(cwd)} mono detail="Its own folder" data-access-folder={cwd} /> : <Quiet>The folder for this session is unknown.</Quiet>}
           {companion ? (
             <Row
-              title={REACH_TEXT[companion.reach].label}
+              title={companion.reach === 'folders' ? 'Its projects and the folders you picked' : REACH_TEXT[companion.reach].label}
               detail="Its reach, in Settings › Companions"
               action={
                 <Button size="sm" className="shrink-0" onClick={() => editCompanion(companion.id)} data-access-reach>

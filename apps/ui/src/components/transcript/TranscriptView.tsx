@@ -3592,7 +3592,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             agent={agentName}
             mode={activeHost?.permissionMode ?? null}
             runsHere={activeHost !== null}
-            elsewhere={openElsewhere}
+            elsewhere={openElsewhere || leftover}
             companion={chatCompanion}
             width={panelWidth}
             onWidth={setRightWidth}

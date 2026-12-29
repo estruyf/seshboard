@@ -33,14 +33,16 @@ type Call = Extract<DisplayItem, { kind: 'tool' }>;
 
 /**
  * The calls that still run. One without a result that was cut short never gets one, so a call counts only while
- * nothing says it is over: Claude (or the same subagent) went on with another response, or you stopped the turn.
+ * nothing says it is over: Claude (or the same subagent) went on with another response, its subagent ended, or you
+ * stopped the turn. A plan only waits for you (Codex's never gets a result), so its card is its row.
  */
-function openCalls(items: readonly DisplayItem[]): Call[] {
+function openCalls(items: readonly DisplayItem[], agents: readonly AgentRun[]): Call[] {
   const latest = new Map<string | null, string>();
   for (const item of items) if ('usage' in item && item.usage) latest.set(item.usage.agent, item.usage.id);
+  const ended = new Set(agents.filter((run) => !run.running).map((run) => run.item.id));
   return items
     .slice(items.findLastIndex(isInterrupt) + 1)
-    .filter((item): item is Call => item.kind === 'tool' && item.result === null && (!item.usage || latest.get(item.usage.agent) === item.usage.id));
+    .filter((item): item is Call => item.kind === 'tool' && item.result === null && item.name !== 'ExitPlanMode' && (!item.usage || (latest.get(item.usage.agent) === item.usage.id && !ended.has(item.usage.agent ?? ''))));
 }
 
 function callRow({ key, name, input }: { key: string; name: string; input: unknown }, state: UsingRow['state'], cwd: string | null): UsingRow {
@@ -63,7 +65,7 @@ export function usingNow(
   items: readonly DisplayItem[],
   { working, permissions, agents, commands, cwd }: { working: boolean; /** The cards that wait for your answer. */ permissions: readonly PermissionRequest[]; agents: readonly AgentRun[]; commands: readonly CommandRun[]; cwd: string | null },
 ): UsingRow[] {
-  const calls = working ? openCalls(items) : [];
+  const calls = working ? openCalls(items, agents) : [];
   // A card names its call, except those of Seshboard's own tools: those are the newest open call of the same tool.
   const waiting = new Set(calls.filter((call) => permissions.some((card) => card.toolUseId === call.id)).map((call) => call.key));
   const unmatched: UsingRow[] = [];
@@ -123,12 +125,12 @@ export function accessLimit({ agent, mode, sandbox, elsewhere }: { agent: string
     return { level: 'caution', text: sandbox ? `${bypass} The sandbox limits only commands. ${agent}'s own tools can change every file your account can.` : `${bypass} ${agent} can reach everything your account can.` };
   }
   const outside = elsewhere ? ` It runs outside Seshboard, so its permission mode doesn't show here.` : '';
-  if (sandbox) return { level: 'note', text: `The sandbox is on in ${agent}'s settings. It limits where commands write and which sites they reach, but they can still read most files.${outside}` };
+  if (sandbox) return { level: 'note', text: `The sandbox is on in ${agent}'s settings. It limits where commands write and which sites they reach. They can still read most files, and ${agent} can run one outside the sandbox. Auto mode or an allow rule lets it do that without asking.${outside}` };
   return { level: 'note', text: `This is what ${agent}'s own tools can use. A command it runs can reach everything your account can.${outside}` };
 }
 
 /** What the agent may reach that the panel doesn't list, or null. `folders`: it lists the agent's folder rules. */
 export function notListed({ runsHere, folders }: { runsHere: boolean; folders: boolean }): string | null {
-  const left = [...(folders ? ["rules from your organisation's managed settings"] : []), ...(runsHere ? ["this project's other sessions, which the Seshboard tools can read", 'other computers where you always allow it to start sessions'] : [])];
+  const left = [...(folders ? ["rules from your organisation's managed settings"] : []), ...(runsHere ? ["this project's other sessions, which the Seshboard tools can read and sometimes message", 'other computers where you always allow it to start sessions'] : [])];
   return left.length ? `Not listed here: ${left.join(', ')}.` : null;
 }

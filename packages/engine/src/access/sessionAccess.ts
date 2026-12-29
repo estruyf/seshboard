@@ -6,7 +6,9 @@ import { ANY_FOLDER, isSameOrInside, trimTrailingSeparators, type AccessFolder }
 import { repositoryOf } from '../host/folderMove.ts';
 
 /** Tools whose rule on a path opens that path, and what it lets them do. Claude Code applies an Edit rule to every tool that changes files, and a Read rule to every one that reads. */
-const CAN: Record<string, AccessFolder['can']> = { Read: 'read', Edit: 'edit' };
+const CAN = new Map<string, AccessFolder['can']>([['Read', 'read'], ['Edit', 'edit']]);
+/** The other file tools count only without a path: Claude Code never matches a file against `Write(path)` or `Grep(path)`. */
+const CAN_ALONE = new Map<string, AccessFolder['can']>([['Write', 'edit'], ['NotebookEdit', 'edit'], ['MultiEdit', 'edit'], ['Grep', 'read'], ['Glob', 'read']]);
 
 type Settings = Record<string, unknown>;
 const record = (value: unknown): Settings | null => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Settings) : null);
@@ -43,7 +45,7 @@ const tidy = (path: string): string => {
 export function rulePath(content: string | undefined, { cwd, source, home, platform = process.platform }: RuleBase): string {
   const text = content?.trim();
   if (!text) return ANY_FOLDER;
-  const bare = text.replace(/(?:\/\*{1,2})+$/, '');
+  const bare = text.replace(/(?:\/\*{1,2})+\/?$/, '');
   if (text.startsWith('//')) {
     if (bare.length <= 1) return ANY_FOLDER;
     // On Windows the drive is the first folder: `//c/Users/me`.
@@ -64,16 +66,20 @@ function parseRule(rule: string): { toolName: string; ruleContent?: string } {
 
 type Rule = { toolName: string; ruleContent?: string };
 
-/** The folders some rules are about. `Write` isn't in `CAN`: Claude Code never matches a file against `Write(path)`. */
+/** The folders some rules on reading and editing are about. */
 function ruled(rules: readonly Rule[], from: AccessFolder['from'], base: RuleBase): AccessFolder[] {
   return rules.flatMap((rule): AccessFolder[] => {
-    const can = CAN[rule.toolName];
+    const can = CAN.get(rule.toolName);
     return can ? [{ path: rulePath(rule.ruleContent, base), can, from }] : [];
   });
 }
 
-/** `Write` alone in the allow list lets it write new files anywhere. Denied, the Edit tool still changes files, so that blocks nothing here. */
-const writesAnywhere = (rules: readonly Rule[], from: AccessFolder['from']): AccessFolder[] => (rules.some((rule) => rule.toolName === 'Write' && !rule.ruleContent?.trim()) ? [{ path: ANY_FOLDER, can: 'edit', from }] : []);
+/** Any folder, for each other file tool allowed alone. Denied, Read and Edit still do the same, so those block nothing here. */
+const anywhere = (rules: readonly Rule[], from: AccessFolder['from']): AccessFolder[] =>
+  rules.flatMap((rule) => {
+    const can = rule.ruleContent?.trim() ? undefined : CAN_ALONE.get(rule.toolName);
+    return can ? [{ path: ANY_FOLDER, can, from }] : [];
+  });
 
 /** The folders added as the session's own. */
 const added = (directories: readonly string[], from: AccessFolder['from'], base: RuleBase): AccessFolder[] =>
@@ -83,15 +89,16 @@ const added = (directories: readonly string[], from: AccessFolder['from'], base:
   });
 
 /**
- * What is left of a folder once the deny and ask rules had their say (Claude Code reads them before the allow ones):
- * nothing when one on reading covers it, and without editing when one on editing does. A rule on a part of the folder
- * leaves its row as it is.
+ * What is left of a folder once the deny and ask rules had their say (Claude Code reads them before the allow ones).
+ * Reading denied blocks editing too. An added folder that only asks before it reads keeps its row, as edits there may
+ * still go without asking. So does a folder with a rule on a part of it.
  */
-function afterBlocks(folder: AccessFolder, blocks: readonly AccessFolder[]): AccessFolder[] {
-  const blocked = (can: AccessFolder['can']) => blocks.some((b) => b.can === can && (b.path === ANY_FOLDER || (folder.path !== ANY_FOLDER && isSameOrInside(folder.path, b.path))));
-  if (folder.can === 'edit') return blocked('edit') ? [] : [folder];
-  if (blocked('read')) return [];
-  return [folder.can === 'folder' && blocked('edit') ? { ...folder, can: 'read' } : folder];
+function afterBlocks(folder: AccessFolder, denied: readonly AccessFolder[], asks: readonly AccessFolder[]): AccessFolder[] {
+  const covered = (can: AccessFolder['can'], rules: readonly AccessFolder[]) => rules.some((r) => r.can === can && (r.path === ANY_FOLDER || (folder.path !== ANY_FOLDER && isSameOrInside(folder.path, r.path))));
+  const noEdits = covered('edit', denied) || covered('edit', asks);
+  if (covered('read', denied) || (folder.can === 'read' && covered('read', asks)) || (folder.can === 'edit' && noEdits)) return [];
+  if (folder.can !== 'folder' || !noEdits) return [folder];
+  return covered('read', asks) ? [] : [{ ...folder, can: 'read' }];
 }
 
 const MOST: Record<AccessFolder['can'], number> = { read: 0, folder: 1, edit: 2 };
@@ -127,9 +134,10 @@ export interface FolderAccessInput {
  * organisation's managed settings aren't read (the panel says so).
  */
 export function readFolderAccess({ configDir, cwd, granted, home = homedir(), platform = process.platform }: FolderAccessInput): { folders: AccessFolder[]; sandbox: boolean } {
-  // Not on Windows, where Claude Code keeps to the session's folder. A file still in the session's own folder counts too.
+  // Not on Windows, where Claude Code keeps to the session's folder. An older file in the session's own folder counts
+  // too, before the main checkout's.
   const main = platform === 'win32' ? cwd : repositoryOf(cwd, home);
-  const locals = main === home || main === resolve(cwd) ? [cwd] : [main, cwd];
+  const locals = main === home || main === resolve(cwd) ? [cwd] : [cwd, main];
   const sources = [
     { from: 'user' as const, source: configDir, settings: readSettings(join(configDir, 'settings.json')) },
     { from: 'project' as const, source: cwd, settings: readSettings(join(cwd, '.claude', 'settings.json')) },
@@ -138,13 +146,15 @@ export function readFolderAccess({ configDir, cwd, granted, home = homedir(), pl
   ];
   let sandbox = false;
   const folders: AccessFolder[] = [];
-  const blocks: AccessFolder[] = [];
+  const denied: AccessFolder[] = [];
+  const asks: AccessFolder[] = [];
   for (const { from, source, settings } of sources) {
     const permissions = record(settings?.permissions);
     const base = { cwd, source, home, platform };
     const allow = strings(permissions?.allow).map(parseRule);
-    folders.push(...added(strings(permissions?.additionalDirectories), from, base), ...ruled(allow, from, base), ...writesAnywhere(allow, from));
-    blocks.push(...ruled([...strings(permissions?.deny), ...strings(permissions?.ask)].map(parseRule), from, base));
+    folders.push(...added(strings(permissions?.additionalDirectories), from, base), ...ruled(allow, from, base), ...anywhere(allow, from));
+    denied.push(...ruled(strings(permissions?.deny).map(parseRule), from, base));
+    asks.push(...ruled(strings(permissions?.ask).map(parseRule), from, base));
     // The later file wins, as in Claude Code.
     const enabled = record(settings?.sandbox)?.enabled;
     if (typeof enabled === 'boolean') sandbox = enabled;
@@ -152,8 +162,9 @@ export function readFolderAccess({ configDir, cwd, granted, home = homedir(), pl
   const base = { cwd, source: cwd, home, platform };
   for (const update of granted) {
     if (update.type === 'addDirectories') folders.push(...added(update.directories, 'session', base));
-    else if (update.type === 'addRules' && update.behavior === 'allow') folders.push(...ruled(update.rules, 'session', base), ...writesAnywhere(update.rules, 'session'));
-    else if (update.type === 'addRules') blocks.push(...ruled(update.rules, 'session', base));
+    else if (update.type === 'addRules' && update.behavior === 'allow') folders.push(...ruled(update.rules, 'session', base), ...anywhere(update.rules, 'session'));
+    else if (update.type === 'addRules') (update.behavior === 'deny' ? denied : asks).push(...ruled(update.rules, 'session', base));
   }
-  return { folders: distinct(folders.flatMap((folder) => afterBlocks(folder, blocks)), cwd), sandbox };
+  // Claude Code has no sandbox on Windows itself, whatever the settings say.
+  return { folders: distinct(folders.flatMap((folder) => afterBlocks(folder, denied, asks)), cwd), sandbox: sandbox && platform !== 'win32' };
 }

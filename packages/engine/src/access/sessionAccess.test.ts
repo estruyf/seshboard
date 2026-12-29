@@ -38,7 +38,7 @@ describe('rulePath', () => {
   });
 
   it('takes a tool alone and the root of the disk as any folder, and a star alone as the session’s own', () => {
-    for (const any of [undefined, ' ', '//', '//**', '//*', '//**/*', '//tmp/../**']) expect([any, rulePath(any, base)]).toEqual([any, ANY_FOLDER]);
+    for (const any of [undefined, ' ', '//', '//**', '//*', '//**/*', '//**/', '//tmp/../**']) expect([any, rulePath(any, base)]).toEqual([any, ANY_FOLDER]);
     expect(rulePath('*', base)).toBe('/work/app');
     expect(rulePath('/**', { ...base, source: '/work/other' })).toBe(join('/work/other'));
     expect(rulePath('~', base)).toBe(join('/Users/me'));
@@ -81,6 +81,8 @@ describe('readFolderAccess', () => {
         { type: 'addRules', behavior: 'allow', destination: 'session', rules: [{ toolName: 'Read', ruleContent: `${docs}/**`.replace(/^\//, '//') }, { toolName: 'Read', ruleContent: 'src/**' }] },
         { type: 'addDirectories', destination: 'session', directories: [docs, at.cwd] },
         { type: 'addRules', behavior: 'deny', destination: 'session', rules: [{ toolName: 'Read', ruleContent: '//secret/**' }] },
+        { type: 'addDirectories', destination: 'session', directories: [join(root, 'secret')] },
+        { type: 'addRules', behavior: 'deny', destination: 'session', rules: [{ toolName: 'Read', ruleContent: '../secret/**' }] },
       ],
     });
     expect(folders).toEqual([{ path: docs, can: 'folder', from: 'session' }]);
@@ -93,6 +95,13 @@ describe('readFolderAccess', () => {
       { path: join(at.configDir, 'extra'), can: 'folder', from: 'user' },
       { path: join(root, 'home'), can: 'folder', from: 'user' },
     ]);
+  });
+
+  it('counts the other file tools only without a path, and no tool with an odd name', () => {
+    const any = (...allow: string[]) => readFolderAccess({ ...setup({ user: { permissions: { allow } } }), granted: [] }).folders.map((f) => `${f.path} ${f.can}`);
+    expect(any('NotebookEdit')).toEqual(['* edit']);
+    expect(any('Grep')).toEqual(['* read']);
+    expect(any('Glob(~/x/**)', 'NotebookEdit(~/x/**)', 'constructor', 'toString(x)', '__proto__')).toEqual([]);
   });
 
   it('leaves out what a deny or ask rule covers, in whichever file', () => {
@@ -109,6 +118,11 @@ describe('readFolderAccess', () => {
     ]);
   });
 
+  it('keeps an added folder that only asks before it reads, and drops an edit rule where reading is denied', () => {
+    const { root, ...at } = setup({ user: { permissions: { allow: ['Edit(~/b/**)'], additionalDirectories: ['~/a/../a/', '~/c'], ask: ['Read(~/a/**)', 'Read(~/c)', 'Edit(~/c)'], deny: ['Read(~/b)'] } } });
+    expect(readFolderAccess({ ...at, granted: [] }).folders).toEqual([{ path: join(root, 'home', 'a'), can: 'folder', from: 'user' }]);
+  });
+
   it('reads your settings for the project at the main checkout too, from a worktree and a folder inside it', () => {
     const { root, configDir, cwd, home } = setup({ local: { permissions: { additionalDirectories: ['../docs'] }, sandbox: { enabled: true } } });
     const worktree = join(cwd, '.claude', 'worktrees', 'one');
@@ -123,15 +137,27 @@ describe('readFolderAccess', () => {
       expect(read(folder).sandbox).toBe(true);
       expect(read(folder, 'win32')).toEqual({ folders: [], sandbox: false });
     }
+    // A single slash starts at the session's folder there too, and the main checkout's file wins over an older one.
+    writeFileSync(join(cwd, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { allow: ['Read(/../two/**)'] }, sandbox: { enabled: false } }));
+    mkdirSync(join(worktree, '.claude'));
+    writeFileSync(join(worktree, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { additionalDirectories: ['../old'] }, sandbox: { enabled: true } }));
+    expect(read(worktree)).toEqual({
+      folders: [{ path: join(cwd, '.claude', 'worktrees', 'old'), can: 'folder', from: 'local' }, { path: join(cwd, '.claude', 'worktrees', 'two'), can: 'read', from: 'local' }],
+      sandbox: false,
+    });
+    // Not when the repository is the home folder.
+    expect(readFolderAccess({ configDir, cwd: join(cwd, 'inner'), home: cwd, granted: [], platform: 'darwin' }).folders).toEqual([]);
+    expect(readFolderAccess({ configDir, cwd: worktree, home: cwd, granted: [], platform: 'darwin' }).folders.map((f) => f.path)).toEqual([join(cwd, '.claude', 'worktrees', 'old')]);
   });
 
   it('says whether the sandbox is on, the later settings file first, and does without broken files', () => {
     const on = { sandbox: { enabled: true } };
-    const read = (files: Parameters<typeof setup>[0]) => {
+    const read = (files: Parameters<typeof setup>[0], platform = 'darwin') => {
       const { configDir, cwd, home } = setup(files);
-      return readFolderAccess({ configDir, cwd, home, granted: [] });
+      return readFolderAccess({ configDir, cwd, home, granted: [], platform });
     };
     expect(read({ user: on }).sandbox).toBe(true);
+    expect(read({ user: on }, 'win32').sandbox).toBe(false);
     expect(read({ user: on, local: { sandbox: { enabled: false } } }).sandbox).toBe(false);
     expect(read({ user: '{ broken', project: [], local: { permissions: { allow: 'Read', additionalDirectories: [1, ''] } } })).toEqual({ folders: [], sandbox: false });
   });

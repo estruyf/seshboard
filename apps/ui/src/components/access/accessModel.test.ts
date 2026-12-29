@@ -10,6 +10,7 @@ const run = (over: Partial<CommandRun>): CommandRun => ({ item: null, startedAt:
 const card = (toolName: string, toolUseId: string | null, over: Partial<PermissionRequest> = {}): PermissionRequest => ({ requestId: `r-${toolName}-${toolUseId}`, sessionId: 's', toolName, toolUseId, input: {}, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 1, ...over });
 /** An item of one of Claude's responses, or of a subagent's. */
 const from = (id: string, item: DisplayItem, agent: string | null = null): DisplayItem => ({ ...item, usage: { id, agent, model: null, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }) as DisplayItem;
+const agent = (id: string, over: Partial<AgentRun>) => ({ item: { id }, background: true, running: true, what: `Agent ${id}`, ...over }) as AgentRun;
 const now = { working: true, permissions: [], agents: [], commands: [], cwd: '/w/app' };
 
 describe('usingNow', () => {
@@ -58,8 +59,21 @@ describe('usingNow', () => {
     expect(usingNow([...items, { kind: 'notice', key: 'n', at: 2, text: 'Interrupted by you' }, call('f', 'Bash', { command: 'z' })], now).map((r) => r.key)).toEqual(['f']);
   });
 
+  it('drops the last call of a subagent that ended, and keeps Claude’s own when only a subagent was stopped', () => {
+    const items = [from('s1', call('c', 'Bash', { command: 'x' }), 'b'), from('m2', call('d', 'Bash', { command: 'y' }))];
+    const keys = (agents: AgentRun[], more: DisplayItem[] = []) => usingNow([...items, ...more], { ...now, agents }).map((r) => r.key);
+    expect(keys([agent('b', { background: false })])).toEqual(['c', 'd']);
+    expect(keys([agent('b', { background: false, running: false })])).toEqual(['d']);
+    expect(keys([agent('b', { background: false, running: false })], [{ kind: 'notice', key: 'n', at: 2, text: 'Interrupted by you', subagent: true }])).toEqual(['d']);
+  });
+
+  it('shows a plan only while its card waits, as Codex never gives its call a result', () => {
+    const plan = call('p', 'ExitPlanMode', { plan: 'x' });
+    expect(usingNow([plan], now)).toEqual([]);
+    expect(usingNow([plan], { ...now, permissions: [card('ExitPlanMode', 'p')] }).map((r) => r.state)).toEqual(['waiting']);
+  });
+
   it('lists the agents that go on in the background', () => {
-    const agent = (id: string, over: Partial<AgentRun>) => ({ item: { id }, background: true, running: true, what: `Agent ${id}`, ...over }) as AgentRun;
     const rows = usingNow([], { ...now, working: false, agents: [agent('a', {}), agent('b', { running: false }), agent('c', { background: false })] });
     expect(rows).toEqual([{ key: 'agent:a', kind: 'agent', label: 'Agent a', detail: null, state: 'background' }]);
   });
