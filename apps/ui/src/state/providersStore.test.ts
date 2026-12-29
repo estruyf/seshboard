@@ -35,4 +35,19 @@ it("asks a profile's status again while its account is still being read, until i
   await new Promise((resolve) => setTimeout(resolve, 10));
   expect(client.call).toHaveBeenCalledTimes(3);
   expect(show).toHaveBeenCalledTimes(2);
+  // Without `open` nothing reads the account.
+  for (const call of client.call.mock.calls) expect(call).toEqual(['providers.status', { profileId: 'p', open: true }]);
+});
+
+it("says that a profile's status failed, unless it was stopped", async () => {
+  const error = new Error('gone');
+  const client = { call: vi.fn(() => Promise.reject(error)) };
+  const failed = vi.fn();
+  const ask = () => askOpenStatus(client as unknown as EngineClient, 'p', () => {}, failed);
+  ask();
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledExactlyOnceWith(error));
+  ask()();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(failed).toHaveBeenCalledTimes(1);
+  expect(client.call).toHaveBeenCalledTimes(2);
 });

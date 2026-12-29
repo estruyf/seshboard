@@ -352,7 +352,7 @@ describe('vibeProvider account', () => {
   const account = { account: { status: 'ready', plan: { kind: 'chat', name: 'FREE', title: 'Free' }, budget: { usagePercentage: 12.5, resetAt: '2027-01-01T00:00:00Z', paygEnabled: false } } };
   const identity = { identity: { id: 'i1', email: 'ada@example.com', firstName: 'Ada', lastName: 'Lovelace' } };
 
-  const withAccount = (home: string, fail = false, extra: Partial<VibeProviderOptions> = {}) => {
+  const withAccount = (home: string, fail = false, extra: Partial<VibeProviderOptions> = {}, readerEnds?: () => Promise<void>) => {
     const calls: Array<{ method: string; params: unknown }> = [];
     const provider = ownProvider(home, {
       ...extra,
@@ -366,6 +366,9 @@ describe('vibeProvider account', () => {
         } as never);
         const request = server.request.bind(server);
         server.request = ((method: string, params: unknown) => (calls.push({ method, params }), (request as (m: string, p: unknown) => Promise<unknown>)(method, params))) as never;
+        // The server that read the account, by what it was asked: the reading one of the lists ends as it always does.
+        const dispose = server.dispose.bind(server);
+        if (readerEnds) server.dispose = () => (server.calls.some((c) => c.method === 'account/read') ? readerEnds() : dispose());
         return server;
       },
     });
@@ -520,20 +523,28 @@ describe('vibeProvider account', () => {
   it('says when the account is still being read, and asking again waits for that same read', async () => {
     const home = mkdtempSync(join(tmpdir(), 'vibe-account-slow-'));
     let answer!: () => void;
-    const gate = new Promise<void>((resolve) => (answer = resolve));
+    let gate = new Promise<void>((resolve) => (answer = resolve));
     const { provider, start } = answering(home, { account, identity }, () => gate);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const first = provider.driver!.status(true);
       await vi.waitFor(() => expect(start).toHaveBeenCalled());
       await vi.advanceTimersByTimeAsync(2_500);
-      expect(await first).toMatchObject({ signedIn: true, account: 'os_keyring', accountPending: true });
+      expect(await first).toMatchObject({ signedIn: true, account: null, problem: null, accountPending: true });
       const again = provider.driver!.status(true);
       answer();
       const status = await again;
       expect(status).toMatchObject({ account: 'Ada Lovelace (Free)', login: 'ada@example.com' });
       expect(status).not.toHaveProperty('accountPending');
       expect(start).toHaveBeenCalledTimes(1);
+      // A later read that is slow too: the name known stays meanwhile.
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6 * 60_000);
+      gate = new Promise(() => {});
+      const later = provider.driver!.status(true);
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(2_500);
+      clock.mockRestore();
+      expect(await later).toMatchObject({ account: 'Ada Lovelace (Free)', login: 'ada@example.com', accountPending: true });
     } finally {
       vi.useRealTimers();
       await provider.dispose?.();
@@ -561,11 +572,76 @@ describe('vibeProvider account', () => {
     }
   });
 
-  it('keeps the credential source as the account when Vibe cannot say, and says why there is no plan usage', async () => {
+  it('keeps saying the key is refused while a later read fails or says nothing, until the key is accepted', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-account-still-refused-'));
+    const says: { account: unknown; identity: unknown } = { account: { account: { status: 'unauthorized' } }, identity: null };
+    let gate = () => Promise.resolve();
+    const { provider } = answering(home, says, () => gate());
+    const refused = { signedIn: true, account: null, problem: expect.stringContaining("doesn't accept") };
+    try {
+      expect(await provider.driver!.status(true)).toMatchObject(refused);
+      gate = () => Promise.reject(new Error('offline'));
+      expect(await provider.driver!.status(true)).toMatchObject(refused);
+      gate = () => Promise.resolve();
+      Object.assign(says, { account: { account: { status: 'unavailable' } } });
+      expect(await provider.driver!.status(true)).toMatchObject(refused);
+      // Slow, right after signing in again: refused so far, and Settings asks again for the name.
+      Object.assign(says, { account, identity });
+      let answer!: () => void;
+      const slow = new Promise<void>((resolve) => (answer = resolve));
+      const asked = vi.fn(() => slow);
+      gate = asked;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const first = provider.driver!.status(true);
+      await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(await first).toMatchObject({ ...refused, accountPending: true });
+      answer();
+      expect(await provider.driver!.status(true)).toMatchObject({ account: 'Ada Lovelace (Free)', problem: null });
+    } finally {
+      vi.useRealTimers();
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps an answer without a name for as long as any other', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-account-nameless-'));
+    const { provider, start } = answering(home, { account: { account: { status: 'unavailable' } }, identity: null });
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      await provider.driver!.status(true);
+      clock.mockReturnValue(now + 6 * 60_000);
+      expect(await provider.driver!.status(true)).toMatchObject({ account: 'os_keyring', problem: null });
+      expect(start).toHaveBeenCalledTimes(2);
+      await provider.driver!.status(true);
+      expect(start).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('answers without waiting for the process that read the account to end', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-account-dispose-'));
+    let ended!: () => void;
+    const { provider } = withAccount(home, false, {}, () => new Promise<void>((resolve) => (ended = resolve)));
+    try {
+      expect(await provider.driver!.status(true)).toMatchObject({ account: 'Ada Lovelace (Free)' });
+    } finally {
+      ended();
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('says the key is refused when Vibe has none to start the session with, and says why there is no plan usage', async () => {
     const home = mkdtempSync(join(tmpdir(), 'vibe-account-fail-'));
     const { provider } = withAccount(home, true);
     try {
-      expect(await provider.driver!.status(true)).toMatchObject({ signedIn: true, account: 'os_keyring', login: null });
+      expect(await provider.driver!.status(true)).toMatchObject({ signedIn: true, account: null, login: null, problem: expect.stringContaining("doesn't accept") });
       expect(await provider.driver!.planUsage!(true)).toEqual({ usage: null, error: 'Not signed in to Mistral Vibe' });
     } finally {
       await provider.dispose?.();

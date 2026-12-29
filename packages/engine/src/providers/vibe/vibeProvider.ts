@@ -139,15 +139,16 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
       let timer: ReturnType<typeof setTimeout> | undefined;
       const wait = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), ACCOUNT_WAIT_MS)));
       // Only while Settings shows the profile: a read starts the config's MCP servers. Otherwise, and when it fails or
-      // takes too long, the last read's name stands.
-      const last = driver.lastAccount();
-      const read = await Promise.race([open ? driver.account(ACCOUNT_AGE_MS).catch(() => null) : null, wait]);
+      // takes too long, what the last read said stands.
+      const late = (await Promise.race([open ? driver.account(ACCOUNT_AGE_MS).catch(() => null) : null, wait])) === 'late';
       clearTimeout(timer);
-      const late = read === 'late';
+      const last = driver.lastAccount()?.read;
+      const pending = late ? { accountPending: true } : {};
       // Only Settings says so: a start isn't held back by a read from before, the key may be a new one.
-      if (read && !late && vibeKeyRefused(read)) return { ...base, account: null, problem: KEY_REFUSED };
-      const who = (read && !late && vibeAccountLabel(read)) || (last && vibeAccountLabel(last.read));
-      return { ...base, ...(who ? { account: who.label, login: who.email } : {}), ...(late ? { accountPending: true } : {}) };
+      if (open && last && vibeKeyRefused(last)) return { ...base, account: null, problem: KEY_REFUSED, ...pending };
+      const who = last && vibeAccountLabel(last);
+      // Where the key is kept is what is left when Vibe can't say who it is, so not while it is still asked.
+      return { ...base, ...(who ? { account: who.label, login: who.email } : late ? { account: null } : {}), ...pending };
     } catch (error) {
       if (error instanceof VibeServerError && error.code === 'notInstalled') return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
       return { binary: vibe.path, version: vibe.version, signedIn: false, account: null, login: null, problem: (error as Error).message };

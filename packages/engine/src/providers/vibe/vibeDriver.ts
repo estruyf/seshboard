@@ -158,8 +158,6 @@ const ACCOUNT_REFRESH_MS = 30_000;
 const ACCOUNT_TIMEOUT_MS = 20_000;
 /** `session/compact` answers once the summary is written, which takes longer than a request's 30 seconds. */
 const COMPACT_TIMEOUT_MS = 5 * 60_000;
-/** What a failed account read says when Vibe has no key or login: the sign in is Vibe's own. */
-const NOT_SIGNED_IN = 'Not signed in to Mistral Vibe';
 
 export function vibeDriver(options: VibeDriverOptions): VibeDriver {
   const { server } = options;
@@ -216,10 +214,13 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         work.catch(() => {});
       }
     } catch (error) {
-      throw /MISTRAL_API_KEY|unauthori[sz]ed|sign.?in|api key/i.test((error as Error).message) ? new Error(NOT_SIGNED_IN) : error;
+      // Without a key Vibe doesn't even start the session: the same answer as `account/read`'s own.
+      if (/MISTRAL_API_KEY|unauthori[sz]ed|sign.?in|api key/i.test((error as Error).message)) return { account: { account: { status: 'missing_key' } }, identity: null };
+      throw error;
     } finally {
       connections.delete(conn);
-      await conn.dispose().catch(() => {});
+      // Not waited for: a process that is slow to end doesn't hold up its answer.
+      void conn.dispose().catch(() => {});
     }
   };
   let account: { at: number; read: VibeAccountRead } | null = null;
@@ -230,9 +231,9 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     if (reading) return reading;
     const asked = readAccount()
       .then((read) => {
-        // Offline, Vibe answers without a name or plan: the ones known stay. Forgotten meanwhile: not kept.
-        const lost = account && vibeAccountLabel(account.read) && !vibeAccountLabel(read) && !vibeKeyRefused(read);
-        if (reading === asked && !lost) account = { at: Date.now(), read };
+        // Offline, Vibe answers without a name or plan: the ones known stay, and so does a refusal. Forgotten meanwhile: not kept.
+        const says = (r: VibeAccountRead) => vibeKeyRefused(r) || vibeAccountLabel(r) !== null;
+        if (reading === asked && (!account || says(read) || !says(account.read))) account = { at: Date.now(), read };
         return read;
       })
       .finally(() => {
