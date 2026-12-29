@@ -221,7 +221,7 @@ describe('the panels in back and forward', () => {
     useNavHistory.setState({ history: emptyHistory });
   });
 
-  const TABS: RightTab[] = ['files', 'changes', 'ask', 'agents', 'commands', 'note', 'web', 'terminal', 'canvas:board'];
+  const TABS: RightTab[] = ['files', 'changes', 'ask', 'agents', 'commands', 'access', 'note', 'web', 'terminal', 'canvas:board'];
   it.each(TABS)('opens %s in front of another panel, records it as a step, and closes it again', (tab) => {
     const other: RightTab = tab === 'changes' ? 'note' : 'changes';
     const r = recording('a');

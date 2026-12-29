@@ -28,6 +28,7 @@ export * from './worktreeGroups.ts';
 export * from './worktreeCleanupSchema.ts';
 export * from './worktreeCleanup.ts';
 export * from './branches.ts';
+export * from './access.ts';
 export * from './capabilities.ts';
 export * from './usage.ts';
 export * from './profiles.ts';

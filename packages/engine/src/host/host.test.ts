@@ -48,6 +48,9 @@ class Channel<T> implements AsyncIterable<T> {
 
 const SUGGESTION = [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }], behavior: 'allow', destination: 'localSettings' }] as const;
 
+/** `bash:` with `cat ` in it: reading outside the folder, allowed for the session only. */
+const READ_SUGGESTION = [{ type: 'addRules', rules: [{ toolName: 'Read', ruleContent: '//docs/**' }], behavior: 'allow', destination: 'session' }, { type: 'addDirectories', directories: ['/notes'], destination: 'session' }] as const;
+
 const EDIT_SUGGESTION = [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] as const;
 
 /**
@@ -153,7 +156,7 @@ class FakeQuery {
         state('requires_action');
         const result = (await this.options.canUseTool!('Bash', { command: text.slice(5) }, {
           signal: new AbortController().signal,
-          suggestions: [...SUGGESTION] as never,
+          suggestions: (text.startsWith('bash:cat ') ? [...READ_SUGGESTION] : [...SUGGESTION]) as never,
           toolUseID: 'tool-1',
         } as never)) as PermissionResult;
         state('running');
@@ -727,6 +730,23 @@ describe('HostManager', () => {
     expect(t.permissions[0]!.truncated).toBe(true);
     expect((t.permissions[0]!.input as { command: string }).command).toHaveLength(20_000);
     t.manager.closeAll();
+  });
+
+  it('keeps what you allowed for the session only, until its process ends', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'bash:cat /docs/a.md' });
+    await until(() => t.permissions.length === 1);
+    expect(t.manager.grantedTo(id)).toEqual([]);
+    t.manager.respond(t.permissions[0]!.requestId, { behavior: 'allow', always: true });
+    expect(t.manager.grantedTo(id)).toEqual(READ_SUGGESTION);
+    await until(() => t.messages.some((m) => m.messages.some((x) => x.uuid === 'a-allow+always')));
+    // Saved in the project's settings, it is read from there.
+    await t.manager.send({ sessionId: id, text: 'bash:npm test', attachments: [], fork: false });
+    await until(() => t.permissions.length === 2);
+    t.manager.respond(t.permissions[1]!.requestId, { behavior: 'allow', always: true });
+    expect(t.manager.grantedTo(id)).toEqual(READ_SUGGESTION);
+    t.manager.closeAll();
+    expect(t.manager.grantedTo(id)).toEqual([]);
   });
 
   it('brokers permission prompts and applies "always allow"', async () => {

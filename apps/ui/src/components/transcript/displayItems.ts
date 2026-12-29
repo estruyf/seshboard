@@ -53,7 +53,7 @@ export type DisplayItem =
       app?: McpAppCall;
     }
   /** `summary`: on a compaction's line, the summary Claude Code goes on from. It wrote that, not you. */
-  | { kind: 'notice'; key: string; at: number | null; text: string; summary?: string }
+  | { kind: 'notice'; key: string; at: number | null; text: string; summary?: string; /** On an interrupt's line: only this subagent stopped, not the turn. */ subagent?: true }
   /**
    * A background agent or task finishing: its report, handed back to the session. `toolUseId`
    * ties it to the call that started it (task notifications carry it; agent hand-backs don't).
@@ -115,7 +115,7 @@ function userTextItem(text: string, key: string, at: number | null, subagent: bo
   if (name) return { kind: 'command', key, at, name: name.startsWith('/') ? name : `/${name}`, args: tag(text, 'command-args') ?? '' };
   const stdout = tag(text, 'local-command-stdout');
   if (stdout !== null) return stdout ? { kind: 'notice', key, at, text: stdout } : null;
-  if (/^\[Request interrupted by user/.test(text)) return { kind: 'notice', key, at, text: 'Interrupted by you' };
+  if (/^\[Request interrupted by user/.test(text)) return { kind: 'notice', key, at, text: 'Interrupted by you', ...(subagent ? { subagent: true as const } : {}) };
   const cleaned = text.replace(SYSTEM_REMINDER, '').trim();
   if (!cleaned && images.length === 0) return null;
   return { kind: 'user', key, at, text: cleaned, images, subagent };

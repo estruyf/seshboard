@@ -14,6 +14,7 @@ export * from './worktreeGroups.ts';
 export type * from './worktreeCleanupSchema.ts';
 export * from './worktreeCleanup.ts';
 export type * from './branches.ts';
+export type * from './access.ts';
 export type * from './capabilities.ts';
 export type * from './terminal.ts';
 export type * from './actions.ts';
@@ -63,7 +64,7 @@ export { branchOfBase, isBranchBase, isWorktreeBase, projectPrBase, worktreeRequ
 export { remoteOnlyBranches, type RemoteOnlyBranch } from './remoteOnlyBranches.ts';
 export { remoteBaseChoices, remoteBaseListed, remoteBaseName, remoteFreshBase, type RemoteBaseChoice } from './remoteWorktreeBase.ts';
 export { inMenuOrder, markHidden, menuChoices, type ModelMenuOrder } from './modelMenu.ts';
-export { expandHome, isAbsolutePath, isLocalAbsolutePath, isSameOrInside, joinPath, pathInside, separatorOf, trimTrailingSeparators } from './paths.ts';
+export { ANY_FOLDER, expandHome, isAbsolutePath, isLocalAbsolutePath, isSameOrInside, joinPath, pathInside, separatorOf, trimTrailingSeparators } from './paths.ts';
 export { commandLabel } from './commandLabel.ts';
 export { gerund, mcpLabel, readRange, toolStepLabel, type StepLabel } from './toolSteps.ts';
 export type * from './context.ts';

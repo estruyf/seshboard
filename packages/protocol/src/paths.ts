@@ -6,6 +6,9 @@
 /** `C:\…` or `C:/…`: a path on a drive, as Windows writes absolute paths. */
 const DRIVE_PATH = /^[A-Za-z]:[\\/]/;
 
+/** Stands for every folder on the computer in the Access panel (`AccessFolder.path`): a rule without a path opens them all. */
+export const ANY_FOLDER = '*';
+
 /**
  * Whether `path` looks like an absolute local path on any platform: `/…`, or a drive path (`C:\…`, `C:/…`). A
  * network path (`\\server\share`) and anything relative (`src`, `~/…`, `C:folder`) don't. For telling a folder

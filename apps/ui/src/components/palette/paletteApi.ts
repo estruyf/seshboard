@@ -16,9 +16,9 @@ import { useHosts } from '../../state/hostsStore.ts';
 import { startQueued, useLater } from '../../state/laterStore.ts';
 import { useReadMode } from '../../state/readModeStore.ts';
 import { useOverlay } from '../../state/overlayStore.ts';
-import { isAskOpen } from '../../state/askStore.ts';
-import { isAgentsOpen, toggleAgentsPanel } from '../../state/agentsPanelStore.ts';
-import { isCommandsOpen, toggleCommandsPanel } from '../../state/commandsPanelStore.ts';
+import { toggleAccessPanel } from '../../state/accessPanelStore.ts';
+import { toggleAgentsPanel } from '../../state/agentsPanelStore.ts';
+import { toggleCommandsPanel } from '../../state/commandsPanelStore.ts';
 import { openPanelLauncher } from '../../state/panelLauncherStore.ts';
 import { showWebPanel, useWebPreview } from '../../state/webPreviewStore.ts';
 import { currentPageTab, newBrowserTab, openBrowserView } from '../../state/browserViewStore.ts';
@@ -26,7 +26,7 @@ import { toggleFavorite } from '../../state/browserFavoritesStore.ts';
 import { bookmarkPage } from '../../state/browserBookmarksStore.ts';
 import { openWebLink, runBrowserAction } from '../../state/browserActions.ts';
 import { sessionServerOffers } from '../webPreview/serverOffers.ts';
-import { isChangesOpen, toggleChangesPanel } from '../../state/changesPanelStore.ts';
+import { toggleChangesPanel } from '../../state/changesPanelStore.ts';
 import { useFilesPanel } from '../../state/filesPanelStore.ts';
 import { quickOpenTarget, useQuickOpen } from '../../state/quickOpenStore.ts';
 import { frontTab, toggleTerminalPanel } from '../../state/rightPanelStore.ts';
@@ -73,6 +73,7 @@ import { addDoNotDisturb, setDoNotDisturb } from '../notifications/doNotDisturb.
 import { syncStep } from '../git/gitPlan.ts';
 import { manage } from '../sidebar/ProjectMenu.tsx';
 import { goInHistory } from '../../state/navHistoryStore.ts';
+import { panelsOf } from '../../state/navPanels.ts';
 import { useNavRailMenu } from '../../state/navRailStore.ts';
 import { archiveSessions } from '../drafts/ArchiveDraftDialog.tsx';
 import { archiveOpenSession } from '../sidebar/StopAndArchive.tsx';
@@ -278,7 +279,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       owner && (ctx.terminal.cwd === null && owner !== APP_TERMINAL && !isRemoteRowId(owner) ? useTerminals.getState().togglePanel(owner, true) : call('open a terminal', (c) => openTerminal(c, owner, ctx.terminal.cwd, 'shell'))),
     toggleChanges: () => {
       const id = useSessions.getState().selectedId;
-      if (id) toggleChangesPanel(id, isAskOpen(id) || isAgentsOpen(id) || isCommandsOpen(id));
+      if (id) toggleChangesPanel(id, panelsOf(id).open.some((tab) => tab !== 'changes'));
     },
     toggleFiles: () => {
       const id = useSessions.getState().selectedId;
@@ -297,11 +298,15 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     },
     toggleAgents: () => {
       const id = useSessions.getState().selectedId;
-      if (id) toggleAgentsPanel(id, isChangesOpen(id) || isAskOpen(id) || isCommandsOpen(id));
+      if (id) toggleAgentsPanel(id, panelsOf(id).open.some((tab) => tab !== 'agents'));
+    },
+    toggleAccess: () => {
+      const id = useSessions.getState().selectedId;
+      if (id) toggleAccessPanel(id, panelsOf(id).open.some((tab) => tab !== 'access'));
     },
     toggleCommands: () => {
       const id = useSessions.getState().selectedId;
-      if (id) toggleCommandsPanel(id, isChangesOpen(id) || isAskOpen(id) || isAgentsOpen(id));
+      if (id) toggleCommandsPanel(id, panelsOf(id).open.some((tab) => tab !== 'commands'));
     },
     // The session view clears it again when a tool is already on the side.
     showSidePanel: () => {

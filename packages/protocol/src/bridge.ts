@@ -456,7 +456,7 @@ export type SidebarGroup = "state" | "project" | "computer";
 export const SUB_SESSION_FOLDS = ["working", "pinned", "review", "open"] as const;
 export type SubSessionFold = (typeof SUB_SESSION_FOLDS)[number];
 /** The session tools the rail at a session's right edge can show (a mod's panes go under `mods`). */
-export const RAIL_TOOLS = ["files", "changes", "terminal", "web", "ask", "agents", "commands", "note", "mods"] as const;
+export const RAIL_TOOLS = ["files", "changes", "terminal", "web", "ask", "agents", "commands", "access", "note", "mods"] as const;
 export type RailTool = (typeof RAIL_TOOLS)[number];
 /** The rail's tools in their default order, as `railOrder` starts (the mods' panes keep their own place). */
 export const RAIL_ORDER: readonly Exclude<RailTool, "mods">[] = RAIL_TOOLS.filter((tool): tool is Exclude<RailTool, "mods"> => tool !== "mods");

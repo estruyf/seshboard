@@ -44,6 +44,11 @@ describe('buildDisplayItems', () => {
     ]);
   });
 
+  it('says when only a subagent was interrupted, not the turn', () => {
+    const stop = [{ type: 'text' as const, text: '[Request interrupted by user]' }];
+    expect(buildDisplayItems([m('u1', 'user', stop, 'task-1'), m('u2', 'user', stop)]).map((i) => 'subagent' in i && i.subagent)).toEqual([true, false]);
+  });
+
   it('marks subagent output and labels system events', () => {
     const items = buildDisplayItems([
       m('a1', 'assistant', [{ type: 'text', text: 'from a subagent' }], 'task-1'),

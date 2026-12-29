@@ -245,3 +245,34 @@ export async function runPanelLauncherStep(win: BrowserWindow, shot: (name: stri
   if (!(await waitInPage(win, `${rail}?.dataset.railState === 'closed' && !${panel} && ${button}.dataset.titleToolsPanel === 'show'`, 3_000))) return 'Hide panel did not close the side';
   return `ok: Show panel listed ${rows.join(', ')}; ← → on its edge resized it; Full and Side; Esc closed it; ↓ to ${pick} opened it in front; Hide panel closed the side`;
 }
+
+/**
+ * Access panel: Access on the rail opens the panel in front with the session's own folder, the note on what the list
+ * can't promise and the sections. Esc closes it, and so does Hide panel. It takes nothing back.
+ */
+export async function runAccessPanelStep(win: BrowserWindow, shot: (name: string) => Promise<void>, sessionId: string | null): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  await showSession(win, sessionId);
+  const button = q('[data-tool-rail] [data-rail-tool="access"]');
+  const panel = q('[data-access-panel]');
+  if (!(await waitInPage(win, `!!${button}`, 5_000))) return 'the rail has no Access';
+  if ((await js(`${button}.dataset.railState`)) !== 'closed') return `Access is ${await js(`${button}.dataset.railState`)} before the step opened it`;
+  await js(`${button}.click()`);
+  if (!(await waitInPage(win, `!!${panel} && ${button}.dataset.railState === 'front'`, 3_000))) return "the rail's Access did not open the panel in front";
+  if (!(await waitInPage(win, `!!${panel}.querySelector('[data-access-folder]') && !!${panel}.querySelector('[data-access-limit]')`, 3_000))) return "the panel does not show the session's folder and the note on what commands can reach";
+  // The web sites come from the engine: the row for this computer's pages, or the line that the browser is off.
+  if (!(await waitInPage(win, `(${panel}.querySelector('[data-access-section="sites"]')?.children.length ?? 0) > 1`, 5_000))) return `the web sites did not load (${await js(`${panel}.innerText`)})`;
+  const failed = (await js(`${panel}.querySelector('[role="alert"]')?.innerText ?? null`)) as string | null;
+  if (failed) return `the panel shows an error: ${failed}`;
+  const sections = (await js(`[...${panel}.querySelectorAll('[data-access-section]')].map((s) => s.dataset.accessSection)`)) as string[];
+  for (const wanted of ['now', 'folders', 'sites', 'servers']) if (!sections.includes(wanted)) return `the panel has no ${wanted} section (${sections.join(', ')})`;
+  await shot('access-panel');
+  await js(`${panel}.focus()`);
+  await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+  if (!(await waitInPage(win, `!${panel} && ${button}.dataset.railState === 'closed'`, 3_000))) return 'Esc did not close Access';
+  await js(`${button}.click()`);
+  if (!(await waitInPage(win, `!!${panel}`, 3_000))) return 'Access did not open again';
+  await js("document.querySelector('[data-title-bar] [data-title-tools-panel]').click()");
+  if (!(await waitInPage(win, `!${panel} && ${button}.dataset.railState === 'closed'`, 3_000))) return 'Hide panel did not close Access';
+  return `ok: Access opened in front with ${sections.join(', ')}, and Esc and Hide panel closed it`;
+}

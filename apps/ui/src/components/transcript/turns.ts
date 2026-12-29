@@ -82,7 +82,7 @@ const STEER_GAP_MS = 5 * 60_000;
 
 const isSubagent = (item: DisplayItem) => 'subagent' in item && item.subagent;
 const endOf = (item: DisplayItem) => (item.kind === 'tool' ? (item.result?.at ?? item.at) : item.at);
-const isInterrupt = (item: DisplayItem) => item.kind === 'notice' && item.text === 'Interrupted by you';
+export const isInterrupt = (item: DisplayItem) => item.kind === 'notice' && item.text === 'Interrupted by you' && !item.subagent;
 /** What Claude did (or your stop): what a turn's end is. A local command (/model) and its output don't move it. */
 const isClaudeWork = (item: DisplayItem) => item.kind === 'text' || item.kind === 'thinking' || item.kind === 'tool' || item.kind === 'agent-report';
 

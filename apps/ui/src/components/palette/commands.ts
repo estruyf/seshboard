@@ -58,6 +58,7 @@ import {
   ListFilter,
   Rows3,
   Keyboard,
+  KeyRound,
   Layers,
   ListChecks,
   ListEnd,
@@ -285,6 +286,7 @@ export interface PaletteApi {
   searchInFiles(): void;
   toggleAgents(): void;
   toggleCommands(): void;
+  toggleAccess(): void;
   /** Opens the session's side panel with nothing in it, listing the tools to open there; with a tool there already, nothing changes. */
   showSidePanel(): void;
   /** Opens the session's web preview in front, on the newest server running in it when none is open yet. */
@@ -1096,6 +1098,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'new-terminal-tab', title: 'New terminal tab', group: 'session', icon: Plus, keywords: 'shell', when: (ctx) => (withCwd(ctx) || terminalThere(ctx)) && ctx.connected, run: (api) => api.newTerminalTab() },
   { id: 'show-side-panel', title: 'Show side panel', group: 'session', icon: PanelRight, keywords: 'rail tools panel right open empty list', when: hasSession, run: (api) => api.showSidePanel() },
   { id: 'toggle-agents', title: 'Toggle agents', group: 'session', shortcut: keysFor('agents.toggle'), icon: Bot, keywords: 'subagents background panel', when: hasSession, run: (api) => api.toggleAgents() },
+  { id: 'toggle-access', title: 'Toggle access', group: 'session', icon: KeyRound, keywords: 'what the agent can reach use permissions folders sites shared tabs mcp servers allowed panel', when: hasSession, run: (api) => api.toggleAccess() },
   { id: 'open-web-preview', title: 'Open web preview', group: 'session', shortcut: keysFor('web.toggle'), icon: Globe, keywords: 'browser localhost dev server site page', when: (ctx) => hasSession(ctx) && !ctx.browser && ctx.webPreview !== false, run: (api) => api.openWeb() },
   { id: 'reload-web-preview', title: 'Reload web preview', group: 'session', icon: RotateCw, keywords: 'refresh browser localhost dev server page', when: (ctx) => hasSession(ctx) && ctx.session!.web && !ctx.browser && ctx.webPreview !== false, run: (api) => api.reloadWeb() },
   { id: 'open-session-browser', title: 'Open browser', group: 'session', shortcut: keysFor('web.toggle'), icon: Globe, keywords: 'web preview page tab github pull request localhost dev server site', when: (ctx) => hasSession(ctx) && !!ctx.browser, run: (api) => api.openWeb() },

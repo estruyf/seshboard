@@ -41,6 +41,8 @@ export interface BrowserBridgeDeps {
   ask(sessionId: string, ask: BrowserAsk): Promise<BrowserAnswer>;
   /** "Always allow": the session's project keeps the site, for the tools or for scripts. */
   keep(sessionId: string, kind: BrowserAsk['kind'], site: string): void;
+  /** The sites allowed for a session changed. */
+  allowedChanged?(sessionId: string): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
   /** Tests: where the socket goes. Defaults to the system's temporary folder (a named pipe on Windows). */
   socketParent?: string;
@@ -196,6 +198,19 @@ export class BrowserBridge {
     const ours = this.sessionAllowed.get(sessionId) ?? { site: new Set<string>(), scripts: new Set<string>() };
     (kind === 'scripts' ? ours.scripts : ours.site).add(site);
     this.sessionAllowed.set(sessionId, ours);
+    this.deps.allowedChanged?.(sessionId);
+  }
+
+  /** The sites allowed for this session only, for the Access panel. */
+  allowedFor(sessionId: string): { sites: string[]; scriptSites: string[] } {
+    const ours = this.sessionAllowed.get(sessionId);
+    return { sites: [...(ours?.site ?? [])], scriptSites: [...(ours?.scripts ?? [])] };
+  }
+
+  /** Takes a site back from this session: its next call there asks again. */
+  forget(sessionId: string, kind: BrowserAsk['kind'], site: string): void {
+    const ours = this.sessionAllowed.get(sessionId);
+    if ((kind === 'scripts' ? ours?.scripts : ours?.site)?.delete(site)) this.deps.allowedChanged?.(sessionId);
   }
 
   private accept(socket: Socket): void {

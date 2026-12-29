@@ -1,50 +1,11 @@
-import { useEffect, useState } from 'react';
 import { Globe, LoaderCircle } from 'lucide-react';
-import type { Contract, ResultOf } from '@seshboard/protocol/client';
-import { useEngineConnection } from '../../engine/useEngine.ts';
-import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
+import { useSharedTabs } from './useSharedTabs.ts';
 
-type Tabs = ResultOf<Contract, 'companion.sharedTabs'>;
-
-/** Only a live extension grant counts, not an open Browser panel or a connected extension. */
+/** The tabs of your own browser this session may use, over the conversation (the Access panel lists them too). */
 export function SharedTabsBar({ sessionId }: { sessionId: string }) {
-  const connection = useEngineConnection();
-  const client = connection.status === 'connected' ? connection.client : null;
-  const [tabs, setTabs] = useState<Tabs>([]);
-  const [stopping, setStopping] = useState(false);
-
-  useEffect(() => {
-    setTabs([]);
-    if (!client) return;
-    let awaitingSnapshot = true;
-    const off = client.on('companion.sharedTabsChanged', (event) => {
-      if (event.sessionId !== sessionId) return;
-      awaitingSnapshot = false;
-      setTabs(event.tabs);
-    });
-    void client.call('companion.sharedTabs', { sessionId }).then(
-      (initial) => { if (awaitingSnapshot) setTabs(initial); },
-      (error) => { if (awaitingSnapshot) console.warn('Could not load shared browser tabs', error); },
-    );
-    return () => {
-      awaitingSnapshot = false;
-      off();
-    };
-  }, [client, sessionId]);
-
-  if (!client || !tabs.length) return null;
-  const stopSharing = async () => {
-    if (stopping) return;
-    setStopping(true);
-    try {
-      await client.call('companion.stopSharing', { sessionId });
-    } catch (error) {
-      toast(`Couldn't stop sharing: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      setStopping(false);
-    }
-  };
+  const { tabs, stopping, stopSharing } = useSharedTabs(sessionId);
+  if (!tabs.length) return null;
   const full = tabs.filter((tab) => tab.mode === 'control').length;
   const mode = !full ? 'Read only' : full === tabs.length ? 'Full control' : `${full} full control, ${tabs.length - full} read only`;
   const details = tabs.map((tab) => `${tab.origin}: ${tab.mode === 'control' ? 'Full control' : 'Read only'}`);

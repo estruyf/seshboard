@@ -977,6 +977,11 @@
       "page": "sessions/commands"
     },
     {
+      "id": "palette:toggle-access",
+      "name": "Toggle access",
+      "page": "sessions/tool-rail"
+    },
+    {
       "id": "palette:open-web-preview",
       "name": "Open web preview",
       "page": "sessions/web-preview"
@@ -4963,7 +4968,12 @@
     },
     {
       "id": "feature:tool-rail",
-      "name": "The rail at a session's right edge: Changes, Terminal, Browser, Preview, Ask, Agents, Commands and mods, with what is in them as badges; right-click to hide a tool, drag one to move it in its group",
+      "name": "The rail at a session's right edge: Changes, Terminal, Browser, Preview, Ask, Agents, Commands, Access and mods, with what is in them as badges; right-click to hide a tool, drag one to move it in its group",
+      "page": "sessions/tool-rail"
+    },
+    {
+      "id": "feature:access-panel",
+      "name": "What an agent uses now and what it can reach, in the Access panel",
       "page": "sessions/tool-rail"
     },
     {

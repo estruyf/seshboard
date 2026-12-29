@@ -274,6 +274,7 @@ import { BrowserBookmarks } from './browser/bookmarks.ts';
 import { BrowserProfileError, BrowserProfiles } from './browser/profiles.ts';
 import { PinnedTabs } from './browser/pinnedTabs.ts';
 import { ContinuedSessions, moveSessionRows } from './sessions/sessionIdMove.ts';
+import { readFolderAccess } from './access/sessionAccess.ts';
 import { BrowserBridge } from './browser/browserBridge.ts';
 import { RoutedHostManager } from './providers/routedHosts.ts';
 import { ProviderSources } from './providers/providerSources.ts';
@@ -1889,6 +1890,17 @@ export function createEngine(options: EngineOptions): Engine {
     const defaults = projects.defaultsOf(root);
     if (kind === 'scripts') projects.setDefaults(root, { ...defaults, browserScriptSites: withSite(defaults.browserScriptSites ?? [], site) });
     else projects.setDefaults(root, { ...defaults, browserSites: withSite(defaults.browserSites ?? [], site) });
+    broadcast('session.accessChanged', { sessionId: null });
+  };
+  /** Takes a site back from a session's project: every session there asks again. */
+  const dropBrowserSite = (sessionId: string, kind: 'site' | 'scripts', site: string) => {
+    const root = addedProjectOf(sessionId);
+    if (!root) return;
+    const defaults = projects.defaultsOf(root);
+    const without = (sites: readonly string[] | undefined) => (sites ?? []).filter((s) => s !== site);
+    if (kind === 'scripts') projects.setDefaults(root, { ...defaults, browserScriptSites: without(defaults.browserScriptSites) });
+    else projects.setDefaults(root, { ...defaults, browserSites: without(defaults.browserSites) });
+    broadcast('session.accessChanged', { sessionId: null });
   };
   /**
    * A browser profile changed (docs/browser.md, Browser profiles): every window gets the list. A refused change (a
@@ -1934,6 +1946,7 @@ export function createEngine(options: EngineOptions): Engine {
     takenOver: (sessionId) => remote?.takenOver(sessionId) ?? false,
     ask: (sessionId, ask) => hosts.askBrowser(sessionId, ask),
     keep: keepBrowserSite,
+    allowedChanged: (sessionId) => broadcast('session.accessChanged', { sessionId }),
     log,
   });
   const browserServer = (sessionId: () => string | null) => (browserBase && options.browser ? browserBridge.serverFor(browserBase, sessionId) : Promise.resolve(null));
@@ -2695,6 +2708,7 @@ export function createEngine(options: EngineOptions): Engine {
   /** The smoke test calls a tool as the session's own server would: with a token the bridge gave out for that session. */
   const smokeOrchestratorToken = async (sessionId: string) => (await orchestratorBridge.serverFor({ command: '', args: [], env: {} }, () => sessionId)).env[ORCHESTRATOR_TOKEN_ENV] ?? '';
   const hosts = new RoutedHostManager({
+    onAccess: (sessionId) => broadcast('session.accessChanged', { sessionId }),
     // The project's, else its profile's, else the global one: for every Claude Code process Seshboard starts.
     fallbackModel: (cwd, profileId) => fallbackModelFor(projects.defaultsOf(resolver.resolve(cwd).root), profiles.defaultsOf(profileId), globalFallbackModel),
     limits,
@@ -6188,6 +6202,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (namedOff !== undefined) broadcast('canvases.changed', { folder: root });
       // Its default branch is the base branch git status compares with.
       gitStatus.settingsChanged();
+      broadcast('session.accessChanged', { sessionId: null });
       return {};
     },
     'projects.reorder': ({ roots }) => {
@@ -6559,6 +6574,25 @@ export function createEngine(options: EngineOptions): Engine {
     }),
     'session.capabilities': ({ sessionId, cwd, refresh, reload, profileId }) =>
       hosts.capabilities(sessionId, cwd, refresh, profileId ?? (sessionId ? sessionProfile(sessionId) : folderProfile(cwd)), reload),
+    'session.access': ({ sessionId, cwd }) => {
+      const profileId = sessionProfile(sessionId);
+      const own = browserBridge.allowedFor(sessionId);
+      const project = browserSitesOf(sessionId);
+      const site = (kind: 'site' | 'scripts', from: 'session' | 'project') => (value: string) => ({ site: value, kind, from });
+      // Only Claude Code keeps its folders and its sandbox where Seshboard can read them.
+      const files = isClaudeProfile(profileId) ? readFolderAccess({ configDir: profiles.runtime(profileId).configDir, cwd, granted: hosts.grantedTo(sessionId) }) : null;
+      return {
+        folders: files?.folders ?? null,
+        sites: [...project.sites.map(site('site', 'project')), ...project.scriptSites.map(site('scripts', 'project')), ...own.sites.map(site('site', 'session')), ...own.scriptSites.map(site('scripts', 'session'))],
+        browser: browserBase !== null,
+        sandbox: files?.sandbox ?? null,
+      };
+    },
+    'session.access.removeSite': ({ sessionId, site: { site, kind, from } }) => {
+      if (from === 'session') browserBridge.forget(sessionId, kind, site);
+      else dropBrowserSite(sessionId, kind, site);
+      return {};
+    },
     'skills.reload': async () => {
       hosts.reloadSkills(profiles.runtimes().map((p) => p.id));
       // Running sessions of other agents (Copilot) read their skills again too, before the windows ask for the lists.

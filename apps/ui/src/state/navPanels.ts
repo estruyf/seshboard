@@ -1,4 +1,5 @@
 import { canvasOfTab, rightPanel, type PanelTab, type RightTab } from '../components/ask/askWidth.ts';
+import { isAccessOpen, useAccessPanel } from './accessPanelStore.ts';
 import { isAgentsOpen, useAgentsPanel } from './agentsPanelStore.ts';
 import { closeAsk, isAskOpen, openAskThrough, useAsk } from './askStore.ts';
 import { useCanvasPanels } from './canvasPanelStore.ts';
@@ -27,6 +28,7 @@ export function panelsOf(sessionId: string): PanePanels {
     ask: isAskOpen(sessionId),
     agents: isAgentsOpen(sessionId),
     commands: isCommandsOpen(sessionId),
+    access: isAccessOpen(sessionId),
     note: isNoteOpen(sessionId),
     files: useFilesPanel.getState().get(sessionId).open,
     web: useWebPreview.getState().panels.has(sessionId),
@@ -50,6 +52,7 @@ const SET: Record<PanelTab, (sessionId: string, on: boolean) => void> = {
   ask: (id, on) => (on ? void openAskThrough(null, id, false) : closeAsk(id)),
   agents: (id, on) => useAgentsPanel.getState().update(id, { open: on }),
   commands: (id, on) => useCommandsPanel.getState().update(id, { open: on }),
+  access: (id, on) => useAccessPanel.getState().set(id, on),
   note: (id, on) => useNotePanel.getState().set(id, on),
   files: (id, on) => useFilesPanel.getState().setOpen(id, on),
   web: (id, on) => {
@@ -88,6 +91,6 @@ export function showPanels(sessionId: string, { open, front }: PanePanels): void
 
 /** Tells `listener` about every change of the stores the panels are in; returns what stops it. */
 export function subscribePanels(listener: () => void): () => void {
-  const stops = [useAgentsPanel, useAsk, useCanvasPanels, useChangesPanel, useCommandsPanel, useFilesPanel, useNotePanel, useRightPanel, useTerminals, useWebPreview].map((store) => store.subscribe(listener));
+  const stops = [useAccessPanel, useAgentsPanel, useAsk, useCanvasPanels, useChangesPanel, useCommandsPanel, useFilesPanel, useNotePanel, useRightPanel, useTerminals, useWebPreview].map((store) => store.subscribe(listener));
   return () => stops.forEach((stop) => stop());
 }
