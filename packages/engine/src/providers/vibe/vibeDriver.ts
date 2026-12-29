@@ -10,7 +10,7 @@ import { VibeLive } from './vibeLive.ts';
 import { VIBE_MODES, vibeModeOf, vibePolicy } from './vibeModes.ts';
 import { unaskedMessage, vibeRanUnasked, vibeReadsOnly } from './vibeUnasked.ts';
 import { vibeAnswer, vibePermissionRequest } from './vibePermissions.ts';
-import { vibeLimitReset, vibePlanUsage, type VibeAccountRead } from './vibeAccount.ts';
+import { vibeAccountLabel, vibeLimitReset, vibePlanUsage, type VibeAccountRead } from './vibeAccount.ts';
 import type { CallbackOutput, ContentBlock, HistoryItem, ModelConfigView, SessionState, VibeTurn } from './vibeProtocol.ts';
 import { COMPACT_BUSY, COMPACT_COMMAND, COMPACTING, compactInstructions, MCP_OWN_SERVER, vibeCapabilities, vibeSkills } from './vibeTools.ts';
 
@@ -147,6 +147,8 @@ export interface VibeDriver extends ProviderDriver {
   account(maxAgeMs: number): Promise<VibeAccountRead>;
   /** The last account read and when it was made, without reading: null before the first. */
   lastAccount(): { at: number; read: VibeAccountRead } | null;
+  /** Signed out: the next one can be someone else. */
+  forgetAccount(): void;
 }
 
 /** How long the account is kept: the plan's budget moves slowly, and a read starts a process of its own. */
@@ -224,13 +226,18 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
   let reading: Promise<VibeAccountRead> | null = null;
   const accountOf = (maxAgeMs: number): Promise<VibeAccountRead> => {
     if (account && Date.now() - account.at < maxAgeMs) return Promise.resolve(account.read);
-    reading ??= readAccount()
+    if (reading) return reading;
+    const asked = readAccount()
       .then((read) => {
-        account = { at: Date.now(), read };
+        // Offline, Vibe answers without a name or plan: the ones known stay. Forgotten meanwhile: not kept.
+        const lost = account && vibeAccountLabel(account.read) && !vibeAccountLabel(read);
+        if (reading === asked && !lost) account = { at: Date.now(), read };
         return read;
       })
-      .finally(() => (reading = null));
-    return reading;
+      .finally(() => {
+        if (reading === asked) reading = null;
+      });
+    return (reading = asked);
   };
 
   /**
@@ -423,6 +430,10 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
 
     account: accountOf,
     lastAccount: () => account,
+    forgetAccount() {
+      account = null;
+      reading = null;
+    },
 
     // Vibe's monthly budget as one plan meter (`vibeAccount.ts`). A read that fails keeps the last numbers, as Claude
     // Code's plan usage does after a miss, and says why.

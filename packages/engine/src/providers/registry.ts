@@ -207,9 +207,9 @@ function refuseOldCli(adapter: ProviderAdapter): ProviderAdapter {
     let known: DriverStatus | null = null;
     /** Counts the environments: a status asked before a change says nothing about the CLI found after it. */
     let environment = 0;
-    const read = async () => {
+    const read = async (open?: boolean) => {
       const askedIn = environment;
-      const found = checked(await status());
+      const found = checked(await status(open));
       if (environment === askedIn) known = found;
       return found;
     };
