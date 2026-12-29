@@ -7461,6 +7461,10 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
     await click('[data-remote-agents-switch]');
     // The row keeps the level you set, greyed while the switch is off.
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"][data-agents-off]')`, 5_000))) return 'the row does not keep Read, greyed, with agents across computers off';
+    const off = (await js(`document.querySelector('${row} [data-computer-agents]').innerText.trim()`)) as string;
+    if (off !== 'Off for all computers') return `with agents across computers off, the row says "${off}"`;
+    await js(`document.querySelector('${row}').scrollIntoView({ block: 'center' })`);
+    await shot(win, 'agents-across-computers-off.png');
     await click('[data-remote-agents-switch]');
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]:not([data-agents-off])')`, 5_000))) return 'the row did not show Read plainly again with the switch on';
     // Always allow on a start card: the row lists the project, and a click asks again next time.
@@ -7469,7 +7473,7 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
     if (!(await waitInPage(win, `document.querySelector('${allowed}')?.innerText.includes('Smoke project')`, 5_000))) return 'the row does not list the project agents start in without asking';
     await click(allowed);
     if (!(await waitInPage(win, `!document.querySelector('${row} [data-computer-starts-allowed]')`, 5_000))) return 'a click on the project did not take it off the row';
-    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off kept Read greyed and on again plain, Starts without asking listed the project and a click took it back`;
+    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off said Off for all computers and kept Read for when it was on again, Starts without asking listed the project and a click took it back`;
   })();
   // Clean up: back to Start, the computer removed.
   await click(`${row} [data-computer-agents]`);

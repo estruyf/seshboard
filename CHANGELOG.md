@@ -65,6 +65,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Settings says when no agent can start sessions.** While **Let agents work across computers** is off in **Settings › Remote**, each computer now says **Off for all computers** instead of the level you picked, such as **Start**. Your pick comes back when you turn it on again.
 - **A file of another repository is a link too.** When Claude works outside the session's folder and names a file there, such as `design/tenants.html`, the path now opens like any other. Seshboard looks where Claude opened files and ran commands. When two files fit, the path stays text.
 - **A side panel keeps what you typed when it closes.** A half-typed question in Ask, a change to a note and a commit message for another computer are still there when you open the panel again, until you close the window. **Ask about this** goes under a half-typed question instead of replacing it.
 - **The menu on your phone shows what works and what needs you.** **Needs you** and **Working** are groups of their own above **Recent**, instead of every session in one list.
