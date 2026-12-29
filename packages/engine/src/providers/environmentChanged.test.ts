@@ -82,7 +82,8 @@ describe.each(Object.entries(clients))('the %s process when the environment chan
     await server.ask();
     const first = server.pid();
     const release = server.hold();
-    server.environmentChanged!();
+    const gone = vi.fn();
+    void server.environmentChanged!()!.then(gone);
     await sleep(PAST_STALE_MS);
     expect(server.pid()).toBe(first);
     release();
@@ -90,7 +91,12 @@ describe.each(Object.entries(clients))('the %s process when the environment chan
     await server.ask();
     await sleep(50);
     expect(server.pid()).toBe(first);
+    // It can still answer.
+    expect(gone).not.toHaveBeenCalled();
     await stopped(server);
+    await vi.waitFor(() => expect(gone).toHaveBeenCalled(), { timeout: 10_000 });
+    // Nothing runs: nothing to wait for.
+    expect(server.environmentChanged!()).toBeUndefined();
   }, 120_000);
 
   it('stops soon when it was still starting', async () => {
@@ -138,7 +144,8 @@ describe('a provider when the environment changes', () => {
   /** An adapter whose CLI moves from `/old` to `/new`, and what its processes were told. */
   const provider = (id: OptionalProvider, versions: { old: string; new: string }, opened: () => unknown = () => ({}), account: () => unknown = () => ({ account: null, requiresOpenaiAuth: false })) => {
     const home = tempDir();
-    const told = vi.fn();
+    let stopped!: () => void;
+    const told = vi.fn(() => new Promise<void>((resolve) => (stopped = resolve)));
     let bin: 'old' | 'new' = 'old';
     const binary = async () => ({ path: `/${bin}/cli`, version: versions[bin], appServer: `/${bin}/app-server` });
     const options: ProviderOptions = {
@@ -150,7 +157,7 @@ describe('a provider when the environment changes', () => {
       vibe: { binary, createAppServer: () => Object.assign(fakeVibeServer({ 'setup/status': () => ({ hasApiKey: true }) } as never), { environmentChanged: told }) },
     };
     const adapter = createProvider({ id: 'p', provider: id, home: join(home, 'profile') } as never, options);
-    return { adapter, told, move: () => (bin = 'new') };
+    return { adapter, told, move: () => (bin = 'new'), stop: () => stopped() };
   };
 
   // Antigravity reads through one process and runs sessions in another.
@@ -203,6 +210,44 @@ describe('a provider when the environment changes', () => {
     answer();
     await before;
     expect(await models()).toContain('new');
+  });
+
+  it('antigravity gives a list of models asked over the change from the new environment', async () => {
+    let answer!: () => void;
+    const config = { configOptions: [{ id: 'model', type: 'select', currentValue: 'new', options: [{ value: 'new', name: 'new' }] }] };
+    const opened = vi.fn((): unknown => config).mockImplementationOnce(() => new Promise((resolve) => (answer = () => resolve({ configOptions: [] }))));
+    const { adapter } = provider('antigravity', { old: '1.5.30', new: '1.5.31' }, opened);
+    const asked = adapter.driver!.models();
+    await vi.waitFor(() => expect(opened).toHaveBeenCalled());
+    void adapter.environmentChanged!();
+    answer();
+    expect((await asked).map((m) => m.value)).toContain('new');
+  });
+
+  it('antigravity keeps nothing its old process still answered', async () => {
+    const opened = vi.fn(() => ({}));
+    const processes: Array<() => void> = [];
+    const { adapter, told } = provider('antigravity', { old: '1.5.30', new: '1.5.31' }, opened);
+    told.mockImplementation(() => new Promise<void>((resolve) => processes.push(resolve)));
+    const gone = adapter.environmentChanged!();
+    await adapter.driver!.status();
+    await adapter.driver!.status();
+    expect(opened).toHaveBeenCalledTimes(1);
+    for (const stopped of processes) stopped();
+    await gone;
+    await adapter.driver!.status();
+    expect(opened).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([['codex', '0.167.0'], ['vibe', '3.2.0']] as const)('%s says when its old process is gone', async (id, version) => {
+    const { adapter, stop } = provider(id, { old: version, new: version });
+    await adapter.driver!.status();
+    const gone = vi.fn();
+    void adapter.environmentChanged!()!.then(gone);
+    await sleep(10);
+    expect(gone).not.toHaveBeenCalled();
+    stop();
+    await vi.waitFor(() => expect(gone).toHaveBeenCalled());
   });
 
   it('refuses a start when the CLI found now is too old, also when a status from before is answered later', async () => {

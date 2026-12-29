@@ -879,7 +879,8 @@ export function createEngine(options: EngineOptions): Engine {
       // A check that was running can have looked on the old PATH: sessions don't wait for the next one.
       void claudeUpdater.environmentChanged().then((looked) => (looked ? undefined : findClaudeAgain()));
       providerChecks.environmentChanged();
-      providerProfiles.environmentChanged();
+      // Again when an old process is gone: a window that asked meanwhile can have its answer.
+      providerProfiles.environmentChanged(() => broadcast('providers.changed', {}));
       detected = null;
       broadcast('providers.changed', {});
     },

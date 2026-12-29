@@ -142,7 +142,8 @@ export function agyProvider({ profileId, geminiDir, userHome, shellEnv = async (
     environmentChanged() {
       cli.forget();
       driver.environmentChanged();
-      for (const connection of [reader, runner]) connection.environmentChanged?.();
+      // The old process can have answered since: what it said isn't kept either.
+      return Promise.all([reader, runner].map((connection) => connection.environmentChanged?.())).then(() => driver.environmentChanged());
     },
     dispose: async () => {
       await Promise.all([reader.dispose(), runner.dispose()]);

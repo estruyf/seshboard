@@ -234,7 +234,7 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     // Each running session has a process of its own: only the reading one is kept.
     environmentChanged() {
       cli.forget();
-      readingApp.environmentChanged?.();
+      return readingApp.environmentChanged?.();
     },
     dispose: async () => {
       await Promise.all([server.dispose(), driver.dispose()]);

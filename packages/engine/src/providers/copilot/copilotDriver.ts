@@ -264,8 +264,8 @@ export interface CopilotDriver extends ProviderDriver {
   inUse(sessionIds: readonly string[]): Promise<Set<string> | null>;
   /** A new session with `sessionId`'s events before `toEventId` (all of them when null). Returns its id. */
   fork(sessionId: string, toEventId: string | null): Promise<string>;
-  /** The environment changed: the runtime from before stops once nothing uses it, and the next use starts one in the new. */
-  environmentChanged(): void;
+  /** The environment changed: the runtime from before stops once nothing uses it, and the next use starts one in the new. Settles once one that still ran is gone. */
+  environmentChanged(): Promise<void> | undefined;
   /** Renames a session that isn't running here: resumed for the change, then let go. */
   renameSession(sessionId: string, cwd: string, title: string): Promise<void>;
   ask: NonNullable<ProviderDriver['ask']>;
@@ -332,6 +332,13 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
   let startedIn = 0;
   /** What uses the runtime now: each running session, question, fork and request. */
   let users = 0;
+  /** Who waits for the runtime from before to be gone (`environmentChanged`). */
+  let waiting: Array<() => void> = [];
+  const takeWaiting = () => {
+    const taken = waiting;
+    waiting = [];
+    return () => taken.forEach((gone) => gone());
+  };
   const connect = () => {
     if (!client) startedIn = environment;
     client ??= (async () => {
@@ -344,6 +351,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
     })().catch((error: unknown) => {
       // Not cached: installing or signing in later should work without restarting Seshboard.
       client = undefined;
+      takeWaiting()();
       throw error;
     });
     return client;
@@ -352,7 +360,12 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
     const current = client;
     client = undefined;
     started = null;
-    if (current) await (await current.catch(() => null))?.stop();
+    const gone = takeWaiting();
+    try {
+      if (current) await (await current.catch(() => null))?.stop();
+    } finally {
+      gone();
+    }
   };
   /** Stops a runtime from before the environment changed, once nothing uses it. */
   const stopStale = () => {
@@ -984,7 +997,9 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
 
     environmentChanged() {
       environment++;
+      const gone = client && new Promise<void>((resolve) => waiting.push(resolve));
       stopStale();
+      return gone;
     },
 
     dispose: stop,

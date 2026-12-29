@@ -238,7 +238,7 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
     trashPaths: (sessionId) => codexRolloutsOf(codexHome, sessionId),
     environmentChanged() {
       cli.forget();
-      made?.environmentChanged?.();
+      return made?.environmentChanged?.();
     },
     dispose: () => server.dispose(),
   };

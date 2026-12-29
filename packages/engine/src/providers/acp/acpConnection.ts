@@ -58,8 +58,9 @@ export interface AcpConnection {
   /**
    * The environment it starts in changed: a process from before stops as soon as nothing uses it (a session it runs
    * goes on), so the next request starts one in the new environment.
+   * Settles once one that still ran is gone: until then it can answer.
    */
-  environmentChanged?(): void;
+  environmentChanged?(): Promise<void> | undefined;
   dispose(): Promise<void>;
 }
 
@@ -462,8 +463,10 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
     },
     environmentChanged() {
       environment++;
+      const old = ready?.then((running) => running.done, () => {});
       // Nothing uses it: at once, so no session starts in it any more.
       scheduleIdle(0);
+      return old;
     },
     async dispose() {
       disposed = true;

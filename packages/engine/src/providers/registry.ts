@@ -225,7 +225,7 @@ function refuseOldCli(adapter: ProviderAdapter): ProviderAdapter {
     adapter.environmentChanged = () => {
       environment++;
       known = null;
-      environmentChanged?.();
+      return environmentChanged?.();
     };
   }
   if (adapter.status) {

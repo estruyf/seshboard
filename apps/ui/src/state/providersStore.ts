@@ -76,6 +76,7 @@ export function useProviderQuota(profileId: string | null): ProviderQuota | null
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [state, setState] = useState<{ profileId: string; quota: ProviderQuota | null } | null>(null);
+  const changes = useProviders((s) => s.changes);
   useEffect(() => {
     if (!client || !profileId) return;
     let current = true;
@@ -86,7 +87,7 @@ export function useProviderQuota(profileId: string | null): ProviderQuota | null
       current = false;
       clearInterval(timer);
     };
-  }, [client, profileId]);
+  }, [client, profileId, changes]);
   return profileId && state?.profileId === profileId ? state.quota : null;
 }
 
@@ -96,6 +97,7 @@ export function useProviderQuotas(profileIds: readonly string[]): ReadonlyMap<st
   const client = connection.status === 'connected' ? connection.client : null;
   const [quotas, setQuotas] = useState<ReadonlyMap<string, ProviderQuota | null>>(new Map());
   const key = profileIds.join('\0');
+  const changes = useProviders((s) => s.changes);
   useEffect(() => {
     if (!client || profileIds.length === 0) return;
     let current = true;
@@ -110,7 +112,7 @@ export function useProviderQuotas(profileIds: readonly string[]): ReadonlyMap<st
       current = false;
       clearInterval(timer);
     };
-  }, [client, key]);
+  }, [client, key, changes]);
   return quotas;
 }
 

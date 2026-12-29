@@ -183,8 +183,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
 
   /**
    * Whether `agy` runs here and is signed in, with its plan, from a session it opens in the profile's folder and closes
-   * at once (no prompt: Antigravity lists none). It also gives the models and commands before any session runs. Kept
-   * until the environment changes once it worked; signed out, asked again after a few seconds, so signing in shows without a restart.
+   * at once (no prompt: Antigravity lists none). It also gives the models and commands before any session runs. Once
+   * it worked, kept until the environment changes; signed out, asked again after a few seconds, so signing in shows without a restart.
    */
   const probe = (): Promise<DriverStatus> => {
     if (probed && (probed.status.signedIn || now() - probed.at < SIGNED_OUT_RETRY_MS)) return Promise.resolve(probed.status);
@@ -354,7 +354,12 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
     keepsSystemText: true,
     status: () => probe(),
     async models() {
-      if (!configOptions) await probe().catch(() => null);
+      let askedIn: number;
+      // Again when the environment changed meanwhile: that answer isn't kept.
+      do {
+        askedIn = environment;
+        if (!configOptions) await probe().catch(() => null);
+      } while (!configOptions && askedIn !== environment);
       return agyModels(configOptions);
     },
     async commands() {

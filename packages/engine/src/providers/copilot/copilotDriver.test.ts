@@ -328,12 +328,16 @@ describe('copilotDriver', () => {
       waits = true;
       const used = use(driver).catch(() => {});
       await vi.waitFor(() => expect(reached).toHaveBeenCalled());
-      driver.environmentChanged();
+      const gone = vi.fn();
+      void driver.environmentChanged()!.then(gone);
       await new Promise((resolve) => setTimeout(resolve, 10));
       expect(stop).not.toHaveBeenCalled();
+      expect(gone).not.toHaveBeenCalled();
       answer();
       await used;
-      await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(gone).toHaveBeenCalled());
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(driver.environmentChanged()).toBeUndefined();
     });
 
     it('stops it after a session let go of it, also when that failed', async () => {
@@ -352,6 +356,19 @@ describe('copilotDriver', () => {
       driver.environmentChanged();
       await expect(session.close()).rejects.toThrow('gone');
       await vi.waitFor(() => expect(sdk.calls.slice(-2)).toEqual(['disconnect', 'stop']));
+    });
+
+    it('says it is gone when it never started', async () => {
+      let fail!: () => void;
+      const gate = new Promise<void>((_resolve, reject) => (fail = () => reject(new Error('no runtime'))));
+      const createClient = vi.fn(async () => (await gate, null as never));
+      const driver = copilotDriver({ binary, env, createClient });
+      const status = driver.status();
+      await vi.waitFor(() => expect(createClient).toHaveBeenCalled());
+      const gone = driver.environmentChanged();
+      fail();
+      expect((await status).problem).toBe('no runtime');
+      await gone;
     });
 
     it("isn't kept by a question whose answer never came", async () => {
