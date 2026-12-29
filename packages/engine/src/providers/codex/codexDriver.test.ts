@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol';
 import { PLAN_APPROVED_MESSAGE, READ_ONLY_REASON } from '../../host/sideQuestions.ts';
-import type { DriverEvents, DriverStatus } from '../provider.ts';
+import { UnreadError, type DriverEvents, type DriverStatus } from '../provider.ts';
 import { AppServerError } from './appServer.ts';
 import { codexDriver, codexModelOption, OWN_TOOL_TIMEOUT_SEC, type CodexDriverOptions } from './codexDriver.ts';
 import { fakeAppServer, thread } from './codexFakes.ts';
@@ -1055,6 +1055,18 @@ describe('codexDriver', () => {
       await session.close();
     });
 
+    it('refuses one as unread while its name is still waited for', async () => {
+      const { server, driver } = setup({ options: { messageIdMs: 200 } });
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+      await session.send('start', []);
+      const sent = session.send('late', [], true).catch((error: Error) => error);
+      await vi.waitFor(() => expect(server.calls.at(-1)!.method).toBe('turn/steer'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      server.notify('turn/completed', interrupted('turn-1'));
+      expect(await sent).toBeInstanceOf(UnreadError);
+      await session.close();
+    });
+
     it('counts a message as sent when the session closes while Codex starts its turn', async () => {
       let answer = () => {};
       const { driver, turnStarts } = setup({ options: { messageIdMs: 200 }, turnStart: () => new Promise((resolve) => (answer = () => resolve({ turn: turn('turn-1') }))) });
@@ -1119,22 +1131,28 @@ describe('codexDriver', () => {
       });
     });
 
-    it('refuses one that joined a starting turn whose stop came right behind the answer', async () => {
+    // Up next's message can join a turn too: it goes back there by the kind of the error.
+    it.each([200, 1])('refuses one that joined a starting turn whose stop came right behind the answer, as unread (name within %i ms)', async (messageIdMs) => {
       const answers: Array<(id: string) => void> = [];
-      const { server, driver } = setup({ options: { messageIdMs: 1 }, turnStart: () => new Promise((resolve) => answers.push((id) => resolve({ turn: turn(id) }))) });
+      const { server, driver, turnStarts } = setup({ options: { messageIdMs }, turnStart: () => new Promise((resolve) => answers.push((id) => resolve({ turn: turn(id) }))) });
       const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
       const first = session.send('one', []);
-      const second = session.send('two', [], true).catch((error: Error) => error.message);
+      await session.setMode('plan');
+      const second = session.send('two', []).catch((error: Error) => error);
       await vi.waitFor(() => expect(answers).toHaveLength(2));
       await session.interrupt();
       for (const answer of answers) answer('turn-1');
       server.notify('turn/completed', interrupted('turn-1'));
       await first;
-      expect(await second).toContain('was stopped before');
+      expect(await second).toBeInstanceOf(UnreadError);
       // That turn is over: there is nothing to stop, and the next message starts a turn of its own.
       expect(server.calls.some((c) => c.method === 'turn/interrupt')).toBe(false);
+      await session.setMode('default');
       void session.send('three', [], true);
       await vi.waitFor(() => expect(answers).toHaveLength(3));
+      // Codex took Plan mode with the refused one: leaving it is said.
+      expect(turnStarts()[1]).toMatchObject({ collaborationMode: { mode: 'plan' } });
+      expect(turnStarts()[2]).toMatchObject({ collaborationMode: { mode: 'default' } });
       answers[2]!('turn-2');
       await session.close();
     });

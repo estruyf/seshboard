@@ -9,6 +9,7 @@ import type { DriverEvents, DriverSession, ProviderAdapter, ProviderDriver } fro
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { LimitStore } from '../usageLimit/limitStore.ts';
 import { UsageLimits } from '../usageLimit/usageLimits.ts';
+import { UnreadError } from './provider.ts';
 import { ProviderHosts, type ProviderHostsDeps } from './providerHosts.ts';
 import { plainRepo } from '../system/testing.ts';
 
@@ -828,6 +829,67 @@ describe('ProviderHosts Up next', () => {
       expect(texts()).toEqual(['report']);
       expect(last()).toMatchObject({ state: 'error', queueHold: 'error' });
       expect(sends).toBe(1);
+    });
+
+    describe('while Up next’s message is still being taken', () => {
+      /** `waits` from Up next joined a turn; `drop` stops that turn before it is read. */
+      const taking = async () => {
+        const all = await steered();
+        const takes = all.session.send;
+        let refuse = (_: Error) => {};
+        all.session.send = () => new Promise((_, reject) => (refuse = reject));
+        all.turn.end();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(all.texts()).toEqual([]);
+        all.turn.start();
+        all.session.send = takes;
+        all.session.interrupt = async () => (refuse(new UnreadError('stopped')), all.events().state('idle'));
+        return all;
+      };
+      const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+      it('goes back to Up next behind Send now, and leaves the session as it is', async () => {
+        const { hosts, calls, last, texts } = await taking();
+        await send(hosts, 'urgent', 'now');
+        await tick();
+        expect(calls.at(-1)).toBe('send:urgent');
+        expect(texts()).toEqual(['waits']);
+        expect(last()).toMatchObject({ state: 'running', error: null, queueHold: null });
+        expect(last().unsent).toBeUndefined();
+        // The turn Send now started is known: a message waits for it.
+        expect((await send(hosts, 'more')).queued).toBe(true);
+      });
+
+      it('goes back and waits for you after a Stop', async () => {
+        const { hosts, last, texts } = await taking();
+        await hosts.interrupt(ID);
+        await tick();
+        expect(texts()).toEqual(['waits']);
+        expect(last()).toMatchObject({ state: 'idle', error: null, queueHold: 'stopped' });
+        await expect(hosts.retry(ID)).rejects.toThrow('Nothing to send again');
+      });
+    });
+
+    it('takes back one you sent that joined a turn', async () => {
+      const { hosts, last, turn, events, texts } = await steered();
+      hosts.dequeue(ID, last().queue[0]!.id);
+      turn.end();
+      await send(hosts, 'mine');
+      events().dropped!(['id-mine']);
+      expect(texts()).toEqual(['mine']);
+    });
+
+    it('sends with Send now, and goes on after it, when Up next was on hold', async () => {
+      const { hosts, session, calls, last, events, turn, texts } = await steered();
+      events().dropped!(['id-a']);
+      expect(last().queueHold).toBe('stopped');
+      session.interrupt = async () => events().state('idle');
+      await send(hosts, 'urgent', 'now');
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:urgent'));
+      expect(texts()).toEqual(['a', 'waits']);
+      turn.start();
+      turn.end();
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:a'));
     });
 
     it('waits for the usage limit, not for you, when an agent’s steer fails because of that', async () => {

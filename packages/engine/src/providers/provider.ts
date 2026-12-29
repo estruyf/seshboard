@@ -1,4 +1,5 @@
 import type { ApiRetry, BackgroundTask, Capabilities, Effort, ImageAttachment, LiveStatus, LiveStep, ModelOption, OptionalProvider, PermissionDecision, PermissionMode, PermissionRequest, ProviderMode, ProviderQuota, RewindResult, SlashCommand, StreamDelta, TokenCounts, UsageSnapshot } from '@seshboard/protocol';
+import { RpcError } from '@seshboard/protocol';
 import type { SessionSource } from '../claude/sessionSource.ts';
 import type { AskText, AskUsage } from '../host/sideQuestions.ts';
 import type { RawSessionMessage } from '../claude/transcript.ts';
@@ -104,6 +105,13 @@ export interface DriverStatus {
   needsSignIn?: boolean;
   /** `open` only: the account is still being read, so asking again waits for it. */
   accountPending?: boolean;
+}
+
+/** What `send` fails with when the provider took the message for the turn under way, which was stopped before it read it. */
+export class UnreadError extends RpcError {
+  constructor(message: string) {
+    super('PROVIDER_FAILED', message);
+  }
 }
 
 /** What a running session tells Seshboard, in the shapes Claude Code's sessions use (`HostEvents`). */

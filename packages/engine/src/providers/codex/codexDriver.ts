@@ -3,7 +3,7 @@ import type { Effort, ImageAttachment, LogLevel, ModelOption, PermissionDecision
 import { RpcError } from '@seshboard/protocol';
 import { effortsOf } from '../copilot/copilotActions.ts';
 import { ASK_TIMEOUT_MS, PLAN_APPROVED_MESSAGE, READ_ONLY_REASON, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
-import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
+import { UnreadError, type DriverEvents, type DriverSession, type DriverSessionConfig, type DriverStatus, type ProviderDriver } from '../provider.ts';
 import { AppServerError, type AppServer } from './appServer.ts';
 import { codexInput } from './codexInput.ts';
 import { codexItemId } from './codexEvents.ts';
@@ -958,7 +958,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         if (!unread.has(clientId)) return;
         if (closed) throw new Error(CLOSED);
         if (turn !== over?.id) unread.set(clientId, turn);
-        else if (over.stopped) throw new Error(STOPPED);
+        else if (over.stopped) throw new UnreadError(STOPPED);
         else unread.delete(clientId);
       };
 
@@ -983,6 +983,9 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             log('warn', `Codex refused Plan mode (${(error as Error).message}): it runs in the read-only sandbox instead`);
           }
           turnKnown(started.id);
+          planSent = !noPlanMode() && settings().plan;
+          modelChanged = false;
+          effortChanged = false;
           // Sent while that turn was starting: it joined it. One that starts its turn is read whatever happens.
           if (started.id === startedTurn) joined(clientId, started.id);
           else unread.delete(clientId);
@@ -990,9 +993,6 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         } finally {
           starting = false;
         }
-        planSent = !noPlanMode() && settings().plan;
-        modelChanged = false;
-        effortChanged = false;
       };
 
       /** Gone with a crashed process: the thread is resumed in the next one first, read by a new `CodexLive`. */
@@ -1115,7 +1115,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             throw error;
           }
           const name = await named;
-          if (name === null) throw new Error(closed ? CLOSED : loaded ? STOPPED : CRASHED);
+          if (name === null) throw closed ? new Error(CLOSED) : loaded ? new UnreadError(STOPPED) : new Error(CRASHED);
           return name;
         },
         async setMode(next: PermissionMode) {

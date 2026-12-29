@@ -48,7 +48,7 @@ import type { LimitStop } from '../usageLimit/usageLimit.ts';
 import { summarise, type StoredUpNext } from '../host/upNextStore.ts';
 import { settledForMove } from '../host/hostManager.ts';
 import { DONT_ASK_REASON, isReadOnlyTool, READ_ONLY_REASON, refusalFor, type AskResult, type AskText } from '../host/sideQuestions.ts';
-import type { DriverSession, DriverSessionConfig, McpStdioServer, ProviderAdapter, ProviderDriver } from './provider.ts';
+import { UnreadError, type DriverSession, type DriverSessionConfig, type McpStdioServer, type ProviderAdapter, type ProviderDriver } from './provider.ts';
 import { mcpAppToolPolicy } from './mcpApps.ts';
 import { NO_SCOPE, type RunScope } from '../companions/lookGuard.ts';
 
@@ -279,6 +279,7 @@ export class ProviderHosts {
       else if (mode === 'now') {
         host.queue.unshift(message);
         this.queueChanged(host);
+        this.update(host, { queueHold: null });
         await this.stop(host, 'now');
       } else {
         host.queue.push(message);
@@ -918,6 +919,8 @@ export class ProviderHosts {
       if (!steer) this.undelivered.delete(host.info.sessionId);
       return sent;
     } catch (error) {
+      // It joined a turn that was stopped: that turn's end has said how the session is, and another can run by now.
+      if (!steer && error instanceof UnreadError) throw error;
       // A steer that failed says nothing about the turn under way: it goes on, and the sender hears why.
       if (!steer && this.current(host)) {
         host.inTurn = false;
@@ -964,6 +967,14 @@ export class ProviderHosts {
     } catch (error) {
       this.deps.log('warn', `Up next for ${host.info.sessionId}: ${(error as Error).message}`);
       if (!this.current(host)) this.keep(host.info.sessionId, [message], true);
+      else if (error instanceof UnreadError) {
+        host.queue.unshift(message);
+        this.queueChanged(host);
+        if (host.inTurn) return;
+        // Nothing went on after the Stop: it waits for you, here and not behind Try again.
+        this.undelivered.delete(host.info.sessionId);
+        this.update(host, { queueHold: 'stopped' });
+      }
     }
   }
 
