@@ -907,14 +907,17 @@ function LocalNewSession() {
 
   // A change applies to this session only; a project's own defaults are set in its configuration. Only the mode is
   // kept, for Remember last. Always build on the latest state: two quick changes (folder, then model) must not undo each other.
+  // Any choice made by hand stops an `autostart` link that still waits: Start is yours then.
   /** A choice made in another provider's chips: it stays when the project's defaults change, as `update`'s. */
   const pickForProvider = () => {
+    setPendingStart(null);
     touchedFor.current = cwd;
     providerPicked.current = true;
     setSavedNote(null);
     setSwitched(null);
   };
   const update = (patch: Partial<Choices>) => {
+    setPendingStart(null);
     touchedFor.current = cwd;
     if (!question) picked.current = { ...picked.current, ...carriedPicks(patch) };
     setSavedNote(null);
@@ -1078,11 +1081,12 @@ function LocalNewSession() {
       : null;
   // A queued item open here keeps its edits, as a session keeps its unsent message: its prompt and choices are saved
   // to the item a moment after they change. Not before its folder is checked (until then a worktree reads as the
-  // current checkout) or its provider is ready (until then its effort isn't known), and not while the box is empty.
+  // current checkout) or its provider is ready (until then its effort isn't known; another profile picked is saved at
+  // once), and not while the box is empty.
   const queuedNow = useLater((s) => (fromLater ? (s.items.find((i) => i.id === fromLater.id) ?? null) : null));
   const queueLoaded = useLater((s) => s.loaded);
   useEffect(() => {
-    if (!fromLater || !queuedNow || inspection?.path !== cwd || providerBlocked) return;
+    if (!fromLater || !queuedNow || inspection?.path !== cwd || (providerBlocked && queuedNow.profileId === profileOverride)) return;
     const draft = laterDraft(promptWithContext(draftPrompt, draftContext, cwd), draftAttachments, { typed: draftPrompt, context: draftContext });
     forgetUnsavedQueued();
     if (!draft || draft.prompt === '' || sameDraft(queuedNow, draft)) return;
@@ -1329,6 +1333,7 @@ function LocalNewSession() {
    * its own model and mode, and says what it turned off that was on (a worktree, a pipeline), with the way back.
    */
   const pickProfile = (id: string) => {
+    setPendingStart(null);
     pinnedProfile.current = id;
     const to = profiles.find((p) => p.id === id)?.provider ?? 'claude';
     const supports = to === 'claude' ? [] : (catalog.find((p) => p.id === to)?.supports ?? []);
