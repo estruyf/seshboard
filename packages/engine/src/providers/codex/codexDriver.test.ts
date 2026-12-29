@@ -507,6 +507,11 @@ describe('codexDriver', () => {
     expect(turnStarts().slice(-3).map((p) => 'collaborationMode' in p)).toEqual([true, false, false]);
     (server as { pid: () => number }).pid = () => 5151;
     refuse = false;
+    // That turn wasn't in Plan mode: there is none to leave.
+    await session.setMode('default');
+    await session.send('do it', []);
+    expect(turnStarts().at(-1)).not.toHaveProperty('collaborationMode');
+    await session.setMode('plan');
     await session.send('plan', []);
     expect(turnStarts().at(-1)).toHaveProperty('collaborationMode');
   });
@@ -1094,13 +1099,17 @@ describe('codexDriver', () => {
       const first = session.send('one', []);
       await vi.waitFor(() => expect(answers).toHaveLength(1));
       await session.setMode('default');
-      answers[0]!();
-      await first;
-      const second = session.send('two', []);
+      // It joins that turn, and goes out before Codex is known to have taken Plan mode.
+      const joins = session.send('joins', []);
       await vi.waitFor(() => expect(answers).toHaveLength(2));
-      expect(turnStarts()[1]).toMatchObject({ collaborationMode: { mode: 'default' } });
-      answers[1]!();
-      await second;
+      for (const answer of answers) answer();
+      await Promise.all([first, joins]);
+      const next = session.send('two', []);
+      await vi.waitFor(() => expect(answers).toHaveLength(3));
+      expect(turnStarts()[1]).not.toHaveProperty('collaborationMode');
+      expect(turnStarts()[2]).toMatchObject({ collaborationMode: { mode: 'default' } });
+      answers[2]!();
+      await next;
       await session.close();
     });
 

@@ -984,8 +984,9 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             log('warn', `Codex refused Plan mode (${(error as Error).message}): it runs in the read-only sandbox instead`);
           }
           turnKnown(started.id);
-          // What this turn took: the mode can have changed since.
-          planSent = !noPlanMode() && turn.collaborationMode?.mode === 'plan';
+          // What this message said: the mode can have changed since, and one that says nothing changes nothing.
+          if (noPlanMode()) planSent = false;
+          else if (turn.collaborationMode) planSent = turn.collaborationMode.mode === 'plan';
           modelChanged = false;
           effortChanged = false;
           // Sent while that turn was starting: it joined it. One that starts its turn is read whatever happens.

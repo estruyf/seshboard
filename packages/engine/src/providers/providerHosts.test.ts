@@ -911,6 +911,26 @@ describe('ProviderHosts Up next', () => {
       await expect(hosts.retry(ID)).rejects.toThrow('Nothing to send again');
     });
 
+    it.each([
+      ['waits for you', false, 'error'],
+      ['waits for the usage limit', true, null],
+    ])('%s after a Send now that failed when nothing ran', async (_, atLimit, queueHold) => {
+      let limited = false;
+      const { hosts, session, last, turn, events } = setup([], { limits: { of: (profileId) => (limited ? { profileId, kind: null, resetsAt: null, since: 0, message: null, sessionIds: [] } : null), hit: () => {}, ok: () => {} } });
+      await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+      turn.start();
+      await send(hosts, 'waits');
+      session.interrupt = async () => events().state('idle');
+      await hosts.interrupt(ID);
+      limited = atLimit;
+      session.send = async () => {
+        throw new Error('refused');
+      };
+      await expect(send(hosts, 'urgent', 'now')).rejects.toThrow('refused');
+      expect(last()).toMatchObject({ state: 'error', unsent: 1, queueHold });
+      expect(last().queue.map((q) => q.text)).toEqual(['waits']);
+    });
+
     it('goes on with Up next after Send now when nothing ran', async () => {
       const { hosts, session, calls, last, events, turn } = await steered();
       session.interrupt = async () => events().state('idle');
@@ -1269,7 +1289,7 @@ describe('ProviderHosts Up next', () => {
     const { send: takes } = session;
     session.send = async () => Promise.reject(new Error('offline'));
     await expect(send(hosts, 'mine')).rejects.toThrow('offline');
-    expect(last()).toMatchObject({ state: 'error', unsent: 1 });
+    expect(last()).toMatchObject({ state: 'error', unsent: 1, queueHold: null });
     session.send = takes;
     limited = true;
     await hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });

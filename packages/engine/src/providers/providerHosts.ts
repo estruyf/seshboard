@@ -928,8 +928,9 @@ export class ProviderHosts {
       // A steer that failed says nothing about the turn under way: it goes on, and the sender hears why.
       if (!steer && this.current(host)) {
         host.inTurn = false;
-        // `unsent` shows Try again: the message never reached the provider.
-        this.update(host, { state: 'error', error: (error as Error).message, unsent: 1 });
+        // `unsent` shows Try again: the message never reached the provider. Up next waits for you, or for the usage limit.
+        const holds = host.queue.length > 0 && !this.deps.limits?.of(host.info.profileId);
+        this.update(host, { state: 'error', error: (error as Error).message, unsent: 1, ...(holds ? { queueHold: 'error' as const } : {}) });
       }
       throw await this.failed(host.adapter, error);
     }
