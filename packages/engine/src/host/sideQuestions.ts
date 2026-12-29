@@ -71,12 +71,14 @@ export function refusalFor(name: string, input: Record<string, unknown>, reason:
 const RISKY_KEY = /^(?:core\.(?:pager|sshcommand|gitproxy|askpass|alternaterefscommand)|pager\..+|diff\.external|diff\..+\.(?:command|textconv)|filter\..+\.(?:clean|smudge|process)|gpg\.(?:.+\.)?program|credential\.(?:.+\.)?helper|remote\..+\.uploadpack|protocol\.(?:.+\.)?allow)$/;
 /** `core.fsmonitor` as a boolean is git's own daemon; any other value is a program it runs. */
 const GIT_BOOL = /^(?:true|false|yes|no|on|off|1|0|)$/i;
-/** Folders checked lately: when the check started, and its answer (calls at the same time share one check). */
+/** Folders checked lately: when the check started, and its answer. A later call never gets one from before `CONFIG_CHECK_MS`, also while it still runs. */
 const configChecks = new Map<string, { at: number; risky: Promise<boolean> }>();
-// shortcut: a change to the config shows up only after this, upgrade to watching the config files if a gate needs it at once.
+// shortcut: a change to the config shows up only after this (or after the check, when that takes longer), upgrade to watching the config files if a gate needs it at once.
 const CONFIG_CHECK_MS = 2000;
 // Long enough that a git read isn't refused because the computer (or the engine's thread) is busy.
 const GIT_TIMEOUT_MS = 5000;
+/** For the whole check, with its submodules: an answer older than this vouches for nothing. */
+const CHECK_TIMEOUT_MS = 20_000;
 /** More submodules than this count as running a program: each one takes three git calls. */
 const MAX_SUBMODULES = 20;
 
@@ -91,8 +93,9 @@ export function repoConfigRunsPrograms(cwd: string): Promise<boolean> {
   const seen = configChecks.get(cwd);
   if (seen && Date.now() - seen.at < CONFIG_CHECK_MS) return seen.risky;
   // Not a repository, no git, a config git can't parse: not a read we can vouch for.
-  const risky = readRepoConfigRuns(cwd, { left: MAX_SUBMODULES }).catch(() => true);
-  configChecks.set(cwd, { at: Date.now(), risky });
+  const at = Date.now();
+  const risky = readRepoConfigRuns(cwd, { submodules: MAX_SUBMODULES, until: at + CHECK_TIMEOUT_MS }).catch(() => true);
+  configChecks.set(cwd, { at, risky });
   return risky;
 }
 
@@ -112,8 +115,12 @@ function configEntries(output: string): Array<{ scope: string; key: string; valu
 /** The index's gitlinks are its submodules, with each one's path from the top of the work tree. */
 const GITLINK = /^160000 [0-9a-f]+ \d\t/;
 
-async function readRepoConfigRuns(cwd: string, submodules: { left: number }): Promise<boolean> {
-  const read = (args: string[], where = cwd) => git(where, args, { timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+async function readRepoConfigRuns(cwd: string, left: { submodules: number; until: number }): Promise<boolean> {
+  const read = (args: string[], where = cwd) => {
+    const timeout = Math.min(GIT_TIMEOUT_MS, left.until - Date.now());
+    if (timeout <= 0) throw new Error('The check took too long');
+    return git(where, args, { timeout, maxBuffer: 64 * 1024 * 1024 });
+  };
   let hooksScope: string | null = null;
   for (const { scope, key, value } of configEntries(await read(['config', '--list', '--show-scope', '--includes', '-z']))) {
     if (key === 'core.hookspath') hooksScope = scope;
@@ -128,7 +135,7 @@ async function readRepoConfigRuns(cwd: string, submodules: { left: number }): Pr
     if (!GITLINK.test(line)) continue;
     const path = join(top, line.slice(line.indexOf('\t') + 1));
     if (!existsSync(join(path, '.git'))) continue;
-    if (--submodules.left < 0 || (await readRepoConfigRuns(path, submodules))) return true;
+    if (--left.submodules < 0 || (await readRepoConfigRuns(path, left))) return true;
   }
   return false;
 }

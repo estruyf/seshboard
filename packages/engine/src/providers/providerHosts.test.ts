@@ -464,7 +464,7 @@ describe('ProviderHosts session actions', () => {
     ask('r3', 'Edit', { file_path: '/w/a.ts', old_string: 'a', new_string: 'b' });
     ask('r4', 'Bash', { command: 'rm -rf build' });
     // The git read's answer comes once its repository's config is checked.
-    await vi.waitFor(() => expect(calls.filter((c) => c.startsWith('respond:')).sort()).toEqual(['respond:r1:allow', 'respond:r2:allow', 'respond:r3:deny', 'respond:r4:deny']));
+    await vi.waitFor(() => expect(calls.filter((c) => c.startsWith('respond:')).sort()).toEqual(['respond:r1:allow', 'respond:r2:allow', 'respond:r3:deny', 'respond:r4:deny']), { timeout: 10_000 });
     // Nobody was asked.
     expect(last().state).not.toBe('needs-you');
     expect(hosts.list().permissions).toEqual([]);
@@ -591,7 +591,7 @@ describe("ProviderHosts Don't ask", () => {
       events().permission({ requestId, toolName, toolUseId: null, input, title: toolName, description: '', alwaysLabel: null, decisionReason: null, blockedPath: null, agentId: null, createdAt: 0 });
     ask('r1', 'Read', { file_path: '/w/src/a.ts' });
     ask('r2', 'Bash', { command: 'rm -rf build' });
-    await vi.waitFor(() => expect(decisions.map(([id, d]) => [id, d.behavior])).toEqual([['r1', 'allow'], ['r2', 'deny']]));
+    await vi.waitFor(() => expect(decisions.map(([id, d]) => [id, d.behavior])).toEqual([['r1', 'allow'], ['r2', 'deny']]), { timeout: 10_000 });
     expect(decisions[1]![1]).toMatchObject({ message: expect.stringContaining('Don’t ask') });
     expect(shown).toEqual([]);
     expect(last().state).not.toBe('needs-you');

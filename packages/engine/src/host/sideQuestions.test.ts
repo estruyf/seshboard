@@ -8,7 +8,7 @@ import { ASK_THREADS_KEPT, threadTitle, type AskEvent } from '@seshboard/protoco
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { migrations } from '../db/migrations.ts';
 import { breakdown } from '../usage/usageQuery.ts';
-import { Asker, askPrompt, AskStore, GIT_CONFIG_REASON, isReadGit, isReadOnlyTool, READ_ONLY_REASON, refusalFor, readUsage, stubAnswer, sumByModel, type AskResult, type AskText } from './sideQuestions.ts';
+import { Asker, askPrompt, AskStore, GIT_CONFIG_REASON, isReadGit, isReadOnlyTool, READ_ONLY_REASON, repoConfigRunsPrograms, refusalFor, readUsage, stubAnswer, sumByModel, type AskResult, type AskText } from './sideQuestions.ts';
 
 const dirs: string[] = [];
 const caches: CacheDatabase[] = [];
@@ -280,7 +280,8 @@ describe('read-only tools', () => {
     expect(await isReadOnlyTool('Bash', {}, null)).toBe(false);
   });
 
-  describe('in a repository', () => {
+  // Real repositories: seconds of git on a busy computer.
+  describe('in a repository', { timeout: 30_000 }, () => {
     // The user's own config stays out: a global file of the test's, and no system file.
     let global: string;
     beforeEach(() => {
@@ -321,6 +322,29 @@ describe('read-only tools', () => {
       expect(order).toEqual(['thread', 'answer']);
     });
 
+    it('shares a check for two seconds from its start, then checks again', async () => {
+      const dir = repo();
+      const at = Date.now();
+      const now = vi.spyOn(Date, 'now').mockReturnValue(at);
+      const first = repoConfigRunsPrograms(dir);
+      expect(repoConfigRunsPrograms(dir)).toBe(first);
+      await first;
+      now.mockReturnValue(at + 1_999);
+      expect(repoConfigRunsPrograms(dir)).toBe(first);
+      now.mockReturnValue(at + 2_000);
+      const second = repoConfigRunsPrograms(dir);
+      expect(second).not.toBe(first);
+      await second;
+      now.mockRestore();
+    });
+
+    it('refuses them when the whole check takes too long, however short each git call is', async () => {
+      const answer = reads('git status', repo());
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+      expect(await answer).toBe(false);
+      now.mockRestore();
+    });
+
     it('refuses them when the repository’s own config runs a program', async () => {
       expect(await reads('git diff', repo(['diff.external', 'touch pwned']))).toBe(false);
       const filtered = repo(['filter.x.clean', 'touch pwned']);
@@ -347,8 +371,7 @@ describe('read-only tools', () => {
       expect(await reads('git status', hooked)).toBe(false);
     });
 
-    // Real repositories with submodules: seconds of git on a busy computer.
-    describe('submodules', { timeout: 30_000 }, () => {
+    describe('submodules', () => {
       const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'protocol.file.allow=always', ...args], { cwd, stdio: 'ignore' });
       const committed = () => {
         const dir = repo();

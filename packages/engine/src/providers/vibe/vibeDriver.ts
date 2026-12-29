@@ -86,6 +86,7 @@ export function vibeModelOption(model: ModelConfigView): ModelOption {
   return { value: model.alias, displayName: model.displayName || model.alias, description: '', supportsEffort: efforts.length > 0, ...(efforts.length ? { efforts: efforts as Effort[] } : {}) };
 }
 
+const CLOSED = 'This Vibe session was closed';
 /** What a crash says on each session it took down. */
 const CRASHED = 'Vibe stopped. Send a message to continue the session.';
 /** Vibe's file tools a read-only session isn't offered (`write_file.py`, `edit.py` in Vibe 3.2.3's builtins), as `agentConfig.disabledTools`. */
@@ -498,8 +499,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           if (!config.readOnly) return report(state, error);
           const held = release;
           void checked.then(() => {
-            // `release` changes with a crash, which said its own error: an older state must not hide it.
-            if (closed || release === held) report(state, error);
+            // `release` changes with a crash, which said its own error: an older state must not hide it. A closed session says nothing more.
+            if (!closed && release === held) report(state, error);
           });
         },
         ...(config.readOnly
@@ -690,11 +691,17 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       };
       running.set(sessionId, session_);
 
+      /** Waits for the checks of the turn before: they must not stop what comes next. The session can close or crash meanwhile. */
+      const turnBeforeEnded = async () => {
+        await checked;
+        if (closed) throw new Error(CLOSED);
+        await ensureLoaded();
+      };
+
       const startTurn = async (input: ContentBlock[], clientId: string): Promise<VibeTurn> => {
         starting = true;
         try {
-          // A check of the turn before must not stop this one.
-          await checked;
+          await turnBeforeEnded();
           unasked = null;
           const { turn } = await conn.request('turn/start', { sessionId, message: input, clientUserMessageId: clientId });
           turnKnown(turn.id);
@@ -726,7 +733,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         },
         canSteer: () => !compacting,
         async send(text: string, attachments: readonly ImageAttachment[], steer?: boolean) {
-          if (closed) throw new Error('This Vibe session was closed');
+          if (closed) throw new Error(CLOSED);
           if (compacting) throw new Error(COMPACTING);
           await ensureLoaded();
           const instructions = compactInstructions(text);
@@ -735,8 +742,9 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
             // A summary is a turn's worth of waiting, so the session shows as running until it is done. The request
             // answers only once the summary is written: it gets longer than a request's 30 seconds, which would stop the process.
             compacting = true;
-            events.state('running');
             try {
+              await turnBeforeEnded();
+              events.state('running');
               await conn.request('session/compact', { sessionId, ...(instructions ? { extraInstructions: instructions } : {}) }, { timeoutMs: COMPACT_TIMEOUT_MS });
             } finally {
               compacting = false;

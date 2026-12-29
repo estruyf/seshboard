@@ -318,10 +318,9 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       const turn = connection.request<AcpPromptResponse>('session/prompt', { sessionId: id, prompt: [{ type: 'text', text }] }, { timeoutMs: null });
       settled = turn.then(() => {}, () => {});
       const finished = await Promise.race([turn, late]);
+      if (finished === 'late') stop('Antigravity took too long to answer');
       await guard.settled();
-      if (finished === 'late') {
-        stop('Antigravity took too long to answer');
-      } else if (abilities.turnUsage && !cancelled) {
+      if (finished !== 'late' && abilities.turnUsage && !cancelled) {
         const spent = agyTurnTokens(finished);
         if (spent) usage = [{ model: currentValue(obj(response).configOptions, 'model') ?? 'antigravity', tokens: spent }];
       }
@@ -560,6 +559,11 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         }
       };
 
+      /** The end of the last answered prompt: it is said once its unasked tools are judged. */
+      let ending: Promise<void> = Promise.resolve();
+      /** How often Stop was pressed: a message that still waits to go out is stopped too. */
+      let stops = 0;
+
       /** One prompt to the end of its turn: the session goes idle when the last prompt under way is answered. */
       const prompt = (blocks: AcpContentBlock[]) => {
         // A fire with no turn under way mustn't end this one with its error.
@@ -567,14 +571,12 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         inFlight++;
         turns++;
         const held = holding;
+        // A turn never ends well before its last unasked tool is judged. After a crash there is nothing to end: `crashed` did.
+        const end = (say: () => void) => void (ending = guard.settled().then(() => (holding === held ? say() : undefined)));
         connection
           .request<AcpPromptResponse>('session/prompt', { sessionId, prompt: blocks }, { timeoutMs: null })
-          // A turn never ends well before its last unasked tool is judged.
-          .finally(() => guard.settled())
           .then(
-            (answer) => {
-              // It crashed meanwhile, and said so (`crashed`).
-              if (holding !== held) return;
+            (answer) => end(() => {
               if (--inFlight > 0 || closed) return;
               live.turnEnded();
               const reason = obj(answer).stopReason;
@@ -584,8 +586,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
                 events.state('error', failed);
               } else if (reason === 'refusal') events.state('error', 'Antigravity refused to go on with this request.');
               else events.state('idle');
-            },
-            (error: unknown) => {
+            }),
+            (error: unknown) => end(() => {
               if (--inFlight > 0 || closed) return;
               dropAll();
               live.turnEnded();
@@ -608,7 +610,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
                 if (closed || turn !== turns || reset.resetsAt === null) return;
                 events.limit?.({ ...reset, message });
               });
-            },
+            }),
           );
       };
 
@@ -616,14 +618,18 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         sessionId,
         async send(text: string, attachments: readonly ImageAttachment[]) {
           if (closed) throw new Error('This Antigravity session was closed');
-          // A check from before this message must not stop its turn.
+          const stopped = stops;
+          // The turn before ends first, with its own checks: they must not stop this one.
           await guard.settled();
+          await ending;
+          if (closed) throw new Error('This Antigravity session was closed');
           await ensureLoaded();
           const blocks = acpPrompt(text, attachments, config.cwd);
           const n = live.prompted(blocks);
           events.state('running');
           // While a turn runs, Antigravity steers this one into it, and answers the one before at once.
           prompt(blocks);
+          if (stops !== stopped) connection.notify('session/cancel', { sessionId });
           return agyPromptId(sessionId, n);
         },
         async setMode(next: PermissionMode) {
@@ -636,6 +642,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           throw new Error(AGY_MCP_REFUSED);
         },
         async interrupt() {
+          stops++;
           dropAll();
           if (loaded && inFlight > 0) connection.notify('session/cancel', { sessionId });
         },
