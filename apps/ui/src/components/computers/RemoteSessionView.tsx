@@ -50,6 +50,7 @@ import { AskPanel } from '../ask/AskPanel.tsx';
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
 import { catchUpShow } from '../catchUp/catchUpModel.ts';
 import { turnKey, useCatchUp } from '../../state/catchUpStore.ts';
+import { nothingToCommit } from '../../state/remoteCommitsStore.ts';
 import { useChangesLayout } from '../changes/changesLayout.ts';
 import { ChangesPanel, type ChangesThere } from '../changes/ChangesPanel.tsx';
 import { submitReviewThere } from '../changes/submitReview.ts';
@@ -504,6 +505,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       callComputer(client, id, 'changes.get', { sessionId: session.id }),
       (result) => {
         stages.listed();
+        if (!result.error && result.files.length === 0) nothingToCommit(rowId);
         setChanges({ root: '', baseBranch: null, base: 'uncommitted', ...result, files: result.files.map((f) => ({ ...f, staged: f.staged ?? false })) });
       },
       // The list stays when it can't be read again, with a comment you are writing in it.
@@ -552,7 +554,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     stage: (paths, staged) => stages.stage(callComputer(client, id, 'changes.stage', { sessionId: session.id, paths, staged })),
     revert: (files) => callComputer(client, id, 'changes.revert', { sessionId: session.id, files: files.map(({ path, additions, deletions, stamp }) => ({ path, additions, deletions, ...(stamp ? { stamp } : {}) })) }),
     submit: session.readOnly ? null : () => submitReviewThere(rowId, draftKey, changes?.folder),
-    footer: <RemoteCommitForm computer={computer} files={changes?.files ?? []} onCommit={commitThere} />,
+    footer: <RemoteCommitForm sessionId={rowId} computer={computer} files={changes?.files ?? []} onCommit={commitThere} />,
   };
   const changesExpanded = useChangesLayout((s) => s.expanded);
   // While the terminal fills the view, a panel would open out of sight.

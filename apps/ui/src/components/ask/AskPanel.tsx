@@ -5,6 +5,7 @@ import { MAX_SIDE_QUESTION_LENGTH, skimMarks } from '@seshboard/protocol/client'
 import { agoText } from '../../lib/format.ts';
 import { currentThread, lastQuestion, threadRows, type AskEntry, type SessionAsk } from '../../state/ask.ts';
 import { useAsk } from '../../state/askStore.ts';
+import { usePanelDraft, usePanelDrafts } from '../../state/panelDraftsStore.ts';
 import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import { Markdown, StreamingMarkdown } from '../transcript/Markdown.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -53,7 +54,8 @@ export function AskPanel(props: AskPanelProps) {
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [text, setText] = useState('');
+  // Kept when the panel closes, as is the note's and the commit message's.
+  const [text, setText] = usePanelDraft(sessionId, 'ask');
   const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const menu = useMenu();
@@ -64,15 +66,15 @@ export function AskPanel(props: AskPanelProps) {
   const focus = useAsk((s) => (s.focus?.sessionId === sessionId ? s.focus.nonce : 0));
   useEffect(() => {
     if (!focus) return;
-    // Ask about this (from reading mode) starts the field with the selection quoted, the caret under it.
+    // Ask about this (from reading mode) puts the selection quoted in the field, under what you typed, and the caret under it.
     const prefill = useAsk.getState().focus?.prefill;
     useAsk.setState({ focus: null });
-    if (prefill) setText(prefill);
+    if (prefill) setText(text.trim() ? `${text.trimEnd()}\n\n${prefill}` : prefill);
     requestAnimationFrame(() => {
       const field = fieldRef.current;
       if (!field) return;
       field.focus();
-      if (prefill) field.setSelectionRange(prefill.length, prefill.length);
+      if (prefill) field.setSelectionRange(field.value.length, field.value.length);
     });
   }, [focus]);
 
@@ -102,7 +104,7 @@ export function AskPanel(props: AskPanelProps) {
     setNotice(null);
     try {
       await props.onAsk(trimmed);
-      setText((current) => (current === question ? '' : current));
+      usePanelDrafts.getState().clear(sessionId, 'ask', question);
     } catch (error) {
       setNotice(`Not asked: ${error instanceof Error ? error.message : String(error)}`);
     } finally {

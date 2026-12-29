@@ -139,7 +139,7 @@ export function toggleAskPanel(client: Client | null, sessionId: string, othersO
   else void openAsk(client, sessionId);
 }
 
-/** Puts the caret in the panel's field; `prefill` starts the field with that text (a quote), the caret at its end. */
+/** Puts the caret in the panel's field; `prefill` (a quote) goes in it, under what you typed, the caret at its end. */
 export const focusAsk = (sessionId: string, prefill?: string) => useAsk.setState((s) => ({ focus: { sessionId, nonce: (s.focus?.nonce ?? 0) + 1, ...(prefill ? { prefill } : {}) } }));
 export const closeAsk = (sessionId: string) => update(sessionId, closed);
 /** Whether a session's Ask panel is open (Toggle changes asks, from outside the session view). */

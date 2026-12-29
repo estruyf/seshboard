@@ -1,29 +1,19 @@
 import { GitCommitHorizontal } from 'lucide-react';
-import { useState } from 'react';
 import type { ChangedFile, Computer } from '@seshboard/protocol/client';
 import { modKey } from '../../lib/shortcuts.ts';
+import { usePanelDraft } from '../../state/panelDraftsStore.ts';
+import { runRemoteCommit, useRemoteCommit } from '../../state/remoteCommitsStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { commitNote, whyNoEdits } from './changesThere.ts';
 
 /** Commit at the bottom of a remote session's Changes: a message, and what the hooks said when it fails. `onCommit` rejects with that. */
-export function RemoteCommitForm({ computer, files, onCommit }: { computer: Computer; files: ChangedFile[]; onCommit(message: string): Promise<void> }) {
+export function RemoteCommitForm({ sessionId, computer, files, onCommit }: { sessionId: string; computer: Computer; files: ChangedFile[]; onCommit(message: string): Promise<void> }) {
   const connected = computer.state === 'connected';
-  const [message, setMessage] = useState('');
-  const [committing, setCommitting] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [message, setMessage] = usePanelDraft(sessionId, 'commit');
+  const { committing, failed } = useRemoteCommit(sessionId);
 
-  const commit = async () => {
-    if (committing || !message.trim() || !connected || files.length === 0) return;
-    setCommitting(true);
-    setFailed(null);
-    try {
-      await onCommit(message.trim());
-      setMessage('');
-    } catch (e) {
-      setFailed((e as Error).message);
-    } finally {
-      setCommitting(false);
-    }
+  const commit = () => {
+    if (message.trim() && connected && files.length > 0) void runRemoteCommit(sessionId, message, onCommit);
   };
 
   return (
@@ -31,7 +21,7 @@ export function RemoteCommitForm({ computer, files, onCommit }: { computer: Comp
       className="grid shrink-0 gap-2 p-3"
       onSubmit={(event) => {
         event.preventDefault();
-        void commit();
+        commit();
       }}
       data-remote-commit-form
     >
@@ -41,7 +31,7 @@ export function RemoteCommitForm({ computer, files, onCommit }: { computer: Comp
         onKeyDown={(event) => {
           if (event.key === 'Enter' && modKey(event)) {
             event.preventDefault();
-            void commit();
+            commit();
           }
         }}
         rows={2}

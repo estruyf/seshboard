@@ -1,8 +1,9 @@
 import { NotebookPen, X } from 'lucide-react';
 import { PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
-import { useEffect, useId, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { cleanNote, SESSION_NOTE_MAX } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
+import { usePanelDraft } from '../../state/panelDraftsStore.ts';
 import { saveNote } from '../../state/sessionNotes.ts';
 import { ASK_MAX_SHARE, ASK_MIN_WIDTH, askWidthForKey } from '../ask/askWidth.ts';
 import { Button } from '../ui/Button.tsx';
@@ -27,12 +28,12 @@ interface NotePanelProps {
 export function NotePanel({ sessionId, note, width, onWidth, full = false, onFull, onClose }: NotePanelProps) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
-  const [value, setValue] = useState(note ?? '');
+  // A note saved elsewhere (N on the row, catch-up's Use as note) shows here too, over what you were typing.
+  const [value, setValue] = usePanelDraft(sessionId, 'note', note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
-  // A note saved elsewhere (N on the row, catch-up's Use as note) shows here too.
-  useEffect(() => setValue(note ?? ''), [note]);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
   const changed = cleanNote(value) !== note;
 
   const save = async (text: string | null) => {
@@ -46,6 +47,13 @@ export function NotePanel({ sessionId, note, width, onWidth, full = false, onFul
     } finally {
       setBusy(false);
     }
+  };
+
+  const discard = () => {
+    setValue(note ?? '');
+    setError(null);
+    // The button goes: the keys stay in the panel.
+    fieldRef.current?.focus();
   };
 
   const onPanelKey = (event: KeyboardEvent<HTMLElement>) => {
@@ -118,6 +126,7 @@ export function NotePanel({ sessionId, note, width, onWidth, full = false, onFul
           Note
         </label>
         <textarea
+          ref={fieldRef}
           id={`${id}-note`}
           value={value}
           rows={4}
@@ -132,6 +141,7 @@ export function NotePanel({ sessionId, note, width, onWidth, full = false, onFul
         />
         <p className="text-meta text-muted">
           {value.length} / {SESSION_NOTE_MAX}
+          {changed && <span data-note-panel-unsaved> · Not saved</span>}
         </p>
         {error && (
           <p id={`${id}-error`} role="alert" className="text-meta text-error">
@@ -142,6 +152,11 @@ export function NotePanel({ sessionId, note, width, onWidth, full = false, onFul
           {note && (
             <Button size="sm" className="mr-auto" disabled={busy} onClick={() => void save(null)} data-note-panel-clear>
               Clear
+            </Button>
+          )}
+          {changed && (
+            <Button size="sm" disabled={busy} onClick={discard} data-note-panel-discard>
+              Discard
             </Button>
           )}
           <Button type="submit" variant="primary" size="sm" kbd="↵" disabled={busy || !changed} aria-busy={busy || undefined} data-note-panel-save>
