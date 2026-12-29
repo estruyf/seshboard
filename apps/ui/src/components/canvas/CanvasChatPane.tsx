@@ -12,6 +12,7 @@ import { newDraftKey } from '../../state/drafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { passFocusGate } from '../../state/focusGate.ts';
 import { useHosts } from '../../state/hostsStore.ts';
+import { usePopouts } from '../../state/popoutsStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -216,13 +217,27 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
   );
 }
 
+/** A session in the pane. One in a window of its own is open there only, so the pane says so until that window closes. */
+function PaneSession({ sessionId }: { sessionId: string }) {
+  const ownWindow = usePopouts((s) => s.ids.has(sessionId));
+  if (!ownWindow) return <TranscriptView key={sessionId} sessionId={sessionId} embedded />;
+  return (
+    <div className="m-auto grid justify-items-center gap-3 p-6 text-center text-ui text-muted" data-canvas-chat-own-window>
+      <p>This session is open in its own window.</p>
+      <Button size="md" onClick={() => window.seshboard?.showSession(sessionId)}>
+        Show window
+      </Button>
+    </div>
+  );
+}
+
 /** A companion's chat in the pane: its session, or a button that starts it when it has none yet. */
 function CompanionChat({ companion }: { companion: NamedCompanion }) {
   const starting = useCompanions((s) => s.starting.has(companion.id));
   if (companion.sessionId) {
     return (
       <div className="flex min-h-0 flex-1 flex-col" data-canvas-chat-session-id={companion.sessionId} data-canvas-chat-companion={companion.name}>
-        <TranscriptView key={companion.sessionId} sessionId={companion.sessionId} embedded />
+        <PaneSession sessionId={companion.sessionId} />
       </div>
     );
   }
@@ -335,7 +350,7 @@ export function CanvasChatPane({ canvas, project, choices, companions = [], onPr
         <CanvasStartBox key={`${canvas.id}\n${project}`} canvas={canvas} project={project} onStarted={remember} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col" data-canvas-chat-session-id={shown}>
-          <TranscriptView key={shown} sessionId={shown} embedded />
+          <PaneSession sessionId={shown} />
         </div>
       )}
     </aside>
