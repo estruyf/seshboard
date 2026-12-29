@@ -3520,7 +3520,7 @@ async function terminalLinkMenu(win: BrowserWindow, marker: string, at: { x: num
     press('middle');
     press('right');
     if (!(await waitInPage(win, `!!${menuItem('copy-link')}`, 3_000))) return 'failed: a right-click on a link has no Copy link';
-    if (!(await js(`!!${menuItem('open-link')} && !!${menuItem('open-link-system')}`))) return 'failed: the menu on a link has no Open link or Open in the system browser';
+    if (!(await js(`!!${menuItem('open-link')} && !!${menuItem('open-link-system')}`))) return 'failed: the menu on a link has no Open link or Open in default browser';
     await shot(win, 'terminal-link-menu.png');
     await settle(win);
     const away = await wentOff();
@@ -3630,7 +3630,7 @@ async function runTerminalStep(win: BrowserWindow): Promise<string> {
 }
 /**
  * A session in its own window is the whole session: the header has the panel buttons (and Move back to main
- * window and Close window in place of Open in new window and Close session), Ask opens as a panel next to the
+ * window and Close window in place of Pop out session and Close session), Ask opens as a panel next to the
  * conversation, the terminal's key shows and hides the terminal panel there, and at the smallest size a panel
  * doesn't push anything out of the window. The palette key opens the command palette in the pop-out, with the session's
  * commands (Toggle agents opens its panel there) and none of the panes', the sidebar's or Home's, and its Go to session…
@@ -3658,7 +3658,7 @@ async function runPopoutStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `!(${mainHas('[data-ask-panel]')})`, 3_000))) return 'failed: Ask did not close in the main window';
   await js(`${mainView}.querySelector('[data-toggle-ask]').click()`);
   if (!(await waitInPage(win, mainHas('[data-ask-panel]'), 5_000))) return 'failed: Ask did not open in the main window';
-  if (!(await js(`!!${mainView}.querySelector('[data-open-in-new-window]')`))) return 'failed: the main window has no Open in new window button';
+  if (!(await js(`!!${mainView}.querySelector('[data-open-in-new-window]')`))) return 'failed: the main window has no Pop out session button';
   await js(`${mainView}.querySelector('[data-open-in-new-window]').click()`);
   let pop: BrowserWindow | undefined;
   try {
@@ -11302,6 +11302,8 @@ async function runStartFromSelectionStep(win: BrowserWindow): Promise<string> {
     if (!(await until(() => created().length > before, 8_000))) return 'Start did not create a session';
     const made = created().at(-1)!;
     started = made.sessionId;
+    // The engine logs it before the UI hears of it: cleaned up sooner, the UI opens the closed session after all, over the one the next steps need.
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${started}"]')`, 10_000))) return 'the new session did not open';
     if (made.parentSessionId !== parentId) return `the new session did not go under the session (${String(made.parentSessionId)})`;
     if (!made.prompt.includes(selected.slice(0, 40))) return 'the new session did not get the selected text';
     if (!made.prompt.includes(parentId)) return 'the new session did not get a link to the session';

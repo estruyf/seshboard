@@ -7,7 +7,7 @@ const SESSION_KEYS: readonly SessionKey[] = ['terminal.maximize', 'terminal.togg
 
 /**
  * Which of those a key press is, or null. In a pop-out the session is already in a window of its own, so
- * "Open in new window" means nothing there and is left alone.
+ * "Pop out session" means nothing there and is left alone.
  */
 export function sessionKey(event: Parameters<typeof matches>[0], inPopout: boolean): SessionKey | null {
   for (const id of SESSION_KEYS) {

@@ -1,4 +1,4 @@
-import { AppWindow, Globe, X } from 'lucide-react';
+import { Globe, PictureInPicture2, X } from 'lucide-react';
 import { type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { shortUrl } from '@seshboard/protocol/client';
 import { popOutBrowser } from '../../state/browserWindow.ts';
@@ -118,9 +118,9 @@ export function WebPreviewPanel({ sessionId, web, offers, width, onWidth, tabs }
                 variant="quiet"
                 size="sm"
                 iconOnly
-                icon={<AppWindow size={14} aria-hidden />}
-                aria-label="Open browser in new window"
-                data-tooltip="Open in new window"
+                icon={<PictureInPicture2 size={14} aria-hidden />}
+                aria-label="Pop out browser"
+                data-tooltip="Pop out browser"
                 data-browser-pop-out=""
                 onClick={() => popOutBrowser(sessionId)}
                 className={NARROW_HIDDEN}

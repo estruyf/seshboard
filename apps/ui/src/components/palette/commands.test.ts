@@ -533,6 +533,13 @@ describe('arrangeCommands', () => {
     expect(byKeyword!.items[0]!.indices).toEqual([]);
     expect(arrangeCommands(visibleCommands(ctx), ctx, [], 'zzzz')).toEqual([]);
   });
+
+  it('still finds a renamed command by its old name', () => {
+    const found = (query: string) => arrangeCommands(COMMANDS, inSession(), [], query).flatMap((s) => s.items.map((i) => i.command.id));
+    expect(found('open browser in new window')).toContain('open-browser-in-new-window');
+    expect(found('open in new window')).toEqual(expect.arrayContaining(['open-in-new-window', 'open-browser-in-new-window']));
+    expect(found('open page in browser')).toContain('browser-open-external');
+  });
 });
 
 describe('themes', () => {

@@ -466,7 +466,7 @@ export function XTerm({ id, sessionId, active, exited, onClose, there, onNotSent
             { label: 'Open link', icon: <Globe size={14} />, onSelect: () => openLink(link, false), data: { 'data-terminal-open-link': true } },
             { label: 'Copy link', icon: <Link size={14} />, onSelect: () => copy(link.address), data: { 'data-terminal-copy-link': true } },
             ...(inAppAddress(link.address, browserEnabled)
-              ? [{ label: 'Open in the system browser', icon: <ExternalLink size={14} />, onSelect: () => openLink(link, true), data: { 'data-terminal-open-link-system': true } }]
+              ? [{ label: 'Open in default browser', icon: <ExternalLink size={14} />, onSelect: () => openLink(link, true), data: { 'data-terminal-open-link-system': true } }]
               : []),
             'separator',
           ] satisfies MenuEntry[])

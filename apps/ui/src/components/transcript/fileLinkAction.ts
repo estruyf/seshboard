@@ -85,7 +85,7 @@ export function fileLinkMenu(names: FileLinkNames, { fileManagerAvailable = true
   return [
     ...(previewable ? [{ id: 'preview' as const, label: 'Open in Seshboard' }] : []),
     ...(page && browser ? [{ id: 'browser' as const, label: 'Open in Seshboard browser' }] : []),
-    ...(page ? [{ id: 'system-browser' as const, label: 'Open in browser' }] : []),
+    ...(page ? [{ id: 'system-browser' as const, label: 'Open in default browser' }] : []),
     ...(fileManagerAvailable ? [{ id: 'show' as const, label: `Show in ${names.fileManager}` }] : []),
     { id: 'editor', label: `Open in ${editorName(names)}` },
     { id: 'copy', label: 'Copy path' },

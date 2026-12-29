@@ -1,4 +1,4 @@
-import { AppWindow, Archive, Check, Clock, Ellipsis, GitBranch, Globe, SquareTerminal, Bell, CircleDashed, Inbox, ListEnd, NotebookPen, ListTree, PencilLine, Pin, PinOff, Repeat, RotateCcw, Search, Settings, Trash2, TriangleAlert, UserRound, Zap } from 'lucide-react';
+import { Archive, Check, Clock, Ellipsis, GitBranch, Globe, SquareTerminal, Bell, CircleDashed, Inbox, ListEnd, NotebookPen, ListTree, PencilLine, PictureInPicture2, Pin, PinOff, Repeat, RotateCcw, Search, Settings, Trash2, TriangleAlert, UserRound, Zap } from 'lucide-react';
 import { RowHighlights } from '../highlights/RowHighlights.tsx';
 import { CanvasList } from '../canvas/CanvasList.tsx';
 import type { SidebarSort, SidebarStyle } from '@seshboard/protocol/bridge';
@@ -558,7 +558,7 @@ export const SessionRow = memo(function SessionRow({
   );
   // Open in a window of its own: a click brings that window to the front.
   const ownWindow = usePopouts((s) => s.ids.has(data.id));
-  const windowMark = ownWindow && <AppWindow size={11} className="shrink-0 text-faint" aria-hidden data-row-own-window />;
+  const windowMark = ownWindow && <PictureInPicture2 size={11} className="shrink-0 text-faint" aria-hidden data-row-own-window />;
   // Files changed outside the plan: worth a look before anything else is done with it.
   const warning = outside && (
     <span className="flex shrink-0 text-caution" data-tooltip="Files outside the plan" aria-label="Files outside the plan" role="img" data-row-outside>

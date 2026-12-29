@@ -21,7 +21,7 @@ describe('sessionKey', () => {
     }
   });
 
-  it('leaves Open in new window to the main window', () => {
+  it('leaves Pop out session to the main window', () => {
     expect(sessionKey(pressOf('session.new-window'), false)).toBe('session.new-window');
     expect(sessionKey(pressOf('session.new-window'), true)).toBeNull();
   });

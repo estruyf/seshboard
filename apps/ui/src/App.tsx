@@ -224,7 +224,7 @@ function useShortcuts() {
   }, []);
   // The palette and the shortcuts sheet open in whichever window the key is pressed in (`useOverlayShortcuts`).
   useOverlayShortcuts();
-  // The terminal, Open in editor and Open in new window: shared with the pop-out (`useSessionShortcuts`).
+  // The terminal, Open in editor and Pop out session: shared with the pop-out (`useSessionShortcuts`).
   useSessionShortcuts(() => {
     const { view, selectedId } = useSessions.getState();
     return { terminalOwner: currentTerminalOwner(), sessionId: view === 'session' ? localSessionId(selectedId) : null, readId: view === 'session' ? selectedId : null };

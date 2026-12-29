@@ -73,7 +73,7 @@ export function MoreMenu({
   provider?: ProviderMenu | null;
   /** Another provider's session Seshboard can't run (no driver): Start after and Link would queue or message on Claude Code, so they stay out. */
   readOnly?: boolean;
-  /** Minimal mode: the header's other buttons, first in the menu (Open in new window). */
+  /** Minimal mode: the header's other buttons, first in the menu (Pop out session). */
   extra?: MenuEntry[];
 }) {
   const menu = useMenu();
