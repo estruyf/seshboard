@@ -3,8 +3,8 @@ import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { CalendarClock, ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { newSessionHistory } from '../composer/promptHistory.ts';
-import { AUTO_MODEL, menuChoices, describe as describeRule, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
-import { useProvider, useProviderReadiness, useProviders } from '../../state/providersStore.ts';
+import { AUTO_MODEL, describe as describeRule, notWithYet, remoteOnlyBranches, projectOf, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
+import { useProviders } from '../../state/providersStore.ts';
 import { ProviderUsage } from '../providers/ProviderUsage.tsx';
 import { hasPlanUsage } from '../providers/quotaText.ts';
 import { startAfterProfile } from '../providers/startable.ts';
@@ -100,9 +100,9 @@ import { addOrSelect } from './pathInput.ts';
 import { branchLabel, branchNote } from './trayLabels.ts';
 import { baseChoices } from './worktreeBases.ts';
 import { branchBlocked, checkoutBranchFor, ELSEWHERE_NOTE, shouldPrewarm, startNewSession } from './startSession.ts';
-import { carriedPicks, DEFAULTS_KEY, globalChoices, INITIAL_CHOICES, LAST_MODE_KEY, layeredDefaults, linkStartingChoices, losesModel, newSessionChoices, providerStart, readGlobals, readLastMode, sameDefaults, toProjectDefaults, type Choices } from './choices.ts';
+import { NO_PICKS, useProviderChoices } from './useProviderChoices.ts';
+import { carriedPicks, DEFAULTS_KEY, globalChoices, INITIAL_CHOICES, LAST_MODE_KEY, layeredDefaults, linkStartingChoices, losesModel, newSessionChoices, readGlobals, readLastMode, sameDefaults, toProjectDefaults, type Choices } from './choices.ts';
 import { INITIAL_QUESTION_CHOICES, isQuestionsFolder, QUESTION_DEFAULTS_KEY, QUESTION_LABEL, questionPatch, questionStartingChoices, readQuestionChoices, sessionOptions, type QuestionChoices } from '../../lib/questions.ts';
-import type { BlockedReason } from '@seshboard/protocol/bridge';
 import { BlockedError } from '../blocked/BlockedFix.tsx';
 import { canMatchProfile, openSyncProfiles, useMissingProfile } from '../sync/MissingProfile.tsx';
 
@@ -191,27 +191,6 @@ function LocalNewSession() {
    * draft loading after it doesn't undo it, until another profile is picked.
    */
   const pinnedProfile = useRef<string | null>(null);
-  // A provider profile's (GitHub Copilot's) own model and mode, picked here for this session. Null until picked: the
-  // project's and profile's defaults then decide ('' is the provider's own default model).
-  const [providerModel, setProviderModel] = useState<string | null>(null);
-  /** The effort for the provider's model, when it takes one ('' is the model's own). */
-  const [providerEffort, setProviderEffort] = useState<Effort | '' | null>(null);
-  const [providerMode, setProviderMode] = useState<PermissionMode | null>(null);
-  /**
-   * A queued item or a schedule opened here: its model, effort and mode for another provider's chips too. Which set
-   * applies follows its profile.
-   */
-  const restoreProviderChoices = (draft: { model?: string | null; effort?: Effort | null; permissionMode?: PermissionMode | null }) => {
-    setProviderModel(draft.model ?? '');
-    setProviderEffort(draft.effort ?? '');
-    setProviderMode(draft.permissionMode ?? null);
-  };
-  /** Back to the defaults for another provider's model, effort and mode. */
-  const forgetProviderChoices = () => {
-    setProviderModel(null);
-    setProviderEffort(null);
-    setProviderMode(null);
-  };
   /** Run as (#179): the pipeline Start runs with the prompt as its task, or null for one session. Kept with the draft. */
   const [runAsId, setRunAsId] = useState<string | null>(null);
   /** Run as › Orchestrator (docs/orchestrator.md): Start makes the session the project's orchestrator. */
@@ -339,47 +318,29 @@ function LocalNewSession() {
   const profileId = (profileOverride && profiles.some((p) => p.id === profileOverride) ? profileOverride : null) ?? projectProfile ?? defaultProfile;
   // A queued prompt, schedule or draft can name a profile that isn't here: nothing starts with another one until you pick it.
   const missingProfile = useMissingProfile(profileOverride);
+  /** The project's defaults, then the profile's: picking another profile brings its defaults, until the user changes something. */
+  const sessionDefaults = layeredDefaults(isProject ? project!.defaults : null, profiles.find((p) => p.id === profileId)?.defaults);
   // Who runs the session follows from its profile: Claude Code, or another provider's (GitHub Copilot) with its own login.
-  const chosenProvider = profiles.find((p) => p.id === profileId)?.provider ?? 'claude';
-  const runWith: OptionalProvider | null = chosenProvider === 'claude' ? null : chosenProvider;
+  const provider = useProviderChoices({ profileId, defaults: sessionDefaults, mode: d.permissionMode });
+  const { chosenProvider, runWith, agent, info: runWithInfo, readiness, model: runWithModel, effort: providerEffortShown, permissionMode: runWithMode, blocked: providerBlocked, checking: providerChecking, signInTo } = provider;
+  const { model: providerModel, effort: providerEffort } = provider.picks;
+  /**
+   * A queued item or a schedule opened here: its model, effort and mode for another provider's chips too. Which set
+   * applies follows its profile.
+   */
+  const restoreProviderChoices = (draft: { model?: string | null; effort?: Effort | null; permissionMode?: PermissionMode | null }) =>
+    provider.setPicks({ model: draft.model ?? '', effort: draft.effort ?? '', permissionMode: draft.permissionMode ?? null });
+  /** Back to the defaults for another provider's model, effort and mode. */
+  const forgetProviderChoices = () => provider.setPicks(NO_PICKS);
   // The plan usage on the tray, in one line for its folded chip's menu (Claude Code's profiles only).
   const planUsage = hasPlanUsage(runWith ?? 'claude');
   const usageLines = useUsageLines(planUsage ? profileId : null, planUsage);
-  const runWithInfo = useProvider(runWith);
-  const readiness = useProviderReadiness(runWith ? profileId : null);
-  /** The project's defaults, then the profile's: picking another profile brings its defaults, until the user changes something. */
-  const sessionDefaults = layeredDefaults(isProject ? project!.defaults : null, profiles.find((p) => p.id === profileId)?.defaults);
-  /** The provider's own modes (Copilot's). */
-  const runWithModes = runWithInfo?.modes ?? [];
-  /** The provider's model, effort and mode: the ones picked, else the defaults, with the mode New session starts in. */
-  const providerChoices = providerStart(
-    { model: providerModel, effort: providerEffort, permissionMode: providerMode },
-    sessionDefaults,
-    d.permissionMode,
-    { models: readiness?.models ?? [], modes: runWithModes, effort: runWithInfo?.supports.includes('effort') ?? false },
-  );
-  const runWithModel = providerChoices.model;
-  const runWithMode = providerChoices.permissionMode;
-  const providerEffortShown = providerChoices.effort;
-  /** The provider's model, when it takes an effort and its provider has the setting (its Auto never does). */
-  const providerEffortModel = runWithModel && runWithInfo?.supports.includes('effort') ? readiness?.models.find((m) => m.value === runWithModel && m.supportsEffort) : undefined;
-  /** Who works in the folder, in the copy around the box. */
-  const agent = runWith ? PROVIDER_SHORT_NAMES[runWith] : 'Claude';
   const catalog = useProviders((s) => s.providers);
-  /** Why the provider can't start a session here: its own sign-in or install message, or that it is still being asked. */
   /** Another provider doesn't have this one of Claude Code's features yet (a worktree, a branch, a pipeline). */
   const lacks = (feature: ProviderFeature) => runWith !== null && !(runWithInfo?.supports.includes(feature) ?? false);
   const noWorktree = lacks('worktree');
   const noBranch = lacks('branch');
   const noPipeline = lacks('pipeline');
-  const providerBlocked = runWith && readiness ? (readiness.error ?? readiness.status?.problem ?? (readiness.status ? null : `Checking ${PROVIDER_NAMES[runWith]}…`)) : null;
-  /** It hasn't said yet whether it can start one here, and with which models. */
-  const providerChecking = runWith !== null && readiness !== null && !readiness.status && !readiness.error;
-  /** Only its login is missing: Sign in shows under the box, which opens once it is done. */
-  const signInTo = useMemo<BlockedReason | null>(
-    () => (runWith && profileId && readiness?.status?.needsSignIn ? { code: 'sign-in', about: { profile: profileId, agent: PROVIDER_NAMES[runWith] } } : null),
-    [runWith, profileId, readiness?.status?.needsSignIn],
-  );
   const defaultsKey = JSON.stringify(sessionDefaults);
   /** What a session here starts from: a quick question's own choices, else the project's and profile's defaults, with the mode Settings says (a link's never skips permission prompts). */
   const firstChoices = (): Choices =>
@@ -719,6 +680,7 @@ function LocalNewSession() {
     setAddAsProject(true);
     setProfileOverride(item.profileId);
     setCwd(item.root);
+    provider.setPicks(item.provider);
     setD({ ...item.choices, workspace: item.worktree ? 'worktree' : 'current' });
     setRestored(null);
     setPreset({ text: item.prompt, attachments: item.attachments, seq: ++presets.current });
@@ -1382,31 +1344,16 @@ function LocalNewSession() {
         onChange: pickProfile,
         labelFor: (p) => `${p.name}${p.id === (projectProfile ?? defaultProfile) ? (projectProfile ? ' (project)' : ' (default)') : ''}`,
       }}
-      model={
-        runWith
-          ? {
-              value: runWithModel,
-              label: runWithModel ? (readiness?.models.find((m) => m.value === runWithModel)?.displayName ?? runWithModel) : 'Default model',
-              // Another model starts on its own effort.
-              onChange: (model) => (pickForProvider(), setProviderModel(model), setProviderEffort('')),
-              choices: [{ value: '', label: 'Default model', description: `What ${PROVIDER_NAMES[runWith]} picks` }, ...menuChoices(readiness?.models ?? [], runWithModel).map((m) => ({ value: m.value, label: m.displayName }))],
-            }
-          : {
-              value: shownModel,
-              label: modelLabel(models, shownModel),
-              onChange: (model) => update({ model }),
-              choices: modelChoices(models, autoModel, <AutoWand />),
-            }
-      }
-      effort={
-        runWith
-          ? providerEffortModel
-            ? { value: providerEffortShown, onChange: (effort) => (pickForProvider(), setProviderEffort(effort)), ...(providerEffortModel.efforts ? { levels: providerEffortModel.efforts } : {}), defaultDescription: 'The model’s own level' }
-            : null
-          : { value: d.effort, onChange: (effort) => update({ effort }) }
-      }
+      model={{
+        value: shownModel,
+        label: modelLabel(models, shownModel),
+        onChange: (model) => update({ model }),
+        choices: modelChoices(models, autoModel, <AutoWand />),
+      }}
+      effort={{ value: d.effort, onChange: (effort) => update({ effort }) }}
       fast={fastOffered ? { face: fastModeFace({ fastMode: fastStart ? 'on' : 'off', contextTokens: null }), onToggle: setFastStart } : null}
-      mode={runWith ? (runWithModes.length ? { value: runWithMode, onChange: (mode) => (pickForProvider(), setProviderMode(mode)), choices: runWithModes } : null) : { value: d.permissionMode, onChange: (permissionMode) => update({ permissionMode }) }}
+      mode={{ value: d.permissionMode, onChange: (permissionMode) => update({ permissionMode }) }}
+      {...provider.chips(pickForProvider)}
       pipeline={runAs && !noPipeline ? boxChoiceUse(runAs) : null}
     />
   );

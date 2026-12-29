@@ -4475,6 +4475,33 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `${box}.value === ''`, 2_000))) return `the box didn't empty again (${JSON.stringify(await js(`${box}.value`))})`;
     if (!laterOffered) return "Start's menu with Copilot doesn't offer Add to queue, Schedule… and Start when…";
 
+    // The palette's prompt step for the same project: Copilot's models there too, and ⌘E takes what was picked along to
+    // New session. Nothing is started or queued.
+    const inPalette = "document.querySelector('[data-command-palette]')";
+    const copilotRoot = String(await js(folderOf));
+    if (!(await openPalette(win, 'K', ['meta'], 'commands'))) return 'the palette did not open for New session…';
+    await setFieldValue(win, '[data-palette-input]', 'new session');
+    if (!(await waitInPage(win, `${inPalette}?.querySelector('[data-palette-command]')?.dataset.paletteCommand === 'new-session'`, 2_000))) return '"new session" did not rank New session… first';
+    pressKey(win, 'Return');
+    const paletteProject = `${inPalette}?.querySelector(${JSON.stringify(`[data-palette-project=${JSON.stringify(copilotRoot)}]`)})`;
+    if (!(await waitInPage(win, `!!${paletteProject}`, 3_000))) return 'the palette does not list the Copilot project';
+    await js(`${paletteProject}.click()`);
+    if (!(await waitInPage(win, `${inPalette}?.querySelector('[data-palette-prompt]')?.placeholder === 'What should Copilot work on?' && !!${inPalette}.querySelector('[data-model-chip="gpt-5"]') && !${inPalette}.querySelector('[data-palette-effort-select]')`, 5_000))) {
+      const seen = String(await js(`JSON.stringify([${inPalette}?.querySelector('[data-palette-prompt]')?.placeholder, ${inPalette}?.querySelector('[data-model-chip]')?.dataset.modelChip])`));
+      return (await closePalette(win), `the palette's prompt step isn't Copilot's (${seen})`);
+    }
+    await js(`${inPalette}.querySelector('[data-palette-model-select]').click()`);
+    if (!(await waitInPage(win, "!!document.querySelector('[data-menu=\"palette-model\"] [data-choice=\"\"]')", 3_000))) return (await closePalette(win), "the palette's model menu has no Default model for Copilot");
+    await js("document.querySelector('[data-menu=\"palette-model\"] [data-choice=\"\"]').click()");
+    await setFieldValue(win, '[data-palette-prompt]', 'Smoke: from the palette for Copilot');
+    await js("document.querySelector('[data-palette-prompt]').focus()");
+    pressKey(win, 'E', [MOD_MODIFIER]);
+    if (!(await waitInPage(win, `!${inPalette} && ${box}?.value === 'Smoke: from the palette for Copilot' && !!document.querySelector('${nsv} [data-model-chip="default"]') && !!document.querySelector('${nsv} [data-chip-provider="copilot"]')`, 5_000))) {
+      return `⌘E did not take Copilot's Default model and the prompt to New session (${String(await js(`JSON.stringify([${box}?.value, document.querySelector('${nsv} [data-model-chip]')?.dataset.modelChip])`))})`;
+    }
+    await setFieldValue(win, `${nsv} [data-composer]`, '');
+    if (!(await waitInPage(win, `${box}.value === ''`, 2_000))) return "the box didn't empty again after the palette";
+
     // Its session: a mark in the sidebar, a box for Copilot, and a ⋯ menu of what works for it.
     await showSessionsList(win);
     if (!(await waitInPage(win, `!!${markedRow}`, 15_000))) return 'no Copilot session showed in the sidebar after adding the profile';
