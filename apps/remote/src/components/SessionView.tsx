@@ -1166,8 +1166,8 @@ function Transcript({
   const last = messages.at(-1)?.uuid;
   /**
    * Keeps the end in view while you follow it, not when you just scrolled up (`scrolledUp`). Also when a visual or an image
-   * grows (`VisualResizedContext`), before the observer below reads where you are. A swipe on a message
-   * holds it off, and calls it once it ends.
+   * grows (`VisualResizedContext`), before the observer below reads where you are. A swipe on a
+   * message holds it off, and calls it once it ends.
    */
   const place = usePlaceLeft({ scroller, atEnd, last: messages.at(-1)?.uuid ?? null, jumps: startJump !== null, ...left });
   const keepEnd = useCallback(() => {

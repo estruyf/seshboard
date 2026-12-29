@@ -627,6 +627,8 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
       // A finger's window has the phone's larger type: what is on screen moves first.
       await waitInPage(win, "matchMedia('(pointer: coarse)').matches", 2_000);
       await settle(win);
+      // The message it came back at stops flashing, which takes the list to its end too.
+      if (!(await waitInPage(win, `!${view}.querySelector('.reply-flash')`, 3_000))) return 'the message the pill went to keeps flashing';
       // From its end, where the list goes by itself: only what comes in under the finger could move it from here.
       await js(`((el) => { el.scrollTop = el.scrollHeight; })(${scroller})`);
       await settle(win);
@@ -639,8 +641,10 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
         back: true,
         held: async () => {
           ready = await waitInPage(win, `${message}.dataset.swipeReply === 'ready'`, 1_000);
-          // Two frames: the page sees the new size in the first, and what that scrolls shows in the second.
-          during = await js(`new Promise((resolve) => { ${rows}.style.paddingBottom = '40px'; requestAnimationFrame(() => requestAnimationFrame(() => resolve(${list}))); })`);
+          await js(`${rows}.style.paddingBottom = '40px'`);
+          // The page sees the new size in a frame, and what that scrolls shows in the next.
+          await settle(win);
+          during = await js(list);
         },
       });
       if (!ready) return 'a slanted swipe on your message in Detailed never got as far as a reply';

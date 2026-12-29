@@ -24,7 +24,15 @@ export function followReplySwipe(el: EventTarget, { busy, selecting, onDrag, onR
   let start: { x: number; y: number; at: number; id: number } | null = null;
   let swiping = false;
   let dx = 0;
+  /** What the finger came down on. Its end goes there, also when that left the page since and nothing reaches the row. */
+  let touched: EventTarget | null = null;
+  const letGo = () => {
+    touched?.removeEventListener('touchend', onEnd);
+    touched?.removeEventListener('touchcancel', stop);
+    touched = null;
+  };
   const stop = () => {
+    letGo();
     const swiped = swiping;
     start = null;
     swiping = false;
@@ -38,6 +46,11 @@ export function followReplySwipe(el: EventTarget, { busy, selecting, onDrag, onR
     if (startsEdgeSwipe(touch.clientX) || busy(event.target)) return;
     start = { x: touch.clientX, y: touch.clientY, at: event.timeStamp, id: touch.identifier };
     dx = 0;
+    letGo();
+    touched = event.target;
+    touched?.addEventListener('touchend', onEnd);
+    // The phone took the finger (a call, a system gesture): nothing was let go of.
+    touched?.addEventListener('touchcancel', stop);
   };
   const onMove = (e: Event) => {
     const event = e as TouchEvent;
@@ -53,7 +66,8 @@ export function followReplySwipe(el: EventTarget, { busy, selecting, onDrag, onR
       swiping = true;
     }
     if (event.cancelable) event.preventDefault();
-    onDrag(Math.max(0, Math.min(SWIPE_MOST, dx)));
+    // Never 0 with the finger down, also back past where it started: that says it lifted.
+    onDrag(Math.max(1, Math.min(SWIPE_MOST, dx)));
   };
   const onEnd = () => {
     const replies = swiping && swipeReplies(dx);
@@ -63,13 +77,9 @@ export function followReplySwipe(el: EventTarget, { busy, selecting, onDrag, onR
   };
   el.addEventListener('touchstart', onStart, { passive: true });
   el.addEventListener('touchmove', onMove, { passive: false });
-  el.addEventListener('touchend', onEnd);
-  // The phone took the finger (a call, a system gesture): nothing was let go of.
-  el.addEventListener('touchcancel', stop);
   return () => {
     el.removeEventListener('touchstart', onStart);
     el.removeEventListener('touchmove', onMove);
-    el.removeEventListener('touchend', onEnd);
-    el.removeEventListener('touchcancel', stop);
+    letGo();
   };
 }
