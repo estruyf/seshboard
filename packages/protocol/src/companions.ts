@@ -528,7 +528,7 @@ export const COMPANION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
     name: 'message_companion',
     title: 'Hand work to a companion on another computer',
     description:
-      'Sends a message to a companion on another paired computer, in its own chat, to hand it work: such as a task in a project only that computer has. It reads it as a request from you, an agent, never as the user’s words, and does it with its own projects, rules and sessions. Give it everything it needs. The user allows the first message to it on a card. With wait, the call returns its last reply once its turn ends; later, wait_for_session with companion:<name>@<computer> follows it. Needs the Message level both ways and that computer’s Companions take work setting.',
+      'Sends a message to a companion on another paired computer, in its own chat, to hand it work: such as a task in a project only that computer has. It reads it as a request from you, an agent, never as the user’s words, and does it with its own projects, rules and sessions. Give it everything it needs. The user allows the first message to it on a card. With wait, the call returns its last reply once its turn ends; later, wait_for_session with companion:<name>@<computer> follows it. Needs the + Message level both ways and that computer’s Companions take work setting.',
     inputSchema: {
       type: 'object',
       properties: {

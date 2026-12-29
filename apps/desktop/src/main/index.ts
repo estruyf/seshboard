@@ -7429,8 +7429,8 @@ async function runComputerUpdateStep(win: BrowserWindow): Promise<string> {
 
 /**
  * Agents across computers (#419) in Settings › Remote: the switch over all computers, and on a paired computer's row
- * what agents here may do there. It pairs the demo computer, picks Read in the row's Agents menu, turns the switch
- * off (the row says Off) and on again, and removes the computer. What that computer's agents may do here is on a
+ * what agents here may do there. It pairs the demo computer, picks + Read all in the row's Agents menu, turns the switch
+ * off (the row says Off for all computers, and no level applies) and on again, and removes the computer. What that computer's agents may do here is on a
  * Paired devices row of a computer, which the demo has none of; the hub's tests cover it.
  */
 async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string> {
@@ -7455,12 +7455,19 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
     await click(`${row} [data-computer-agents]`);
     if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-agents-option=\"read\"]')", 3_000))) return 'the Agents menu has no Read';
     const options = (await js("[...document.querySelectorAll('[role=menu] [data-computer-agents-option]')].map((el) => el.dataset.computerAgentsOption).join(', ')")) as string;
+    const names = (await js("document.querySelector('[role=menu]').innerText")) as string;
+    if (!names.includes('+ Read all') || !names.includes('+ Message')) return `the Agents menu does not say that a level includes the ones before it: ${names.replace(/\s+/g, ' ')}`;
     await shot(win, 'agents-across-computers-menu.png');
     await click('[role=menu] [data-computer-agents-option="read"]');
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]')`, 5_000))) return 'Read did not stick on the row';
     await click('[data-remote-agents-switch]');
     // The row keeps the level you set, greyed while the switch is off.
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"][data-agents-off]')`, 5_000))) return 'the row does not keep Read, greyed, with agents across computers off';
+    const off = (await js(`document.querySelector('${row} [data-computer-agents]').innerText.trim()`)) as string;
+    if (off !== 'Off for all computers') return `with agents across computers off, the row says "${off}"`;
+    if (await js(`Boolean(document.querySelector('${row} [data-computer-applies]'))`)) return 'with agents across computers off, the row still says which level applies';
+    await js(`document.querySelector('${row}').scrollIntoView({ block: 'center' })`);
+    await shot(win, 'agents-across-computers-off.png');
     await click('[data-remote-agents-switch]');
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]:not([data-agents-off])')`, 5_000))) return 'the row did not show Read plainly again with the switch on';
     // Always allow on a start card: the row lists the project, and a click asks again next time.
@@ -7469,7 +7476,7 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
     if (!(await waitInPage(win, `document.querySelector('${allowed}')?.innerText.includes('Smoke project')`, 5_000))) return 'the row does not list the project agents start in without asking';
     await click(allowed);
     if (!(await waitInPage(win, `!document.querySelector('${row} [data-computer-starts-allowed]')`, 5_000))) return 'a click on the project did not take it off the row';
-    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off kept Read greyed and on again plain, Starts without asking listed the project and a click took it back`;
+    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off said Off for all computers and kept Read for when it was on again, Starts without asking listed the project and a click took it back`;
   })();
   // Clean up: back to Start, the computer removed.
   await click(`${row} [data-computer-agents]`);
