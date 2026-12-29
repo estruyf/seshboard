@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CornerUpLeft, X } from 'lucide-react';
 import { COMPANION_COLORS, isCompanionColor, type RemoteCompanionRelay, type ReplyTarget } from '@seshboard/protocol/remote-client';
 import { swipeReplies } from '../lib/companionReplies.ts';
@@ -7,6 +7,7 @@ import { followReplySwipe } from '../lib/replySwipe.ts';
 import { actionClass } from './messageActions.ts';
 import { BoxFace, useDark, type BoxCompanion } from './CompanionParts.tsx';
 import { LinkedText } from './LinkedText.tsx';
+import { VisualResizedContext } from './PhoneVisual.tsx';
 
 /*
  * Replies in a companion's chat on the phone (#424, board 10): the quote on a reply, the swipe that starts one and the
@@ -86,6 +87,9 @@ function movesSomethingElse(target: EventTarget | null, inside: Element): boolea
   return false;
 }
 
+/** Whether a message in this list follows a finger now (`SwipeToReply`): the list stays put meanwhile. */
+export const swipesIn = (list: Element): boolean => list.querySelector('[data-swipe-reply]:not([data-swipe-reply=""])') !== null;
+
 /**
  * A message you can swipe to the right to reply to it (`lib/replySwipe.ts`): it follows the finger, with the reply arrow
  * showing behind it, which fills and grows once letting go replies. Only with a finger; a drag that goes up or down is a
@@ -107,6 +111,10 @@ export function SwipeToReply({ onReply, children }: { /** Null: it can't be repl
       setDx(0);
     };
   }, [enabled]);
+  // The list stayed put meanwhile (`swipesIn`), so it goes to its end now. Also when the message left the page mid-swipe.
+  const keepEnd = useContext(VisualResizedContext);
+  const swiping = dx > 0;
+  useEffect(() => (swiping ? keepEnd : undefined), [swiping]);
   const ready = swipeReplies(dx);
   return (
     <div ref={row} className="relative touch-pan-y" data-swipe-reply={dx > 0 ? (ready ? 'ready' : 'dragging') : ''}>

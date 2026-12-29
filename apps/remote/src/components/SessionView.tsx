@@ -34,7 +34,7 @@ import { itemTimes, phoneRows } from '../lib/detailedChat.ts';
 import { PhoneSendTo } from './PhoneSendTo.tsx';
 import { parseCompanionReply, replyPrompt, replyToPart, replyWords, textAfterSend, type RemoteCompanionCard, type ReplyTarget } from '@seshboard/protocol/remote-client';
 import { SimpleConversation, type PhoneSimpleChat } from './SimpleChat.tsx';
-import { PhoneReplyStrip } from './CompanionReplyParts.tsx';
+import { PhoneReplyStrip, swipesIn } from './CompanionReplyParts.tsx';
 import type { BoxCompanion } from './CompanionParts.tsx';
 import { SelectionQuote } from './SelectionQuote.tsx';
 import { newSessionPrompt } from '../lib/quote.ts';
@@ -1166,13 +1166,14 @@ function Transcript({
   const last = messages.at(-1)?.uuid;
   /**
    * Keeps the end in view while you follow it, not when you just scrolled up (`scrolledUp`). Also when a visual or an image
-   * grows (`VisualResizedContext`), before the observer below reads where you are.
+   * grows (`VisualResizedContext`), before the observer below reads where you are. A swipe on a
+   * message holds it off, and calls it once it ends.
    */
   const place = usePlaceLeft({ scroller, atEnd, last: messages.at(-1)?.uuid ?? null, jumps: startJump !== null, ...left });
   const keepEnd = useCallback(() => {
     if (place.restore()) return void (leftAt.current = scroller.current?.scrollTop ?? 0);
     const el = scroller.current;
-    if (!el || !atEnd.current || scrolledUp(el, leftAt.current)) return;
+    if (!el || !atEnd.current || scrolledUp(el, leftAt.current) || swipesIn(el)) return;
     el.scrollTop = el.scrollHeight;
     leftAt.current = el.scrollTop;
   }, []);
@@ -1211,7 +1212,7 @@ function Transcript({
     const observer = new ResizeObserver(() => {
       const resized = el.clientHeight !== height;
       height = el.clientHeight;
-      settle(resized && atEnd.current);
+      if (!swipesIn(el)) settle(resized && atEnd.current);
     });
     observer.observe(el);
     observer.observe(inner);

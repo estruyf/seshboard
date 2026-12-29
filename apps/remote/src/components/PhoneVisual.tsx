@@ -17,7 +17,7 @@ export interface PhoneVisualHost {
 }
 export const PhoneVisualContext = createContext<PhoneVisualHost | null>(null);
 
-/** Called when a visual got another height, so a conversation read at its end stays there. */
+/** Called when a visual got another height or a swipe on a message ended, so a conversation read at its end stays there. */
 export const VisualResizedContext = createContext<() => void>(() => {});
 
 /** The page visuals are drawn in, next to the app (`vite.config.ts`, `packages/protocol/src/visualPage.ts`). */
