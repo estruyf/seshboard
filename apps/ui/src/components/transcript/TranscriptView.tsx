@@ -16,7 +16,7 @@ import { canBackground } from '../../lib/backgroundable.ts';
 import { runInBackground } from '../../state/runInBackground.ts';
 import { basename, shortAge, tildify } from '../../lib/format.ts';
 import { findModelOption } from '../../lib/models.ts';
-import { nextMode } from '../../lib/modes.ts';
+import { nextMode, nextProviderMode } from '../../lib/modes.ts';
 import { useHomeFolder } from '../../state/homeStore.ts';
 import { lastPreviewableWrite, useLastWritten } from '../../state/lastWrittenStore.ts';
 import { hostAsLive, isActiveHost, useHosts } from '../../state/hostsStore.ts';
@@ -2462,12 +2462,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   });
   const cycleMode = useStableCallback(() => {
     if (!activeHost) return;
-    if (otherProvider && otherInfo?.modes.length) {
-      // The provider's own modes, in its order.
-      const modes = otherInfo.modes.map((m) => m.value);
-      const next = modes[(modes.indexOf(activeHost.permissionMode) + 1) % modes.length]!;
-      void client?.call('session.setPermissionMode', { sessionId, mode: next });
-    } else if (!otherProvider) void client?.call('session.setPermissionMode', { sessionId, mode: nextMode(activeHost.permissionMode) });
+    const mode = otherProvider ? nextProviderMode(otherInfo?.modes ?? [], activeHost.permissionMode) : nextMode(activeHost.permissionMode);
+    // A provider can refuse one of its modes (Vibe's Smart Approve, where it isn't turned on): say so, as the menu does.
+    if (mode) void client?.call('session.setPermissionMode', { sessionId, mode }).catch((error: Error) => toast(`Couldn't change the mode: ${error.message}`));
   });
   const canCycleMode = Boolean(activeHost && (otherProvider ? otherInfo?.modes.length : true));
   const otherModels = otherReadiness?.models ?? NO_MODELS;

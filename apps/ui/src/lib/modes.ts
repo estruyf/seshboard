@@ -1,4 +1,4 @@
-import type { NewSessionMode, PermissionMode } from '@seshboard/protocol/client';
+import type { NewSessionMode, PermissionMode, ProviderMode } from '@seshboard/protocol/client';
 
 export const MODE_LABEL: Record<PermissionMode, string> = {
   default: 'Ask before edits',
@@ -37,6 +37,15 @@ export function nextMode(mode: PermissionMode): PermissionMode {
   const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
   const index = cycle.indexOf(mode);
   return cycle[(index + 1) % cycle.length]!;
+}
+
+/**
+ * ⇧Tab with another provider: the next of its own modes, in its order; null when it has none. Never Bypass permissions,
+ * which one press too many would turn on: that is picked in the menu.
+ */
+export function nextProviderMode(modes: readonly Pick<ProviderMode, 'value'>[], mode: PermissionMode): PermissionMode | null {
+  const cycle: PermissionMode[] = modes.map((m) => m.value).filter((value) => value !== 'bypassPermissions');
+  return cycle[(cycle.indexOf(mode) + 1) % cycle.length] ?? null;
 }
 
 /** A random three-word worktree name; shared with the engine, which names a queued item's worktree the same way. */
