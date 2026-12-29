@@ -1,0 +1,47 @@
+import { findFileRefs, MAX_NEAR_FILES, MAX_NEAR_FOLDERS, type NearPlaces } from '@seshboard/protocol/client';
+
+/** The conversation, of which only the tools count. */
+export type ToolItems = ReadonlyArray<{ kind: string; name?: string; input?: unknown }>;
+
+/** Tools whose `path` is the folder they look in. */
+const LOOKS_IN = new Set(['Grep', 'Glob', 'LS']);
+/** The folder a command goes to: `cd x`, `pushd x`, `git -C x`, in quotes or with `\ ` for a space. */
+const GOES_TO = /(?<=^|[\s;&|(])(?:cd|pushd|git\s+-C)\s+(?:"([^"\n]+)"|'([^'\n]+)'|((?:\\ |[^\s;&|<>()"'`])+))/g;
+
+/** The longest path the engine takes. */
+const MAX_PATH = 1024;
+
+const known = new WeakMap<ToolItems, NearPlaces>();
+
+/**
+ * Where a session worked, the latest first: the files its tools opened or changed or its commands name in full, and the
+ * folders its commands went to. A path in a reply that isn't in the session's folder (a file of another repository) is looked
+ * up there. As the tools were given them: the engine makes them absolute and says what exists.
+ */
+export function nearPlaces(items: ToolItems): NearPlaces {
+  const before = known.get(items);
+  if (before) return before;
+  const files = new Set<string>();
+  const folders = new Set<string>();
+  const add = (set: Set<string>, max: number, path: unknown) => {
+    if (typeof path === 'string' && path && path.length <= MAX_PATH && set.size < max) set.add(path);
+  };
+  for (let i = items.length - 1; i >= 0; i--) {
+    const { kind, name, input } = items[i]!;
+    if (kind !== 'tool' || !input || typeof input !== 'object') continue;
+    const { file_path, notebook_path, path, command } = input as Record<string, unknown>;
+    add(files, MAX_NEAR_FILES, file_path);
+    add(files, MAX_NEAR_FILES, notebook_path);
+    if (name && LOOKS_IN.has(name)) add(folders, MAX_NEAR_FOLDERS, path);
+    if (typeof command !== 'string') continue;
+    for (const ref of findFileRefs(command)) add(files, MAX_NEAR_FILES, ref.path);
+    for (const match of command.matchAll(GOES_TO)) {
+      const folder = match[1] ?? match[2] ?? match[3]!.replace(/\\ /g, ' ');
+      // `cd -` and `cd --` name no folder.
+      if (!folder.startsWith('-')) add(folders, MAX_NEAR_FOLDERS, folder);
+    }
+  }
+  const places = { files: [...files], folders: [...folders] };
+  known.set(items, places);
+  return places;
+}

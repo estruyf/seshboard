@@ -6635,7 +6635,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'fs.folders': ({ path, prefix }) => listFolders(path, prefix),
     'files.search': async ({ cwd, query, limit }) => ({ files: await files.search(cwd, query, limit) }),
-    'files.resolve': async ({ cwd, paths }) => ({ paths: await files.resolve(cwd, paths) }),
+    'files.resolve': async ({ cwd, paths, near }) => ({ paths: await files.resolve(cwd, paths, { near }) }),
     'files.read': ({ path, raw }) => readPreview(path, { raw }),
     'files.list': ({ cwd }) => {
       assertKnownFolder(cwd);

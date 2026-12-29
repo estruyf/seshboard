@@ -149,7 +149,7 @@ describe('file search', () => {
     writeFileSync(join(dir, 'docs', 'index.ts'), '');
     const index = new FileIndex();
     const paths = ['src/index.ts', './src/index.ts', join(dir, 'docs'), '~/repo/src/index.ts', 'suggestions.ts', 'search/suggestions.ts', 'index.ts', 'item.Description', '../repo/src/index.ts', 'nope/suggestions.ts'];
-    expect(await index.resolve(dir, paths, home)).toEqual([
+    expect(await index.resolve(dir, paths, { home })).toEqual([
       join(dir, 'src', 'index.ts'),
       join(dir, 'src', 'index.ts'),
       join(dir, 'docs'),
@@ -164,11 +164,42 @@ describe('file search', () => {
       null,
     ]);
     // Without a folder only absolute and ~ paths resolve.
-    expect(await index.resolve(null, ['src/index.ts', '~/repo/docs'], home)).toEqual([null, join(dir, 'docs')]);
+    expect(await index.resolve(null, ['src/index.ts', '~/repo/docs'], { home })).toEqual([null, join(dir, 'docs')]);
     // On Windows Claude may write them with backslashes.
-    if (sep === '\\') expect(await index.resolve(dir, ['search\\suggestions.ts', '~\\repo\\docs'], home)).toEqual([join(dir, 'src', 'search', 'suggestions.ts'), join(dir, 'docs')]);
+    if (sep === '\\') expect(await index.resolve(dir, ['search\\suggestions.ts', '~\\repo\\docs'], { home })).toEqual([join(dir, 'src', 'search', 'suggestions.ts'), join(dir, 'docs')]);
     // A network path is never looked at: on Windows that would send the user's login to the server.
-    if (sep === '\\') expect(await index.resolve(dir, ['\\\\localhost\\c$\\Windows', '//localhost/c$/Windows'], home)).toEqual([null, null]);
+    if (sep === '\\') expect(await index.resolve(dir, ['\\\\localhost\\c$\\Windows', '//localhost/c$/Windows'], { home })).toEqual([null, null]);
+  });
+
+  it('finds a path of another repository where the session worked', async () => {
+    const home = tempDir();
+    const file = (...parts: string[]) => {
+      mkdirSync(join(home, ...parts.slice(0, -1)), { recursive: true });
+      writeFileSync(join(home, ...parts), '');
+      return join(home, ...parts);
+    };
+    const docs = join(home, 'docs');
+    const vision = file('docs', 'work', 'vision.md');
+    const page = file('dashboard', 'design', 'tenants.html');
+    const workflow = file('dashboard', '.github', 'ci.yml');
+    file('dashboard', 'README.md');
+    const readme = file('api', 'README.md');
+    const index = new FileIndex();
+    const find = (paths: string[], files: string[], folders: string[] = []) => index.resolve(docs, paths, { home, near: { files, folders } });
+
+    expect(await find(['design/tenants.html'], [])).toEqual([null]);
+    // A file it opened or changed, and a folder it ran a command in, however that was written.
+    expect(await find(['design/tenants.html', 'tenants.html'], [page])).toEqual([page, page]);
+    for (const folder of [join(home, 'dashboard'), '~/dashboard', '../dashboard']) expect(await find(['design/tenants.html', '.github/ci.yml'], [], [folder])).toEqual([page, workflow]);
+    // The session's own folder comes first, and part of a name is no match.
+    expect(await find(['work/vision.md', 'ants.html'], [page, join(home, 'dashboard', 'work', 'vision.md')], ['~/dashboard'])).toEqual([vision, null]);
+    // Two folders have it: no guess, unless the session opened one of them. A file that is gone is no match.
+    expect(await find(['README.md'], [], ['~/dashboard', '~/api'])).toEqual([null]);
+    expect(await find(['README.md'], [readme], ['~/dashboard', '~/api'])).toEqual([readme]);
+    expect(await find(['gone.ts'], [join(home, 'dashboard', 'gone.ts')])).toEqual([null]);
+    expect(await find(['design/../README.md'], [], ['~/dashboard'])).toEqual([null]);
+    // Without a folder of its own, too.
+    expect(await index.resolve(null, ['design/tenants.html'], { home, near: { files: [], folders: ['~/dashboard', 'relative'] } })).toEqual([page]);
   });
 
   it('lists a file in a conflict once, and no repository inside the folder', async () => {

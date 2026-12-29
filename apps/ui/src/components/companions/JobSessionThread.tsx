@@ -26,6 +26,7 @@ import { agentNameOf } from '../sidebar/rowLabel.ts';
 import { formatDuration } from '../transcript/ActivityGroup.tsx';
 import { buildDisplayItems, groupActivity, withBlockedCards, type RenderItem } from '../transcript/displayItems.ts';
 import { FileLinksProvider, RemoteFileLinksProvider } from '../transcript/FileLink.tsx';
+import type { ToolItems } from '../transcript/nearPlaces.ts';
 import { TranscriptItem } from '../transcript/TranscriptItem.tsx';
 import { useMarkRead } from '../transcript/useMarkRead.ts';
 import { useTranscript } from '../transcript/useTranscript.ts';
@@ -173,7 +174,7 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
     : [];
   return (
     <VisualHostContext.Provider value={visualHost}>
-    <ThreadFileLinks cwd={cwd} remote={remoteRef}>
+    <ThreadFileLinks cwd={cwd} items={display} remote={remoteRef}>
       {chip && <SelectionToolbar key={`${chip.first.left},${chip.first.top},${chip.text.length}`} anchor={chip} toolbarRef={toolbarRef} container={scrollRef} onClose={hide} hook="data-job-thread-selection" actions={selectionActions} />}
       {/* It scrolls at the edges of the thread's column, so its messages keep the column's own edges. */}
       <div ref={scrollRef} onClick={openLink} onAuxClick={openLink} onScroll={() => (onScroll(), hide())} className={`-mx-[var(--chat-inset)] min-h-0 flex-1 overflow-y-auto pr-[calc(var(--chat-inset)-var(--thread-gutter,0px))] pb-2 pl-[var(--chat-inset)] ${COMPANION_SCROLL}`} data-companion-thread-body data-job-thread-session={job} data-job-thread-source={source.kind} data-job-thread-at-end={atEnd || undefined} data-job-thread-read={summary?.unread === false || undefined}>
@@ -247,6 +248,6 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
 }
 
 /** Paths in the thread are looked up where its session runs: here, or on its paired computer. */
-function ThreadFileLinks({ cwd, remote, children }: { cwd: string | null; remote: { computerId: string; sessionId: string } | null; children: ReactNode }) {
-  return remote ? <RemoteFileLinksProvider {...remote}>{children}</RemoteFileLinksProvider> : <FileLinksProvider cwd={cwd}>{children}</FileLinksProvider>;
+function ThreadFileLinks({ cwd, items, remote, children }: { cwd: string | null; items: ToolItems; remote: { computerId: string; sessionId: string } | null; children: ReactNode }) {
+  return remote ? <RemoteFileLinksProvider {...remote}>{children}</RemoteFileLinksProvider> : <FileLinksProvider cwd={cwd} items={items}>{children}</FileLinksProvider>;
 }

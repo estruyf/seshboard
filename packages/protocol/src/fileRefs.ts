@@ -111,6 +111,19 @@ export function fileRefFromHref(href: string | undefined): FileRef | null {
   return parseFileRef(value.replace(/^\/(?=[A-Za-z]:[\\/])/, ''));
 }
 
+/**
+ * Where a session worked, for a relative path that isn't in its folder: the files it opened or changed, and the folders its
+ * commands ran in. As the tools were given them: absolute, `~/…` or relative to the session's folder.
+ */
+export interface NearPlaces {
+  files: string[];
+  folders: string[];
+}
+
+/** The most files and folders one look-up takes (the latest ones). */
+export const MAX_NEAR_FILES = 200;
+export const MAX_NEAR_FOLDERS = 50;
+
 /** Looks up whether paths exist, many at a time, and remembers the answers. */
 export interface PathResolver {
   /** The absolute path, null when there is no such file, undefined when not known yet. */
