@@ -300,12 +300,17 @@ describe('vibeDriver', () => {
     };
 
     it('says nothing more once the session is closed, and starts no turn for a message that waited', async () => {
-      const { session, rec, calls, checked } = await pending();
+      const { server, session, rec, calls, checked } = await pending();
+      let stopped = () => {};
+      server.setHandler('session/stop', () => new Promise((resolve) => (stopped = () => resolve({ closed: true } as never))));
       const next = expect(session.send('go on', [])).rejects.toThrow('This Vibe session was closed');
-      await session.close();
+      // Vibe takes longer to stop it than the check takes.
+      const closing = session.close();
       await checked();
       await next;
       expect(rec.states).toEqual([]);
+      stopped();
+      await closing;
       expect(calls('turn/start')).toHaveLength(1);
     });
 

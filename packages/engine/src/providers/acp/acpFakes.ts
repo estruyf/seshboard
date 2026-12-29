@@ -11,6 +11,7 @@ type Answer = unknown | ((params: Record<string, unknown>) => unknown);
 export function fakeAcpConnection(answers: Record<string, Answer> = {}, init: AcpInitializeResponse | null = null) {
   const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
   const notified: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const sent: string[] = [];
   const listeners = new Set<(method: string, params: unknown) => void>();
   const exits = new Set<() => void>();
   let handler: AcpRequestHandler | null = null;
@@ -18,13 +19,17 @@ export function fakeAcpConnection(answers: Record<string, Answer> = {}, init: Ac
   let disposed = 0;
   const connection: AcpConnection = {
     async request<T>(method: string, params: unknown) {
+      // Written once the process is up, as the real connection does: a notification sent in the same breath goes first.
+      await Promise.resolve();
       requests.push({ method, params: params as Record<string, unknown> });
+      sent.push(method);
       if (!(method in answers)) throw new Error(`fake agent: no answer for ${method}`);
       const answer = answers[method];
       return (typeof answer === 'function' ? await (answer as (p: Record<string, unknown>) => unknown)(params as Record<string, unknown>) : answer) as T;
     },
     notify(method, params) {
       notified.push({ method, params: params as Record<string, unknown> });
+      sent.push(method);
     },
     initialized: (): AcpInitializeResponse | null => init,
     ready: async (): Promise<AcpInitializeResponse> => init ?? {},
@@ -56,6 +61,8 @@ export function fakeAcpConnection(answers: Record<string, Answer> = {}, init: Ac
     connection,
     requests,
     notified,
+    /** The requests and notifications in the order the agent gets them. */
+    sent,
     /** Sends a `session/update` for a session. */
     update(sessionId: string, update: Record<string, unknown>) {
       for (const listener of [...listeners]) listener('session/update', { sessionId, update });

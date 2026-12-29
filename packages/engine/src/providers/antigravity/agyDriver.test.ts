@@ -350,6 +350,63 @@ describe('agyDriver', () => {
     expect(fake.requests.map((q) => q.method)).toContain('session/resume');
   });
 
+  it('resumes a crashed session once for a message and a model change, and closes it when it was closed meanwhile', async () => {
+    const resumes: Array<(value: unknown) => void> = [];
+    const { fake, driver, prompts } = fakeAgy({ 'session/resume': () => new Promise((resolve) => resumes.push(resolve)) });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    fake.exit();
+    const sent = session.send('Again', []);
+    const model = session.setModel('gemini-3.8-flash');
+    await tick();
+    expect(resumes).toHaveLength(1);
+    resumes[0]!({});
+    await Promise.all([sent, model]);
+    expect(prompts).toHaveLength(1);
+
+    fake.exit();
+    const late = expect(session.send('Once more', [])).rejects.toThrow('This Antigravity session was closed');
+    await tick();
+    await session.close();
+    resumes[1]!({});
+    await late;
+    expect(prompts).toHaveLength(1);
+    expect(fake.sent.at(-1)).toBe('session/close');
+  });
+
+  it('sends nothing when the session is closed while its mode is set again after a crash', async () => {
+    let modeSet = () => {};
+    let crashed = false;
+    const { fake, driver, prompts } = fakeAgy({ 'session/resume': {}, 'session/set_mode': () => (crashed ? new Promise((resolve) => (modeSet = () => resolve({}))) : {}) });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'acceptEdits' }, recorder().events);
+    crashed = true;
+    fake.exit();
+    const late = expect(session.send('Again', [])).rejects.toThrow('This Antigravity session was closed');
+    await tick();
+    expect(fake.sent.at(-1)).toBe('session/set_mode');
+    await session.close();
+    modeSet();
+    await late;
+    expect(prompts).toEqual([]);
+  });
+
+  it('takes the next message after saying the end of a turn failed', async () => {
+    const { driver, prompts } = fakeAgy();
+    const r = recorder();
+    const state = r.events.state;
+    r.events.state = (s, e) => {
+      if (s === 'idle' && prompts.length === 1) throw new Error('disk full');
+      state(s, e);
+    };
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, r.events);
+    await session.send('Hello', []);
+    prompts[0]!.resolve({ stopReason: 'end_turn' });
+    await tick();
+    await session.send('Again', []);
+    prompts[1]!.resolve({ stopReason: 'end_turn' });
+    await tick();
+    expect(r.states).toEqual(['running', 'running', 'idle']);
+  });
+
   it('answers Ask about this session in a session of its own, read only, that goes to the Trash after', async () => {
     const discarded: string[] = [];
     const fake = fakeAcpConnection({
@@ -582,10 +639,11 @@ describe('agyDriver', () => {
       await tick();
       const next = session.send('Go on', []);
       await session.interrupt();
-      const before = fake.notified.length;
+      const before = fake.sent.length;
       await next;
+      await tick();
       expect(prompts).toHaveLength(2);
-      expect(fake.notified.slice(before).map((n) => n.method)).toEqual(['session/cancel']);
+      expect(fake.sent.slice(before)).toEqual(['session/prompt', 'session/cancel']);
     });
 
     it('keeps the error of a crash over the one of the turn it ended, and Stop works after', async () => {

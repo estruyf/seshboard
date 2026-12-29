@@ -56,6 +56,7 @@ export interface AgyDriver extends ProviderDriver {
 
 const INSTALL = 'Install Google Antigravity CLI to run Antigravity sessions here.';
 export const AGY_SIGN_IN = 'Not signed in to Antigravity CLI. Use Sign in on this profile in Settings › Profiles, or run `agy`. Seshboard uses that login.';
+const CLOSED = 'This Antigravity session was closed';
 const CRASHED = 'Antigravity stopped. Send a message to continue the session.';
 /** How long a status found by a probe session holds, when it was signed out (signing in should show soon). */
 const SIGNED_OUT_RETRY_MS = 10_000;
@@ -544,19 +545,29 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       });
 
       /** Gone with a crashed process: the session is resumed in the next one (no replay: its prompts are counted). */
-      const ensureLoaded = async () => {
-        if (loaded) return;
-        holding = connection.hold();
+      const resume = async () => {
+        const held = connection.hold();
+        holding = held;
         try {
           const resumed = await connection.request('session/resume', { sessionId, cwd: config.cwd, mcpServers: servers });
+          if (closed) {
+            // Closed meanwhile, when there was nothing to close yet.
+            await connection.request('session/close', { sessionId }).catch(() => {});
+            throw new Error(CLOSED);
+          }
           sessionOptions = obj(resumed).configOptions ?? sessionOptions;
           loaded = true;
           await applyMode().catch(() => {});
         } catch (error) {
-          holding();
+          held();
           holding = null;
           throw startError(error);
         }
+      };
+      /** The resume under way: a message and a model change at once share it. */
+      let resuming: Promise<void> | null = null;
+      const ensureLoaded = async () => {
+        if (!loaded) await (resuming ??= resume().finally(() => (resuming = null)));
       };
 
       /** The end of the last answered prompt: it is said once its unasked tools are judged. */
@@ -572,7 +583,13 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         turns++;
         const held = holding;
         // A turn never ends well before its last unasked tool is judged. After a crash there is nothing to end: `crashed` did.
-        const end = (say: () => void) => void (ending = guard.settled().then(() => (holding === held ? say() : undefined)));
+        const end = (say: () => void) => {
+          ending = guard
+            .settled()
+            .then(() => (holding === held ? say() : undefined))
+            // Caught: the next message waits for this.
+            .catch((error: Error) => log('error', `Antigravity: ending a turn of ${sessionId}: ${error.message}`));
+        };
         connection
           .request<AcpPromptResponse>('session/prompt', { sessionId, prompt: blocks }, { timeoutMs: null })
           .then(
@@ -617,19 +634,21 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       return {
         sessionId,
         async send(text: string, attachments: readonly ImageAttachment[]) {
-          if (closed) throw new Error('This Antigravity session was closed');
+          if (closed) throw new Error(CLOSED);
           const stopped = stops;
           // The turn before ends first, with its own checks: they must not stop this one.
           await guard.settled();
           await ending;
-          if (closed) throw new Error('This Antigravity session was closed');
+          if (closed) throw new Error(CLOSED);
           await ensureLoaded();
+          if (closed) throw new Error(CLOSED);
           const blocks = acpPrompt(text, attachments, config.cwd);
           const n = live.prompted(blocks);
           events.state('running');
           // While a turn runs, Antigravity steers this one into it, and answers the one before at once.
           prompt(blocks);
-          if (stops !== stopped) connection.notify('session/cancel', { sessionId });
+          // Once the prompt is written, which waits for the connection first.
+          if (stops !== stopped) void connection.ready().then(() => connection.notify('session/cancel', { sessionId }), () => {});
           return agyPromptId(sessionId, n);
         },
         async setMode(next: PermissionMode) {

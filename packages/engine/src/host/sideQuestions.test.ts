@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ASK_THREADS_KEPT, threadTitle, type AskEvent } from '@seshboard/protocol';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { migrations } from '../db/migrations.ts';
@@ -326,6 +326,7 @@ describe('read-only tools', () => {
       const dir = repo();
       const at = Date.now();
       const now = vi.spyOn(Date, 'now').mockReturnValue(at);
+      onTestFinished(() => now.mockRestore());
       const first = repoConfigRunsPrograms(dir);
       expect(repoConfigRunsPrograms(dir)).toBe(first);
       await first;
@@ -335,14 +336,13 @@ describe('read-only tools', () => {
       const second = repoConfigRunsPrograms(dir);
       expect(second).not.toBe(first);
       await second;
-      now.mockRestore();
     });
 
     it('refuses them when the whole check takes too long, however short each git call is', async () => {
       const answer = reads('git status', repo());
       const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+      onTestFinished(() => now.mockRestore());
       expect(await answer).toBe(false);
-      now.mockRestore();
     });
 
     it('refuses them when the repository’s own config runs a program', async () => {
