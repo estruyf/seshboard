@@ -7,7 +7,7 @@ import { callComputer } from '../computers/callComputer.ts';
 import type { RemoteFileSession } from '../filePreview/remotePreview.ts';
 import { useFileLinkActions } from './useFileLinkActions.tsx';
 import { createPathResolver, fileUrl, type FileRef, type PathResolver } from './fileRefs.ts';
-import { nearPlaces, type ToolItems } from './nearPlaces.ts';
+import { isGuess, nearPlaces, type ToolItems } from './nearPlaces.ts';
 
 /** Looks paths up, on this computer or (`remote`) through the paired computer a session runs on. */
 interface FileLinks {
@@ -35,7 +35,13 @@ export function FileLinksProvider({ cwd, items, children }: { cwd: string | null
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const links = useMemo<FileLinks | null>(
-    () => (client ? { resolver: createPathResolver((paths) => client.call('files.resolve', { cwd, paths, near: nearPlaces(itemsRef.current) }).then((r) => r.paths)), remote: null } : null),
+    () =>
+      client
+        ? {
+            resolver: createPathResolver((paths) => client.call('files.resolve', { cwd, paths, near: nearPlaces(itemsRef.current) }).then((r) => r.paths), { isGuess: (path, found) => isGuess(cwd, path, found) }),
+            remote: null,
+          }
+        : null,
     [client, cwd],
   );
   return (

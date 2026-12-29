@@ -6635,7 +6635,10 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'fs.folders': ({ path, prefix }) => listFolders(path, prefix),
     'files.search': async ({ cwd, query, limit }) => ({ files: await files.search(cwd, query, limit) }),
-    'files.resolve': async ({ cwd, paths, near }) => ({ paths: await files.resolve(cwd, paths, { near }) }),
+    'files.resolve': async ({ cwd, paths, near }) => {
+      const root = cwd && resolver.resolve(cwd).root;
+      return { paths: await files.resolve(cwd, paths, { near, sameRepository: (folder) => resolver.resolve(folder).root === root }) };
+    },
     'files.read': ({ path, raw }) => readPreview(path, { raw }),
     'files.list': ({ cwd }) => {
       assertKnownFolder(cwd);

@@ -1,12 +1,12 @@
-import { findFileRefs, MAX_NEAR_FILES, MAX_NEAR_FOLDERS, type NearPlaces } from '@seshboard/protocol/client';
+import { findFileRefs, isAbsolutePath, joinPath, MAX_NEAR_FILES, MAX_NEAR_FOLDERS, type NearPlaces } from '@seshboard/protocol/client';
 
 /** The conversation, of which only the tools count. */
 export type ToolItems = ReadonlyArray<{ kind: string; name?: string; input?: unknown }>;
 
-/** Tools whose `path` is the folder they look in. */
+/** Tools whose `path` is the folder or the file they look in. */
 const LOOKS_IN = new Set(['Grep', 'Glob', 'LS']);
-/** The folder a command goes to: `cd x`, `pushd x`, `git -C x`, in quotes or with `\ ` for a space. */
-const GOES_TO = /(?<=^|[\s;&|(])(?:cd|pushd|git\s+-C)\s+(?:"([^"\n]+)"|'([^'\n]+)'|((?:\\ |[^\s;&|<>()"'`])+))/g;
+/** The folder a command goes to: `cd x`, `pushd x`, `git -C x`, in quotes or with `\ ` for a space. One quoted in part is none. */
+const GOES_TO = /(?<=^|[\s;&|(])(?:cd|pushd|git\s+-C)\s+(?:"([^"\n]+)"|'([^'\n]+)'|((?:\\ |[^\s;&|<>()"'`])+))(?=$|[\s;&|<>()])/g;
 
 /** The longest path the engine takes. */
 const MAX_PATH = 1024;
@@ -32,7 +32,10 @@ export function nearPlaces(items: ToolItems): NearPlaces {
     const { file_path, notebook_path, path, command } = input as Record<string, unknown>;
     add(files, MAX_NEAR_FILES, file_path);
     add(files, MAX_NEAR_FILES, notebook_path);
-    if (name && LOOKS_IN.has(name)) add(folders, MAX_NEAR_FOLDERS, path);
+    if (name && LOOKS_IN.has(name)) {
+      add(files, MAX_NEAR_FILES, path);
+      add(folders, MAX_NEAR_FOLDERS, path);
+    }
     if (typeof command !== 'string') continue;
     for (const ref of findFileRefs(command)) add(files, MAX_NEAR_FILES, ref.path);
     for (const match of command.matchAll(GOES_TO)) {
@@ -44,4 +47,12 @@ export function nearPlaces(items: ToolItems): NearPlaces {
   const places = { files: [...files], folders: [...folders] };
   known.set(items, places);
   return places;
+}
+
+/**
+ * Whether the file found for a path is a guess: a relative path that isn't right there in the session's folder. When the
+ * session writes that one, the link is for it.
+ */
+export function isGuess(cwd: string | null, path: string, found: string): boolean {
+  return !isAbsolutePath(path) && !path.startsWith('~') && !(cwd && found === joinPath(cwd, path));
 }

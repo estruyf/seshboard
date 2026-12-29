@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { isLocalAbsolutePath, isSameOrInside, RpcError, type NearPlaces } from '@seshboard/protocol';
@@ -165,19 +165,26 @@ export class FileIndex {
    * absolute, `~/…` or relative to `cwd`. Claude often names a file from deeper in the project
    * (`suggestions.ts`, `search/suggestions.ts`): a relative path that isn't under `cwd` is looked up
    * in the folder's file list, and used when exactly one file ends with it. One that isn't there either may be of
-   * another repository the session worked in: `near` says where that was.
+   * another repository the session worked in: `near` says where that was. Folders of its own repository
+   * (`sameRepository`) don't count: another checkout has a copy of nearly every path, also of one deleted here.
    */
-  async resolve(cwd: string | null, paths: string[], { near, home = homedir() }: { near?: NearPlaces; home?: string } = {}): Promise<Array<string | null>> {
+  async resolve(
+    cwd: string | null,
+    paths: string[],
+    { near, sameRepository = () => false, home = homedir() }: { near?: NearPlaces; sameRepository?: (folder: string) => boolean; home?: string } = {},
+  ): Promise<Array<string | null>> {
     // Only a local path is looked at: on Windows, looking at `\\server\share\…` (which Claude may print, or a
     // transcript may hold) connects to that server and sends it the user's Windows login.
-    const fullPath = (path: string): string | null => {
+    const fullPath = (written: string): string | null => {
+      // Git Bash on Windows writes `C:\Users` as `/c/Users`.
+      const path = sep === '\\' ? written.replace(/^\/([a-z])(?:\/|$)/i, '$1:/') : written;
       const homeRelative = path.startsWith('~/') || (sep === '\\' && path.startsWith('~\\'));
       const full = path === '~' ? home : homeRelative ? join(home, path.slice(2)) : isAbsolute(path) ? normalize(path) : cwd ? resolve(cwd, path) : null;
       return full && isLocalAbsolutePath(full, process.platform) ? full : null;
     };
-    const fullPaths = (list: readonly string[] = []) => [...new Set(list.map(fullPath).filter((path) => path !== null))];
+    const fullPaths = (list: readonly string[] = []) => list.map(fullPath).filter((path) => path !== null);
     const nearFiles = fullPaths(near?.files);
-    const nearFolders = fullPaths(near?.folders);
+    const nearFolders = fullPaths(near?.folders).filter((folder) => !sameRepository(folder));
     return Promise.all(
       paths.map(async (path) => {
         const direct = fullPath(path);
@@ -185,18 +192,17 @@ export class FileIndex {
         if (path.startsWith('~') || isAbsolute(path)) return null;
         // The file list uses `/`; Claude may name a file with `\` on Windows.
         const wanted = withSlashes(path);
-        if (cwd && !path.startsWith('.')) {
+        // `./a.ts` and `../a.ts` say which folder they mean.
+        if (wanted.split('/').some((part) => part === '.' || part === '..')) return null;
+        if (cwd) {
           const matches = (await this.list(cwd)).filter((file) => file === wanted || file.endsWith(`/${wanted}`));
           if (matches.length) return matches.length === 1 ? join(cwd, matches[0]!) : null;
         }
-        if (wanted.split('/').some((part) => part === '.' || part === '..')) return null;
-        // A file the session opened or changed says more than a folder it ran a command in. Two that fit: no guess.
-        for (const candidates of [nearFiles.filter((file) => withSlashes(file).endsWith(`/${wanted}`)), nearFolders.map((folder) => join(folder, path))]) {
-          const there = await Promise.all(candidates.map(exists));
-          const found = candidates.filter((_, i) => there[i]);
-          if (found.length) return found.length === 1 ? found[0]! : null;
-        }
-        return null;
+        // Two files that fit: no guess. One file written in two ways (a symlink, `Repo` and `repo` on a Mac) is one.
+        const candidates = [...nearFiles.filter((file) => withSlashes(file).endsWith(`/${wanted}`)), ...nearFolders.map((folder) => join(folder, path))];
+        const real = await Promise.all(candidates.map((file) => realpath(file).catch(() => null)));
+        const there = real.filter((file) => file !== null);
+        return new Set(there).size === 1 ? candidates[real.indexOf(there[0]!)]! : null;
       }),
     );
   }

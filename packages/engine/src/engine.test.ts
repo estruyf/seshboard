@@ -3377,6 +3377,17 @@ describe('a session whose folder was removed', () => {
     expect(cwds).toEqual([]);
   });
 
+  it('finds a file of another repository where a session worked, but not in another checkout of its own', async () => {
+    const { repo, worktree, source } = await worktreeSession();
+    const { client } = connect({ source });
+    const other = join(repo, 'other-repo');
+    mkdirSync(join(other, '.git'), { recursive: true });
+    for (const folder of [other, repo]) writeFileSync(join(folder, 'only-there.md'), 'x');
+    const find = async (folder: string) => (await client.call('files.resolve', { cwd: worktree, paths: ['only-there.md'], near: { files: [], folders: [folder] } })).paths;
+    expect(await find(other)).toEqual([join(other, 'only-there.md')]);
+    expect(await find(repo)).toEqual([null]);
+  });
+
   it('keeps the file list of @-mentions while a session writes: only a git step or a terminal that ends drops it', async () => {
     const { repo, source, remove } = await worktreeSession();
     const { client } = connect({ source, sdk: fakeSdk([]) });
