@@ -124,6 +124,16 @@ describe('ShellEnvironment', () => {
     expect(store.dump()).toEqual({});
   });
 
+  it('reads nothing more when closed while a retry waits', async () => {
+    vi.useFakeTimers();
+    const resolve = vi.fn(async () => failed);
+    const env = new ShellEnvironment(appStateFake(), resolve, { retryDelaysMs: [10] });
+    await env.ready;
+    env.close();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
   it('stops trying once closed, also when a retry is still running', async () => {
     vi.useFakeTimers();
     const store = appStateFake();
