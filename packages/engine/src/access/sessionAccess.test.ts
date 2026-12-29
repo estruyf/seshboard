@@ -100,7 +100,7 @@ describe('readFolderAccess', () => {
   it('counts the other file tools only without a path, and no tool with an odd name', () => {
     const any = (...allow: string[]) => readFolderAccess({ ...setup({ user: { permissions: { allow } } }), granted: [] }).folders.map((f) => `${f.path} ${f.can}`);
     expect(any('NotebookEdit')).toEqual(['* edit']);
-    expect(any('Grep')).toEqual(['* read']);
+    for (const tool of ['Grep', 'Glob']) expect(any(tool)).toEqual(['* read']);
     expect(any('Glob(~/x/**)', 'NotebookEdit(~/x/**)', 'constructor', 'toString(x)', '__proto__')).toEqual([]);
   });
 

@@ -125,7 +125,7 @@ export function accessLimit({ agent, mode, sandbox, elsewhere }: { agent: string
     return { level: 'caution', text: sandbox ? `${bypass} The sandbox limits only commands. ${agent}'s own tools can change every file your account can.` : `${bypass} ${agent} can reach everything your account can.` };
   }
   const outside = elsewhere ? ` It runs outside Seshboard, so its permission mode doesn't show here.` : '';
-  if (sandbox) return { level: 'note', text: `The sandbox is on in ${agent}'s settings. It limits where commands write and which sites they reach. They can still read most files, and ${agent} can run one outside the sandbox. Auto mode or an allow rule lets it do that without asking.${outside}` };
+  if (sandbox) return { level: 'note', text: `The sandbox is on in ${agent}'s settings. It limits where commands write and which sites they reach. They can still read most files, and ${agent} can usually run one outside the sandbox. Auto mode or an allow rule lets it do that without asking.${outside}` };
   return { level: 'note', text: `This is what ${agent}'s own tools can use. A command it runs can reach everything your account can.${outside}` };
 }
 
