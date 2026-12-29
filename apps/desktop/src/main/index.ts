@@ -22736,6 +22736,32 @@ function writeSmokeResult(): void {
   );
 }
 
+/** Stops the engine's process twice, the second time with the system's own word that the computer slept, and reads what engine.log says. */
+async function runStallLogStep(): Promise<string> {
+  const whole = () => readFileSync(join(logsDir, 'engine.log'), 'utf8');
+  if (whole().includes('goes on without its watcher thread')) return 'failed: the watcher thread did not start';
+  if (process.platform === 'win32') return "ok: no error of the watcher thread (Windows can't stop a process)";
+  const freeze = async () => {
+    const pid = engine.pid!;
+    process.kill(pid, 'SIGSTOP');
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+    } finally {
+      process.kill(pid, 'SIGCONT');
+    }
+  };
+  // Not a stall of a busy computer before this step.
+  const before = whole().length;
+  const read = () => whole().slice(before);
+  await freeze();
+  if (!(await until(() => /warn: Stalled for [\d.]+s: .*watcher thread [1-9][\d.]*s late/.test(read()), 8_000))) return 'failed: engine.log does not say the frozen engine stalled with its watcher thread';
+  powerMonitor.emit('suspend');
+  await freeze();
+  powerMonitor.emit('resume');
+  if (!(await until(() => /info: Stalled for [\d.]+s \(the computer slept\)/.test(read()), 8_000))) return 'failed: engine.log does not say the computer slept';
+  return 'ok: a frozen engine and a computer that slept, each with its own line';
+}
+
 /**
  * Smoke test: first ready → run every step against the real UI, then kill the engine; second ready (after
  * the automatic restart and reconnect) → record how long that took, write the results and quit.
@@ -23074,6 +23100,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('sidebar compact: View › Compact rows makes rows one line', () => runSidebarCompactStep(win, sidebarDeps));
   await step('tool rail: a toolbar at the right edge, Changes opens in front and closes again', () => runToolRailStep(win, shotBoth, smokeSessionId));
   await step('tool rail badges: the Changes badge counts the changed files', () => runToolRailBadgesStep(win, smokeSessionId));
+  await step('stall log: a frozen engine is in engine.log, and sleep is told from it', () => runStallLogStep());
   await step('tool rail apps: an app checked in the menu is pinned to the rail with its icon', () => runToolRailAppsStep(win, shotBoth, smokeSessionId));
   await step('tool rail order: ⌥↑ and ⌥↓ move a tool inside its group', () => runToolRailOrderStep(win, smokeSessionId));
   await step('side panel launcher: Show panel opens the side empty with the tools to open, ↓ and Enter open one in front, Esc and Hide panel close', () => runPanelLauncherStep(win, shotBoth, smokeSessionId));
@@ -23449,7 +23476,9 @@ app.whenReady().then(() => {
   app.on('browser-window-blur', () => setTimeout(guarded('foreground update', sendForeground), 100));
   // Scheduled sessions (#173): runs due while the computer slept are dealt with when it wakes. The engine's own timer
   // sees a clock or time zone change within a minute.
-  powerMonitor.on('resume', () => engine.send({ type: 'wake' }));
+  powerMonitor.on('resume', () => engine.send({ type: 'wake', at: Date.now() }));
+  // The stall log tells sleep from an engine that is stuck.
+  powerMonitor.on('suspend', () => engine.send({ type: 'sleep', at: Date.now() }));
   // Paired phones: notifications they want only while you're away wait while someone uses this computer.
   const presence = new Presence({ idleState: (seconds) => powerMonitor.getSystemIdleState(seconds), send: (present) => engine.sendStanding({ type: 'presence', present }) });
   presence.start();
