@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
 import { agentName, apiRetryLine, appendMessages, applyUpdate, blockedNotices, NO_CONVERSATION, withEarlier, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_STOP_ON_DONE, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type PlainPlaces, type Effort, type RemoteModel, type RemotePermissionMode, type MidTurnReply, type QueuedMessage, type RemotePrompt, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, doneQuestion, inBackground } from '../lib/background.ts';
-import { isAtEnd, scrolledUp, stillUnderFinger } from '../lib/followEnd.ts';
+import { isAtEnd, scrolledUp } from '../lib/followEnd.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
 import { RunBar, RunPipelineSheet, RunSheet } from './RunParts.tsx';
@@ -34,7 +34,7 @@ import { itemTimes, phoneRows } from '../lib/detailedChat.ts';
 import { PhoneSendTo } from './PhoneSendTo.tsx';
 import { parseCompanionReply, replyPrompt, replyToPart, replyWords, textAfterSend, type RemoteCompanionCard, type ReplyTarget } from '@seshboard/protocol/remote-client';
 import { SimpleConversation, type PhoneSimpleChat } from './SimpleChat.tsx';
-import { PhoneReplyStrip } from './CompanionReplyParts.tsx';
+import { PhoneReplyStrip, swipesIn } from './CompanionReplyParts.tsx';
 import type { BoxCompanion } from './CompanionParts.tsx';
 import { SelectionQuote } from './SelectionQuote.tsx';
 import { newSessionPrompt } from '../lib/quote.ts';
@@ -1161,19 +1161,19 @@ function Transcript({
   const atEnd = useRef(true);
   /** Where the conversation was left: its `scrollTop` after its last scroll, or when it was last kept at the end. */
   const leftAt = useRef(0);
-  const finger = useRef<ReturnType<typeof stillUnderFinger> | null>(null);
   const [away, setAway] = useState(false);
   const [missed, setMissed] = useState(false);
   const last = messages.at(-1)?.uuid;
   /**
    * Keeps the end in view while you follow it, not when you just scrolled up (`scrolledUp`). Also when a visual or an image
-   * grows (`VisualResizedContext`), before the observer below reads where you are. Under a finger it waits until that lifts.
+   * grows (`VisualResizedContext`), before the observer below reads where you are. A swipe on a message
+   * holds it off, and calls it once it ends.
    */
   const place = usePlaceLeft({ scroller, atEnd, last: messages.at(-1)?.uuid ?? null, jumps: startJump !== null, ...left });
   const keepEnd = useCallback(() => {
     if (place.restore()) return void (leftAt.current = scroller.current?.scrollTop ?? 0);
     const el = scroller.current;
-    if (!el || !atEnd.current || scrolledUp(el, leftAt.current) || finger.current?.waits()) return;
+    if (!el || !atEnd.current || scrolledUp(el, leftAt.current) || swipesIn(el)) return;
     el.scrollTop = el.scrollHeight;
     leftAt.current = el.scrollTop;
   }, []);
@@ -1209,23 +1209,14 @@ function Transcript({
     const inner = content.current;
     if (!el || !inner) return;
     let height = el.clientHeight;
-    const resize = () => {
-      if (finger.current?.waits()) return;
+    const observer = new ResizeObserver(() => {
       const resized = el.clientHeight !== height;
       height = el.clientHeight;
-      settle(resized && atEnd.current);
-    };
-    finger.current = stillUnderFinger(el, () => atEnd.current, (follows) => {
-      if (follows) settle(true);
-      resize();
+      if (!swipesIn(el)) settle(resized && atEnd.current);
     });
-    const observer = new ResizeObserver(resize);
     observer.observe(el);
     observer.observe(inner);
-    return () => {
-      observer.disconnect();
-      finger.current?.stop();
-    };
+    return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -1288,7 +1279,7 @@ function Transcript({
           ref={scroller}
           onScroll={(event) => {
             const el = event.currentTarget;
-            atEnd.current = finger.current?.atEnd() ?? isAtEnd(el);
+            atEnd.current = isAtEnd(el);
             leftAt.current = el.scrollTop;
             setAway(!atEnd.current);
             if (atEnd.current) setMissed(false);

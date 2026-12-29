@@ -121,13 +121,14 @@ async function touchOn(win: BrowserWindow) {
   return {
     tap: async (of: string) => tapAt(devtools, await middle(of)),
     longPress: async (of: string) => longPressAt(win, await middle(of)),
-    /** To the right, and `dy` down on the way. `held` runs before the finger lifts. */
-    swipe: async (of: string, dx: number, { dy = 0, held }: { dy?: number; held?: () => Promise<void> } = {}) => {
+    /** To the right, and `dy` down on the way. `held` runs before the finger lifts; `back`: it goes back first, so nothing replies. */
+    swipe: async (of: string, dx: number, { dy = 0, held, back = false }: { dy?: number; held?: () => Promise<void>; back?: boolean } = {}) => {
       const at = await middle(of);
       await send('touchStart', at);
       const steps = Math.ceil(dx / 15);
       for (let i = 1; i <= steps; i++) await send('touchMove', { x: Math.round(at.x + (dx * i) / steps), y: Math.round(at.y + (dy * i) / steps) });
       await held?.();
+      if (back) await send('touchMove', { x: at.x + 20, y: at.y + dy });
       await send('touchEnd');
     },
     off: async () => {
@@ -618,34 +619,41 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     if (!(await js(`!!${message}`))) return 'your message in Detailed takes no swipe';
     const scroller = `(() => { let el = ${message}; while (getComputedStyle(el).overflowY !== 'auto') el = el.parentElement; return el; })()`;
     const list = `((el) => [el.scrollTop, el.scrollWidth - el.clientWidth].join())(${scroller})`;
+    const atEnd = `((el) => el.clientHeight > 0 && el.scrollHeight - el.clientHeight - el.scrollTop < 1)(${scroller})`;
+    // Its rows. Room under them makes the conversation longer, as a new line does.
+    const rows = `${scroller}.firstElementChild.firstElementChild.lastElementChild`;
     const touch = await touchOn(win);
-    // A finger's window has the phone's larger type: what is on screen moves first.
-    await waitInPage(win, "matchMedia('(pointer: coarse)').matches", 2_000);
-    await settle(win);
-    await js(`${message}.scrollIntoView({ block: 'center' })`);
-    await settle(win);
-    // settle waits for animations, not for a list that still scrolls (a smooth scroll to the end): wait until it stays put.
-    await js(`new Promise((resolve) => { setTimeout(resolve, 2200); const end = performance.now() + 2000; let last = ''; let still = 0; const tick = () => { const now = ${list}; still = now === last ? still + 1 : 0; last = now; if (still >= 10 || performance.now() > end) resolve(now); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })`);
-    // Where it is as the finger comes down: until then the list may still go to its end, from there on it stays put.
-    await js(`addEventListener('touchstart', () => { window.sbListTouched = ${list}; }, { once: true, capture: true })`);
-    let ready = false;
-    let during: unknown = null;
     try {
+      // A finger's window has the phone's larger type: what is on screen moves first.
+      await waitInPage(win, "matchMedia('(pointer: coarse)').matches", 2_000);
+      await settle(win);
+      // From its end, where the list goes by itself: only what comes in under the finger could move it from here.
+      await js(`((el) => { el.scrollTop = el.scrollHeight; })(${scroller})`);
+      await settle(win);
+      if (!(await js(`${atEnd} && ((m) => { const r = m.getBoundingClientRect(); return m.contains(document.elementFromPoint(r.left + Math.min(30, r.width / 2), r.top + Math.min(20, r.height / 2))); })(${message})`))) return 'your message is not under a finger with the list in Detailed at its end';
+      const before = await js(list);
+      let ready = false;
+      let during: unknown = null;
       await touch.swipe(message, 90, {
         dy: 35,
+        back: true,
         held: async () => {
           ready = await waitInPage(win, `${message}.dataset.swipeReply === 'ready'`, 1_000);
-          // The conversation gets longer under the finger: the list follows that only once the finger lifts. Its size is seen
-          // after a frame, and what that scrolls is there a frame later.
-          if (ready) during = await js(`new Promise((resolve) => { const rows = ${scroller}.firstElementChild.firstElementChild.lastElementChild; rows.style.paddingBottom = '40px'; requestAnimationFrame(() => requestAnimationFrame(() => { const now = ${list}; rows.style.removeProperty('padding-bottom'); resolve(now); })); })`);
+          // Two frames: the page sees the new size in the first, and what that scrolls shows in the second.
+          during = await js(`new Promise((resolve) => { ${rows}.style.paddingBottom = '40px'; requestAnimationFrame(() => requestAnimationFrame(() => resolve(${list}))); })`);
         },
       });
+      if (!ready) return 'a slanted swipe on your message in Detailed never got as far as a reply';
+      if (during !== before || !String(before).endsWith(',0')) return `the list in Detailed moved with a swiped message (${JSON.stringify({ before, during })})`;
+      if (!(await waitInPage(win, `${message}.dataset.swipeReply === '' && ${atEnd}`, 2_000))) return `the list in Detailed did not go to its new end after the swipe (${JSON.stringify({ before, after: await js(list) })})`;
+      if (await js(`!!${thread}`)) return 'a swipe that went back opened the thread';
+      await js(`${rows}.style.removeProperty('padding-bottom')`);
+      await settle(win);
+      await touch.swipe(message, 90, { dy: 35 });
     } finally {
       await touch.off();
+      await js(`${rows}.style.removeProperty('padding-bottom')`).catch(() => {});
     }
-    const before = await js('(() => { const at = window.sbListTouched; delete window.sbListTouched; return at; })()');
-    if (!ready) return 'a slanted swipe on your message in Detailed never got as far as a reply';
-    if (during !== before || !String(before).endsWith(',0')) return `the list in Detailed moved with a swiped message (${JSON.stringify({ before, during })})`;
     if (!(await waitInPage(win, `!!${thread}`, 3_000))) return 'a slanted swipe on your message did not open its thread';
     const ask = `${thread}?.querySelector('[data-remote-question="demo-question-1"]')`;
     const choose = async (choice: string) => {
