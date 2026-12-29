@@ -66,7 +66,10 @@ const hasSshKeygen = (() => {
   }
 })();
 
-describe.skipIf(!hasSshKeygen)('signed sync commits', () => {
+/** Real Git that signs and pushes: 2-5s here, past the 5s default on a busy computer. Windows as in syncService.test.ts. */
+const GIT = { timeout: process.platform === 'win32' ? 180_000 : 60_000 };
+
+describe.skipIf(!hasSshKeygen)('signed sync commits', GIT, () => {
   let dir: string;
   let saved: Record<string, string | undefined>;
   const gitIn = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
