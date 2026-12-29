@@ -44,15 +44,18 @@ describe('rulePath', () => {
 
 describe('readFolderAccess', () => {
   it('lists the folders each settings file adds, and says which', () => {
+    // As Claude Code writes it: from the disk's root, on Windows with the drive as the first folder.
+    const other = join(tmpdir(), 'x');
+    const fromRoot = other.replace(/^([A-Za-z]):/, '/$1').replaceAll('\\', '/');
     const { root, home, ...at } = setup({
       user: { permissions: { additionalDirectories: ['~/shared'] } },
       project: { permissions: { additionalDirectories: ['../docs'] } },
-      local: { permissions: { allow: ['Bash(npm test:*)', 'Read', `Read(/${join(tmpdir(), 'x').replaceAll('\\', '/')}/**)`] } },
+      local: { permissions: { allow: ['Bash(npm test:*)', 'Read', `Read(/${fromRoot}/**)`] } },
     });
     const { folders } = readFolderAccess({ ...at, home, granted: [] });
     expect(folders).toContainEqual({ path: join(home, 'shared'), can: 'folder', from: 'user' });
     expect(folders).toContainEqual({ path: join(root, 'docs'), can: 'folder', from: 'project' });
-    if (process.platform !== 'win32') expect(folders).toContainEqual({ path: join(tmpdir(), 'x'), can: 'read', from: 'local' });
+    expect(folders).toContainEqual({ path: other, can: 'read', from: 'local' });
     // A command rule and a Read without a path name no folder.
     expect(folders).toHaveLength(3);
   });
