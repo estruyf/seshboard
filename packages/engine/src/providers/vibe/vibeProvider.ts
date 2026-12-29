@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tooOldNotice, type LiveStatus, type LogLevel } from '@seshboard/protocol';
+import { keepBinary } from '../keptBinary.ts';
 import type { DriverStatus, ProviderAdapter, ProviderFiles } from '../provider.ts';
 import { createVibeAppServer, VibeServerError, type VibeAppServer, type VibeAppServerOptions } from './vibeAppServer.ts';
 import { findVibe, type VibeBinary } from './vibeBinary.ts';
@@ -80,14 +81,7 @@ function journalChanges(files: ProviderFiles): string {
  */
 export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = async () => process.env, env = process.env, binary, createAppServer: create = createVibeAppServer, discard, ephemeral, log = () => {} }: VibeProviderOptions): ProviderAdapter {
   const lookup = binary ?? (async () => findVibe(await shellEnv(), userHome));
-  // Kept once found (`vibe --version` is a process of its own), and looked up again when it isn't there any more:
-  // until found, each time, so installing Vibe works without restarting Seshboard. Also while it is older than Seshboard
-  // needs, so an update works without a restart too.
-  let found: VibeBinary | null = null;
-  const findBinary = async () => {
-    if (found && tooOldNotice('vibe', found.version)) found = null;
-    return (found ??= await lookup());
-  };
+  const cli = keepBinary(lookup, (found) => tooOldNotice('vibe', found.version) !== null);
   // The profile's folder is Vibe's own default (`~/.vibe`, or wherever the user's `VIBE_HOME` points): leave the
   // variable unset, so the CLI and the app-server find it themselves.
   const isDefaultHome = (e: Record<string, string | undefined>) => resolve(home) === resolve(vibeHome(e, userHome));
@@ -96,7 +90,7 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   const folder = vibeSessionsDir(home);
   const serverOptions: VibeAppServerOptions = {
     binary: async () => {
-      const vibe = await findBinary();
+      const vibe = await cli.find();
       return vibe?.appServer ? { path: vibe.appServer, version: vibe.version } : null;
     },
     env: async () => {
@@ -106,12 +100,12 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   };
   // The reading server (no callback kinds: it only reads) and the running sessions' one, separate so a read never
   // blocks a turn. Made here: no process starts until its first request, and a profile whose sessions are never read
-  // starts nothing. Both reset `found` when Vibe isn't there, so installing it works without restarting Seshboard.
+  // starts nothing. Both forget the CLI when Vibe isn't there, so installing it works without restarting Seshboard.
   let readingApp = create(serverOptions);
   const server: VibeAppServer = {
     request: (method, params, options) =>
       readingApp.request(method, params, options).catch((error: unknown) => {
-        if (error instanceof VibeServerError && error.code === 'notInstalled') found = null;
+        if (error instanceof VibeServerError && error.code === 'notInstalled') cli.forget();
         throw error;
       }),
     pid: () => readingApp.pid(),
@@ -123,8 +117,8 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   };
   /** Whether `vibe` is there, and whether it is signed in (`setup/status`, which needs no open session). */
   const status = async (open?: boolean): Promise<DriverStatus> => {
-    const before = found;
-    const vibe = await findBinary().catch(() => null);
+    const before = cli.kept();
+    const vibe = await cli.find().catch(() => null);
     // Found again after an update: the reading process still running is the old one's (a session's own starts fresh).
     if (before && vibe && vibe.version !== before.version) {
       const old = readingApp;
@@ -155,14 +149,14 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   // The running sessions' app-servers, separate from the reading one so a read never blocks a turn: one connection
   // (one process) per running session and per Ask, because Vibe attaches a single session to a connection and starting
   // another shuts the first down. Each declares both callback kinds: without them Vibe refuses to deliver its approval
-  // and question cards. No process starts until a session's first request; a request resets `found` too, so an
+  // and question cards. No process starts until a session's first request; a request forgets the CLI too, so an
   // uninstalled Vibe is looked up again.
   const connect = (): VibeAppServer => {
     const app = create({ ...serverOptions, capabilities: { callbackKinds: ['approval', 'user_input'] } });
     return {
       request: (method, params, options) =>
         app.request(method, params, options).catch((error: unknown) => {
-          if (error instanceof VibeServerError && error.code === 'notInstalled') found = null;
+          if (error instanceof VibeServerError && error.code === 'notInstalled') cli.forget();
           throw error;
         }),
       pid: () => app.pid(),
@@ -237,6 +231,11 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     // Its folder under `logs/session/unified/` to the Trash, in main, behind the guard; never Vibe's `session/delete`,
     // which deletes for good.
     trashPaths: (sessionId) => vibeTrashPaths(home, sessionId),
+    // Each running session has a process of its own: only the reading one is kept.
+    environmentChanged() {
+      cli.forget();
+      return readingApp.environmentChanged?.();
+    },
     dispose: async () => {
       await Promise.all([server.dispose(), driver.dispose()]);
     },

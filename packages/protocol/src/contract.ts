@@ -2805,6 +2805,8 @@ export const contract = {
     'limits.resumed': z.object({ sessionId: z.string() }),
     /** A profile's login stopped working, or works again, or Sign in started or ended. */
     'signIn.changed': SignInState,
+    /** The login shell answered late, so `providers.detect` can find other CLIs now: a window that asked asks again. */
+    'providers.changed': z.object({}),
     /** Skills were reloaded: ask for slash command lists again. */
     'commands.changed': z.object({}),
     /** Actions changed (saved, deleted, or the shared file changed, as after a pull): `root` null for global ones. */

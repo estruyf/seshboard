@@ -205,7 +205,14 @@ function refuseOldCli(adapter: ProviderAdapter): ProviderAdapter {
     const start = driver.start.bind(driver);
     // What the last status said, so a start doesn't ask the CLI again; a CLI found too old is asked again (it may have been updated).
     let known: DriverStatus | null = null;
-    const read = async () => (known = checked(await status()));
+    /** Counts the environments: a status asked before a change says nothing about the CLI found after it. */
+    let environment = 0;
+    const read = async () => {
+      const askedIn = environment;
+      const found = checked(await status());
+      if (environment === askedIn) known = found;
+      return found;
+    };
     driver.status = read;
     driver.start = async (config, events) => {
       const found = known ?? (await read().catch(() => null));
@@ -213,6 +220,12 @@ function refuseOldCli(adapter: ProviderAdapter): ProviderAdapter {
       const notice = current && tooOldProblem(adapter.id, current.version);
       if (notice) throw new Error(notice);
       return start(config, events);
+    };
+    const environmentChanged = adapter.environmentChanged?.bind(adapter);
+    adapter.environmentChanged = () => {
+      environment++;
+      known = null;
+      return environmentChanged?.();
     };
   }
   if (adapter.status) {
