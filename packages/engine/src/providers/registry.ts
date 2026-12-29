@@ -214,6 +214,11 @@ function refuseOldCli(adapter: ProviderAdapter): ProviderAdapter {
       if (notice) throw new Error(notice);
       return start(config, events);
     };
+    const environmentChanged = adapter.environmentChanged?.bind(adapter);
+    adapter.environmentChanged = () => {
+      known = null;
+      environmentChanged?.();
+    };
   }
   if (adapter.status) {
     const status = adapter.status.bind(adapter);

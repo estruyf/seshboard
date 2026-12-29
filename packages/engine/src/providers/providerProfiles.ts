@@ -34,6 +34,11 @@ export class ProviderProfiles {
     return profileId ? this.adapters().find((a) => a.profileId === profileId) : undefined;
   }
 
+  /** The login shell answered late: every adapter goes over to the environment as it is now. */
+  environmentChanged(): void {
+    for (const adapter of this.made.values()) adapter.environmentChanged?.();
+  }
+
   /** Stops every runtime (the engine closes). */
   dispose(): void {
     for (const adapter of this.made.values()) void disposeProvider(adapter);

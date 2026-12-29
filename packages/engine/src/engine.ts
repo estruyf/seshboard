@@ -879,7 +879,9 @@ export function createEngine(options: EngineOptions): Engine {
       // A check that was running can have looked on the old PATH: sessions don't wait for the next one.
       void claudeUpdater.environmentChanged().then((looked) => (looked ? undefined : findClaudeAgain()));
       providerChecks.environmentChanged();
+      providerProfiles.environmentChanged();
       detected = null;
+      broadcast('providers.changed', {});
     },
   });
   // One Claude Code login per config folder. Profiles can be added and removed at runtime, so
@@ -979,7 +981,7 @@ export function createEngine(options: EngineOptions): Engine {
   const sessionFolders = new SessionFolders(cache.db);
   /** What `providers.detect` found, asked once per run (it starts each provider's CLI for a moment); Check again asks again. */
   let detected: Promise<ProviderDetection[]> | null = null;
-  const detectProviders = (refresh: boolean) => {
+  const detectProviders = async (refresh: boolean): Promise<ProviderDetection[]> => {
     if (refresh || !detected) {
       const asked = (detected = Promise.all(providerCatalog(providerOptions).map((info) => detectProvider(info, providerOptions))));
       // A failure is not kept: the next ask tries again.
@@ -987,7 +989,10 @@ export function createEngine(options: EngineOptions): Engine {
         if (detected === asked) detected = null;
       });
     }
-    return detected;
+    const asked = detected;
+    const found = await asked;
+    // Asked again meanwhile, or the environment changed: this is the answer from before.
+    return detected === asked ? found : detectProviders(false);
   };
   /**
    * Renames a session: another provider's running here through itself (resuming it a second time would clash), any

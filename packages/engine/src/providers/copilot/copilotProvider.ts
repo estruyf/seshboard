@@ -84,6 +84,7 @@ export function copilotProvider({ profileId, copilotHome, userHome, shellEnv = a
     resumeCommand: COPILOT_RESUME,
     signInCommand: 'copilot login',
     driver,
+    environmentChanged: () => driver.environmentChanged(),
     inUse: async (sessionId) => (await openElsewhere([sessionId])).has(sessionId),
     async live(sessionIds) {
       const asked = await driver.inUse(sessionIds.filter((id) => SESSION_ID.test(id))).catch(() => null);

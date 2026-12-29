@@ -53,6 +53,11 @@ export interface ProviderAdapter {
   status?(): Promise<DriverStatus>;
   /** Stops what it runs to read its sessions (Codex's `app-server`), when the profile goes or the app quits. */
   dispose?(): Promise<void>;
+  /**
+   * The login shell answered late, so the environment it looks and runs in changed: its CLI is looked up again, and what
+   * it runs starts again once nothing uses it (a running session goes on).
+   */
+  environmentChanged?(): void;
   /** The session is open in the provider's own app right now (not through Seshboard), so it can't be resumed here. */
   inUse?(sessionId: string): Promise<boolean>;
   /**

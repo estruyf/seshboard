@@ -55,6 +55,11 @@ export interface AcpConnection {
   pid(): number | null;
   /** Lets go of the process unless a session is held in it, so the next request starts a fresh one (a request in flight finishes in the old one, which ends after): what an agent keeps in memory of a conversation it forked is not what the disk has. */
   restart?(): void;
+  /**
+   * The environment it starts in changed: a process from before stops as soon as nothing uses it (a session it runs
+   * goes on), so the next request starts one in the new environment.
+   */
+  environmentChanged?(): void;
   dispose(): Promise<void>;
 }
 
@@ -79,6 +84,8 @@ export class AcpError extends Error {
 export const AUTH_REQUIRED = -32000;
 
 const DEFAULT_IDLE_MS = 60_000;
+/** How long a process from before the environment changed stays idle: only so the requests of one task share it. */
+const STALE_IDLE_MS = 1000;
 const DEFAULT_TIMEOUT_MS = 60_000;
 const STDERR_TAIL = 4096;
 const KILL_GRACE_MS = 2000;
@@ -94,6 +101,8 @@ interface Pending {
 
 interface Running {
   child: ChildProcessWithoutNullStreams;
+  /** The environment it started in (`environmentChanged`). */
+  environment: number;
   pending: Map<number, Pending>;
   stderr: string;
   exited: boolean;
@@ -119,6 +128,8 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
   let latest: Running | null = null;
   let inFlight = 0;
   let idleTimer: NodeJS.Timeout | null = null;
+  /** Counts the environments: a process that started in an earlier one is stale. */
+  let environment = 0;
   const notificationListeners = new Set<(method: string, params: unknown) => void>();
   const exitListeners = new Set<() => void>();
   let requestHandler: AcpRequestHandler | null = null;
@@ -142,7 +153,7 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
     idleTimer = setTimeout(() => {
       idleTimer = null;
       if (latest === running && idle(running)) stop(running);
-    }, idleMs);
+    }, running.environment === environment ? idleMs : Math.min(idleMs, STALE_IDLE_MS));
     idleTimer.unref();
   };
 
@@ -276,6 +287,7 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
   };
 
   const launch = async (): Promise<Running> => {
+    const startedIn = environment;
     const found = await options.command();
     if (!found) throw notInstalled();
     const env = await options.env();
@@ -289,7 +301,7 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
       throw notStarted(error);
     }
     let markDone: () => void = () => {};
-    const running: Running = { child, pending: new Map(), stderr: '', exited: false, holds: nextHolds, served: new Map(), init: null, killTimer: null, done: new Promise((resolve) => (markDone = resolve)) };
+    const running: Running = { child, environment: startedIn, pending: new Map(), stderr: '', exited: false, holds: nextHolds, served: new Map(), init: null, killTimer: null, done: new Promise((resolve) => (markDone = resolve)) };
     latest = running;
     nextHolds = new Set();
 
@@ -447,6 +459,10 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
       return () => {
         exitListeners.delete(wrapped);
       };
+    },
+    environmentChanged() {
+      environment++;
+      scheduleIdle();
     },
     async dispose() {
       disposed = true;

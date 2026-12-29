@@ -116,6 +116,12 @@ export const useProvider = (id: OptionalProvider | null) => useProviders((s) => 
 /** The command that continues a session in its provider's CLI, from the provider's template. */
 export const resumeCommandFor = (provider: Pick<ProviderInfo, 'resumeCommand'>, sessionId: string) => provider.resumeCommand.replaceAll('{sessionId}', sessionId);
 
+/** Asks again which CLIs are on this computer when that can have changed, in a window that asked before. */
+export const followDetections = (client: EngineClient) =>
+  client.on('providers.changed', () => {
+    if (useProviders.getState().detected) void useProviders.getState().detect(client);
+  });
+
 /** Loads the providers once per connection: what they are doesn't change while the app runs. */
 export function useProvidersSync(): void {
   const connection = useEngineConnection();
@@ -123,6 +129,7 @@ export function useProvidersSync(): void {
   useEffect(() => {
     if (!client) return;
     void client.call('providers.list', {}).then((snapshot) => useProviders.getState().set(snapshot), () => {});
+    return followDetections(client);
   }, [client]);
 }
 

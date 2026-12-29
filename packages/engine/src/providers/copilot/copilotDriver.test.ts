@@ -202,6 +202,95 @@ describe('copilotDriver', () => {
     expect(log.states.filter((s) => s.startsWith('limit:'))).toEqual(['limit:premium_requests:null:false', 'limit:premium_requests:null:false', 'limit:weekly_rate_limit:null:false']);
   });
 
+  describe('when the environment changes', () => {
+    const count = (calls: string[], call: string) => calls.filter((c) => c === call).length;
+
+    it('stops a runtime nothing uses, and starts the next in the new environment', async () => {
+      const sdk = fakeSdk();
+      let path = '/old';
+      const driver = copilotDriver({ binary, env: async () => ({ PATH: path }), createClient: sdk.createClient });
+      await driver.status();
+      expect(sdk.calls).toEqual(['start']);
+      path = '/new';
+      driver.environmentChanged();
+      await vi.waitFor(() => expect(sdk.calls).toEqual(['start', 'stop']));
+      await driver.status();
+      await driver.models();
+      expect(sdk.created).toMatchObject([{ env: { PATH: '/old' } }, { env: { PATH: '/new' } }]);
+      expect(sdk.calls).toEqual(['start', 'stop', 'start']);
+    });
+
+    it('keeps the runtime while a session runs in it, also past other requests, and stops it once that closed', async () => {
+      const sdk = fakeSdk();
+      const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+      const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, recorder().events);
+      driver.environmentChanged();
+      await driver.status();
+      expect(count(sdk.calls, 'stop')).toBe(0);
+      expect(sdk.created).toHaveLength(1);
+      await session.close();
+      await vi.waitFor(() => expect(sdk.calls.slice(-2)).toEqual(['disconnect', 'stop']));
+      // Closing again lets go of nothing more: the next runtime stays while a session runs in it.
+      await session.close();
+      const next = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, recorder().events);
+      driver.environmentChanged();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(count(sdk.calls, 'stop')).toBe(1);
+      await next.close();
+      await vi.waitFor(() => expect(count(sdk.calls, 'stop')).toBe(2));
+    });
+
+    it('is not kept by a session that failed to start', async () => {
+      const sdk = fakeSdk();
+      sdk.failing.mode = 'plan';
+      const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+      await expect(driver.start({ cwd: '/work/demo', model: null, permissionMode: 'plan' }, recorder().events)).rejects.toThrow('No such mode');
+      driver.environmentChanged();
+      await vi.waitFor(() => expect(count(sdk.calls, 'stop')).toBe(1));
+    });
+
+    it('stops one that was still starting, once its request is answered', async () => {
+      const sdk = fakeSdk();
+      let answer!: () => void;
+      const gate = new Promise<void>((resolve) => (answer = resolve));
+      const started = vi.fn(async () => (await gate, { PATH: '/old' }));
+      const driver = copilotDriver({ binary, env: started, createClient: sdk.createClient });
+      const status = driver.status();
+      await vi.waitFor(() => expect(started).toHaveBeenCalled());
+      driver.environmentChanged();
+      answer();
+      expect(await status).toMatchObject({ signedIn: true });
+      await vi.waitFor(() => expect(sdk.calls).toEqual(['start', 'stop']));
+    });
+
+    it("keeps it until a question's throwaway session is deleted, also one that started too late", async () => {
+      for (const late of [false, true]) {
+        const sdk = fakeSdk();
+        let answer!: () => void;
+        const gate = new Promise<void>((resolve) => (answer = resolve));
+        const createClient: CreateCopilotClient = async (o) => {
+          const client = await sdk.createClient(o);
+          // Slow to delete, so a runtime stopped too soon shows.
+          return { ...client, createSession: async (s) => (late && (await gate), client.createSession(s)), deleteSession: async (id) => (await new Promise((resolve) => setTimeout(resolve, 20)), client.deleteSession!(id)) };
+        };
+        const driver = copilotDriver({ binary, env, createClient });
+        const asked = driver.answerOnce!({ model: null, system: 's', prompt: 'p', timeoutMs: late ? 50 : 60_000, onStart: () => {} });
+        await vi.waitFor(() => expect(sdk.calls).toContain(late ? 'start' : 'send:p:0'));
+        driver.environmentChanged();
+        if (late) {
+          expect((await asked).error).toMatch(/too long/);
+          expect(count(sdk.calls, 'stop')).toBe(0);
+          answer();
+        } else {
+          sdk.emit({ type: 'session.idle', data: {} });
+          await asked;
+        }
+        await vi.waitFor(() => expect(count(sdk.calls, 'stop')).toBe(1));
+        expect(sdk.calls.slice(-3)).toEqual(['disconnect', expect.stringMatching(/^delete:/), 'stop']);
+      }
+    });
+  });
+
   it('runs a turn: streams, asks before a tool, and ends with complete messages', async () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });

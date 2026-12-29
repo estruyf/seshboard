@@ -51,6 +51,8 @@ export function agyTurnTokens(response: unknown): TokenCounts | null {
 export interface AgyDriver extends ProviderDriver {
   /** The sessions running here: Antigravity's presence lock on them is Seshboard's own. */
   sessions(): Set<string>;
+  /** The environment changed: `status` asks again, as it may be another `agy` now. */
+  environmentChanged(): void;
   ask: NonNullable<ProviderDriver['ask']>;
 }
 
@@ -172,6 +174,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
   let configOptions: unknown = null;
   let probed: { at: number; status: DriverStatus } | null = null;
   let probing: Promise<DriverStatus> | null = null;
+  /** Counts the environments (`environmentChanged`). */
+  let environment = 0;
   const learn = (response: unknown) => {
     const options = obj(response).configOptions;
     if (Array.isArray(options) && options.length) configOptions = options;
@@ -184,6 +188,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
    */
   const probe = (): Promise<DriverStatus> => {
     if (probed && (probed.status.signedIn || now() - probed.at < SIGNED_OUT_RETRY_MS)) return Promise.resolve(probed.status);
+    const askedIn = environment;
     return (probing ??= (async () => {
       const binary = await options.binary().catch(() => null);
       if (!binary) return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
@@ -199,9 +204,12 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         if (error instanceof AcpError && error.code === 'notInstalled') return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
         status = { binary: binary.path, version: binary.version, signedIn: false, account: null, login: null, problem: signedOut(error) ? AGY_SIGN_IN : (error as Error).message, ...(signedOut(error) ? { needsSignIn: true } : {}) };
       }
-      probed = { at: now(), status };
+      // Not kept when the environment changed meanwhile: that status is the old one's.
+      if (environment === askedIn) probed = { at: now(), status };
       return status;
-    })().finally(() => (probing = null)));
+    })().finally(() => {
+      if (environment === askedIn) probing = null;
+    }));
   };
 
   const quota = options.readUsage ? new AgyUsage({ read: options.readUsage, now }) : null;
@@ -355,6 +363,11 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
     },
     capabilities: async () => agyCapabilities(geminiDir, commandList, false),
     sessions: () => new Set(running.keys()),
+    environmentChanged() {
+      environment++;
+      probed = null;
+      probing = null;
+    },
     // The account's quota (`agy usage --json`) as plan windows, as Codex's rate limits are.
     ...(quota ? { planUsage: (refresh: boolean) => quota.get(refresh) } : {}),
 

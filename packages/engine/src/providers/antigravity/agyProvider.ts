@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import type { LogLevel } from '@seshboard/protocol';
 import type { ProviderAdapter, ProviderFiles } from '../provider.ts';
 import { createAcpConnection, type AcpConnection, type AcpConnectionOptions } from '../acp/acpConnection.ts';
+import { keepBinary } from '../keptBinary.ts';
 import { codexLocks, systemLockHolders, type LockHolders } from '../codex/codexInUse.ts';
 import { findAgy, type AgyBinary } from './agyBinary.ts';
 import { agyDriver } from './agyDriver.ts';
@@ -65,16 +66,13 @@ function logChanges(files: ProviderFiles): string {
  */
 export function agyProvider({ profileId, geminiDir, userHome, shellEnv = async () => process.env, binary, readUsage, createConnection = createAcpConnection, lockHolders, discard, log = () => {}, onSessionChanged }: AgyProviderOptions): ProviderAdapter {
   const lookup = binary ?? (async () => findAgy(await shellEnv(), userHome));
-  // Kept once found (`agy --version` is a process of its own), and looked up again until then: installing it works
-  // without restarting Seshboard.
-  let found: AgyBinary | null = null;
-  const findBinary = async () => (found ??= await lookup());
+  const cli = keepBinary(lookup);
   const own = resolve(geminiDir) === resolve(agyHome(userHome));
   const connection = (): AcpConnection =>
     createConnection({
       agentName: 'Antigravity CLI',
       command: async () => {
-        const agy = await findBinary();
+        const agy = await cli.find();
         return agy && { path: agy.path, args: ['acp', ...(own ? [] : ['--gemini-dir', geminiDir])] };
       },
       env: shellEnv,
@@ -86,7 +84,7 @@ export function agyProvider({ profileId, geminiDir, userHome, shellEnv = async (
   const driver = agyDriver({
     connection: runner,
     geminiDir,
-    binary: findBinary,
+    binary: cli.find,
     // The quota is the account's: `agy usage` takes no `--gemini-dir`, and its login is the system's. Another folder's
     // profile would show the same numbers as its own, so only the profile on `~/.gemini` has them.
     ...(own
@@ -94,7 +92,7 @@ export function agyProvider({ profileId, geminiDir, userHome, shellEnv = async (
           readUsage:
             readUsage ??
             (async () => {
-              const agy = await findBinary();
+              const agy = await cli.find();
               if (!agy) throw new Error("Antigravity CLI isn't installed.");
               return runAgyUsage(agy.path, await shellEnv());
             }),
@@ -141,6 +139,11 @@ export function agyProvider({ profileId, geminiDir, userHome, shellEnv = async (
       });
     },
     trashPaths: (sessionId) => agyTrashPaths(geminiDir, sessionId),
+    environmentChanged() {
+      cli.forget();
+      driver.environmentChanged();
+      for (const connection of [reader, runner]) connection.environmentChanged?.();
+    },
     dispose: async () => {
       await Promise.all([reader.dispose(), runner.dispose()]);
     },

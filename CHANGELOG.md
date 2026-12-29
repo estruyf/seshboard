@@ -66,7 +66,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
-- **Seshboard finds `gh` and your other tools when it opens right after your computer starts.** Your shell can be too slow to answer then, and triggers said the GitHub CLI (gh) isn't installed until you restarted Seshboard. It now uses the `PATH` from last time and reads your shell again in the background.
+- **Seshboard finds `gh` and your other tools when it opens right after your computer starts.** Your shell can be too slow to answer then, and triggers said the GitHub CLI (gh) isn't installed until you restarted Seshboard. It now uses the `PATH` from last time and reads your shell again in the background. Copilot, Codex, Antigravity and Vibe use what it read too, from the moment none of their sessions runs.
 - **A file of another repository is a link too.** When Claude works outside the session's folder and names a file there, such as `design/tenants.html`, the path now opens like any other. Seshboard looks where Claude and its subagents opened files and ran commands, and where Codex ran its commands. When two files fit, the path stays text.
 - **A side panel keeps what you typed when it closes.** A half-typed question in Ask, a change to a note and a commit message for another computer are still there when you open the panel again, until you close the window. **Ask about this** goes under a half-typed question instead of replacing it.
 - **The menu on your phone shows what works and what needs you.** **Needs you** and **Working** are groups of their own above **Recent**, instead of every session in one list.

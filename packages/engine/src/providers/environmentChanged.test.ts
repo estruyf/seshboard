@@ -1,0 +1,194 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import type { OptionalProvider } from '@seshboard/protocol';
+import { createAcpConnection } from './acp/acpConnection.ts';
+import { fakeAcpConnection } from './acp/acpFakes.ts';
+import { createAppServer } from './codex/appServer.ts';
+import { fakeAppServer } from './codex/codexFakes.ts';
+import type { CopilotSdkClient } from './copilot/copilotDriver.ts';
+import { keepBinary } from './keptBinary.ts';
+import type { DriverEvents } from './provider.ts';
+import { createProvider, type ProviderOptions } from './registry.ts';
+import { createVibeAppServer } from './vibe/vibeAppServer.ts';
+import { fakeVibeServer } from './vibe/vibeFakes.ts';
+
+const fixture = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const tempDir = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'seshboard-environment-'));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  return dir;
+};
+
+const ACP_AGENT = `
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id } = JSON.parse(line);
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } }) + '\\n');
+});
+`;
+
+type Env = () => Promise<Record<string, string | undefined>>;
+/** Each provider's real process client on a fake agent, with a request to make of it. All keep a process for a minute. */
+const clients = {
+  codex: (env: Env) => {
+    const server = createAppServer({ binary: async () => ({ path: process.execPath, args: [fixture('./codex/fixtures/fakeAppServer.mjs')], version: null }), env });
+    return Object.assign(server, { ask: () => server.request('thread/list', {}) });
+  },
+  vibe: (env: Env) => {
+    const server = createVibeAppServer({ binary: async () => ({ path: process.execPath, args: [fixture('./vibe/fixtures/fakeVibeAppServer.mjs')], version: null }), env });
+    return Object.assign(server, { ask: () => server.request('setup/status', {}) });
+  },
+  acp: (env: Env) => {
+    const script = join(tempDir(), 'agent.cjs');
+    writeFileSync(script, ACP_AGENT);
+    const server = createAcpConnection({ agentName: 'Fake CLI', command: async () => ({ path: process.execPath, args: [script] }), env });
+    return Object.assign(server, { ask: () => server.request('echo', {}) });
+  },
+};
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Longer than a process from before the environment changed stays idle. */
+const PAST_STALE_MS = 1_500;
+
+describe.each(Object.entries(clients))('the %s process when the environment changes', (_name, make) => {
+  const start = (env: Env = async () => process.env) => {
+    const server = make(env);
+    onTestFinished(() => server.dispose());
+    return server;
+  };
+  const stopped = (server: { pid(): number | null }) => vi.waitFor(() => expect(server.pid()).toBeNull(), { timeout: 10_000 });
+
+  it('stops soon when nothing uses it, and the next one stays', async () => {
+    const server = start();
+    await server.ask();
+    server.environmentChanged!();
+    await stopped(server);
+    await server.ask();
+    const next = server.pid();
+    expect(next).not.toBeNull();
+    await sleep(PAST_STALE_MS);
+    expect(server.pid()).toBe(next);
+  }, 30_000);
+
+  it('goes on while a session runs in it and between the requests that end it, and stops soon after', async () => {
+    const server = start();
+    await server.ask();
+    const first = server.pid();
+    const release = server.hold();
+    server.environmentChanged!();
+    await sleep(PAST_STALE_MS);
+    expect(server.pid()).toBe(first);
+    release();
+    await sleep(50);
+    await server.ask();
+    await sleep(50);
+    expect(server.pid()).toBe(first);
+    await stopped(server);
+  }, 30_000);
+
+  it('stops soon when it was still starting', async () => {
+    let answer!: () => void;
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    const env = vi.fn(async () => (await gate, process.env));
+    const server = start(env);
+    const asked = server.ask();
+    await vi.waitFor(() => expect(env).toHaveBeenCalled());
+    server.environmentChanged!();
+    answer();
+    await asked;
+    await stopped(server);
+  }, 30_000);
+});
+
+describe('a kept CLI', () => {
+  it('is looked up until found, and again once forgotten or outdated', async () => {
+    const answers = [null, 'old', 'new', 'newer'];
+    const lookup = vi.fn(async () => answers.shift()!);
+    const cli = keepBinary(lookup, (found) => found === 'old');
+    expect(await cli.find()).toBeNull();
+    expect(await cli.find()).toBe('old');
+    expect(await cli.find()).toBe('new');
+    expect(await cli.find()).toBe('new');
+    cli.forget();
+    expect(cli.kept()).toBeNull();
+    expect(await cli.find()).toBe('newer');
+    expect(lookup).toHaveBeenCalledTimes(4);
+  });
+
+  it('is never the one a lookup from before it was forgotten finds', async () => {
+    let answer!: (found: string) => void;
+    const lookup = vi.fn<() => Promise<string>>().mockImplementationOnce(() => new Promise((resolve) => (answer = resolve))).mockResolvedValue('new');
+    const cli = keepBinary(lookup);
+    const asked = cli.find();
+    cli.forget();
+    answer('old');
+    expect(await asked).toBe('new');
+    expect(cli.kept()).toBe('new');
+  });
+});
+
+describe('a provider when the environment changes', () => {
+  /** An adapter whose CLI moves from `/old` to `/new`, and what its processes were told. */
+  const provider = (id: OptionalProvider, versions: { old: string; new: string }, opened: () => unknown = () => ({})) => {
+    const home = tempDir();
+    const told = vi.fn();
+    let bin: 'old' | 'new' = 'old';
+    const binary = async () => ({ path: `/${bin}/cli`, version: versions[bin], appServer: `/${bin}/app-server` });
+    const options: ProviderOptions = {
+      env: {},
+      home,
+      shellEnv: async () => ({}),
+      codex: { binary, createAppServer: () => Object.assign(fakeAppServer({ 'account/read': () => ({ account: null, requiresOpenaiAuth: false }) }), { environmentChanged: told }) },
+      antigravity: { binary, createConnection: () => ({ ...fakeAcpConnection({ 'session/new': opened }).connection, environmentChanged: told }) },
+      vibe: { binary, createAppServer: () => Object.assign(fakeVibeServer({ 'setup/status': () => ({ hasApiKey: true }) } as never), { environmentChanged: told }) },
+    };
+    const adapter = createProvider({ id: 'p', provider: id, home: join(home, 'profile') } as never, options);
+    return { adapter, told, move: () => (bin = 'new') };
+  };
+
+  // Antigravity reads through one process and runs sessions in another.
+  it.each([['codex', '0.167.0', 1], ['antigravity', '1.5.30', 2], ['vibe', '3.2.0', 1]] as const)('%s looks its CLI up again and tells its processes', async (id, version, processes) => {
+    const { adapter, told, move } = provider(id, { old: version, new: version });
+    expect((await adapter.driver!.status()).binary).toBe('/old/cli');
+    move();
+    expect((await adapter.driver!.status()).binary).toBe('/old/cli');
+    adapter.environmentChanged!();
+    expect(told).toHaveBeenCalledTimes(processes);
+    expect((await adapter.driver!.status()).binary).toBe('/new/cli');
+  });
+
+  it('copilot stops its runtime', async () => {
+    const stop = vi.fn(async () => {});
+    const home = tempDir();
+    const copilot = { binary: async () => ({ path: '/bin/copilot', version: '1.0.90' }), createClient: async () => ({ start: async () => {}, stop, getAuthStatus: async () => ({ isAuthenticated: true }) }) as unknown as CopilotSdkClient };
+    const adapter = createProvider({ id: 'p', provider: 'copilot', home } as never, { env: {}, home, shellEnv: async () => ({}), copilot });
+    await adapter.driver!.status();
+    adapter.environmentChanged!();
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+  });
+
+  it('antigravity keeps no status that was still being asked before the change', async () => {
+    let answer!: () => void;
+    const opened = vi.fn(() => ({})).mockImplementationOnce(() => new Promise((resolve) => (answer = () => resolve({}))) as never);
+    const { adapter, move } = provider('antigravity', { old: '1.5.30', new: '1.5.31' }, opened);
+    const before = adapter.driver!.status();
+    await vi.waitFor(() => expect(opened).toHaveBeenCalled());
+    move();
+    adapter.environmentChanged!();
+    // Not the one still asked.
+    expect((await adapter.driver!.status()).binary).toBe('/new/cli');
+    answer();
+    await before;
+    expect((await adapter.driver!.status()).binary).toBe('/new/cli');
+  });
+
+  it('refuses a start when the CLI found now is too old', async () => {
+    const { adapter, move } = provider('codex', { old: '0.167.0', new: '0.150.0' });
+    await adapter.driver!.status();
+    move();
+    adapter.environmentChanged!();
+    await expect(adapter.driver!.start({ cwd: '/w', model: null, effort: null, permissionMode: 'default' }, {} as DriverEvents)).rejects.toThrow('You have 0.150.0');
+  });
+});

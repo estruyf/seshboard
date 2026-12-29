@@ -63,6 +63,11 @@ export interface VibeAppServer {
   hold(): () => void;
   /** The process's pid while it runs. */
   pid(): number | null;
+  /**
+   * The environment it starts in changed: a process from before stops as soon as nothing uses it (a session it runs
+   * goes on), so the next request starts one in the new environment.
+   */
+  environmentChanged?(): void;
   dispose(): Promise<void>;
 }
 
@@ -86,6 +91,8 @@ export class VibeServerError extends Error {
 const disposedError = () => new VibeServerError('Vibe app-server was disposed.', 'disposed');
 
 const DEFAULT_IDLE_MS = 60_000;
+/** How long a process from before the environment changed stays idle: only so the requests of one task share it. */
+const STALE_IDLE_MS = 1000;
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** How much of stderr is kept for the message when the process ends. */
 const STDERR_TAIL = 4096;
@@ -103,6 +110,8 @@ interface Pending {
 
 interface Running {
   child: ChildProcessWithoutNullStreams;
+  /** The environment it started in (`environmentChanged`). */
+  environment: number;
   pending: Map<number, Pending>;
   stderr: string;
   exited: boolean;
@@ -130,6 +139,8 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
   /** How many callers keep the process from stopping for being idle (a session runs there). */
   let holds = 0;
   let idleTimer: NodeJS.Timeout | null = null;
+  /** Counts the environments: a process that started in an earlier one is stale. */
+  let environment = 0;
   /** The notifications' listeners, and who answers the process's requests. */
   const notificationListeners = new Set<(notification: VibeNotification) => void>();
   let requestHandler: RequestHandler | null = null;
@@ -149,7 +160,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     idleTimer = setTimeout(() => {
       idleTimer = null;
       if (latest === running && running.pending.size === 0 && holds === 0) stop(running);
-    }, idleMs);
+    }, running.environment === environment ? idleMs : Math.min(idleMs, STALE_IDLE_MS));
     idleTimer.unref();
   };
 
@@ -273,6 +284,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
   };
 
   const launch = async (): Promise<Running> => {
+    const startedIn = environment;
     const binary = await options.binary();
     if (!binary) throw new VibeServerError("Vibe isn't installed.", 'notInstalled');
     const env = await options.env();
@@ -288,6 +300,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     let markDone: () => void = () => {};
     const running: Running = {
       child,
+      environment: startedIn,
       pending: new Map(),
       stderr: '',
       exited: false,
@@ -417,6 +430,10 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
         holds--;
         scheduleIdle();
       };
+    },
+    environmentChanged() {
+      environment++;
+      scheduleIdle();
     },
     async dispose() {
       disposed = true;
