@@ -25,6 +25,10 @@ const PAGES: Record<string, string> = {
   // Broken icons around the real one: the tab still gets it, whichever the page reports first.
   '/': '<title>Smoke browser</title><link rel=icon href=/missing-a.png><link rel=icon href=/icon.svg><link rel=icon href=/missing-b.png><h1>One</h1><a id=next href=/two>Two</a> <a id=out href=https://example.com/>Out</a>',
   '/two': '<title>Smoke browser two</title><h1>Two</h1>',
+  // With a field and room to scroll: a browser that moves to another window keeps both, and the page before it. Titles of their own, as '/sides'.
+  '/behind-form': '<title>Smoke behind with a field</title><h1>Behind</h1><input id=words>',
+  '/before-form': '<title>Smoke before the field</title><h1>Before</h1>',
+  '/two-form': '<title>Smoke two with a field</title><h1>Two</h1><input id=words><div style="height:3000px"></div>',
   // A title of its own, so "back and forward" doesn't find a tab another step left.
   '/sides': '<title>Smoke sides</title><h1>Sides</h1><a id=next href=/two>Two</a>',
   '/long': `<title>Smoke browser long ${'title '.repeat(40)}</title><h1>Long</h1>`,
@@ -64,6 +68,8 @@ export interface BrowserSmokeDeps {
 }
 
 let server: Server | null = null;
+/** How often the server gave /two-form: a page that moves asks it again, and never comes from the cache. */
+let formLoads = 0;
 let base = '';
 
 /** The local site, started once for the steps that need it. */
@@ -83,6 +89,7 @@ async function site(): Promise<string> {
       heldDownload = response;
       return;
     }
+    if (request.url === '/two-form') formLoads++;
     if (request.url === '/slow') {
       heldSlow.push(response);
       return;
@@ -707,6 +714,13 @@ export async function runBrowserLastTabStep(win: BrowserWindow, deps: BrowserSmo
   return `ok: ×, ⌘W, a middle click, the tab menu, the palette and a pinned tab's second × each left a New tab with the favourites, ⌘W there kept the panel and the window, ⌘⇧T${deps.agent ? ' and the agent' : ''} took its place, a page closing itself kept the focus in the message, × closed the panel`;
 }
 
+/** Whether a page's history has this text, as Chromium saves form text in it (UTF-16, at an even or an odd byte). */
+function historyHolds(page: WebContents | undefined, text: string): boolean {
+  if (!page || page.isDestroyed()) return false;
+  const state = Buffer.from(page.navigationHistory.getAllEntries()[page.navigationHistory.getActiveIndex()]?.pageState ?? '', 'base64');
+  return state.includes(Buffer.from(text, 'utf16le'));
+}
+
 /**
  * "browser window": Open in new window in a session's Browser panel moves both its tabs to a window of their own (the
  * page in front loads there), the panel leaves the session and its Browser button says where the tabs are, and the
@@ -733,13 +747,37 @@ export async function runBrowserWindowStep(win: BrowserWindow, deps: BrowserSmok
     await setFieldValue(win, `${P} [data-browser-address]`, `${url.replace('http://', '')}${path}`);
     await js(`${q(`${P} [data-browser-address]`)}.form.requestSubmit()`);
   };
-  await go('');
-  if (!(await until(() => pageWithTitle('Smoke browser') !== undefined, 10_000))) return 'the local page did not load in the panel';
+  await go('behind-form');
+  if (!(await until(() => pageWithTitle('Smoke behind with a field') !== undefined, 10_000))) return 'the local page did not load in the panel';
+  const behind = 'typed in the tab behind';
+  await pageWithTitle('Smoke behind with a field')!.executeJavaScript(`document.querySelector('#words').value = ${JSON.stringify(behind)}; scrollTo(0, 1)`);
+  if (!(await until(() => historyHolds(pageWithTitle('Smoke behind with a field'), behind), 5_000))) return "the first page's history did not get the typed text";
   const strip = (root: string) => `document.querySelectorAll(${JSON.stringify(`${root} [data-web-preview-tabs] [data-browser-tab]`)}).length`;
   await js(`${q(`${P} [data-browser-new-tab]`)}.click()`);
   if (!(await waitInPage(win, `${strip(P)} === 2`, 3_000))) return '+ did not open a second tab';
-  await go('two');
-  if (!(await until(() => pageWithTitle('Smoke browser two') !== undefined, 10_000))) return 'the second page did not load in the panel';
+  await go('before-form');
+  if (!(await until(() => pageWithTitle('Smoke before the field') !== undefined, 10_000))) return 'the page before the second did not load in the panel';
+  await go('two-form');
+  if (!(await until(() => pageWithTitle('Smoke two with a field') !== undefined, 10_000))) return 'the second page did not load in the panel';
+  // What the page keeps as it moves: text typed in it, where it is scrolled to, and the page behind it.
+  let typed = 'typed before the move';
+  await pageWithTitle('Smoke two with a field')!.executeJavaScript(`document.querySelector('#words').value = ${JSON.stringify(typed)}; scrollTo(0, 700)`);
+  // Chromium saves both about once a second.
+  if (!(await until(() => historyHolds(pageWithTitle('Smoke two with a field'), typed), 5_000))) return "the page's history did not get the typed text";
+  let loads = formLoads;
+  const lost = async (page: WebContents | undefined): Promise<string | null> => {
+    const read = () => page!.executeJavaScript(`({ words: document.querySelector('#words')?.value ?? null, top: Math.round(scrollY) })`).catch(() => null) as Promise<{ words: string | null; top: number } | null>;
+    const until = Date.now() + 5_000;
+    let now = page ? await read() : null;
+    while (page && !page.isDestroyed() && (now?.words !== typed || now.top !== 700) && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      now = await read();
+    }
+    if (now?.words !== typed || now.top !== 700) return `the page lost what was typed or its place (${JSON.stringify(now)})`;
+    if (formLoads === loads) return 'the page came from the cache';
+    loads = formLoads;
+    return page!.navigationHistory.getAllEntries().some((e) => e.url.endsWith('/before-form')) && page!.navigationHistory.canGoBack() ? null : 'the page lost the one behind it';
+  };
 
   const popOut = q(`${P} [data-browser-pop-out]`);
   if (!(await js(`!!${popOut}`))) return 'the panel has no Open in new window button';
@@ -751,14 +789,16 @@ export async function runBrowserWindowStep(win: BrowserWindow, deps: BrowserSmok
     const W = `[data-browser-window="${id}"]`;
     const inWindow = (expression: string, timeoutMs = 5_000) => waitInPage(browser!, expression, timeoutMs);
     if (!(await inWindow(`${strip(W)} === 2 && ${q(`${W} [data-browser-address]`)}?.value.includes('/two')`, 20_000))) return 'the browser window does not show both tabs with the second in front';
-    const here = () => webContents.getAllWebContents().find((c) => c.getType() === 'webview' && !c.isDestroyed() && c.getTitle() === 'Smoke browser two' && c.hostWebContents === browser!.webContents);
+    const here = () => webContents.getAllWebContents().find((c) => c.getType() === 'webview' && !c.isDestroyed() && c.getTitle() === 'Smoke two with a field' && c.hostWebContents === browser!.webContents);
     if (!(await until(() => here() !== undefined, 10_000))) return 'the page in front did not load in the browser window';
     if (!(await waitInPage(win, `!${q(P)} && !!${q(`${S} [data-tool-rail] [data-toggle-web][data-browser-away]`)}`, 3_000))) return 'the panel is still in the session, or its Browser button does not say the browser is in its own window';
     if (!(await js(`!!${q(`[data-session-list] [data-session-id="${id}"] [data-session-open="browser"]`)}`))) return 'the session row lost its browser mark';
+    const moved = await lost(here());
+    if (moved) return `in the browser window, ${moved}`;
     // The agent's tools find the page in the browser window.
     if (deps.agent) {
       const where = await deps.agent({ sessionId: id, tool: 'where', args: {} });
-      if (where.url !== `${url}two`) return `the agent's tools did not find the page in the browser window (${where.url ?? where.text})`;
+      if (where.url !== `${url}two-form`) return `the agent's tools did not find the page in the browser window (${where.url ?? where.text})`;
     }
     // Quote in message, on the page in the browser window, lands in the session's message box in the main window.
     const page = here()!;
@@ -778,6 +818,18 @@ export async function runBrowserWindowStep(win: BrowserWindow, deps: BrowserSmok
     if (!(await until(() => deps.browserWindowOf(id) === undefined, 5_000))) return 'Move back did not close the browser window';
     if (!(await waitInPage(win, `${strip(P)} === 2 && ${q(`${P} [data-browser-address]`)}?.value.includes('/two')`, 8_000))) return `Move back did not put both tabs back in the panel (${String(await js(`${strip(P)} + ' tabs, ' + (${q(`${P} [data-browser-address]`)}?.value ?? 'no panel')`))})`;
     if (await js(`!!${q(`${S} [data-browser-away]`)}`)) return 'the Browser button still says the browser is in its own window';
+    const back = await until(() => pageWithTitle('Smoke two with a field') !== undefined, 10_000) ? await lost(pageWithTitle('Smoke two with a field')) : 'the page in front did not load';
+    if (back) return `after Move back, ${back}`;
+    // The tab behind too, which Chromium saves later than the one in front: it moved twice before that.
+    let words: unknown = null;
+    for (const end = Date.now() + 5_000; words !== behind && Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 50))) {
+      words = await pageWithTitle('Smoke behind with a field')?.executeJavaScript(`document.querySelector('#words')?.value ?? null`).catch(() => null);
+    }
+    if (words !== behind) return `after Move back, the tab behind lost what was typed (${JSON.stringify(words)})`;
+    // What is typed after a move goes along with the next one, not what the page was given.
+    typed = 'typed after the move';
+    await pageWithTitle('Smoke two with a field')!.executeJavaScript(`document.querySelector('#words').value = ${JSON.stringify(typed)}; scrollTo(0, 690); scrollTo(0, 700)`);
+    if (!(await until(() => historyHolds(pageWithTitle('Smoke two with a field'), typed), 5_000))) return "the page's history did not get the text typed after the move";
 
     // Again, and closed with its button: the tabs come back without the panel opening.
     await js(`${popOut}.click()`);
@@ -789,6 +841,8 @@ export async function runBrowserWindowStep(win: BrowserWindow, deps: BrowserSmok
     if (!(await waitInPage(win, `!${q(P)} && !!${q(`[data-session-list] [data-session-id="${id}"] [data-session-open="browser"]`)}`, 3_000))) return 'closed, the browser window opened the panel or lost the tabs';
     await js(`${rail}.click()`);
     if (!(await waitInPage(win, `${strip(P)} === 2`, 3_000))) return 'after the browser window closed, the panel did not show both tabs';
+    const closed = await until(() => pageWithTitle('Smoke two with a field') !== undefined, 10_000) ? await lost(pageWithTitle('Smoke two with a field')) : 'the page in front did not load';
+    if (closed) return `after the browser window closed, ${closed}`;
 
     // Its last tab closes the window (a session's panel stays, on a New tab), and puts none back.
     await js(`${popOut}.click()`);
@@ -802,7 +856,7 @@ export async function runBrowserWindowStep(win: BrowserWindow, deps: BrowserSmok
     void browser.webContents.executeJavaScript(closeTab).catch(() => {});
     if (!(await until(() => deps.browserWindowOf(id) === undefined, 5_000))) return 'the last tab closing did not close the browser window';
     if (!(await waitInPage(win, `!${q(P)} && !${q(`[data-session-list] [data-session-id="${id}"] [data-session-open="browser"]`)}`, 3_000))) return 'the last tab closing in the browser window put a tab back in the session';
-    return 'ok: both tabs moved to a window of their own and loaded there, the panel left the session with its Browser button marked, the agent found the page there, Quote in message reached the session message box, Move back put them back in front, the close button put them back closed, and its last tab closed the window';
+    return 'ok: both tabs moved to a window of their own and loaded there, the page kept its typed text, place and the page behind it on every move and came fresh from the server, the panel left the session with its Browser button marked, the agent found the page there, Quote in message reached the session message box, Move back put them back in front, the close button put them back closed, and its last tab closed the window';
   } finally {
     const open = deps.browserWindowOf(id);
     if (open && !open.isDestroyed()) open.close();
@@ -900,7 +954,7 @@ export async function runBrowserPickStep(win: BrowserWindow, deps: BrowserSmokeD
 }
 
 /** A real press of the mouse's back or forward button in the middle of the window or page (`sendInputEvent` has no such buttons). */
-async function pressSide(contents: WebContents, button: 'back' | 'forward'): Promise<void> {
+export async function pressSide(contents: WebContents, button: 'back' | 'forward'): Promise<void> {
   const at = (await contents.executeJavaScript('({ x: Math.round(innerWidth / 2), y: Math.round(innerHeight / 2) })')) as { x: number; y: number };
   const attached = contents.debugger.isAttached();
   if (!attached) contents.debugger.attach('1.3');
@@ -1085,7 +1139,7 @@ function escape(win: BrowserWindow): void {
 }
 
 /** Runs a command from the palette by its title (⌘K, the title typed, Enter); false if it isn't offered. */
-async function paletteCommand(win: BrowserWindow, title: string): Promise<boolean> {
+export async function paletteCommand(win: BrowserWindow, title: string): Promise<boolean> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   await js('document.activeElement?.blur?.()');
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'K', modifiers: platformModifiers(['meta']) });

@@ -501,9 +501,15 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
     const opened = await run('open', { url });
     if (opened.error || !opened.text.includes('Smoke dialog')) return `open: ${opened.text}`;
 
-    // Off screen, on Home: the click's animation frames and transition still run.
+    // Off screen, on Home: the page keeps its size, and the click's animation frames and transition still run.
+    const box = `(() => { const { left, width, height } = document.querySelector('[data-web-preview-page][data-web-preview-owner="${sessionId}"]').getBoundingClientRect(); return { left, size: Math.round(width) + 'x' + Math.round(height) }; })()`;
+    if (!(await waitInPage(win, `${box}.left >= 0`, 3_000))) return 'the page did not come over its panel';
+    const { size: shownSize } = await js(box);
     await js("document.querySelector('[data-go-home]').click()");
     if (!(await waitInPage(win, "!document.querySelector('[data-current-session]')", 3_000))) return 'Home did not open';
+    if (!(await waitInPage(win, `${box}.left < 0`, 3_000))) return 'the page was not parked on Home';
+    const { size: hiddenSize } = await js(box);
+    if (hiddenSize !== shownSize) return `the hidden page went from ${shownSize} to ${hiddenSize}`;
     const button = (await run('snapshot')).text.match(/button "Load scripts" \[ref=(e\d+)\]/)?.[1];
     if (!button) return 'no button in the hidden page\'s snapshot';
     const clicked = await run('click', { ref: button });

@@ -1,4 +1,4 @@
-import { AGENT_LEVELS, agentRefusal, agentRefusalOf, policyReason, reasonThere, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_COMPANION_WORK, type AgentLevel, type AgentPolicy, type BlockedReason, type RemoteAgentOrigin, type RemoteAgentPolicy } from '@seshboard/protocol';
+import { AGENT_LEVEL_LABEL, AGENT_LEVELS, agentRefusal, agentRefusalOf, policyReason, reasonThere, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_COMPANION_WORK, type AgentLevel, type AgentPolicy, type BlockedReason, type RemoteAgentOrigin, type RemoteAgentPolicy } from '@seshboard/protocol';
 
 /*
  * Companions on paired computers (#424, section 9): a companion lives on one computer, and agents on the others see it
@@ -185,7 +185,7 @@ export function userHandOffBlock(input: UserHandOff): { text: string; blocked?: 
   const tooOld = { text: `${there} runs an older Seshboard whose companions can’t take messages from this computer. Update Seshboard on ${there} first.` };
   if (![REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_COMPANION_WORK].every((f) => features.includes(f))) return tooOld;
   if (!input.agentsOn) return { text: 'Agents across computers are off on this computer. Turn on Let agents work across computers in Settings › Remote.', blocked: { code: 'agents-off' } };
-  if (rank(input.outgoing.level) < rank('message')) return { text: `This computer doesn’t send messages to ${there}. In Settings › Remote › Other computers, set ${there} to Message.` };
+  if (rank(input.outgoing.level) < rank('message')) return { text: `This computer doesn’t send messages to ${there}. In Settings › Remote › Other computers, set ${there} to ${AGENT_LEVEL_LABEL.message}.` };
   const listed = input.listed;
   if (!listed) return null;
   if ('refused' in listed) return withReason(forYou(listed.refused), listed.blocked && { ...listed.blocked, about: { ...listed.blocked.about, companion: name } });
@@ -194,7 +194,7 @@ export function userHandOffBlock(input: UserHandOff): { text: string; blocked?: 
   if (companion.takesWork === null) return tooOld;
   if (!companion.takesWork) {
     return {
-      text: `${companion.name} on ${there} doesn’t take work from ${here}. On ${there}, in Settings › Remote › Paired devices, set ${here} to Message and turn on Companions here take work from ${here}.`,
+      text: `${companion.name} on ${there} doesn’t take work from ${here}. On ${there}, in Settings › Remote › Paired devices, set ${here} to ${AGENT_LEVEL_LABEL.message} and turn on Companions here take work from ${here}.`,
       blocked: { code: 'refused-there', about: { computer: there, here, fix: 'companions', companion: companion.name } },
     };
   }

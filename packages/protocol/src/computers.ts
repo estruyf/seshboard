@@ -47,6 +47,8 @@ export const Computer = z.object({
   agents: z.enum(AGENT_LEVELS).optional(),
   /** The projects here whose sessions agents here start there without a card (Always allow on the card), by folder here. */
   startsAllowed: z.array(z.object({ root: z.string(), name: z.string() })).optional(),
+  /** Projects here whose agents pass on your approvals there without a card (Always allow on that card), as `startsAllowed`. */
+  relaysAllowed: z.array(z.object({ root: z.string(), name: z.string() })).optional(),
   /** Dev servers of its sessions may open on this computer: asked once, before the first. Left out: not yet. */
   opensServers: z.boolean().optional(),
   /**

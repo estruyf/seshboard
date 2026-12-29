@@ -67,4 +67,41 @@ describe('watchPath', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(asked.length).toBe(calls);
   });
+
+  it('asks a guess again, keeps it meanwhile, and gives way to the file it stood for', async () => {
+    let file = '/other/a.md';
+    let calls = 0;
+    const resolver = createPathResolver(async (paths) => (calls++, paths.map(() => file)), { isGuess: (path, found) => found !== `/own/${path}` });
+    const found: Array<string | null> = [];
+    const stop = watchPath(resolver, 'a.md', (answer) => void found.push(answer));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(found).toEqual(['/other/a.md']);
+    file = '/own/a.md';
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(resolver.peek('a.md')).toBe('/other/a.md');
+    // A row that shows it now asks too, though an answer is known.
+    const late: Array<string | null> = [];
+    const stopLate = watchPath(resolver, 'a.md', (answer) => void late.push(answer));
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(found).toEqual(['/other/a.md', '/own/a.md']);
+    expect(late).toEqual(['/own/a.md']);
+    // The right file is final.
+    const before = calls;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toBe(before);
+    watchPath(resolver, 'a.md', () => {});
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toBe(before);
+    stop();
+    stopLate();
+  });
+
+  it('keeps a guess when it is no longer found, or asking again fails', async () => {
+    const answers: Array<() => Array<string | null>> = [() => ['/other/a.md'], () => [null], () => { throw new Error('busy'); }, () => ['/own/a.md']];
+    const resolver = createPathResolver(async () => answers.shift()!(), { isGuess: (path, found) => found !== `/own/${path}` });
+    const found: Array<string | null> = [];
+    watchPath(resolver, 'a.md', (answer) => void found.push(answer));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(found).toEqual(['/other/a.md', '/other/a.md', '/other/a.md', '/own/a.md']);
+  });
 });

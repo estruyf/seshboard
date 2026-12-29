@@ -58,6 +58,8 @@ export default defineConfig({
           index: resolve(here, 'src/main/index.ts'),
           // Runs in an Electron utilityProcess, off the main thread.
           engine: resolve(here, 'src/engine/index.ts'),
+          // The engine's thread that notices when the engine is stuck.
+          'stall-watcher': resolve(here, 'src/engine/stallWatcher.ts'),
           // The visualize MCP server agents start (Seshboard's binary run as Node, over stdio).
           visualize: resolve(here, 'src/visualize/index.ts'),
           // The browser MCP server agents start: its calls go to the engine over a local socket.

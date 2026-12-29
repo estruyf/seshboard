@@ -106,6 +106,7 @@ export * from './pipelineView.ts';
 export * from './pipelineSchema.ts';
 export * from './filePreview.ts';
 export * from './fileRefs.ts';
+export * from './nearPlaces.ts';
 export * from './sessionFileLinks.ts';
 export * from './fileImageCache.ts';
 export * from './remoteSessionsCheck.ts';

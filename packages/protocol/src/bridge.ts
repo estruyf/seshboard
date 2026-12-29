@@ -12,6 +12,7 @@ import {
 } from "./retention.ts";
 
 import type { BlockedReason } from "./blocked.ts";
+import type { ContextItem } from "./context.ts";
 import { DEFAULT_ATTENTION, deriveAttention, sanitizeAttention, withSoundColumn, type AttentionPrefs } from "./attention.ts";
 import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, sanitizeHelperModel, type AutoModelPrefs, type HelperModel } from "./autoModel.ts";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstimate.ts";
@@ -152,6 +153,7 @@ export const IpcChannel = {
   browserPopoutsChanged: "seshboard:browser-popouts-changed",
   popOutBrowser: "seshboard:pop-out-browser",
   popInBrowser: "seshboard:pop-in-browser",
+  keepBrowserPages: "seshboard:keep-browser-pages",
   getBrowserPopoutTabs: "seshboard:get-browser-popout-tabs",
   reportBrowserTabs: "seshboard:report-browser-tabs",
   browserReturned: "seshboard:browser-returned",
@@ -250,8 +252,14 @@ export type SessionView = Record<string, unknown>;
  */
 export type BrowserTabsHandoff = Record<string, unknown>;
 
-/** What a browser window sends to its session's message, which is in another window: a quote of the page, or an element picked on it. */
-export type BrowserMessageItem = { kind: "quote"; text: string; url: string } | { kind: "element"; element: PickedElement };
+/**
+ * A `<webview>` says which tab it is for with `webpreferences="seshboardTab=<tab id>"`, the one attribute that reaches
+ * main with a name of our own: main then gives the page back what it kept of the tab (`keepBrowserPages`).
+ */
+export const PAGE_TAB_PREFERENCE = "seshboardTab";
+
+/** What goes to a session's message in another window: a quote of a page or an element picked on it (from its browser window), or text and chips for a session that has a window of its own, such as what a canvas composed (from the main window). `soft`: a dialog or a permission card keeps the focus. */
+export type BrowserMessageItem = { kind: "quote"; text: string; url: string } | { kind: "element"; element: PickedElement } | { kind: "text"; text: string; items: ContextItem[]; soft: boolean };
 
 /** A key press a pop-out hands to the main window (an app-wide shortcut: the palette, search, New session…). */
 export interface ForwardedKeys {
@@ -1794,15 +1802,23 @@ export interface SeshboardBridge {
   /** From a browser window: its tabs go back to the session's window, which shows them, and the browser window closes. */
   popInBrowser(): void;
   /**
+   * These tabs' pages are about to go, to another window: main keeps their back and forward list, scroll position and
+   * typed text, and gives them to each tab's next page. Answers once main has them, so the pages can go right after.
+   */
+  keepBrowserPages(pages: Array<{ tabId: string; contentsId: number }>): void;
+  /**
    * In the window that shows a session: its browser came back with its tabs. `show`: Move back, so the panel opens on them;
    * otherwise the browser window was closed and the tabs wait for the next open.
    */
   onBrowserReturned(listener: (sessionId: string, tabs: BrowserTabsHandoff, show: boolean) => void): () => void;
   /** In a browser window: show this address (a link clicked in the session, or its Browser button with a server offered). */
   onBrowserOpenUrl(listener: (url: string) => void): () => void;
-  /** From a browser window: a quote or a picked element for its session's message, in the window that shows the session. */
-  browserToMessage(item: BrowserMessageItem): void;
-  /** In the window that shows a session: its browser window sent something to its message. */
+  /**
+   * From a browser window: a quote or a picked element for its session's message, in the window that shows the session.
+   * From the main window, with `sessionId`: text and chips for the message of a session that has a window of its own.
+   */
+  browserToMessage(item: BrowserMessageItem, sessionId?: string): void;
+  /** In the window that shows a session: another window sent something to its message. */
   onBrowserMessage(listener: (sessionId: string, item: BrowserMessageItem) => void): () => void;
   /** Whether this window is the menu bar's panel (`?menubar=1`). Read once when the page loads. */
   readonly menuBar: boolean;
@@ -1907,7 +1923,8 @@ export interface SeshboardBridge {
   showDownload(path: string): void;
   /**
    * Reset or Delete of a browser profile (docs/browser.md, Browser profiles): clears what main keeps for its partition
-   * (`WEB_PREVIEW_PARTITION` for the Default one), the parts ticked. History is the engine's (`browser.profiles.reset`).
+   * (`WEB_PREVIEW_PARTITION` for the Default one), the parts ticked, and what it kept of
+   * pages on their way to another window. History is the engine's (`browser.profiles.reset`).
    */
   resetBrowserPartition(partition: string, parts: { cookies: boolean; siteData: boolean; cache: boolean }): Promise<void>;
   /**

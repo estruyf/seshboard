@@ -878,6 +878,16 @@ describe('HostManager', () => {
     await until(() => t.permissions.length === 2);
     t.manager.respond(t.permissions[1]!.requestId, { behavior: 'allow', updatedInput: { options: { autoPush: true } } });
     await expect(answered).resolves.toEqual({ allowed: true, message: null, reply: { options: { autoPush: true } } });
+    // Always allow counts only on a card that offered it.
+    const plain = t.manager.askApproval(id, ask);
+    await until(() => t.permissions.length === 3);
+    t.manager.respond(t.permissions[2]!.requestId, { behavior: 'allow', always: true });
+    expect((await plain).always).toBeUndefined();
+    const always = t.manager.askApproval(id, { ...ask, alwaysLabel: 'Allow your approvals on mystic in app' });
+    await until(() => t.permissions.length === 4);
+    expect(t.permissions[3]).toMatchObject({ alwaysLabel: 'Allow your approvals on mystic in app', approval: ask.card });
+    t.manager.respond(t.permissions[3]!.requestId, { behavior: 'allow', always: true });
+    await expect(always).resolves.toMatchObject({ allowed: true, always: true });
     t.manager.closeAll();
   });
 
@@ -1930,6 +1940,16 @@ describe('HostManager', () => {
     await t.manager.prewarm('/work/app', 'default');
     expect(t.warmups).toHaveLength(3);
     expect(t.warmups[2]!.options.planModeInstructions).toBe('Ask first.');
+    t.manager.closeAll();
+  });
+
+  it('drops a process pre-warmed before the login shell was read', async () => {
+    const t = setup();
+    await t.manager.prewarm('/work/app', 'default');
+    t.manager.environmentChanged();
+    const id = await t.manager.create({ ...base, cwd: '/work/app', prompt: 'Say hi' });
+    expect(id).not.toBe(t.warmups[0]!.options.sessionId);
+    await until(() => lastState(t.infos, id) === 'idle');
     t.manager.closeAll();
   });
 

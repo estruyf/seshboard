@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { handoffOf, parseHandoff, type BrowserHandoff } from '../components/webPreview/browserHandoff.ts';
+import { keepPagesForMove } from '../components/webPreview/webPreviewPages.ts';
 import { addElementToMessage, quoteInMessage } from './browserActions.ts';
 import { browserElsewhere, browserPopoutSession, useBrowserPopouts } from './popoutsStore.ts';
+import { fillBox } from './fillBox.ts';
 import { followOwner } from './followOwner.ts';
 import { moveSessionState, useSessionIdChanged } from './sessionMoved.ts';
 import { useWebPreview } from './webPreviewStore.ts';
@@ -21,8 +23,20 @@ export function popOutBrowser(sessionId: string): void {
   const count = useWebPreview.getState().tabs.filter((t) => t.owner === sessionId).length;
   // Marked first: the pinned tabs' sync must see they moved, not that they were closed.
   useBrowserPopouts.getState().leaving(sessionId, count);
+  keepPagesForMove(sessionId);
   const handoff = useWebPreview.getState().takeOut(sessionId);
   bridge.popOutBrowser(sessionId, { ...handoff });
+}
+
+/** Move back was clicked: main has what the pages hold, and the session's window may have used it by the time this one closes. */
+let movingBack = false;
+
+/** In a browser window, Move back: its tabs go back to the session's window. Main shows them there before this window is gone, so what its pages hold goes first. */
+export function moveBrowserBack(): void {
+  movingBack = true;
+  if (browserPopoutSession) keepPagesForMove(browserPopoutSession);
+  // After the report of an address that changed just now (`send`, a microtask too), or main hands back the old one.
+  queueMicrotask(() => window.seshboard?.popInBrowser());
 }
 
 /**
@@ -39,9 +53,10 @@ export function useBrowserPopoutsSync(): void {
         const handoff = parseHandoff(tabs, sessionId);
         if (handoff) useWebPreview.getState().adopt(sessionId, handoff, show);
       }),
-      // A quote or an element from the browser window, for the session's message here.
+      // A quote or an element from the browser window, or text and chips from the main window, for the session's message here.
       bridge.onBrowserMessage((sessionId, item) => {
-        if (item.kind === 'quote') quoteInMessage({ owner: sessionId }, item.text, item.url);
+        if (item.kind === 'text') fillBox(sessionId, item, item.soft);
+        else if (item.kind === 'quote') quoteInMessage({ owner: sessionId }, item.text, item.url);
         else addElementToMessage({ owner: sessionId }, item.element);
       }),
     ];
@@ -93,10 +108,14 @@ export function useBrowserWindowTabs(sessionId: string): void {
       queueMicrotask(send);
     });
     send();
+    // However it closes (its close button, the system's, Move back), or when it reloads, its pages go with it: main keeps what they hold first.
+    const leaving = () => void (movingBack || keepPagesForMove(owner.current));
+    window.addEventListener('beforeunload', leaving);
     const offUrl = bridge.onBrowserOpenUrl((url) => useWebPreview.getState().open(owner.current, url));
     return () => {
       off();
       offUrl();
+      window.removeEventListener('beforeunload', leaving);
     };
   }, []);
 }

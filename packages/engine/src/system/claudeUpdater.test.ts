@@ -102,6 +102,102 @@ describe.skipIf(process.platform === 'win32')('ClaudeUpdater', () => {
     await updating;
   });
 
+  it('keeps the newest lookup when an older one finishes later', async () => {
+    const lookups: ((found: { path: string; version: string }) => void)[] = [];
+    const { instance } = updater(fakeNativeInstall('2.1.0'), { findClaude: () => new Promise((resolve) => lookups.push(resolve)) });
+    const older = instance.refresh();
+    const newer = instance.environmentChanged();
+    lookups[1]!({ path: '/new/claude', version: '2.2.0' });
+    expect(await newer).toBe(true);
+    lookups[0]!({ path: '/old/claude', version: '1.0.0' });
+    await older;
+    // Nothing was checked yet: the first check waits for its own time.
+    expect(instance.state).toMatchObject({ status: 'idle', path: '/new/claude', installedVersion: '2.2.0' });
+  });
+
+  it('keeps what an update installed when a lookup from before it finishes later', async () => {
+    const install = fakeNativeInstall('2.1.0', { to: '2.2.0' });
+    const native = () => findClaude({ PATH: `${join(install.home, '.local', 'bin')}:/usr/bin:/bin` });
+    let find: () => ReturnType<typeof findClaude> = native;
+    const { instance } = updater(install, { findClaude: () => find() });
+    await instance.check();
+    let finish!: (found: { path: string; version: string }) => void;
+    find = () => new Promise((resolve) => (finish = resolve));
+    const before = instance.refresh();
+    find = native;
+    await instance.update();
+    finish({ path: '/old/claude', version: '2.1.0' });
+    await before;
+    expect(instance.state).toMatchObject({ status: 'updated', installedVersion: '2.2.0' });
+  });
+
+  it('checks again when the environment changed after a check, and refuses an update of the old install meanwhile', async () => {
+    const install = fakeNativeInstall('2.1.0');
+    let found = await findClaude({ PATH: `${join(install.home, '.local', 'bin')}:/usr/bin:/bin` });
+    const { instance } = updater(install, { findClaude: async () => found });
+    await instance.check();
+    expect(instance.state).toMatchObject({ status: 'available', installedVersion: '2.1.0' });
+    found = { path: '/new/claude', version: '2.2.0' };
+    const looked = instance.environmentChanged();
+    expect(() => instance.update()).toThrow(/already being checked/);
+    expect(await looked).toBe(true);
+    expect(instance.state).toMatchObject({ status: 'up-to-date', path: '/new/claude', installedVersion: '2.2.0' });
+  });
+
+  it('only looks for claude when the environment changed with checks off, and asks the registry when it was missing with checks on', async () => {
+    let found: { path: string; version: string } | null = null;
+    const { instance } = updater(fakeNativeInstall('2.1.0'), { findClaude: async () => found });
+    await instance.refresh();
+    expect(instance.state.status).toBe('missing');
+    found = { path: '/new/claude', version: '2.1.0' };
+    await instance.environmentChanged();
+    expect(instance.state).toMatchObject({ status: 'available', latestVersion: '2.2.0' });
+
+    found = null;
+    instance.setEnabled(false);
+    await instance.refresh();
+    found = { path: '/new/claude', version: '2.1.0' };
+    await instance.environmentChanged();
+    expect(instance.state).toMatchObject({ status: 'off', path: '/new/claude', latestVersion: null });
+    found = { path: '/newer/claude', version: '2.1.0' };
+    await instance.environmentChanged();
+    expect(instance.state).toMatchObject({ status: 'off', path: '/newer/claude', latestVersion: null });
+  });
+
+  it('checks again after a check or an update that ran while the environment changed', async () => {
+    const install = fakeNativeInstall('2.1.0');
+    let found = { path: '/old/claude', version: '1.0.0' };
+    let looked: Promise<boolean> | undefined;
+    const { instance } = updater(install, {
+      findClaude: async () => found,
+      onChange: (state) => {
+        // The check found the old one and asks the registry now.
+        if (looked || state.status !== 'checking' || state.path !== '/old/claude') return;
+        found = { path: '/new/claude', version: '2.2.0' };
+        looked = instance.environmentChanged();
+      },
+    });
+    await instance.check();
+    expect(await looked).toBe(false);
+    expect(instance.state).toMatchObject({ status: 'up-to-date', path: '/new/claude', installedVersion: '2.2.0' });
+
+    // During an update: its own lookup is still waiting when the environment changes.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const native = await findClaude({ PATH: `${join(install.home, '.local', 'bin')}:/usr/bin:/bin` });
+    let updated = false;
+    const other = updater(install, { findClaude: async () => (updated ? { path: '/new/claude', version: '2.2.0' } : native), run: async () => (await gate, { exitCode: 0 }) });
+    await other.instance.check();
+    const updating = other.instance.update();
+    await vi.waitFor(() => expect(other.instance.state.status).toBe('updating'));
+    expect(await other.instance.environmentChanged()).toBe(false);
+    updated = true;
+    release();
+    await updating;
+    expect(other.instance.state).toMatchObject({ path: '/new/claude', installedVersion: '2.2.0' });
+    expect(other.states.slice(other.states.findLastIndex((s) => s.status === 'updating')).map((s) => s.status)).toContain('checking');
+  });
+
   it('follows autoUpdatesChannel from Claude settings', async () => {
     const install = fakeNativeInstall('2.1.5');
     writeFileSync(join(install.configDir, 'settings.json'), JSON.stringify({ autoUpdatesChannel: 'stable' }));

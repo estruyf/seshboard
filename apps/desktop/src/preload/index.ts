@@ -160,6 +160,7 @@ const bridge: SeshboardBridge = {
   browserPopoutTabs: new URLSearchParams(window.location.search).get(BROWSER_POPOUT_QUERY) === null ? null : (ipcRenderer.sendSync(IpcChannel.getBrowserPopoutTabs) as BrowserTabsHandoff | null),
   reportBrowserTabs: (tabs) => ipcRenderer.send(IpcChannel.reportBrowserTabs, tabs),
   popInBrowser: () => ipcRenderer.send(IpcChannel.popInBrowser),
+  keepBrowserPages: (pages) => void ipcRenderer.sendSync(IpcChannel.keepBrowserPages, pages),
   onBrowserReturned(listener) {
     const handler = (_event: unknown, message: { sessionId: string; tabs: BrowserTabsHandoff; show: boolean }) => listener(message.sessionId, message.tabs, message.show);
     ipcRenderer.on(IpcChannel.browserReturned, handler);
@@ -170,7 +171,7 @@ const bridge: SeshboardBridge = {
     ipcRenderer.on(IpcChannel.browserOpenUrl, handler);
     return () => ipcRenderer.off(IpcChannel.browserOpenUrl, handler);
   },
-  browserToMessage: (item) => ipcRenderer.send(IpcChannel.browserToMessage, item),
+  browserToMessage: (item, sessionId) => ipcRenderer.send(IpcChannel.browserToMessage, item, sessionId),
   onBrowserMessage(listener) {
     const handler = (_event: unknown, message: { sessionId: string; item: BrowserMessageItem }) => listener(message.sessionId, message.item);
     ipcRenderer.on(IpcChannel.browserMessage, handler);

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { attachmentsAfterSend, textAfterSend } from '@seshboard/protocol/client';
 import type { ContextItem, ImageAttachment, SavedPrompt } from '@seshboard/protocol/client';
 import { addChips, contextFromPrompt } from '../components/composer/contextItems.ts';
 import type { FillState } from '../components/savedPrompts/fillModel.ts';
@@ -49,6 +50,8 @@ interface DraftsState {
   seedDraft(key: string, text: string): void;
   /** New session's choices for the prompt under `key`, kept with it while there is one. */
   setForm(key: string, form: DraftForm): void;
+  /** `sent` went out from a view that goes before its box empties: only what you typed or attached meanwhile stays. */
+  draftSent(key: string, sent: ComposerDraft): void;
   removeDraft(key: string): void;
   removeDrafts(keys: readonly string[]): void;
   /** A New session prompt follows the project it moves to. */
@@ -180,6 +183,12 @@ export const useDrafts = create<DraftsState>()((set, get) => {
       const next = { ...draft, form };
       set((s) => ({ drafts: { ...s.drafts, [key]: next } }));
       if (!next.counted) settleLater(key, next);
+    },
+    draftSent: (key, sent) => {
+      const now = get().drafts[key];
+      if (!now) return;
+      get().removeContext(key, (sent.context ?? []).map((chip) => chip.id));
+      get().setDraft(key, { text: textAfterSend(now.text, sent.text), attachments: attachmentsAfterSend(now.attachments, sent.attachments), ...(now.fill === sent.fill ? { fill: null } : {}) });
     },
     removeDraft: (key) => get().removeDrafts([key]),
     removeDrafts: (keys) => {

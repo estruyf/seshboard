@@ -10,6 +10,7 @@ import { ApiRetry, RemoteAppUpdate, sanitizeHighlightProfiles, sanitizeHighlight
 import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, sanitizeHelperModel, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
+import { startStallLog } from './stallLog.ts';
 
 function argValue(name: string): string | undefined {
   const index = process.argv.indexOf(name);
@@ -24,7 +25,8 @@ if (!dataDir) {
 
 // The engine's console (its log lines, uncaught errors, warnings) also goes to `<data folder>/logs/engine.log`, which
 // stays after a force quit. Opened from the Dock, the app's console goes nowhere.
-teeConsole(new LogFile(join(dataDir, LOGS_FOLDER, 'engine.log')));
+const logFile = join(dataDir, LOGS_FOLDER, 'engine.log');
+teeConsole(new LogFile(logFile));
 
 /** Moving files to the Trash needs Electron's shell, which lives in the main process. */
 let nextTrashId = 1;
@@ -88,6 +90,13 @@ function demoUsage(): DemoUsage | undefined {
     return undefined;
   }
 }
+
+// Before the engine, so a slow start shows too.
+const stallLog = startStallLog({
+  watcher: join(import.meta.dirname, 'stall-watcher.js'),
+  logFile,
+  log: (level, message) => engine.log(level, message),
+});
 
 const engine = createEngine({
   dataDir,
@@ -272,6 +281,12 @@ process.parentPort.on('message', (event) => {
     if (typeof sessionId === 'string' && Array.isArray(messages)) engine.smokeLive({ sessionId, messages: messages as Parameters<typeof engine.smokeLive>[0]['messages'] });
     return;
   }
+  // The smoke run's canvas step: a session beside a canvas goes on under another id, as after /clear.
+  if (data?.type === 'smokeCleared') {
+    const { from, to, cwd, closed } = data as { from?: unknown; to?: unknown; cwd?: unknown; closed?: unknown };
+    if (typeof from === 'string' && typeof to === 'string' && typeof cwd === 'string') engine.smokeCleared({ from, to, cwd, closed: closed === true });
+    return;
+  }
   // The smoke run's other computers step: a companion with jobs on a paired computer, or that companion removed.
   if (data?.type === 'smokeCompanionJobs') {
     const { name, remove, jobs } = data as { name?: unknown; remove?: unknown; jobs?: unknown };
@@ -285,8 +300,13 @@ process.parentPort.on('message', (event) => {
     if (typeof sessionId === 'string' && (outcome === 'clean' || outcome === 'error' || outcome === 'stopped') && typeof reply === 'string') void engine.smokePipelineTurn({ sessionId, outcome, reply });
     return;
   }
+  if (data?.type === 'sleep') {
+    stallLog.sleep((data as { at: number }).at);
+    return;
+  }
   // The computer woke (powerMonitor's resume): scheduled runs due while it slept are dealt with now.
   if (data?.type === 'wake') {
+    stallLog.wake((data as { at: number }).at);
     engine.wake();
     return;
   }

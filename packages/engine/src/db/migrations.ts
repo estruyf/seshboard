@@ -1787,4 +1787,16 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (computer_id, project_id)
   );
   `,
+  // v130: Always allow on the card that passes on your approval to a session on another computer (message_session with
+  // `on_behalf_of_user`), as `remote_start_allows` for starts (`StartAllows`). Your choice: keep it.
+  `
+  CREATE TABLE remote_relay_allows (
+    computer_id       TEXT NOT NULL,
+    project_root      TEXT NOT NULL,
+    remote_project_id TEXT NOT NULL,
+    project_name      TEXT NOT NULL,
+    allowed_at        INTEGER NOT NULL,
+    PRIMARY KEY (computer_id, project_root)
+  );
+  `,
 ];

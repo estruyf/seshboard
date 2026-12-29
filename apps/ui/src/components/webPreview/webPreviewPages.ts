@@ -2,11 +2,11 @@ import { create } from 'zustand';
 import { browserProfilePartition } from '@seshboard/protocol/client';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
 import { noteVisit } from '../../state/browserHistory.ts';
-import type { PageNavigation, PickedElement } from '@seshboard/protocol/bridge';
+import { PAGE_TAB_PREFERENCE, type PageNavigation, type PickedElement } from '@seshboard/protocol/bridge';
 import { BROWSER_OWNER, nextZoom } from './browserTabs.ts';
 import { crashReloadDelay } from './crashRecovery.ts';
 import { throttled } from '../../lib/throttled.ts';
-import { PARKED, pagePlace } from './pagePlace.ts';
+import { parked, pagePlace, type PageSize } from './pagePlace.ts';
 
 /*
  * The web previews' pages, one `<webview>` per browser tab (`browserTabs.ts`), kept at the end of the window's body
@@ -104,11 +104,13 @@ class PreviewPage {
     // goes (here or the browser); without `allowpopups` the page's links that open one would do nothing.
     element.setAttribute('partition', browserProfilePartition(this.profileId));
     element.setAttribute('allowpopups', '');
+    // Which tab it is for: main gives it what it kept of the tab's page in another window (`keepPagesForMove`).
+    element.setAttribute('webpreferences', `${PAGE_TAB_PREFERENCE}=${sessionId}`);
     element.dataset.webPreviewPage = sessionId;
     if (this.profileId) element.dataset.webPreviewProfile = this.profileId;
     if (tab) element.dataset.webPreviewOwner = tab.owner;
     // White under the page whatever the theme, as a browser draws it: a page without a background of its own expects that.
-    Object.assign(element.style, { position: 'fixed', background: 'white', ...PARKED });
+    Object.assign(element.style, { position: 'fixed', background: 'white', ...parked() });
     const on = (name: string, listener: (event: Event & Record<string, unknown>) => void) => {
       element.addEventListener(name, listener as EventListener);
       this.off.push(() => element.removeEventListener(name, listener as EventListener));
@@ -193,7 +195,7 @@ class PreviewPage {
   private restart: ReturnType<typeof setTimeout> | undefined;
 
   /** The address the page is on now, which the tab's own may not have caught up with yet. */
-  private pageUrl(): string | null {
+  pageUrl(): string | null {
     try {
       return this.element.getURL() || null;
     } catch {
@@ -205,7 +207,7 @@ class PreviewPage {
     return useWebPreview.getState().tabs.find((t) => t.id === this.sessionId);
   }
 
-  private mainFrameLoading(): boolean {
+  mainFrameLoading(): boolean {
     try {
       return this.element.isLoadingMainFrame();
     } catch {
@@ -367,6 +369,8 @@ class PreviewPage {
   /** Over its slot now, for you to see. */
   placed = false;
   private drawnUntil = 0;
+  /** Its size when it was last over its slot, kept out of sight. */
+  private size: PageSize | undefined;
 
   /** Keeps it drawn for `ms` from now, also while its slot isn't on show; 0 ends that. */
   draw(ms: number) {
@@ -386,7 +390,8 @@ class PreviewPage {
   /** Over `rect`, or with null out of sight: parked off screen, or in the window but too faint to see (`draw`). */
   place(rect: DOMRect | null) {
     this.placed = rect !== null;
-    const { faint, box: next } = pagePlace(rect, performance.now(), this.drawnUntil);
+    if (rect) this.size = rect;
+    const { faint, box: next } = pagePlace(rect, performance.now(), this.drawnUntil, this.size);
     // An attribute and not a style: `setPointer` has the pointer in the element's style (styles.css).
     if (this.element.hasAttribute('data-web-preview-faint') !== faint) this.element.toggleAttribute('data-web-preview-faint', faint);
     const style = this.element.style;
@@ -429,6 +434,19 @@ export const previewPage = (tabId: string): PreviewPage | undefined => pages.get
 export function tabOfContents(contentsId: number): string | undefined {
   for (const [tabId, page] of pages) if (page.contentsId() === contentsId) return tabId;
   return undefined;
+}
+
+/** An owner's pages are about to go to another window: main keeps what they hold for the tabs' next pages. Before they are dropped. */
+export function keepPagesForMove(owner: string): void {
+  const tabs = new Set(useWebPreview.getState().tabs.filter((t) => t.owner === owner).map((t) => t.id));
+  const kept = [...pages].flatMap(([tabId, page]) => {
+    const contentsId = tabs.has(tabId) ? page.contentsId() : null;
+    // The tab goes with the address its page is on: main gives a page back only at its own address (`NOTE_MS`).
+    const url = contentsId === null || page.mainFrameLoading() ? null : page.pageUrl();
+    if (url) useWebPreview.getState().shown(tabId, url);
+    return contentsId === null ? [] : [{ tabId, contentsId }];
+  });
+  if (kept.length) window.seshboard?.keepBrowserPages(kept);
 }
 
 /** Makes or drops pages so there is one per tab in `wanted`. */

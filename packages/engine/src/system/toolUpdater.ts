@@ -81,6 +81,10 @@ export class ToolUpdater<S extends reduce.UpdateState> {
   private pendingOutput = '';
   private flushTimer: NodeJS.Timeout | null = null;
   private closed = false;
+  /** Counts the lookups: only the newest one's answer is used, as an older one can finish later. */
+  private lookups = 0;
+  /** The environment changed while a check or an update ran: check again after it. */
+  private checkAgain = false;
 
   constructor(private readonly options: ToolUpdaterOptions<S>) {
     const enabled = options.store.get(options.keys.enabled);
@@ -121,9 +125,35 @@ export class ToolUpdater<S extends reduce.UpdateState> {
     return true;
   }
 
+  /**
+   * The environment the CLI is found with changed, so another install can be the first on PATH now. What a check said
+   * was about the old one, so it is done again (and Update waits for it). False when a check or an update is running:
+   * the CLI is looked at again right after that one.
+   */
+  async environmentChanged(): Promise<boolean> {
+    const { status, enabled } = this.current;
+    if (reduce.isBusy(this.current)) {
+      this.checkAgain = true;
+      return false;
+    }
+    if (status === 'idle' || status === 'off' || (status === 'missing' && !enabled)) return this.refresh();
+    await this.check();
+    return true;
+  }
+
   /** Looks at the installed CLI again and asks for the newest version. Failures end up in the state. */
   async check(): Promise<void> {
     if (reduce.isBusy(this.current)) return;
+    this.checkAgain = false;
+    await this.runCheck();
+    await this.checkIfChanged();
+  }
+
+  private async checkIfChanged(): Promise<void> {
+    if (this.checkAgain && !this.closed) await this.check();
+  }
+
+  private async runCheck(): Promise<void> {
     // Show "Checking…" right away; finding the CLI runs it for its version, which takes a moment.
     this.set(reduce.checking(this.current));
     await this.refreshInstall();
@@ -168,11 +198,13 @@ export class ToolUpdater<S extends reduce.UpdateState> {
     if (hint && (result.error || result.exitCode !== 0)) {
       result = { ...result, error: `${result.error ?? `The update command exited with ${result.exitCode === null ? 'a signal' : `code ${result.exitCode}`}.`} ${hint}` };
     }
+    this.lookups++;
     const found = await this.options.find().catch(() => null);
     this.set(reduce.updateFinished(this.current, { ...result, version: found?.version ?? null }, name));
     this.applyInstall(found);
     const state = this.current;
     this.options.log(state.status === 'error' ? 'warn' : 'info', state.status === 'error' ? `${name} update failed: ${state.error}` : `${name} updated to v${state.installedVersion}`);
+    await this.checkIfChanged();
   }
 
   dismiss(): void {
@@ -193,7 +225,9 @@ export class ToolUpdater<S extends reduce.UpdateState> {
   }
 
   private async refreshInstall(): Promise<void> {
-    this.applyInstall(await this.options.find().catch(() => null));
+    const lookup = ++this.lookups;
+    const found = await this.options.find().catch(() => null);
+    if (lookup === this.lookups) this.applyInstall(found);
   }
 
   private applyInstall(found: reduce.FoundInstall<S['channel']> | null): void {
