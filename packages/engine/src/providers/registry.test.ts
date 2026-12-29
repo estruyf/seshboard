@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { demoCopilot } from './copilot/copilotDemo.ts';
 import { fakeAppServer } from './codex/codexFakes.ts';
 import { appStateFake } from '../system/testing.ts';
+import { providerStatus } from './provider.ts';
 import { createProvider, createProviderUpdater, detectProvider, providerCatalog } from './registry.ts';
+import { fakeVibeServer } from './vibe/vibeFakes.ts';
 
 const home = () => realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-detect-')));
 const shellEnv = async () => ({});
@@ -50,6 +52,22 @@ describe('detecting a provider without a profile', () => {
     expect(await detectProvider(info!, options)).toEqual({ id: 'codex', installed: true, version: '0.167.0', folder: codexHome, folderExists: true, sessions: 2, signedIn: true, login: 'me@example.com' });
     expect(server.disposed).toBe(1);
   });
+});
+
+it("reads Vibe's account and plan while its settings are open, and only then", async () => {
+  const userHome = home();
+  const createAppServer = () =>
+    fakeVibeServer({
+      'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring' }),
+      'session/start': () => ({ state: { session: { id: 'account-1' }, history: [], turns: [] } }),
+      'account/read': () => ({ account: { status: 'ready', plan: { kind: 'chat', name: 'FREE', title: 'Free' } } }),
+      'identity/read': () => ({ identity: { email: 'ada@example.com', firstName: 'Ada', lastName: 'Lovelace' } }),
+      'session/stop': () => ({}),
+    } as never);
+  const vibe = { binary: async () => ({ path: '/fake/vibe', version: '3.2.0', appServer: '/fake/vibe-app-server' }), createAppServer };
+  const adapter = createProvider({ id: 'v', provider: 'vibe', home: join(userHome, '.vibe') } as never, { env: {}, home: userHome, shellEnv, vibe });
+  expect(await providerStatus(adapter)).toMatchObject({ signedIn: true, account: 'os_keyring', login: null });
+  expect(await providerStatus(adapter, true)).toMatchObject({ signedIn: true, account: 'Ada Lovelace (Free)', login: 'ada@example.com' });
 });
 
 describe('update checks of providers', () => {
