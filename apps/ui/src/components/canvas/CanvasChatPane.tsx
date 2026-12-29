@@ -95,7 +95,7 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
   const [starting, setStarting] = useState<{ text: string; images: number; started?: boolean } | null>(null);
   const [waited, setWaited] = useState(false);
   useEffect(() => {
-    if (!starting?.started && !waiting) return;
+    if (starting ? !starting.started : !waiting) return;
     // Started, but the session never listed (archived at once, or its worktree takes minutes): the box comes back rather than waiting for good.
     const timer = setTimeout(() => (setStarting(null), setWaited(true)), 30_000);
     return () => clearTimeout(timer);
@@ -106,9 +106,9 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
   const start = async (text: string, attachments: Parameters<typeof startNewSession>[0]['attachments'] = [], typed?: string): Promise<void | false> => {
     if (!client) return false;
     setError(null);
-    setWaited(false);
     setStarting({ text: typed?.trim() ? typed : text, images: attachments.length });
     const outcome = await startWith(text, attachments);
+    if (outcome !== false) setWaited(false);
     setStarting((current) => (outcome === false ? null : current && { ...current, started: true }));
     return outcome;
   };
@@ -252,7 +252,7 @@ export function CanvasChatPane({ canvas, project, choices, companions = [], onPr
   const runs = useHosts((s) => picked !== undefined && isActiveHost(s.hosts.get(picked)));
   const waiting = useDrafts((s) => (picked && runs ? s.firstPrompts[picked]?.draft : undefined));
   const setPicked = (session: string) => useCanvasView.getState().setChat(key, session);
-  /** `instead`: the session it takes the place of, which never started. */
+  /** `instead`: the session it takes the place of, which never started and has nothing unsent. */
   const remember = (sessionId: string, instead?: string) => {
     const now = usePreferences.getState().prefs.canvasSessions;
     update({ canvasSessions: { ...now, [key]: withCanvasSession(now[key]?.filter((id) => id !== instead), sessionId) } });
@@ -335,7 +335,7 @@ export function CanvasChatPane({ canvas, project, choices, companions = [], onPr
         <CanvasStartBox key={`${canvas.id}\n${project}`} canvas={canvas} project={project} waiting={waiting} onStarted={remember} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col" data-canvas-chat-session-id={shown}>
-          <TranscriptView key={shown} sessionId={shown} embedded onRestarted={(id) => remember(id, shown)} />
+          <TranscriptView key={shown} sessionId={shown} embedded onRestarted={(id) => remember(id, useDrafts.getState().drafts[shown] ? undefined : shown)} />
         </div>
       )}
     </aside>

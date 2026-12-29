@@ -1947,13 +1947,22 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const text = replyPrompt(to, typed);
     if (restart) {
       // The engine can't resume a session it has no transcript or folder for: start it again, and show the new one.
+      const unsent = useDrafts.getState().drafts[sessionId];
       const outcome = await startNewSession(
         { ...restart, prompt: text, attachments, skipGate: ungated },
-        { createSession: (params) => client.call('session.create', params), gate: passFocusGate, trust: (needed) => trustRepository(client, needed), addProject: async () => {}, keep: useDrafts.getState().keepFirstPrompt, ...(onRestarted ? {} : { sidePanel: openSidePanelOnStart }), open: (id) => {
-            // Sent: this view goes before its box empties, which would leave the message unsent here.
-            useDrafts.getState().removeDraft(sessionId);
+        {
+          createSession: (params) => client.call('session.create', params),
+          gate: passFocusGate,
+          trust: (needed) => trustRepository(client, needed),
+          addProject: async () => {},
+          keep: useDrafts.getState().keepFirstPrompt,
+          ...(onRestarted ? {} : { sidePanel: openSidePanelOnStart }),
+          open: (id) => {
+            // This view goes before its box empties, which would leave the message unsent here.
+            if (unsent && typed.includes(unsent.text.trim())) useDrafts.getState().draftSent(sessionId, unsent);
             (onRestarted ?? select)(id);
-          } },
+          },
+        },
       );
       return outcome.kind === 'started' ? undefined : false;
     }
