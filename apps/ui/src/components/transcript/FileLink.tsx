@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { REMOTE_FEATURE_PROJECT_FILES, REMOTE_FILE_PATHS, watchPath } from '@seshboard/protocol/client';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isGuess, nearPlaces, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FILE_PATHS, watchPath, type ToolItems } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { useFilePreview } from '../../state/filePreviewStore.ts';
@@ -24,12 +24,25 @@ export const ImageComputerContext = createContext<RemoteFileSession | null>(null
 
 /**
  * Lets the Markdown inside turn file paths into links that show in the file manager or open in the editor. Relative paths are
- * looked up from `cwd`, the session's folder. Without it (or without the engine) paths stay text.
+ * looked up from `cwd`, the session's folder, and then where its tools (`items`, the conversation) and its subagents worked. Without the engine
+ * paths stay text.
  */
-export function FileLinksProvider({ cwd, children }: { cwd: string | null; children: ReactNode }) {
+export function FileLinksProvider({ sessionId, cwd, items, children }: { sessionId: string; cwd: string | null; items: ToolItems; children: ReactNode }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
-  const links = useMemo<FileLinks | null>(() => (client ? { resolver: createPathResolver((paths) => client.call('files.resolve', { cwd, paths }).then((r) => r.paths)), remote: null } : null), [client, cwd]);
+  // Read when paths are looked up, so a new message doesn't start the resolver (and what it knows) over.
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const links = useMemo<FileLinks | null>(
+    () =>
+      client
+        ? {
+            resolver: createPathResolver((paths) => client.call('files.resolve', { cwd, paths, sessionId, near: nearPlaces(itemsRef.current) }).then((r) => r.paths), { isGuess: (path, found) => isGuess(cwd, path, found) }),
+            remote: null,
+          }
+        : null,
+    [client, cwd, sessionId],
+  );
   return (
     <SessionFolderContext.Provider value={cwd}>
       <FileLinkContext.Provider value={links}>{children}</FileLinkContext.Provider>

@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ProjectInfo, SessionSummary } from '@seshboard/protocol/client';
 import type { RightTab } from '../components/ask/askWidth.ts';
 import { emptyHistory } from './navHistory.ts';
 
 // The panels' stores read the window's width and preferences when they load.
 vi.stubGlobal('window', { addEventListener: () => {}, innerWidth: 1600, innerHeight: 1000 });
-const { goInHistory, goToPlace, pressSideButton, startRecording, useNavHistory } = await import('./navHistoryStore.ts');
+const { canGoInHistory, goInHistory, goToPlace, pressSideButton, startRecording, useNavHistory } = await import('./navHistoryStore.ts');
 const { settingsOrigin } = await import('./navHistory.ts');
 const { openChanges, useChangesPanel } = await import('./changesPanelStore.ts');
 const { useFilesPanel } = await import('./filesPanelStore.ts');
@@ -15,8 +15,9 @@ const { useDrafts } = await import('./draftsStore.ts');
 const { useComputers } = await import('./computersStore.ts');
 const { remoteRowId } = await import('./remoteSelection.ts');
 const { useWhy } = await import('./whyStore.ts');
+const { useCompanionThread } = await import('./companionThreadStore.ts');
 const { useCanvasPanels } = await import('./canvasPanelStore.ts');
-const { useBrowserPopouts } = await import('./popoutsStore.ts');
+const { useBrowserPopouts, usePopouts } = await import('./popoutsStore.ts');
 const { useWebPreview } = await import('./webPreviewStore.ts');
 const { usePreferences } = await import('./preferencesStore.ts');
 const { useTerminals } = await import('./terminalsStore.ts');
@@ -183,6 +184,8 @@ function recording(...ids: string[]) {
   for (const id of ids) showPanels(id, { open: [], front: null });
   vi.advanceTimersByTime(1000);
   const stop = startRecording();
+  // Also when the test fails: the next one records its own.
+  onTestFinished(stop);
   vi.advanceTimersByTime(1000);
   return {
     /** Does it, and stays there long enough to make it a step. */
@@ -211,6 +214,7 @@ describe('the panels in back and forward', () => {
     usePreferences.setState((s) => ({ prefs: { ...s.prefs, browserEnabled: true } }));
     useTerminals.setState({ dock: 'right' });
     useBrowserPopouts.setState({ tabs: new Map() });
+    usePopouts.getState().setIds([]);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -374,6 +378,92 @@ describe('the panels in back and forward', () => {
     expect(panelsOf('a').open).toEqual(['files']);
     r.back();
     expect(panelsOf('a').open).toEqual([]);
+    r.stop();
+  });
+
+  it('goes past a session in a window of its own, and shows it again once that closes', () => {
+    const r = recording('a', 'b');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => openUsage(null));
+    // As `usePopoutsSync` does it.
+    r.go(() => (usePopouts.getState().setIds(['a']), useSessions.getState().closeSessions(['a'])));
+    r.back();
+    expect(useSessions.getState()).toMatchObject({ view: 'session', layout: null, selectedId: null });
+    usePopouts.getState().setIds([]);
+    r.forward();
+    expect(useSessions.getState()).toMatchObject({ view: 'session', selectedId: 'a' });
+    r.stop();
+  });
+
+  it('keeps a split whole while one of its sessions has a window of its own', () => {
+    const r = recording('a', 'b');
+    r.go(() => useSessions.setState({ view: 'session', layout: { direction: 'row', children: [{ id: 'a' }, { id: 'b' }], sizes: [0.5, 0.5] }, paneIds: ['a', 'b'], selectedId: 'a' }));
+    r.go(() => (usePopouts.getState().setIds(['a']), useSessions.getState().closeSessions(['a'])));
+    r.go(() => openUsage(null));
+    r.back();
+    expect(useSessions.getState()).toMatchObject({ view: 'session', paneIds: ['b'] });
+    r.back();
+    expect(useSessions.getState()).toMatchObject({ view: 'session', layout: null });
+    usePopouts.getState().setIds([]);
+    r.forward();
+    expect(useSessions.getState()).toMatchObject({ paneIds: ['a', 'b'], selectedId: 'a' });
+    r.stop();
+  });
+
+  it('has nowhere to go when only what is on screen is left', () => {
+    const r = recording('a', 'b');
+    r.go(() => useSessions.getState().select('b'));
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => useSessions.getState().select('b'));
+    useNavHistory.setState(({ history }) => ({ history: { ...history, entries: history.entries.slice(1), index: 2 } }));
+    const { history } = useNavHistory.getState();
+    usePopouts.getState().setIds(['a']);
+    expect(canGoInHistory(history, -1)).toBe(false);
+    r.back();
+    expect(useNavHistory.getState().history).toBe(history);
+    usePopouts.getState().setIds([]);
+    r.back();
+    expect(useSessions.getState().selectedId).toBe('a');
+    r.stop();
+  });
+
+  it('keeps a stop it went past because it was on screen already', () => {
+    const r = recording('a', 'b');
+    const shown = () => (useSessions.getState().view === 'usage' ? 'usage' : useSessions.getState().selectedId);
+    r.go(() => openUsage(null));
+    for (const id of ['b', 'a', 'b']) r.go(() => useSessions.getState().select(id));
+    usePopouts.getState().setIds(['a']);
+    r.back();
+    expect(shown()).toBe('usage');
+    usePopouts.getState().setIds([]);
+    const forward = [1, 2, 3].map(() => (r.forward(), shown()));
+    expect(forward).toEqual(['b', 'a', 'b']);
+    r.stop();
+  });
+
+  it('goes past a session that was deleted', () => {
+    const r = recording('a', 'b');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => useSessions.getState().select('b'));
+    useSessions.setState({ sessions: new Map([['b', { id: 'b' } as SessionSummary]]) });
+    r.go(() => openUsage(null));
+    r.back();
+    const { history } = useNavHistory.getState();
+    r.back();
+    expect(useNavHistory.getState().history.index).toBe(history.index - 2);
+    r.stop();
+  });
+
+  it('gives a companion’s thread to no other pane once its chat is gone', () => {
+    const r = recording('a', 'b');
+    r.go(() => useSessions.setState({ view: 'session', layout: { direction: 'row', children: [{ id: 'a' }, { id: 'b' }], sizes: [0.5, 0.5] }, paneIds: ['a', 'b'], selectedId: 'a' }));
+    r.go(() => useCompanionThread.getState().setThread('a', 'job'));
+    r.go(() => openUsage(null));
+    useSessions.setState({ sessions: new Map([['b', { id: 'b' } as SessionSummary]]) });
+    r.back();
+    expect(useSessions.getState()).toMatchObject({ paneIds: ['b'], selectedId: 'b' });
+    expect(useCompanionThread.getState().open).toEqual({ a: 'job' });
+    useCompanionThread.getState().setThread('a', null);
     r.stop();
   });
 

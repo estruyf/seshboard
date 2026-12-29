@@ -140,6 +140,11 @@ export interface OrchestratorDeps {
    * out: every start asks, and the card offers no Always allow.
    */
   startAllows?: { has(computerId: string, projectRoot: string, projectId: string): boolean; add(computerId: string, projectRoot: string, projectId: string, name: string): void };
+  /**
+   * Always allow on the card that passes on your approval to a session on another computer, kept as `startAllows`: later
+   * ones to any session an agent of this project started in that project there go as your words without a card.
+   */
+  relayAllows?: OrchestratorDeps['startAllows'];
   /** Asks on a card in the session whether to start in a clone that brings these (hooks, MCP servers): true when allowed. */
   askBrings?(sessionId: string, computer: string, repo: string, lines: Array<[string, string]>): Promise<boolean>;
   /** The project's name and the GitHub repositories its folder's remotes point at, to find it on another computer. */
@@ -524,16 +529,43 @@ export class Orchestrator {
   /**
    * message_session with `on_behalf_of_user` from a session: to a session it started here, after you allowed the
    * exact text on a card (`ask`), as your own words. Denied, nothing is sent: the text says what you would have said,
-   * and you said no to that, so it doesn't go as an agent's either.
+   * and you said no to that, so it doesn't go as an agent's either. `project` on the target: the card may offer Always
+   * allow, for that project there (`relayAllows`). With it, the text goes without a card, as approved by your rule.
    */
-  async relayToChild(sessionId: string, args: Record<string, unknown>, ask: (target: { id: string; title: string; computer: string | null }, text: string) => Promise<boolean>): Promise<OrchestratorToolResult> {
+  async relayToChild(sessionId: string, args: Record<string, unknown>, ask: (target: { id: string; title: string; computer: string | null; project?: string }, text: string) => Promise<SessionStartAnswer>): Promise<OrchestratorToolResult> {
     const child = await this.relayTarget(sessionId, args.session);
     if ('error' in child) return fail(child.error, child.blocked);
     const text = typeof args.text === 'string' ? args.text.trim() : '';
     if (!text) return fail('message_session needs a text.');
     if (claimsUserApproval(text)) return fail(CLAIMS_APPROVAL);
-    if (!(await ask(child, text))) return { text: `The user did not allow it, so nothing was sent to "${child.title}". Do not send it again as their words; ask the user if it still matters.` };
+    const scope = await this.relayScope(sessionId, child);
+    // Gone while its projects were read: said before a card, as `relayTarget` does.
+    const remote = parseRemoteKey(child.id);
+    if (remote && !this.deps.computers?.list().some((c) => c.id === remote.computerId && c.connected)) return fail(relayOffline(child.computer!));
+    if (scope && this.deps.relayAllows!.has(scope.computerId, scope.root, scope.projectId)) {
+      this.deps.log('info', peerLine(`Orchestrator: ${sessionId} passes on your approval to "${child.title}" on ${child.computer} without a card: Always allow for ${scope.project}`, 600));
+      const sent = await this.messageChild(sessionId, args, 'rule');
+      return { ...sent, text: sent.error ? `No card asked (Always allow), but it did not go through. ${sent.text}` : `The user picked Always allow for passing on their approvals to this project there, so no card asked. ${sent.text}` };
+    }
+    const allowed = await ask({ id: child.id, title: child.title, computer: child.computer, ...(scope ? { project: scope.project } : {}) }, text);
+    if (!allowed) return { text: `The user did not allow it, so nothing was sent to "${child.title}". Do not send it again as their words; ask the user if it still matters.` };
+    if (allowed === 'always' && scope) this.deps.relayAllows!.add(scope.computerId, scope.root, scope.projectId, scope.project);
     return this.messageChild(sessionId, args, 'card');
+  }
+
+  /**
+   * What Always allow covers for an approval passed on to `child`: its computer, this session's project here and the
+   * same project there, as for a start. Null when that computer doesn't say the session works in that project now
+   * (`relayTarget`), for a session on this computer, or when its projects can't be read: the card then asks for this
+   * one only.
+   */
+  private async relayScope(sessionId: string, child: { id: string; projectId?: string }): Promise<{ computerId: string; root: string; projectId: string; project: string } | null> {
+    const remote = parseRemoteKey(child.id);
+    const computer = remote && this.deps.computers?.list().find((c) => c.id === remote.computerId);
+    const root = this.deps.session(sessionId)?.projectRoot;
+    if (!child.projectId || !computer || !root || !this.deps.relayAllows || !this.deps.localProject) return null;
+    const match = await this.deps.localProject(root).then((local) => this.projectOn(computer, local)).catch(() => null);
+    return match?.project.id === child.projectId ? { computerId: computer.id, root, projectId: child.projectId, project: peerLine(match.project.name, 200) } : null;
   }
 
   /**
@@ -554,9 +586,10 @@ export class Orchestrator {
    * `startedChild`, and for one on another computer whether a relayed approval can get there, before the user sees a
    * card for it: connected (it is never held in the outbox), new enough (`REMOTE_FEATURE_AGENT_RELAY`), Message out
    * from here, and that computer's policy for this one at Message with its Accept your approvals passed on (as
-   * `agents.policy` says; it checks again when the message arrives). `computer`: its name, null here.
+   * `agents.policy` says; it checks again when the message arrives). `computer`: its name, null here. `projectId`: the
+   * project that computer says the session works in now, left out when it left its project or that Seshboard is older.
    */
-  async relayTarget(sessionId: string, session: unknown): Promise<{ id: string; title: string; computer: string | null } | Refused> {
+  async relayTarget(sessionId: string, session: unknown): Promise<{ id: string; title: string; computer: string | null; projectId?: string } | Refused> {
     const child = this.startedChild(sessionId, session);
     if ('error' in child) return child;
     const remote = parseRemoteKey(child.id);
@@ -567,10 +600,11 @@ export class Orchestrator {
     if (!computer.features?.includes(REMOTE_FEATURE_AGENT_RELAY)) return { error: relayOldComputer(computer.name) };
     const refused = this.refusedOut(computer, 'message');
     if (refused) return refused;
-    const there = (await this.deps.computers!.call(computer.id, 'agents.policy', {}).catch(() => null)) as RemoteAgentPolicy | null;
-    const refusedThere = there ? relayRefusalOf(there, null, there.enabled, computer.name, null) : null;
+    const there = (await this.deps.computers!.call(computer.id, 'agents.policy', { sessionId: remote.sessionId }).catch(() => null)) as (RemoteAgentPolicy & { sessionProject?: string | null }) | null;
+    const projectId = there?.sessionProject ?? null;
+    const refusedThere = there ? relayRefusalOf(there, projectId, there.enabled, computer.name, null) : null;
     if (refusedThere) return this.refused(refusedThere, computer);
-    return { ...child, computer: computer.name };
+    return { ...child, computer: computer.name, ...(projectId ? { projectId } : {}) };
   }
 
   /** wait_for_session: waits until a session it may message ends its turn, then its brief; at once when it isn't working. */

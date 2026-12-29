@@ -99,12 +99,12 @@ describe('your @ message to a companion on another computer', () => {
   it('names the setting on this computer that stops it', () => {
     expect(userHandOffRefusal({ ...base, computer: { ...base.computer, connected: false } })).toBe('involv-elio is offline, so Innie can’t get this now. Send it when involv-elio is back.');
     expect(userHandOffRefusal({ ...base, agentsOn: false })).toBe('Agents across computers are off on this computer. Turn on Let agents work across computers in Settings › Remote.');
-    expect(userHandOffRefusal({ ...base, outgoing: { level: 'read' } })).toBe('This computer doesn’t send messages to involv-elio. In Settings › Remote › Other computers, set involv-elio to Message.');
+    expect(userHandOffRefusal({ ...base, outgoing: { level: 'read' } })).toBe('This computer doesn’t send messages to involv-elio. In Settings › Remote › Other computers, set involv-elio to + Message.');
     expect(userHandOffRefusal({ ...base, computer: { ...base.computer, features: [REMOTE_FEATURE_AGENT_COMPANIONS] } })).toContain('Update Seshboard on involv-elio first.');
   });
 
   it('names the setting on the other computer that stops it', () => {
-    expect(userHandOffRefusal({ ...base, listed: { companion: { ...innie, takesWork: false } } })).toBe('Innie on involv-elio doesn’t take work from mystic. On involv-elio, in Settings › Remote › Paired devices, set mystic to Message and turn on Companions here take work from mystic.');
+    expect(userHandOffRefusal({ ...base, listed: { companion: { ...innie, takesWork: false } } })).toBe('Innie on involv-elio doesn’t take work from mystic. On involv-elio, in Settings › Remote › Paired devices, set mystic to + Message and turn on Companions here take work from mystic.');
     // That computer's own refusal, said to you rather than to an agent.
     expect(userHandOffRefusal({ ...base, listed: { refused: 'Agents across computers are off on involv-elio. The user turns them on in Settings › Remote there.' } })).toBe('Agents across computers are off on involv-elio. Turn them on in Settings › Remote there.');
     expect(userHandOffRefusal({ ...base, listed: { companion: null } })).toBe('involv-elio has no companion called Innie now.');

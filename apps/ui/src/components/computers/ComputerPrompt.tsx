@@ -45,7 +45,7 @@ export function ComputerPrompt({ prompt, respond, agent = 'Claude', computerName
       {prompt.approval ? (
         <div className="grid gap-2.5">
           <Header prompt={prompt} titleId={titleId} agent={agent} icon={<ShieldQuestion size={15} />} wrap />
-          <ComputerApproval what={promptTitle(prompt, agent)} key={prompt.requestId} card={prompt.approval} computerName={computerName} loadText={loadText} cardRef={cardRef} busy={busy} respond={send} agent={agent} />
+          <ComputerApproval what={promptTitle(prompt, agent)} key={prompt.requestId} card={prompt.approval} alwaysLabel={prompt.alwaysLabel} computerName={computerName} loadText={loadText} cardRef={cardRef} busy={busy} respond={send} agent={agent} />
         </div>
       ) : prompt.elicitation ? (
         <Form key={prompt.requestId} card={prompt.elicitation} prompt={prompt} titleId={titleId} cardRef={cardRef} busy={busy} respond={send} agent={agent} />

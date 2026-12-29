@@ -1,6 +1,6 @@
 import { PanelRightClose } from 'lucide-react';
 import { useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { canvasSessionKey, type MyCanvas, type NamedCompanion, type PermissionMode } from '@seshboard/protocol/client';
+import { canvasSessionKey, isActiveHost, type MyCanvas, type NamedCompanion, type PermissionMode } from '@seshboard/protocol/client';
 import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
 import { ensureCompanionSession, useCompanions } from '../../state/companionsStore.ts';
 import { paneCompanion, paneCompanionId } from './canvasCompanions.ts';
@@ -12,6 +12,7 @@ import { newDraftKey } from '../../state/drafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { passFocusGate } from '../../state/focusGate.ts';
 import { useHosts } from '../../state/hostsStore.ts';
+import { usePopouts } from '../../state/popoutsStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -26,19 +27,15 @@ import { shouldPrewarm, startNewSession } from '../newSession/startSession.ts';
 import { TranscriptView } from '../transcript/TranscriptView.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Select } from '../ui/Select.tsx';
-import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, CHAT_PANE_MIN_WIDTH, CHAT_PANE_MAX_SHARE, chatWidthForKey, withCanvasSession } from './canvasView.ts';
+import { canvasChangeLine, canvasFirstMessage, canvasLine, CHAT_PANE_MIN_WIDTH, CHAT_PANE_MAX_SHARE, chatWidthForKey, NEW_CHAT, withCanvasSession } from './canvasView.ts';
+import { useCanvasChat } from './useCanvasChat.ts';
 import { prBranch } from '../github/githubStart.ts';
-
-const NEW = 'new';
-
-/** The session the pane shows: the one picked while it is still listed, else the newest, else a new one. */
-export const chatShown = (picked: string | undefined, listed: ReadonlyArray<{ id: string }>): string => (picked === NEW || (picked && listed.some((s) => s.id === picked)) ? picked : (listed[0]?.id ?? NEW));
 
 /**
  * The New session message box for a canvas's project (#384): no session until you send, the agent and options from
  * the canvas's settings over the project's defaults, and a first message that says which canvas is open.
  */
-function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; project: string; onStarted(sessionId: string): void }) {
+function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCanvas; project: string; /** The first message of a session that started elsewhere in the pane, or before you left it, and isn't listed yet. */ waiting?: { text: string; attachments: readonly unknown[] }; onStarted(sessionId: string): void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const info = useProjects((s) => s.projects.get(project));
@@ -97,18 +94,22 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
    * start, until the pane shows the new session (which unmounts this box), and goes when the start fails.
    */
   const [starting, setStarting] = useState<{ text: string; images: number; started?: boolean } | null>(null);
+  const [waited, setWaited] = useState(false);
   useEffect(() => {
-    if (!starting?.started) return;
-    // Started, but the session never listed (archived at once, say): the box comes back rather than waiting for good.
-    const timer = setTimeout(() => setStarting(null), 30_000);
+    if (starting ? !starting.started : !waiting) return;
+    // Started, but the session never listed (archived at once, or its worktree takes minutes): the box comes back rather than waiting for good.
+    const timer = setTimeout(() => (setStarting(null), setWaited(true)), 30_000);
     return () => clearTimeout(timer);
-  }, [starting]);
+  }, [starting, waiting]);
+
+  const pending = starting ?? (waiting && !waited ? { text: waiting.text, images: waiting.attachments.length } : null);
 
   const start = async (text: string, attachments: Parameters<typeof startNewSession>[0]['attachments'] = [], typed?: string): Promise<void | false> => {
     if (!client) return false;
     setError(null);
     setStarting({ text: typed?.trim() ? typed : text, images: attachments.length });
     const outcome = await startWith(text, attachments);
+    if (outcome !== false) setWaited(false);
     setStarting((current) => (outcome === false ? null : current && { ...current, started: true }));
     return outcome;
   };
@@ -154,18 +155,18 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
 
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-end gap-2 p-3" data-canvas-start-box>
-      <p className={`text-meta text-muted ${starting ? 'hidden' : ''}`} data-canvas-start-note={changing ? 'change' : 'use'}>{changing ? `A new session in the folder of ${canvas.name}, to change it. Nothing starts until you send.` : `A new session in ${info?.name ?? project}, with ${canvas.name} open. Nothing starts until you send.`}</p>
+      <p className={`text-meta text-muted ${pending ? 'hidden' : ''}`} data-canvas-start-note={changing ? 'change' : 'use'}>{changing ? `A new session in the folder of ${canvas.name}, to change it. Nothing starts until you send.` : `A new session in ${info?.name ?? project}, with ${canvas.name} open. Nothing starts until you send.`}</p>
       {error && (
         <p role="alert" className="text-meta text-error">
           {error}
         </p>
       )}
-      {starting && (
+      {pending && (
         <div className="flex min-h-0 flex-col gap-2" data-canvas-start-pending>
           <div className="flex justify-end">
             <div className="max-h-60 max-w-[80%] min-w-0 overflow-y-auto rounded-xl border border-border bg-card px-3.5 py-2.5 text-ui whitespace-pre-wrap break-words">
-              {starting.text}
-              {starting.images > 0 && <p className="mt-1 text-meta text-muted">{starting.images === 1 ? '1 image' : `${starting.images} images`}</p>}
+              {pending.text}
+              {pending.images > 0 && <p className="mt-1 text-meta text-muted">{pending.images === 1 ? '1 image' : `${pending.images} images`}</p>}
             </div>
           </div>
           <p className="flex items-center gap-2 text-meta text-muted" role="status">
@@ -175,7 +176,7 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
         </div>
       )}
       {/* Kept mounted while it starts, so the box still empties (or keeps the text after a failure) as it would. */}
-      <div className={starting ? 'hidden' : 'contents'}>
+      <div className={pending ? 'hidden' : 'contents'}>
         <Composer
           draftKey={newDraftKey(project)}
           cwd={project}
@@ -216,13 +217,27 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
   );
 }
 
+/** A session in the pane. One in a window of its own is open there only, so the pane says so until that window closes. */
+function PaneSession({ sessionId, onRestarted }: { sessionId: string; onRestarted?: (sessionId: string) => void }) {
+  const ownWindow = usePopouts((s) => s.ids.has(sessionId));
+  if (!ownWindow) return <TranscriptView key={sessionId} sessionId={sessionId} embedded onRestarted={onRestarted} />;
+  return (
+    <div className="m-auto grid justify-items-center gap-3 p-6 text-center text-ui text-muted" data-canvas-chat-own-window>
+      <p>This session is open in its own window.</p>
+      <Button size="md" onClick={() => window.seshboard?.showSession(sessionId)}>
+        Show window
+      </Button>
+    </div>
+  );
+}
+
 /** A companion's chat in the pane: its session, or a button that starts it when it has none yet. */
 function CompanionChat({ companion }: { companion: NamedCompanion }) {
   const starting = useCompanions((s) => s.starting.has(companion.id));
   if (companion.sessionId) {
     return (
       <div className="flex min-h-0 flex-1 flex-col" data-canvas-chat-session-id={companion.sessionId} data-canvas-chat-companion={companion.name}>
-        <TranscriptView key={companion.sessionId} sessionId={companion.sessionId} embedded />
+        <PaneSession sessionId={companion.sessionId} />
       </div>
     );
   }
@@ -243,19 +258,19 @@ function CompanionChat({ companion }: { companion: NamedCompanion }) {
  */
 export function CanvasChatPane({ canvas, project, choices, companions = [], onProject, onHide }: { canvas: MyCanvas; project: string; /** A project picker for the pane (a canvas with no project). */ choices?: ReadonlyArray<{ root: string; name: string }>; /** Its companions here, whose chats the picker offers. */ companions?: readonly NamedCompanion[]; onProject?(root: string): void; onHide(): void }) {
   const companion = companions.find((c) => c.id === paneCompanionId(project)) ?? null;
-  const prefs = usePreferences((s) => s.prefs);
   const update = usePreferences((s) => s.update);
-  const sessions = useSessions((s) => s.sessions);
   const projects = useProjects((s) => s.projects);
   const key = canvasSessionKey(canvas.id, project);
-  const started = prefs.canvasSessions[key];
-  const listed = useMemo(() => canvasSessions(started, (id) => sessions.get(id)), [started, sessions]);
+  const { listed, shown } = useCanvasChat(key);
   const picked = useCanvasView((s) => s.chat.get(key));
+  // Only while it runs: when the engine restarted meanwhile, the box comes back.
+  const runs = useHosts((s) => picked !== undefined && isActiveHost(s.hosts.get(picked)));
+  const waiting = useDrafts((s) => (picked && runs ? s.firstPrompts[picked]?.draft : undefined));
   const setPicked = (session: string) => useCanvasView.getState().setChat(key, session);
-  const shown = chatShown(picked, listed);
-  const remember = (sessionId: string) => {
+  /** `instead`: the session it takes the place of, which never started and has nothing unsent. */
+  const remember = (sessionId: string, instead?: string) => {
     const now = usePreferences.getState().prefs.canvasSessions;
-    update({ canvasSessions: { ...now, [key]: withCanvasSession(now[key], sessionId) } });
+    update({ canvasSessions: { ...now, [key]: withCanvasSession(now[key]?.filter((id) => id !== instead), sessionId) } });
     setPicked(sessionId);
   };
   const width = useCanvasView((s) => s.chatWidth);
@@ -321,7 +336,7 @@ export function CanvasChatPane({ canvas, project, choices, companions = [], onPr
           label="Session"
           value={shown}
           onChange={setPicked}
-          options={[...listed.map((s) => ({ value: s.id, label: s.title })), { value: NEW, label: 'New session' }]}
+          options={[...listed.map((s) => ({ value: s.id, label: s.title })), { value: NEW_CHAT, label: 'New session' }]}
           menuWidth={300}
           className="field h-7 min-w-0 flex-1 px-2.5 text-ui outline-none"
           dataAttrs={{ 'data-canvas-chat-session': true }}
@@ -331,11 +346,11 @@ export function CanvasChatPane({ canvas, project, choices, companions = [], onPr
       </header>
       {companion ? (
         <CompanionChat companion={companion} />
-      ) : shown === NEW ? (
-        <CanvasStartBox key={`${canvas.id}\n${project}`} canvas={canvas} project={project} onStarted={remember} />
+      ) : shown === NEW_CHAT ? (
+        <CanvasStartBox key={`${canvas.id}\n${project}`} canvas={canvas} project={project} waiting={waiting} onStarted={remember} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col" data-canvas-chat-session-id={shown}>
-          <TranscriptView key={shown} sessionId={shown} embedded />
+          <PaneSession sessionId={shown} onRestarted={(id) => remember(id, useDrafts.getState().drafts[shown] ? undefined : shown)} />
         </div>
       )}
     </aside>

@@ -3,7 +3,8 @@ import { dropOwner, frontTab, ownerTabs, type BrowserTab, type TabsState } from 
 /*
  * A session's browser tabs as they move to its browser window and back (main passes them on as plain data). Every tab
  * goes, with its pin, name, browser profile, zoom, phone width and place, and which one is in front. Pages can't move
- * between windows, so each loads again where it lands. Pure, so the rules are tested on their own.
+ * between windows, so each loads again where it lands, with what main kept of it (`keepPagesForMove`). Pure, so the
+ * rules are tested on their own.
  */
 
 /** One session's tabs on their way to another window. */

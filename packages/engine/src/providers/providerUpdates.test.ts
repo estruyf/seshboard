@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { OptionalProvider, ProviderUpdateState } from '@seshboard/protocol';
 import { appStateFake } from '../system/testing.ts';
 import { copilotUpdater } from './copilot/copilotUpdate.ts';
@@ -41,6 +41,22 @@ describe('ProviderUpdates', () => {
     providers = [];
     updates.sync();
     expect(broadcasts.at(-1)).toEqual([]);
+    updates.close();
+  });
+
+  it('looks for every CLI again when the environment changed', async () => {
+    let path: string | null = null;
+    const updates = new ProviderUpdates({
+      providers: () => ['copilot', 'codex'],
+      create: (_provider, onChange) =>
+        copilotUpdater({ store: appStateFake(), binary: async () => (path ? { path, version: '1.0.90' } : null), env: async () => ({}), ready: Promise.resolve(), onChange, log: () => {} }),
+      automatic: false,
+      onChange: () => {},
+    });
+    updates.sync();
+    path = '/usr/local/bin/cli';
+    updates.environmentChanged();
+    await vi.waitFor(() => expect(updates.list().map((s) => s.installedVersion)).toEqual(['1.0.90', '1.0.90']));
     updates.close();
   });
 });

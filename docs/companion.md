@@ -199,7 +199,7 @@ Mystic writes the header itself, naming this computer: "approved by the user: th
 - **Checked before the card too** (`Orchestrator.relayTarget`): a computer that isn't connected (a passed-on approval is never held in the outbox), runs an older Seshboard without the feature (`relayOldComputer`: it would drop `approval` and deliver the text as an agent's), or whose `agents.policy` says it won't accept it, is refused before you see a card.
 - **Why off by default.** A paired computer can call the whole remote contract, and the caller only says that a card was shown. Turning it on says you trust that computer's cards as your own, which mystic can't verify. The checks above keep it to sessions that agent started, at the level you set.
 
-Any session that started another has the same flag on its own `message_session` (`Orchestrator.relayToChild`), always behind a card. An orchestrator's own sessions already read what it sends as written, so its `message_session` has no flag.
+Any session that started another has the same flag on its own `message_session` (`Orchestrator.relayToChild`), behind a card, or without one where you picked Always allow for that project on that computer ([orchestrator.md](orchestrator.md)). An orchestrator's own sessions already read what it sends as written, so its `message_session` has no flag.
 
 ### 7. Activity
 

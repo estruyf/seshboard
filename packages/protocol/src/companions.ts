@@ -224,8 +224,12 @@ export function companionProjectsLine(projects: string[] | null, nameOf: (root: 
   return projects.map(nameOf).join(', ');
 }
 
-/** message_session's `on_behalf_of_user`, as the companion's and every session's tool describe it. */
-export const RELAY_FLAG = 'Pass on a decision the user told you, as their own words: only what the user really said, for a session you started, here or on another computer. The user allows the exact text on a card first; denied, nothing is sent. On another computer, that computer must accept the user’s approvals from this one.';
+const relayFlag = (card: string) =>
+  `Pass on a decision the user told you, as their own words: only what the user really said, for a session you started, here or on another computer. The user allows the exact text on a card first${card}; denied, nothing is sent. On another computer, that computer must accept the user’s approvals from this one.`;
+/** message_session's `on_behalf_of_user`, as the companion's tool describes it. */
+export const RELAY_FLAG = relayFlag('');
+/** The same for every other session's: its card for another computer can offer Always allow, a companion's never does. */
+export const SESSION_RELAY_FLAG = relayFlag(', unless they picked Always allow for this project on that computer');
 /** What message_session's description says of `on_behalf_of_user`. */
 export const RELAY_HELP = 'To pass on what the user decided (such as an approval to commit), set on_behalf_of_user: the session then takes the text as the user’s own words, on this computer or another. Never use it for your own idea.';
 
@@ -528,7 +532,7 @@ export const COMPANION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
     name: 'message_companion',
     title: 'Hand work to a companion on another computer',
     description:
-      'Sends a message to a companion on another paired computer, in its own chat, to hand it work: such as a task in a project only that computer has. It reads it as a request from you, an agent, never as the user’s words, and does it with its own projects, rules and sessions. Give it everything it needs. The user allows the first message to it on a card. With wait, the call returns its last reply once its turn ends; later, wait_for_session with companion:<name>@<computer> follows it. Needs the Message level both ways and that computer’s Companions take work setting.',
+      'Sends a message to a companion on another paired computer, in its own chat, to hand it work: such as a task in a project only that computer has. It reads it as a request from you, an agent, never as the user’s words, and does it with its own projects, rules and sessions. Give it everything it needs. The user allows the first message to it on a card. With wait, the call returns its last reply once its turn ends; later, wait_for_session with companion:<name>@<computer> follows it. Needs the + Message level both ways and that computer’s Companions take work setting.',
     inputSchema: {
       type: 'object',
       properties: {

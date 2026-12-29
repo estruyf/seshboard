@@ -18,7 +18,7 @@ import { AccessRow } from './AccessRow.tsx';
 import { AgentsStrip } from './AgentsStrip.tsx';
 import { useComputers } from '../../state/computersStore.ts';
 import { joinedDevices } from '../computers/computerAccess.ts';
-import { AGENT_LEVEL_LABEL } from './agentsText.ts';
+import { agentButtonAria, agentButtonLabel } from './agentsText.ts';
 import { addressCanChange, connectionLine, remoteStatusView, type StatusAction, type StatusTone, type StatusView } from './remoteStatusView.ts';
 import { remoteAge, TUNNELS } from './remoteText.ts';
 
@@ -370,15 +370,15 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                         variant="quiet"
                         icon={<Bot size={13} aria-hidden />}
                         aria-expanded={agentsOf === device.id}
-                        aria-label={`What agents on ${device.name} may do here: ${AGENT_LEVEL_LABEL[device.agents.level]}${status.settings.agents === false ? ', but agents across computers are off' : ''}`}
-                        data-tooltip={status.settings.agents === false ? 'Agents across computers are off. Turn them on above.' : 'What its agents may do here'}
+                        aria-label={`What agents on ${device.name} may do here: ${agentButtonAria(device.agents.level, status.settings.agents === false)}`}
+                        data-tooltip={status.settings.agents === false ? 'Agents across computers are off. Turn them on below, under Other computers.' : 'What its agents may do here'}
                         onClick={() => setAgentsOf(agentsOf === device.id ? null : device.id)}
-                        // The level you set, greyed while the switch over all computers is off.
+                        // Greyed while the switch over all computers is off.
                         className={status.settings.agents === false ? 'opacity-55' : undefined}
                         data-remote-agents={device.agents.level}
                         data-agents-off={status.settings.agents === false || undefined}
                       >
-                        {AGENT_LEVEL_LABEL[device.agents.level]}
+                        {agentButtonLabel(device.agents.level, status.settings.agents === false)}
                       </Button>
                     )}
                     <Button size="sm" variant="quiet" icon={<Pencil size={12} aria-hidden />} onClick={() => setRenaming(device.id)} data-remote-rename>

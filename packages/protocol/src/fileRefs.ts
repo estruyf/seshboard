@@ -111,10 +111,25 @@ export function fileRefFromHref(href: string | undefined): FileRef | null {
   return parseFileRef(value.replace(/^\/(?=[A-Za-z]:[\\/])/, ''));
 }
 
+/**
+ * Where a session worked, for a relative path that isn't in its folder: the files it opened or changed, and the folders its
+ * commands ran in. As the tools were given them: absolute, `~/…` or relative to the session's folder.
+ */
+export interface NearPlaces {
+  files: string[];
+  folders: string[];
+}
+
+/** The most files and folders one look-up takes (the latest ones). */
+export const MAX_NEAR_FILES = 200;
+export const MAX_NEAR_FOLDERS = 50;
+
 /** Looks up whether paths exist, many at a time, and remembers the answers. */
 export interface PathResolver {
   /** The absolute path, null when there is no such file, undefined when not known yet. */
   peek(path: string): string | null | undefined;
+  /** Whether the file it knows for `path` is a guess (`isGuess`), to be asked again. */
+  guessed(path: string): boolean;
   resolve(path: string): Promise<string | null>;
 }
 
@@ -127,10 +142,18 @@ export const MISSING_TTL_MS = 2_000;
  * A resolver that collects the paths asked for within `batchMs` and looks them up in one call (up to
  * `batchSize` per call). A failed lookup answers null without remembering it, so the path is asked
  * again the next time it renders. "No such file" is remembered for `missingTtlMs` only, as the file may be written later.
+ * So is a file for which `isGuess` says that a better one may be written, but it stays the answer until another file is found:
+ * a link that was right doesn't turn into text because the session went on elsewhere.
  */
 export function createPathResolver(
   lookup: (paths: string[]) => Promise<Array<string | null>>,
-  { batchMs = 30, batchSize = 100, missingTtlMs = MISSING_TTL_MS, now = Date.now } = {},
+  {
+    batchMs = 30,
+    batchSize = 100,
+    missingTtlMs = MISSING_TTL_MS,
+    now = Date.now,
+    isGuess = () => false,
+  }: { batchMs?: number; batchSize?: number; missingTtlMs?: number; now?: () => number; isGuess?: (path: string, found: string) => boolean } = {},
 ): PathResolver {
   const answers = new Map<string, { path: string | null; at: number }>();
   const known = {
@@ -144,6 +167,12 @@ export function createPathResolver(
       return answer.path;
     },
   };
+  const guessed = (path: string) => {
+    const found = answers.get(path)?.path;
+    return Boolean(found && isGuess(path, found));
+  };
+  /** The answer when a look-up found nothing, or failed: the guess it had, if any. */
+  const kept = (path: string) => (guessed(path) ? answers.get(path)!.path : null);
   const waiting = new Map<string, Array<(path: string | null) => void>>();
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -156,21 +185,23 @@ export function createPathResolver(
       lookup(chunk.map(([path]) => path)).then(
         (results) =>
           chunk.forEach(([path, callbacks], j) => {
-            const result = results[j] ?? null;
+            const result = results[j] ?? kept(path);
             if (answers.size >= MAX_KNOWN) answers.clear();
             answers.set(path, { path: result, at: now() });
             callbacks.forEach((callback) => callback(result));
           }),
-        () => chunk.forEach(([, callbacks]) => callbacks.forEach((callback) => callback(null))),
+        () => chunk.forEach(([path, callbacks]) => callbacks.forEach((callback) => callback(kept(path)))),
       );
     }
   };
 
   return {
     peek: (path) => known.get(path),
+    guessed,
     resolve(path) {
       const hit = known.get(path);
-      if (hit !== undefined) return Promise.resolve(hit);
+      const old = guessed(path) && now() - answers.get(path)!.at >= missingTtlMs;
+      if (hit !== undefined && !old) return Promise.resolve(hit);
       return new Promise((resolve) => {
         const callbacks = waiting.get(path);
         if (callbacks) callbacks.push(resolve);
@@ -188,11 +219,12 @@ const RECHECK_MS = [3_000, 10_000, 30_000];
 
 /**
  * Looks `path` up for as long as it shows, until the returned function is called. `onAnswer` gets each answer: a missing
- * file is asked again a few times, so a link appears once the file is written, without reopening the session.
+ * file is asked again a few times, so a link appears once the file is written, without reopening the session. So is a guess,
+ * which gives way to the file it stood for.
  */
 export function watchPath(resolver: PathResolver, path: string, onAnswer: (found: string | null) => void): () => void {
   const known = resolver.peek(path);
-  if (known) return () => {};
+  if (known && !resolver.guessed(path)) return () => {};
   let stopped = false;
   let timer: ReturnType<typeof setTimeout>;
   const ask = (attempt: number) => {
@@ -201,12 +233,12 @@ export function watchPath(resolver: PathResolver, path: string, onAnswer: (found
         void resolver.resolve(path).then((found) => {
           if (stopped) return;
           onAnswer(found);
-          if (found === null && attempt < RECHECK_MS.length) ask(attempt + 1);
+          if ((found === null || resolver.guessed(path)) && attempt < RECHECK_MS.length) ask(attempt + 1);
         }),
       attempt === 0 ? SETTLE_MS : RECHECK_MS[attempt - 1],
     );
   };
-  ask(known === null ? 1 : 0);
+  ask(known === undefined ? 0 : 1);
   return () => {
     stopped = true;
     clearTimeout(timer);

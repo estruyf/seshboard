@@ -38,7 +38,7 @@ Seshboard writes two log files, so you can read what happened before a restart:
 | File | What's in it |
 |---|---|
 | `main.log` | The app itself: its windows, updates and the browser |
-| `engine.log` | The engine: sessions, git, triggers, Remote and sync |
+| `engine.log` | The engine: sessions, git, triggers, Remote and sync, its memory, and why it was stuck when it stopped answering |
 
 They are in <Os mac="~/Library/Application Support/Seshboard/logs" windows="%APPDATA%\Seshboard\logs" /> (`~/.config/Seshboard/logs` on Linux). Click **Show log files** in [Settings › Diagnostics](/settings/#diagnostics), under **Engine log**, to open the folder. A full log moves to a file next to it, such as `main.log.1`. Each log takes at most 20 MB, and files older than 14 days go. Read a log before you share it: it can hold the paths and names of your projects.
 

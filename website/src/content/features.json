@@ -1013,7 +1013,7 @@
     },
     {
       "id": "feature:browser-own-window",
-      "name": "A session's browser in a window of its own, with all its tabs, and Move back to the session",
+      "name": "A session's browser in a window of its own, with all its tabs, each page keeping its place, and Move back to the session",
       "page": "browser/in-a-session"
     },
     {
@@ -1414,6 +1414,11 @@
     {
       "id": "feature:remote-start-always-allow",
       "name": "Always allow on an agent's card to start a session on another computer, per computer and project, listed under the computer in Settings › Remote to ask again",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:remote-relay-always-allow",
+      "name": "Always allow on an agent's card that passes on your approval to a session on another computer, per computer and project, listed under the computer in Settings › Remote to ask again",
       "page": "other-computers"
     },
     {

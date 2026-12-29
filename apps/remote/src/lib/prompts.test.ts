@@ -102,6 +102,7 @@ describe('an approval card', () => {
 
   it('answers with the ticks and picks', () => {
     expect(allowApproval({ enabled: true }, {})).toEqual({ behavior: 'allow', updatedInput: { options: { enabled: true } } });
+    expect(allowApproval({}, {}, true)).toEqual({ behavior: 'allow', always: true, updatedInput: { options: {} } });
     expect(allowApproval({}, { runOn: 'claude' })).toEqual({ behavior: 'allow', updatedInput: { options: {}, choices: { runOn: 'claude' } } });
   });
 

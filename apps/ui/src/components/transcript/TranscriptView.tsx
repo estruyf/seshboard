@@ -558,7 +558,7 @@ const EMPTY_WORKFLOWS: WorkflowRun[] = [];
 /** No catch-up cards: a view that isn't a companion's chat subscribes to nothing that changes. */
 const NO_CARDS: ReadonlyMap<string, import('@seshboard/protocol/client').CatchUp> = new Map();
 
-export function TranscriptView({ sessionId, tiled = false, active = true, leading = true, embedded = false }: { sessionId: string; tiled?: boolean; active?: boolean; leading?: boolean; /** Beside a canvas (#384): no close of its own, the canvas view owns the layout. */ embedded?: boolean }) {
+export function TranscriptView({ sessionId, tiled = false, active = true, leading = true, embedded = false, onRestarted }: { sessionId: string; tiled?: boolean; active?: boolean; leading?: boolean; /** Beside a canvas (#384): no close of its own, the canvas view owns the layout. */ embedded?: boolean; /** The session that takes this one's place, when it never started and you send again. Without it, the main area opens it. */ onRestarted?: (sessionId: string) => void }) {
   if (RENDER_COUNTS) countRender('TranscriptView');
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
@@ -1947,9 +1947,22 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const text = replyPrompt(to, typed);
     if (restart) {
       // The engine can't resume a session it has no transcript or folder for: start it again, and show the new one.
+      const unsent = useDrafts.getState().drafts[sessionId];
       const outcome = await startNewSession(
         { ...restart, prompt: text, attachments, skipGate: ungated },
-        { createSession: (params) => client.call('session.create', params), gate: passFocusGate, trust: (needed) => trustRepository(client, needed), addProject: async () => {}, keep: useDrafts.getState().keepFirstPrompt, sidePanel: openSidePanelOnStart, open: select },
+        {
+          createSession: (params) => client.call('session.create', params),
+          gate: passFocusGate,
+          trust: (needed) => trustRepository(client, needed),
+          addProject: async () => {},
+          keep: useDrafts.getState().keepFirstPrompt,
+          ...(onRestarted ? {} : { sidePanel: openSidePanelOnStart }),
+          open: (id) => {
+            // This view goes before its box empties, which would leave the message unsent here.
+            if (unsent && typed.includes(unsent.text.trim())) useDrafts.getState().draftSent(sessionId, unsent);
+            (onRestarted ?? select)(id);
+          },
+        },
       );
       return outcome.kind === 'started' ? undefined : false;
     }
@@ -3215,7 +3228,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           <MessageActionsContext.Provider value={messageActions}>
           <PromptExpansionContext.Provider value={promptExpansion}>
           <MessageMenuContext.Provider value={remember.openMenu}>
-          <FileLinksProvider cwd={cwd}>
+          <FileLinksProvider sessionId={sessionId} cwd={cwd} items={items}>
           <PreviewOpenerContext.Provider value={openPreviewHere}>
           <TurnMetaContext.Provider value={turnMeta}>
           <LatestReplyContext.Provider value={latestReply}>

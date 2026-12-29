@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import type { LiveSession, SessionsChanged, SessionsSnapshot } from '@seshboard/protocol/client';
+import { isActiveHost, type LiveSession, type SessionsChanged, type SessionsSnapshot } from '@seshboard/protocol/client';
 import type { EngineClient } from '../engine/connection.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
+import { useHosts } from './hostsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { createBatcher, type Schedule } from './sessionChanges.ts';
 import { toRows, useSessions } from './sessionsStore.ts';
@@ -71,6 +72,8 @@ export function useSessionsSync(): void {
       // The live list replaces the last one whole, and the session list and it are separate: the newest is all that counts.
       const live = batched.findLast((event) => event.kind === 'live');
       store.applyChanged(changes);
+      // A session that is gone (deleted, or its transcript or profile was removed): its closed process says nothing any more.
+      for (const id of changes.flatMap((change) => change.removed)) if (!isActiveHost(useHosts.getState().hosts.get(id))) useHosts.getState().removeHost(id);
       if (live?.kind === 'live') store.setLive(live.live);
     }, nextFrame);
     const events = createSnapshotEventQueue(
