@@ -1011,7 +1011,17 @@ export async function runSideButtonsStep(win: BrowserWindow, deps: BrowserSmokeD
   await waitInPage(win, terminalClosed, 3_000);
   await js(`${front('changes')} && ${changes}.click()`);
   if (!(await waitInPage(win, none, 3_000))) return 'the terminal and Changes did not close';
-  return 'ok: back and forward in the page, then from the page to Changes, then to no panel; forward to Changes and to the browser; a terminal came back behind Changes';
+
+  // Back while you type in Ask: the message box takes the keys, which would be shortcuts on the page.
+  await stay();
+  await js(`${q(`${S} [data-toggle-ask]`)}.click()`);
+  const question = q(`${S} [data-ask-panel] textarea`);
+  if (!(await waitInPage(win, question, 5_000))) return 'Ask did not open';
+  await js(`${question}.focus()`);
+  await stay();
+  await pressSide(win.webContents, 'back');
+  if (!(await waitInPage(win, `!${question} && document.activeElement.matches('textarea') && !!document.activeElement.closest('${S}')`, 3_000))) return `the message box did not take the keys when back closed Ask (they are on ${await js('document.activeElement.outerHTML.slice(0, 120)')})`;
+  return 'ok: back and forward in the page, then from the page to Changes, then to no panel; forward to Changes and to the browser; a terminal came back behind Changes; the message box took the keys from Ask';
 }
 
 /**

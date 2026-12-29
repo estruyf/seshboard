@@ -4,6 +4,8 @@ import { guardMemoryEdits } from './memoryStore.ts';
 import { emptyHistory, forget, land, PASSING_MS, record, sameStop, settle, step, type NavHistory, type NavPlace, type PanePanels } from './navHistory.ts';
 import { panelsOf, showPanels, subscribePanels } from './navPanels.ts';
 import { useComputers } from './computersStore.ts';
+import { useDrafts } from './draftsStore.ts';
+import { remoteSessionDraftKey } from './remoteDrafts.ts';
 import { parseRemoteRowId } from './remoteSelection.ts';
 import { useProjectPage } from './projectPageStore.ts';
 import { useProjects } from './projectsStore.ts';
@@ -128,11 +130,28 @@ export function useCanGoInHistory(direction: 1 | -1): boolean {
   return canGoInHistory(history, direction);
 }
 
+/**
+ * After a step that closed the panel you were typing in (Ask, the note), the message box takes the keys, as after its ×:
+ * with the focus on nothing they are shortcuts, which can mark the session done or answer its agent.
+ */
+function keepTyping(): void {
+  const { selectedId } = useSessions.getState();
+  if (!selectedId || !document.activeElement?.matches('input, textarea, [contenteditable]')) return;
+  // Once the panel is gone from the page.
+  requestAnimationFrame(() => {
+    const now = useSessions.getState();
+    if (now.view !== 'session' || now.selectedId !== selectedId || document.activeElement !== document.body) return;
+    const remote = parseRemoteRowId(selectedId);
+    useDrafts.getState().requestFocus(remote ? remoteSessionDraftKey(remote.computerId, remote.sessionId) : selectedId);
+  });
+}
+
 /** Back (-1) or forward (1) through the places shown, as the mouse's back and forward buttons do. */
 export function goInHistory(direction: 1 | -1): void {
   if (!canGoInHistory(useNavHistory.getState().history, direction)) return;
   // With unsaved memory edits this runs after the question, so it reads the history then.
   guardMemoryEdits(() => {
+    keepTyping();
     const left = currentPlace();
     let { history } = useNavHistory.getState();
     for (let index = step(history, direction, usable); index !== null; index = step(history, direction, usable)) {

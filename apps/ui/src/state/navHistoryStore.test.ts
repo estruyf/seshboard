@@ -11,6 +11,10 @@ const { openChanges, useChangesPanel } = await import('./changesPanelStore.ts');
 const { useFilesPanel } = await import('./filesPanelStore.ts');
 const { frontTab, frontKept, setViewTabs, useRightPanel } = await import('./rightPanelStore.ts');
 const { panelsOf, showPanels } = await import('./navPanels.ts');
+const { useDrafts } = await import('./draftsStore.ts');
+const { useComputers } = await import('./computersStore.ts');
+const { remoteRowId } = await import('./remoteSelection.ts');
+const { useWhy } = await import('./whyStore.ts');
 const { useCanvasPanels } = await import('./canvasPanelStore.ts');
 const { useBrowserPopouts } = await import('./popoutsStore.ts');
 const { useWebPreview } = await import('./webPreviewStore.ts');
@@ -20,6 +24,9 @@ const { openProject, useProjectPage } = await import('./projectPageStore.ts');
 const { useProjects } = await import('./projectsStore.ts');
 const { useSessions } = await import('./sessionsStore.ts');
 const { openUsage, useUsageView } = await import('./usageViewStore.ts');
+
+// Nothing has the focus. Not before the imports: the preferences' store styles the page when there is one.
+vi.stubGlobal('document', { activeElement: null });
 
 // The engine connection needs the preload's window.seshboard; these tests only move between views.
 vi.mock('../engine/useEngine.ts', () => ({ useEngineConnection: () => ({ status: 'connecting' }) }));
@@ -380,6 +387,79 @@ describe('the panels in back and forward', () => {
     vi.stubGlobal('document', { querySelector: () => null });
     pressSideButton(-1);
     expect(r.index()).toBe(at - 1);
+    r.stop();
+  });
+
+  it('gives the message box the keys when a step closes the panel you were typing in', () => {
+    const r = recording('a', 'b');
+    const body = { matches: () => false };
+    const field = { matches: (selector: string) => selector.includes('textarea') };
+    const button = { matches: () => false };
+    /** Back with the focus on `from`, which is on `to` once the panels are drawn: the message box asked to take it. */
+    const press = (from: object, to: object) => {
+      const page = { activeElement: from, body };
+      vi.stubGlobal('document', page);
+      let drawn = () => {};
+      vi.stubGlobal('requestAnimationFrame', (then: () => void) => (drawn = then));
+      useDrafts.getState().clearFocus();
+      r.back();
+      page.activeElement = to;
+      drawn();
+      return useDrafts.getState().focus?.key ?? null;
+    };
+    r.go(() => useSessions.getState().select('b'));
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => useFilesPanel.getState().setOpen('a', true));
+    r.go(() => openChanges('a'));
+    expect(press(field, body)).toBe('a');
+    expect(press(button, body)).toBeNull();
+    r.forward();
+    // Still in a field: it keeps the keys.
+    expect(press(field, field)).toBeNull();
+    // Another session: it opens as it does from the sidebar.
+    expect(press(field, body)).toBeNull();
+    expect(useSessions.getState().selectedId).toBe('b');
+    // Another view: the session's box isn't there.
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => openUsage(null));
+    r.go(() => useSessions.setState({ view: 'session' }));
+    expect(press(field, body)).toBeNull();
+    expect(useSessions.getState()).toMatchObject({ view: 'usage', selectedId: 'a' });
+    vi.stubGlobal('document', { activeElement: null });
+    r.stop();
+  });
+
+  it('asks the message box of a session on another computer by its own name', () => {
+    const r = recording();
+    const row = remoteRowId({ computerId: 'c', sessionId: 's' });
+    useComputers.setState({ status: { computers: [{ id: 'c' }] }, lists: new Map([['c', { sessions: [{ id: 's' }] }]]) } as never);
+    r.go(() => useSessions.setState({ view: 'session', layout: { id: row }, paneIds: [row], selectedId: row }));
+    r.go(() => openChanges(row));
+    const body = {};
+    vi.stubGlobal('document', { activeElement: { matches: () => true }, body });
+    vi.stubGlobal('requestAnimationFrame', (then: () => void) => {
+      vi.stubGlobal('document', { activeElement: body, body });
+      then();
+    });
+    r.back();
+    expect(useDrafts.getState().focus?.key).toBe('c:session:s');
+    useDrafts.getState().clearFocus();
+    useComputers.setState({ status: null, lists: new Map() });
+    vi.stubGlobal('document', { activeElement: null });
+    r.stop();
+  });
+
+  it('closes Why is Claude asking? over a panel it changes, and leaves another session’s', () => {
+    const r = recording('a');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => openChanges('a'));
+    useWhy.getState().toggle('a', 'request');
+    r.back();
+    expect(useWhy.getState().open).toBeNull();
+    useWhy.getState().toggle('other', 'request');
+    r.forward();
+    expect(useWhy.getState().open?.sessionId).toBe('other');
+    useWhy.getState().close();
     r.stop();
   });
 

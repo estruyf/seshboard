@@ -65,6 +65,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+
 - **The menu on your phone shows what works and what needs you.** **Needs you** and **Working** are groups of their own above **Recent**, instead of every session in one list.
 - **Your phone no longer shows black gaps while you scroll your sessions.** On an iPhone, rows and the header could stay empty in a long list with companions above it.
 - **A repository's icon can no longer freeze Seshboard.** A small SVG can be made so that drawing it never ends. Seshboard now only picks an SVG by itself when it is simple, and takes the project's next icon or its letter otherwise. An image you choose yourself still shows.
@@ -119,6 +120,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **A visual no longer stays on its loading line.** On a busy computer, a chart or diagram could keep loading and then say it couldn't be drawn. This also goes for visuals on your phone and for the apps of MCP servers.
 - **Stop in the Agents panel stops the agent you picked.** When another background agent or command had the same description, it could stop that one.
 - **A session keeps saying that its worktree is gone.** The notice with **Make the worktree again** could go away after a few minutes, or never show.
+- **Esc closes Changes on a session from another computer.** With its catch-up on show, Esc in the Changes panel did nothing.
 
 ## [1.6.0] - 2026-12-16
 

@@ -297,7 +297,7 @@ export function CatchUpSlot({ card, show, cwd, changes, active, changesOpen, rem
         if (!step) return;
         event.preventDefault();
         if (step === 'leave-reply') useCatchUp.getState().setReplying(null);
-        else if (step === 'close-changes') closeChanges(sessionId);
+        else if (step === 'close-changes') closeChanges(rowId);
         else if (step === 'close-details') useCatchUp.getState().setDetails(card, false);
         else s.actions.fold(true);
         return;

@@ -11,6 +11,7 @@ import { browserElsewhere } from './popoutsStore.ts';
 import { frontTab, isViewTab, keepFront, restoreFront, useRightPanel } from './rightPanelStore.ts';
 import { useTerminals } from './terminalsStore.ts';
 import { browserOn, useWebPreview } from './webPreviewStore.ts';
+import { useWhy } from './whyStore.ts';
 import { ownerTabs } from '../components/webPreview/browserTabs.ts';
 
 /*
@@ -79,8 +80,10 @@ export function showPanels(sessionId: string, { open, front }: PanePanels): void
   if (front) restoreFront(sessionId, front);
   // Opened here, no longer maximized or with room on the right again: the terminal would come to the front by itself.
   if (open.includes('terminal')) keepFront(sessionId);
-  // Under a terminal that fills the view the change would be out of sight.
-  if (closing.length || opening.length || (front && front !== now.front)) useTerminals.getState().setMaximized(sessionId, false);
+  if (!closing.length && !opening.length && (!front || front === now.front)) return;
+  // Under a terminal that fills the view, or Why is Claude asking?, the change would be out of sight.
+  useTerminals.getState().setMaximized(sessionId, false);
+  if (useWhy.getState().open?.sessionId === sessionId) useWhy.getState().close();
 }
 
 /** Tells `listener` about every change of the stores the panels are in; returns what stops it. */
