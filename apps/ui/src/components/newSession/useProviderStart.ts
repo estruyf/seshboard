@@ -4,6 +4,7 @@ import type { BlockedReason } from '@seshboard/protocol/bridge';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useProvider, useProviderReadiness } from '../../state/providersStore.ts';
 import type { ComposerChipRowProps } from '../composer/ComposerChips.tsx';
+import { nextProviderMode } from '../../lib/modes.ts';
 import { providerStart } from './choices.ts';
 
 /** What was picked in another provider's chips. Null until picked: the project's and profile's defaults then decide ('' is the provider's own default model, or the model's own effort). */
@@ -42,12 +43,12 @@ export function useProviderStart({ profileId, defaults, mode }: { profileId: str
     () => (runWith && profileId && readiness?.status?.needsSignIn ? { code: 'sign-in', about: { profile: profileId, agent: PROVIDER_NAMES[runWith] } } : null),
     [runWith, profileId, readiness?.status?.needsSignIn],
   );
-  /** ⇧Tab: the provider's next mode, in its order. Never Bypass permissions, which one press too many would start in: that is picked in the menu. */
+  /** ⇧Tab: the provider's next mode. */
   const cycleMode = (onPick?: () => void) => {
-    const values: PermissionMode[] = modes.map((m) => m.value).filter((value) => value !== 'bypassPermissions');
-    if (!values.length) return;
+    const permissionMode = nextProviderMode(modes, shown.permissionMode);
+    if (!permissionMode) return;
     onPick?.();
-    setPicks((current) => ({ ...current, permissionMode: values[(values.indexOf(shown.permissionMode) + 1) % values.length]! }));
+    setPicks((current) => ({ ...current, permissionMode }));
   };
   /** Its model, effort and mode for the chip row; null with Claude Code. `onPick`: something was picked by hand. */
   const chips = (onPick?: () => void): Pick<ComposerChipRowProps, 'model' | 'effort' | 'mode'> | null => {

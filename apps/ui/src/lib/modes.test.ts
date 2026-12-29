@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { tokenAtCaret } from '../components/composer/tokens.ts';
-import { nextMode, randomWorktreeName } from './modes.ts';
+import { nextMode, nextProviderMode, randomWorktreeName } from './modes.ts';
 
 describe('composer tokens', () => {
   it('detects slash commands and @-mentions at the start or after whitespace', () => {
@@ -21,6 +21,15 @@ describe('modes', () => {
     expect(nextMode('acceptEdits')).toBe('plan');
     expect(nextMode('plan')).toBe('default');
     expect(nextMode('auto')).toBe('default');
+  });
+
+  it("cycles another provider's own modes, and never into Bypass permissions", () => {
+    const vibe = (['default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'] as const).map((value) => ({ value }));
+    expect(nextProviderMode(vibe, 'default')).toBe('acceptEdits');
+    expect(nextProviderMode(vibe, 'dontAsk')).toBe('default');
+    // Picked in the menu: ⇧Tab leaves it.
+    expect(nextProviderMode(vibe, 'bypassPermissions')).toBe('default');
+    expect(nextProviderMode([], 'default')).toBeNull();
   });
 
   it('makes up a short worktree name', () => {
