@@ -458,7 +458,8 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
         </p>
       )}
       {provider.signInTo ? (
-        <BlockedError reason={provider.signInTo} className="mx-4 mb-2" />
+        // The login opens in a terminal, which the palette would cover: it closes and keeps the draft, as Esc does.
+        <BlockedError reason={provider.signInTo} onSignIn={onDone} className="mx-4 mb-2" />
       ) : (
         provider.blocked && !provider.checking && (
           <p className="shrink-0 px-4 pb-2 text-ui text-muted" data-palette-provider-blocked>

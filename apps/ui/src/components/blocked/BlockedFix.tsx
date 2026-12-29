@@ -20,8 +20,9 @@ import { Toggle } from '../ui/Toggle.tsx';
  * The one thing that fixes a reason (docs/blocked-notice.md), wherever it shows: the setting's switch, Sign in, or what
  * to change on the other computer. Only you can use it: no tool of an agent and no paired device changes these.
  * A panel's button is the card's own. `onSwitch`: the switch was used; `onSwitched`: and the setting has changed.
+ * `onSignIn`: the login is open in its terminal.
  */
-export function BlockedFix({ reason, onSwitch, onSwitched }: { reason: BlockedReason; onSwitch?(on: boolean): void; onSwitched?(on: boolean): void }) {
+export function BlockedFix({ reason, onSwitch, onSwitched, onSignIn }: { reason: BlockedReason; onSwitch?(on: boolean): void; onSwitched?(on: boolean): void; onSignIn?(): void }) {
   const info = blockedInfo(reason);
   const { on } = useFixed(info);
   const connection = useEngineConnection();
@@ -60,7 +61,7 @@ export function BlockedFix({ reason, onSwitch, onSwitched }: { reason: BlockedRe
       ) : needs.kind === 'sign-in' ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <p className="min-w-40 flex-1 text-meta text-muted">{info.detail}</p>
-          <Button variant="primary" icon={<LogIn size={13} aria-hidden />} disabled={busy} aria-busy={busy || undefined} onClick={() => void run((engine) => signIn(engine, needs.profileId))} data-blocked-sign-in={needs.profileId}>
+          <Button variant="primary" icon={<LogIn size={13} aria-hidden />} disabled={busy} aria-busy={busy || undefined} onClick={() => void run((engine) => signIn(engine, needs.profileId).then(onSignIn))} data-blocked-sign-in={needs.profileId}>
             {busy ? 'Opening…' : info.action}
           </Button>
         </div>
@@ -81,9 +82,9 @@ export function BlockedFix({ reason, onSwitch, onSwitched }: { reason: BlockedRe
 /**
  * The same fix on the error of something you did yourself (a message, a link, a start), in place of its sentence. Once
  * it is fixed it says so, with a button that does what you asked for then. `onFixed` runs when the switch here turned
- * it on, for what can go on at once.
+ * it on, for what can go on at once. `onSignIn`: the login is open in its terminal, for what covers it.
  */
-export function BlockedError({ reason, again, onAgain, onFixed, onDismiss, className }: { reason: BlockedReason; again?: string; onAgain?(): void; onFixed?(): void; onDismiss?(): void; className?: string }) {
+export function BlockedError({ reason, again, onAgain, onFixed, onSignIn, onDismiss, className }: { reason: BlockedReason; again?: string; onAgain?(): void; onFixed?(): void; onSignIn?(): void; onDismiss?(): void; className?: string }) {
   const info = blockedInfo(reason);
   const { on } = useFixed(info);
   const profileId = info.needs.kind === 'sign-in' ? info.needs.profileId : null;
@@ -107,7 +108,7 @@ export function BlockedError({ reason, again, onAgain, onFixed, onDismiss, class
     <Notice tone="caution" role="alert" icon={<CircleSlash size={14} aria-hidden />} onDismiss={onDismiss} className={className} data-blocked-notice={reason.code} data-blocked-state="open">
       <p className="font-medium">{info.title}</p>
       <div className="mt-1.5 text-ui">
-        <BlockedFix reason={reason} onSwitched={(next) => next && onFixed?.()} />
+        <BlockedFix reason={reason} onSwitched={(next) => next && onFixed?.()} onSignIn={onSignIn} />
       </div>
       {info.needs.kind === 'there' && button && <div className="mt-2">{button}</div>}
     </Notice>
