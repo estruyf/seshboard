@@ -781,7 +781,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       const implement = () => {
         if (implementTimer) clearTimeout(implementTimer);
         implementTimer = null;
-        void handle.send(IMPLEMENT_PLAN, []).catch((error: Error) => events.state('error', error.message));
+        // Unread: it joined a message of yours, and that turn's end has said how the session is.
+        void handle.send(IMPLEMENT_PLAN, []).catch((error: Error) => error instanceof UnreadError || events.state('error', error.message));
       };
 
       /**
@@ -983,7 +984,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             log('warn', `Codex refused Plan mode (${(error as Error).message}): it runs in the read-only sandbox instead`);
           }
           turnKnown(started.id);
-          planSent = !noPlanMode() && settings().plan;
+          // What this turn took: the mode can have changed since.
+          planSent = !noPlanMode() && turn.collaborationMode?.mode === 'plan';
           modelChanged = false;
           effortChanged = false;
           // Sent while that turn was starting: it joined it. One that starts its turn is read whatever happens.
@@ -1115,7 +1117,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             throw error;
           }
           const name = await named;
-          if (name === null) throw closed ? new Error(CLOSED) : loaded ? new UnreadError(STOPPED) : new Error(CRASHED);
+          if (name === null) throw closed ? new Error(CLOSED) : new UnreadError(loaded ? STOPPED : CRASHED);
           return name;
         },
         async setMode(next: PermissionMode) {

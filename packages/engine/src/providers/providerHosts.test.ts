@@ -5,11 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Effort, PermissionDecision, PermissionMode, PermissionRequest, SessionHostInfo } from '@seshboard/protocol';
 import type { TurnOutcome } from '../host/sessionHost.ts';
 import type { StoredUpNext } from '../host/upNextStore.ts';
-import type { DriverEvents, DriverSession, ProviderAdapter, ProviderDriver } from './provider.ts';
+import { UnreadError, type DriverEvents, type DriverSession, type ProviderAdapter, type ProviderDriver } from './provider.ts';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { LimitStore } from '../usageLimit/limitStore.ts';
 import { UsageLimits } from '../usageLimit/usageLimits.ts';
-import { UnreadError } from './provider.ts';
 import { ProviderHosts, type ProviderHostsDeps } from './providerHosts.ts';
 import { plainRepo } from '../system/testing.ts';
 
@@ -860,14 +859,69 @@ describe('ProviderHosts Up next', () => {
         expect((await send(hosts, 'more')).queued).toBe(true);
       });
 
-      it('goes back and waits for you after a Stop', async () => {
+      it('leaves Try again with the Send now message when that one fails', async () => {
+        const { hosts, session, last, texts } = await taking();
+        session.send = async () => {
+          await tick();
+          throw new Error('socket closed');
+        };
+        await send(hosts, 'urgent', 'now');
+        await vi.waitFor(() => expect(last()).toMatchObject({ state: 'error', unsent: 1 }));
+        expect(texts()).toEqual(['waits']);
+        const again: string[] = [];
+        session.send = async (text) => (again.push(text), 'id');
+        await hosts.retry(ID);
+        expect(again).toEqual(['urgent']);
+      });
+
+      it('goes back first and waits for you after a Stop', async () => {
         const { hosts, last, texts } = await taking();
+        await send(hosts, 'behind');
         await hosts.interrupt(ID);
         await tick();
-        expect(texts()).toEqual(['waits']);
+        expect(texts()).toEqual(['waits', 'behind']);
         expect(last()).toMatchObject({ state: 'idle', error: null, queueHold: 'stopped' });
         await expect(hosts.retry(ID)).rejects.toThrow('Nothing to send again');
       });
+    });
+
+    it('puts Up next’s own one back when Codex crashed on it', async () => {
+      const { hosts, session, last, events, turn, texts } = await steered();
+      session.send = async () => {
+        events().state('error', 'crashed');
+        throw new UnreadError('crashed');
+      };
+      turn.end();
+      await vi.waitFor(() => expect(last()).toMatchObject({ state: 'error', error: 'crashed', queueHold: 'error' }));
+      expect(texts()).toEqual(['waits']);
+      expect(last().unsent).toBeUndefined();
+      await expect(hosts.retry(ID)).rejects.toThrow('Nothing to send again');
+    });
+
+    it('leaves one you sent with you when it was refused unread', async () => {
+      const { hosts, session, last, events, turn } = await steered();
+      hosts.dequeue(ID, last().queue[0]!.id);
+      turn.end();
+      session.send = async () => {
+        events().state('idle');
+        throw new UnreadError('stopped');
+      };
+      await expect(send(hosts, 'mine')).rejects.toThrow('stopped');
+      expect(last()).toMatchObject({ state: 'idle', error: null });
+      await expect(hosts.retry(ID)).rejects.toThrow('Nothing to send again');
+    });
+
+    it('goes on with Up next after Send now when nothing ran', async () => {
+      const { hosts, session, calls, last, events, turn } = await steered();
+      session.interrupt = async () => events().state('idle');
+      await hosts.interrupt(ID);
+      expect(last().queueHold).toBe('stopped');
+      await send(hosts, 'urgent', 'now');
+      expect(calls.at(-1)).toBe('send:urgent');
+      expect(last().queueHold).toBeNull();
+      turn.start();
+      turn.end();
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:waits'));
     });
 
     it('takes back one you sent that joined a turn', async () => {

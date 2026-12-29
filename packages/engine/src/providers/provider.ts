@@ -107,7 +107,7 @@ export interface DriverStatus {
   accountPending?: boolean;
 }
 
-/** What `send` fails with when the provider took the message for the turn under way, which was stopped before it read it. */
+/** What `send` fails with when the provider took the message for the turn under way, which ended (a Stop, a crash) before it read it. */
 export class UnreadError extends RpcError {
   constructor(message: string) {
     super('PROVIDER_FAILED', message);

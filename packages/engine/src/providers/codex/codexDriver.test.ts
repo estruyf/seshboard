@@ -289,6 +289,21 @@ describe('codexDriver', () => {
       expect(rec.permissions).toHaveLength(0);
     });
 
+    it('shows no error when the plan joined your message and that turn was stopped', async () => {
+      const answers = ['turn-1', 'turn-2', 'turn-2'];
+      const { server, rec, session, turnStarts } = await planTurn({ options: { messageIdMs: 200 }, turnStart: async () => ({ turn: turn(answers.shift()!) }) });
+      session.respond(rec.permissions[0]!.requestId, { behavior: 'allow' });
+      const mine = session.send('and this', []);
+      await vi.waitFor(() => expect(turnStarts()).toHaveLength(3));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-2'), status: 'interrupted' } });
+      await mine;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(turnStarts()[2]).toMatchObject({ input: [{ text: 'Implement the plan.' }] });
+      expect(rec.log.filter((line) => line.includes('error'))).toEqual([]);
+      await session.close();
+    });
+
     it('leaves Plan mode on approval and carries the plan out in the mode you pick, in a turn of its own', async () => {
       const { rec, session, turnStarts } = await planTurn();
       session.respond(rec.permissions[0]!.requestId, { behavior: 'allow' });
@@ -1064,6 +1079,28 @@ describe('codexDriver', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       server.notify('turn/completed', interrupted('turn-1'));
       expect(await sent).toBeInstanceOf(UnreadError);
+      const crashed = session.send('next', []).then(() => session.send('later', [], true)).catch((error: Error) => error);
+      await vi.waitFor(() => expect(server.calls.at(-1)!.params).toMatchObject({ input: [{ text: 'later' }] }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      server.exit();
+      expect(await crashed).toBeInstanceOf(UnreadError);
+      await session.close();
+    });
+
+    it('tells Codex you left Plan mode when you did while its turn was starting', async () => {
+      const answers: Array<() => void> = [];
+      const { driver, turnStarts } = setup({ options: { messageIdMs: 1 }, turnStart: () => new Promise((resolve) => answers.push(() => resolve({ turn: turn('turn-1') }))) });
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'plan' }, recorder().events);
+      const first = session.send('one', []);
+      await vi.waitFor(() => expect(answers).toHaveLength(1));
+      await session.setMode('default');
+      answers[0]!();
+      await first;
+      const second = session.send('two', []);
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
+      expect(turnStarts()[1]).toMatchObject({ collaborationMode: { mode: 'default' } });
+      answers[1]!();
+      await second;
       await session.close();
     });
 
@@ -1137,6 +1174,7 @@ describe('codexDriver', () => {
       const { server, driver, turnStarts } = setup({ options: { messageIdMs }, turnStart: () => new Promise((resolve) => answers.push((id) => resolve({ turn: turn(id) }))) });
       const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
       const first = session.send('one', []);
+      await vi.waitFor(() => expect(answers).toHaveLength(1));
       await session.setMode('plan');
       const second = session.send('two', []).catch((error: Error) => error);
       await vi.waitFor(() => expect(answers).toHaveLength(2));
@@ -1151,6 +1189,7 @@ describe('codexDriver', () => {
       void session.send('three', [], true);
       await vi.waitFor(() => expect(answers).toHaveLength(3));
       // Codex took Plan mode with the refused one: leaving it is said.
+      expect(turnStarts()[0]).not.toHaveProperty('collaborationMode');
       expect(turnStarts()[1]).toMatchObject({ collaborationMode: { mode: 'plan' } });
       expect(turnStarts()[2]).toMatchObject({ collaborationMode: { mode: 'default' } });
       answers[2]!('turn-2');

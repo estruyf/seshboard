@@ -267,6 +267,7 @@ export class ProviderHosts {
     // It moved to another folder or was opened again meanwhile: the message goes to the session that runs now.
     const host = this.current(found) ? found : ((await this.starting.get(params.sessionId)) ?? this.hosts.get(params.sessionId) ?? found);
     const mode = params.mode ?? 'queue';
+    if (mode === 'now' && host.info.queueHold) this.update(host, { queueHold: null });
     const agentSteer = params.agent === true && mode === 'steer';
     const message: StoredUpNext = { id: randomUUID(), text: params.text, attachments: params.attachments, createdAt: Date.now() };
     const waits = agentSteer && (host.stopping !== false || !!this.deps.limits?.of(host.info.profileId));
@@ -279,7 +280,6 @@ export class ProviderHosts {
       else if (mode === 'now') {
         host.queue.unshift(message);
         this.queueChanged(host);
-        this.update(host, { queueHold: null });
         await this.stop(host, 'now');
       } else {
         host.queue.push(message);
@@ -919,8 +919,12 @@ export class ProviderHosts {
       if (!steer) this.undelivered.delete(host.info.sessionId);
       return sent;
     } catch (error) {
-      // It joined a turn that was stopped: that turn's end has said how the session is, and another can run by now.
-      if (!steer && error instanceof UnreadError) throw error;
+      // It joined a turn that is over: that turn's end has said how the session is, and another can run by now. The
+      // sender still has the message, so there is nothing to try again.
+      if (!steer && error instanceof UnreadError) {
+        if (!host.inTurn) this.undelivered.delete(host.info.sessionId);
+        throw error;
+      }
       // A steer that failed says nothing about the turn under way: it goes on, and the sender hears why.
       if (!steer && this.current(host)) {
         host.inTurn = false;
@@ -970,10 +974,8 @@ export class ProviderHosts {
       else if (error instanceof UnreadError) {
         host.queue.unshift(message);
         this.queueChanged(host);
-        if (host.inTurn) return;
-        // Nothing went on after the Stop: it waits for you, here and not behind Try again.
-        this.undelivered.delete(host.info.sessionId);
-        this.update(host, { queueHold: 'stopped' });
+        // Nothing went on after the Stop or the crash: it waits for you.
+        if (!host.inTurn) this.update(host, { queueHold: host.info.state === 'error' ? 'error' : 'stopped' });
       }
     }
   }
