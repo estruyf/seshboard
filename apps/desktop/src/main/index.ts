@@ -65,7 +65,7 @@ import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, r
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
 import { checkCompactedLine, runCompactedStep } from './compactedSmoke.ts';
 import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByComputerStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
-import { pressSide, runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runSideButtonsStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
+import { paletteCommand, pressSide, runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runSideButtonsStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
 import { RendererQueue } from './rendererQueue.ts';
 import { runScreenshotTour } from './screenshotTour.ts';
 import { SmokeRun } from './smokeRunner.ts';
@@ -3626,14 +3626,20 @@ async function runPopoutStep(win: BrowserWindow): Promise<string> {
   if (!id) return 'failed: no session is open to pop out';
   const mainView = `document.querySelector('[data-current-session="${id}"]')`;
   const mainHas = (selector: string) => `${mainView} && ${mainView}.querySelector('${selector}')`;
+  // Usage and then the session, each long enough to be a step for Back (`PASSING_MS`).
+  const usage = "document.querySelector('[data-usage-view]')";
+  const stay = () => new Promise((resolve) => setTimeout(resolve, 700));
+  if (!(await paletteCommand(win, 'Open usage')) || !(await waitInPage(win, usage, 5_000))) return 'failed: Usage did not open';
+  await stay();
+  openSession(id);
+  if (!(await waitInPage(win, mainView, 5_000))) return 'failed: the session did not come back from Usage';
+  await stay();
   // Ask open here, so the pop-out has to open with it (the main window's own button, which hands the panels over).
   if (await js(`!!${mainHas('[data-ask-panel]')}`)) await js(`${mainView}.querySelector('[data-toggle-ask]').click()`);
   if (!(await waitInPage(win, `!(${mainHas('[data-ask-panel]')})`, 3_000))) return 'failed: Ask did not close in the main window';
   await js(`${mainView}.querySelector('[data-toggle-ask]').click()`);
   if (!(await waitInPage(win, mainHas('[data-ask-panel]'), 5_000))) return 'failed: Ask did not open in the main window';
   if (!(await js(`!!${mainView}.querySelector('[data-open-in-new-window]')`))) return 'failed: the main window has no Open in new window button';
-  // Long enough to be a step of its own for Back (`PASSING_MS`).
-  await new Promise((resolve) => setTimeout(resolve, 700));
   await js(`${mainView}.querySelector('[data-open-in-new-window]').click()`);
   let pop: BrowserWindow | undefined;
   try {
@@ -3646,11 +3652,12 @@ async function runPopoutStep(win: BrowserWindow): Promise<string> {
     if (!(await inPop(`${view} && ${view}.querySelector('[data-tool-rail] [data-toggle-terminal]')`, 20_000))) return 'failed: the pop-out shows no rail of tools';
     // Its pane in the main window closes: the session is open in one window.
     if (!(await waitInPage(win, `!document.querySelector('[data-current-session="${id}"]')`, 5_000))) return 'failed: the main window still shows the session';
-    // Back in the main window goes past it, and Forward returns to where it was.
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    // Back in the main window goes past it, to Usage, and Forward returns to where it was.
+    await stay();
     await pressSide(win.webContents, 'back');
-    if (await waitInPage(win, `!!document.querySelector('[data-current-session="${id}"]')`, 700)) return 'failed: Back showed the session in the main window too';
+    if (!(await waitInPage(win, usage, 3_000))) return `failed: Back did not go past the session to Usage${(await js(`!!${mainView}`)) ? ', it shows it in the main window too' : ''}`;
     await pressSide(win.webContents, 'forward');
+    if (!(await waitInPage(win, `!${usage} && !${mainView}`, 3_000))) return 'failed: Forward did not return to the main window without the session';
     const header = (await popJs(
       `({ moveBack: !!document.querySelector('[data-move-to-main-window]'), closeWindow: !!document.querySelector('[data-close-window]'), newWindow: !!document.querySelector('[data-open-in-new-window]'), closeSession: !!document.querySelector('[data-close-session]'), sidebarToggle: !!document.querySelector('[data-sidebar-toggle]'), ask: !!document.querySelector('[data-toggle-ask]'), terminal: !!document.querySelector('[data-toggle-terminal]'), width: window.innerWidth })`,
     )) as Record<string, boolean | number>;

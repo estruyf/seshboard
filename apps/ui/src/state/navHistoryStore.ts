@@ -7,7 +7,7 @@ import { useComputers } from './computersStore.ts';
 import { useDrafts } from './draftsStore.ts';
 import { remoteSessionDraftKey } from './remoteDrafts.ts';
 import { parseRemoteRowId } from './remoteSelection.ts';
-import { shownElsewhere } from './popoutsStore.ts';
+import { shownElsewhere, usePopouts } from './popoutsStore.ts';
 import { useProjectPage } from './projectPageStore.ts';
 import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
@@ -48,9 +48,8 @@ function currentPlace(): NavPlace {
   }
 }
 
-/** A session can have a pane here: a local one this computer knows, or one its computer still lists, and not in a window of its own. */
-function canShow(id: string): boolean {
-  if (shownElsewhere(id)) return false;
+/** A pane's session is still there: a local one this computer knows, or one its computer still lists. */
+function sessionExists(id: string): boolean {
   const remote = parseRemoteRowId(id);
   if (!remote) return useSessions.getState().sessions.has(id) || useSessions.getState().live.has(id);
   const { status, lists } = useComputers.getState();
@@ -59,7 +58,11 @@ function canShow(id: string): boolean {
 }
 
 function usable(place: NavPlace): boolean {
-  if (place.view === 'session') return place.layout === null || leafIds(place.layout).some(canShow);
+  if (place.view === 'session') {
+    // With a session in a window of its own it waits, whole, until that window closes: shown without that pane, the entry would lose it.
+    const ids = leafIds(place.layout);
+    return place.layout === null || (ids.some(sessionExists) && !ids.some(shownElsewhere));
+  }
   if (place.view === 'project') return useProjects.getState().projects.has(place.root);
   if (place.view === 'remote') return useComputers.getState().status?.computers.some((c) => c.id === place.computerId) ?? false;
   return true;
@@ -90,12 +93,12 @@ let restoring = false;
 function show(place: NavPlace) {
   switch (place.view) {
     case 'session': {
-      // Panes whose sessions are gone, or in a window of their own, are left out; the others keep their places.
-      const layout = removeLeaves(place.layout, leafIds(place.layout).filter((id) => !canShow(id)));
+      // Panes whose sessions are gone are left out; the others keep their places.
+      const layout = removeLeaves(place.layout, leafIds(place.layout).filter((id) => !sessionExists(id)));
       const active = place.active && layout && leafIds(layout).includes(place.active) ? place.active : (leafIds(layout)[0] ?? null);
       useSessions.setState({ view: 'session', layout, paneIds: leafIds(layout), selectedId: active });
       // The thread beside a companion's chat comes back with its place, or closes.
-      if (active) useCompanionThread.getState().setThread(active, place.thread ?? null);
+      if (active && active === place.active) useCompanionThread.getState().setThread(active, place.thread ?? null);
       // So do each pane's panels.
       for (const id of leafIds(layout)) restorePanels(id, place.panels?.[id] ?? NO_PANELS);
       break;
@@ -122,12 +125,17 @@ function show(place: NavPlace) {
   }
 }
 
-/** There is a place back (-1) or forward (1) that can still be shown. */
-export const canGoInHistory = (history: NavHistory, direction: 1 | -1): boolean => step(history, direction, usable) !== null;
+/** The entry back (-1) or forward (1) that can still be shown and isn't what is on screen already (`here`); null at the end. */
+const nextStop = (history: NavHistory, direction: 1 | -1, here: NavPlace) => step(history, direction, (place) => usable(place) && !sameStop(place, here));
+
+/** There is a place back (-1) or forward (1) to go to. */
+export const canGoInHistory = (history: NavHistory, direction: 1 | -1): boolean => nextStop(history, direction, currentPlace()) !== null;
 
 /** Whether Back (-1) or Forward (1) has somewhere to go: the title bar's buttons and the palette's commands. */
 export function useCanGoInHistory(direction: 1 | -1): boolean {
   const history = useNavHistory((s) => s.history);
+  // A session's own window closing brings its entries back.
+  usePopouts((s) => s.ids);
   // A session or project that went away changes this too, but rarely: the next visit or step settles it.
   return canGoInHistory(history, direction);
 }
@@ -156,7 +164,7 @@ export function goInHistory(direction: 1 | -1): void {
     keepTyping();
     const left = currentPlace();
     let { history } = useNavHistory.getState();
-    for (let index = step(history, direction, usable); index !== null; index = step(history, direction, usable)) {
+    for (let index = nextStop(history, direction, left); index !== null; index = nextStop(history, direction, left)) {
       const landed = goTo(history, index);
       if (!sameStop(landed.entries[index]!, left)) return;
       // Nothing changed on screen (its panel is in a window of its own now, its other pane is gone): that entry goes, and on to the next.

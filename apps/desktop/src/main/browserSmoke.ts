@@ -1085,7 +1085,7 @@ function escape(win: BrowserWindow): void {
 }
 
 /** Runs a command from the palette by its title (⌘K, the title typed, Enter); false if it isn't offered. */
-async function paletteCommand(win: BrowserWindow, title: string): Promise<boolean> {
+export async function paletteCommand(win: BrowserWindow, title: string): Promise<boolean> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   await js('document.activeElement?.blur?.()');
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'K', modifiers: platformModifiers(['meta']) });
