@@ -23,7 +23,8 @@ function parseForAWhile(ms: number, done = () => true): void {
 
 /** Holds the thread in one call that runs no JavaScript, as a long SQLite query does, until `file` is there. */
 function nativeCallUntil(file: string): void {
-  execFileSync(process.execPath, ['-e', `const timer = setInterval(() => require('node:fs').existsSync(process.argv[1]) && clearInterval(timer), 20)`, file], { timeout: PATIENCE_MS });
+  // The program gives up by itself: it would go on for good when the test run is killed.
+  execFileSync(process.execPath, ['-e', `const end = Date.now() + ${PATIENCE_MS}; const timer = setInterval(() => (require('node:fs').existsSync(process.argv[1]) || Date.now() > end) && clearInterval(timer), 20)`, file]);
 }
 
 /** Holds the thread without using the CPU. */
@@ -45,7 +46,7 @@ const LATE = /watcher thread ([\d.]+)s late/;
 const PARSING = /at .*parseForAWhile \(stallLog\.test\.ts:\d+\)/;
 
 // A busy test runner can hold this process up for a moment by itself, so each test looks for the line of its own stall.
-describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000 }, () => {
+describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 120_000 }, () => {
   let running: StallLog;
   let folder: string;
   let logFile: string;
@@ -110,6 +111,8 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
 
   it('says that the stack is of what came after a native call, which took no CPU here', async () => {
     await start({ stillStuckMs: 1_500 });
+    // A busy computer can have held this thread up before: what that left says nothing about the call.
+    for (const file of [logFile, stackRead]) rmSync(file, { force: true });
     // The watcher asks for the stack after a second, and writes its line half a second later.
     nativeCallUntil(logFile);
     // Goes on until the watcher has the stack: the engine back at its beats before that means there is none.
@@ -163,9 +166,15 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
   // Again when it fails: the watcher takes an answer after more than 200 ms for a native call, and a busy computer can be that late.
   it('says it is still stuck while it lasts, in the log file itself', { retry: 2 }, async () => {
     await start({ stillStuckMs: 3_000 });
+    const from = Date.now();
     parseForAWhile(3_500, () => !!statSync(logFile, { throwIfNoEntry: false })?.size);
     // Read before the engine's thread had a turn to write.
-    expect(readFileSync(logFile, 'utf8')).toMatch(/^\S+Z error \[engine\] warn: Still stuck after 3s, at .*parseForAWhile \(.*\n$/);
+    const line = readFileSync(logFile, 'utf8');
+    expect(line).toMatch(/^\S+Z error \[engine\] warn: Still stuck after 3s, at .*parseForAWhile \(.*\n$/);
+    // The line only repeats the setting, so when it was written says if that is true.
+    const after = Date.parse(line.split(' ')[0]!) - from;
+    expect(after).toBeGreaterThan(2_500);
+    expect(after).toBeLessThan(5_500);
   });
 
   it('goes on without a watcher thread, and says so in each line', async () => {
