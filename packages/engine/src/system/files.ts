@@ -8,6 +8,8 @@ import { GIT_SETTINGS, gitProgram } from '../git/gitChanges.ts';
 /** The most files a folder's listing holds. */
 export const MAX_FILES = 50_000;
 const CACHE_MS = 30_000;
+/** The most folders outside the session's own that one path is looked for in: the conversation's first, then its subagents'. */
+const MAX_FOLDERS = 100;
 /** How long a folder outside git may be walked for one listing. */
 const WALK_BUDGET_MS = 1_500;
 /** Dependencies, build output and caches, left out of a listing outside git. */
@@ -165,13 +167,14 @@ export class FileIndex {
    * absolute, `~/…` or relative to `cwd`. Claude often names a file from deeper in the project
    * (`suggestions.ts`, `search/suggestions.ts`): a relative path that isn't under `cwd` is looked up
    * in the folder's file list, and used when exactly one file ends with it. One that isn't there either may be of
-   * another repository the session worked in: `near` says where that was. A folder in another checkout of
+   * another repository the session worked in: `near` says where that was, and `nearAgents` (asked once, and only when a path
+   * needs it) where its subagents did. A folder in another checkout of
    * the session's own repository (`otherCheckout`) doesn't count: it has a copy of nearly every path, also of one deleted here.
    */
   async resolve(
     cwd: string | null,
     paths: string[],
-    { near, otherCheckout = () => false, home = homedir() }: { near?: NearPlaces; otherCheckout?: (folder: string) => boolean; home?: string } = {},
+    { near, nearAgents, otherCheckout = () => false, home = homedir() }: { near?: NearPlaces; nearAgents?: () => Promise<NearPlaces[]>; otherCheckout?: (folder: string) => boolean; home?: string } = {},
   ): Promise<Array<string | null>> {
     // Only a local path is looked at: on Windows, looking at `\\server\share\…` (which Claude may print, or a
     // transcript may hold) connects to that server and sends it the user's Windows login.
@@ -182,9 +185,13 @@ export class FileIndex {
       const full = path === '~' ? home : homeRelative ? join(home, path.slice(2)) : isAbsolute(path) ? normalize(path) : cwd ? resolve(cwd, path) : null;
       return full && isLocalAbsolutePath(full, process.platform) ? full : null;
     };
-    const fullPaths = (list: readonly string[] = []) => list.map(fullPath).filter((path) => path !== null);
-    const nearFiles = fullPaths(near?.files);
-    const nearFolders = fullPaths(near?.folders);
+    const fullPaths = (list: readonly string[]) => [...new Set(list.map(fullPath).filter((path) => path !== null))];
+    let asked: Promise<NearPlaces> | null = null;
+    const places = () =>
+      (asked ??= (async () => {
+        const all = [...(near ? [near] : []), ...((await nearAgents?.()) ?? [])];
+        return { files: fullPaths(all.flatMap((place) => place.files)), folders: fullPaths(all.flatMap((place) => place.folders)).slice(0, MAX_FOLDERS) };
+      })());
     return Promise.all(
       paths.map(async (path) => {
         const direct = fullPath(path);
@@ -199,6 +206,7 @@ export class FileIndex {
           if (matches.length) return matches.length === 1 ? join(cwd, matches[0]!) : null;
         }
         // Two files that fit: no guess. One file written in two ways (a symlink, `Repo` and `repo` on a Mac) is one.
+        const { files: nearFiles, folders: nearFolders } = await places();
         const opened = nearFiles.filter((file) => withSlashes(file).endsWith(`/${wanted}`));
         const candidates = [...opened, ...nearFolders.map((folder) => join(folder, path))];
         const real = await Promise.all(

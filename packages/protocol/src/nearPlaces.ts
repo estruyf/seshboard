@@ -1,6 +1,7 @@
-import { findFileRefs, isAbsolutePath, joinPath, MAX_NEAR_FILES, MAX_NEAR_FOLDERS, type NearPlaces } from '@seshboard/protocol/client';
+import { findFileRefs, MAX_NEAR_FILES, MAX_NEAR_FOLDERS, type NearPlaces } from './fileRefs.ts';
+import { isAbsolutePath, joinPath } from './paths.ts';
 
-/** The conversation, of which only the tools count. */
+/** A conversation, of which only the tools count. */
 export type ToolItems = ReadonlyArray<{ kind: string; name?: string; input?: unknown }>;
 
 /** Tools whose `path` is the folder or the file they look in. */
@@ -15,7 +16,7 @@ const known = new WeakMap<ToolItems, NearPlaces>();
 
 /**
  * Where a session worked, the latest first: the files its tools opened or changed or its commands name in full, and the
- * folders its commands went to. A path in a reply that isn't in the session's folder (a file of another repository) is looked
+ * folders its commands ran in or went to. A path in a reply that isn't in the session's folder (a file of another repository) is looked
  * up there. As the tools were given them: the engine makes them absolute and says what exists.
  */
 export function nearPlaces(items: ToolItems): NearPlaces {
@@ -29,7 +30,7 @@ export function nearPlaces(items: ToolItems): NearPlaces {
   for (let i = items.length - 1; i >= 0; i--) {
     const { kind, name, input } = items[i]!;
     if (kind !== 'tool' || !input || typeof input !== 'object') continue;
-    const { file_path, notebook_path, path, command } = input as Record<string, unknown>;
+    const { file_path, notebook_path, path, command, cwd } = input as Record<string, unknown>;
     add(files, MAX_NEAR_FILES, file_path);
     add(files, MAX_NEAR_FILES, notebook_path);
     if (name && LOOKS_IN.has(name)) {
@@ -41,8 +42,11 @@ export function nearPlaces(items: ToolItems): NearPlaces {
     for (const match of command.matchAll(GOES_TO)) {
       const folder = match[1] ?? match[2] ?? match[3]!.replace(/\\ /g, ' ');
       // `cd -` and `cd --` name no folder.
-      if (!folder.startsWith('-')) add(folders, MAX_NEAR_FOLDERS, folder);
+      if (folder.startsWith('-')) continue;
+      add(folders, MAX_NEAR_FOLDERS, typeof cwd === 'string' && !isAbsolutePath(folder) && !folder.startsWith('~') ? joinPath(cwd, folder) : folder);
     }
+    // Where a Codex command ran. Claude Code's have none.
+    add(folders, MAX_NEAR_FOLDERS, cwd);
   }
   const places = { files: [...files], folders: [...folders] };
   known.set(items, places);

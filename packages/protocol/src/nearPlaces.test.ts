@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_NEAR_FILES, MAX_NEAR_FOLDERS } from '@seshboard/protocol/client';
+import { MAX_NEAR_FILES, MAX_NEAR_FOLDERS } from './fileRefs.ts';
 import { isGuess, nearPlaces } from './nearPlaces.ts';
 
 const tool = (name: string, input: unknown) => ({ kind: 'tool', name, input });
@@ -18,6 +18,11 @@ describe('nearPlaces', () => {
     // Quoted in part: not the part before the quote.
     expect(nearPlaces([bash('cd ~/"My Files" && ls'), bash('cd "/x/y"/z')]).folders).toEqual([]);
     expect(nearPlaces([bash('cd - && cd && abcd /no && echo hi')]).folders).toEqual([]);
+  });
+
+  it('has the folder a Codex command ran in, and what it goes to from there', () => {
+    expect(nearPlaces([tool('Bash', { command: 'npm test', cwd: '/repos/api' })])).toEqual({ files: [], folders: ['/repos/api'] });
+    expect(nearPlaces([tool('Bash', { command: 'cd web && ls; cd /abs; cd ~/home', cwd: '/repos' })]).folders).toEqual(['/repos/web', '/abs', '~/home', '/repos']);
   });
 
   it('has the folder or file a search looked in, but no other path', () => {

@@ -240,6 +240,7 @@ import { commandRunMessage, shellName } from './terminals/outputMessage.ts';
 import { readTaskOutput } from './host/taskOutput.ts';
 import { sessionDone, SessionsAwake } from './host/keepAwake.ts';
 import { agentUsage } from './usage/agentUsage.ts';
+import { SubagentPlaces } from './claude/subagentPlaces.ts';
 import { UsageInsights } from './usage/usageInsights.ts';
 import { scopeOf } from './usage/usageScanner.ts';
 import { ModelRouter, RoutingStore, stubRoute } from './autoModel/router.ts';
@@ -1352,6 +1353,7 @@ export function createEngine(options: EngineOptions): Engine {
   providerUpdates = providerChecks;
   providerChecks.sync();
   const files = new FileIndex();
+  const subagentPlaces = new SubagentPlaces();
   /** Files may have changed in `path`: its checkout is looked at again, and its files are listed again when asked for. */
   const filesChanged = (path: string) => {
     gitStatus.touch(path);
@@ -6635,13 +6637,15 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'fs.folders': ({ path, prefix }) => listFolders(path, prefix),
     'files.search': async ({ cwd, query, limit }) => ({ files: await files.search(cwd, query, limit) }),
-    'files.resolve': async ({ cwd, paths, near }) => {
+    'files.resolve': async ({ cwd, paths, near, sessionId }) => {
       const own = cwd ? resolver.resolve(cwd) : null;
       const otherCheckout = (folder: string) => {
         const there = resolver.resolve(folder);
         return there.root === own?.root && there.worktree?.path !== own.worktree?.path;
       };
-      return { paths: await files.resolve(cwd, paths, { near, otherCheckout }) };
+      // Another provider keeps its subagents elsewhere.
+      const nearAgents = async () => (sessionId && !providerAdapterOf(sessionId) ? subagentPlaces.of(sessions.pathFor(sessionId)) : []);
+      return { paths: await files.resolve(cwd, paths, { near, nearAgents, otherCheckout }) };
     },
     'files.read': ({ path, raw }) => readPreview(path, { raw }),
     'files.list': ({ cwd }) => {

@@ -227,6 +227,24 @@ describe('file search', () => {
     expect(await index.resolve(null, ['design/tenants.html'], { home, near: { files: [], folders: ['~/dashboard', 'relative'] } })).toEqual([page]);
   });
 
+  it('finds a path where a subagent worked, and asks for that only when a path needs it', async () => {
+    const home = tempDir();
+    for (const folder of ['docs', 'api', 'web']) mkdirSync(join(home, folder));
+    for (const file of [['docs', 'here.md'], ['api', 'there.md'], ['api', 'both.md'], ['web', 'both.md']]) writeFileSync(join(home, ...file), '');
+    let asked = 0;
+    const nearAgents = async () => (asked++, [{ files: [join(home, 'api', 'there.md')], folders: [] }, { files: [], folders: ['~/web'] }]);
+    const find = (paths: string[], near?: { files: string[]; folders: string[] }) => new FileIndex().resolve(join(home, 'docs'), paths, { home, near, nearAgents });
+    expect(await find(['here.md', '/nope.md', './x.md'])).toEqual([join(home, 'docs', 'here.md'), null, null]);
+    expect(asked).toBe(0);
+    expect(await find(['there.md', 'both.md', 'nope.md'])).toEqual([join(home, 'api', 'there.md'), join(home, 'web', 'both.md'), null]);
+    expect(asked).toBe(1);
+    // With the session's own places as one: two files that fit, no guess.
+    expect(await find(['both.md'], { files: [], folders: ['~/api'] })).toEqual([null]);
+    // The session's own folders are looked in before its subagents', of which there can be many.
+    const many = async () => [{ files: [], folders: Array.from({ length: 150 }, (_, i) => `~/none${i}`) }, { files: [], folders: ['~/web'] }];
+    expect(await new FileIndex().resolve(join(home, 'docs'), ['there.md', 'both.md'], { home, near: { files: [], folders: ['~/api'] }, nearAgents: many })).toEqual([join(home, 'api', 'there.md'), join(home, 'api', 'both.md')]);
+  });
+
   it('lists a file in a conflict once, and no repository inside the folder', async () => {
     const dir = tempDir();
     const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'pipe' });

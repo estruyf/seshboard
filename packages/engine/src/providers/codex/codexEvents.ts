@@ -614,7 +614,8 @@ function convertItem(turn: Turn, item: Loose, id: string, context: CodexContext,
       } else {
         // Codex sends no description, so the card's line gets a short one when the command reads badly as it is.
         const label = commandDescription(str(item.command) ?? '');
-        tool({ name: 'Bash', input: { command, ...(label ? { description: label } : {}) } }, result);
+        // Where it ran, as a file it names may be there (`nearPlaces`).
+        tool({ name: 'Bash', input: { command, ...(cwd ? { cwd } : {}), ...(label ? { description: label } : {}) } }, result);
       }
       break;
     }

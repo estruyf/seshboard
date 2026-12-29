@@ -1195,7 +1195,7 @@ export const contract = {
     /**
      * Which paths mentioned in a conversation exist, as absolute paths (null where none does): absolute,
      * `~/…`, or relative to `cwd`. Used to turn file names in Claude's replies into links. `near`: where the session worked,
-     * for a relative path that isn't in `cwd` (a file of another repository).
+     * for a relative path that isn't in `cwd` (a file of another repository). `sessionId`: look where its subagents worked too.
      */
     'files.resolve': {
       params: z.object({
@@ -1203,6 +1203,7 @@ export const contract = {
         paths: z.array(z.string().min(1).max(1024)).max(100),
         // Plain strings: they come from commands, so one in another platform's form is skipped instead of failing the call.
         near: z.object({ files: z.array(z.string().min(1).max(1024)).max(MAX_NEAR_FILES), folders: z.array(z.string().min(1).max(1024)).max(MAX_NEAR_FOLDERS) }).optional(),
+        sessionId: SessionId.optional(),
       }),
       result: z.object({ paths: z.array(z.string().nullable()) }),
     },
