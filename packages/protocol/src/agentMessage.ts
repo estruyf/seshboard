@@ -21,8 +21,8 @@ const REPLY_LINE = 'Reply by finishing your turn: your last reply goes back to i
 const COMPANION_LINE = 'It is a companion handing you work: take it as a request, do it with your own projects and rules, and leave what needs the user’s say to the user.';
 
 /**
- * How the user approved a relayed message: on a card for this exact text, or ahead of time with a rule (the
- * companion's "Pass on your approvals" set to Allow).
+ * How the user approved a relayed message: on a card for this exact text, or ahead of time (the companion's
+ * "Pass on your approvals" set to Allow, or Always allow for that project on that computer).
  */
 export const AGENT_MESSAGE_APPROVALS = ['card', 'rule'] as const;
 export type AgentMessageApproval = (typeof AGENT_MESSAGE_APPROVALS)[number];

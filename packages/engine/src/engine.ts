@@ -2590,7 +2590,7 @@ export function createEngine(options: EngineOptions): Engine {
         const { allowed, always } = await hosts.askApproval(sessionId, {
           tool: `${SESSION_TOOL_PREFIX}message_session`,
           input: { session: target.id, text, on_behalf_of_user: true },
-          alwaysLabel: place && `Allow your approvals on ${place}`,
+          alwaysLabel: place && `Allow any approval on ${place}`,
           title: `wants to pass on your words to "${target.title}"${target.computer ? ` on ${target.computer}` : ''}`,
           description: `Allow sends this exact text to the session as your own words, marked as approved by you${target.computer ? ' on this computer' : ''}. Deny sends nothing.${place ? ` Always allow lets agents in this project here send any text as your own words to the sessions they started on ${place}, without asking. That can approve commits and pushes there. Take it back in Settings › Remote.` : ''}`,
           card: simpleCard('message', 'Allow', [['To', target.computer ? `${target.title} on ${target.computer}` : target.title], ['As', 'Your own words']], [{ label: 'Message', text: text.slice(0, 40_000) }]),
@@ -5099,6 +5099,7 @@ export function createEngine(options: EngineOptions): Engine {
       readTranscript: (sessionId) => transcripts.readWithHeld(sessionId),
       turnFollowed: turnIsFollowed,
       sessionFolder: sessionCwd,
+      projectRootOf: (folder) => resolver.resolve(folder).root,
       watchTranscript: (sessionId, listener) => transcripts.watch(sessionId, listener),
       send: async (sessionId, text, mode, images) => {
         // Send now stops the turn first: its end is yours, not news (as on this computer).

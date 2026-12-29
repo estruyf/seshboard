@@ -895,11 +895,20 @@ describe('Orchestrator: a session that asks to start one on another computer', (
   });
 
   it('passes on your approval without a card once you picked Always allow, to any session it started in that project there', async () => {
-    const run = async (projectThere: string, store = allowStore(), sessions: unknown = null) => {
-      const fx = remote({ features: ['agents', 'agents.messages', 'agents.relay-approval'], policy: { ...READ, level: 'message', relayApprovals: true } });
-      const call = async (id: string, method: string, params: unknown) => (method === 'sessions.list' ? (sessions ?? { sessions: [{ id: 'remote-1', projectId: projectThere }] }) : fx.computers.call(id, method, params));
-      const { orchestrator } = setup({ computers: { ...fx.computers, call }, localProject: fx.localProject, agentsOut: () => ({ ...READ, level: 'message' }), relayAllows: store.startAllows });
+    const run = async (sessionProject: string | null | undefined, store = allowStore(), more: { fail?: string; projects?: string[] } = {}) => {
+      const fx = remote({ features: ['agents', 'agents.messages', 'agents.relay-approval'], policy: { ...READ, level: 'message', relayApprovals: true, sessionProject } });
+      let online = true;
+      const list = () => fx.computers.list().map((c) => (c.id === 'c1' ? { ...c, connected: online } : c));
+      const call = async (id: string, method: string, params: unknown) => {
+        if (started && more.fail === 'asleep' && method === 'projects.list') online = false;
+        if (started && (more.fail === method || !online)) throw new Error('UNAVAILABLE');
+        const answer = await fx.computers.call(id, method, params);
+        return started && more.projects && method === 'agents.policy' ? { ...(answer as object), projects: more.projects } : answer;
+      };
+      let started = false;
+      const { orchestrator } = setup({ computers: { ...fx.computers, list, call }, localProject: fx.localProject, agentsOut: () => ({ ...READ, level: 'message' }), relayAllows: store.startAllows });
       await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+      started = true;
       const asked: Array<string | undefined> = [];
       const relay = (answer: SessionStartAnswer) => orchestrator.relayToChild('plain', { session: 'remote:c1:remote-1', text: 'Commit and push.', on_behalf_of_user: true }, async (target) => (asked.push(target.project), answer));
       const approvals = () => fx.calls.filter((c) => c.method === 'session.message').map((c) => (c.params as { approval?: string }).approval);
@@ -918,11 +927,22 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(first.asked).toHaveLength(2);
     expect(sent.text).toMatch(/^The user picked Always allow for passing on their approvals.*Sent to "Windows smoke"/);
     expect(first.approvals()).toEqual(['card', 'card', 'rule']);
-    // A session in another project there, or one that computer doesn't list: a card for this once, with no Always allow.
-    for (const other of [await run('0000000000000a01', first.store), await run(HERE, first.store, { sessions: [] })]) {
+    // A session in another project there, one that left its project, an older Seshboard that doesn't say, or projects
+    // that can't be read: a card for this once, with no Always allow.
+    for (const other of [await run('0000000000000a01', first.store), await run(null, first.store), await run(undefined, first.store), await run(HERE, first.store, { fail: 'projects.list' })]) {
       await other.relay(false);
       expect(other.asked).toEqual([undefined]);
       expect(other.approvals()).toEqual([]);
+    }
+    // Refused there under the rule: the agent hears that no card asked.
+    const failing = await run(HERE, first.store, { fail: 'session.message' });
+    expect(await failing.relay(false)).toMatchObject({ error: true, text: expect.stringMatching(/^No card asked \(Always allow\), but it did not go through\. Could not message/) });
+    // That computer limits agents to other projects, or went to sleep meanwhile: said without a card.
+    for (const [opts, says] of [[{ projects: ['0000000000000a01'] }, 'may not use this project on mystic'], [{ fail: 'asleep' }, 'mystic is not connected now']] as const) {
+      const refused = await run(HERE, allowStore(), opts as { fail?: string; projects?: string[] });
+      expect(await refused.relay('always')).toMatchObject({ error: true, text: expect.stringContaining(says) });
+      expect(refused.asked).toEqual([]);
+      expect(refused.store.allows.size).toBe(0);
     }
   });
 

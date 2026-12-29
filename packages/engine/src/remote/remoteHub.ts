@@ -356,6 +356,8 @@ export interface RemoteHubOptions {
   turnFollowed?(sessionId: string): Promise<boolean>;
   /** Where a session works (its project's folder, or its worktree), whose files a device may preview; null without one. */
   sessionFolder(sessionId: string): string | null;
+  /** The project a folder belongs to (a worktree's is its repository's), as sessions are filed. */
+  projectRootOf?(folder: string): string;
   watchTranscript(sessionId: string, listener: (update: TranscriptUpdate) => void): () => void;
   send(sessionId: string, text: string, mode: SendMode, images: RemoteImage[]): Promise<{ messageUuid: string; queued: boolean }>;
   dequeue(sessionId: string, id: string): void;
@@ -1685,6 +1687,18 @@ export class RemoteHub {
   }
 
   /**
+   * The project a session works in now (`agents.policy` with `sessionId`), for Always allow on approvals passed on: found
+   * as `session.message` finds it, so also in Done and after /clear. Null when it moved out of the project it is filed
+   * under (`switch_folder`): the list still says that one, but a commit there would land elsewhere.
+   */
+  private workingProject(asked: string): string | null {
+    const sessionId = this.options.followedSession?.(asked) ?? asked;
+    const listed = this.readable(sessionId);
+    const folder = listed && this.options.sessionFolder(sessionId);
+    return folder && this.options.projectRootOf && projectIdOf(this.options.projectRootOf(folder)) === listed.projectId ? listed.projectId : null;
+  }
+
+  /**
    * Where a message from a companion's chat straight to one of its sessions goes: null for a session here, else its
    * computer's name. One in the list, as `checkSession`; or one this very companion started: here in Done (the send
    * wakes it), or on a paired computer, by its key. That last only for a phone or browser, so a paired computer doesn't
@@ -2353,8 +2367,8 @@ export class RemoteHub {
         this.checkSession(sessionId);
         return { catchUp: remoteCatchUp(this.options.catchUp(sessionId)) };
       },
-      'agents.policy': ({ engineKey }) => {
-        const policy = this.agentPolicy(device);
+      'agents.policy': ({ engineKey, sessionId }) => {
+        const policy = { ...this.agentPolicy(device), ...(sessionId ? { sessionProject: this.workingProject(sessionId) } : {}) };
         const peer = engineKey && device.kind === 'computer' ? this.options.peerByKey?.(engineKey) : null;
         return peer ? { ...policy, deviceId: peer.deviceId, out: peer.out } : policy;
       },

@@ -44,9 +44,10 @@ export interface AgentPolicy {
   companionWork?: boolean;
   /**
    * Sessions here take your approvals passed on by that computer's agents (`message_session` with `on_behalf_of_user`):
-   * a text you allowed on a card there arrives as your own words, to a session that very agent started here. Needs the
-   * Message level too. Off (or left out, as an older Seshboard sends it) until the user turns it on for that computer,
-   * on the computer the session runs on: the other computer's card is a promise this one can only take on trust.
+   * a text you allowed there, on a card or ahead of time with a rule or Always allow, arrives as your own words, to a
+   * session that very agent started here. Needs the Message level too. Off (or left out, as an older
+   * Seshboard sends it) until the user turns it on for that computer, on the computer the session runs on: what the
+   * other computer says you allowed is a promise this one can only take on trust.
    */
   relayApprovals?: boolean;
 }

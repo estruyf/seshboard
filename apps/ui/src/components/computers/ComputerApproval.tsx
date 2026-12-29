@@ -54,6 +54,8 @@ export function ComputerApproval({ what, card, alwaysLabel, computerName, loadTe
           {failed ? `Some of the text didn’t arrive from ${computerName}.` : `Loading the rest of the text from ${computerName}…`} {card.allowLabel} works once all of it is here.
         </Notice>
       )}
+      {/* Outside Details, so Simple chat says what it covers too. */}
+      {alwaysLabel && <p className="text-meta text-muted [overflow-wrap:anywhere]">Always allow: {alwaysLabel}</p>}
       <div className="flex flex-wrap items-center gap-1.5">
         <Button variant="primary" size="lg" shortcut="permission.allow" disabled={busy || !ready} onClick={() => allow()} data-computer-allow>
           {card.allowLabel}
