@@ -558,7 +558,7 @@ const EMPTY_WORKFLOWS: WorkflowRun[] = [];
 /** No catch-up cards: a view that isn't a companion's chat subscribes to nothing that changes. */
 const NO_CARDS: ReadonlyMap<string, import('@seshboard/protocol/client').CatchUp> = new Map();
 
-export function TranscriptView({ sessionId, tiled = false, active = true, leading = true, embedded = false }: { sessionId: string; tiled?: boolean; active?: boolean; leading?: boolean; /** Beside a canvas (#384): no close of its own, the canvas view owns the layout. */ embedded?: boolean }) {
+export function TranscriptView({ sessionId, tiled = false, active = true, leading = true, embedded = false, onRestarted }: { sessionId: string; tiled?: boolean; active?: boolean; leading?: boolean; /** Beside a canvas (#384): no close of its own, the canvas view owns the layout. */ embedded?: boolean; /** The session that takes this one's place, when it never started and you send again. Without it, the main area opens it. */ onRestarted?: (sessionId: string) => void }) {
   if (RENDER_COUNTS) countRender('TranscriptView');
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
@@ -1949,7 +1949,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       // The engine can't resume a session it has no transcript or folder for: start it again, and show the new one.
       const outcome = await startNewSession(
         { ...restart, prompt: text, attachments, skipGate: ungated },
-        { createSession: (params) => client.call('session.create', params), gate: passFocusGate, trust: (needed) => trustRepository(client, needed), addProject: async () => {}, keep: useDrafts.getState().keepFirstPrompt, sidePanel: openSidePanelOnStart, open: select },
+        { createSession: (params) => client.call('session.create', params), gate: passFocusGate, trust: (needed) => trustRepository(client, needed), addProject: async () => {}, keep: useDrafts.getState().keepFirstPrompt, sidePanel: openSidePanelOnStart, open: onRestarted ?? select },
       );
       return outcome.kind === 'started' ? undefined : false;
     }

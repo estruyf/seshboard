@@ -72,7 +72,7 @@ export function useSessionsSync(): void {
       // The live list replaces the last one whole, and the session list and it are separate: the newest is all that counts.
       const live = batched.findLast((event) => event.kind === 'live');
       store.applyChanged(changes);
-      // A deleted session's closed process says nothing any more.
+      // A session that is gone (deleted, or its transcript or profile was removed): its closed process says nothing any more.
       for (const id of changes.flatMap((change) => change.removed)) if (!isActiveHost(useHosts.getState().hosts.get(id))) useHosts.getState().removeHost(id);
       if (live?.kind === 'live') store.setLive(live.live);
     }, nextFrame);
