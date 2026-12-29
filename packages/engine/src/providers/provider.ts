@@ -1,4 +1,5 @@
 import type { ApiRetry, BackgroundTask, Capabilities, Effort, ImageAttachment, LiveStatus, LiveStep, ModelOption, OptionalProvider, PermissionDecision, PermissionMode, PermissionRequest, ProviderMode, ProviderQuota, RewindResult, SlashCommand, StreamDelta, TokenCounts, UsageSnapshot } from '@seshboard/protocol';
+import { RpcError } from '@seshboard/protocol';
 import type { SessionSource } from '../claude/sessionSource.ts';
 import type { AskText, AskUsage } from '../host/sideQuestions.ts';
 import type { RawSessionMessage } from '../claude/transcript.ts';
@@ -106,6 +107,13 @@ export interface DriverStatus {
   accountPending?: boolean;
 }
 
+/** What `send` fails with when the provider took the message for the turn under way, which ended (a Stop, a crash) before it read it. */
+export class UnreadError extends RpcError {
+  constructor(message: string) {
+    super('PROVIDER_FAILED', message);
+  }
+}
+
 /** What a running session tells Seshboard, in the shapes Claude Code's sessions use (`HostEvents`). */
 export interface DriverEvents {
   /** Text, thinking or a tool name as it streams; `clear` when a complete message replaces it. */
@@ -125,6 +133,11 @@ export interface DriverEvents {
    * that was read late), it merges into the limit.
    */
   limit?(stop: { kind: string | null; resetsAt: number | null; message: string | null; resumes?: boolean }): void;
+  /**
+   * Messages `send` handed to the turn under way that the provider never read, as the turn was stopped first: they go
+   * back to Up next. By the ids `send` returned (a driver that says this gives each message its own), in the order they were sent; said before the turn's end.
+   */
+  dropped?(ids: string[]): void;
   /** The provider asks before a tool runs; `respond` on the session answers it. */
   permission(request: Omit<PermissionRequest, 'sessionId'>): void;
   /** A request was answered or dropped (the turn was stopped). */

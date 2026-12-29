@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Effort, PermissionDecision, PermissionMode, PermissionRequest, SessionHostInfo } from '@seshboard/protocol';
 import type { TurnOutcome } from '../host/sessionHost.ts';
 import type { StoredUpNext } from '../host/upNextStore.ts';
-import type { DriverEvents, DriverSession, ProviderAdapter, ProviderDriver } from './provider.ts';
+import { UnreadError, type DriverEvents, type DriverSession, type ProviderAdapter, type ProviderDriver } from './provider.ts';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { LimitStore } from '../usageLimit/limitStore.ts';
 import { UsageLimits } from '../usageLimit/usageLimits.ts';
@@ -725,6 +725,327 @@ describe('ProviderHosts Up next', () => {
     expect(calls).not.toContain('send:report');
   });
 
+  describe('with steered messages the provider drops unread', () => {
+    /** A turn under way with `a` and `b` steered into it, and `waits` in Up next. */
+    const steered = async () => {
+      const all = setup();
+      await all.hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+      all.turn.start();
+      const { send: takes } = all.session;
+      all.session.send = async (text, ...rest) => (await takes(text, ...rest), `id-${text}`);
+      await send(all.hosts, 'a', 'steer');
+      await send(all.hosts, 'b', 'steer');
+      await send(all.hosts, 'waits');
+      const texts = () => all.last().queue.map((q) => q.text);
+      return { ...all, texts };
+    };
+
+    it('puts them first in Up next after a Stop, which waits for you', async () => {
+      const { hosts, session, calls, last, events, saved, texts } = await steered();
+      session.interrupt = async () => (events().dropped!(['id-a', 'id-b']), events().state('idle'));
+      await hosts.interrupt(ID);
+      expect(texts()).toEqual(['a', 'b', 'waits']);
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['a', 'b', 'waits']);
+      expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped' });
+      expect(calls).not.toContain('send:a');
+      await hosts.resumeQueue(ID);
+      expect(calls.at(-1)).toBe('send:a');
+    });
+
+    it('sends them after the message that Send now stopped the turn for', async () => {
+      const { hosts, session, calls, last, events, turn, texts } = await steered();
+      session.interrupt = async () => (events().dropped!(['id-a', 'id-b']), events().state('idle'));
+      await send(hosts, 'urgent', 'now');
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:urgent'));
+      expect(texts()).toEqual(['a', 'b', 'waits']);
+      expect(last().queueHold).toBeNull();
+      turn.start();
+      turn.end();
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:a'));
+    });
+
+    it('sends them after the one from Up next that Send now stopped the turn for', async () => {
+      const { hosts, session, calls, last, events, texts } = await steered();
+      await send(hosts, 'urgent');
+      session.interrupt = async () => (events().dropped!(['id-a', 'id-b']), events().state('idle'));
+      await hosts.sendQueuedNow(ID, last().queue[1]!.id);
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:urgent'));
+      expect(texts()).toEqual(['a', 'b', 'waits']);
+    });
+
+    describe('after a Stop from the phone, which lets Up next go on', () => {
+      it('goes on with them first when something waits', async () => {
+        const { hosts, session, calls, events, turns, texts } = await steered();
+        session.interrupt = async () => (events().dropped!(['id-a', 'id-b']), events().state('idle'));
+        await hosts.interrupt(ID, 'continue');
+        await vi.waitFor(() => expect(calls.at(-1)).toBe('send:a'));
+        expect(texts()).toEqual(['b', 'waits']);
+        expect(turns.at(-1)).toMatchObject({ stopped: true, superseded: true });
+      });
+
+      it('starts nothing when nothing waits', async () => {
+        const { hosts, session, calls, last, events, turns, texts } = await steered();
+        hosts.dequeue(ID, last().queue[0]!.id);
+        session.interrupt = async () => (events().dropped!(['id-a', 'id-b']), events().state('idle'));
+        await hosts.interrupt(ID, 'continue');
+        await Promise.resolve();
+        expect(texts()).toEqual(['a', 'b']);
+        expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped' });
+        expect(calls).not.toContain('send:a');
+        expect(turns.at(-1)).toMatchObject({ stopped: true });
+        expect(turns.at(-1)).not.toHaveProperty('superseded');
+      });
+
+      it('starts nothing for an agent’s steer that is refused because of it', async () => {
+        const { hosts, session, calls, last, turn, texts } = await steered();
+        hosts.dequeue(ID, last().queue[0]!.id);
+        let refuse = (_: Error) => {};
+        session.send = () => new Promise((_, reject) => (refuse = reject));
+        session.interrupt = async () => turn.end();
+        const sent = hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const count = calls.length;
+        await hosts.interrupt(ID, 'continue');
+        refuse(new Error('stopped'));
+        expect((await sent).queued).toBe(true);
+        expect(texts()).toEqual(['report']);
+        expect(last().queueHold).toBe('stopped');
+        expect(calls).toHaveLength(count);
+      });
+    });
+
+    it('waits for you when an agent’s steer fails because the provider crashed', async () => {
+      const { hosts, session, last, events, texts } = await steered();
+      hosts.dequeue(ID, last().queue[0]!.id);
+      let refuse = (_: Error) => {};
+      let sends = 0;
+      session.send = () => (sends++, new Promise((_, reject) => (refuse = reject)));
+      const sent = hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      events().state('error', 'crashed');
+      refuse(new Error('crashed'));
+      expect((await sent).queued).toBe(true);
+      expect(texts()).toEqual(['report']);
+      expect(last()).toMatchObject({ state: 'error', queueHold: 'error' });
+      expect(sends).toBe(1);
+    });
+
+    describe('while Up next’s message is still being taken', () => {
+      /** `waits` from Up next joined a turn; `drop` stops that turn before it is read. */
+      const taking = async () => {
+        const all = await steered();
+        const takes = all.session.send;
+        let refuse = (_: Error) => {};
+        all.session.send = () => new Promise((_, reject) => (refuse = reject));
+        all.turn.end();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(all.texts()).toEqual([]);
+        all.turn.start();
+        all.session.send = takes;
+        all.session.interrupt = async () => (refuse(new UnreadError('stopped')), all.events().state('idle'));
+        return all;
+      };
+      const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+      it('goes back to Up next behind Send now, and leaves the session as it is', async () => {
+        const { hosts, calls, last, texts } = await taking();
+        await send(hosts, 'urgent', 'now');
+        await tick();
+        expect(calls.at(-1)).toBe('send:urgent');
+        expect(texts()).toEqual(['waits']);
+        expect(last()).toMatchObject({ state: 'running', error: null, queueHold: null });
+        expect(last().unsent).toBeUndefined();
+        // The turn Send now started is known: a message waits for it.
+        expect((await send(hosts, 'more')).queued).toBe(true);
+      });
+
+      it('leaves Try again with the Send now message when that one fails', async () => {
+        const { hosts, session, last, texts } = await taking();
+        session.send = async () => {
+          await tick();
+          throw new Error('socket closed');
+        };
+        await send(hosts, 'urgent', 'now');
+        await vi.waitFor(() => expect(last()).toMatchObject({ state: 'error', unsent: 1 }));
+        expect(texts()).toEqual(['waits']);
+        const again: string[] = [];
+        session.send = async (text) => (again.push(text), 'id');
+        await hosts.retry(ID);
+        expect(again).toEqual(['urgent']);
+      });
+
+      it('goes back first and waits for you after a Stop', async () => {
+        const { hosts, last, texts } = await taking();
+        await send(hosts, 'behind');
+        await hosts.interrupt(ID);
+        await tick();
+        expect(texts()).toEqual(['waits', 'behind']);
+        expect(last()).toMatchObject({ state: 'idle', error: null, queueHold: 'stopped' });
+        await expect(hosts.retry(ID)).rejects.toThrow('Nothing to send again');
+      });
+    });
+
+    it('puts Up next’s own one back when Codex crashed on it', async () => {
+      const { hosts, session, last, events, turn, texts } = await steered();
+      session.send = async () => {
+        events().state('error', 'crashed');
+        throw new UnreadError('crashed');
+      };
+      turn.end();
+      await vi.waitFor(() => expect(last()).toMatchObject({ state: 'error', error: 'crashed', queueHold: 'error' }));
+      expect(texts()).toEqual(['waits']);
+      expect(last().unsent).toBeUndefined();
+      await expect(hosts.retry(ID)).rejects.toThrow('Nothing to send again');
+    });
+
+    it('leaves one you sent with you when it was refused unread', async () => {
+      const { hosts, session, last, events, turn } = await steered();
+      hosts.dequeue(ID, last().queue[0]!.id);
+      turn.end();
+      session.send = async () => {
+        events().state('idle');
+        throw new UnreadError('stopped');
+      };
+      await expect(send(hosts, 'mine')).rejects.toThrow('stopped');
+      expect(last()).toMatchObject({ state: 'idle', error: null });
+      await expect(hosts.retry(ID)).rejects.toThrow('Nothing to send again');
+    });
+
+    it.each([
+      ['waits for you after a Send now', false, 'now', 'error'],
+      ['waits for the usage limit after a Send now', true, 'now', null],
+      ['still waits because of your Stop after a message', false, 'queue', 'stopped'],
+    ] as const)('%s that failed when nothing ran', async (_, atLimit, mode, queueHold) => {
+      let limited = false;
+      const { hosts, session, last, turn, events } = setup([], { limits: { of: (profileId) => (limited ? { profileId, kind: null, resetsAt: null, since: 0, message: null, sessionIds: [] } : null), hit: () => {}, ok: () => {} } });
+      await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+      turn.start();
+      await send(hosts, 'waits');
+      session.interrupt = async () => events().state('idle');
+      await hosts.interrupt(ID);
+      limited = atLimit;
+      session.send = async () => {
+        throw new Error('refused');
+      };
+      await expect(send(hosts, 'urgent', mode)).rejects.toThrow('refused');
+      expect(last()).toMatchObject({ state: 'error', unsent: 1, queueHold });
+      expect(last().queue.map((q) => q.text)).toEqual(['waits']);
+    });
+
+    it('goes on with Up next after Send now when nothing ran', async () => {
+      const { hosts, session, calls, last, events, turn } = await steered();
+      session.interrupt = async () => events().state('idle');
+      await hosts.interrupt(ID);
+      expect(last().queueHold).toBe('stopped');
+      await send(hosts, 'urgent', 'now');
+      expect(calls.at(-1)).toBe('send:urgent');
+      expect(last().queueHold).toBeNull();
+      turn.start();
+      turn.end();
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:waits'));
+    });
+
+    it('takes back one you sent that joined a turn', async () => {
+      const { hosts, last, turn, events, texts } = await steered();
+      hosts.dequeue(ID, last().queue[0]!.id);
+      turn.end();
+      await send(hosts, 'mine');
+      events().dropped!(['id-mine']);
+      expect(texts()).toEqual(['mine']);
+    });
+
+    it('sends with Send now, and goes on after it, when Up next was on hold', async () => {
+      const { hosts, session, calls, last, events, turn, texts } = await steered();
+      events().dropped!(['id-a']);
+      expect(last().queueHold).toBe('stopped');
+      session.interrupt = async () => events().state('idle');
+      await send(hosts, 'urgent', 'now');
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:urgent'));
+      expect(texts()).toEqual(['a', 'waits']);
+      turn.start();
+      turn.end();
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:a'));
+    });
+
+    it('waits for the usage limit, not for you, when an agent’s steer fails because of that', async () => {
+      let limited = false;
+      const { hosts, session, last, turn, events } = setup([], { limits: { of: (profileId) => (limited ? { profileId, kind: null, resetsAt: null, since: 0, message: null, sessionIds: [] } : null), hit: () => {}, ok: () => {} } });
+      await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+      turn.start();
+      session.send = async () => {
+        limited = true;
+        events().state('error', 'limit');
+        throw new Error('limit');
+      };
+      expect((await hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true })).queued).toBe(true);
+      expect(last()).toMatchObject({ state: 'error', queueHold: null, queue: [{ text: 'report' }] });
+    });
+
+    it('takes back one from Up next that joined a turn', async () => {
+      const { hosts, turn, last, events, texts } = await steered();
+      turn.end();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(texts()).toEqual([]);
+      turn.start();
+      await send(hosts, 'later');
+      events().dropped!(['id-waits']);
+      expect(texts()).toEqual(['waits', 'later']);
+      expect(last().queueHold).toBe('stopped');
+    });
+
+    it('waits for you too when the turn was stopped another way', async () => {
+      const { calls, last, events, texts } = await steered();
+      events().dropped!(['id-a']);
+      events().state('idle');
+      expect(texts()).toEqual(['a', 'waits']);
+      expect(last().queueHold).toBe('stopped');
+      expect(calls).not.toContain('send:a');
+    });
+
+    it('keeps them when the session closes', async () => {
+      const { hosts, session, last, events, saved } = await steered();
+      session.close = async () => events().dropped!(['id-a', 'id-b']);
+      await hosts.close(ID);
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['a', 'b', 'waits']);
+      expect(last().state).toBe('closed');
+    });
+
+    it('gives one that is dropped late to the session that was opened again', async () => {
+      const { hosts, last, events, saved, texts } = await steered();
+      const old = events();
+      await hosts.close(ID);
+      await send(hosts, 'again');
+      old.dropped!(['id-a']);
+      expect(texts()).toEqual(['a', 'waits']);
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['a', 'waits']);
+      expect(last().state).toBe('running');
+    });
+
+    it('gives several to a session that is idle by then in the order they were sent', async () => {
+      const { hosts, calls, last, events, turn, texts } = await steered();
+      hosts.dequeue(ID, last().queue[0]!.id);
+      const old = events();
+      await hosts.close(ID);
+      await send(hosts, 'again');
+      turn.start();
+      turn.end();
+      old.dropped!(['id-a', 'id-b']);
+      expect(calls.at(-1)).toBe('send:a');
+      expect(texts()).toEqual(['b']);
+    });
+
+    it('knows only those of the turn under way', async () => {
+      const { events, turn, last, texts } = await steered();
+      events().dropped!(['unknown']);
+      expect(last().queueHold).toBeNull();
+      turn.end();
+      await Promise.resolve();
+      expect(texts()).toEqual([]);
+      events().dropped!(['id-a', 'unknown']);
+      expect(texts()).toEqual([]);
+    });
+  });
+
   describe('with a message that fails after its session closed', () => {
     const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
     /** A running session whose next message fails when told to. */
@@ -969,7 +1290,7 @@ describe('ProviderHosts Up next', () => {
     const { send: takes } = session;
     session.send = async () => Promise.reject(new Error('offline'));
     await expect(send(hosts, 'mine')).rejects.toThrow('offline');
-    expect(last()).toMatchObject({ state: 'error', unsent: 1 });
+    expect(last()).toMatchObject({ state: 'error', unsent: 1, queueHold: null });
     session.send = takes;
     limited = true;
     await hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });
