@@ -9,6 +9,7 @@ import { Button } from '../ui/Button.tsx';
 import { CanvasChatPane, chatShown } from './CanvasChatPane.tsx';
 import { canvasSessions, composeRoute } from './canvasView.ts';
 import { composeElsewhere } from './composeElsewhere.ts';
+import { fillBox } from './fillBox.ts';
 import type { CanvasComposed } from './CanvasPanel.tsx';
 import { useCanvasView } from '../../state/canvasViewStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -85,9 +86,7 @@ export function CanvasView() {
         const view = useCanvasView.getState();
         view.setPaneHidden(id, false);
         view.setPaneProject(id, paneCompanion(companion.id));
-        if (composed.items.length) useDrafts.getState().addContext(companion.sessionId, composed.items);
-        if (composed.text.trim()) useDrafts.getState().requestQuote(companion.sessionId, composed.text, { plain: true });
-        else useDrafts.getState().requestFocus(companion.sessionId);
+        fillBox(companion.sessionId, composed);
         return;
       }
       if (route.kind === 'clone') return composeElsewhere(route, composed);
@@ -106,16 +105,12 @@ export function CanvasView() {
       // The pane shows a companion's chat: the message goes there.
       const shownCompanion = paneCompanions.find((c) => c.id === paneCompanionId(paneFolder));
       if (shownCompanion?.sessionId) {
-        if (composed.items.length) useDrafts.getState().addContext(shownCompanion.sessionId, composed.items);
-        if (composed.text.trim()) useDrafts.getState().requestQuote(shownCompanion.sessionId, composed.text, { plain: true });
-        else useDrafts.getState().requestFocus(shownCompanion.sessionId);
+        fillBox(shownCompanion.sessionId, composed);
         return;
       }
       const shown = chatShown(picked, canvasSessions(started, (s) => sessions.get(s)));
       const key = shown === 'new' ? newDraftKey(paneFolder) : shown;
-      if (composed.items.length) useDrafts.getState().addContext(key, composed.items);
-      if (composed.text.trim()) useDrafts.getState().requestQuote(key, composed.text, { plain: true });
-      else useDrafts.getState().requestFocus(key);
+      fillBox(key, composed);
     },
     [id, paneFolder, picked, started, sessions, paneCompanions],
   );

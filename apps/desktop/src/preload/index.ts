@@ -170,7 +170,7 @@ const bridge: SeshboardBridge = {
     ipcRenderer.on(IpcChannel.browserOpenUrl, handler);
     return () => ipcRenderer.off(IpcChannel.browserOpenUrl, handler);
   },
-  browserToMessage: (item) => ipcRenderer.send(IpcChannel.browserToMessage, item),
+  browserToMessage: (item, sessionId) => ipcRenderer.send(IpcChannel.browserToMessage, item, sessionId),
   onBrowserMessage(listener) {
     const handler = (_event: unknown, message: { sessionId: string; item: BrowserMessageItem }) => listener(message.sessionId, message.item);
     ipcRenderer.on(IpcChannel.browserMessage, handler);
