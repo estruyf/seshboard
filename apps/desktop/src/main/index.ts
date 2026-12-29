@@ -20400,7 +20400,7 @@ function splitTools(win: BrowserWindow) {
     win.webContents.sendInputEvent({ type: 'mouseDown', x: start.x, y: start.y, button: 'left', clickCount: 1 });
     let problem: string | null = null;
     if (finish !== 'click') {
-      for (let i = 1; i <= 6; i++) win.webContents.sendInputEvent({ type: 'mouseMove', x: start.x + Math.round(((end.x - start.x) * i) / 6), y: start.y + Math.round(((end.y - start.y) * i) / 6), button: 'left' });
+      for (let i = 1; i <= 6; i++) win.webContents.sendInputEvent({ type: 'mouseMove', x: start.x + Math.round(((end.x - start.x) * i) / 6), y: start.y + Math.round(((end.y - start.y) * i) / 6), button: 'left', modifiers: ['leftbuttondown'] });
       if (!(await waitInPage(win, `document.querySelector('${selector}')`, 2_000))) problem = `no drop indicator for ${JSON.stringify(target)} showed while dragging`;
       else {
         await settle(win);
@@ -20546,7 +20546,7 @@ async function runSplitLayoutStep(win: BrowserWindow): Promise<string> {
     const from = { x: Math.round(moved.left + moved.width / 2), y: Math.round(moved.top + moved.height / 2) };
     win.webContents.sendInputEvent({ type: 'mouseMove', x: from.x, y: from.y });
     win.webContents.sendInputEvent({ type: 'mouseDown', x: from.x, y: from.y, button: 'left', clickCount: 1 });
-    for (let i = 1; i <= 5; i++) win.webContents.sendInputEvent({ type: 'mouseMove', x: from.x + 16 * i, y: from.y, button: 'left' });
+    for (let i = 1; i <= 5; i++) win.webContents.sendInputEvent({ type: 'mouseMove', x: from.x + 16 * i, y: from.y, button: 'left', modifiers: ['leftbuttondown'] });
     win.webContents.sendInputEvent({ type: 'mouseUp', x: from.x + 80, y: from.y, button: 'left', clickCount: 1 });
     if (!(await waitInPage(win, `Math.abs(document.querySelector('[data-pane-slot="${left.id}"]').getBoundingClientRect().width - ${before.width + 80}) < 4`, 2_000))) return 'failed: dragging the divider did not follow the pointer';
     const afterResize = await stays('resizing');
@@ -20684,21 +20684,25 @@ async function controlsChecks(win: BrowserWindow): Promise<string> {
   const pause = () => settle(win);
   const center = async (selector: string) => (await js(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
   const width = () => js("Math.round(document.querySelector('[data-sidebar]').getBoundingClientRect().width)") as Promise<number>;
-  const drag = async (dx: number) => {
+  // `settle` doesn't know of mouse events still on their way: wait for the width itself.
+  const widthBecomes = async (px: number) => {
+    await waitInPage(win, `(() => { const el = document.querySelector('[data-sidebar]'); return !el.hasAttribute('data-sidebar-dragging') && Math.round(el.getBoundingClientRect().width) === ${px}; })()`, 5_000);
+    return width();
+  };
+  const drag = async (dx: number, to: number) => {
     const { x, y } = await center('[data-sidebar-resize]');
     win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
-    for (let i = 1; i <= 5; i++) win.webContents.sendInputEvent({ type: 'mouseMove', x: x + Math.round((dx * i) / 5), y, button: 'left' });
+    // With the button held, as a real drag: without it Chromium drops the pointer capture after the first move, and moves in a later frame miss the handle.
+    for (let i = 1; i <= 5; i++) win.webContents.sendInputEvent({ type: 'mouseMove', x: x + Math.round((dx * i) / 5), y, button: 'left', modifiers: ['leftbuttondown'] });
     win.webContents.sendInputEvent({ type: 'mouseUp', x: x + dx, y, button: 'left', clickCount: 1 });
-    await pause();
+    return widthBecomes(to);
   };
 
   // Sidebar: wider, clamped at 520, narrower to its 240 minimum (further snaps to the rail: the sidebar
   // states step checks that), double-click back to 320.
   const start = await width();
-  await drag(400);
-  const widest = await width();
-  await drag(-280);
-  const narrowest = await width();
+  const widest = await drag(400, 520);
+  const narrowest = await drag(-280, 240);
   // At the narrowest width, rows truncate instead of sticking out.
   const overflowing = (await js("(() => { const edge = document.querySelector('[data-sidebar]').getBoundingClientRect().right + 1; return [...document.querySelectorAll('[data-session-id]')].filter((row) => row.getBoundingClientRect().right > edge).length; })()")) as number;
   await shot(win, 'sidebar-narrow.png');
@@ -20707,8 +20711,7 @@ async function controlsChecks(win: BrowserWindow): Promise<string> {
   win.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
   win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 2 });
   win.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 2 });
-  await pause();
-  const reset = await width();
+  const reset = await widthBecomes(320);
   if (widest !== 520 || narrowest !== 240) return `sidebar resize not clamped: ${start} → ${widest} → ${narrowest}`;
   if (overflowing) return `${overflowing} sidebar rows stick out at the minimum width`;
   if (reset !== 320) return `double-click did not reset the sidebar (${reset}px)`;
