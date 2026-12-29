@@ -12,6 +12,7 @@ import {
 } from "./retention.ts";
 
 import type { BlockedReason } from "./blocked.ts";
+import type { ContextItem } from "./context.ts";
 import { DEFAULT_ATTENTION, deriveAttention, sanitizeAttention, withSoundColumn, type AttentionPrefs } from "./attention.ts";
 import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, sanitizeHelperModel, type AutoModelPrefs, type HelperModel } from "./autoModel.ts";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstimate.ts";
@@ -250,8 +251,8 @@ export type SessionView = Record<string, unknown>;
  */
 export type BrowserTabsHandoff = Record<string, unknown>;
 
-/** What goes to a session's message in another window: a quote of a page or an element picked on it (from its browser window), or text a canvas composed (from the main window). */
-export type BrowserMessageItem = { kind: "quote"; text: string; url: string } | { kind: "element"; element: PickedElement } | { kind: "text"; text: string };
+/** What goes to a session's message in another window: a quote of a page or an element picked on it (from its browser window), or text and chips for a session that has a window of its own, such as what a canvas composed (from the main window). `soft`: a dialog or a permission card keeps the focus. */
+export type BrowserMessageItem = { kind: "quote"; text: string; url: string } | { kind: "element"; element: PickedElement } | { kind: "text"; text: string; items: ContextItem[]; soft: boolean };
 
 /** A key press a pop-out hands to the main window (an app-wide shortcut: the palette, search, New session…). */
 export interface ForwardedKeys {
@@ -1802,7 +1803,7 @@ export interface SeshboardBridge {
   onBrowserOpenUrl(listener: (url: string) => void): () => void;
   /**
    * From a browser window: a quote or a picked element for its session's message, in the window that shows the session.
-   * From the main window, with `sessionId`: text for the message of a session that has a window of its own.
+   * From the main window, with `sessionId`: text and chips for the message of a session that has a window of its own.
    */
   browserToMessage(item: BrowserMessageItem, sessionId?: string): void;
   /** In the window that shows a session: another window sent something to its message. */

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { handoffOf, parseHandoff, type BrowserHandoff } from '../components/webPreview/browserHandoff.ts';
 import { addElementToMessage, quoteInMessage } from './browserActions.ts';
 import { browserElsewhere, browserPopoutSession, useBrowserPopouts } from './popoutsStore.ts';
-import { useDrafts } from './draftsStore.ts';
+import { fillBox } from './fillBox.ts';
 import { followOwner } from './followOwner.ts';
 import { moveSessionState, useSessionIdChanged } from './sessionMoved.ts';
 import { useWebPreview } from './webPreviewStore.ts';
@@ -40,9 +40,9 @@ export function useBrowserPopoutsSync(): void {
         const handoff = parseHandoff(tabs, sessionId);
         if (handoff) useWebPreview.getState().adopt(sessionId, handoff, show);
       }),
-      // A quote or an element from the browser window, or text from a canvas in the main window, for the session's message here.
+      // A quote or an element from the browser window, or text and chips from the main window, for the session's message here.
       bridge.onBrowserMessage((sessionId, item) => {
-        if (item.kind === 'text') useDrafts.getState().requestQuote(sessionId, item.text, { plain: true });
+        if (item.kind === 'text') fillBox(sessionId, item, item.soft);
         else if (item.kind === 'quote') quoteInMessage({ owner: sessionId }, item.text, item.url);
         else addElementToMessage({ owner: sessionId }, item.element);
       }),
