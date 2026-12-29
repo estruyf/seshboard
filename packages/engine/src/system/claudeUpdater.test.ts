@@ -111,7 +111,8 @@ describe.skipIf(process.platform === 'win32')('ClaudeUpdater', () => {
     expect(await newer).toBe(true);
     lookups[0]!({ path: '/old/claude', version: '1.0.0' });
     await older;
-    expect(instance.state).toMatchObject({ path: '/new/claude', installedVersion: '2.2.0' });
+    // Nothing was checked yet: the first check waits for its own time.
+    expect(instance.state).toMatchObject({ status: 'idle', path: '/new/claude', installedVersion: '2.2.0' });
   });
 
   it('keeps what an update installed when a lookup from before it finishes later', async () => {
