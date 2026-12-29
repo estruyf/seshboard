@@ -929,7 +929,7 @@ export class ProviderHosts {
       if (!steer && this.current(host)) {
         host.inTurn = false;
         // `unsent` shows Try again: the message never reached the provider. Up next waits for you, or for the usage limit.
-        const holds = host.queue.length > 0 && !this.deps.limits?.of(host.info.profileId);
+        const holds = host.queue.length > 0 && !host.info.queueHold && !this.deps.limits?.of(host.info.profileId);
         this.update(host, { state: 'error', error: (error as Error).message, unsent: 1, ...(holds ? { queueHold: 'error' as const } : {}) });
       }
       throw await this.failed(host.adapter, error);

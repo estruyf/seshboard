@@ -912,9 +912,10 @@ describe('ProviderHosts Up next', () => {
     });
 
     it.each([
-      ['waits for you', false, 'error'],
-      ['waits for the usage limit', true, null],
-    ])('%s after a Send now that failed when nothing ran', async (_, atLimit, queueHold) => {
+      ['waits for you after a Send now', false, 'now', 'error'],
+      ['waits for the usage limit after a Send now', true, 'now', null],
+      ['still waits because of your Stop after a message', false, 'queue', 'stopped'],
+    ] as const)('%s that failed when nothing ran', async (_, atLimit, mode, queueHold) => {
       let limited = false;
       const { hosts, session, last, turn, events } = setup([], { limits: { of: (profileId) => (limited ? { profileId, kind: null, resetsAt: null, since: 0, message: null, sessionIds: [] } : null), hit: () => {}, ok: () => {} } });
       await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
@@ -926,7 +927,7 @@ describe('ProviderHosts Up next', () => {
       session.send = async () => {
         throw new Error('refused');
       };
-      await expect(send(hosts, 'urgent', 'now')).rejects.toThrow('refused');
+      await expect(send(hosts, 'urgent', mode)).rejects.toThrow('refused');
       expect(last()).toMatchObject({ state: 'error', unsent: 1, queueHold });
       expect(last().queue.map((q) => q.text)).toEqual(['waits']);
     });
