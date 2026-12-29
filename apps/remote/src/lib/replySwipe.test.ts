@@ -8,9 +8,10 @@ function message({ busy = false, selecting = () => false }: { busy?: boolean; se
   let replies = 0;
   const off = followReplySwipe(el, { busy: () => busy, selecting, onDrag: (dx) => dragged.push(dx), onReply: () => replies++ });
   /** Whether the browser may still scroll with it. */
-  const send = (type: string, points: [number, number][], { at = 0, cancelable = true } = {}) => {
+  const send = (type: string, points: [number, number][], { at = 0, cancelable = true, target }: { at?: number; cancelable?: boolean; /** What the finger is on, when it is not the message itself. */ target?: EventTarget } = {}) => {
     const event = new Event(type, { cancelable });
     Object.defineProperty(event, 'timeStamp', { value: 1_000 + at });
+    if (target) Object.defineProperty(event, 'target', { value: target });
     Object.assign(event, { touches: points.map(([clientX, clientY], identifier) => ({ clientX, clientY, identifier })) });
     return el.dispatchEvent(event);
   };
@@ -127,11 +128,7 @@ describe('a swipe on a message to reply', () => {
     const { addEventListener, removeEventListener } = picture;
     picture.addEventListener = (type, listener) => (heard.add(listener), addEventListener.call(picture, type, listener));
     picture.removeEventListener = (type, listener) => (heard.delete(listener), removeEventListener.call(picture, type, listener));
-    const down = () => {
-      const event = Object.assign(new Event('touchstart'), { touches: [{ clientX: 100, clientY: 300, identifier: 0 }] });
-      Object.defineProperty(event, 'target', { value: picture });
-      m.el.dispatchEvent(event);
-    };
+    const down = () => m.send('touchstart', [[100, 300]], { target: picture });
     return { ...m, down, listeners: () => heard.size, lift: (type = 'touchend') => picture.dispatchEvent(Object.assign(new Event(type), { touches: [] })) };
   }
 
