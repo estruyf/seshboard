@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_TABS, ownerTabs } from '../components/webPreview/browserTabs.ts';
+import { useCanvasPanels } from './canvasPanelStore.ts';
+import { useCanvasView } from './canvasViewStore.ts';
 import { useDiffComments } from './diffCommentsStore.ts';
 import { panelDraft, usePanelDrafts } from './panelDraftsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
@@ -44,6 +46,27 @@ describe('a session that goes on under another id', () => {
     expect(urls('s2')).toEqual(['http://localhost:3000/']);
     expect(web().panels.has('s2')).toBe(false);
     expect(Object.entries(useDiffComments.getState().comments).map(([id, list]) => [id, list.map((c) => c.body)])).toEqual([['s2', ['why?']]]);
+  });
+
+  it('keeps its canvases open in the side panel, on the same projects', () => {
+    useCanvasPanels.setState({ open: new Map(), folders: new Map(), projects: new Map() });
+    useCanvasPanels.getState().setOpen('s1', 'board', true, '/work');
+    useCanvasPanels.getState().setProject('s1', 'board', '/other');
+    useCanvasPanels.getState().setOpen('s10', 'board', true, '/ten');
+    useCanvasPanels.getState().setProject('s10', 'board', '/else');
+    moveSessionState('s1', 's2');
+    const { open, folders, projects } = useCanvasPanels.getState();
+    expect([[...open], [...folders], [...projects]]).toEqual([
+      [['s2', ['board']], ['s10', ['board']]],
+      [['s2', '/work'], ['s10', '/ten']],
+      [['s2\nboard', '/other'], ['s10\nboard', '/else']],
+    ]);
+  });
+
+  it('stays beside the canvas that shows it, and leaves the other canvases', () => {
+    useCanvasView.setState({ chat: new Map([['~a\n/work', 's1'], ['~b\n/work', 's3']]) });
+    moveSessionState('s1', 's2');
+    expect([...useCanvasView.getState().chat.values()]).toEqual(['s2', 's3']);
   });
 
   it('keeps what you typed in its panels', () => {

@@ -611,6 +611,11 @@ export interface Engine {
    */
   smokeLive(live: { sessionId: string; messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string; /** Claude Code's flag on a compaction's summary. */ isCompactSummary?: boolean }> }): void;
   /**
+   * With `stubQueueStarts` only: tells the windows that a session went on under another id, as /clear does, with a
+   * stand-in running under it that has no transcript yet (`closed`: that one ends). What the engine keeps for a session stays.
+   */
+  smokeCleared(call: { from: string; to: string; cwd: string; closed?: boolean }): void;
+  /**
    * With `stubQueueStarts` only: a companion named `name`, made now (or removed with `remove`), that started `jobs`, such
    * as sessions on a paired computer (`remote:<computer>:<session>`), without starting anything, so a step can open
    * their threads.
@@ -1807,6 +1812,12 @@ export function createEngine(options: EngineOptions): Engine {
       // What a terminal reports back to, and what Restart looks up, is the new id's.
       for (const [id, report] of runReports) if (report.sessionId === from) runReports.set(id, { ...report, sessionId: to });
       for (const [id, run] of actionRuns) if (run.sessionId === from) actionRuns.set(id, { ...run, sessionId: to });
+      // The canvases in its side panel stay on the projects you picked, for its agent too.
+      for (const [key, project] of canvasSessionProjects) {
+        if (!key.startsWith(`${from}\n`)) continue;
+        canvasSessionProjects.delete(key);
+        canvasSessionProjects.set(to + key.slice(from.length), project);
+      }
       orchestrator.sessionIdChanged(from, to);
       companions.sessionIdChanged(from, to);
       if (moved) runner?.sessionMoved(from, to, runIds);
@@ -8409,6 +8420,12 @@ export function createEngine(options: EngineOptions): Engine {
     smokeLive: ({ sessionId, messages }) => {
       if (!options.stubQueueStarts) return;
       transcripts.pushLive(sessionId, messages.map((m) => ({ type: m.type, uuid: m.uuid, parent_tool_use_id: null, timestamp: m.timestamp, ...(m.isCompactSummary ? { isCompactSummary: true } : {}), message: m.type === 'user' ? { role: 'user', content: m.content } : { role: 'assistant', model: 'claude-sonnet-4-5', content: m.content } })), true);
+    },
+    smokeCleared: ({ from, to, cwd, closed }) => {
+      if (!options.stubQueueStarts) return;
+      smokeHosts.delete(from);
+      if (!closed) broadcast('session.idChanged', { from, to });
+      standInHost({ sessionId: to, cwd, state: closed ? 'closed' : 'idle' });
     },
     smokeCompanionJobs: async ({ name, remove, jobs = [] }) => {
       if (!options.stubQueueStarts) return;
