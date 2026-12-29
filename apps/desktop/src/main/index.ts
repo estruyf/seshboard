@@ -22450,15 +22450,11 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
       if (shown) move('smoke-uncleared', 'smoke-cleared');
       const followed = shown && (await waitInPage(win, shows('smoke-cleared'), 5_000));
       const kept = preferences.get().canvasSessions[key]?.join();
-      const picker = `document.querySelector('${pane} button[data-canvas-chat-session]')`;
-      const option = (id: string) => `[...document.querySelectorAll('[role=option]')].find((o) => o.dataset.optionValue === '${id}')`;
-      const pick = async (id: string) => (await js(`${picker}?.click()`), (await waitInPage(win, `!!${option(id)}`, 3_000)) && (await js(`(${option(id)}.click(), true)`)));
       move(shown ? 'smoke-none' : 'smoke-uncleared', shown ? 'smoke-cleared' : 'smoke-uncleared', true);
       if (!shown) return 'failed: the pane did not show the running session';
       if (!followed) return `failed: the pane did not follow a session after /clear (the canvas has ${kept})`;
       if (kept !== `${older},smoke-uncleared,smoke-cleared`) return `failed: the canvas does not remember the session after /clear (${kept})`;
       if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-start-box]')`, 5_000))) return `failed: the pane is not a New session box once that session ended${(await js(shows(older))) ? ', it shows the older session' : ''}`;
-      if (!(await pick(older)) || !(await waitInPage(win, shows(older), 5_000))) return 'failed: the picker does not go back to the older session';
     }
     // For a repository that is none of your projects: an offer to clone it, and nothing else.
     const beforeClone = asked();

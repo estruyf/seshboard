@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canvasChangeLine, canvasChat, canvasFirstMessage, canvasLine, canvasSessions, composeRoute, panelProjects, pickedProject, pickerProjects, resolvedScope, viewPageKey, withCanvasSession, chatWidthForKey, clampChatWidth } from './canvasView.ts';
+import { canvasChangeLine, canvasChat, canvasFirstMessage, canvasLine, canvasSessions, composeRoute, panelProjects, pickedProject, pickerProjects, resolvedScope, unlistedSession, viewPageKey, withCanvasSession, chatWidthForKey, clampChatWidth } from './canvasView.ts';
 
 const added = [
   { root: '/blog', name: 'Blog' },
@@ -78,7 +78,7 @@ describe('canvasChat', () => {
   });
 
   it('shows and offers the session /clear went on as before it has a message, also before the canvas’s list has it', () => {
-    const running = (id: string) => (id === 'a2' ? ('running' as const) : null);
+    const running = (id: string) => (id === 'a2' ? ('here' as const) : null);
     expect(canvasChat(['a', 'b'], 'a2', rows(['a', 'b']), running).shown).toBe('a2');
     expect(canvasChat(['a', 'a2', 'b'], 'a2', rows(['a', 'b']), running).listed.map((s) => s.id)).toEqual(['b', 'a2', 'a']);
   });
@@ -87,6 +87,10 @@ describe('canvasChat', () => {
     for (const state of ['starting', 'ended'] as const) for (const picked of ['a2', undefined]) expect(canvasChat(['a', 'a2'], picked, rows(['a']), (id) => (id === 'a2' ? state : null))).toEqual({ listed: [{ id: 'a', title: 'a' }], shown: 'new' });
     // The older one, once you pick it.
     expect(canvasChat(['a', 'a2'], 'a', rows(['a']), () => 'ended').shown).toBe('a');
+  });
+
+  it('shows one that failed to start, with its error, once your message is back in its box', () => {
+    expect([unlistedSession(true, 'error'), unlistedSession(false, 'error'), unlistedSession(false, 'idle'), unlistedSession(false, 'closed'), unlistedSession(false, undefined)]).toEqual(['starting', 'here', 'here', 'ended', null]);
   });
 });
 

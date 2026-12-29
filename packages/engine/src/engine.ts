@@ -1797,6 +1797,12 @@ export function createEngine(options: EngineOptions): Engine {
       // What a terminal reports back to, and what Restart looks up, is the new id's.
       for (const [id, report] of runReports) if (report.sessionId === from) runReports.set(id, { ...report, sessionId: to });
       for (const [id, run] of actionRuns) if (run.sessionId === from) actionRuns.set(id, { ...run, sessionId: to });
+      // The canvases in its side panel stay on the projects you picked, for its agent too.
+      for (const [key, project] of canvasSessionProjects) {
+        if (!key.startsWith(`${from}\n`)) continue;
+        canvasSessionProjects.delete(key);
+        canvasSessionProjects.set(to + key.slice(from.length), project);
+      }
       orchestrator.sessionIdChanged(from, to);
       companions.sessionIdChanged(from, to);
       if (moved) runner?.sessionMoved(from, to, runIds);

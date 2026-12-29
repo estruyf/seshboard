@@ -54,7 +54,6 @@ export const useCanvasPanels = create<CanvasPanels>()((set) => ({
     }),
   moveSession: (from, to) =>
     set((s) => {
-      if (!s.open.has(from)) return s;
       const move = <T>(map: ReadonlyMap<string, T>) => new Map([...map].map(([id, value]) => [id === from ? to : id, value]));
       const prefix = canvasProjectKey(from, '');
       return { open: move(s.open), folders: move(s.folders), projects: new Map([...s.projects].map(([key, project]) => [key.startsWith(prefix) ? canvasProjectKey(to, key.slice(prefix.length)) : key, project])) };
