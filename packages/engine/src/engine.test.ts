@@ -3386,6 +3386,10 @@ describe('a session whose folder was removed', () => {
     const find = async (folder: string) => (await client.call('files.resolve', { cwd: worktree, paths: ['only-there.md'], near: { files: [], folders: [folder] } })).paths;
     expect(await find(other)).toEqual([join(other, 'only-there.md')]);
     expect(await find(repo)).toEqual([null]);
+    const second = join(repo, '.claude', 'worktrees', 'second');
+    await git(repo, ['worktree', 'add', '-q', '-b', 'second', second]);
+    writeFileSync(join(second, 'only-there.md'), 'x');
+    expect(await find(second)).toEqual([null]);
     // A session in a subfolder: the rest of its own checkout counts, in a worktree and in the main one.
     for (const checkout of [worktree, repo]) {
       for (const folder of ['app', 'lib']) mkdirSync(join(checkout, folder));
