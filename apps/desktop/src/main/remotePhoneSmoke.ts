@@ -616,7 +616,8 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     // By a swipe to the right on your message this time, slanted as a thumb makes it: the list stays put under it.
     const message = `${view}.querySelector('[data-remote-item="${root}"] [data-swipe-reply]')`;
     if (!(await js(`!!${message}`))) return 'your message in Detailed takes no swipe';
-    const list = `(() => { let el = ${message}; while (getComputedStyle(el).overflowY !== 'auto') el = el.parentElement; return [el.scrollTop, el.scrollWidth - el.clientWidth].join(); })()`;
+    const scroller = `(() => { let el = ${message}; while (getComputedStyle(el).overflowY !== 'auto') el = el.parentElement; return el; })()`;
+    const list = `((el) => [el.scrollTop, el.scrollWidth - el.clientWidth].join())(${scroller})`;
     const touch = await touchOn(win);
     // A finger's window has the phone's larger type: what is on screen moves first.
     await waitInPage(win, "matchMedia('(pointer: coarse)').matches", 2_000);
@@ -627,13 +628,23 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js(`new Promise((resolve) => { setTimeout(resolve, 2200); const end = performance.now() + 2000; let last = ''; let still = 0; const tick = () => { const now = ${list}; still = now === last ? still + 1 : 0; last = now; if (still >= 10 || performance.now() > end) resolve(now); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })`);
     // Where it is as the finger comes down: until then the list may still go to its end, from there on it stays put.
     await js(`addEventListener('touchstart', () => { window.sbListTouched = ${list}; }, { once: true, capture: true })`);
+    let ready = false;
     let during: unknown = null;
     try {
-      await touch.swipe(message, 90, { dy: 35, held: async () => void ((await waitInPage(win, `${message}.dataset.swipeReply === 'ready'`, 1_000)) && (during = await js(list))) });
+      await touch.swipe(message, 90, {
+        dy: 35,
+        held: async () => {
+          ready = await waitInPage(win, `${message}.dataset.swipeReply === 'ready'`, 1_000);
+          // The conversation gets longer under the finger: the list follows that only once the finger lifts. Its size is seen
+          // after a frame, and what that scrolls is there a frame later.
+          if (ready) during = await js(`new Promise((resolve) => { const rows = ${scroller}.firstElementChild.firstElementChild.lastElementChild; rows.style.paddingBottom = '40px'; requestAnimationFrame(() => requestAnimationFrame(() => { const now = ${list}; rows.style.removeProperty('padding-bottom'); resolve(now); })); })`);
+        },
+      });
     } finally {
       await touch.off();
     }
-    const before = await js('window.sbListTouched');
+    const before = await js('(() => { const at = window.sbListTouched; delete window.sbListTouched; return at; })()');
+    if (!ready) return 'a slanted swipe on your message in Detailed never got as far as a reply';
     if (during !== before || !String(before).endsWith(',0')) return `the list in Detailed moved with a swiped message (${JSON.stringify({ before, during })})`;
     if (!(await waitInPage(win, `!!${thread}`, 3_000))) return 'a slanted swipe on your message did not open its thread';
     const ask = `${thread}?.querySelector('[data-remote-question="demo-question-1"]')`;

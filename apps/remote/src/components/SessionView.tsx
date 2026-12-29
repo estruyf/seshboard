@@ -1215,8 +1215,8 @@ function Transcript({
       height = el.clientHeight;
       settle(resized && atEnd.current);
     };
-    finger.current = stillUnderFinger(el, () => {
-      keepEnd();
+    finger.current = stillUnderFinger(el, () => atEnd.current, (follows) => {
+      if (follows) settle(true);
       resize();
     });
     const observer = new ResizeObserver(resize);
@@ -1288,7 +1288,7 @@ function Transcript({
           ref={scroller}
           onScroll={(event) => {
             const el = event.currentTarget;
-            atEnd.current = isAtEnd(el);
+            atEnd.current = finger.current?.atEnd() ?? isAtEnd(el);
             leftAt.current = el.scrollTop;
             setAway(!atEnd.current);
             if (atEnd.current) setMissed(false);
