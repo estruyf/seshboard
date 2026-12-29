@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Effort, ProfileDefaults, ProjectDefaults, ProjectInfo } from '@seshboard/protocol/client';
 import { addedProjects, knownFolders, moveRoot } from '../../state/projectList.ts';
-import { carriedPicks, globalChoices, globalMode, INITIAL_CHOICES, layeredDefaults, linkPermissionMode, linkStartingChoices, newSessionChoices, providerStart, readGlobals, readLastMode, sameDefaults, startingChoices, startingMode, toProjectDefaults } from './choices.ts';
+import { carriedPicks, globalChoices, globalMode, INITIAL_CHOICES, layeredDefaults, linkPermissionMode, linkStartingChoices, losesModel, newSessionChoices, providerStart, readGlobals, readLastMode, sameDefaults, startingChoices, startingMode, toProjectDefaults } from './choices.ts';
 
 const unset: ProjectDefaults = { model: null, effort: null, permissionMode: null, workspace: null, baseRef: null, branch: null, defaultBranch: null };
 
@@ -67,6 +67,14 @@ describe('new session choices', () => {
     expect(toProjectDefaults(choices, { defaultBranch: 'dev' }).defaultBranch).toBe('dev');
     expect(toProjectDefaults(choices, { defaultBranch: null, fallbackModel: 'sonnet' }).fallbackModel).toBe('sonnet');
     expect(toProjectDefaults(choices, { defaultBranch: null, globalFallbackModel: true }).globalFallbackModel).toBe(true);
+    // Another provider's model it can't show yet stays, until you pick one yourself.
+    expect(losesModel(null, { model: 'gpt-5' }, [])).toBe(true);
+    expect(losesModel(null, { model: 'gpt-5' }, [{ value: 'gpt-5' }])).toBe(false);
+    expect([losesModel('', { model: 'gpt-5' }, []), losesModel(null, { model: null }, [])]).toEqual([false, false]);
+    // On the global model and effort, past the profile's: still so after a save, until one is picked.
+    const global = { defaultBranch: null, globalModel: true, globalEffort: true };
+    expect(toProjectDefaults({ ...choices, model: '', effort: '' }, global)).toMatchObject({ model: null, globalModel: true, effort: null, globalEffort: true });
+    expect(Object.keys(toProjectDefaults({ ...choices, model: 'opus', effort: 'high' }, global)).filter((key) => key.startsWith('global'))).toEqual([]);
     expect(sameDefaults(toProjectDefaults(choices), toProjectDefaults(choices))).toBe(true);
     expect(sameDefaults(unset, toProjectDefaults(choices))).toBe(false);
   });

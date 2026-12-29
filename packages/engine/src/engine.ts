@@ -6198,7 +6198,7 @@ export function createEngine(options: EngineOptions): Engine {
       const canvasesOff = namedOff ?? saved.canvasesOff ?? [];
       // And for its place in the worktree clean-up: only the project's own switch names it.
       const keepWorktrees = namedKeep ?? saved.keepWorktrees ?? false;
-      // And for the browser's sites: only their own lists, a card's Always allow and Access name them. An empty list clears them.
+      // And for the browser's sites: the project's settings name them, Save as project default doesn't. An empty list clears them.
       const browserSites = namedSites ?? saved.browserSites;
       const browserScriptSites = namedScriptSites ?? saved.browserScriptSites;
       projects.setDefaults(root, { ...rest, ...(browserSites ? { browserSites } : {}), ...(browserScriptSites ? { browserScriptSites } : {}), ...(keepWorktrees ? { keepWorktrees } : {}), ...(instructions ? { orchestratorInstructions: instructions } : {}), ...(planInstructions ? { planModeInstructions: planInstructions } : {}), ...(toolSet === 'sessions' ? { sessionTools: 'sessions' as const } : {}), ...(canvasesOff.length ? { canvasesOff } : {}) });
