@@ -195,7 +195,7 @@ class PreviewPage {
   private restart: ReturnType<typeof setTimeout> | undefined;
 
   /** The address the page is on now, which the tab's own may not have caught up with yet. */
-  private pageUrl(): string | null {
+  pageUrl(): string | null {
     try {
       return this.element.getURL() || null;
     } catch {
@@ -207,7 +207,7 @@ class PreviewPage {
     return useWebPreview.getState().tabs.find((t) => t.id === this.sessionId);
   }
 
-  private mainFrameLoading(): boolean {
+  mainFrameLoading(): boolean {
     try {
       return this.element.isLoadingMainFrame();
     } catch {
@@ -438,6 +438,9 @@ export function keepPagesForMove(owner: string): void {
   const tabs = new Set(useWebPreview.getState().tabs.filter((t) => t.owner === owner).map((t) => t.id));
   const kept = [...pages].flatMap(([tabId, page]) => {
     const contentsId = tabs.has(tabId) ? page.contentsId() : null;
+    // The tab goes with the address its page is on: main gives a page back only at its own address (`NOTE_MS`).
+    const url = contentsId === null || page.mainFrameLoading() ? null : page.pageUrl();
+    if (url) useWebPreview.getState().shown(tabId, url);
     return contentsId === null ? [] : [{ tabId, contentsId }];
   });
   if (kept.length) window.seshboard?.keepBrowserPages(kept);

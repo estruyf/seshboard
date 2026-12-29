@@ -34,7 +34,8 @@ let movingBack = false;
 export function moveBrowserBack(): void {
   movingBack = true;
   if (browserPopoutSession) keepPagesForMove(browserPopoutSession);
-  window.seshboard?.popInBrowser();
+  // After the report of an address that changed just now (`send`, a microtask too), or main hands back the old one.
+  queueMicrotask(() => window.seshboard?.popInBrowser());
 }
 
 /**
@@ -105,7 +106,7 @@ export function useBrowserWindowTabs(sessionId: string): void {
       queueMicrotask(send);
     });
     send();
-    // However it closes (its close button, the system's, Move back), its pages go with it: main keeps what they hold first.
+    // However it closes (its close button, the system's, Move back), or when it reloads, its pages go with it: main keeps what they hold first.
     const leaving = () => void (movingBack || keepPagesForMove(owner.current));
     window.addEventListener('beforeunload', leaving);
     const offUrl = bridge.onBrowserOpenUrl((url) => useWebPreview.getState().open(owner.current, url));

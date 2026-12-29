@@ -1,6 +1,6 @@
 import type { NavigationEntry } from 'electron';
 
-/** What a tab's page holds as it leaves its window: its back and forward list, each with its scroll position and what was typed (never passwords). */
+/** What a tab's page holds as it leaves its window: its back and forward list, each with its scroll position and what was typed. No password fields, but a page a form was sent to holds what was sent. */
 export interface KeptPage {
   /** The session (cookies and storage) it ran in: it never comes back in another. */
   session: object;
@@ -8,8 +8,9 @@ export interface KeptPage {
   index: number;
 }
 
-/** How many tabs are kept at once. The oldest goes first: a tab closed before its page came back would stay for good. */
+/** How many tabs are kept at once, the newest, and for how long: a tab closed before its page came back never takes its own. */
 export const MAX_KEPT_PAGES = 40;
+export const KEPT_MS = 60 * 60_000;
 
 /**
  * The pages of a browser on its way to another window, by tab id. Electron can't move a `<webview>`'s page between
@@ -23,6 +24,7 @@ export class KeptPages {
     if (!page.entries[page.index]) return;
     this.pages.delete(tabId);
     this.pages.set(tabId, page);
+    setTimeout(() => this.pages.get(tabId) === page && this.pages.delete(tabId), KEPT_MS).unref();
     if (this.pages.size > MAX_KEPT_PAGES) this.pages.delete(this.pages.keys().next().value!);
   }
 

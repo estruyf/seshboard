@@ -1,6 +1,7 @@
 /*
  * The DevTools connection of the browser's pages (docs/browser.md): Electron gives each page one, and three things here
- * use it at the same time: `network`, a screenshot of a hidden page, and someone who watches from another computer. The
+ * use it at the same time: `network`, a screenshot of a hidden page, and someone who watches from another computer. A
+ * page that comes back from another window uses it too, while it loads (`restorePage`). The
  * first to take it attaches, the last to give it back detaches. One attached by anything else is left alone.
  */
 
@@ -40,3 +41,6 @@ export class PageDebuggers {
     };
   }
 }
+
+/** The app's own. */
+export const pageDebuggers = new PageDebuggers();
