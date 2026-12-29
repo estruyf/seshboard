@@ -569,14 +569,12 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         holding = held;
         try {
           const resumed = await connection.request('session/resume', { sessionId, cwd: config.cwd, mcpServers: servers });
-          if (closed) {
-            // Closed meanwhile, when there was nothing to close yet.
-            await connection.request('session/close', { sessionId }).catch(() => {});
-            throw new Error(CLOSED);
-          }
+          // Closed meanwhile. Not closed in agy too: the session can be open again under the same id by now.
+          if (closed) throw new Error(CLOSED);
           sessionOptions = obj(resumed).configOptions ?? sessionOptions;
           loaded = true;
           await applyMode().catch(() => {});
+          if (!loaded && !closed) throw new Error(CRASHED);
         } catch (error) {
           held();
           holding = null;
@@ -593,6 +591,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       let ending: Promise<void> = Promise.resolve();
       /** How often Stop was pressed: a message that still waits to go out is stopped too. */
       let stops = 0;
+      /** The message on its way out: the next one waits for it, so they arrive in order. */
+      let sending: Promise<unknown> = Promise.resolve();
 
       /** One prompt to the end of its turn: the session goes idle when the last prompt under way is answered. */
       const prompt = (blocks: AcpContentBlock[]) => {
@@ -650,25 +650,31 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           );
       };
 
+      /** Sends one message. `stopped`: how often Stop was pressed when it was sent. */
+      const deliver = async (text: string, attachments: readonly ImageAttachment[], stopped: number) => {
+        // The turn before ends first, with its own checks: they must not stop this one.
+        await guard.settled();
+        await ending;
+        if (closed) throw new Error(CLOSED);
+        await ensureLoaded();
+        if (closed) throw new Error(CLOSED);
+        const blocks = acpPrompt(text, attachments, config.cwd);
+        const n = live.prompted(blocks);
+        events.state('running');
+        // While a turn runs, Antigravity steers this one into it, and answers the one before at once.
+        prompt(blocks);
+        // Once the prompt is written, which waits for the connection first.
+        if (stops !== stopped) await connection.ready().then(() => connection.notify('session/cancel', { sessionId }), () => {});
+        return agyPromptId(sessionId, n);
+      };
+
       return {
         sessionId,
-        async send(text: string, attachments: readonly ImageAttachment[]) {
-          if (closed) throw new Error(CLOSED);
+        send(text: string, attachments: readonly ImageAttachment[]) {
           const stopped = stops;
-          // The turn before ends first, with its own checks: they must not stop this one.
-          await guard.settled();
-          await ending;
-          if (closed) throw new Error(CLOSED);
-          await ensureLoaded();
-          if (closed) throw new Error(CLOSED);
-          const blocks = acpPrompt(text, attachments, config.cwd);
-          const n = live.prompted(blocks);
-          events.state('running');
-          // While a turn runs, Antigravity steers this one into it, and answers the one before at once.
-          prompt(blocks);
-          // Once the prompt is written, which waits for the connection first.
-          if (stops !== stopped) void connection.ready().then(() => connection.notify('session/cancel', { sessionId }), () => {});
-          return agyPromptId(sessionId, n);
+          const sent = sending.then(() => deliver(text, attachments, stopped));
+          sending = sent.catch(() => {});
+          return sent;
         },
         async setMode(next: PermissionMode) {
           mode = next;

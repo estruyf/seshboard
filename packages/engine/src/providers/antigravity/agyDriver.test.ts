@@ -350,7 +350,7 @@ describe('agyDriver', () => {
     expect(fake.requests.map((q) => q.method)).toContain('session/resume');
   });
 
-  it('resumes a crashed session once for a message and a model change, and closes it when it was closed meanwhile', async () => {
+  it('resumes a crashed session once for a message and a model change, and sends nothing when it was closed meanwhile', async () => {
     const resumes: Array<(value: unknown) => void> = [];
     const { fake, driver, prompts } = fakeAgy({ 'session/resume': () => new Promise((resolve) => resumes.push(resolve)) });
     const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
@@ -370,7 +370,67 @@ describe('agyDriver', () => {
     resumes[1]!({});
     await late;
     expect(prompts).toHaveLength(1);
-    expect(fake.sent.at(-1)).toBe('session/close');
+    // Its id can be open again by now: a close here would hit that one.
+    expect(fake.sent.at(-1)).toBe('session/resume');
+  });
+
+  it('sends messages in order while it resumes, and Stop only reaches the ones from before it', async () => {
+    let modeSet = () => {};
+    let crashed = false;
+    const { fake, driver, prompts } = fakeAgy({ 'session/resume': {}, 'session/set_mode': () => (crashed ? new Promise((resolve) => (modeSet = () => resolve({}))) : {}) });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'acceptEdits' }, recorder().events);
+    crashed = true;
+    fake.exit();
+    const first = session.send('First', []);
+    await tick();
+    await session.interrupt();
+    const second = session.send('Second', [], true);
+    await tick();
+    modeSet();
+    await Promise.all([first, second]);
+    await tick();
+    expect(prompts.map((p) => JSON.stringify(p.params.prompt).match(/First|Second/)?.[0])).toEqual(['First', 'Second']);
+    expect(fake.sent.slice(-3)).toEqual(['session/prompt', 'session/cancel', 'session/prompt']);
+  });
+
+  it('lets go of the process when a resume fails, and when the resumed session is closed', async () => {
+    let fails = true;
+    const { fake, driver, prompts } = fakeAgy({
+      'session/resume': () => {
+        if (fails) throw new Error('no such session');
+        return {};
+      },
+    });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    fake.exit();
+    const before = fake.holds();
+    await expect(session.send('Again', [])).rejects.toThrow('no such session');
+    expect(fake.holds()).toBe(before);
+    fails = false;
+    await session.send('Again', []);
+    expect(prompts).toHaveLength(1);
+    expect(fake.holds()).toBe(before + 1);
+    await session.close();
+    expect(fake.holds()).toBe(before);
+  });
+
+  it('says it stopped when Antigravity crashes while the session is resumed, and sends nothing', async () => {
+    let crash = false;
+    const { fake, driver, prompts } = fakeAgy({
+      'session/resume': {},
+      'session/set_mode': () => {
+        if (crash) fake.exit();
+        return {};
+      },
+    });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'acceptEdits' }, recorder().events);
+    fake.exit();
+    crash = true;
+    await expect(session.send('Again', [])).rejects.toThrow(/^Antigravity stopped/);
+    expect(prompts).toEqual([]);
+    crash = false;
+    await session.send('Again', []);
+    expect(prompts).toHaveLength(1);
   });
 
   it('sends nothing when the session is closed while its mode is set again after a crash', async () => {
@@ -617,6 +677,7 @@ describe('agyDriver', () => {
       await checked();
       await next;
       expect(prompts).toHaveLength(1);
+      expect(fake.sent).not.toContain('session/resume');
       expect(r.states).toEqual(['running']);
       expect(fake.holds()).toBe(0);
     });
