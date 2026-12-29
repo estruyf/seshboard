@@ -661,15 +661,17 @@ describe('vibeProvider account', () => {
     }
   });
 
-  it('keeps the name and the numbers when Vibe cannot read the keyring: the key can be fine', async () => {
+  it.each([
+    "Can't read MISTRAL_API_KEY from the system keyring for mistral provider (locked). Unlock the system keyring or approve its prompt, or set the MISTRAL_API_KEY environment variable",
+    'Vibe app-server stopped: error while assigning worker',
+  ])('keeps the name and the numbers when the session does not start for another reason: the key can be fine (%s)', async (message) => {
     const home = mkdtempSync(join(tmpdir(), 'vibe-account-locked-'));
     let gate = () => Promise.resolve();
     const { provider } = answering(home, { account, identity }, () => gate());
     try {
       expect(await provider.driver!.status(true)).toMatchObject({ account: 'Ada Lovelace (Free)' });
-      const locked = "Can't read MISTRAL_API_KEY from the system keyring for mistral provider (locked). Unlock the system keyring or approve its prompt, or set the MISTRAL_API_KEY environment variable";
-      gate = () => Promise.reject(new Error(locked));
-      expect(await provider.driver!.planUsage!(true, 0)).toMatchObject({ usage: { limits: [{ percent: 12.5 }] }, error: locked });
+      gate = () => Promise.reject(new Error(message));
+      expect(await provider.driver!.planUsage!(true, 0)).toMatchObject({ usage: { limits: [{ percent: 12.5 }] }, error: message });
       expect(await provider.driver!.status(true)).toMatchObject({ account: 'Ada Lovelace (Free)', problem: null });
     } finally {
       await provider.dispose?.();
