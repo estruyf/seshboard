@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
-import { isLocalAbsolutePath, isSameOrInside, RpcError } from '@seshboard/protocol';
+import { isLocalAbsolutePath, isSameOrInside, RpcError, type NearPlaces } from '@seshboard/protocol';
 import { GIT_SETTINGS, gitProgram } from '../git/gitChanges.ts';
 
 /** The most files a folder's listing holds. */
@@ -164,24 +164,58 @@ export class FileIndex {
    * The files or folders that `paths` name, as absolute paths, or null where none exists. A path is
    * absolute, `~/…` or relative to `cwd`. Claude often names a file from deeper in the project
    * (`suggestions.ts`, `search/suggestions.ts`): a relative path that isn't under `cwd` is looked up
-   * in the folder's file list, and used when exactly one file ends with it.
+   * in the folder's file list, and used when exactly one file ends with it. One that isn't there either may be of
+   * another repository the session worked in: `near` says where that was. A folder in another checkout of
+   * the session's own repository (`otherCheckout`) doesn't count: it has a copy of nearly every path, also of one deleted here.
    */
-  async resolve(cwd: string | null, paths: string[], home = homedir()): Promise<Array<string | null>> {
+  async resolve(
+    cwd: string | null,
+    paths: string[],
+    { near, otherCheckout = () => false, home = homedir() }: { near?: NearPlaces; otherCheckout?: (folder: string) => boolean; home?: string } = {},
+  ): Promise<Array<string | null>> {
+    // Only a local path is looked at: on Windows, looking at `\\server\share\…` (which Claude may print, or a
+    // transcript may hold) connects to that server and sends it the user's Windows login.
+    const fullPath = (written: string): string | null => {
+      // Git Bash on Windows writes `C:\Users` as `/c/Users`.
+      const path = sep === '\\' ? written.replace(/^\/([a-z])(?:\/|$)/i, '$1:/') : written;
+      const homeRelative = path.startsWith('~/') || (sep === '\\' && path.startsWith('~\\'));
+      const full = path === '~' ? home : homeRelative ? join(home, path.slice(2)) : isAbsolute(path) ? normalize(path) : cwd ? resolve(cwd, path) : null;
+      return full && isLocalAbsolutePath(full, process.platform) ? full : null;
+    };
+    const fullPaths = (list: readonly string[] = []) => list.map(fullPath).filter((path) => path !== null);
+    const nearFiles = fullPaths(near?.files);
+    const nearFolders = fullPaths(near?.folders);
     return Promise.all(
       paths.map(async (path) => {
-        const homeRelative = path.startsWith('~/') || (sep === '\\' && path.startsWith('~\\'));
-        const direct = path === '~' ? home : homeRelative ? join(home, path.slice(2)) : isAbsolute(path) ? normalize(path) : cwd ? resolve(cwd, path) : null;
-        // Only a local path is looked at: on Windows, looking at `\\server\share\…` (which Claude may print, or a
-        // transcript may hold) connects to that server and sends it the user's Windows login.
-        if (direct && isLocalAbsolutePath(direct, process.platform) && (await exists(direct))) return direct;
-        if (!cwd || path.startsWith('.') || path.startsWith('~') || isAbsolute(path)) return null;
+        const direct = fullPath(path);
+        if (direct && (await exists(direct))) return direct;
+        if (path.startsWith('~') || isAbsolute(path)) return null;
         // The file list uses `/`; Claude may name a file with `\` on Windows.
-        const wanted = sep === '/' ? path : path.split(sep).join('/');
-        const matches = (await this.list(cwd)).filter((file) => file === wanted || file.endsWith(`/${wanted}`));
-        return matches.length === 1 ? join(cwd, matches[0]!) : null;
+        const wanted = withSlashes(path);
+        // `./a.ts` and `../a.ts` say which folder they mean.
+        if (wanted.split('/').some((part) => part === '.' || part === '..')) return null;
+        if (cwd) {
+          const matches = (await this.list(cwd)).filter((file) => file === wanted || file.endsWith(`/${wanted}`));
+          if (matches.length) return matches.length === 1 ? join(cwd, matches[0]!) : null;
+        }
+        // Two files that fit: no guess. One file written in two ways (a symlink, `Repo` and `repo` on a Mac) is one.
+        const opened = nearFiles.filter((file) => withSlashes(file).endsWith(`/${wanted}`));
+        const candidates = [...opened, ...nearFolders.map((folder) => join(folder, path))];
+        const real = await Promise.all(
+          candidates.map(async (file, i) => {
+            const found = await realpath(file).catch(() => null);
+            // Asked only for a folder that is there: the answer for one a command is still to make would be remembered.
+            return found && i >= opened.length && otherCheckout(nearFolders[i - opened.length]!) ? null : found;
+          }),
+        );
+        const there = real.filter((file) => file !== null);
+        return new Set(there).size === 1 ? candidates[real.indexOf(there[0]!)]! : null;
       }),
     );
   }
 }
+
+/** A path of this platform with `/`, as the file list has them. */
+const withSlashes = (path: string): string => (sep === '/' ? path : path.split(sep).join('/'));
 
 const exists = (path: string): Promise<boolean> => stat(path).then(() => true, () => false);
