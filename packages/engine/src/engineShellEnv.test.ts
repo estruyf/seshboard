@@ -76,12 +76,13 @@ describe.skipIf(process.platform === 'win32')('claude after a retry read the she
     const registry = createServer(() => {});
     await new Promise<void>((resolve) => registry.listen(0, '127.0.0.1', resolve));
     onTestFinished(() => (registry.closeAllConnections(), void registry.close()));
-    let answer: ShellEnv = { ...failed, env: { PATH: oldBin } };
-    const { client } = start(async () => answer, dataDir, { claudeBinary: undefined, claudeUpdates: { automatic: false, registryUrl: `http://127.0.0.1:${(registry.address() as AddressInfo).port}/` } });
     const asked = once(registry, 'request');
+    let reads = 0;
+    // The retry answers once the check waits for the registry.
+    const shellEnv = async () => (reads++ === 0 ? { ...failed, env: { PATH: oldBin } } : (await asked, { ...failed, env: { PATH: newBin }, resolved: true }));
+    const { client } = start(shellEnv, dataDir, { claudeBinary: undefined, claudeUpdates: { automatic: false, registryUrl: `http://127.0.0.1:${(registry.address() as AddressInfo).port}/` } });
     void client.call('claudeUpdate.check', {}).catch(() => {});
     await asked;
-    answer = { ...failed, env: { PATH: newBin }, resolved: true };
     // Before the registry's own time limit (15 s) ends the check.
     await vi.waitFor(async () => expect((await client.call('system.info', {})).claude?.version).toBe('9.9.9'), { timeout: 12_000, interval: 50 });
   }, 60_000);
@@ -89,19 +90,30 @@ describe.skipIf(process.platform === 'win32')('claude after a retry read the she
 
 it('drops what started before the shell answered a retry: the pre-warmed process and a CLI that was not found', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-shell-'));
-  let answer: ShellEnv = failed;
+  // Detecting looks in the home folder: not in the machine's own.
+  vi.stubEnv('HOME', dataDir);
+  vi.stubEnv('USERPROFILE', dataDir);
+  onTestFinished(() => void vi.unstubAllEnvs());
+  let answered = false;
+  let answer!: () => void;
+  const gate = new Promise<void>((resolve) => (answer = () => ((answered = true), resolve())));
+  let reads = 0;
+  // The retry waits until everything was made with the stand-in.
+  const shellEnv = async () => (reads++ === 0 ? failed : (await gate, { ...failed, resolved: true }));
   const warmClosed = vi.fn();
   const startup = vi.fn(async () => ({ query: () => { throw new Error('no session starts here'); }, close: warmClosed }));
-  const copilot = { binary: async () => (answer.resolved ? { path: '/fresh/bin/copilot', version: '1.0.90' } : null) };
-  const { client } = start(async () => answer, dataDir, { copilot, sdk: async () => ({ startup }) as unknown as SdkRuntime });
+  const copilot = { binary: async () => (answered ? { path: '/fresh/bin/copilot', version: '1.0.90' } : null), createClient: async () => { throw new Error('no runtime here'); } };
+  const copilotFound = async () => (await client.call('providers.detect', {})).providers.find((p) => p.id === 'copilot')?.installed;
+  const { client } = start(shellEnv, dataDir, { copilot, antigravity: { binary: async () => null }, sdk: async () => ({ startup }) as unknown as SdkRuntime });
   await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
   await client.call('session.prewarm', { cwd: dataDir });
   await vi.waitFor(() => expect(startup).toHaveBeenCalledTimes(1), { timeout: 20_000 });
   expect(warmClosed).not.toHaveBeenCalled();
-  answer = { ...failed, env: { PATH: '' }, resolved: true };
-  // A later retry than the first when this machine is slow.
+  expect(await copilotFound()).toBe(false);
+  answer();
   await vi.waitFor(() => expect(warmClosed).toHaveBeenCalledTimes(1), { timeout: 40_000 });
   await vi.waitFor(async () => expect((await client.call('providerUpdate.list', {})).updates).toMatchObject([{ provider: 'copilot', installedVersion: '1.0.90' }]), { timeout: 20_000 });
+  expect(await copilotFound()).toBe(true);
 }, 90_000);
 
 it('asks the shell nothing more once the engine closed', async () => {

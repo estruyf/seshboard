@@ -126,13 +126,19 @@ export class ToolUpdater<S extends reduce.UpdateState> {
   }
 
   /**
-   * The environment the CLI is found with changed, so another install can be the first on PATH now. False when a check
-   * or an update is running: it is looked at again right after that one.
+   * The environment the CLI is found with changed, so another install can be the first on PATH now. What a check said
+   * was about the old one, so it is done again (and Update waits for it). False when a check or an update is running:
+   * the CLI is looked at again right after that one.
    */
   async environmentChanged(): Promise<boolean> {
-    if (!reduce.isBusy(this.current)) return this.refresh();
-    this.checkAgain = true;
-    return false;
+    const { status, enabled } = this.current;
+    if (reduce.isBusy(this.current)) {
+      this.checkAgain = true;
+      return false;
+    }
+    if (status === 'idle' || status === 'off' || (status === 'missing' && !enabled)) return this.refresh();
+    await this.check();
+    return true;
   }
 
   /** Looks at the installed CLI again and asks for the newest version. Failures end up in the state. */

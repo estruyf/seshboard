@@ -980,9 +980,11 @@ export function createEngine(options: EngineOptions): Engine {
   let detected: Promise<ProviderDetection[]> | null = null;
   const detectProviders = (refresh: boolean) => {
     if (refresh || !detected) {
-      detected = Promise.all(providerCatalog(providerOptions).map((info) => detectProvider(info, providerOptions)));
+      const asked = (detected = Promise.all(providerCatalog(providerOptions).map((info) => detectProvider(info, providerOptions))));
       // A failure is not kept: the next ask tries again.
-      detected.catch(() => (detected = null));
+      asked.catch(() => {
+        if (detected === asked) detected = null;
+      });
     }
     return detected;
   };

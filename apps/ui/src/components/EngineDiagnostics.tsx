@@ -53,6 +53,12 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 const Mono = ({ children }: { children: ReactNode }) => <span className="font-mono text-ui">{children}</span>;
 
+/** Where the shell environment comes from, before the shell's path. */
+const shellText = ({ cached, resolved }: { cached: boolean; resolved: boolean }) => {
+  if (cached) return resolved ? 'Using the PATH from last time, still reading' : 'Using the PATH from last time, no answer from';
+  return resolved ? 'Loaded from' : 'Fell back to app environment for';
+};
+
 /** A path with a button that opens it in Finder: a folder opens, a file is selected in its folder. */
 function PathValue({ path, label, onOpen, disabled, hook }: { path: string; label: string; onOpen: (path: string) => void; disabled: boolean; hook: string }) {
   return (
@@ -168,8 +174,10 @@ export function EngineDiagnostics() {
           {info ? (
             <span className="flex items-center gap-2">
               <Dot tone={info.shell.resolved ? 'ok' : 'warn'} />
-              {info.shell.cached ? `Using the PATH from last time, ${info.shell.resolved ? 'still reading' : 'no answer from'}` : info.shell.resolved ? 'Loaded from' : 'Fell back to app environment for'} <Mono>{info.shell.path}</Mono>
-              {info.shell.durationMs > 0 && <span className="text-muted">· {info.shell.durationMs} ms</span>}
+              <span className="min-w-0 truncate" data-tooltip={`${shellText(info.shell)} ${info.shell.path}`}>
+                {shellText(info.shell)} <Mono>{info.shell.path}</Mono>
+              </span>
+              {info.shell.durationMs > 0 && <span className="shrink-0 text-muted">· {info.shell.durationMs} ms</span>}
             </span>
           ) : (
             'Unknown'
