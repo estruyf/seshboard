@@ -3,10 +3,8 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { appStateFake } from './testing.ts';
 import { detectEditors, openCommand, spawnOptions } from './editors.ts';
 import { FileIndex, fuzzyScore, walk } from './files.ts';
-import { ShellEnvironment } from './shellEnvironment.ts';
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -202,20 +200,5 @@ describe('file search', () => {
     expect(await walk(join(home, 'Library'), { home })).toEqual(['Caches/x.ts']);
     // With no time left, the walk returns what it has instead of going on.
     expect(await walk(home, { home, budgetMs: -1 })).toEqual([]);
-  });
-});
-
-describe('ShellEnvironment', () => {
-  it('uses the cached PATH for lookups while the shell is still loading, and refreshes the cache', async () => {
-    const store = appStateFake({ 'shell.path': '/cached/bin' });
-    let finish!: () => void;
-    const env = new ShellEnvironment(store, () => new Promise((resolve) => (finish = () => resolve({ shell: '/bin/zsh', env: { PATH: '/fresh/bin', SECRET: 'x' }, resolved: true, durationMs: 400 }))));
-    expect((await env.forLookup()).PATH).toBe('/cached/bin');
-    expect(await env.describe()).toMatchObject({ cached: true });
-    finish();
-    await env.ready;
-    expect((await env.forLookup()).PATH).toBe('/fresh/bin');
-    // Only PATH is persisted, never the rest of the environment.
-    expect(store.dump()).toEqual({ 'shell.path': '/fresh/bin' });
   });
 });

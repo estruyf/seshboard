@@ -869,7 +869,7 @@ export function createEngine(options: EngineOptions): Engine {
 
   // Slow-ish (login shell), so start it now and await on demand. Before any transcript is read: the
   // shell must inherit the engine's own environment, not a profile's folder (see ConfigDirLane).
-  const shell = new ShellEnvironment(appState, options.shellEnv ? () => options.shellEnv! : undefined);
+  const shell = new ShellEnvironment(appState, options.shellEnv ? () => options.shellEnv! : undefined, { log, ...(options.shellEnv ? { retryDelaysMs: [] } : {}) });
   // One Claude Code login per config folder. Profiles can be added and removed at runtime, so
   // everything per profile (sources, live registries, usage) is looked up through `profiles`.
   /** The providers' CLI update checks, made once the providers are (a profile change before then has nothing to sync). */
@@ -8579,6 +8579,7 @@ export function createEngine(options: EngineOptions): Engine {
       checksWatcher.close();
       looseEnds?.close();
       clearInterval(reminderTimer);
+      shell.close();
       claudeUpdater.close();
       providerChecks.close();
       terminals.closeAll();
