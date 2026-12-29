@@ -93,7 +93,7 @@ Stalled for 2.8s: garbage collection 0.0s, CPU 2.7s, 173 page faults, watcher th
 | CPU about as long as the stall, little garbage collection | Work on the engine's thread, at the function named |
 | Mostly garbage collection | Too much in memory. With far less CPU than collection it also waited: for memory that was swapped out, or for its turn |
 | Little CPU, `in a native call …` | The thread waited: for the disk, for a program it started, for memory that was swapped out, or for its turn |
-| Little CPU, plain `at …` | JavaScript doesn't wait by itself: memory that was swapped out, or its turn |
+| Little CPU, plain `at …` | Many short waits in a row, or one that ended just as the stack was read: the first names say for what (`readFileSync`, `execFileSync`). With plain JavaScript there: memory that was swapped out, or its turn |
 | Watcher thread late for most of the stall | Nothing in the process ran: a computer with too much to do, or sleep the system didn't report |
 | `(the computer slept)` | Sleep |
 

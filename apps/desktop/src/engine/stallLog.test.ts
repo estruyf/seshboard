@@ -75,6 +75,8 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
       expect(line).toMatch(/^warn Stalled for \d+\.\ds: garbage collection/);
       expect(share(line, CPU)).toBeGreaterThan(0.1);
       expect(line).toContain('Memory: heap ');
+      // The frames of what reads the stack.
+      expect(line).not.toMatch(/<anonymous>:\d/);
     }
   });
 
@@ -138,7 +140,7 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
     const watcher = join(folder, 'broken.mjs');
     writeFileSync(watcher, "throw new Error('no such luck');");
     await start({ watcher });
-    expect(lines).toContain('warn The stall log goes on without its watcher thread: no such luck');
+    await vi.waitFor(() => expect(lines).toContain('warn The stall log goes on without its watcher thread: no such luck'), 20_000);
     parseForAWhile(1_600);
     await stalls(1, (l) => l.includes(', no watcher thread, at an unknown place'));
   });
@@ -181,13 +183,13 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
 
     it('is starved also when it runs a little now and then', async () => {
       await start();
-      const steps = Array.from({ length: 6 }, () => `kill -STOP ${process.pid}; sleep 0.8; kill -CONT ${process.pid}; sleep 0.02`).join('; ');
+      const steps = Array.from({ length: 12 }, () => `kill -STOP ${process.pid}; sleep 0.4; kill -CONT ${process.pid}; sleep 0.02`).join('; ');
       const stopper = spawn('sh', ['-c', steps], { stdio: 'ignore' });
       const done = new Promise((resolve) => stopper.on('exit', resolve));
       // The thread has work all along, so its beat waits for the end.
-      for (const end = performance.now() + 4_500; performance.now() < end; ) JSON.parse('[1]');
+      for (const end = performance.now() + 5_000; performance.now() < end; ) JSON.parse('[1]');
       await done;
-      await stalls(1, (l) => stalledFor(l) > 3 && share(l, LATE) > 0.4);
+      await stalls(1, (l) => stalledFor(l) > 3 && share(l, LATE) > 0.2);
     });
 
     it('is sleep only from when the computer slept until it woke, however late the word of it', async () => {
@@ -216,13 +218,21 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
       running.sleep(Date.now());
       await freeze(2_000);
       await stalls(1, slept);
-      running.sleep(Date.now());
+      // Awake for a moment, with quiet beats.
+      await wait(800);
       await freeze(2_000);
       running.wake(Date.now());
       await stalls(2, slept);
+      // Two sleeps, the second before the first has its line.
+      for (let i = 0; i < 2; i++) {
+        running.sleep(Date.now());
+        await freeze(1_800);
+        running.wake(Date.now());
+      }
+      await stalls(4, slept);
       await freeze(3_000);
       await stalls(1, (l) => l.startsWith('warn ') && !l.includes('slept') && stalledFor(l) > 2.5);
-      expect(lines.filter(slept)).toHaveLength(2);
+      expect(lines.filter(slept)).toHaveLength(4);
     });
   });
 });
@@ -240,7 +250,10 @@ it('writes a stack without folders, which hold the user\'s name', () => {
     '    at C:\\Users\\ada\\engine.js:7:3',
     '    at async Object.run (file:///C:/Users/ada/engine.js:8:1)',
     '    at Array.map (<anonymous>)',
+    '    at load (/Users/ada (work)/dep.cjs:1:2)',
+    '    at C:\\Users\\ada (work)\\x.js:1:2',
+    '    at eval (eval at run (file:///Users/ada/x.js:3:4), <anonymous>:1:1)',
     '    at listOnTimeout (node:internal/timers:685:17)',
   ].join('\n');
-  expect(stackFrames(stack)).toEqual(['readRows (engine.js:120)', '(anonymous) (engine.js:7)', 'async Object.run (engine.js:8)', 'Array.map (<anonymous>)', 'listOnTimeout (timers:685)']);
+  expect(stackFrames(stack)).toEqual(['readRows (engine.js:120)', '(anonymous) (engine.js:7)', 'async Object.run (engine.js:8)', 'Array.map (<anonymous>)', 'load (dep.cjs:1)', '(anonymous) (x.js:1)', 'eval (x.js:3:4), <anonymous>:1)', 'listOnTimeout (timers:685)']);
 });

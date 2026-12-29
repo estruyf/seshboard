@@ -34,7 +34,9 @@ export function stackFrames(stack: string): string[] {
     .split('\n')
     .filter((line) => /^\s*at /.test(line))
     .map((line) => {
-      const [, name, file, row] = /^\s*at (?:(.*) \()?(.*?):(\d+):\d+\)?$/.exec(line) ?? [];
-      return file === undefined ? line.trim().slice(3) : `${name ?? '(anonymous)'} (${file.split(/[\\/]/).pop()}:${row})`;
+      // The first ` (` ends the name: a folder can have one too.
+      const [, name, file, row, bareFile, bareRow] = /^\s*at (?:(.*?) \((.*):(\d+):\d+\)|(.*):(\d+):\d+)$/.exec(line) ?? [];
+      const path = file ?? bareFile;
+      return path === undefined ? line.trim().slice(3) : `${name ?? '(anonymous)'} (${path.split(/[\\/]/).pop()}:${row ?? bareRow})`;
     });
 }

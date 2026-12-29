@@ -24,7 +24,7 @@ let at = '';
 const send = (message: WatcherMessage) => parentPort!.postMessage(message);
 
 /** Run in the engine's thread between two steps of what it is doing. The first two frames are its own. */
-const READ_STACK = '(() => { const limit = Error.stackTraceLimit; Error.stackTraceLimit = 14; const { stack } = new Error(); Error.stackTraceLimit = limit; return stack; })()';
+const READ_STACK = '(() => { const limit = Error.stackTraceLimit; try { Error.stackTraceLimit = 14; return new Error().stack; } finally { Error.stackTraceLimit = limit; } })()';
 
 /**
  * Reads the stack of the engine's thread at its next line of JavaScript, which then goes on. Not with the inspector's
