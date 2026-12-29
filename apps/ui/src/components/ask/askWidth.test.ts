@@ -76,6 +76,7 @@ describe('the right panel', () => {
     expect(readTab('terminal')).toBe('terminal');
     expect(readTab('commands')).toBe('commands');
     expect(readTab('note')).toBe('note');
+    expect(readTab('access')).toBe('access');
     expect(readTab('agent-page')).toBe('agent-page');
     expect(readTab(null)).toBe('changes');
     expect(readTab('junk')).toBe('changes');

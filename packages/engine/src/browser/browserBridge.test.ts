@@ -76,6 +76,10 @@ describe('BrowserBridge', () => {
     expect(b.allowedFor('s1').sites).toEqual([]);
     await click();
     expect(asks).toBe(2);
+    await b.handle({ id: 2, token: t, tool: 'evaluate', args: { script: '1' } });
+    expect(b.allowedFor('s1').scriptSites).toEqual(['https://app.example.com']);
+    b.forget('s1', 'scripts', 'https://app.example.com');
+    expect(b.allowedFor('s1')).toEqual({ sites: ['https://app.example.com'], scriptSites: [] });
   });
 
   it('routes only approved reads to the sharing connection, never to the panel or another session', async () => {

@@ -23103,7 +23103,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('stall log: a frozen engine is in engine.log, and sleep is told from it', () => runStallLogStep());
   await step('tool rail apps: an app checked in the menu is pinned to the rail with its icon', () => runToolRailAppsStep(win, shotBoth, smokeSessionId));
   await step('tool rail order: ⌥↑ and ⌥↓ move a tool inside its group', () => runToolRailOrderStep(win, smokeSessionId));
-  await step('access panel: Access on the rail shows what the agent uses and can reach, Esc closes it', () => runAccessPanelStep(win, shotBoth, smokeSessionId));
+  await step('access panel: Access on the rail shows what the agent uses and can reach, Esc and Hide panel close it', () => runAccessPanelStep(win, shotBoth, smokeSessionId));
   await step('side panel launcher: Show panel opens the side empty with the tools to open, ↓ and Enter open one in front, Esc and Hide panel close', () => runPanelLauncherStep(win, shotBoth, smokeSessionId));
   await step('archived dock', () => runArchivedDockStep(win));
   await step('catch-up pass: "N open" in the footer, Skip and Done go on to the next session', () => runCatchUpPassStep(win));

@@ -448,6 +448,8 @@ export function ProjectSettingsTab({ project, isGitRepo }: { project: ProjectInf
   const fallback = profiles.find((p) => p.isDefault);
   // "Always allow" on a site's prompt changes the project's sites in the engine: read them again when this opens.
   useEffect(() => reload(), [reload]);
+  // And while it is open: every save here sends all the defaults, and a site you took back in a session's Access must stay gone.
+  useEffect(() => client?.on('session.accessChanged', ({ sessionId }) => sessionId === null && reload()), [client, reload]);
   const browserOn = usePreferences((s) => s.prefs.browserEnabled && s.prefs.browserControl);
   const scriptsOn = usePreferences((s) => s.prefs.browserScripts);
   const save = async (defaults: ProjectDefaults) => {

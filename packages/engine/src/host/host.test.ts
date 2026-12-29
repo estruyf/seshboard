@@ -49,7 +49,7 @@ class Channel<T> implements AsyncIterable<T> {
 const SUGGESTION = [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }], behavior: 'allow', destination: 'localSettings' }] as const;
 
 /** `bash:` with `cat ` in it: reading outside the folder, allowed for the session only. */
-const READ_SUGGESTION = [{ type: 'addRules', rules: [{ toolName: 'Read', ruleContent: '//docs/**' }], behavior: 'allow', destination: 'session' }] as const;
+const READ_SUGGESTION = [{ type: 'addRules', rules: [{ toolName: 'Read', ruleContent: '//docs/**' }], behavior: 'allow', destination: 'session' }, { type: 'addDirectories', directories: ['/notes'], destination: 'session' }] as const;
 
 const EDIT_SUGGESTION = [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] as const;
 
@@ -744,7 +744,7 @@ describe('HostManager', () => {
     await t.manager.send({ sessionId: id, text: 'bash:npm test', attachments: [], fork: false });
     await until(() => t.permissions.length === 2);
     t.manager.respond(t.permissions[1]!.requestId, { behavior: 'allow', always: true });
-    expect(t.manager.grantedTo(id)).toHaveLength(1);
+    expect(t.manager.grantedTo(id)).toEqual(READ_SUGGESTION);
     t.manager.closeAll();
     expect(t.manager.grantedTo(id)).toEqual([]);
   });

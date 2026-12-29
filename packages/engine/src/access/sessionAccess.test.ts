@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { ANY_FOLDER } from '@seshboard/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readFolderAccess, rulePath } from './sessionAccess.ts';
 
@@ -9,7 +10,7 @@ afterEach(() => temp.splice(0).forEach((dir) => rmSync(dir, { recursive: true, f
 
 /** A profile's config folder, a project and a home folder, with the settings given. */
 function setup(files: { user?: unknown; project?: unknown; local?: unknown } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'seshboard-access-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'seshboard-access-')));
   temp.push(root);
   const [configDir, cwd, home] = [join(root, 'config'), join(root, 'app'), join(root, 'home')];
   mkdirSync(configDir);
@@ -31,10 +32,20 @@ describe('rulePath', () => {
     expect(rulePath('**', base)).toBe('/work/app');
   });
 
-  it('keeps another pattern as it is written, and has nothing for a rule without a path', () => {
+  it('keeps another pattern as it is written, and starts a plain path at the session, never at the settings', () => {
     expect(rulePath('//Users/me/docs/*.md', base)).toBe('/Users/me/docs/*.md');
-    expect(rulePath(undefined, base)).toBeNull();
-    expect(rulePath(' ', base)).toBeNull();
+    expect(rulePath('../docs/**', { ...base, source: '/Users/me/.claude' })).toBe(resolve('/work/docs'));
+  });
+
+  it('takes a tool alone and the root of the disk as any folder, and a star alone as the session’s own', () => {
+    for (const any of [undefined, ' ', '//', '//**', '//*', '//**/*', '//tmp/../**']) expect([any, rulePath(any, base)]).toEqual([any, ANY_FOLDER]);
+    expect(rulePath('*', base)).toBe('/work/app');
+    expect(rulePath('/**', { ...base, source: '/work/other' })).toBe(join('/work/other'));
+    expect(rulePath('~', base)).toBe(join('/Users/me'));
+  });
+
+  it('writes one folder one way', () => {
+    for (const same of ['//docs/**', '//docs/', '//docs/**/*', '//work/../docs/**', '//docs//**']) expect([same, rulePath(same, base)]).toEqual([same, '/docs']);
   });
 
   it('puts the drive back on Windows', () => {
@@ -50,13 +61,13 @@ describe('readFolderAccess', () => {
     const { root, home, ...at } = setup({
       user: { permissions: { additionalDirectories: ['~/shared'] } },
       project: { permissions: { additionalDirectories: ['../docs'] } },
-      local: { permissions: { allow: ['Bash(npm test:*)', 'Read', `Read(/${fromRoot}/**)`] } },
+      local: { permissions: { allow: ['Bash(npm test:*)', 'Read(*)', 'Write(~/w/**)', `Read(/${fromRoot}/**)`] } },
     });
     const { folders } = readFolderAccess({ ...at, home, granted: [] });
     expect(folders).toContainEqual({ path: join(home, 'shared'), can: 'folder', from: 'user' });
     expect(folders).toContainEqual({ path: join(root, 'docs'), can: 'folder', from: 'project' });
     expect(folders).toContainEqual({ path: other, can: 'read', from: 'local' });
-    // A command rule and a Read without a path name no folder.
+    // A command rule names no folder, a star is the session's own, and Claude Code never matches Write(path).
     expect(folders).toHaveLength(3);
   });
 
@@ -73,6 +84,45 @@ describe('readFolderAccess', () => {
       ],
     });
     expect(folders).toEqual([{ path: docs, can: 'folder', from: 'session' }]);
+  });
+
+  it('puts any folder first for a file tool allowed without a path', () => {
+    const { root, ...at } = setup({ user: { permissions: { allow: ['Write', 'Read'], additionalDirectories: ['~', 'extra'] } } });
+    expect(readFolderAccess({ ...at, granted: [] }).folders).toEqual([
+      { path: ANY_FOLDER, can: 'edit', from: 'user' },
+      { path: join(at.configDir, 'extra'), can: 'folder', from: 'user' },
+      { path: join(root, 'home'), can: 'folder', from: 'user' },
+    ]);
+  });
+
+  it('leaves out what a deny or ask rule covers, in whichever file', () => {
+    const { root, ...at } = setup({
+      user: { permissions: { allow: ['Read', 'Read(~/a/**)', 'Edit(~/b/**)', 'Edit(~/c/**)'], additionalDirectories: ['~/d', '~/e'] } },
+      project: { permissions: { ask: ['Read(~/a/**)', 'Edit(~/d/**)'] } },
+      local: { permissions: { deny: ['Edit(~/b/**)', 'Read(~/c/private/**)', 'Write', 'Read(~/e)'] } },
+    });
+    const home = (name: string) => join(root, 'home', name);
+    expect(readFolderAccess({ ...at, granted: [] }).folders).toEqual([
+      { path: ANY_FOLDER, can: 'read', from: 'user' },
+      { path: home('c'), can: 'edit', from: 'user' },
+      { path: home('d'), can: 'read', from: 'user' },
+    ]);
+  });
+
+  it('reads your settings for the project at the main checkout too, from a worktree and a folder inside it', () => {
+    const { root, configDir, cwd, home } = setup({ local: { permissions: { additionalDirectories: ['../docs'] }, sandbox: { enabled: true } } });
+    const worktree = join(cwd, '.claude', 'worktrees', 'one');
+    mkdirSync(join(cwd, '.git', 'worktrees', 'one'), { recursive: true });
+    mkdirSync(join(worktree, 'sub'), { recursive: true });
+    mkdirSync(join(cwd, 'inner'));
+    writeFileSync(join(worktree, '.git'), `gitdir: ${join(cwd, '.git', 'worktrees', 'one')}\n`);
+    const read = (folder: string, platform = 'darwin') => readFolderAccess({ configDir, cwd: folder, home, granted: [], platform });
+    expect(read(cwd).folders).toEqual([{ path: join(root, 'docs'), can: 'folder', from: 'local' }]);
+    for (const folder of [worktree, join(worktree, 'sub'), join(cwd, 'inner')]) {
+      expect(read(folder).folders.map((f) => f.from)).toEqual(['local']);
+      expect(read(folder).sandbox).toBe(true);
+      expect(read(folder, 'win32')).toEqual({ folders: [], sandbox: false });
+    }
   });
 
   it('says whether the sandbox is on, the later settings file first, and does without broken files', () => {

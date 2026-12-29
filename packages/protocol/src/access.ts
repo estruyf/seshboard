@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 /** A folder outside the session's own that its file tools may use. */
 export const AccessFolder = z.object({
+  /** `ANY_FOLDER` for every folder on the computer. */
   path: z.string(),
   /** `folder`: treated as the session's own folder (an added directory). `read` and `edit`: a rule lets it read, or change, files there without asking. */
   can: z.enum(['folder', 'read', 'edit']),
@@ -26,7 +27,7 @@ export type AccessSite = z.infer<typeof AccessSite>;
  * Seshboard can know: a shell command reaches whatever your account does, unless a sandbox holds it.
  */
 export const SessionAccess = z.object({
-  /** Null when the agent keeps its own list, which Seshboard can't read (every provider but Claude Code). */
+  /** Null when the agent keeps its own list, which Seshboard can't read (every provider but Claude Code). Without managed settings, which Seshboard doesn't read. */
   folders: z.array(AccessFolder).nullable(),
   sites: z.array(AccessSite),
   /** The session has the browser tools. */

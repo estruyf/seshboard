@@ -1,6 +1,6 @@
 import { Bot, Folder, Globe, KeyRound, Plug, SquareTerminal, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { AgentLinkInfo, McpServerInfo, NamedCompanion, PermissionMode, PermissionRequest, SessionAccess } from '@seshboard/protocol/client';
+import { ANY_FOLDER, ANY_SITE, type AgentLinkInfo, type McpServerInfo, type NamedCompanion, type PermissionMode, type PermissionRequest, type SessionAccess } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { tildify } from '../../lib/format.ts';
 import { useHomeFolder } from '../../state/homeStore.ts';
@@ -10,7 +10,9 @@ import { useOrchestrators } from '../../state/orchestratorStore.ts';
 import { useOverlay } from '../../state/overlayStore.ts';
 import { useRemote } from '../../state/remoteStore.ts';
 import { toast } from '../../state/toastStore.ts';
+import { REACH_TEXT } from '../companions/CompanionReachField.tsx';
 import { useLinkedPeer } from '../orchestrator/AgentLinks.tsx';
+import type { AgentRun } from '../transcript/agentRuns.ts';
 import type { CommandRun } from '../transcript/commandRuns.ts';
 import type { DisplayItem } from '../transcript/displayItems.ts';
 import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
@@ -19,7 +21,7 @@ import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { useScrollEdge } from '../ui/useScrollEdge.ts';
-import { accessLimit, folderDetail, siteDetail, siteRows, siteText, usingNow, type UsingKind } from './accessModel.ts';
+import { accessLimit, folderDetail, folderText, notListed, siteDetail, siteRows, siteText, usingNow, type UsingKind } from './accessModel.ts';
 
 const USING_ICON: Record<UsingKind, ReactNode> = {
   command: <SquareTerminal size={14} aria-hidden />,
@@ -30,7 +32,8 @@ const USING_ICON: Record<UsingKind, ReactNode> = {
 };
 const USING_STATE = { running: null, waiting: 'Waits for your answer', background: 'In the background' } as const;
 
-const REACH: Record<NamedCompanion['reach'], string> = { projects: 'Its projects only', folders: 'Its projects and the folders you picked', anywhere: 'Anywhere on this computer' };
+/** How long after a look a server that is still connecting is looked at again. */
+const CONNECTING_MS = 3_000;
 
 function Section({ title, action, children, hook }: { title: string; action?: ReactNode; children: ReactNode; hook: string }) {
   return (
@@ -61,7 +64,7 @@ function Row({ icon, title, detail, mono = false, action, ...rest }: { icon?: Re
 const Quiet = ({ children }: { children: ReactNode }) => <p className="py-1 text-ui text-muted">{children}</p>;
 
 /** A button that takes something back: it says so while it runs, and a failure is a toast. */
-function TakeBack({ label, busyLabel, name, run }: { label: string; busyLabel: string; /** What it takes back, for its accessible name. */ name: string; run(): Promise<unknown> }) {
+function TakeBack({ label, busyLabel, name, scope, run }: { label: string; busyLabel: string; /** What it takes back, for its accessible name. */ name: string; /** Whom else it touches, for its tooltip. */ scope?: string; run(): Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -74,7 +77,8 @@ function TakeBack({ label, busyLabel, name, run }: { label: string; busyLabel: s
       className="shrink-0"
       disabled={busy}
       aria-busy={busy || undefined}
-      aria-label={`${label}: ${name}`}
+      aria-label={`${label}: ${name}${scope ? `, ${scope}` : ''}`}
+      data-tooltip={scope ? `${label} ${scope}` : undefined}
       onClick={() => {
         setBusy(true);
         void run()
@@ -108,6 +112,7 @@ interface AccessPanelProps {
   /** The agent is in a turn, here or in another window. */
   working: boolean;
   permissions: readonly PermissionRequest[];
+  agents: readonly AgentRun[];
   commands: readonly CommandRun[];
   /** Who runs the session ("Claude", "Codex"). */
   agent: string;
@@ -115,6 +120,8 @@ interface AccessPanelProps {
   mode: PermissionMode | null;
   /** The session runs in this app: its MCP servers have a state. */
   runsHere: boolean;
+  /** It runs in a terminal or another app: it has none of Seshboard's tools, and its servers and mode don't show here. */
+  elsewhere: boolean;
   /** The companion whose own chat this is. */
   companion: NamedCompanion | null;
   width: number;
@@ -128,13 +135,14 @@ interface AccessPanelProps {
  * What the session's agent uses at this moment, and what it can reach: folders, web sites, tabs you shared, MCP
  * servers, linked sessions, and who on another computer watches its page. What Seshboard can take back has a button.
  */
-export function AccessPanel({ sessionId, cwd, items, working, permissions, commands, agent, mode, runsHere, companion, width, full, onFull, onWidth, onClose }: AccessPanelProps) {
+export function AccessPanel({ sessionId, cwd, items, working, permissions, agents, commands, agent, mode, runsHere, elsewhere, companion, width, full, onFull, onWidth, onClose }: AccessPanelProps) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const home = useHomeFolder();
   const [access, setAccess] = useState<SessionAccess | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [servers, setServers] = useState<McpServerInfo[] | null>(null);
+  const [serversError, setServersError] = useState<string | null>(null);
   const { tabs, stopSharing } = useSharedTabs(sessionId);
   const allLinks = useOrchestrators((s) => s.links);
   const links = useMemo(() => linksOf(allLinks, sessionId), [allLinks, sessionId]);
@@ -158,24 +166,32 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, comma
       current = false;
       off();
     };
-  }, [client, sessionId, cwd, working]);
+  }, [client, sessionId, cwd, working, runsHere]);
   // Only from the running session: asking for a folder's would start Claude Code just to look.
   useEffect(() => {
-    setServers(null);
-    if (!client || !cwd || !runsHere) return;
+    if (!client || !cwd || !runsHere) return setServers(null);
     let current = true;
-    client.call('session.capabilities', { sessionId, cwd }).then(
-      (caps) => current && setServers(caps.mcp.filter((s) => s.status === 'connected')),
-      () => {},
-    );
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const read = () =>
+      void client.call('session.capabilities', { sessionId, cwd }).then(
+        (caps) => {
+          if (!current) return;
+          setServers(caps.mcp.filter((s) => s.status === 'connected' || s.status === 'pending'));
+          setServersError(null);
+          if (caps.mcp.some((s) => s.status === 'pending')) again = setTimeout(read, CONNECTING_MS);
+        },
+        (e: Error) => current && setServersError(e.message),
+      );
+    read();
     return () => {
       current = false;
+      clearTimeout(again);
     };
   }, [client, sessionId, cwd, runsHere, working]);
 
-  const waiting = useMemo(() => new Set(permissions.flatMap((p) => (p.toolUseId ? [p.toolUseId] : []))), [permissions]);
-  const using = useMemo(() => usingNow(items, { working, waiting, commands, cwd }), [items, working, waiting, commands, cwd]);
-  const limit = accessLimit({ agent, mode, sandbox: access?.sandbox ?? null });
+  const using = useMemo(() => usingNow(items, { working, permissions, agents, commands, cwd }), [items, working, permissions, agents, commands, cwd]);
+  const limit = accessLimit({ agent, mode, sandbox: access?.sandbox ?? null, elsewhere });
+  const missing = access && notListed({ runsHere, folders: access.folders !== null });
   const path = (value: string) => tildify(value, home);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -212,7 +228,7 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, comma
           {cwd ? <Row title={path(cwd)} mono detail="Its own folder" data-access-folder={cwd} /> : <Quiet>The folder for this session is unknown.</Quiet>}
           {companion ? (
             <Row
-              title={REACH[companion.reach]}
+              title={REACH_TEXT[companion.reach].label}
               detail="Its reach, in Settings › Companions"
               action={
                 <Button size="sm" className="shrink-0" onClick={() => editCompanion(companion.id)} data-access-reach>
@@ -221,14 +237,15 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, comma
               }
             />
           ) : (
-            access?.folders?.map((folder) => <Row key={folder.path} title={path(folder.path)} mono detail={folderDetail(folder)} data-access-folder={folder.path} />)
+            access?.folders?.map((folder) => <Row key={folder.path} title={path(folderText(folder))} mono={folder.path !== ANY_FOLDER} detail={folderDetail(folder)} data-access-folder={folder.path} />)
           )}
           {access && access.folders === null && <Quiet>{`${agent} keeps its own list of other folders. Seshboard can't read it.`}</Quiet>}
         </Section>
         <Section title="Sites in the browser" hook="sites">
-          {access && !access.browser && <Quiet>The browser is off for agents.</Quiet>}
-          {access?.browser && <Row title="Pages on this computer" detail="Always. Any other site asks you first." />}
+          {elsewhere ? <Quiet>It runs outside Seshboard, so it doesn't have this browser.</Quiet> : access && !access.browser && <Quiet>The browser is off for agents.</Quiet>}
+          {access?.browser && !elsewhere && <Row title="Pages on this computer" detail={access.sites.some((s) => s.site === ANY_SITE && s.kind === 'site') ? 'Always' : 'Always. Any other site asks you first.'} />}
           {access?.browser &&
+            !elsewhere &&
             siteRows(access.sites).map((row) => (
               <Row
                 key={`${row.from}:${row.site}`}
@@ -236,7 +253,7 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, comma
                 detail={siteDetail(row)}
                 action={
                   client && (
-                    <TakeBack label="Take back" busyLabel="Taking back…" name={siteText(row.site)} run={() => Promise.all(row.entries.map((site) => client.call('session.access.removeSite', { sessionId, site })))} />
+                    <TakeBack label="Take back" busyLabel="Taking back…" name={siteText(row.site)} scope={row.from === 'project' ? 'for every session in this project' : undefined} run={() => Promise.all(row.entries.map((site) => client.call('session.access.removeSite', { sessionId, site })))} />
                   )
                 }
                 data-access-site={row.site}
@@ -260,13 +277,15 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, comma
           }
         >
           {!runsHere ? (
-            <Quiet>They start with the session.</Quiet>
+            <Quiet>{elsewhere ? "It runs outside Seshboard, so its servers don't show here." : 'They start with the session.'}</Quiet>
+          ) : serversError ? (
+            <Notice tone="error">{`Couldn't read its MCP servers: ${serversError}`}</Notice>
           ) : servers === null ? (
             <Quiet>Reading…</Quiet>
           ) : servers.length === 0 ? (
             <Quiet>None connected.</Quiet>
           ) : (
-            servers.map((server) => <Row key={server.name} title={server.name} detail={`${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'}`} data-access-server={server.name} />)
+            servers.map((server) => <Row key={server.name} title={server.name} detail={server.status === 'pending' ? 'Connecting…' : `${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'}`} data-access-server={server.name} />)
           )}
         </Section>
         {links.length > 0 && (
@@ -278,10 +297,15 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, comma
         )}
         {watchers.length > 0 && (
           <Section title="Other computers" hook="watchers">
-            {watchers.map((w) => (
-              <Row key={w.name} title={w.name} detail={w.control ? "Uses the agent's page now" : "Sees the agent's page now"} />
+            {watchers.map((w, i) => (
+              <Row key={`${w.name}:${i}`} title={w.name} detail={w.control ? "Uses the agent's page now" : "Sees the agent's page now"} />
             ))}
           </Section>
+        )}
+        {missing && (
+          <p className="text-meta text-muted" data-access-not-listed>
+            {missing}
+          </p>
         )}
       </div>
     </aside>

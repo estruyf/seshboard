@@ -1357,6 +1357,34 @@ describe('engine over a MessagePort', () => {
     expect((await client.call('later.list', {})).items.map((i) => i.id)).toEqual([next.id, missing.id]);
   });
 
+  it('lists what a session may reach, takes a site back from its project, and tells the windows', async () => {
+    const source = (dataDir: string): SessionSource => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: 42, cwd: join(dataDir, 'shop') }] });
+    const { client, dataDir } = connect({ source });
+    const folder = join(dataDir, 'shop');
+    mkdirSync(folder);
+    writeFileSync(join(dataDir, 'claude', 'settings.json'), JSON.stringify({ permissions: { additionalDirectories: [join(dataDir, 'docs')] } }));
+    await client.call('projects.add', { path: folder });
+    await until(async () => (await client.call('sessions.list', {})).sessions.length === 1);
+    const changed: Array<string | null> = [];
+    client.on('session.accessChanged', ({ sessionId }) => changed.push(sessionId));
+    const [site, other] = ['https://app.example.com', 'https://docs.example.com'];
+    await client.call('projects.setDefaults', { root: folder, defaults: { ...ProjectDefaults.parse({}), browserSites: [site, other], browserScriptSites: [site] } });
+    await until(async () => changed.length === 1);
+    const read = () => client.call('session.access', { sessionId: SESSION_ID, cwd: folder });
+    expect(await read()).toEqual({
+      folders: [{ path: join(dataDir, 'docs'), can: 'folder', from: 'user' }],
+      sites: [{ site, kind: 'site', from: 'project' }, { site: other, kind: 'site', from: 'project' }, { site, kind: 'scripts', from: 'project' }],
+      browser: false,
+      sandbox: false,
+    });
+    // Only the kind you take back goes, and only from where it was allowed.
+    await client.call('session.access.removeSite', { sessionId: SESSION_ID, site: { site, kind: 'scripts', from: 'session' } });
+    await client.call('session.access.removeSite', { sessionId: SESSION_ID, site: { site, kind: 'site', from: 'project' } });
+    expect((await read()).sites).toEqual([{ site: other, kind: 'site', from: 'project' }, { site, kind: 'scripts', from: 'project' }]);
+    await until(async () => changed.length === 2);
+    expect(changed).toEqual([null, null]);
+  });
+
   it('starts every Claude Code session with the fallback model of its project, else its profile, else the global one', async () => {
     const created: Array<{ cwd?: string; model?: string; fallbackModel?: string }> = [];
     const { engine, client, dataDir } = connect({ sdk: fakeSdk(created) });

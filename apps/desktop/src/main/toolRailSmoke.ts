@@ -248,7 +248,7 @@ export async function runPanelLauncherStep(win: BrowserWindow, shot: (name: stri
 
 /**
  * Access panel: Access on the rail opens the panel in front with the session's own folder, the note on what the list
- * can't promise and the sections, and Esc closes it. It takes nothing back.
+ * can't promise and the sections. Esc closes it, and so does Hide panel. It takes nothing back.
  */
 export async function runAccessPanelStep(win: BrowserWindow, shot: (name: string) => Promise<void>, sessionId: string | null): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -270,5 +270,9 @@ export async function runAccessPanelStep(win: BrowserWindow, shot: (name: string
   await js(`${panel}.focus()`);
   await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
   if (!(await waitInPage(win, `!${panel} && ${button}.dataset.railState === 'closed'`, 3_000))) return 'Esc did not close Access';
-  return `ok: Access opened in front with ${sections.join(', ')}, and Esc closed it`;
+  await js(`${button}.click()`);
+  if (!(await waitInPage(win, `!!${panel}`, 3_000))) return 'Access did not open again';
+  await js("document.querySelector('[data-title-bar] [data-title-tools-panel]').click()");
+  if (!(await waitInPage(win, `!${panel} && ${button}.dataset.railState === 'closed'`, 3_000))) return 'Hide panel did not close Access';
+  return `ok: Access opened in front with ${sections.join(', ')}, and Esc and Hide panel closed it`;
 }

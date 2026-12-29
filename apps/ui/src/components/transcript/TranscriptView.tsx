@@ -2337,6 +2337,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     if (ask.open) closeAskHere();
     if (showAgents) closeAgents(sessionId);
     if (showCommands) closeCommands(sessionId);
+    if (showAccess) closeAccess(sessionId);
     if (showNote) closeNote(sessionId);
     if (showFiles) useFilesPanel.getState().setOpen(sessionId, false);
     if (showWeb) useWebPreview.getState().hide(sessionId);
@@ -3579,15 +3580,19 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         {!whyRequest && right.tab === 'note' && !terminalMaximized && <NotePanel sessionId={sessionId} note={note} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} onClose={() => closeNote(sessionId)} />}
         {!whyRequest && right.tab === 'access' && !terminalMaximized && (
           <AccessPanel
+            // Another session's: never the last one's folders and servers while its own are read.
+            key={sessionId}
             sessionId={sessionId}
             cwd={cwd}
             items={items}
             working={working}
             permissions={permissions}
+            agents={agents}
             commands={backgroundCommands}
             agent={agentName}
             mode={activeHost?.permissionMode ?? null}
             runsHere={activeHost !== null}
+            elsewhere={openElsewhere}
             companion={chatCompanion}
             width={panelWidth}
             onWidth={setRightWidth}
