@@ -900,7 +900,7 @@ export async function runBrowserPickStep(win: BrowserWindow, deps: BrowserSmokeD
 }
 
 /** A real press of the mouse's back or forward button in the middle of the window or page (`sendInputEvent` has no such buttons). */
-async function pressSide(contents: WebContents, button: 'back' | 'forward'): Promise<void> {
+export async function pressSide(contents: WebContents, button: 'back' | 'forward'): Promise<void> {
   const at = (await contents.executeJavaScript('({ x: Math.round(innerWidth / 2), y: Math.round(innerHeight / 2) })')) as { x: number; y: number };
   const attached = contents.debugger.isAttached();
   if (!attached) contents.debugger.attach('1.3');
@@ -1085,7 +1085,7 @@ function escape(win: BrowserWindow): void {
 }
 
 /** Runs a command from the palette by its title (⌘K, the title typed, Enter); false if it isn't offered. */
-async function paletteCommand(win: BrowserWindow, title: string): Promise<boolean> {
+export async function paletteCommand(win: BrowserWindow, title: string): Promise<boolean> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   await js('document.activeElement?.blur?.()');
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'K', modifiers: platformModifiers(['meta']) });
