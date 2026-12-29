@@ -22655,15 +22655,11 @@ function writeSmokeResult(): void {
   );
 }
 
-/**
- * Smoke test: first ready → run every step against the real UI, then kill the engine; second ready (after
- * the automatic restart and reconnect) → record how long that took, write the results and quit.
- */
 /** Stops the engine's process twice, the second time with the system's own word that the computer slept, and reads what engine.log says. */
 async function runStallLogStep(): Promise<string> {
-  const read = () => readFileSync(join(logsDir, 'engine.log'), 'utf8');
-  if (read().includes('goes on without its watcher thread')) return 'failed: the watcher thread did not start';
-  if (process.platform === 'win32') return "ok: the watcher thread runs (Windows can't stop a process)";
+  const whole = () => readFileSync(join(logsDir, 'engine.log'), 'utf8');
+  if (whole().includes('goes on without its watcher thread')) return 'failed: the watcher thread did not start';
+  if (process.platform === 'win32') return "ok: no error of the watcher thread (Windows can't stop a process)";
   const freeze = async () => {
     const pid = engine.pid!;
     process.kill(pid, 'SIGSTOP');
@@ -22673,6 +22669,9 @@ async function runStallLogStep(): Promise<string> {
       process.kill(pid, 'SIGCONT');
     }
   };
+  // Not a stall of a busy computer before this step.
+  const before = whole().length;
+  const read = () => whole().slice(before);
   await freeze();
   if (!(await until(() => /warn: Stalled for [\d.]+s: .*watcher thread [1-9][\d.]*s late/.test(read()), 8_000))) return 'failed: engine.log does not say the frozen engine stalled with its watcher thread';
   powerMonitor.emit('suspend');
@@ -22682,6 +22681,10 @@ async function runStallLogStep(): Promise<string> {
   return 'ok: a frozen engine and a computer that slept, each with its own line';
 }
 
+/**
+ * Smoke test: first ready → run every step against the real UI, then kill the engine; second ready (after
+ * the automatic restart and reconnect) → record how long that took, write the results and quit.
+ */
 async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   if (!smokeOutDir || !win) return;
   mkdirSync(smokeOutDir, { recursive: true });

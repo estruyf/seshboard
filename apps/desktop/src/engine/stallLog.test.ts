@@ -1,10 +1,12 @@
 import { execFileSync, spawn } from 'node:child_process';
+import { pbkdf2 } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stackFrames } from './stallShared.ts';
 import { stallLine, startStallLog, type StallLog } from './stallLog.ts';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -31,8 +33,8 @@ const share = (line: string, part: RegExp) => value(line, part) / stalledFor(lin
 const GC = /garbage collection ([\d.]+)s/;
 const CPU = /CPU ([\d.]+)s/;
 const LATE = /watcher thread ([\d.]+)s late/;
-/** Where a stack has the long task: not always innermost, it can be in a call of its own. */
-const PARSING = /, at .*parseForAWhile \(stallLog\.test\.ts:\d+\)/;
+/** Not always innermost, it can be in a call of its own; on a busy computer after what the thread waited for. */
+const PARSING = /at .*parseForAWhile \(stallLog\.test\.ts:\d+\)/;
 
 // A busy test runner can hold this process up for a moment by itself, so each test looks for the line of its own stall.
 describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000 }, () => {
@@ -71,7 +73,7 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
     parseForAWhile(1_800);
     for (const line of await stalls(2, (l) => PARSING.test(l))) {
       expect(line).toMatch(/^warn Stalled for \d+\.\ds: garbage collection/);
-      expect(share(line, CPU)).toBeGreaterThan(0.4);
+      expect(share(line, CPU)).toBeGreaterThan(0.1);
       expect(line).toContain('Memory: heap ');
     }
   });
@@ -79,24 +81,50 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
   it('says that the stack is of what came after a native call, which took no CPU here', async () => {
     await start();
     nativeCall(2_500);
-    const [line] = await stalls(1, (l) => l.includes('in a native call or garbage collection, then at '));
+    const [line] = await stalls(1, (l) => l.includes('in a native call, garbage collection or waiting for its turn, then at '));
     expect(share(line!, CPU)).toBeLessThan(0.4);
   });
 
-  it('counts the garbage collection and the page faults in the stall, not those before it', async () => {
+  it('counts the CPU of the engine\'s own thread only', async () => {
+    await start();
+    // On a thread of its own, while this one waits.
+    pbkdf2('a', 'b', 6_000_000, 64, 'sha512', () => {});
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_500);
+    const [line] = await stalls(1, (l) => stalledFor(l) > 2);
+    expect(share(line!, CPU)).toBeLessThan(0.4);
+  });
+
+  it('counts the garbage collection and the page faults in the stall, not those before and after it', async () => {
+    const allFaults = () => process.resourceUsage().minorPageFault + process.resourceUsage().majorPageFault;
     setFlagsFromString('--expose_gc');
     const gc = runInNewContext('gc') as () => void;
     await start();
     const kept = Array.from({ length: 300_000 }, (_, i) => ({ i }));
-    for (const end = performance.now() + 2_000; performance.now() < end; ) gc();
-    const touched = Buffer.alloc(64 * 1024 * 1024, 1);
+    const collect = (ms: number) => {
+      for (const end = performance.now() + ms; performance.now() < end; ) gc();
+    };
+    collect(2_000);
+    const touched = Buffer.alloc(160 * 1024 * 1024, 1);
     await wait(400);
+    const before = allFaults();
     parseForAWhile(1_600);
+    const parsed = allFaults() - before;
+    await wait(300);
+    collect(700);
     expect(kept.length + touched.length).toBeGreaterThan(0);
-    const [collecting] = await stalls(1, (l) => share(l, GC) > 0.5);
-    expect(value(collecting!, /(\d+) page faults/)).toBeGreaterThan(20);
+    await stalls(1, (l) => share(l, GC) > 0.5);
     const [parsing] = await stalls(1, (l) => PARSING.test(l));
     expect(share(parsing!, GC)).toBeLessThan(0.3);
+    const counted = value(parsing!, /(\d+) page faults/);
+    expect(counted).toBeGreaterThan(0);
+    expect(counted).toBeLessThan(parsed + 5_000);
+  });
+
+  it('is quiet about less than a second', async () => {
+    await start();
+    parseForAWhile(850);
+    await wait(1_500);
+    expect(lines.filter((l) => stalledFor(l) < 1)).toEqual([]);
   });
 
   it('says it is still stuck while it lasts, in the log file itself', async () => {
@@ -131,6 +159,7 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
     vi.advanceTimersByTime(10 * 60_000);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/^info Memory: heap \d+ of \d+ MB, outside it \d+ MB, in RAM \d+ MB/);
+    expect(value(lines[0]!, /heap (\d+)/)).toBeLessThanOrEqual(value(lines[0]!, /of (\d+) MB/));
     running.stop();
     vi.advanceTimersByTime(10 * 60_000);
     expect(lines).toHaveLength(2);
@@ -161,6 +190,26 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
       await stalls(1, (l) => stalledFor(l) > 3 && share(l, LATE) > 0.4);
     });
 
+    it('is sleep only from when the computer slept until it woke, however late the word of it', async () => {
+      const heldUp = (l: string) => l.startsWith('warn ') && share(l, LATE) > 0.8 && stalledFor(l) > 1.5;
+      await start();
+      const sleptAt = Date.now();
+      await freeze(2_000);
+      const wokeAt = Date.now();
+      running.sleep(sleptAt);
+      // Said again on the way back to sleep from a short wake.
+      running.sleep(Date.now());
+      await wait(300);
+      await freeze(2_500);
+      running.wake(wokeAt);
+      await stalls(1, (l) => l.startsWith('info ') && l.includes('slept'));
+      await stalls(1, heldUp);
+      // Woke without having slept.
+      await freeze(2_000);
+      running.wake(Date.now());
+      await stalls(2, heldUp);
+    });
+
     it('is sleep between the computer going to sleep and its wake, short wakes in between too', async () => {
       const slept = (l: string) => /^info Stalled for \d+\.\ds \(the computer slept\)/.test(l);
       await start();
@@ -182,4 +231,16 @@ it('writes what tells the causes apart', () => {
   expect(stallLine({ ms: 34_460, gcMs: 31_000, cpuMs: 1_240, pageFaults: 52_310, watcherLateMs: 300, slept: false, at: 'at an unknown place' })).toBe(
     'Stalled for 34.5s: garbage collection 31.0s, CPU 1.2s, 52310 page faults, watcher thread 0.3s late, at an unknown place',
   );
+});
+
+it('writes a stack without folders, which hold the user\'s name', () => {
+  const stack = [
+    'Error',
+    '    at readRows (file:///Users/ada/app.asar/out/main/engine.js:120:14)',
+    '    at C:\\Users\\ada\\engine.js:7:3',
+    '    at async Object.run (file:///C:/Users/ada/engine.js:8:1)',
+    '    at Array.map (<anonymous>)',
+    '    at listOnTimeout (node:internal/timers:685:17)',
+  ].join('\n');
+  expect(stackFrames(stack)).toEqual(['readRows (engine.js:120)', '(anonymous) (engine.js:7)', 'async Object.run (engine.js:8)', 'Array.map (<anonymous>)', 'listOnTimeout (timers:685)']);
 });

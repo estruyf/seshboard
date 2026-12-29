@@ -91,15 +91,20 @@ Stalled for 2.8s: garbage collection 0.0s, CPU 2.7s, 173 page faults, watcher th
 | What the line says | What it was |
 |---|---|
 | CPU about as long as the stall, little garbage collection | Work on the engine's thread, at the function named |
-| Mostly garbage collection | Too much in memory. With far less CPU than collection, it waited for memory that was swapped out or compressed |
-| Little CPU, no garbage collection, watcher on time | The thread waited: for the disk, or for a program it started and waits for |
+| Mostly garbage collection | Too much in memory. With far less CPU than collection it also waited: for memory that was swapped out, or for its turn |
+| Little CPU, `in a native call …` | The thread waited: for the disk, for a program it started, for memory that was swapped out, or for its turn |
+| Little CPU, plain `at …` | JavaScript doesn't wait by itself: memory that was swapped out, or its turn |
 | Watcher thread late for most of the stall | Nothing in the process ran: a computer with too much to do, or sleep the system didn't report |
 | `(the computer slept)` | Sleep |
 
+- Waiting for its turn goes with a `load` well above the number of cores, also when the watcher is on time: that thread needs next to no time. CPU at about half the stall is work that had to share the processor.
+- Swapped out memory goes with a heap much larger than what is `in RAM`.
 - The stack is one sample, taken a second in. One long task and many short ones in a row look the same.
-- `in a native call or garbage collection, then at …` names the first JavaScript after such a call. That is its caller, unless the caller was done.
+- `in a native call, garbage collection or waiting for its turn, then at …` names the first JavaScript after that. That is where the thread was or what made the call, unless the call was the last thing its function did.
+- `at an unknown place` is normal when nothing in the process ran, and possible for a stall of just over a second.
+- `no watcher thread`: it stopped, so the line can't tell whether the whole process was held up. A warning earlier in the log says why.
 - Page faults count new memory too, so only compare them between lines.
-- `Still stuck after 10s` comes from the watcher thread while the engine is stuck, for a stall that ends in a restart.
+- `Still stuck after 10s` comes from the watcher thread while a long stall lasts, so one that ends in a restart leaves a line too.
 
 ### README screenshots
 

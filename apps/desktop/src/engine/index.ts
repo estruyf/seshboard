@@ -294,11 +294,11 @@ process.parentPort.on('message', (event) => {
     if (typeof sessionId === 'string' && (outcome === 'clean' || outcome === 'error' || outcome === 'stopped') && typeof reply === 'string') void engine.smokePipelineTurn({ sessionId, outcome, reply });
     return;
   }
-  // The computer woke (powerMonitor's resume): scheduled runs due while it slept are dealt with now.
   if (data?.type === 'sleep') {
     stallLog.sleep((data as { at: number }).at);
     return;
   }
+  // The computer woke (powerMonitor's resume): scheduled runs due while it slept are dealt with now.
   if (data?.type === 'wake') {
     stallLog.wake((data as { at: number }).at);
     engine.wake();

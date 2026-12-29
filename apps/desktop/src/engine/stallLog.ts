@@ -78,8 +78,8 @@ export function startStallLog({ watcher, logFile, log, stillStuckMs = STILL_STUC
   const reports = new Set<NodeJS.Timeout>();
   let collections: Span[] = [];
   let watcherLate: Span[] = [];
-  /** The last sleep. macOS wakes for a few seconds at a time in between without telling, so it lasts until `wake`. */
-  let sleep: Span = { from: 0, to: 0 };
+  /** macOS wakes for a few seconds at a time without telling, so a sleep lasts until `wake`. */
+  let sleeps: Span[] = [];
 
   let worker: Worker | undefined;
   try {
@@ -120,6 +120,7 @@ export function startStallLog({ watcher, logFile, log, stillStuckMs = STILL_STUC
       if (reports.size > 0) return;
       collections = collections.filter((s) => s.to > span.from);
       watcherLate = watcherLate.filter((s) => s.to > span.from);
+      sleeps = sleeps.filter((s) => s.to > span.from);
       stacks.clear();
       return;
     }
@@ -127,7 +128,7 @@ export function startStallLog({ watcher, logFile, log, stillStuckMs = STILL_STUC
       reports.delete(report);
       const lateMs = overlap(watcherLate, span);
       // The word of waking up can come late, so a long task right after it is no sleep: nothing runs in sleep.
-      const slept = lateMs > ms / 2 && overlap([sleep], span) > ms / 2;
+      const slept = lateMs > ms / 2 && overlap(sleeps, span) > ms / 2;
       const stall: Stall = { ms, gcMs: overlap(collections, span), cpuMs, pageFaults: newFaults, watcherLateMs: worker ? lateMs : null, slept, at: stacks.get(beat) ?? 'at an unknown place' };
       log(slept ? 'info' : 'warn', `${stallLine(stall)}. ${memoryLine()}`);
     }, reportAfterMs).unref();
@@ -139,10 +140,11 @@ export function startStallLog({ watcher, logFile, log, stillStuckMs = STILL_STUC
 
   return {
     sleep(at) {
-      if (sleep.to !== Infinity) sleep = { from: clockAt(at), to: Infinity };
+      if (sleeps.at(-1)?.to !== Infinity) sleeps.push({ from: clockAt(at), to: Infinity });
     },
     wake(at) {
-      if (sleep.to === Infinity) sleep = { from: sleep.from, to: clockAt(at) };
+      const last = sleeps.at(-1);
+      if (last?.to === Infinity) last.to = clockAt(at);
     },
     stop() {
       clearInterval(beats);

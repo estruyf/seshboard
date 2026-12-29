@@ -27,3 +27,14 @@ export type WatcherMessage =
   | { type: 'late'; span: Span }
   /** Where the engine's thread was while it was stuck after beat `beat`. */
   | { type: 'stack'; beat: number; at: string };
+
+/** The frames of an `Error.stack`, innermost first, as `name (file:line)`: no folders, they hold the user's name. */
+export function stackFrames(stack: string): string[] {
+  return stack
+    .split('\n')
+    .filter((line) => /^\s*at /.test(line))
+    .map((line) => {
+      const [, name, file, row] = /^\s*at (?:(.*) \()?(.*?):(\d+):\d+\)?$/.exec(line) ?? [];
+      return file === undefined ? line.trim().slice(3) : `${name ?? '(anonymous)'} (${file.split(/[\\/]/).pop()}:${row})`;
+    });
+}
