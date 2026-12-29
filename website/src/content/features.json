@@ -598,7 +598,7 @@
     },
     {
       "id": "palette:open-in-new-window",
-      "name": "Open in new window",
+      "name": "Pop out session",
       "page": "sessions/own-window"
     },
     {
@@ -998,7 +998,7 @@
     },
     {
       "id": "palette:open-browser-in-new-window",
-      "name": "Open browser in new window",
+      "name": "Pop out browser",
       "page": "browser/in-a-session"
     },
     {
@@ -1213,7 +1213,7 @@
     },
     {
       "id": "palette:browser-open-external",
-      "name": "Open page in browser",
+      "name": "Open page in default browser",
       "page": "browser/tabs-and-pages"
     },
     {

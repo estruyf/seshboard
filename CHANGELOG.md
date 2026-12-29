@@ -48,6 +48,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **Clearer names for the pop out buttons.** **Open in new window** is now **Pop out browser** in a session's Browser panel and **Pop out session** in a session's header, both with a new icon. **Open in browser** is now **Open in default browser**, so it is clear the page leaves Seshboard. The keys are the same, and the palette still finds them by the old names.
 - **A message from another session no longer waits for the turn to end.** When one agent messages another session, here or on another computer, or one of your companions, Claude reads it at its next step instead of finding it in Up next later. It still waits in Up next while a message you sent with Send now goes first, and at a usage limit.
 - **Mark as read takes the sub-sessions along.** **Mark as read** and **Mark as unread** on a session with sub-sessions now mark them all, also on your phone. While a sub-session is unread, its parent offers **Mark as read**. **Undo** changes back only what was changed.
 - **An agent can take a picture of its page while the Browser panel is closed.** The panel no longer opens for it, and your tab stays in front. It also works with Seshboard's window hidden.

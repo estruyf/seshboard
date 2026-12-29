@@ -628,7 +628,7 @@ export const SHORTCUTS = [
   {
     id: "session.new-window",
     keys: ["mod+alt+o"],
-    action: "Open this session in a new window",
+    action: "Pop out this session into its own window",
     section: "sessions",
     context: "In a session",
     note: "Closing that window puts nothing away: the session keeps running",

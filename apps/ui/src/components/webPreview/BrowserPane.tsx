@@ -1,4 +1,4 @@
-import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Globe, History, Link, LoaderCircle, LogOut, MousePointerClick, Pencil, Pin, Plus, RotateCw, ScanEye, Search, Smartphone, SquareDashedMousePointer, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Globe, History, Link, LoaderCircle, LogOut, MousePointerClick, Pencil, PictureInPicture2, Pin, Plus, RotateCw, ScanEye, Search, Smartphone, SquareDashedMousePointer, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type RefObject, type MouseEvent, type ReactNode } from 'react';
 import { browserNavigation, searchEngineName, copiedAddress, siteActionsFor, type BrowserHistoryEntry, joinWords, loadErrorText, shortUrl, type SiteAction, webPageUrl, WEB_PREVIEW_PHONE_WIDTH } from '@seshboard/protocol/client';
 import { ariaKeysFor, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
@@ -246,7 +246,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
         ) : (
           <Button variant="quiet" size="sm" iconOnly icon={<RotateCw size={12} aria-hidden />} aria-label="Reload" shortcut="browser.reload" disabled={!tab?.url} onClick={(event) => reload(event.shiftKey)} data-web-preview-reload="" />
         )}
-        {/* The address keeps room to type in a narrow panel: Pin, the star and Open in browser go to ⋯ (`NARROW_HIDDEN`), the sizes to one button, and Forward (in the palette and on the mouse) goes. */}
+        {/* The address keeps room to type in a narrow panel: Pin, the star and Open in default browser go to ⋯ (`NARROW_HIDDEN`), the sizes to one button, and Forward (in the palette and on the mouse) goes. */}
         <form onSubmit={go} className="relative mx-1 min-w-20 flex-1">
           {/* The page's address to the clipboard in one click, from inside the bar. */}
           {browser && tab?.url && (
@@ -402,7 +402,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
             data-web-preview-pick=""
           />
         )}
-        <Button variant="quiet" size="sm" iconOnly icon={<ExternalLink size={13} aria-hidden />} aria-label="Open in browser" data-tooltip="Open in browser" disabled={!tab?.url} onClick={() => tab?.url && openInSystemBrowser(tab)} className={browser && tab ? NARROW_HIDDEN : ''} data-web-preview-open-external="" />
+        <Button variant="quiet" size="sm" iconOnly icon={<ExternalLink size={13} aria-hidden />} aria-label="Open in default browser" data-tooltip="Open in default browser" disabled={!tab?.url} onClick={() => tab?.url && openInSystemBrowser(tab)} className={browser && tab ? NARROW_HIDDEN : ''} data-web-preview-open-external="" />
         {browser && tab && (
           <Button
             variant="quiet"
@@ -476,7 +476,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
           {refused === 'local-only' ? 'Only addresses on this computer open here, such as localhost:3000.' : refused === 'scheme' ? "Seshboard can't open this address" : 'Type an address. To search, pick an engine in Settings › Browser.'}
           {refusedWeb && (
             <Button size="sm" className="ml-2" icon={<ExternalLink size={11} aria-hidden />} onClick={() => window.open(refusedWeb, '_blank')}>
-              Open in browser
+              Open in default browser
             </Button>
           )}
         </Notice>
@@ -506,7 +506,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
                       Try again
                     </Button>
                     <Button size="sm" icon={<ExternalLink size={11} aria-hidden />} onClick={() => window.open(failure.url || tab!.url!, '_blank')}>
-                      Open in browser
+                      Open in default browser
                     </Button>
                   </div>
                 </>
@@ -727,7 +727,7 @@ export const NARROW_HIDDEN = '@max-[520px]/toolbar:hidden';
 
 /**
  * The toolbar's ⋯: what is used less often for the page on screen, and Clear all browsing data. Pin, the bookmark,
- * Open in browser, a session's Open browser in new window and the Browser profile are here too, as a narrow toolbar
+ * Open in default browser, a session's Pop out browser and the Browser profile are here too, as a narrow toolbar
  * hides their buttons.
  */
 function pageMenu(tab: BrowserTab, bookmarked: boolean): MenuEntry[] {
@@ -735,8 +735,8 @@ function pageMenu(tab: BrowserTab, bookmarked: boolean): MenuEntry[] {
   return [
     { label: tab.pinned ? 'Unpin tab' : 'Pin tab', icon: <Pin size={13} aria-hidden />, disabled: blank, onSelect: () => (tab.pinned ? useWebPreview.getState().unpin(tab.id) : useWebPreview.getState().pin(tab.id)), data: { 'data-page-pin': true } },
     { label: bookmarked ? 'Edit bookmark…' : 'Bookmark this page…', icon: <Star size={13} aria-hidden />, hint: formatKeys(keysFor('browser.bookmark')), disabled: blank, onSelect: () => bookmarkPage(tab), data: { 'data-page-bookmark': true } },
-    { label: 'Open in browser', icon: <ExternalLink size={13} aria-hidden />, disabled: blank, onSelect: () => tab.url && openInSystemBrowser(tab), data: { 'data-page-open-external': true } },
-    ...(tab.owner !== BROWSER_OWNER && !browserPopoutSession ? [{ label: 'Open browser in new window', icon: <AppWindow size={13} aria-hidden />, onSelect: () => popOutBrowser(tab.owner), data: { 'data-page-pop-out': true } }] : []),
+    { label: 'Open in default browser', icon: <ExternalLink size={13} aria-hidden />, disabled: blank, onSelect: () => tab.url && openInSystemBrowser(tab), data: { 'data-page-open-external': true } },
+    ...(tab.owner !== BROWSER_OWNER && !browserPopoutSession ? [{ label: 'Pop out browser', icon: <PictureInPicture2 size={13} aria-hidden />, onSelect: () => popOutBrowser(tab.owner), data: { 'data-page-pop-out': true } }] : []),
     // The toolbar's profile switch, which the narrowest toolbar hides.
     { label: 'Browser profile', icon: <UserRound size={13} aria-hidden />, submenu: profileSwitchMenu(tab, useBrowserProfiles.getState().profiles).filter((entry) => typeof entry !== 'object' || !('heading' in entry)), data: { 'data-page-profile': true } },
     'separator',

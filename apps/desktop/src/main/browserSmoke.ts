@@ -708,7 +708,7 @@ export async function runBrowserLastTabStep(win: BrowserWindow, deps: BrowserSmo
 }
 
 /**
- * "browser window": Open in new window in a session's Browser panel moves both its tabs to a window of their own (the
+ * "browser window": Pop out browser in a session's Browser panel moves both its tabs to a window of their own (the
  * page in front loads there), the panel leaves the session and its Browser button says where the tabs are, and the
  * agent's tools find the page in that window. Move back puts the tabs back in the panel, in front; the window's close
  * button puts them back without opening it, and closing its last tab closes it with no tab left.
@@ -742,7 +742,7 @@ export async function runBrowserWindowStep(win: BrowserWindow, deps: BrowserSmok
   if (!(await until(() => pageWithTitle('Smoke browser two') !== undefined, 10_000))) return 'the second page did not load in the panel';
 
   const popOut = q(`${P} [data-browser-pop-out]`);
-  if (!(await js(`!!${popOut}`))) return 'the panel has no Open in new window button';
+  if (!(await js(`!!${popOut}`))) return 'the panel has no Pop out browser button';
   await js(`${popOut}.click()`);
   let browser: BrowserWindow | undefined;
   try {
@@ -837,7 +837,7 @@ export async function runBrowserPickStep(win: BrowserWindow, deps: BrowserSmokeD
   const page = pageWithTitle('Smoke pick')!;
   if (!(await until(() => isSessionPage(page.id), 5_000))) return "the session's page is not marked as one: its menu would not offer Quote in message";
 
-  // Dragged as narrow as it goes, the toolbar keeps room to type an address: Pin, the star, Open in browser and the
+  // Dragged as narrow as it goes, the toolbar keeps room to type an address: Pin, the star, Open in default browser and the
   // browser profile move to ⋯, the sizes become one button that names the size, and Pick an element stays.
   for (let i = 0; i < 40; i++) await js(`${q(`${P} [role=separator]`)}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))`);
   const addressWidth = `Math.round(${q(`${P} [data-browser-address]`)}.getBoundingClientRect().width)`;

@@ -5,7 +5,7 @@ import { NextWaitingLine, SessionAttentionChip } from '../attention/SessionAtten
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
+import { ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, PictureInPicture2, SquareArrowDownLeft, X } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, bubbleQuote, replyPrompt, replyWords, simpleQuestions, type CanvasChangeCall, type CanvasChangeStep, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type ReplyTarget, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -3110,7 +3110,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         <MoreMenu
           sessionId={sessionId}
           extra={[
-            ...(minimal && !inPopout ? [{ label: 'Open in new window', icon: <AppWindow size={13} aria-hidden />, hint: formatKeys(keysFor('session.new-window')), data: { 'data-open-in-new-window': true }, onSelect: () => popOut(sessionId) }] : []),
+            ...(minimal && !inPopout ? [{ label: 'Pop out session', icon: <PictureInPicture2 size={13} aria-hidden />, hint: formatKeys(keysFor('session.new-window')), data: { 'data-open-in-new-window': true }, onSelect: () => popOut(sessionId) }] : []),
             { label: 'Simple chat', checkbox: true, checked: simple, detail: 'Just the conversation, without tools and details', data: { 'data-simple-chat-toggle': true }, onSelect: () => useSimpleChat.getState().setSession(sessionId, !simple) },
           ]}
           actions={actionsMenu}
@@ -3143,10 +3143,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           <Button
             variant="quiet"
             iconOnly
-            icon={<AppWindow size={15} aria-hidden />}
+            icon={<PictureInPicture2 size={15} aria-hidden />}
             data-open-in-new-window
             onClick={() => popOut(sessionId)}
-            aria-label="Open in new window"
+            aria-label="Pop out session"
             shortcut="session.new-window"
             className="no-drag shrink-0 @max-[420px]:hidden"
           />

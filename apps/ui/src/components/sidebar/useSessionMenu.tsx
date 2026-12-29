@@ -316,7 +316,7 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void,
           : { label: tree !== null ? archiveTreeLabel(tree) : 'Done', hint: 'until new activity', onSelect: () => archive(data), disabled: !data.summary, data: { 'data-session-archive': 'archive' } },
         'separator',
         { label: 'Open beside', hint: '⌥-click', onSelect: () => useSessions.getState().openBeside(data.id) },
-        { label: 'Open in new window', hint: formatKeys(keysFor('session.new-window')), onSelect: () => popOut(data.id) },
+        { label: 'Pop out session', hint: formatKeys(keysFor('session.new-window')), onSelect: () => popOut(data.id) },
         ...(worktree ? [worktreeEntry(worktree)] : []),
         { label: 'New session linked to this one', onSelect: () => data.summary && startLinkedSession({ id: data.id, title: data.title, projectRoot: data.summary.projectRoot }), disabled: !data.summary, data: { 'data-new-linked-session': true } },
         // A run row (#179) has no conversation to be the parent of another run.

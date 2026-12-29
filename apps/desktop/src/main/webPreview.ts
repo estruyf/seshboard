@@ -145,7 +145,7 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
     if (typeof path !== 'string' || !isLocalAbsolutePath(path, process.platform)) return { error: 'That isn’t a full path to a file on this computer.' };
     return deps.localFiles.pageFor(path);
   });
-  // A file link's Open in system browser: only pages and pictures (`opensInBrowser`), never a program the system would run.
+  // A file link's Open in default browser: only pages and pictures (`opensInBrowser`), never a program the system would run.
   ipcMain.handle(IpcChannel.browserFileExternal, async (event, path: unknown) => {
     if (event.sender.getType() !== 'window' || typeof path !== 'string' || !isLocalAbsolutePath(path, process.platform) || !opensInBrowser(path)) return false;
     if (!existsSync(path)) return false;
