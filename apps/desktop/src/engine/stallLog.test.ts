@@ -230,6 +230,8 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
         running.sleep(Date.now());
         await freeze(1_800);
         running.wake(Date.now());
+        // On a busy computer the next one starts before the engine's beat otherwise, and the two are one stall.
+        await wait(300);
       }
       await stalls(4, slept);
       await freeze(3_000);
