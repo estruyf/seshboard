@@ -70,6 +70,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Seshboard no longer freezes for a moment while it checks a git command.** Before a companion, Ask about this session or a read-only pipeline step runs `git status`, `diff`, `log` or `show`, Seshboard checks the repository's git settings. On a busy computer, everything waited for that. The check now runs beside the rest, and a busy computer is much less likely to make it refuse the command.
 - **A page keeps its size when you go to another session.** A page in a session's browser shrank to 800x600 when it was out of sight, so a site could switch to its narrow layout while the agent worked in it. It now stays as large as it was in the panel.
 - **What agents may do on another computer has clearer names.** The levels in **Settings › Remote** are now **Start**, **+ Read all** and **+ Message**, because each one includes the ones before it. What you picked stays the same.
 - **Settings says when no agent can start sessions.** While **Let agents work across computers** is off in **Settings › Remote**, each computer now says **Off for all computers** instead of the level you picked, such as **Start**. Your pick comes back when you turn it on again.

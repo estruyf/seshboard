@@ -1058,10 +1058,15 @@ export class ProviderHosts {
           host.early.push(() => events.permission(request));
           return;
         }
+        /** Answers without a card: a call that only reads runs, anything else is refused with `reason`. */
+        const answerReads = async (reason: string) => {
+          const input = request.input && typeof request.input === 'object' && !Array.isArray(request.input) ? (request.input as Record<string, unknown>) : {};
+          const allowed = await isReadOnlyTool(request.toolName, input, host.startedIn ?? host.info.cwd);
+          host.session?.respond(request.requestId, allowed ? { behavior: 'allow' } : { behavior: 'deny', message: refusalFor(request.toolName, input, reason) });
+        };
         // A read-only step answers by itself, with the same rule as Claude Code's read-only hook: reads run, the rest not.
         if (host.readOnly && host.session) {
-          const input = request.input && typeof request.input === 'object' && !Array.isArray(request.input) ? (request.input as Record<string, unknown>) : {};
-          host.session.respond(request.requestId, isReadOnlyTool(request.toolName, input, host.startedIn ?? host.info.cwd) ? { behavior: 'allow' } : { behavior: 'deny', message: refusalFor(request.toolName, input, READ_ONLY_REASON) });
+          void answerReads(READ_ONLY_REASON);
           return;
         }
         const full = { ...request, sessionId: id() };
@@ -1074,8 +1079,7 @@ export class ProviderHosts {
         // Don't ask, as Claude Code's: what the agent's own settings allow never comes here, reads run, the rest is
         // refused, and no card waits for you.
         if (host.info.permissionMode === 'dontAsk') {
-          const input = request.input && typeof request.input === 'object' && !Array.isArray(request.input) ? (request.input as Record<string, unknown>) : {};
-          host.session.respond(request.requestId, isReadOnlyTool(request.toolName, input, host.startedIn ?? host.info.cwd) ? { behavior: 'allow' } : { behavior: 'deny', message: refusalFor(request.toolName, input, DONT_ASK_REASON) });
+          void answerReads(DONT_ASK_REASON);
           return;
         }
         host.permissions.set(request.requestId, full);

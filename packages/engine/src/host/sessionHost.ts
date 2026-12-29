@@ -283,7 +283,7 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     // Every tool call goes through it, whatever the mode or the settings allow.
     const guard: HookCallback = async (hook) => {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
-      const allowed = isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, config.cwd);
+      const allowed = await isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, config.cwd);
       return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: refusalFor(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, READ_ONLY_STEP_REASON) }) } };
     };
     options.hooks = { PreToolUse: [{ hooks: [guard] }] };

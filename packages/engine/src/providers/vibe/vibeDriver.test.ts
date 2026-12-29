@@ -2,7 +2,8 @@ import { NO_SCOPE } from '../../companions/lookGuard.ts';
 import { describe, expect, it, vi } from 'vitest';
 import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol';
 import type { DriverEvents, DriverStatus } from '../provider.ts';
-import { ASK_TIMEOUT_MS } from '../../host/sideQuestions.ts';
+import { ASK_TIMEOUT_MS, repoConfigRunsPrograms } from '../../host/sideQuestions.ts';
+import { plainRepo, riskyRepo } from '../../system/testing.ts';
 import { fakeVibeServer, type FakeVibeServer } from './vibeFakes.ts';
 import { VibeServerError } from './vibeAppServer.ts';
 import { ownServerTool, vibeCardId, vibeDriver, vibeInput, vibeModelOption } from './vibeDriver.ts';
@@ -11,6 +12,11 @@ import type { HistoryItem, SessionState } from './vibeProtocol.ts';
 const S = 's-1';
 const OTHER = 's-2';
 const CWD = '/work/app';
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** A command (a git status) Vibe ran on its own config, without asking. */
+const ranGit = (sessionId: string, turnId: string, command = 'git status') =>
+  ({ method: 'history/entryAdded', params: { sessionId, entry: { id: 'e-g', sessionId, turnId, type: 'effect', title: 'file_system.bash', detail: { toolName: 'file_system.bash', kind: 'shell', input: { command } }, state: { status: 'completed', decision: 'execute', approvalSource: 'config' } } } }) as never;
 
 const state = (id: string, model = 'mistral-large-latest') => ({ state: { session: { id, title: null, preview: null, cwd: CWD, createdAt: 1, updatedAt: 2, model, parentSessionId: null, rootSessionId: id, archivedAt: null, tokenUsage: null }, history: [], turns: [] } });
 
@@ -238,7 +244,9 @@ describe('vibeDriver', () => {
       const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', readOnly }, rec.events);
       await session.send('look around', []);
       for (const entry of entries) server.notify(entry as never);
+      await tick();
       server.notify(done as never);
+      await tick();
       await session.close();
       return { rec, calls };
     };
@@ -256,6 +264,89 @@ describe('vibeDriver', () => {
     expect(normal.calls('session/start')[0]!.agentConfig).not.toHaveProperty('disabledTools');
     expect(normal.calls('turn/interrupt')).toEqual([]);
     expect(normal.rec.states.at(-1)).toBe('idle');
+  });
+
+  it('holds the end of a read-only turn for the check of an unasked git read, and starts the next turn clean', async () => {
+    const { server, driver } = setup();
+    const rec = recorder();
+    const session = await driver.start({ cwd: riskyRepo(), model: null, permissionMode: 'default', readOnly: true }, rec.events);
+    await session.send('look around', []);
+    server.notify(ranGit(S, 't-1'));
+    server.notify({ method: 'turn/completed', params: { sessionId: S, turn: { id: 't-1', status: 'completed' } } } as never);
+    await session.send('go on', []);
+    expect(rec.states.at(-1)).toBe('error: Vibe ran Bash without asking (its own config allows it), so this read-only step was stopped.');
+    expect(rec.states).not.toContain('idle');
+    server.notify({ method: 'turn/completed', params: { sessionId: S, turn: { id: 't-1', status: 'completed' } } } as never);
+    await vi.waitFor(() => expect(rec.states.at(-1)).toBe('idle'), { timeout: 10_000 });
+    await session.close();
+  });
+
+  describe('while the check of an unasked git read is under way at the end of a read-only turn', () => {
+    const failed = 'error: Vibe ran Bash without asking (its own config allows it), so this read-only step was stopped.';
+    const pending = async (cwd = riskyRepo()) => {
+      const { server, driver, calls } = setup();
+      const rec = recorder();
+      const session = await driver.start({ cwd, model: null, permissionMode: 'default', readOnly: true }, rec.events);
+      await session.send('look around', []);
+      server.notify(ranGit(S, 't-1'));
+      // Judged at once, before the git read: it must not end the wait.
+      server.notify(ranGit(S, 't-1', 'ls'));
+      server.notify({ method: 'turn/completed', params: { sessionId: S, turn: { id: 't-1', status: 'completed' } } } as never);
+      const checked = async () => {
+        await repoConfigRunsPrograms(cwd);
+        await tick();
+      };
+      return { server, session, rec, calls, checked };
+    };
+
+    it('says nothing more once the session is closed, and starts no turn for a message that waited', async () => {
+      const { server, session, rec, calls, checked } = await pending();
+      let stopped = () => {};
+      server.setHandler('session/stop', () => new Promise((resolve) => (stopped = () => resolve({ closed: true } as never))));
+      const next = expect(session.send('go on', [])).rejects.toThrow('This Vibe session was closed');
+      // Vibe takes longer to stop it than the check takes.
+      const closing = session.close();
+      await checked();
+      await next;
+      expect(rec.states).toEqual([]);
+      stopped();
+      await closing;
+      expect(calls('turn/start')).toHaveLength(1);
+    });
+
+    it('ends the turn well when the git read runs no program', async () => {
+      const { rec, checked } = await pending(plainRepo());
+      await checked();
+      expect(rec.states).toEqual(['idle']);
+    });
+
+    it('stops a message that still waited when Stop was pressed', async () => {
+      const { session, calls } = await pending(plainRepo());
+      const next = session.send('go on', []);
+      await tick();
+      await session.interrupt();
+      expect(calls('turn/interrupt')).toEqual([]);
+      await next;
+      expect(calls('turn/interrupt')).toHaveLength(1);
+      await session.close();
+    });
+
+    it('ends the turn before /compact starts', async () => {
+      const { session, rec } = await pending();
+      await session.send('/compact', []);
+      expect(rec.states).toEqual([failed, 'running', 'idle']);
+    });
+
+    it('resumes the session for a message that waited while Vibe crashed', async () => {
+      const { server, session, rec } = await pending();
+      const next = session.send('go on', []);
+      await tick();
+      server.exit();
+      await next;
+      expect(server.calls.map((c) => c.method).filter((m) => m === 'session/resume' || m === 'turn/start')).toEqual(['turn/start', 'session/resume', 'turn/start']);
+      expect(rec.states).not.toContain(failed);
+      await session.close();
+    });
   });
 
   it('reads how a call was approved from the patch that ends it, as Vibe sends it (fixtures/liveTurn.json)', async () => {
@@ -280,8 +371,10 @@ describe('vibeDriver', () => {
         ],
       },
     } as never);
+    await tick();
     expect(calls('turn/interrupt')).toEqual([{ sessionId: S, expectedTurnId: 't-1' }]);
     server.notify({ method: 'turn/completed', params: { sessionId: S, turn: { id: 't-1', status: 'completed' } } } as never);
+    await tick();
     expect(rec.states.at(-1)).toBe('error: Vibe ran Bash without asking (its own config allows it), so this read-only step was stopped.');
     await session.close();
   });
@@ -670,6 +763,20 @@ describe('vibeDriver', () => {
       await vi.waitFor(() => expect(server.calls.some((c) => c.method === 'turn/interrupt' && (c.params as { sessionId?: string }).sessionId === 'fork-1')).toBe(true));
       server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
       expect(await pending).toMatchObject({ error: 'Vibe ran Bash without asking (its own config allows it), so this turn was stopped.' });
+    });
+
+    it.each([
+      ['fails', riskyRepo, 'Vibe ran Bash without asking (its own config allows it), so this turn was stopped.'],
+      ['answers', plainRepo, undefined],
+    ])('waits with the answer for the check of an unasked git read, and %s by what it finds', async (_, repo, error) => {
+      const { server, driver } = askSetup();
+      const pending = driver.ask({ sessionId: S, cwd: repo(), model: null, prompt: 'What changed here?', onText: () => {}, onFork: () => {} });
+      await vi.waitFor(() => expect(server.calls.some((c) => c.method === 'turn/start')).toBe(true));
+      await Promise.resolve();
+      server.notify(ranGit('fork-1', 't-ask'));
+      server.notify(ranGit('fork-1', 't-ask', 'ls'));
+      server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
+      expect((await pending).error).toBe(error);
     });
 
     it('interrupts a fork that takes too long, and says so', async () => {

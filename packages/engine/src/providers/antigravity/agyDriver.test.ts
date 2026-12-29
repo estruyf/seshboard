@@ -9,7 +9,8 @@ import type { DriverEvents } from '../provider.ts';
 import { AGY_SIGN_IN, agyDriver, askContext } from './agyDriver.ts';
 import { AcpError } from '../acp/acpConnection.ts';
 import { AGY_DEMO_CONFIG } from './agyDemo.ts';
-import { plainRepo } from '../../system/testing.ts';
+import { ASK_TIMEOUT_MS, repoConfigRunsPrograms } from '../../host/sideQuestions.ts';
+import { plainRepo, riskyRepo } from '../../system/testing.ts';
 
 const ID = '7a1c0e52-4b3d-4e8f-9a10-00000000aaaa';
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -349,6 +350,123 @@ describe('agyDriver', () => {
     expect(fake.requests.map((q) => q.method)).toContain('session/resume');
   });
 
+  it('resumes a crashed session once for a message and a model change, and sends nothing when it was closed meanwhile', async () => {
+    const resumes: Array<(value: unknown) => void> = [];
+    const { fake, driver, prompts } = fakeAgy({ 'session/resume': () => new Promise((resolve) => resumes.push(resolve)) });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    fake.exit();
+    const sent = session.send('Again', []);
+    const model = session.setModel('gemini-3.8-flash');
+    await tick();
+    expect(resumes).toHaveLength(1);
+    resumes[0]!({});
+    await Promise.all([sent, model]);
+    expect(prompts).toHaveLength(1);
+
+    fake.exit();
+    const late = expect(session.send('Once more', [])).rejects.toThrow('This Antigravity session was closed');
+    await tick();
+    await session.close();
+    resumes[1]!({});
+    await late;
+    expect(prompts).toHaveLength(1);
+    // Its id can be open again by now: a close here would hit that one.
+    expect(fake.sent.at(-1)).toBe('session/resume');
+  });
+
+  it('sends messages in order while it resumes, and Stop only reaches the ones from before it', async () => {
+    let modeSet = () => {};
+    let crashed = false;
+    const { fake, driver, prompts } = fakeAgy({ 'session/resume': {}, 'session/set_mode': () => (crashed ? new Promise((resolve) => (modeSet = () => resolve({}))) : {}) });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'acceptEdits' }, recorder().events);
+    crashed = true;
+    fake.exit();
+    const first = session.send('First', []);
+    await tick();
+    await session.interrupt();
+    const second = session.send('Second', [], true);
+    await tick();
+    modeSet();
+    await Promise.all([first, second]);
+    await tick();
+    expect(prompts.map((p) => JSON.stringify(p.params.prompt).match(/First|Second/)?.[0])).toEqual(['First', 'Second']);
+    expect(fake.sent.slice(-3)).toEqual(['session/prompt', 'session/cancel', 'session/prompt']);
+  });
+
+  it('lets go of the process when a resume fails, and when the resumed session is closed', async () => {
+    let fails = true;
+    const { fake, driver, prompts } = fakeAgy({
+      'session/resume': () => {
+        if (fails) throw new Error('no such session');
+        return {};
+      },
+    });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    fake.exit();
+    const before = fake.holds();
+    await expect(session.send('Again', [])).rejects.toThrow('no such session');
+    expect(fake.holds()).toBe(before);
+    fails = false;
+    await session.send('Again', []);
+    expect(prompts).toHaveLength(1);
+    expect(fake.holds()).toBe(before + 1);
+    await session.close();
+    expect(fake.holds()).toBe(before);
+  });
+
+  it('says it stopped when Antigravity crashes while the session is resumed, and sends nothing', async () => {
+    let crash = false;
+    const { fake, driver, prompts } = fakeAgy({
+      'session/resume': {},
+      'session/set_mode': () => {
+        if (crash) fake.exit();
+        return {};
+      },
+    });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'acceptEdits' }, recorder().events);
+    fake.exit();
+    crash = true;
+    await expect(session.send('Again', [])).rejects.toThrow(/^Antigravity stopped/);
+    expect(prompts).toEqual([]);
+    crash = false;
+    await session.send('Again', []);
+    expect(prompts).toHaveLength(1);
+  });
+
+  it('sends nothing when the session is closed while its mode is set again after a crash', async () => {
+    let modeSet = () => {};
+    let crashed = false;
+    const { fake, driver, prompts } = fakeAgy({ 'session/resume': {}, 'session/set_mode': () => (crashed ? new Promise((resolve) => (modeSet = () => resolve({}))) : {}) });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'acceptEdits' }, recorder().events);
+    crashed = true;
+    fake.exit();
+    const late = expect(session.send('Again', [])).rejects.toThrow('This Antigravity session was closed');
+    await tick();
+    expect(fake.sent.at(-1)).toBe('session/set_mode');
+    await session.close();
+    modeSet();
+    await late;
+    expect(prompts).toEqual([]);
+  });
+
+  it('takes the next message after saying the end of a turn failed', async () => {
+    const { driver, prompts } = fakeAgy();
+    const r = recorder();
+    const state = r.events.state;
+    r.events.state = (s, e) => {
+      if (s === 'idle' && prompts.length === 1) throw new Error('disk full');
+      state(s, e);
+    };
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, r.events);
+    await session.send('Hello', []);
+    prompts[0]!.resolve({ stopReason: 'end_turn' });
+    await tick();
+    await session.send('Again', []);
+    prompts[1]!.resolve({ stopReason: 'end_turn' });
+    await tick();
+    expect(r.states).toEqual(['running', 'running', 'idle']);
+  });
+
   it('answers Ask about this session in a session of its own, read only, that goes to the Trash after', async () => {
     const discarded: string[] = [];
     const fake = fakeAcpConnection({
@@ -461,10 +579,10 @@ describe('agyDriver', () => {
     expect(order).toEqual(['turn ended', 'close', 'discard']);
   });
 
-  /** An `agy acp` whose fork runs `script` in its turn, and answers the prompt when it returns. */
-  function scriptedFork(script: (update: (u: Record<string, unknown>) => void) => void) {
-    // A real repository: the unasked git status counts as a read only where its config runs nothing.
-    const cwd = plainRepo();
+  const ranGit = { sessionUpdate: 'tool_call', toolCallId: 'g', name: 'run_command', kind: 'execute', status: 'completed', rawInput: { CommandLine: 'git status' } };
+
+  /** An `agy acp` whose fork runs `script` in its turn, and answers the prompt when it returns. In a real repository: an unasked git status counts as a read only where its config runs nothing. */
+  function scriptedFork(script: (update: (u: Record<string, unknown>) => void) => void | Promise<void>, cwd = plainRepo()) {
     const FORK = '7a1c0e52-4b3d-4e8f-9a10-00000000bbbb';
     const fake = fakeAcpConnection(
       {
@@ -472,7 +590,7 @@ describe('agyDriver', () => {
         'session/set_mode': {},
         'session/close': {},
         'session/prompt': async () => {
-          script((u) => fake.update(FORK, u));
+          await script((u) => fake.update(FORK, u));
           return { stopReason: 'end_turn' };
         },
       },
@@ -483,6 +601,124 @@ describe('agyDriver', () => {
     const ask = () => driver.ask({ sessionId: ID, cwd, model: null, prompt: 'Did it work?', onFork: () => {}, onText: () => {} });
     return { fake, driver, ask, geminiDir };
   }
+
+  it('waits at the end of the turn for the check of an unasked git read, in Ask and in a read-only step', async () => {
+    expect((await scriptedFork((update) => update(ranGit), riskyRepo()).ask()).error).toMatch(/ran Bash without asking/);
+
+    const { fake, driver, prompts } = fakeAgy();
+    const r = recorder();
+    const session = await driver.start({ cwd: riskyRepo(), model: null, permissionMode: 'default', readOnly: true }, r.events);
+    await session.send('Review', []);
+    fake.update(ID, ranGit);
+    prompts[0]!.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(() => expect(r.states.at(-1)).toMatch(/^error: .*read-only step was stopped\./), { timeout: 10_000 });
+    expect(r.states).not.toContain('idle');
+  });
+
+  it('stops Ask at its time limit, also while an unasked git read is still being checked', async () => {
+    let end = () => {};
+    const { fake, ask } = scriptedFork((update) => {
+      update(ranGit);
+      return new Promise((resolve) => (end = resolve));
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const asked = ask();
+      await vi.advanceTimersByTimeAsync(ASK_TIMEOUT_MS);
+      expect(fake.notified.map((n) => n.method)).toEqual(['session/cancel']);
+      end();
+      expect((await asked).error).toBe('Antigravity took too long to answer');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not stop a turn for a git read from before it', async () => {
+    const { fake, driver, prompts } = fakeAgy();
+    const r = recorder();
+    const session = await driver.start({ cwd: riskyRepo(), model: null, permissionMode: 'default', readOnly: true }, r.events);
+    fake.update(ID, ranGit);
+    await session.send('Review', []);
+    prompts[0]!.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(() => expect(r.states.at(-1)).toBe('idle'), { timeout: 10_000 });
+  });
+
+  describe('while the check of an unasked git read is under way at the end of a read-only turn', () => {
+    const pending = async (end: (prompt: { resolve(value: unknown): void; reject(error: Error): void }) => void = (prompt) => prompt.resolve({ stopReason: 'end_turn' }), cwd = riskyRepo()) => {
+      const { fake, driver, prompts } = fakeAgy({ 'session/resume': { sessionId: ID } });
+      const r = recorder();
+      const session = await driver.start({ cwd, model: null, permissionMode: 'default', readOnly: true }, r.events);
+      await session.send('Review', []);
+      fake.update(ID, ranGit);
+      // Judged at once, before the git read: it must not end the wait.
+      fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'v', name: 'view_file', kind: 'other', status: 'completed' });
+      // The host still shows it running, so a message goes straight to the session.
+      end(prompts[0]!);
+      const checked = async () => {
+        await repoConfigRunsPrograms(cwd);
+        await tick();
+      };
+      return { fake, session, prompts, r, checked };
+    };
+
+    it.each([
+      ['with its error', riskyRepo, expect.stringMatching(/^error: .*read-only step was stopped\./)],
+      ['well when the git read runs no program', plainRepo, 'idle'],
+    ])('ends the turn %s', async (_, repo, state) => {
+      const { r, checked } = await pending(undefined, repo());
+      await checked();
+      expect(r.states).toEqual(['running', state]);
+    });
+
+    it('starts no turn for a message that waited while the session was closed', async () => {
+      const { fake, session, prompts, r, checked } = await pending();
+      const next = expect(session.send('Go on', [])).rejects.toThrow('This Antigravity session was closed');
+      await session.close();
+      await checked();
+      await next;
+      expect(prompts).toHaveLength(1);
+      expect(fake.sent).not.toContain('session/resume');
+      expect(r.states).toEqual(['running']);
+      expect(fake.holds()).toBe(0);
+    });
+
+    it('ends the turn before the next message starts one, which its error does not reach', async () => {
+      const { session, prompts, r } = await pending(() => {});
+      // Sent just before the answer to the first one comes in.
+      const next = session.send('Go on', []);
+      prompts[0]!.resolve({ stopReason: 'end_turn' });
+      await next;
+      expect(r.states).toEqual(['running', expect.stringMatching(/^error: .*read-only step was stopped\./), 'running']);
+      prompts[1]!.resolve({ stopReason: 'end_turn' });
+      await tick();
+      expect(r.states.at(-1)).toBe('idle');
+    });
+
+    it('stops a message that still waited when Stop was pressed', async () => {
+      // A check that finds nothing wrong, so only Stop can cancel.
+      const { fake, session, prompts } = await pending(undefined, plainRepo());
+      await tick();
+      const next = session.send('Go on', []);
+      await session.interrupt();
+      const before = fake.sent.length;
+      await next;
+      await tick();
+      expect(prompts).toHaveLength(2);
+      expect(fake.sent.slice(before)).toEqual(['session/prompt', 'session/cancel']);
+    });
+
+    it('keeps the error of a crash over the one of the turn it ended, and Stop works after', async () => {
+      const { fake, session, r, checked } = await pending((prompt) => prompt.reject(new AcpError('bad', 'rpc', -32603)));
+      await tick();
+      fake.exit();
+      await checked();
+      expect(r.states).toEqual(['running', expect.stringMatching(/^error: Antigravity stopped/)]);
+      await session.send('Again', []);
+      const before = fake.notified.length;
+      await session.interrupt();
+      expect(fake.notified.slice(before).map((n) => n.method)).toEqual(['session/cancel']);
+    });
+  });
 
   it('lets what cannot change anything run unasked in Ask: reads, search and the task list', async () => {
     const { fake, ask } = scriptedFork((update) => {
@@ -582,9 +818,11 @@ describe('agyDriver', () => {
     await session.send('Review', []);
     fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'a', name: 'update_steps', kind: 'other', status: 'completed' });
     fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'b', name: 'view_file', kind: 'read', status: 'completed' });
+    await tick();
     expect(fake.notified).toEqual([]);
     fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'c', name: 'edit_file', kind: 'edit', status: 'in_progress', rawInput: { Path: '/w/a.txt' } });
     fake.update(ID, { sessionUpdate: 'tool_call_update', toolCallId: 'c', status: 'completed' });
+    await tick();
     expect(fake.notified.map((n) => n.method)).toEqual(['session/cancel']);
     prompts[0]!.resolve({ stopReason: 'cancelled' });
     await tick();
@@ -604,6 +842,7 @@ describe('agyDriver', () => {
     expect(r.states.at(-1)).toBe('idle');
     await session.send('Again', []);
     fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'f', name: 'read_url_content', kind: 'fetch', status: 'completed' });
+    await tick();
     expect(fake.notified.map((n) => n.method)).toEqual(['session/cancel']);
   });
 

@@ -96,10 +96,10 @@ function commandsOf(line: string): Array<{ words: string[]; globbed: boolean }> 
 const WINDOWS_PLAIN = /^[A-Za-z0-9_ .\-/\\:=,+*?]+$/;
 
 /** One command, as words, only reads: one of Vibe's own readers without an option that writes, or a git status, diff, log or show in `cwd` (a git read counts only where the repository's config runs no program, so no folder refuses it). */
-function commandReadsOnly(words: string[], globbed: boolean, cwd: string | null): boolean {
+async function commandReadsOnly(words: string[], globbed: boolean, cwd: string | null): Promise<boolean> {
   const [name, ...args] = words;
   if (!name) return false;
-  if (name === 'git') return isReadOnlyTool('Bash', { command: words.join(' ') }, cwd) && !globbed;
+  if (name === 'git') return !globbed && isReadOnlyTool('Bash', { command: words.join(' ') }, cwd);
   if (!READ_COMMANDS.has(name)) return false;
   const writes = WRITES[name];
   if (!writes) return true;
@@ -111,13 +111,14 @@ function commandReadsOnly(words: string[], globbed: boolean, cwd: string | null)
 }
 
 /** Whether a shell line only reads: each of its commands one that `commandReadsOnly` takes. `platform` says which shell runs it, `cwd` the folder it runs in. */
-export function vibeCommandReadsOnly(line: string, platform: NodeJS.Platform = process.platform, cwd: string | null = null): boolean {
+export async function vibeCommandReadsOnly(line: string, platform: NodeJS.Platform = process.platform, cwd: string | null = null): Promise<boolean> {
   const trimmed = line.trim();
   if (platform === 'win32') return WINDOWS_PLAIN.test(trimmed) && commandReadsOnly(trimmed.split(/\s+/), /[*?]/.test(trimmed), cwd);
   const commands = commandsOf(trimmed);
   if (!commands) return false;
   const run = commands.filter((c) => c.words.length > 0);
-  return run.length > 0 && run.every(({ words, globbed }) => commandReadsOnly(words, globbed, cwd));
+  for (const { words, globbed } of run) if (!(await commandReadsOnly(words, globbed, cwd))) return false;
+  return run.length > 0;
 }
 
 /**
@@ -125,9 +126,9 @@ export function vibeCommandReadsOnly(line: string, platform: NodeJS.Platform = p
  * default that touches no file of the project (its to-do list, loading a skill, a question to you, its read-only
  * `explore` subagent). Anything else, an unknown tool included, does not.
  */
-export function vibeReadsOnly(card: { name: string; input: Loose }, cwd: string | null, platform: NodeJS.Platform = process.platform): boolean {
+export async function vibeReadsOnly(card: { name: string; input: Loose }, cwd: string | null, platform: NodeJS.Platform = process.platform): Promise<boolean> {
   if (card.name === 'Bash') return vibeCommandReadsOnly(str(card.input.command) ?? '', platform, cwd);
-  if (isReadOnlyTool(card.name, card.input, cwd)) return true;
+  if (await isReadOnlyTool(card.name, card.input, cwd)) return true;
   if (card.name === 'TodoWrite' || card.name === 'Skill' || card.name === 'AskUserQuestion') return true;
   return card.name === 'Agent' && card.input.subagent_type === 'explore';
 }
@@ -141,7 +142,7 @@ const ANSWERED = 'user';
  * in the callback never sees it. Its entry says so once it ran (`state.approvalSource`, `state.decision: execute`).
  * The card name of an `effect` entry that ran that way and that `allows` doesn't let through; null for anything else.
  */
-export function vibeRanUnasked(entry: Loose, allows: (toolName: string, card: { name: string; input: Loose }) => boolean = (_tool, card) => vibeReadsOnly(card, null)): string | null {
+export async function vibeRanUnasked(entry: Loose, allows: (toolName: string, card: { name: string; input: Loose }) => Promise<boolean> = (_tool, card) => vibeReadsOnly(card, null)): Promise<string | null> {
   if (entry.type !== 'effect') return null;
   const state = obj(entry.state);
   // Not there yet: it comes in the patch that ends the call (`history/entryUpdated`).
@@ -150,7 +151,7 @@ export function vibeRanUnasked(entry: Loose, allows: (toolName: string, card: { 
   const detail = obj(entry.detail);
   const toolName = str(detail.toolName)?.trim() ?? str(entry.title) ?? '';
   const card = vibeToolCard(toolName, obj(detail.input), { kind: str(detail.kind), agentName: str(detail.agentName) });
-  return allows(toolName, card) ? null : card.name;
+  return (await allows(toolName, card)) ? null : card.name;
 }
 
 /** What a read-only session says when Vibe ran a tool unasked. */

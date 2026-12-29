@@ -13,6 +13,13 @@ export function plainRepo(): string {
   return dir;
 }
 
+/** The same with a config that makes git status run a program: git reads there are refused. */
+export function riskyRepo(): string {
+  const dir = plainRepo();
+  execFileSync('git', ['config', 'core.fsmonitor', './watch'], { cwd: dir });
+  return dir;
+}
+
 /** In-memory AppStateStore for tests. */
 export function appStateFake(initial: Record<string, JsonValue> = {}): AppStateStore & { dump(): Record<string, JsonValue> } {
   const data = new Map(Object.entries(initial));
