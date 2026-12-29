@@ -121,6 +121,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **A visual no longer stays on its loading line.** On a busy computer, a chart or diagram could keep loading and then say it couldn't be drawn. This also goes for visuals on your phone and for the apps of MCP servers.
 - **Stop in the Agents panel stops the agent you picked.** When another background agent or command had the same description, it could stop that one.
 - **A session keeps saying that its worktree is gone.** The notice with **Make the worktree again** could go away after a few minutes, or never show.
+- **Back no longer opens a session that has its own window.** The back and forward buttons could show it in the main window too. They now go past it, and show it again once its window is closed.
 - **Esc closes Changes on a session from another computer.** With its catch-up on show, Esc in the Changes panel did nothing.
 
 ## [1.6.0] - 2026-12-16
