@@ -129,15 +129,20 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     if (!vibe.appServer) return { binary: vibe.path, version: vibe.version, signedIn: false, account: null, login: null, problem: NO_APP_SERVER };
     try {
       const base = vibeAccountStatus(vibe, await server.request('setup/status', {}));
-      if (!base.signedIn) return base;
+      if (!base.signedIn) {
+        driver.forgetAccount();
+        return base;
+      }
       // Who it is and its plan, for Settings › Profiles. Asking opens a session for a moment, so the first time waits
       // only so long: the answer is kept, and the next status has it.
       let timer: ReturnType<typeof setTimeout> | undefined;
       const wait = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ACCOUNT_WAIT_MS)));
-      // Only while Settings shows the profile: a read starts the config's MCP servers. Otherwise the last read's name stands.
+      // Only while Settings shows the profile: a read starts the config's MCP servers. Otherwise, and when it fails or
+      // takes too long, the last read's name stands.
       const last = driver.lastAccount();
-      const who = await Promise.race([open ? driver.account(ACCOUNT_AGE_MS).then(vibeAccountLabel, () => null) : last ? vibeAccountLabel(last.read) : null, wait]);
+      const read = await Promise.race([open ? driver.account(ACCOUNT_AGE_MS).then(vibeAccountLabel, () => null) : null, wait]);
       clearTimeout(timer);
+      const who = read ?? (last && vibeAccountLabel(last.read));
       return who ? { ...base, account: who.label, login: who.email } : base;
     } catch (error) {
       if (error instanceof VibeServerError && error.code === 'notInstalled') return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };

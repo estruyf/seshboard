@@ -439,6 +439,38 @@ describe('vibeProvider account', () => {
     }
   });
 
+  it('keeps the last name when a later read fails, until it is signed out', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-account-last-'));
+    let signedIn = true;
+    let start = () => Promise.resolve({ state: { session: { id: 'acct-1' } } });
+    const provider = ownProvider(home, {
+      createAppServer: () =>
+        fakeVibeServer({
+          'setup/status': () => ({ hasApiKey: signedIn, activeCredentialSource: signedIn ? 'os_keyring' : null }),
+          'session/start': () => start(),
+          'account/read': () => account,
+          'identity/read': () => identity,
+          'session/stop': () => ({ closed: true }),
+        } as never),
+    });
+    const named = { signedIn: true, account: 'Ada Lovelace (Free)', login: 'ada@example.com' };
+    try {
+      expect(await provider.driver!.status(true)).toMatchObject(named);
+      start = () => Promise.reject(new Error('offline'));
+      // Past the age at which Settings reads again.
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6 * 60_000);
+      expect(await provider.driver!.status(true).finally(() => clock.mockRestore())).toMatchObject(named);
+      signedIn = false;
+      expect(await provider.driver!.status(true)).toMatchObject({ signedIn: false });
+      // Signed in again, as anyone: not the name from before.
+      signedIn = true;
+      expect(await provider.driver!.status(true)).toMatchObject({ signedIn: true, account: 'os_keyring', login: null });
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('keeps the credential source as the account when Vibe cannot say, and says why there is no plan usage', async () => {
     const home = mkdtempSync(join(tmpdir(), 'vibe-account-fail-'));
     const { provider } = withAccount(home, true);

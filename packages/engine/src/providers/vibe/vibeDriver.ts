@@ -147,6 +147,8 @@ export interface VibeDriver extends ProviderDriver {
   account(maxAgeMs: number): Promise<VibeAccountRead>;
   /** The last account read and when it was made, without reading: null before the first. */
   lastAccount(): { at: number; read: VibeAccountRead } | null;
+  /** Signed out: the next one can be someone else. */
+  forgetAccount(): void;
 }
 
 /** How long the account is kept: the plan's budget moves slowly, and a read starts a process of its own. */
@@ -423,6 +425,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
 
     account: accountOf,
     lastAccount: () => account,
+    forgetAccount: () => void (account = null),
 
     // Vibe's monthly budget as one plan meter (`vibeAccount.ts`). A read that fails keeps the last numbers, as Claude
     // Code's plan usage does after a miss, and says why.
