@@ -168,7 +168,7 @@ export function EngineDiagnostics() {
           {info ? (
             <span className="flex items-center gap-2">
               <Dot tone={info.shell.resolved ? 'ok' : 'warn'} />
-              {info.shell.resolved ? 'Loaded from' : 'Fell back to app environment for'} <Mono>{info.shell.path}</Mono>
+              {info.shell.resolved ? 'Loaded from' : info.shell.cached ? 'Using the PATH from last time, no answer from' : 'Fell back to app environment for'} <Mono>{info.shell.path}</Mono>
               <span className="text-muted">· {info.shell.durationMs} ms</span>
             </span>
           ) : (

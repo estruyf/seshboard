@@ -352,8 +352,8 @@ export interface EngineOptions {
   claudeConfigDir?: string;
   /** Use this `claude` binary instead of searching PATH. */
   claudeBinary?: string;
-  /** Skip reading the login shell (tests). Defaults to resolving it. */
-  shellEnv?: Promise<ShellEnv>;
+  /** Instead of reading the login shell (tests): its environment, or a reader that is asked again when it didn't answer. */
+  shellEnv?: Promise<ShellEnv> | (() => Promise<ShellEnv>);
   /** Mirror of every log entry, e.g. to write it to stderr. */
   onLog?: (entry: LogEntry) => void;
   /**
@@ -869,7 +869,17 @@ export function createEngine(options: EngineOptions): Engine {
 
   // Slow-ish (login shell), so start it now and await on demand. Before any transcript is read: the
   // shell must inherit the engine's own environment, not a profile's folder (see ConfigDirLane).
-  const shell = new ShellEnvironment(appState, options.shellEnv ? () => options.shellEnv! : undefined, { log, ...(options.shellEnv ? { retryDelaysMs: [] } : {}) });
+  const givenEnv = options.shellEnv;
+  const shell = new ShellEnvironment(appState, givenEnv instanceof Promise ? () => givenEnv : givenEnv, {
+    log,
+    ...(givenEnv instanceof Promise ? { retryDelaysMs: [] } : {}),
+    onReplaced: () => {
+      hosts.environmentChanged();
+      // Busy means it is looking already, maybe on the old PATH: sessions get the binary found on this one.
+      void claudeUpdater.refresh().then((done) => (done ? undefined : findClaudeAgain()));
+      providerChecks.refresh();
+    },
+  });
   // One Claude Code login per config folder. Profiles can be added and removed at runtime, so
   // everything per profile (sources, live registries, usage) is looked up through `profiles`.
   /** The providers' CLI update checks, made once the providers are (a profile change before then has nothing to sync). */

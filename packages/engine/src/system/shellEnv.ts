@@ -4,7 +4,7 @@ import { defaultPosixShell, userShell } from './shell.ts';
 export interface ShellEnv {
   shell: string;
   env: Record<string, string>;
-  /** False when the login shell could not be read and process.env was used instead. */
+  /** False when the login shell could not be read: this is process.env (`ShellEnvironment` adds the PATH from last time). */
   resolved: boolean;
   durationMs: number;
 }

@@ -64,6 +64,11 @@ export class ProviderUpdates {
     return updater;
   }
 
+  /** Looks for every CLI again, without asking for the newest versions (the PATH to find them on changed). */
+  refresh(): void {
+    for (const updater of this.updaters.values()) void updater.refresh();
+  }
+
   close(): void {
     for (const updater of this.updaters.values()) updater.close();
     this.updaters.clear();
