@@ -263,7 +263,8 @@ describe('fileDiff, stage and revert', () => {
 
     it('and takes files in parts, and a staged one that is gone from disk', async () => {
       const names = Array.from({ length: 450 }, (_, i) => `n${i}.txt`);
-      for (const name of names) write(name, name);
+      // The same text in each, so git writes one object and not 450: on a busy Windows runner that took `git add` past its 20s.
+      for (const name of names) write(name, 'new\n');
       await stage(repo, names, true);
       expect((await listChanges(repo, 'uncommitted')).files.filter((f) => f.staged)).toHaveLength(450);
       rmSync(join(repo, 'n0.txt'));
