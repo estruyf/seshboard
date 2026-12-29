@@ -6188,7 +6188,7 @@ export function createEngine(options: EngineOptions): Engine {
       questions.assertNotProject(root);
       // The orchestrator's and plan mode's instructions have their own editors: a save that doesn't name them (the
       // defaults editor, Save as project default) keeps them, and an empty text takes them away.
-      const { orchestratorInstructions: named, planModeInstructions: namedPlan, sessionTools: namedTools, canvasesOff: namedOff, keepWorktrees: namedKeep, ...rest } = defaults;
+      const { orchestratorInstructions: named, planModeInstructions: namedPlan, sessionTools: namedTools, canvasesOff: namedOff, keepWorktrees: namedKeep, browserSites: namedSites, browserScriptSites: namedScriptSites, ...rest } = defaults;
       const saved = projects.defaultsOf(root);
       const instructions = (named === undefined ? saved.orchestratorInstructions : named)?.trim();
       const planInstructions = (namedPlan === undefined ? saved.planModeInstructions : namedPlan)?.trim();
@@ -6198,7 +6198,10 @@ export function createEngine(options: EngineOptions): Engine {
       const canvasesOff = namedOff ?? saved.canvasesOff ?? [];
       // And for its place in the worktree clean-up: only the project's own switch names it.
       const keepWorktrees = namedKeep ?? saved.keepWorktrees ?? false;
-      projects.setDefaults(root, { ...rest, ...(keepWorktrees ? { keepWorktrees } : {}), ...(instructions ? { orchestratorInstructions: instructions } : {}), ...(planInstructions ? { planModeInstructions: planInstructions } : {}), ...(toolSet === 'sessions' ? { sessionTools: 'sessions' as const } : {}), ...(canvasesOff.length ? { canvasesOff } : {}) });
+      // And for the browser's sites: only their own lists, a card's Always allow and Access name them. An empty list clears them.
+      const browserSites = namedSites ?? saved.browserSites;
+      const browserScriptSites = namedScriptSites ?? saved.browserScriptSites;
+      projects.setDefaults(root, { ...rest, ...(browserSites ? { browserSites } : {}), ...(browserScriptSites ? { browserScriptSites } : {}), ...(keepWorktrees ? { keepWorktrees } : {}), ...(instructions ? { orchestratorInstructions: instructions } : {}), ...(planInstructions ? { planModeInstructions: planInstructions } : {}), ...(toolSet === 'sessions' ? { sessionTools: 'sessions' as const } : {}), ...(canvasesOff.length ? { canvasesOff } : {}) });
       if (namedOff !== undefined) broadcast('canvases.changed', { folder: root });
       // Its default branch is the base branch git status compares with.
       gitStatus.settingsChanged();

@@ -160,8 +160,8 @@ export function linkStartingChoices(globals: GlobalChoices, project: ProjectDefa
   return { ...startingChoices(globals, project), permissionMode: linkPermissionMode(project?.permissionMode ?? globalMode(setting, null)) };
 }
 
-/** The choices as a project's defaults ("Save as project default"), keeping the project's default branch, which New session doesn't choose. */
-export function toProjectDefaults(choices: Choices, defaultBranch: string | null = null): ProjectDefaults {
+/** The choices as a project's defaults ("Save as project default"), keeping the `project`'s default branch and fallback model, which New session doesn't choose. */
+export function toProjectDefaults(choices: Choices, project: Pick<ProjectDefaults, 'defaultBranch' | 'fallbackModel' | 'globalFallbackModel'> | null = null): ProjectDefaults {
   return {
     model: choices.model || null,
     effort: choices.effort || null,
@@ -170,7 +170,9 @@ export function toProjectDefaults(choices: Choices, defaultBranch: string | null
     baseRef: choices.baseRef,
     // A branch only applies to the current folder; a worktree gets its own.
     branch: choices.workspace === 'current' ? choices.branch || null : null,
-    defaultBranch,
+    defaultBranch: project?.defaultBranch ?? null,
+    ...(project?.fallbackModel ? { fallbackModel: project.fallbackModel } : {}),
+    ...(project?.globalFallbackModel ? { globalFallbackModel: true } : {}),
   };
 }
 

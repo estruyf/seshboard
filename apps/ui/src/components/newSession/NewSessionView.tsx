@@ -986,7 +986,7 @@ function LocalNewSession() {
   // With another provider, its own model, effort and mode are what the project saves.
   const asDefaults = toProjectDefaults(
     { ...d, workspace: useWorktree ? 'worktree' : d.workspace, ...(runWith ? { model: runWithModel, effort: providerEffortShown, permissionMode: runWithMode } : {}) },
-    isProject ? project!.defaults.defaultBranch : null,
+    isProject ? project!.defaults : null,
   );
   // Only for a profile of the project's provider: another's models would mean nothing to the project's sessions.
   const projectProvider = profiles.find((p) => p.id === (projectProfile ?? defaultProfile))?.provider ?? 'claude';

@@ -64,7 +64,9 @@ describe('new session choices', () => {
     expect(toProjectDefaults(choices)).toEqual({ model: null, effort: 'high', permissionMode: 'default', workspace: 'current', baseRef: 'fresh', branch: 'develop', defaultBranch: null });
     expect(toProjectDefaults({ ...choices, workspace: 'worktree' }).branch).toBeNull();
     // The project's default branch isn't a New session choice: saving keeps it.
-    expect(toProjectDefaults(choices, 'dev').defaultBranch).toBe('dev');
+    expect(toProjectDefaults(choices, { defaultBranch: 'dev' }).defaultBranch).toBe('dev');
+    expect(toProjectDefaults(choices, { defaultBranch: null, fallbackModel: 'sonnet' }).fallbackModel).toBe('sonnet');
+    expect(toProjectDefaults(choices, { defaultBranch: null, globalFallbackModel: true }).globalFallbackModel).toBe(true);
     expect(sameDefaults(toProjectDefaults(choices), toProjectDefaults(choices))).toBe(true);
     expect(sameDefaults(unset, toProjectDefaults(choices))).toBe(false);
   });
