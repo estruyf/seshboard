@@ -262,8 +262,8 @@ export class ProviderHosts {
     if (!running?.inTurn) this.undelivered.set(params.sessionId, { text: params.text, attachments: params.attachments });
     if (running && !running.inTurn && !running.adapter.driver?.keepsSystemText && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
     const [found] = await Promise.all([this.hostFor(params.sessionId), this.warm(params.text)]);
-    // It moved to another folder meanwhile: the message goes to the session that starts there.
-    const host = this.current(found) ? found : ((await this.starting.get(params.sessionId)) ?? found);
+    // It moved to another folder or was opened again meanwhile: the message goes to the session that runs now.
+    const host = this.current(found) ? found : ((await this.starting.get(params.sessionId)) ?? this.hosts.get(params.sessionId) ?? found);
     const mode = params.mode ?? 'queue';
     const agentSteer = params.agent === true && mode === 'steer';
     const message: StoredUpNext = { id: randomUUID(), text: params.text, attachments: params.attachments, createdAt: Date.now() };

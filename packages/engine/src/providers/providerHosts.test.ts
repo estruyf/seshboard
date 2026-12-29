@@ -828,6 +828,55 @@ describe('ProviderHosts Up next', () => {
       expect(saved.get(ID)!.map((q) => q.text)).toEqual(['waits']);
     });
 
+    it('adds it to what waits when the session is still being opened again', async () => {
+      const { hosts, driver, saved, last, turn, refuseNext, takeAgain, refuse } = await running();
+      turn.start();
+      await send(hosts, 'waits');
+      refuseNext();
+      const sent = agent(hosts, 'report');
+      await tick();
+      await hosts.close(ID);
+      takeAgain();
+      let open = () => {};
+      const start = driver.start.bind(driver);
+      driver.start = async (config, events) => (await new Promise<void>((resolve) => (open = resolve)), start(config, events));
+      const again = send(hosts, 'again');
+      await tick();
+      refuse();
+      await sent;
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['waits', 'report']);
+      open();
+      await again;
+      expect(last().queue.map((q) => q.text)).toEqual(['waits', 'report']);
+    });
+
+    it('goes to the session that runs now when it was opened again while the message was made ready', async () => {
+      let ready = () => {};
+      const { hosts, calls, last, saved, turn } = setup([], { links: { warm: (text: string) => (text === 'late' ? new Promise<void>((resolve) => (ready = resolve)) : Promise.resolve()), expand: (_id: string, text: string) => text } as never });
+      await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+      turn.start();
+      // Closed with a turn under way, opened again with another: it waits behind that one.
+      const queued = send(hosts, 'late');
+      await tick();
+      await hosts.close(ID);
+      await send(hosts, 'again');
+      ready();
+      expect((await queued).queued).toBe(true);
+      expect(last()).toMatchObject({ state: 'running', queue: [{ text: 'late' }] });
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['late']);
+      turn.end();
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:late'));
+      turn.end();
+      // Idle, and moved to another folder: it is sent there.
+      const sent = send(hosts, 'late');
+      await tick();
+      expect(await hosts.move(ID, '/elsewhere')).toBe('now');
+      const count = calls.length;
+      ready();
+      expect((await sent).queued).toBe(false);
+      expect(calls.slice(count)).toEqual(['send:late']);
+    });
+
     it('sends nothing to a session closed while the message was made ready', async () => {
       let ready = () => {};
       const { hosts, calls, last, turn } = setup([], { links: { warm: (text: string) => (text === 'late' ? new Promise<void>((resolve) => (ready = resolve)) : Promise.resolve()), expand: (_id: string, text: string) => text } as never });
