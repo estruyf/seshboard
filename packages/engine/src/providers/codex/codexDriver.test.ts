@@ -45,19 +45,20 @@ function recorder() {
 }
 
 /** A driver over a fake app-server, with a live handler and permission cards that only record what they get. */
-function setup(extra: { turnStart?: (params: Record<string, unknown>) => unknown; steer?: () => unknown; mcp?: () => unknown; terminals?: () => unknown[]; options?: Partial<CodexDriverOptions> } = {}) {
+function setup(extra: { turnStart?: (params: Record<string, unknown>) => unknown; steer?: () => unknown; resume?: () => unknown; models?: () => unknown; mcp?: () => unknown; terminals?: () => unknown[]; options?: Partial<CodexDriverOptions> } = {}) {
   let turns = 0;
   const server = fakeAppServer({
     'thread/start': () => ({ thread: thread(T, { source: 'appServer' }), model: 'gpt-5.5', reasoningEffort: 'medium', approvalPolicy: 'on-request', sandbox: {} }),
-    'thread/resume': ({ threadId }) => ({ thread: thread(threadId), model: 'gpt-5.5', reasoningEffort: null, approvalPolicy: 'on-request', sandbox: {} }),
+    'thread/resume': ({ threadId }) => (extra.resume?.() as never) ?? ({ thread: thread(threadId), model: 'gpt-5.5', reasoningEffort: null, approvalPolicy: 'on-request', sandbox: {} }),
     'turn/start': (params) => (extra.turnStart?.(params as never) as never) ?? { turn: turn(`turn-${++turns}`) },
     'turn/steer': () => (extra.steer?.() as never) ?? { turnId: 'turn-1' },
     'turn/interrupt': () => ({}),
+    'thread/compact/start': () => ({}),
     'thread/unsubscribe': () => ({}),
     'thread/backgroundTerminals/list': () => ({ data: (extra.terminals?.() ?? []) as never, nextCursor: null }),
     'thread/backgroundTerminals/terminate': ({ processId }) => ({ terminated: processId === 'p1' }),
     'config/read': () => (extra.mcp?.() as never) ?? { config: {} },
-    'model/list': () => ({ data: [model('gpt-5.5', { isDefault: true }), model('gpt-5-mini', { defaultReasoningEffort: 'low' }), model('secret', { hidden: true })], nextCursor: null }),
+    'model/list': () => (extra.models?.() as never) ?? ({ data: [model('gpt-5.5', { isDefault: true }), model('gpt-5-mini', { defaultReasoningEffort: 'low' }), model('secret', { hidden: true })], nextCursor: null }),
   });
   const handled: ServerNotification[] = [];
   const answers: Array<{ request: ServerRequest; decision: PermissionDecision }> = [];
@@ -712,6 +713,156 @@ describe('codexDriver', () => {
     expect(lives).toEqual([T, T]);
     await driver.models();
     expect(server.calls.filter((c) => c.method === 'model/list')).toHaveLength(2);
+  });
+
+  describe('with a resume that takes a while', () => {
+    /** A session whose process went, and the answer to its next `thread/resume`. */
+    const crashedSession = async () => {
+      const resumes: Array<{ answer(): void; fail(error: Error): void }> = [];
+      const all = setup({ resume: () => new Promise((resolve, reject) => resumes.push({ answer: () => resolve({ thread: thread(T), model: 'gpt-5.5', reasoningEffort: null, approvalPolicy: 'on-request', sandbox: {} }), fail: reject })) });
+      const session = await all.driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+      all.server.exit();
+      const count = (method: string) => all.server.calls.filter((c) => c.method === method).length;
+      return { ...all, session, resumes, count };
+    };
+
+    it('resumes the thread once for two messages', async () => {
+      const { session, resumes, count, lives, server } = await crashedSession();
+      const sent = Promise.all([session.send('one', []), session.send('two', [], true)]);
+      await vi.waitFor(() => expect(resumes).toHaveLength(1));
+      resumes[0]!.answer();
+      await sent;
+      expect(count('thread/resume')).toBe(1);
+      expect(lives).toEqual([T, T]);
+      expect(server.holds).toBe(1);
+      await session.close();
+      expect(server.holds).toBe(0);
+    });
+
+    it('fails both when the resume fails, and resumes again for the next message', async () => {
+      const { session, resumes, count } = await crashedSession();
+      const sent = Promise.allSettled([session.send('one', []), session.send('two', [], true)]);
+      await vi.waitFor(() => expect(resumes).toHaveLength(1));
+      resumes[0]!.fail(new Error('no network'));
+      expect(await sent).toMatchObject([{ reason: { message: 'no network' } }, { reason: { message: 'no network' } }]);
+      const next = session.send('three', []);
+      await vi.waitFor(() => expect(resumes).toHaveLength(2));
+      resumes[1]!.answer();
+      await next;
+      expect(count('turn/start')).toBe(1);
+      await session.close();
+    });
+
+    it('sends nothing when the session closes meanwhile, and lets the process go', async () => {
+      const { session, resumes, count, server } = await crashedSession();
+      const sent = session.send('one', []).catch((error: Error) => error.message);
+      await vi.waitFor(() => expect(resumes).toHaveLength(1));
+      await session.close();
+      resumes[0]!.answer();
+      expect(await sent).toBe('This Codex session was closed');
+      expect(count('turn/start')).toBe(0);
+      expect(server.holds).toBe(0);
+    });
+
+    it('refuses a /compact sent as a steer behind a message that starts the turn', async () => {
+      const { session, resumes, count } = await crashedSession();
+      const sent = Promise.allSettled([session.send('one', []), session.send('/compact', [], true)]);
+      await vi.waitFor(() => expect(resumes).toHaveLength(1));
+      resumes[0]!.answer();
+      expect(await sent).toMatchObject([{ status: 'fulfilled' }, { status: 'rejected' }]);
+      expect(count('thread/compact/start')).toBe(0);
+      await session.close();
+    });
+  });
+
+  it('starts nothing after a Stop for a steer it refused because of that Stop', async () => {
+    let refuse = () => {};
+    const { server, driver, turnStarts } = setup({ steer: () => new Promise((_, reject) => (refuse = () => reject(new AppServerError('no active turn to steer', 'rpc', -32600)))) });
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.send('start', []);
+    const steered = session.send('also this', [], true).catch((error: Error) => error.message);
+    await vi.waitFor(() => expect(server.calls.at(-1)!.method).toBe('turn/steer'));
+    await session.interrupt();
+    server.notify('turn/completed', { threadId: T, turn: turn('turn-1') });
+    refuse();
+    expect(await steered).toContain('was stopped before');
+    expect(turnStarts()).toHaveLength(1);
+    // The next message starts a turn as usual.
+    await session.send('go on', []);
+    expect(turnStarts()).toHaveLength(2);
+    await session.close();
+  });
+
+  it('keeps a Stop to the turn it was for: a late one is stopped, the next message is not', async () => {
+    const starts: Array<{ answer(id: string): void; fail(error: Error): void }> = [];
+    const { server, driver } = setup({ turnStart: () => new Promise((resolve, reject) => starts.push({ answer: (id) => resolve({ turn: turn(id) }), fail: reject })) });
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    const stopped = () => server.calls.filter((c) => c.method === 'turn/interrupt').map((c) => (c.params as { turnId: string }).turnId);
+    const timedOut = async (text: string) => {
+      const count = starts.length;
+      const sent = session.send(text, []).catch((error: Error) => error.message);
+      await vi.waitFor(() => expect(starts).toHaveLength(count + 1));
+      await session.interrupt();
+      starts[count]!.fail(new Error('timed out'));
+      expect(await sent).toBe('timed out');
+    };
+    // Codex starts it after all: it was stopped.
+    await timedOut('one');
+    server.notify('turn/started', { threadId: T, turn: turn('turn-1') });
+    expect(stopped()).toEqual(['turn-1']);
+    server.notify('turn/completed', { threadId: T, turn: turn('turn-1') });
+    // It never starts: the next message runs.
+    await timedOut('two');
+    const next = session.send('three', []);
+    await vi.waitFor(() => expect(starts).toHaveLength(3));
+    starts[2]!.answer('turn-3');
+    await next;
+    expect(stopped()).toEqual(['turn-1']);
+    await session.close();
+  });
+
+  it('keeps a Stop for a turn that starts when another message comes after it', async () => {
+    const answers: Array<(id: string) => void> = [];
+    const { server, driver } = setup({ turnStart: () => new Promise((resolve) => answers.push((id) => resolve({ turn: turn(id) }))) });
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    const first = session.send('one', []);
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    await session.interrupt();
+    const second = session.send('two', [], true);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[0]!('turn-1');
+    await first;
+    expect(server.calls.find((c) => c.method === 'turn/interrupt')?.params).toEqual({ threadId: T, turnId: 'turn-1' });
+    answers[1]!('turn-1');
+    await second;
+    await session.close();
+  });
+
+  it('keeps a Stop for a compaction that starts when a message comes after it', async () => {
+    // Codex takes no message while it compacts.
+    const { server, driver } = setup({ turnStart: () => Promise.reject(new AppServerError('cannot steer a compact turn', 'rpc', -32603)) });
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.send('/compact', []);
+    await session.interrupt();
+    await expect(session.send('one', [], true)).rejects.toThrow('cannot steer');
+    server.notify('turn/started', { threadId: T, turn: turn('turn-c') });
+    expect(server.calls.filter((c) => c.method === 'turn/interrupt').map((c) => c.params)).toEqual([{ threadId: T, turnId: 'turn-c' }]);
+    await session.close();
+  });
+
+  it('stops a turn when Stop is pressed while its settings are still read', async () => {
+    let list = () => {};
+    const { server, driver } = setup({ models: () => new Promise((resolve) => (list = () => resolve({ data: [model('gpt-5.5', { isDefault: true })], nextCursor: null }))) });
+    const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'default' }, recorder().events);
+    // Back to the default model: which one that is, Codex has to say first.
+    await session.setModel!(null);
+    const sent = session.send('one', []);
+    await vi.waitFor(() => expect(server.calls.at(-1)!.method).toBe('model/list'));
+    await session.interrupt();
+    list();
+    await sent;
+    expect(server.calls.find((c) => c.method === 'turn/interrupt')?.params).toEqual({ threadId: T, turnId: 'turn-1' });
+    await session.close();
   });
 
   it('sends Codex\'s minimal effort as it is', async () => {

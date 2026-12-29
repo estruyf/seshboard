@@ -138,6 +138,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **Back no longer opens a session that has its own window.** The back and forward buttons could show it in the main window too. They now go past it, and show it again once its window is closed.
 - **Esc closes Changes on a session from another computer.** With its catch-up on show, Esc in the Changes panel did nothing.
 - **A second message no longer gets refused while Mistral Vibe starts on the first.** This happened when you steered a message into a session right after another one, most of all when Vibe had crashed and the session was coming back. Vibe then opened the session twice too. The second message now waits and joins the reply to the first.
+- **Stop keeps Codex stopped.** A message you or an agent steered in just as you pressed Stop could start Codex again. It is now refused: yours stays in the box, an agent's waits in Up next. Closing a session that was coming back after Codex had crashed no longer sends its message anyway, and a Stop for a message that Codex never started on no longer stops the next one.
 
 ## [1.6.0] - 2026-12-16
 
