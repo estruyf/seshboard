@@ -900,7 +900,7 @@ export async function runBrowserPickStep(win: BrowserWindow, deps: BrowserSmokeD
 }
 
 /** A real press of the mouse's back or forward button in the middle of the window or page (`sendInputEvent` has no such buttons). */
-async function pressSide(contents: WebContents, button: 'back' | 'forward'): Promise<void> {
+export async function pressSide(contents: WebContents, button: 'back' | 'forward'): Promise<void> {
   const at = (await contents.executeJavaScript('({ x: Math.round(innerWidth / 2), y: Math.round(innerHeight / 2) })')) as { x: number; y: number };
   const attached = contents.debugger.isAttached();
   if (!attached) contents.debugger.attach('1.3');

@@ -7,6 +7,7 @@ import { useComputers } from './computersStore.ts';
 import { useDrafts } from './draftsStore.ts';
 import { remoteSessionDraftKey } from './remoteDrafts.ts';
 import { parseRemoteRowId } from './remoteSelection.ts';
+import { shownElsewhere } from './popoutsStore.ts';
 import { useProjectPage } from './projectPageStore.ts';
 import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
@@ -47,8 +48,9 @@ function currentPlace(): NavPlace {
   }
 }
 
-/** A pane's session is still there: a local one this computer knows, or one its computer still lists. */
-function sessionExists(id: string): boolean {
+/** A session can have a pane here: a local one this computer knows, or one its computer still lists, and not in a window of its own. */
+function canShow(id: string): boolean {
+  if (shownElsewhere(id)) return false;
   const remote = parseRemoteRowId(id);
   if (!remote) return useSessions.getState().sessions.has(id) || useSessions.getState().live.has(id);
   const { status, lists } = useComputers.getState();
@@ -57,7 +59,7 @@ function sessionExists(id: string): boolean {
 }
 
 function usable(place: NavPlace): boolean {
-  if (place.view === 'session') return place.layout === null || leafIds(place.layout).some(sessionExists);
+  if (place.view === 'session') return place.layout === null || leafIds(place.layout).some(canShow);
   if (place.view === 'project') return useProjects.getState().projects.has(place.root);
   if (place.view === 'remote') return useComputers.getState().status?.computers.some((c) => c.id === place.computerId) ?? false;
   return true;
@@ -88,8 +90,8 @@ let restoring = false;
 function show(place: NavPlace) {
   switch (place.view) {
     case 'session': {
-      // Panes whose sessions are gone are left out; the others keep their places.
-      const layout = removeLeaves(place.layout, leafIds(place.layout).filter((id) => !sessionExists(id)));
+      // Panes whose sessions are gone, or in a window of their own, are left out; the others keep their places.
+      const layout = removeLeaves(place.layout, leafIds(place.layout).filter((id) => !canShow(id)));
       const active = place.active && layout && leafIds(layout).includes(place.active) ? place.active : (leafIds(layout)[0] ?? null);
       useSessions.setState({ view: 'session', layout, paneIds: leafIds(layout), selectedId: active });
       // The thread beside a companion's chat comes back with its place, or closes.

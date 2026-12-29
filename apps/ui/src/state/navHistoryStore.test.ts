@@ -16,7 +16,7 @@ const { useComputers } = await import('./computersStore.ts');
 const { remoteRowId } = await import('./remoteSelection.ts');
 const { useWhy } = await import('./whyStore.ts');
 const { useCanvasPanels } = await import('./canvasPanelStore.ts');
-const { useBrowserPopouts } = await import('./popoutsStore.ts');
+const { useBrowserPopouts, usePopouts } = await import('./popoutsStore.ts');
 const { useWebPreview } = await import('./webPreviewStore.ts');
 const { usePreferences } = await import('./preferencesStore.ts');
 const { useTerminals } = await import('./terminalsStore.ts');
@@ -374,6 +374,31 @@ describe('the panels in back and forward', () => {
     expect(panelsOf('a').open).toEqual(['files']);
     r.back();
     expect(panelsOf('a').open).toEqual([]);
+    r.stop();
+  });
+
+  it('goes past a session in a window of its own, and shows it again once that closes', () => {
+    const r = recording('a', 'b');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => openUsage(null));
+    // As `usePopoutsSync` does it.
+    r.go(() => (usePopouts.getState().setIds(['a']), useSessions.getState().closeSessions(['a'])));
+    r.back();
+    expect(useSessions.getState()).toMatchObject({ view: 'session', layout: null, selectedId: null });
+    usePopouts.getState().setIds([]);
+    r.forward();
+    expect(useSessions.getState()).toMatchObject({ view: 'session', selectedId: 'a' });
+    r.stop();
+  });
+
+  it('leaves the pane of a session in a window of its own out of a split', () => {
+    const r = recording('a', 'b');
+    r.go(() => useSessions.setState({ view: 'session', layout: { direction: 'row', children: [{ id: 'a' }, { id: 'b' }], sizes: [0.5, 0.5] }, paneIds: ['a', 'b'], selectedId: 'a' }));
+    r.go(() => openUsage(null));
+    r.go(() => (usePopouts.getState().setIds(['a']), useSessions.getState().closeSessions(['a'])));
+    r.back();
+    expect(useSessions.getState()).toMatchObject({ view: 'session', paneIds: ['b'], selectedId: 'b' });
+    usePopouts.getState().setIds([]);
     r.stop();
   });
 
