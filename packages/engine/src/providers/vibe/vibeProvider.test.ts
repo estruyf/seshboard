@@ -443,28 +443,58 @@ describe('vibeProvider account', () => {
     const home = mkdtempSync(join(tmpdir(), 'vibe-account-last-'));
     let signedIn = true;
     let start = () => Promise.resolve({ state: { session: { id: 'acct-1' } } });
+    let online = true;
+    let who = identity;
     const provider = ownProvider(home, {
       createAppServer: () =>
         fakeVibeServer({
           'setup/status': () => ({ hasApiKey: signedIn, activeCredentialSource: signedIn ? 'os_keyring' : null }),
           'session/start': () => start(),
-          'account/read': () => account,
-          'identity/read': () => identity,
+          'account/read': () => (online ? account : { account: { status: 'unavailable' } }),
+          'identity/read': () => (online ? who : { identity: null }),
           'session/stop': () => ({ closed: true }),
         } as never),
     });
     const named = { signedIn: true, account: 'Ada Lovelace (Free)', login: 'ada@example.com' };
     try {
       expect(await provider.driver!.status(true)).toMatchObject(named);
-      start = () => Promise.reject(new Error('offline'));
+      const started = start;
       // Past the age at which Settings reads again.
       const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6 * 60_000);
-      expect(await provider.driver!.status(true).finally(() => clock.mockRestore())).toMatchObject(named);
+      try {
+        // Offline, Vibe can answer with nothing instead of an error: also the time after.
+        online = false;
+        expect(await provider.driver!.status(true)).toMatchObject(named);
+        expect(await provider.driver!.status(true)).toMatchObject(named);
+        online = true;
+        start = () => Promise.reject(new Error('offline'));
+        expect(await provider.driver!.status(true)).toMatchObject(named);
+      } finally {
+        clock.mockRestore();
+      }
       signedIn = false;
       expect(await provider.driver!.status(true)).toMatchObject({ signedIn: false });
       // Signed in again, as anyone: not the name from before.
       signedIn = true;
       expect(await provider.driver!.status(true)).toMatchObject({ signedIn: true, account: 'os_keyring', login: null });
+      // A read that still ran at the sign out isn't kept, nor joined by the next.
+      let answer!: () => void;
+      const gate = new Promise<void>((resolve) => (answer = resolve));
+      const slow = vi.fn(async () => (await gate, started()));
+      start = slow;
+      const before = provider.driver!.status(true);
+      await vi.waitFor(() => expect(slow).toHaveBeenCalled());
+      signedIn = false;
+      await provider.driver!.status();
+      signedIn = true;
+      start = started;
+      who = { identity: { id: 'i2', email: 'grace@example.com', firstName: 'Grace', lastName: 'Hopper' } };
+      const next = { account: 'Grace Hopper (Free)', login: 'grace@example.com' };
+      expect(await provider.driver!.status(true)).toMatchObject(next);
+      who = identity;
+      answer();
+      await before;
+      expect(await provider.driver!.status()).toMatchObject(next);
     } finally {
       await provider.dispose?.();
       rmSync(home, { recursive: true, force: true });
