@@ -13,6 +13,8 @@ interface ProvidersState {
   set(snapshot: ProvidersSnapshot): void;
   /** Their CLIs found on this computer (`providers.detect`), once asked; null until then. */
   detected: ProviderDetection[] | null;
+  /** Counts the times the engine said the CLIs can answer differently now (`providers.changed`). */
+  changes: number;
   /** Asking now (Check again). */
   detecting: boolean;
   /** Asks the engine what is installed; `refresh` asks the CLIs again instead of the engine's answer from before. */
@@ -23,6 +25,7 @@ export const useProviders = create<ProvidersState>()((set, get) => ({
   providers: [],
   set: ({ providers }) => set({ providers }),
   detected: null,
+  changes: 0,
   detecting: false,
   detect: async (client, refresh = false) => {
     if (get().detecting) return;
@@ -73,6 +76,7 @@ export function useProviderQuota(profileId: string | null): ProviderQuota | null
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [state, setState] = useState<{ profileId: string; quota: ProviderQuota | null } | null>(null);
+  const changes = useProviders((s) => s.changes);
   useEffect(() => {
     if (!client || !profileId) return;
     let current = true;
@@ -83,7 +87,7 @@ export function useProviderQuota(profileId: string | null): ProviderQuota | null
       current = false;
       clearInterval(timer);
     };
-  }, [client, profileId]);
+  }, [client, profileId, changes]);
   return profileId && state?.profileId === profileId ? state.quota : null;
 }
 
@@ -93,6 +97,7 @@ export function useProviderQuotas(profileIds: readonly string[]): ReadonlyMap<st
   const client = connection.status === 'connected' ? connection.client : null;
   const [quotas, setQuotas] = useState<ReadonlyMap<string, ProviderQuota | null>>(new Map());
   const key = profileIds.join('\0');
+  const changes = useProviders((s) => s.changes);
   useEffect(() => {
     if (!client || profileIds.length === 0) return;
     let current = true;
@@ -107,7 +112,7 @@ export function useProviderQuotas(profileIds: readonly string[]): ReadonlyMap<st
       current = false;
       clearInterval(timer);
     };
-  }, [client, key]);
+  }, [client, key, changes]);
   return quotas;
 }
 
@@ -116,6 +121,13 @@ export const useProvider = (id: OptionalProvider | null) => useProviders((s) => 
 /** The command that continues a session in its provider's CLI, from the provider's template. */
 export const resumeCommandFor = (provider: Pick<ProviderInfo, 'resumeCommand'>, sessionId: string) => provider.resumeCommand.replaceAll('{sessionId}', sessionId);
 
+/** Counts each time the CLIs can answer differently (what shows a profile asks again), and asks again which are on this computer, in a window that asked before. */
+export const followDetections = (client: EngineClient) =>
+  client.on('providers.changed', () => {
+    useProviders.setState((s) => ({ changes: s.changes + 1 }));
+    if (useProviders.getState().detected) void useProviders.getState().detect(client);
+  });
+
 /** Loads the providers once per connection: what they are doesn't change while the app runs. */
 export function useProvidersSync(): void {
   const connection = useEngineConnection();
@@ -123,6 +135,7 @@ export function useProvidersSync(): void {
   useEffect(() => {
     if (!client) return;
     void client.call('providers.list', {}).then((snapshot) => useProviders.getState().set(snapshot), () => {});
+    return followDetections(client);
   }, [client]);
 }
 
@@ -137,6 +150,7 @@ export function useProviderModels(profileIds: readonly string[]): ReadonlyMap<st
   const client = connection.status === 'connected' ? connection.client : null;
   const [models, setModels] = useState<ReadonlyMap<string, ModelOption[]>>(new Map());
   const key = profileIds.join('\0');
+  const changes = useProviders((s) => s.changes);
   useEffect(() => {
     if (!client || profileIds.length === 0) return;
     let current = true;
@@ -149,7 +163,7 @@ export function useProviderModels(profileIds: readonly string[]): ReadonlyMap<st
     return () => {
       current = false;
     };
-  }, [client, key]);
+  }, [client, key, changes]);
   const profiles = useProfiles((s) => s.profiles);
   return useMemo(() => new Map([...models].map(([id, list]) => [id, markHidden(list, profiles.find((p) => p.id === id)?.defaults.modelMenu)])), [models, profiles]);
 }
@@ -177,10 +191,12 @@ export function useProviderReadiness(profileId: string | null): ProviderReadines
   const [state, setState] = useState<{ profileId: string; readiness: ProviderReadiness } | null>(null);
   // Signed in from where it was refused (`blockedStore.ts`): asked again, so it can start at once.
   const signedIn = useBlocked((s) => (profileId ? s.signedIn[profileId] === true : false));
+  const changes = useProviders((s) => s.changes);
   useEffect(() => {
     if (!client || !profileId) return;
     let current = true;
-    setState({ profileId, readiness: { status: null, models: [], commands: [], error: null } });
+    // One that can run stays so while it is asked again: its models don't go from the menu for a moment.
+    setState((s) => (s?.profileId === profileId && s.readiness.status && !s.readiness.status.problem ? s : { profileId, readiness: { status: null, models: [], commands: [], error: null } }));
     void client.call('providers.status', { profileId }).then(
       async (status) => {
         const [models, commands] = status.problem
@@ -193,7 +209,7 @@ export function useProviderReadiness(profileId: string | null): ProviderReadines
     return () => {
       current = false;
     };
-  }, [client, profileId, signedIn]);
+  }, [client, profileId, signedIn, changes]);
   const menu = useProfiles((s) => (profileId ? s.profiles.find((p) => p.id === profileId)?.defaults.modelMenu : null));
   const readiness = profileId && state?.profileId === profileId ? state.readiness : null;
   const ordered = useMemo(() => readiness && { ...readiness, models: markHidden(readiness.models, menu) }, [readiness, menu]);

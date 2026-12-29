@@ -1,8 +1,9 @@
 import { ArrowDown, ArrowUp, ChevronRight, GripVertical } from 'lucide-react';
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { inMenuOrder, PROVIDER_SHORT_NAMES, type ClaudeProfile, type ModelMenuOrder, type ModelOption } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { comboPresses, matches, shortcutById } from '../../lib/shortcuts.ts';
+import { useProviders } from '../../state/providersStore.ts';
 import { moveActionId } from '../actions/actionPills.ts';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { Button } from '../ui/Button.tsx';
@@ -16,27 +17,36 @@ const [MOVE_UP_KEYS, MOVE_DOWN_KEYS] = shortcutById('triggers.project-move').key
  * a switch to show or hide it. Drag a row, move it with the arrows, or with ⌥↑ ⌥↓ on them. Models the provider adds
  * later come last. Folded away, and asked only once it is unfolded, since asking starts the profile's runtime.
  */
-export function ProviderModelMenu({ profile, onError }: { profile: ClaudeProfile; onError(message: string): void }) {
+export function ProviderModelMenu({ profile, onError }: { profile: ClaudeProfile; onError(message: string | null): void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [open, setOpen] = useState(false);
   const [models, setModels] = useState<ModelOption[] | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  /** The error shown is this list's: gone once it is answered. */
+  const failed = useRef(false);
+  const changes = useProviders((s) => s.changes);
   useEffect(() => {
     if (!open || !client) return;
     let current = true;
     void client.call('providers.models', { profileId: profile.id }).then(
-      (r) => current && setModels(r.models),
+      (r) => {
+        if (!current) return;
+        setModels(r.models);
+        if (failed.current) onError(null);
+        failed.current = false;
+      },
       (e: Error) => {
         if (!current) return;
         setModels([]);
+        failed.current = true;
         onError(e.message);
       },
     );
     return () => {
       current = false;
     };
-  }, [open, client, profile.id]);
+  }, [open, client, profile.id, changes]);
 
   const tool = PROVIDER_SHORT_NAMES[profile.provider];
   const menu = profile.defaults.modelMenu ?? null;

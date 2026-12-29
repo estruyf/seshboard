@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, Notification, nativeTheme, powerMonitor, powerSaveBlocker, protocol, screen, shell, systemPreferences, Tray, webContents as electronWebContents, type MenuItemConstructorOptions, type NativeImage } from 'electron';
-import { APP_ICONS, asksSkimMarks, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, withSoundColumn, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot } from '@seshboard/protocol/bridge';
+import { APP_ICONS, asksSkimMarks, DEFAULT_PREFERENCES, followCanvasSession, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, withSoundColumn, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
@@ -747,6 +747,9 @@ function sessionMoved(from: string, to: string): void {
   if (rekey(browserPopouts, from, to)) broadcastBrowserPopouts();
   rekey(browserPopoutTabs, from, to);
   for (const [windowId, id] of focusedSessions) if (id === from) focusedSessions.set(windowId, to);
+  // Kept here, so it holds with no window open too: the canvas that started it shows the new one.
+  const canvasSessions = followCanvasSession(preferences.get().canvasSessions, from, to);
+  if (canvasSessions) updatePreferences({ canvasSessions });
 }
 
 // The VS Code companion sent context and asked to see it: the editor is in front, so take focus from it.
@@ -11299,6 +11302,8 @@ async function runStartFromSelectionStep(win: BrowserWindow): Promise<string> {
     if (!(await until(() => created().length > before, 8_000))) return 'Start did not create a session';
     const made = created().at(-1)!;
     started = made.sessionId;
+    // The engine logs it before the UI hears of it: cleaned up sooner, the UI opens the closed session after all, over the one the next steps need.
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${started}"]')`, 10_000))) return 'the new session did not open';
     if (made.parentSessionId !== parentId) return `the new session did not go under the session (${String(made.parentSessionId)})`;
     if (!made.prompt.includes(selected.slice(0, 40))) return 'the new session did not get the selected text';
     if (!made.prompt.includes(parentId)) return 'the new session did not get a link to the session';
@@ -22466,6 +22471,25 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
       await shot(win, 'canvas-chat.png');
       await js(`(() => { document.querySelectorAll('${pane} [data-context-chip-remove]').forEach((b) => b.click()); const t = ${box}; if (t) { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
     }
+    // A session beside the canvas goes on under another id (/clear): the pane follows it, before it has a transcript. Once
+    // that one ends with no message, the pane is a New session box, not the canvas's older session.
+    {
+      const key = `~smoke-any\n${root}`;
+      const shows = (id: string) => `!!document.querySelector('${pane} [data-canvas-chat-session-id="${id}"]')`;
+      const move = (from: string, to: string, closed = false) => engine.send({ type: 'smokeCleared', from, to, cwd: root, closed });
+      const older = smokeSessionId;
+      move('smoke-none', 'smoke-uncleared');
+      updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [key]: [older, 'smoke-uncleared'] } });
+      const shown = await waitInPage(win, shows('smoke-uncleared'), 8_000);
+      if (shown) move('smoke-uncleared', 'smoke-cleared');
+      const followed = shown && (await waitInPage(win, shows('smoke-cleared'), 5_000));
+      const kept = preferences.get().canvasSessions[key]?.join();
+      move(shown ? 'smoke-none' : 'smoke-uncleared', shown ? 'smoke-cleared' : 'smoke-uncleared', true);
+      if (!shown) return 'failed: the pane did not show the running session';
+      if (!followed) return `failed: the pane did not follow a session after /clear (the canvas has ${kept})`;
+      if (kept !== `${older},smoke-uncleared,smoke-cleared`) return `failed: the canvas does not remember the session after /clear (${kept})`;
+      if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-start-box]')`, 5_000))) return `failed: the pane is not a New session box once that session ended${(await js(shows(older))) ? ', it shows the older session' : ''}`;
+    }
     // For a repository that is none of your projects: an offer to clone it, and nothing else.
     const beforeClone = asked();
     engine.send({ type: 'smokeSessionTool', sessionId: smokeSessionId, tool: 'canvas_action', args: { canvas: '~smoke-any', action: 'ask', input: { text: 'Review it', repo: 'someone/not-here' } } });
@@ -22715,6 +22739,32 @@ function writeSmokeResult(): void {
       2,
     ),
   );
+}
+
+/** Stops the engine's process twice, the second time with the system's own word that the computer slept, and reads what engine.log says. */
+async function runStallLogStep(): Promise<string> {
+  const whole = () => readFileSync(join(logsDir, 'engine.log'), 'utf8');
+  if (whole().includes('goes on without its watcher thread')) return 'failed: the watcher thread did not start';
+  if (process.platform === 'win32') return "ok: no error of the watcher thread (Windows can't stop a process)";
+  const freeze = async () => {
+    const pid = engine.pid!;
+    process.kill(pid, 'SIGSTOP');
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+    } finally {
+      process.kill(pid, 'SIGCONT');
+    }
+  };
+  // Not a stall of a busy computer before this step.
+  const before = whole().length;
+  const read = () => whole().slice(before);
+  await freeze();
+  if (!(await until(() => /warn: Stalled for [\d.]+s: .*watcher thread [1-9][\d.]*s late/.test(read()), 8_000))) return 'failed: engine.log does not say the frozen engine stalled with its watcher thread';
+  powerMonitor.emit('suspend');
+  await freeze();
+  powerMonitor.emit('resume');
+  if (!(await until(() => /info: Stalled for [\d.]+s \(the computer slept\)/.test(read()), 8_000))) return 'failed: engine.log does not say the computer slept';
+  return 'ok: a frozen engine and a computer that slept, each with its own line';
 }
 
 /**
@@ -23055,6 +23105,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('sidebar compact: View › Compact rows makes rows one line', () => runSidebarCompactStep(win, sidebarDeps));
   await step('tool rail: a toolbar at the right edge, Changes opens in front and closes again', () => runToolRailStep(win, shotBoth, smokeSessionId));
   await step('tool rail badges: the Changes badge counts the changed files', () => runToolRailBadgesStep(win, smokeSessionId));
+  await step('stall log: a frozen engine is in engine.log, and sleep is told from it', () => runStallLogStep());
   await step('tool rail apps: an app checked in the menu is pinned to the rail with its icon', () => runToolRailAppsStep(win, shotBoth, smokeSessionId));
   await step('tool rail order: ⌥↑ and ⌥↓ move a tool inside its group', () => runToolRailOrderStep(win, smokeSessionId));
   await step('side panel launcher: Show panel opens the side empty with the tools to open, ↓ and Enter open one in front, Esc and Hide panel close', () => runPanelLauncherStep(win, shotBoth, smokeSessionId));
@@ -23430,7 +23481,9 @@ app.whenReady().then(() => {
   app.on('browser-window-blur', () => setTimeout(guarded('foreground update', sendForeground), 100));
   // Scheduled sessions (#173): runs due while the computer slept are dealt with when it wakes. The engine's own timer
   // sees a clock or time zone change within a minute.
-  powerMonitor.on('resume', () => engine.send({ type: 'wake' }));
+  powerMonitor.on('resume', () => engine.send({ type: 'wake', at: Date.now() }));
+  // The stall log tells sleep from an engine that is stuck.
+  powerMonitor.on('suspend', () => engine.send({ type: 'sleep', at: Date.now() }));
   // Paired phones: notifications they want only while you're away wait while someone uses this computer.
   const presence = new Presence({ idleState: (seconds) => powerMonitor.getSystemIdleState(seconds), send: (present) => engine.sendStanding({ type: 'presence', present }) });
   presence.start();

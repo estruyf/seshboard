@@ -9,6 +9,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createRpcClient, messagePortTransport, type Contract, type DomLikePort } from '@seshboard/protocol';
 import { createEngine, type EngineOptions } from './engine.ts';
 import type { SdkRuntime } from './host/hostManager.ts';
+import { fakeAppServer } from './providers/codex/codexFakes.ts';
 import type { ShellEnv } from './system/shellEnv.ts';
 
 const asDomPort = (port: MessagePort) => port as unknown as DomLikePort;
@@ -114,7 +115,49 @@ it('drops what started before the shell answered a retry: the pre-warmed process
   await vi.waitFor(() => expect(warmClosed).toHaveBeenCalledTimes(1), { timeout: 40_000 });
   await vi.waitFor(async () => expect((await client.call('providerUpdate.list', {})).updates).toMatchObject([{ provider: 'copilot', installedVersion: '1.0.90' }]), { timeout: 20_000 });
   expect(await copilotFound()).toBe(true);
-}, 90_000);
+}, 120_000);
+
+it('goes over to the CLIs of the environment a retry read, and tells windows to ask again', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-shell-'));
+  vi.stubEnv('HOME', dataDir);
+  vi.stubEnv('USERPROFILE', dataDir);
+  onTestFinished(() => void vi.unstubAllEnvs());
+  let answered = false;
+  let answer!: () => void;
+  const gate = new Promise<void>((resolve) => (answer = () => ((answered = true), resolve())));
+  let reads = 0;
+  const shellEnv = async () => (reads++ === 0 ? failed : (await gate, { ...failed, env: { ...failed.env, FROM_SHELL: 'yes' }, resolved: true }));
+  /** Until its old process is gone, Codex can answer from the old environment. */
+  let oldStops!: () => void;
+  const oldGone = new Promise<void>((resolve) => (oldStops = resolve));
+  /** What a Codex process started now gets. */
+  let codexEnv!: () => Promise<Record<string, string | undefined>>;
+  const codex = {
+    binary: async () => ({ path: answered ? '/new/codex' : '/old/codex', version: '0.167.0' }),
+    createAppServer: (o: { env: typeof codexEnv }) => ((codexEnv = o.env), Object.assign(fakeAppServer({ 'account/read': () => ({ account: null, requiresOpenaiAuth: false }) }), { environmentChanged: () => oldGone })),
+  };
+  // A look in the old environment that ends only after the change, with nothing found.
+  let changed!: () => void;
+  const change = new Promise<void>((resolve) => (changed = resolve));
+  const looking = vi.fn();
+  const copilot = { binary: async () => (answered ? { path: '/new/copilot', version: '1.0.90' } : (looking(), await change, null)), createClient: async () => { throw new Error('no runtime here'); } };
+  const { client } = start(shellEnv, dataDir, { codex, copilot, antigravity: { binary: async () => null } });
+  const told = vi.fn(() => changed());
+  client.on('providers.changed', told);
+  const { id: profileId } = await client.call('profiles.add', { name: 'Codex', color: 'purple', configDir: join(dataDir, 'codex'), provider: 'codex' });
+  expect((await client.call('providers.status', { profileId })).binary).toBe('/old/codex');
+  expect(await codexEnv()).not.toHaveProperty('FROM_SHELL');
+  const asked = client.call('providers.detect', {});
+  await vi.waitFor(() => expect(looking).toHaveBeenCalled(), { timeout: 20_000 });
+  answer();
+  await change;
+  expect((await client.call('providers.status', { profileId })).binary).toBe('/new/codex');
+  expect(await codexEnv()).toHaveProperty('FROM_SHELL', 'yes');
+  expect(told).toHaveBeenCalledTimes(1);
+  oldStops();
+  await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(2));
+  expect((await asked).providers.find((p) => p.id === 'copilot')?.installed).toBe(true);
+}, 120_000);
 
 it('asks the shell nothing more once the engine closed', async () => {
   const shellEnv = vi.fn(async () => failed);

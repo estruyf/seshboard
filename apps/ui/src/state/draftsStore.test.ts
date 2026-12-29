@@ -162,6 +162,19 @@ describe('a new session that fails before it starts', () => {
     expect(draftList(store().drafts)).toHaveLength(1);
   });
 
+  it('sent again, leaves only what you typed and attached meanwhile', () => {
+    store().keepFirstPrompt('s-1', start);
+    store().settleFirstPrompts(seen({ 's-1': 'error' }));
+    const sent = store().drafts['s-1']!;
+    store().draftSent('s-1', sent);
+    expect(store().drafts['s-1']).toBeUndefined();
+    const later = { ...image, name: 'later.png' };
+    useDrafts.setState({ drafts: { 's-1': { ...sent, text: `${sent.text}\nAnd the changelog`, attachments: [...sent.attachments, later] } } });
+    store().draftSent('s-1', sent);
+    expect(store().drafts['s-1']).toMatchObject({ text: 'And the changelog', attachments: [later] });
+    expect(store().drafts['s-1']!.context ?? []).toEqual([]);
+  });
+
   it('finds it in New session after a restart', () => {
     store().keepFirstPrompt('s-1', start);
     const saved = JSON.parse(JSON.stringify(serializeDrafts(store().drafts, store().firstPrompts)));

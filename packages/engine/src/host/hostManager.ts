@@ -1432,6 +1432,7 @@ export class HostManager {
 
   /** Forgets what a session ran with (it was moved to the Trash). */
   forget(sessionId: string): void {
+    if (!this.has(sessionId)) this.hosts.delete(sessionId);
     this.startedSystem.delete(sessionId);
     this.lastMode.delete(sessionId);
     this.picks.delete(sessionId);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canvasFolderName, canvasIdleMs, canvasSessionKey, isMyCanvas, sanitizeCanvasPrefs, sanitizeCanvasSessions, sanitizeNavCanvases, withCanvasPref } from './canvasPrefs.ts';
+import { canvasFolderName, canvasIdleMs, canvasSessionKey, followCanvasSession, isMyCanvas, sanitizeCanvasPrefs, sanitizeCanvasSessions, sanitizeNavCanvases, withCanvasPref } from './canvasPrefs.ts';
 import { sanitizePreferences } from './bridge.ts';
 
 describe('canvas ids', () => {
@@ -43,5 +43,21 @@ describe('stored canvas preferences', () => {
   it('reads them with the other preferences', () => {
     expect(sanitizePreferences({ canvasesFolder: '/x', canvasIdleMinutes: 15, canvasPrefs: { '~a': { idle: 'never' } }, navCanvases: ['~a'] })).toMatchObject({ canvasesFolder: '/x', canvasIdleMinutes: 15, canvasPrefs: { '~a': { idle: 'never' } }, navCanvases: ['~a'] });
     expect(sanitizePreferences({ canvasIdleMinutes: 7 }).canvasIdleMinutes).toBeUndefined();
+  });
+});
+
+describe('a canvas’s session that goes on under another id (/clear)', () => {
+  it('has the new one after the old, wherever it is listed, and leaves the other canvases', () => {
+    expect(followCanvasSession({ a: ['s1', 's9'], b: ['s1'], c: ['s3'] }, 's1', 's2')).toEqual({ a: ['s1', 's2', 's9'], b: ['s1', 's2'], c: ['s3'] });
+  });
+
+  it('changes nothing for a session no canvas started, or one that is followed already', () => {
+    expect(followCanvasSession({ a: ['s3'] }, 's1', 's2')).toBeNull();
+    expect(followCanvasSession({ a: ['s1', 's2'] }, 's1', 's2')).toBeNull();
+  });
+
+  it('keeps at most 20', () => {
+    const next = followCanvasSession({ a: Array.from({ length: 20 }, (_, i) => `s${i}`) }, 's19', 'new');
+    expect([next?.a?.length, next?.a?.at(-1)]).toEqual([20, 'new']);
   });
 });
