@@ -28,11 +28,18 @@ export function vibeAccountLabel(read: VibeAccountRead): { label: string; email:
   return { label: name && plan ? `${name} (${plan})` : (name ?? plan)!, email };
 }
 
+/** Mistral refused the key (HTTP 401), or Vibe has none for it. Vibe only says so while the active model is Mistral's; offline or a refused request is `unavailable`. */
+export function vibeKeyRefused(read: VibeAccountRead): boolean {
+  const status = obj(obj(read.account).account).status;
+  return status === 'unauthorized' || status === 'missing_key';
+}
+
 /** Why there is no monthly budget to show, in Vibe's own words where it has them. */
-function noBudget(account: Loose): string {
+function noBudget(read: VibeAccountRead): string {
+  const account = obj(obj(read.account).account);
   const status = str(account.status);
   const kind = str(obj(account.plan).kind);
-  if (status === 'missing_key' || status === 'unauthorized') return 'Not signed in to Mistral Vibe';
+  if (vibeKeyRefused(read)) return 'Not signed in to Mistral Vibe';
   if (kind === 'api') return 'Your API key is billed per use, so there is no Vibe plan usage to show';
   if (kind === 'mistral_code') return 'Codestral keys have no Vibe plan usage to show';
   if (status === 'unavailable') return 'Vibe plan usage only counts Mistral models';
@@ -50,7 +57,7 @@ export function vibePlanUsage(read: VibeAccountRead | null, now = Date.now()): {
   const account = obj(obj(read.account).account);
   const budget = obj(account.budget);
   const used = num(budget.usagePercentage);
-  if (used === null) return { usage: null, error: noBudget(account) };
+  if (used === null) return { usage: null, error: noBudget(read) };
   const resets = str(budget.resetAt) ? Date.parse(str(budget.resetAt)!) : NaN;
   const reached = used >= 100;
   return {

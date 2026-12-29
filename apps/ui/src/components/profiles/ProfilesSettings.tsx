@@ -8,7 +8,7 @@ import { useClaudeUpdate } from '../../state/claudeUpdateStore.ts';
 import { useHomeFolder } from '../../state/homeStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
-import { useProviderCanStart, useProviderDetections, useProviders } from '../../state/providersStore.ts';
+import { askOpenStatus, useProviderCanStart, useProviderDetections, useProviders } from '../../state/providersStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { thisComputerName } from '../../lib/platform.ts';
 import { openTerminal } from '../../state/terminalsStore.ts';
@@ -89,16 +89,9 @@ function ProviderAccount({ profile }: { profile: ClaudeProfile }) {
   const changes = useProviders((s) => s.changes);
   useEffect(() => {
     if (!client) return;
-    let current = true;
     setStatus(null);
     // `open`: Settings shows the profile, so Vibe's plan is read now.
-    void client.call('providers.status', { profileId: profile.id, open: true }).then(
-      (s) => current && setStatus({ account: s.account, problem: s.problem, binary: s.binary, version: s.version }),
-      (e: Error) => current && setStatus({ account: null, problem: e.message, binary: null, version: null }),
-    );
-    return () => {
-      current = false;
-    };
+    return askOpenStatus(client, profile.id, setStatus, (e) => setStatus({ account: null, problem: e.message, binary: null, version: null }));
   }, [client, profile.id, version, changes]);
   const name = PROVIDER_NAMES[profile.provider];
   if (!status) return <p className="text-ui text-muted">Asking {name}…</p>;
