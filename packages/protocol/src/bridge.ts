@@ -286,7 +286,7 @@ export type WebPreviewEvent =
   | { kind: 'popup'; contentsId: number; url: string }
   /**
    * A download into the Downloads folder, by `id` (one per download, this run): `started`, then `done` (`path` is the
-   * file), `failed` or `cancelled`. `url` is the page's address for Open in browser, empty when it has none.
+   * file), `failed` or `cancelled`. `url` is the page's address for Open in default browser, empty when it has none.
    */
   | { kind: 'download'; contentsId: number; id: number; state: 'started' | 'done' | 'failed' | 'cancelled'; name: string; path: string; url: string }
   /** The page's icon, as a `data:` image main fetched in the page's partition. */
@@ -1914,10 +1914,10 @@ export interface SeshboardBridge {
   clearBrowsingData(origin: string | null, partition?: string): Promise<void>;
   /**
    * The browser's address of a file on this computer (`seshboard-file:`, docs/browser.md, Files in the browser), for the
-   * address bar and a file link's Open in browser, or why it can't open: no such file, the browser off.
+   * address bar and a file link's Open in default browser, or why it can't open: no such file, the browser off.
    */
   browserFilePage(path: string): Promise<{ url: string } | { error: string }>;
-  /** Opens a page or picture on this computer in the system's browser (a file link's Open in system browser). False when it may not. */
+  /** Opens a page or picture on this computer in the system's browser (a file link's Open in default browser). False when it may not. */
   openFileInSystemBrowser(path: string): Promise<boolean>;
   /** Shows a file a browser page downloaded this run in Finder (only those, never any other path). */
   showDownload(path: string): void;

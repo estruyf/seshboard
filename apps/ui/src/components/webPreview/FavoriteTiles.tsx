@@ -26,7 +26,7 @@ export function favoriteMenu(favorite: BrowserFavorite, open: BrowserTab | null 
     { label: 'Open', icon: <Globe size={13} aria-hidden />, onSelect: () => openFavorite(favorite.url) },
     { label: 'Edit favourite…', icon: <Pencil size={13} aria-hidden />, onSelect: () => askEditFavorite(favorite), data: { 'data-browser-favorite-edit': true } },
     { label: 'Copy address', icon: <Copy size={13} aria-hidden />, onSelect: () => copyAddress(favorite) },
-    { label: 'Open in browser', icon: <ExternalLink size={13} aria-hidden />, onSelect: () => openInSystemBrowser(favorite) },
+    { label: 'Open in default browser', icon: <ExternalLink size={13} aria-hidden />, onSelect: () => openInSystemBrowser(favorite) },
     ...(open
       ? (['separator', ...(usePage ? [{ label: "Use current page's address", detail: shortUrl(usePage), icon: <Link size={13} aria-hidden />, onSelect: () => updateFavorite(favorite.id, { url: usePage }), data: { 'data-browser-favorite-use-page': true } }] : []), ...(away ? [{ label: 'Go back to its address', icon: <RotateCcw size={13} aria-hidden />, onSelect: () => useWebPreview.getState().navigate(open.id, favorite.url), data: { 'data-browser-favorite-home': true } }] : []), { label: 'Close', icon: <X size={13} aria-hidden />, onSelect: () => useWebPreview.getState().closeTab(open.id), data: { 'data-browser-favorite-close': true } }] as MenuEntry[])
       : []),

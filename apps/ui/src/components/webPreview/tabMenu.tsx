@@ -37,7 +37,7 @@ function profileEntries(tab: BrowserTab): MenuEntry[] {
 
 /**
  * A browser tab's menu, the same on the Browser view's list (right click or ⋯) and a session's tab strip (right click):
- * Add to favourites, Bookmark tab…, Pin or Unpin tab, Rename tab…, Mute, Copy address, Open in browser, with browser
+ * Add to favourites, Bookmark tab…, Pin or Unpin tab, Rename tab…, Mute, Copy address, Open in default browser, with browser
  * profiles Open in other profile and Reset profile…, then Close tab.
  */
 export function tabMenu(tab: BrowserTab): MenuEntry[] {
@@ -61,7 +61,7 @@ export function tabMenu(tab: BrowserTab): MenuEntry[] {
       ? { label: 'Unmute tab', icon: <Volume2 size={13} aria-hidden />, onSelect: () => toggleMute(tab) }
       : { label: 'Mute tab', icon: <VolumeX size={13} aria-hidden />, disabled: !tab.url, onSelect: () => toggleMute(tab) },
     { label: 'Copy address', icon: <Copy size={13} aria-hidden />, disabled: !tab.url, onSelect: () => copyAddress(tab) },
-    { label: 'Open in browser', icon: <ExternalLink size={13} aria-hidden />, disabled: !tab.url, onSelect: () => openInSystemBrowser(tab) },
+    { label: 'Open in default browser', icon: <ExternalLink size={13} aria-hidden />, disabled: !tab.url, onSelect: () => openInSystemBrowser(tab) },
     ...(profiles.length ? (['separator', ...profiles] as MenuEntry[]) : []),
     'separator',
     { label: 'Close tab', icon: <X size={13} aria-hidden />, onSelect: () => useWebPreview.getState().askClose(tab.id), data: { 'data-browser-tab-close': true } },

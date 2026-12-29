@@ -20,7 +20,7 @@ import { ProfileMark, useNewTabMenu } from '../webPreview/ProfileMenus.tsx';
  * The Browser view's tabs in the sidebar, in place of the sessions, under your favourites' tiles (`FavoriteBar`): pinned
  * ones first, above a line, then the others, each with its icon and title and × on hover, then Open tab. A right click
  * (or Shift+F10 on a focused tab) shows its menu (`tabMenu`: Add to favourites, Bookmark tab, Pin tab, Rename tab,
- * Copy address, Open in browser, Close tab). A middle click closes it. It scrolls on its own. Drag a
+ * Copy address, Open in default browser, Close tab). A middle click closes it. It scrolls on its own. Drag a
  * tab (or ⌥↑ ⌥↓ on it) to move it, inside its group: pinned tabs stay above the line.
  */
 export function BrowserTabList() {

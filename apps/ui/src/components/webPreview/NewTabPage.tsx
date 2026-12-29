@@ -32,7 +32,7 @@ export function NewTabSections({ owner, onOpen, onFavorite }: { owner: string; o
   const [menu, setMenu] = useState<{ x: number; y: number; bookmark: BrowserBookmark } | null>(null);
   const entries = (bookmark: BrowserBookmark): MenuEntry[] => [
     { label: 'Copy address', icon: <Copy size={13} aria-hidden />, onSelect: () => copyAddress(bookmark) },
-    { label: 'Open in browser', icon: <ExternalLink size={13} aria-hidden />, onSelect: () => openInSystemBrowser(bookmark) },
+    { label: 'Open in default browser', icon: <ExternalLink size={13} aria-hidden />, onSelect: () => openInSystemBrowser(bookmark) },
     'separator',
     { label: 'Remove bookmark', icon: <Trash2 size={13} aria-hidden />, onSelect: () => removeBookmark(bookmark.id), data: { 'data-bookmark-menu-remove': true } },
   ];

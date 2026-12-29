@@ -57,7 +57,7 @@ function showDownload(event: Extract<WebPreviewEvent, { kind: 'download' }>): vo
   toast('Download failed', {
     tone: 'error',
     body: event.name,
-    actions: event.url ? [{ label: 'Open in browser', onSelect: () => void window.open(event.url, '_blank'), data: { 'data-web-preview-download-open': true } }] : undefined,
+    actions: event.url ? [{ label: 'Open in default browser', onSelect: () => void window.open(event.url, '_blank'), data: { 'data-web-preview-download-open': true } }] : undefined,
     data: { 'data-web-preview-download': 'failed' },
   });
 }

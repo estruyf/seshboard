@@ -206,7 +206,7 @@ export async function runWebPreviewStep(win: BrowserWindow, deps: WebPreviewSmok
 async function popOutAndBack(win: BrowserWindow, deps: WebPreviewSmokeDeps, url: string): Promise<string | null> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const id = (await js("document.querySelector('[data-current-session]').dataset.currentSession")) as string;
-  if (!(await js(`!!${q('[data-open-in-new-window]')}`))) return 'the session has no Open in new window button';
+  if (!(await js(`!!${q('[data-open-in-new-window]')}`))) return 'the session has no Pop out session button';
   await js(`${q('[data-open-in-new-window]')}.click()`);
   if (!(await until(() => deps.popoutOf(id) !== undefined, 5_000))) return 'the pop-out did not open';
   const pop = deps.popoutOf(id)!;

@@ -12,7 +12,7 @@ import { useOpenIn } from '../OpenInButton.tsx';
 export interface SessionKeyTarget {
   /** The panel the terminal keys work on: the session's, or the window's own outside a session. Null for none. */
   terminalOwner: string | null;
-  /** The session Open in editor and Open in new window work on, or null (not in a session view). */
+  /** The session Open in editor and Pop out session work on, or null (not in a session view). */
   sessionId: string | null;
   /** The session Read the last reply opens, when not `sessionId`: another computer's session (its row id) reads too. */
   readId?: string | null;
@@ -20,7 +20,7 @@ export interface SessionKeyTarget {
 
 /**
  * The shortcuts that act on the window's session (keys in `lib/shortcuts.ts`): the terminal (hide or show, maximize),
- * Open in editor, Open in new window and Read the last reply. The main window and a pop-out both use it, each saying what it is showing
+ * Open in editor, Pop out session and Read the last reply. The main window and a pop-out both use it, each saying what it is showing
  * (`target`), so a pop-out's session has the same keys as a pane. The terminal passes these keys on to the window
  * (XTerm.tsx), so they work there too.
  */
