@@ -100,7 +100,7 @@ import { addOrSelect } from './pathInput.ts';
 import { branchLabel, branchNote } from './trayLabels.ts';
 import { baseChoices } from './worktreeBases.ts';
 import { branchBlocked, checkoutBranchFor, ELSEWHERE_NOTE, shouldPrewarm, startNewSession } from './startSession.ts';
-import { carriedPicks, DEFAULTS_KEY, globalChoices, INITIAL_CHOICES, LAST_MODE_KEY, layeredDefaults, linkStartingChoices, newSessionChoices, providerStart, readGlobals, readLastMode, sameDefaults, toProjectDefaults, type Choices } from './choices.ts';
+import { carriedPicks, DEFAULTS_KEY, globalChoices, INITIAL_CHOICES, LAST_MODE_KEY, layeredDefaults, linkStartingChoices, losesModel, newSessionChoices, providerStart, readGlobals, readLastMode, sameDefaults, toProjectDefaults, type Choices } from './choices.ts';
 import { INITIAL_QUESTION_CHOICES, isQuestionsFolder, QUESTION_DEFAULTS_KEY, QUESTION_LABEL, questionPatch, questionStartingChoices, readQuestionChoices, sessionOptions, type QuestionChoices } from '../../lib/questions.ts';
 import type { BlockedReason } from '@seshboard/protocol/bridge';
 import { BlockedError } from '../blocked/BlockedFix.tsx';
@@ -986,11 +986,12 @@ function LocalNewSession() {
   // With another provider, its own model, effort and mode are what the project saves.
   const asDefaults = toProjectDefaults(
     { ...d, workspace: useWorktree ? 'worktree' : d.workspace, ...(runWith ? { model: runWithModel, effort: providerEffortShown, permissionMode: runWithMode } : {}) },
-    isProject ? project!.defaults.defaultBranch : null,
+    isProject ? project!.defaults : null,
   );
   // Only for a profile of the project's provider: another's models would mean nothing to the project's sessions.
   const projectProvider = profiles.find((p) => p.id === (projectProfile ?? defaultProfile))?.provider ?? 'claude';
-  const unsaved = isProject && chosenProvider === projectProvider && !sameDefaults(asDefaults, project!.defaults);
+  const modelUnknown = isProject && runWith !== null && chosenProvider === projectProvider && losesModel(providerModel, project!.defaults, sessionDefaults?.model, readiness?.models ?? []);
+  const unsaved = isProject && !modelUnknown && chosenProvider === projectProvider && !sameDefaults(asDefaults, project!.defaults);
   const trayBranch = branchLabel({
     worktree: useWorktree && !noWorktree,
     baseRef: d.baseRef,
@@ -1906,7 +1907,7 @@ function LocalNewSession() {
                     }
                     actions={
                       isProject
-                        ? [{ label: 'Save as project default', hint: unsaved ? undefined : 'Saved', disabled: !unsaved, data: { 'data-save-project-defaults': true }, onSelect: () => void saveAsProjectDefault() }]
+                        ? [{ label: 'Save as project default', hint: modelUnknown ? 'Pick a model first' : unsaved ? undefined : 'Saved', disabled: !unsaved, data: { 'data-save-project-defaults': true }, onSelect: () => void saveAsProjectDefault() }]
                         : undefined
                     }
                   >

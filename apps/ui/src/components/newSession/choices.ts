@@ -160,8 +160,11 @@ export function linkStartingChoices(globals: GlobalChoices, project: ProjectDefa
   return { ...startingChoices(globals, project), permissionMode: linkPermissionMode(project?.permissionMode ?? globalMode(setting, null)) };
 }
 
-/** The choices as a project's defaults ("Save as project default"), keeping the project's default branch, which New session doesn't choose. */
-export function toProjectDefaults(choices: Choices, defaultBranch: string | null = null): ProjectDefaults {
+/**
+ * The choices as a project's defaults ("Save as project default"), keeping what New session doesn't choose: the
+ * `project`'s default branch, its fallback model and, while no model or effort is picked, that it skips its profile's.
+ */
+export function toProjectDefaults(choices: Choices, project: Pick<ProjectDefaults, 'defaultBranch' | 'globalModel' | 'globalEffort' | 'fallbackModel' | 'globalFallbackModel'> | null = null): ProjectDefaults {
   return {
     model: choices.model || null,
     effort: choices.effort || null,
@@ -170,9 +173,21 @@ export function toProjectDefaults(choices: Choices, defaultBranch: string | null
     baseRef: choices.baseRef,
     // A branch only applies to the current folder; a worktree gets its own.
     branch: choices.workspace === 'current' ? choices.branch || null : null,
-    defaultBranch,
+    defaultBranch: project?.defaultBranch ?? null,
+    ...(!choices.model && project?.globalModel ? { globalModel: true } : {}),
+    ...(!choices.effort && project?.globalEffort ? { globalEffort: true } : {}),
+    ...(project?.fallbackModel ? { fallbackModel: project.fallbackModel } : {}),
+    ...(project?.globalFallbackModel ? { globalFallbackModel: true } : {}),
   };
 }
+
+/**
+ * Whether Save as project default would lose the project's model or effort on another provider: no model is picked, and
+ * the provider's list doesn't have the `start` one, the project's or its profile's (the provider is still being asked,
+ * or you aren't signed in), so New session shows no model and no effort.
+ */
+export const losesModel = (picked: string | null, project: Pick<ProjectDefaults, 'model' | 'effort'>, start: string | null | undefined, models: readonly { value: string }[]): boolean =>
+  picked === null && !!(project.model || project.effort) && !!start && !models.some((m) => m.value === start);
 
 export function sameDefaults(a: ProjectDefaults, b: ProjectDefaults): boolean {
   return FIELDS.every((key) => a[key] === b[key]);

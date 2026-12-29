@@ -1570,6 +1570,13 @@ describe('engine over a MessagePort', () => {
     expect(await defaultsOf()).toMatchObject({ model: 'haiku', planModeInstructions: 'List the files.' });
     await client.call('projects.setDefaults', { root: dataDir, defaults: { ...(await defaultsOf()), planModeInstructions: '' } });
     expect(await defaultsOf()).not.toHaveProperty('planModeInstructions');
+    // The browser's sites too (Save as project default doesn't name them), and an empty list clears one without the other.
+    const site = 'https://app.example.com';
+    await client.call('projects.setDefaults', { root: dataDir, defaults: { ...(await defaultsOf()), browserSites: [site], browserScriptSites: [site] } });
+    await client.call('projects.setDefaults', { root: dataDir, defaults: { model: 'opus', effort: null, permissionMode: null, workspace: null, baseRef: null, branch: null } });
+    expect(await defaultsOf()).toMatchObject({ model: 'opus', browserSites: [site], browserScriptSites: [site] });
+    await client.call('projects.setDefaults', { root: dataDir, defaults: { model: 'opus', browserSites: [] } });
+    expect(await defaultsOf()).toMatchObject({ browserSites: [], browserScriptSites: [site] });
     // No session is an orchestrator yet.
     expect(await client.call('orchestrator.list', {})).toEqual({ orchestrators: [], started: [], links: [] });
     await client.call('projects.remove', { root: dataDir });
