@@ -1071,7 +1071,8 @@ function LocalNewSession() {
           context: parts?.context ?? [],
           // Another provider's own model, effort and mode; no worktree or branch for it yet.
           model: (runWith ? runWithModel : d.model) || null,
-          effort: (runWith ? providerEffortShown : d.effort) || null,
+          // Until the provider is ready its models aren't known, so no effort shows: the one picked stays.
+          effort: (runWith ? (providerBlocked ? providerEffort : providerEffortShown) : d.effort) || null,
           permissionMode: runWith ? runWithMode : d.permissionMode,
           workspace: useWorktree && !noWorktree ? 'worktree' : 'current',
           baseRef: d.baseRef,
@@ -1081,17 +1082,16 @@ function LocalNewSession() {
       : null;
   // A queued item open here keeps its edits, as a session keeps its unsent message: its prompt and choices are saved
   // to the item a moment after they change. Not before its folder is checked (until then a worktree reads as the
-  // current checkout) or its provider is ready (until then its effort isn't known; another profile picked is saved at
-  // once), and not while the box is empty.
+  // current checkout), and not while the box is empty.
   const queuedNow = useLater((s) => (fromLater ? (s.items.find((i) => i.id === fromLater.id) ?? null) : null));
   const queueLoaded = useLater((s) => s.loaded);
   useEffect(() => {
-    if (!fromLater || !queuedNow || inspection?.path !== cwd || (providerBlocked && queuedNow.profileId === profileOverride)) return;
+    if (!fromLater || !queuedNow || inspection?.path !== cwd) return;
     const draft = laterDraft(promptWithContext(draftPrompt, draftContext, cwd), draftAttachments, { typed: draftPrompt, context: draftContext });
     forgetUnsavedQueued();
     if (!draft || draft.prompt === '' || sameDraft(queuedNow, draft)) return;
     unsavedQueued.current = { id: fromLater.id, draft, timer: setTimeout(saveQueued, 600) };
-  }, [fromLater, queuedNow, inspection, cwd, draftPrompt, draftAttachments, draftContext, d, useWorktree, profileOverride, runWith, runWithModel, providerEffortShown, runWithMode, providerBlocked]);
+  }, [fromLater, queuedNow, inspection, cwd, draftPrompt, draftAttachments, draftContext, d, useWorktree, profileOverride, runWith, runWithModel, providerEffort, providerEffortShown, runWithMode, providerBlocked]);
   // Started or removed somewhere else while open here: back to New session.
   useEffect(() => {
     if (fromLater && queueLoaded && !queuedNow) leaveQueued();
@@ -2141,11 +2141,11 @@ function LocalNewSession() {
                     <RunAsChip
                       pipelines={canPipeline ? projectPipelines : []}
                       value={noPipeline ? null : runAs}
-                      onChange={setRunAsId}
+                      onChange={(id) => (setPendingStart(null), setRunAsId(id))}
                       root={pipelineRoot}
                       openRequest={runAsMenu}
                       disabled={box.sending}
-                      orchestrator={{ on: asOrchestrator, onChange: setOrchestrate }}
+                      orchestrator={{ on: asOrchestrator, onChange: (on) => (setPendingStart(null), setOrchestrate(on)) }}
                       {...(runWith && noPipeline ? { noPipelines: notWithYet(runWith) } : {})}
                     />
                   )}
