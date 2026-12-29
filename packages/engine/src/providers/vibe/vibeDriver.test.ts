@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol';
 import type { DriverEvents, DriverStatus } from '../provider.ts';
 import { ASK_TIMEOUT_MS, repoConfigRunsPrograms } from '../../host/sideQuestions.ts';
-import { plainRepo, riskyRepo } from '../../system/testing.ts';
+import { plainRepo, promisesSettled, riskyRepo } from '../../system/testing.ts';
 import { fakeVibeServer, type FakeVibeServer } from './vibeFakes.ts';
 import { VibeServerError } from './vibeAppServer.ts';
 import { ownServerTool, vibeCardId, vibeDriver, vibeInput, vibeModelOption } from './vibeDriver.ts';
@@ -324,7 +324,7 @@ describe('vibeDriver', () => {
     it('stops a message that still waited when Stop was pressed', async () => {
       const { session, calls } = await pending(plainRepo());
       const next = session.send('go on', []);
-      await tick();
+      await promisesSettled();
       await session.interrupt();
       expect(calls('turn/interrupt')).toEqual([]);
       await next;
@@ -341,7 +341,7 @@ describe('vibeDriver', () => {
     it('stops a message that still waited when Stop was pressed, also when Vibe crashed after it', async () => {
       const { server, session, calls } = await pending(plainRepo());
       const next = session.send('go on', []);
-      await tick();
+      await promisesSettled();
       await session.interrupt();
       server.exit();
       await next;
@@ -353,7 +353,7 @@ describe('vibeDriver', () => {
     it('resumes the session for a message that waited while Vibe crashed', async () => {
       const { server, session, rec } = await pending();
       const next = session.send('go on', []);
-      await tick();
+      await promisesSettled();
       server.exit();
       await next;
       expect(server.calls.map((c) => c.method).filter((m) => m === 'session/resume' || m === 'turn/start')).toEqual(['turn/start', 'session/resume', 'turn/start']);

@@ -10,7 +10,7 @@ import { AGY_SIGN_IN, agyDriver, askContext } from './agyDriver.ts';
 import { AcpError } from '../acp/acpConnection.ts';
 import { AGY_DEMO_CONFIG } from './agyDemo.ts';
 import { ASK_TIMEOUT_MS, repoConfigRunsPrograms } from '../../host/sideQuestions.ts';
-import { plainRepo, riskyRepo } from '../../system/testing.ts';
+import { plainRepo, promisesSettled, riskyRepo } from '../../system/testing.ts';
 
 const ID = '7a1c0e52-4b3d-4e8f-9a10-00000000aaaa';
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -697,7 +697,7 @@ describe('agyDriver', () => {
     it('stops a message that still waited when Stop was pressed', async () => {
       // A check that finds nothing wrong, so only Stop can cancel.
       const { fake, session, prompts } = await pending(undefined, plainRepo());
-      await tick();
+      await promisesSettled();
       const next = session.send('Go on', []);
       await session.interrupt();
       const before = fake.sent.length;
@@ -709,7 +709,7 @@ describe('agyDriver', () => {
 
     it('keeps the error of a crash over the one of the turn it ended, and Stop works after', async () => {
       const { fake, session, r, checked } = await pending((prompt) => prompt.reject(new AcpError('bad', 'rpc', -32603)));
-      await tick();
+      await promisesSettled();
       fake.exit();
       await checked();
       expect(r.states).toEqual(['running', expect.stringMatching(/^error: Antigravity stopped/)]);

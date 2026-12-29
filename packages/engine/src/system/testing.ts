@@ -20,6 +20,12 @@ export function riskyRepo(): string {
   return dir;
 }
 
+/**
+ * Lets every promise that can go on do so, without a turn of the event loop: a git process under way can't end
+ * meanwhile, however slow the machine is. A timer of 0 ms gives no such promise.
+ */
+export const promisesSettled = () => new Promise<void>((resolve) => process.nextTick(resolve));
+
 /** In-memory AppStateStore for tests. */
 export function appStateFake(initial: Record<string, JsonValue> = {}): AppStateStore & { dump(): Record<string, JsonValue> } {
   const data = new Map(Object.entries(initial));
