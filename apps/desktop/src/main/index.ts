@@ -11299,6 +11299,8 @@ async function runStartFromSelectionStep(win: BrowserWindow): Promise<string> {
     if (!(await until(() => created().length > before, 8_000))) return 'Start did not create a session';
     const made = created().at(-1)!;
     started = made.sessionId;
+    // The engine logs it before the UI hears of it: cleaned up sooner, the UI opens the closed session after all, over the one the next steps need.
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${started}"]')`, 10_000))) return 'the new session did not open';
     if (made.parentSessionId !== parentId) return `the new session did not go under the session (${String(made.parentSessionId)})`;
     if (!made.prompt.includes(selected.slice(0, 40))) return 'the new session did not get the selected text';
     if (!made.prompt.includes(parentId)) return 'the new session did not get a link to the session';
