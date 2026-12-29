@@ -805,7 +805,7 @@ export const COMMANDS: PaletteCommand[] = [
     icon: ListPlus,
     keywords: 'later save park prompt',
     hint: (ctx) => (ctx.newSession?.canQueue ? '' : 'opens New session'),
-    when: (ctx) => ctx.connected,
+    when: (ctx) => ctx.connected && !ctx.newSession?.queueBlocked,
     // In New session with a prompt: queue it. Anywhere else: New session, to write one.
     run: (api, ctx) => (ctx.newSession?.canQueue ? api.newSessionRequest('add-to-queue') : api.openNewSession()),
   },
@@ -816,7 +816,7 @@ export const COMMANDS: PaletteCommand[] = [
     icon: Repeat,
     keywords: 'schedule repeat recurring every day weekday week month cron timer daily',
     hint: (ctx) => (ctx.newSession?.canQueue ? '' : 'opens New session'),
-    when: (ctx) => ctx.connected,
+    when: (ctx) => ctx.connected && !ctx.newSession?.queueBlocked,
     // In New session with a prompt: the schedule dialog. Anywhere else: New session, to write the prompt, with Start on Schedule….
     run: (api, ctx) => (ctx.newSession?.canQueue ? api.newSessionRequest('schedule') : api.openToSchedule()),
   },

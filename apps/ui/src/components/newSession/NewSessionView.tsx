@@ -373,6 +373,8 @@ function LocalNewSession() {
   const noBranch = lacks('branch');
   const noPipeline = lacks('pipeline');
   const providerBlocked = runWith && readiness ? (readiness.error ?? readiness.status?.problem ?? (readiness.status ? null : `Checking ${PROVIDER_NAMES[runWith]}…`)) : null;
+  /** It hasn't said yet whether it can start one here, and with which models. */
+  const providerChecking = runWith !== null && readiness !== null && !readiness.status && !readiness.error;
   /** Only its login is missing: Sign in shows under the box, which opens once it is done. */
   const signInTo = useMemo<BlockedReason | null>(
     () => (runWith && profileId && readiness?.status?.needsSignIn ? { code: 'sign-in', about: { profile: profileId, agent: PROVIDER_NAMES[runWith] } } : null),
@@ -905,14 +907,17 @@ function LocalNewSession() {
 
   // A change applies to this session only; a project's own defaults are set in its configuration. Only the mode is
   // kept, for Remember last. Always build on the latest state: two quick changes (folder, then model) must not undo each other.
+  // Any choice made by hand stops an `autostart` link that still waits: Start is yours then.
   /** A choice made in another provider's chips: it stays when the project's defaults change, as `update`'s. */
   const pickForProvider = () => {
+    setPendingStart(null);
     touchedFor.current = cwd;
     providerPicked.current = true;
     setSavedNote(null);
     setSwitched(null);
   };
   const update = (patch: Partial<Choices>) => {
+    setPendingStart(null);
     touchedFor.current = cwd;
     if (!question) picked.current = { ...picked.current, ...carriedPicks(patch) };
     setSavedNote(null);
@@ -1031,12 +1036,14 @@ function LocalNewSession() {
 
   // The command palette's commands for this view: what they can do here, and their requests.
   const canQueue = !!cwd && (draftPrompt.trim() !== '' || draftContext.length > 0) && !!client;
+  /** Why the message box and its buttons are off: nothing can start, wait in the queue or be scheduled yet. */
+  const blockedReason = !client ? 'Connecting to the engine…' : missingProfile && !fromSchedule ? `${missingProfile}. Pick a profile` : providerBlocked ? providerBlocked : cloning ? (canClone(cloneJob.plan) || cloneJob.stage === 'running' ? null : (cloneJob.problem ?? (cloneJob.plan ? planLine(cloneJob.plan, null).text : 'Paste a GitHub repository first'))) : !cwd ? 'Choose a folder first' : inspection && !inspection.exists ? (inspection.isFile ? 'That is a file, not a folder' : 'That folder no longer exists') : null;
   const canCatchUp = !!cwd && inspection?.path === cwd && inspection.exists && !!gitStatus?.hasRemote && !!client;
   /** The palette's Update from remote: the git button runs its step. */
   const [catchUpRequest, setCatchUpRequest] = useState(0);
   useEffect(() => {
-    usePaletteBus.setState({ newSessionInfo: { canWorktree, canSaveDefaults: unsaved, canQueue, canCatchUp, root: cwd && !question ? cwd : null } });
-  }, [canWorktree, unsaved, canQueue, canCatchUp, cwd, question]);
+    usePaletteBus.setState({ newSessionInfo: { canWorktree, canSaveDefaults: unsaved, canQueue, queueBlocked: canQueue && blockedReason !== null, canCatchUp, root: cwd && !question ? cwd : null } });
+  }, [canWorktree, unsaved, canQueue, blockedReason, canCatchUp, cwd, question]);
   useEffect(() => () => usePaletteBus.setState({ newSessionInfo: null }), []);
   const paletteRequest = usePaletteBus((s) => s.newSessionRequest);
   const seenRequest = useRef(usePaletteBus.getState().newSessionRequest?.nonce ?? 0);
@@ -1064,7 +1071,8 @@ function LocalNewSession() {
           context: parts?.context ?? [],
           // Another provider's own model, effort and mode; no worktree or branch for it yet.
           model: (runWith ? runWithModel : d.model) || null,
-          effort: (runWith ? providerEffortShown : d.effort) || null,
+          // Until the provider is ready its models aren't known, so no effort shows: the one picked stays.
+          effort: (runWith ? (providerBlocked ? providerEffort : providerEffortShown) : d.effort) || null,
           permissionMode: runWith ? runWithMode : d.permissionMode,
           workspace: useWorktree && !noWorktree ? 'worktree' : 'current',
           baseRef: d.baseRef,
@@ -1083,7 +1091,7 @@ function LocalNewSession() {
     forgetUnsavedQueued();
     if (!draft || draft.prompt === '' || sameDraft(queuedNow, draft)) return;
     unsavedQueued.current = { id: fromLater.id, draft, timer: setTimeout(saveQueued, 600) };
-  }, [fromLater, queuedNow, inspection, cwd, draftPrompt, draftAttachments, draftContext, d, useWorktree, profileOverride, runWith, runWithModel, providerEffortShown, runWithMode]);
+  }, [fromLater, queuedNow, inspection, cwd, draftPrompt, draftAttachments, draftContext, d, useWorktree, profileOverride, runWith, runWithModel, providerEffort, providerEffortShown, runWithMode, providerBlocked]);
   // Started or removed somewhere else while open here: back to New session.
   useEffect(() => {
     if (fromLater && queueLoaded && !queuedNow) leaveQueued();
@@ -1301,19 +1309,21 @@ function LocalNewSession() {
     if (outcome.kind === 'stopped') return false;
   };
 
-  // An `autostart` link: start once the folder is checked and the options are the project's defaults
-  // (they settle a render after the folder changes), exactly as if the user had pressed Enter. Its
-  // permission mode is the project's own default, or the default mode: never the one you last picked.
+  // An `autostart` link: start once the folder is checked, another provider has said which models it has, and the
+  // options are the project's defaults (they settle a render after the folder changes), exactly as if the user had
+  // pressed Enter. Its permission mode is the project's own default, or the default mode: never the one you last picked.
   const projectsLoaded = useProjects((s) => s.loaded);
+  // Until then a project on another provider reads as Claude Code's.
+  const profilesLoaded = useProfiles((s) => s.loaded);
   const settled = JSON.stringify(d) === JSON.stringify(firstChoices());
   useEffect(() => {
-    if (pendingStart === null || !client || !cwd || !loaded || !projectsLoaded || !settled || lookingFor || inspection?.path !== cwd) return;
+    if (pendingStart === null || !client || !cwd || !loaded || !projectsLoaded || !profilesLoaded || !settled || lookingFor || inspection?.path !== cwd || providerChecking) return;
     const text = pendingStart;
     setPendingStart(null);
-    // A folder that is gone can't start; the prompt stays filled in to start elsewhere.
-    if (!inspection.exists) return;
+    // A folder that is gone can't start, nor can a provider you aren't signed in to; the prompt stays filled in.
+    if (!inspection.exists || providerBlocked) return;
     create(text, [], undefined, { fromLink: true }).catch((error: Error) => useLinks.getState().fail(`Couldn't start the session: ${error.message}`));
-  }, [pendingStart, client, cwd, loaded, projectsLoaded, settled, lookingFor, inspection]);
+  }, [pendingStart, client, cwd, loaded, projectsLoaded, profilesLoaded, settled, lookingFor, inspection, providerChecking, providerBlocked]);
 
   // Saved as Auto while Auto is off: the default model, and the note under the box says so.
   const shownModel = effectiveModel(d.model, autoModel.enabled);
@@ -1323,6 +1333,7 @@ function LocalNewSession() {
    * its own model and mode, and says what it turned off that was on (a worktree, a pipeline), with the way back.
    */
   const pickProfile = (id: string) => {
+    setPendingStart(null);
     pinnedProfile.current = id;
     const to = profiles.find((p) => p.id === id)?.provider ?? 'claude';
     const supports = to === 'claude' ? [] : (catalog.find((p) => p.id === to)?.supports ?? []);
@@ -2096,7 +2107,7 @@ function LocalNewSession() {
                 </>
               }
               onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
-              disabledReason={!client ? 'Connecting to the engine…' : missingProfile && !fromSchedule ? `${missingProfile}. Pick a profile` : providerBlocked ? providerBlocked : cloning ? (canClone(cloneJob.plan) || cloneJob.stage === 'running' ? null : (cloneJob.problem ?? (cloneJob.plan ? planLine(cloneJob.plan, null).text : 'Paste a GitHub repository first'))) : !cwd ? 'Choose a folder first' : inspection && !inspection.exists ? (inspection.isFile ? 'That is a file, not a folder' : 'That folder no longer exists') : null}
+              disabledReason={blockedReason}
               onSubmit={(text, attachments, requested, parts) => {
                 // Editing a schedule, Enter saves it: nothing starts.
                 if (fromSchedule) return saveOpenSchedule(false);
@@ -2130,11 +2141,11 @@ function LocalNewSession() {
                     <RunAsChip
                       pipelines={canPipeline ? projectPipelines : []}
                       value={noPipeline ? null : runAs}
-                      onChange={setRunAsId}
+                      onChange={(id) => (setPendingStart(null), setRunAsId(id))}
                       root={pipelineRoot}
                       openRequest={runAsMenu}
                       disabled={box.sending}
-                      orchestrator={{ on: asOrchestrator, onChange: setOrchestrate }}
+                      orchestrator={{ on: asOrchestrator, onChange: (on) => (setPendingStart(null), setOrchestrate(on)) }}
                       {...(runWith && noPipeline ? { noPipelines: notWithYet(runWith) } : {})}
                     />
                   )}

@@ -21,6 +21,8 @@ export interface NewSessionInfo {
   canSaveDefaults: boolean;
   /** There is a prompt and a folder: it can go to the queue. */
   canQueue: boolean;
+  /** There is, but its buttons are off (its provider is still being asked, or isn't signed in): the queue and schedule commands wait too. */
+  queueBlocked: boolean;
   /** The picked folder is a git checkout with a remote: it can fetch, and pull when behind. */
   canCatchUp: boolean;
   /** The picked folder (not a quick question's): New session from an issue or pull request works on it. */
