@@ -37,15 +37,15 @@ export function nearPlaces(items: ToolItems): NearPlaces {
       add(files, MAX_NEAR_FILES, path);
       add(folders, MAX_NEAR_FOLDERS, path);
     }
-    if (typeof command !== 'string') continue;
-    for (const ref of findFileRefs(command)) add(files, MAX_NEAR_FILES, ref.path);
-    for (const match of command.matchAll(GOES_TO)) {
+    const text = typeof command === 'string' ? command : '';
+    for (const ref of findFileRefs(text)) add(files, MAX_NEAR_FILES, ref.path);
+    for (const match of text.matchAll(GOES_TO)) {
       const folder = match[1] ?? match[2] ?? match[3]!.replace(/\\ /g, ' ');
       // `cd -` and `cd --` name no folder.
       if (folder.startsWith('-')) continue;
       add(folders, MAX_NEAR_FOLDERS, typeof cwd === 'string' && !isAbsolutePath(folder) && !folder.startsWith('~') ? joinPath(cwd, folder) : folder);
     }
-    // Where a Codex command ran. Claude Code's have none.
+    // Where a Codex command ran, also one shown as a read or a search. Claude Code's have none.
     add(folders, MAX_NEAR_FOLDERS, cwd);
   }
   const places = { files: [...files], folders: [...folders] };

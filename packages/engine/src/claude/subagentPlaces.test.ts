@@ -44,6 +44,33 @@ describe('SubagentPlaces', () => {
     writeFileSync(path, call('Read', { file_path: '/a.ts' }));
     appendFileSync(path, call('Read', { file_path: '/b.ts' }));
     expect(await places.of(transcript)).toEqual([{ files: ['/b.ts', '/a.ts'], folders: [] }]);
+    // Only its size, then only its time.
+    agent('agent-a.jsonl', 100, call('Read', { file_path: '/a.ts' }));
+    expect(await places.of(transcript)).toEqual([{ files: ['/a.ts'], folders: [] }]);
+    agent('agent-a.jsonl', 100, call('Read', { file_path: '/longer.ts' }));
+    expect(await places.of(transcript)).toEqual([{ files: ['/longer.ts'], folders: [] }]);
+    agent('agent-a.jsonl', 200, call('Read', { file_path: '/LONGER.ts' }));
+    expect(await places.of(transcript)).toEqual([{ files: ['/LONGER.ts'], folders: [] }]);
+  });
+
+  it('reads a file once for look-ups at the same time', async () => {
+    const places = new SubagentPlaces();
+    agent('agent-a.jsonl', 100, call('Read', { file_path: '/a.ts' }));
+    const [one, two] = await Promise.all([places.of(join(dir, 's1.jsonl')), places.of(join(dir, 's1.jsonl'))]);
+    expect(one).toHaveLength(1);
+    expect(one![0]).toBe(two![0]);
+  });
+
+  it('keeps to the latest 50, and tries one it could not read again', async () => {
+    const places = new SubagentPlaces();
+    for (let i = 0; i <= 50; i++) agent(`agent-${i}.jsonl`, 100 + i, call('Read', { file_path: `/${i}.ts` }));
+    const files = (await places.of(join(dir, 's1.jsonl'))).flatMap((place) => place.files);
+    expect(files).toHaveLength(50);
+    expect(files).not.toContain('/0.ts');
+    // A folder can't be read as a file.
+    mkdirSync(join(dir, 's2', 'subagents', 'agent-x.jsonl'), { recursive: true });
+    expect(await places.of(join(dir, 's2.jsonl'))).toEqual([]);
+    expect((places as unknown as { known: Map<string, unknown> }).known.size).toBe(50);
   });
 
   it('has none for a session without subagents or without a transcript', async () => {

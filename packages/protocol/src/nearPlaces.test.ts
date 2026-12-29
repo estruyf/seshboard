@@ -22,6 +22,7 @@ describe('nearPlaces', () => {
 
   it('has the folder a Codex command ran in, and what it goes to from there', () => {
     expect(nearPlaces([tool('Bash', { command: 'npm test', cwd: '/repos/api' })])).toEqual({ files: [], folders: ['/repos/api'] });
+    expect(nearPlaces([tool('Grep', { pattern: 'x', cwd: '/repos/api' })])).toEqual({ files: [], folders: ['/repos/api'] });
     expect(nearPlaces([tool('Bash', { command: 'cd web && ls; cd /abs; cd ~/home', cwd: '/repos' })]).folders).toEqual(['/repos/web', '/abs', '~/home', '/repos']);
   });
 

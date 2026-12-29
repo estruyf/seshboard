@@ -25,10 +25,11 @@ function toolItems(text: string): ToolItems {
 /**
  * Where a Claude Code session's subagents worked (`nearPlaces`), the latest first. The session's own transcript has none of
  * it: a subagent's conversation is in `<session>/subagents/agent-<id>.jsonl`, a workflow's agents' in a folder below that.
- * A file is read again only when it has changed.
+ * A file is read again only when it has changed. Read from disk, as `agentUsage.ts` does: through the SDK, up to 50 of them
+ * would hold up every other transcript in `ConfigDirLane`.
  */
 export class SubagentPlaces {
-  private readonly known = new Map<string, { size: number; mtime: number; places: NearPlaces }>();
+  private readonly known = new Map<string, { size: number; mtime: number; places: Promise<NearPlaces | null> }>();
 
   async of(transcriptPath: string | null): Promise<NearPlaces[]> {
     if (!transcriptPath) return [];
@@ -49,13 +50,15 @@ export class SubagentPlaces {
     for (const { path, size, mtime } of latest) {
       let found = this.known.get(path);
       if (!found || found.size !== size || found.mtime !== mtime) {
-        const text = await readFile(path, 'utf8').catch(() => null);
-        if (text === null) continue;
-        found = { size, mtime, places: nearPlaces(toolItems(text)) };
+        // The promise, so look-ups at the same time read it once.
+        found = { size, mtime, places: readFile(path, 'utf8').then((text) => nearPlaces(toolItems(text)), () => null) };
         if (this.known.size >= MAX_KNOWN) this.known.clear();
         this.known.set(path, found);
       }
-      all.push(found.places);
+      const places = await found.places;
+      if (places) all.push(places);
+      // Not readable now: the next look-up tries again.
+      else if (this.known.get(path) === found) this.known.delete(path);
     }
     return all;
   }

@@ -238,11 +238,17 @@ describe('file search', () => {
     expect(asked).toBe(0);
     expect(await find(['there.md', 'both.md', 'nope.md'])).toEqual([join(home, 'api', 'there.md'), join(home, 'web', 'both.md'), null]);
     expect(asked).toBe(1);
-    // With the session's own places as one: two files that fit, no guess.
-    expect(await find(['both.md'], { files: [], folders: ['~/api'] })).toEqual([null]);
-    // The session's own folders are looked in before its subagents', of which there can be many.
-    const many = async () => [{ files: [], folders: Array.from({ length: 150 }, (_, i) => `~/none${i}`) }, { files: [], folders: ['~/web'] }];
-    expect(await new FileIndex().resolve(join(home, 'docs'), ['there.md', 'both.md'], { home, near: { files: [], folders: ['~/api'] }, nearAgents: many })).toEqual([join(home, 'api', 'there.md'), join(home, 'api', 'both.md')]);
+    // The session's own places come first: a second copy where a subagent worked takes no link away, and settles no doubt.
+    asked = 0;
+    expect(await find(['both.md'], { files: [], folders: ['~/api'] })).toEqual([join(home, 'api', 'both.md')]);
+    expect(await find(['both.md'], { files: [], folders: ['~/api', '~/web'] })).toEqual([null]);
+    expect(asked).toBe(0);
+    // Two subagents that saw one each: no guess.
+    const two = async () => [{ files: [], folders: ['~/api'] }, { files: [], folders: ['~/web'] }];
+    expect(await new FileIndex().resolve(join(home, 'docs'), ['both.md', 'there.md'], { home, nearAgents: two })).toEqual([null, join(home, 'api', 'there.md')]);
+    // Of many folders, the latest.
+    const many = async () => [{ files: [], folders: ['~/api', ...Array.from({ length: 150 }, (_, i) => `~/none${i}`)] }, { files: [], folders: ['~/web'] }];
+    expect(await new FileIndex().resolve(join(home, 'docs'), ['both.md'], { home, nearAgents: many })).toEqual([join(home, 'api', 'both.md')]);
   });
 
   it('lists a file in a conflict once, and no repository inside the folder', async () => {

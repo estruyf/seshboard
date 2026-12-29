@@ -167,9 +167,9 @@ export class FileIndex {
    * absolute, `~/…` or relative to `cwd`. Claude often names a file from deeper in the project
    * (`suggestions.ts`, `search/suggestions.ts`): a relative path that isn't under `cwd` is looked up
    * in the folder's file list, and used when exactly one file ends with it. One that isn't there either may be of
-   * another repository the session worked in: `near` says where that was, and `nearAgents` (asked once, and only when a path
-   * needs it) where its subagents did. A folder in another checkout of
-   * the session's own repository (`otherCheckout`) doesn't count: it has a copy of nearly every path, also of one deleted here.
+   * another repository the session worked in: `near` says where that was. Only when that has none either, `nearAgents` (asked
+   * once) says where its subagents worked: a second copy one of them saw takes no link away. A folder in another checkout of the
+   * session's own repository (`otherCheckout`) doesn't count: it has a copy of nearly every path, also of one deleted here.
    */
   async resolve(
     cwd: string | null,
@@ -186,12 +186,26 @@ export class FileIndex {
       return full && isLocalAbsolutePath(full, process.platform) ? full : null;
     };
     const fullPaths = (list: readonly string[]) => [...new Set(list.map(fullPath).filter((path) => path !== null))];
+    const places = (all: readonly NearPlaces[]): NearPlaces => ({ files: fullPaths(all.flatMap((place) => place.files)), folders: fullPaths(all.flatMap((place) => place.folders)).slice(0, MAX_FOLDERS) });
+    const own = places(near ? [near] : []);
     let asked: Promise<NearPlaces> | null = null;
-    const places = () =>
-      (asked ??= (async () => {
-        const all = [...(near ? [near] : []), ...((await nearAgents?.()) ?? [])];
-        return { files: fullPaths(all.flatMap((place) => place.files)), folders: fullPaths(all.flatMap((place) => place.folders)).slice(0, MAX_FOLDERS) };
-      })());
+    const agents = () => (asked ??= Promise.resolve(nearAgents?.() ?? []).then(places));
+    /** The one file that fits `wanted` in those places, null when several do and undefined when none does. */
+    const findIn = async ({ files, folders }: NearPlaces, wanted: string): Promise<string | null | undefined> => {
+      const opened = files.filter((file) => withSlashes(file).endsWith(`/${wanted}`));
+      const candidates = [...opened, ...folders.map((folder) => join(folder, wanted))];
+      const real = await Promise.all(
+        candidates.map(async (file, i) => {
+          const found = await realpath(file).catch(() => null);
+          // Asked only for a folder that is there: the answer for one a command is still to make would be remembered.
+          return found && i >= opened.length && otherCheckout(folders[i - opened.length]!) ? null : found;
+        }),
+      );
+      // Two files that fit: no guess. One file written in two ways (a symlink, `Repo` and `repo` on a Mac) is one.
+      const there = new Set(real.filter((file) => file !== null));
+      if (there.size !== 1) return there.size ? null : undefined;
+      return candidates[real.findIndex((file) => file !== null)]!;
+    };
     return Promise.all(
       paths.map(async (path) => {
         const direct = fullPath(path);
@@ -205,19 +219,8 @@ export class FileIndex {
           const matches = (await this.list(cwd)).filter((file) => file === wanted || file.endsWith(`/${wanted}`));
           if (matches.length) return matches.length === 1 ? join(cwd, matches[0]!) : null;
         }
-        // Two files that fit: no guess. One file written in two ways (a symlink, `Repo` and `repo` on a Mac) is one.
-        const { files: nearFiles, folders: nearFolders } = await places();
-        const opened = nearFiles.filter((file) => withSlashes(file).endsWith(`/${wanted}`));
-        const candidates = [...opened, ...nearFolders.map((folder) => join(folder, path))];
-        const real = await Promise.all(
-          candidates.map(async (file, i) => {
-            const found = await realpath(file).catch(() => null);
-            // Asked only for a folder that is there: the answer for one a command is still to make would be remembered.
-            return found && i >= opened.length && otherCheckout(nearFolders[i - opened.length]!) ? null : found;
-          }),
-        );
-        const there = real.filter((file) => file !== null);
-        return new Set(there).size === 1 ? candidates[real.indexOf(there[0]!)]! : null;
+        const found = await findIn(own, wanted);
+        return found !== undefined ? found : ((await findIn(await agents(), wanted)) ?? null);
       }),
     );
   }

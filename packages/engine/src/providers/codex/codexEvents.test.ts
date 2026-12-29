@@ -133,7 +133,7 @@ describe('codexMessages', () => {
   describe('commands as tool cards', () => {
     type Action = Record<string, unknown>;
     /** Codex's items for these commands, with the actions it parsed (as in its rollout files), run in /r. */
-    /** Without a Bash card's folder (`cwd`), tested on its own. `labels`: keep its `description` (its label), which the other tests leave out. */
+    /** Without a card's folder (`cwd`), tested on its own. `labels`: keep its `description` (its label), which the other tests leave out. */
     const cards = (rows: Array<[string, Action[], { exitCode?: number; status?: string }?]>, labels = false) => {
       const items = rows.map(([command, commandActions, over], i) => ({ type: 'commandExecution', id: `c${i}`, command, cwd: '/r', status: over?.status ?? 'completed', commandActions, aggregatedOutput: 'out', exitCode: over?.exitCode ?? 0, durationMs: 1 }));
       const turn = { id: 't', items, status: 'completed' } as unknown as Turn;
@@ -146,10 +146,13 @@ describe('codexMessages', () => {
     };
 
     it('says where a command ran, for the files it names', () => {
-      const card = (cwd: unknown) => codexMessages([{ id: 't', items: [{ type: 'commandExecution', id: 'c', command: 'npm test', cwd, status: 'completed', commandActions: [], aggregatedOutput: '', exitCode: 0, durationMs: 1 }], status: 'completed' } as unknown as Turn]).flatMap((m) => normaliseMessage(m).blocks)[0];
+      const card = (cwd: unknown, command = 'npm test', commandActions: object[] = []) => codexMessages([{ id: 't', items: [{ type: 'commandExecution', id: 'c', command, cwd, status: 'completed', commandActions, aggregatedOutput: '', exitCode: 0, durationMs: 1 }], status: 'completed' } as unknown as Turn]).flatMap((m) => normaliseMessage(m).blocks)[0];
       expect(card('/other/repo')).toMatchObject({ name: 'Bash', input: { command: 'npm test', cwd: '/other/repo' } });
       expect(card(null)).toMatchObject({ name: 'Bash', input: { command: 'npm test' } });
       expect((card(null) as { input: object }).input).not.toHaveProperty('cwd');
+      expect(card('/other/repo', 'cat f.ts', [{ type: 'read' }])).toMatchObject({ name: 'Read', input: { cwd: '/other/repo' } });
+      expect(card('/other/repo', 'rg -n tenants', [{ type: 'search' }])).toMatchObject({ name: 'Grep', input: { cwd: '/other/repo' } });
+      expect(card('/other/repo', 'ls src', [{ type: 'listFiles' }])).toMatchObject({ name: 'LS', input: { path: '/other/repo/src', cwd: '/other/repo' } });
     });
 
     it('gives a Bash card a label when its command reads badly, and none when it reads well', () => {
