@@ -8,6 +8,7 @@ import { fakeVibeServer, type FakeVibeServer } from './vibeFakes.ts';
 import { VibeServerError } from './vibeAppServer.ts';
 import { ownServerTool, vibeCardId, vibeDriver, vibeInput, vibeModelOption } from './vibeDriver.ts';
 import type { HistoryItem, SessionState } from './vibeProtocol.ts';
+import { COMPACTING } from './vibeTools.ts';
 
 const S = 's-1';
 const OTHER = 's-2';
@@ -335,6 +336,18 @@ describe('vibeDriver', () => {
       const { session, rec } = await pending();
       await session.send('/compact', []);
       expect(rec.states).toEqual([failed, 'running', 'idle']);
+    });
+
+    it('stops a message that still waited when Stop was pressed, also when Vibe crashed after it', async () => {
+      const { server, session, calls } = await pending(plainRepo());
+      const next = session.send('go on', []);
+      await tick();
+      await session.interrupt();
+      server.exit();
+      await next;
+      expect(calls('session/resume')).toHaveLength(1);
+      expect(calls('turn/interrupt')).toHaveLength(1);
+      await session.close();
     });
 
     it('resumes the session for a message that waited while Vibe crashed', async () => {
@@ -843,6 +856,190 @@ describe('vibeDriver', () => {
     await session.send('again', []);
     expect(server.calls.filter((c) => c.method === 'session/resume')).toHaveLength(1);
     await session.close();
+  });
+
+  /** A session whose process went, on a server that takes one turn at a time, as Vibe does. */
+  const crashedSession = async () => {
+    const { server, driver, calls } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    let turns = 0;
+    server.setHandler('turn/start', async () => {
+      if (turns++) throw new Error('The local Session already has an active Turn');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return { turn: { id: 't-1', sessionId: S, status: 'in_progress', inputEntryId: 'e-1', startedAt: 3, completedAt: null, error: null } } as never;
+    });
+    server.exit();
+    return { server, session, calls };
+  };
+
+  it('resumes once for two messages sent after a crash, and the second joins the turn of the first', async () => {
+    const { session, calls, server } = await crashedSession();
+    const ids = await Promise.all([session.send('one', []), session.send('two', [], true), session.send('three', [], true)]);
+    expect(ids).toEqual(['t-1~e-1', 't-1~steer', 't-1~steer']);
+    expect(calls('session/resume')).toHaveLength(1);
+    expect(calls('turn/start')).toMatchObject([{ message: [{ text: 'one' }] }]);
+    expect(calls('turn/steer')).toMatchObject([{ expectedTurnId: 't-1', message: [{ text: 'two' }] }, { expectedTurnId: 't-1', message: [{ text: 'three' }] }]);
+    await session.close();
+    expect(server.holds()).toBe(0);
+  });
+
+  it('waits for a resume that is almost done: a message sent while the context is read goes after it', async () => {
+    const { session, calls, server } = await crashedSession();
+    let read = () => {};
+    server.setHandler('session/context/read', () => new Promise((resolve) => (read = () => resolve({ breakdown: { contextWindow: 1, usedTokens: 1, measured: true } } as never))));
+    const first = session.send('one', []);
+    await vi.waitFor(() => expect(calls('session/context/read')).toHaveLength(2));
+    const second = session.send('two', [], true);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(calls('turn/start')).toHaveLength(0);
+    read();
+    expect(await Promise.all([first, second])).toEqual(['t-1~e-1', 't-1~steer']);
+    expect(calls('session/resume')).toHaveLength(1);
+    await session.close();
+  });
+
+  it('shares the resume between a message and a rewind', async () => {
+    const { session, calls } = await crashedSession();
+    await Promise.all([session.rewind!('t-1~e-1', true), session.send('one', [])]);
+    expect(calls('session/resume')).toHaveLength(1);
+    await session.close();
+  });
+
+  it('fails every message that waited for a resume that failed, and resumes again for the next one', async () => {
+    const { session, calls, server } = await crashedSession();
+    server.setHandler('session/resume', () => Promise.reject(new Error('no network')));
+    const sent = await Promise.allSettled([session.send('one', []), session.send('two', [], true)]);
+    expect(sent.map((s) => s.status)).toEqual(['rejected', 'rejected']);
+    expect(calls('session/resume')).toHaveLength(1);
+    server.setHandler('session/resume', ({ sessionId }) => state(sessionId));
+    expect(await session.send('one', [])).toBe('t-1~e-1');
+    expect(calls('session/resume')).toHaveLength(2);
+    await session.close();
+  });
+
+  /** A running session whose `turn/start` waits for `answer` or `fail`, on a server that ends a turn at its interrupt. */
+  const slowStart = async () => {
+    const { driver, server, calls } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    const starts: Array<{ answer(): void; fail(error: Error): void }> = [];
+    let active: string | null = null;
+    server.setHandler('turn/start', () => {
+      const id = `t-${starts.length + 1}`;
+      return new Promise((resolve, reject) => {
+        starts.push({ answer: () => ((active = id), resolve({ turn: { id, sessionId: S, status: 'in_progress', inputEntryId: 'e', startedAt: 3, completedAt: null, error: null } } as never)), fail: reject });
+      });
+    });
+    server.setHandler('turn/interrupt', () => ((active = null), { accepted: true }) as never);
+    server.setHandler('turn/steer', ({ expectedTurnId }) => (expectedTurnId === active ? ({ accepted: true } as never) : Promise.reject(new Error('turn_not_active'))));
+    return { server, session, calls, starts };
+  };
+
+  it('fails the messages that waited with the turn they waited for, and starts none for them', async () => {
+    const { session, calls, starts } = await slowStart();
+    const sent = Promise.allSettled([session.send('one', []), session.send('two', [], true), session.send('three', [], true)]);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    starts[0]!.fail(new Error('refused'));
+    expect(await sent).toMatchObject(Array(3).fill({ status: 'rejected', reason: { message: 'refused' } }));
+    expect(calls('turn/start')).toHaveLength(1);
+    // The next message starts a turn as usual.
+    const next = session.send('four', []);
+    await vi.waitFor(() => expect(starts).toHaveLength(2));
+    starts[1]!.answer();
+    expect(await next).toBe('t-2~e');
+    await session.close();
+  });
+
+  it('starts nothing after a Stop for a message that waited for the turn it stopped', async () => {
+    const { session, calls, starts } = await slowStart();
+    const sent = Promise.allSettled([session.send('one', []), session.send('two', [], true)]);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    await session.interrupt();
+    starts[0]!.answer();
+    expect(await sent).toMatchObject([{ value: 't-1~e' }, { reason: { message: expect.stringContaining('was stopped before') } }]);
+    expect(calls('turn/interrupt')).toMatchObject([{ expectedTurnId: 't-1' }]);
+    expect(calls('turn/start')).toHaveLength(1);
+    await session.close();
+  });
+
+  it('stops a turn that Vibe starts late, after its request timed out', async () => {
+    const { server, session, calls, starts } = await slowStart();
+    const first = session.send('one', []).catch((error: Error) => error.message);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    await session.interrupt();
+    starts[0]!.fail(new Error('timed out'));
+    expect(await first).toBe('timed out');
+    server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    expect(calls('turn/interrupt')).toMatchObject([{ expectedTurnId: 't-1' }]);
+    await session.close();
+  });
+
+  it('does not stop the next message with a Stop for a turn that never started', async () => {
+    const { session, calls, starts } = await slowStart();
+    const first = session.send('one', []).catch((error: Error) => error.message);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    await session.interrupt();
+    starts[0]!.fail(new Error('timed out'));
+    expect(await first).toBe('timed out');
+    const next = session.send('two', []);
+    await vi.waitFor(() => expect(starts).toHaveLength(2));
+    starts[1]!.answer();
+    expect(await next).toBe('t-2~e');
+    expect(calls('turn/interrupt')).toHaveLength(0);
+    await session.close();
+  });
+
+  it('keeps a message sent after a crash waiting while the turn before still starts', async () => {
+    const { server, session, calls, starts } = await slowStart();
+    const first = session.send('one', []).catch((error: Error) => error.message);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    server.exit();
+    const second = session.send('two', [], true).catch((error: Error) => error.message);
+    await vi.waitFor(() => expect(calls('session/resume')).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(calls('turn/start')).toHaveLength(1);
+    starts[0]!.fail(new Error('gone'));
+    expect(await Promise.all([first, second])).toEqual(['gone', 'gone']);
+    await session.close();
+  });
+
+  it('sends nothing and stays closed when the session closes during the resume', async () => {
+    const { server, driver, calls } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    server.exit();
+    let read = () => {};
+    server.setHandler('session/context/read', () => new Promise((resolve) => (read = () => resolve({ breakdown: { contextWindow: 1, usedTokens: 1, measured: true } } as never))));
+    const sent = session.send('one', []).catch((error: Error) => error.message);
+    await vi.waitFor(() => expect(calls('session/context/read')).toHaveLength(2));
+    await session.close();
+    read();
+    expect(await sent).toBe('This Vibe session was closed');
+    expect(calls('turn/start')).toHaveLength(0);
+    expect([...driver.sessions()]).toEqual([]);
+    expect(server.holds()).toBe(0);
+  });
+
+  it('refuses a message that shared its resume with a /compact', async () => {
+    const { server, session, calls } = await crashedSession();
+    let done = () => {};
+    server.setHandler('session/compact', () => new Promise((resolve) => (done = () => resolve({ summary: 's', state: state(S).state, sessionLog: {} } as never))));
+    const compact = session.send('/compact', []);
+    await expect(session.send('two', [], true)).rejects.toThrow(COMPACTING);
+    expect(calls('turn/start')).toHaveLength(0);
+    done();
+    await compact;
+    await session.close();
+  });
+
+  it('sends nothing more for a message that waited when the session closes', async () => {
+    const { session, calls, starts } = await slowStart();
+    const sent = Promise.allSettled([session.send('one', []), session.send('two', [], true)]);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    await session.close();
+    starts[0]!.answer();
+    expect(await sent).toMatchObject([{ value: 't-1~e' }, { reason: { message: 'This Vibe session was closed' } }]);
+    expect(calls('turn/steer')).toHaveLength(0);
+    expect(calls('turn/start')).toHaveLength(1);
+    expect(calls('session/resume')).toHaveLength(0);
   });
 
   it('surfaces a failed start as the error it is, with nothing left held', async () => {

@@ -142,6 +142,8 @@ interface Host {
   inTurn: boolean;
   /** Stop was pressed during this turn; `continue`: Up next goes on after it (Send now). */
   stopping: false | 'hold' | 'continue';
+  /** How often Stop was pressed (not Send now): tells whether it was while a message was on its way. */
+  stops: number;
   /** Up next: messages that go one per turn, once the turn under way ends. */
   queue: StoredUpNext[];
   /** Only tools that read run (a pipeline's read-only step): every other request is denied before you are asked. */
@@ -279,6 +281,7 @@ export class ProviderHosts {
       return { sessionId: params.sessionId, messageUuid: message.id, queued: true };
     }
     const steers = host.inTurn;
+    const { stops } = host;
     try {
       const messageUuid = await this.deliver(host, params.text, params.attachments, steers);
       return { sessionId: params.sessionId, messageUuid, queued: false };
@@ -288,6 +291,8 @@ export class ProviderHosts {
       this.deps.log('warn', `A steer for ${params.sessionId} waits in Up next: ${(error as Error).message}`);
       host.queue.push(message);
       this.queueChanged(host);
+      // You pressed Stop meanwhile and the turn is over: it waits for you, as what was in Up next then.
+      if (host.stops !== stops && !host.inTurn) this.update(host, { queueHold: 'stopped' });
       void this.next(host);
       return { sessionId: params.sessionId, messageUuid: message.id, queued: true };
     }
@@ -910,6 +915,7 @@ export class ProviderHosts {
 
   private async stop(host: Host, upNext: 'hold' | 'continue'): Promise<void> {
     host.stopping = upNext;
+    if (upNext === 'hold') host.stops++;
     await host.session!.interrupt();
   }
 
@@ -969,6 +975,7 @@ export class ProviderHosts {
       permissions: new Map(),
       inTurn: false,
       stopping: false,
+      stops: 0,
       queue: [],
       readOnly: false,
       orchestrator: false,
