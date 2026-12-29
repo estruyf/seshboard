@@ -78,7 +78,7 @@ for (const [agent, { releases, feeds }] of Object.entries(WATCHED)) {
   }
   for (const { url, ...filter } of feeds) {
     try {
-      const items = newNews(parseFeed(await (await request(url)).text()), since, filter);
+      const items = newNews(parseFeed(await request(url, (response) => response.text())), since, filter);
       parts.push(...items.map(newsText));
       news += items.length;
     } catch (error) {
