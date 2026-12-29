@@ -249,6 +249,9 @@ describe('file search', () => {
     // Of many folders, the latest.
     const many = async () => [{ files: [], folders: ['~/api', ...Array.from({ length: 150 }, (_, i) => `~/none${i}`)] }, { files: [], folders: ['~/web'] }];
     expect(await new FileIndex().resolve(join(home, 'docs'), ['both.md'], { home, nearAgents: many })).toEqual([join(home, 'api', 'both.md')]);
+    // One folder many subagents worked in counts once.
+    const same = async () => [...Array.from({ length: 150 }, () => ({ files: [], folders: ['~/none'] })), { files: [], folders: ['~/web'] }];
+    expect(await new FileIndex().resolve(join(home, 'docs'), ['both.md'], { home, nearAgents: same })).toEqual([join(home, 'web', 'both.md')]);
   });
 
   it('lists a file in a conflict once, and no repository inside the folder', async () => {
