@@ -214,8 +214,9 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         work.catch(() => {});
       }
     } catch (error) {
-      // Without a key Vibe doesn't even start the session: the same answer as `account/read`'s own.
-      if (/MISTRAL_API_KEY|unauthori[sz]ed|sign.?in|api key/i.test((error as Error).message)) return { account: { account: { status: 'missing_key' } }, identity: null };
+      // Without a login Vibe doesn't even start the session: the same answer as `account/read`'s own. Not for a keyring
+      // it can't read ("Can't read MISTRAL_API_KEY from the system keyring"): that login can be fine.
+      if (/Missing MISTRAL_API_KEY|Mistral sign-in has expired/.test((error as Error).message)) return { account: { account: { status: 'missing_key' } }, identity: null };
       throw error;
     } finally {
       connections.delete(conn);
@@ -231,9 +232,11 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     if (reading) return reading;
     const asked = readAccount()
       .then((read) => {
-        // Offline, Vibe answers without a name or plan: the ones known stay, and so does a refusal. Forgotten meanwhile: not kept.
-        const says = (r: VibeAccountRead) => vibeKeyRefused(r) || vibeAccountLabel(r) !== null;
-        if (reading === asked && (!account || says(read) || !says(account.read))) account = { at: Date.now(), read };
+        // Offline, Vibe answers without a name or plan: the ones known stay. So does a refusal, but not for long: with
+        // another provider's model Vibe answers the same, and then the key doesn't matter. Forgotten meanwhile: not kept.
+        const says = vibeAccountLabel(read) || vibeKeyRefused(read);
+        const stands = account && (vibeAccountLabel(account.read) || (vibeKeyRefused(account.read) && Date.now() - account.at < ACCOUNT_MAX_AGE_MS));
+        if (reading === asked && (says || !stands)) account = { at: Date.now(), read };
         return read;
       })
       .finally(() => {
