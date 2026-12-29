@@ -132,6 +132,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **A session keeps saying that its worktree is gone.** The notice with **Make the worktree again** could go away after a few minutes, or never show.
 - **Back no longer opens a session that has its own window.** The back and forward buttons could show it in the main window too. They now go past it, and show it again once its window is closed.
 - **Esc closes Changes on a session from another computer.** With its catch-up on show, Esc in the Changes panel did nothing.
+- **Messages sent right after Mistral Vibe stops all arrive.** When you sent a second message into the session while the first one was still bringing it back, Vibe opened the session twice and refused one of the messages. The session now opens once, and the second message joins the reply to the first.
 
 ## [1.6.0] - 2026-12-16
 

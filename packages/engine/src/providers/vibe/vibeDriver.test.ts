@@ -738,6 +738,112 @@ describe('vibeDriver', () => {
     await session.close();
   });
 
+  /** A session whose process went, on a server that takes one session per connection and one turn at a time, as Vibe does. */
+  const crashedSession = async () => {
+    const { server, driver, calls } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    let turns = 0;
+    server.setHandler('turn/start', async () => {
+      if (turns++) throw new Error('The local Session already has an active Turn');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return { turn: { id: 't-1', sessionId: S, status: 'in_progress', inputEntryId: 'e-1', startedAt: 3, completedAt: null, error: null } } as never;
+    });
+    server.exit();
+    return { server, session, calls };
+  };
+
+  it('resumes once for two messages sent after a crash, and the second joins the turn of the first', async () => {
+    const { session, calls, server } = await crashedSession();
+    const ids = await Promise.all([session.send('one', []), session.send('two', [], true), session.send('three', [], true)]);
+    expect(ids).toEqual(['t-1~e-1', 't-1~steer', 't-1~steer']);
+    expect(calls('session/resume')).toHaveLength(1);
+    expect(calls('turn/start')).toMatchObject([{ message: [{ text: 'one' }] }]);
+    expect(calls('turn/steer')).toMatchObject([{ expectedTurnId: 't-1', message: [{ text: 'two' }] }, { expectedTurnId: 't-1', message: [{ text: 'three' }] }]);
+    await session.close();
+    expect(server.holds()).toBe(0);
+  });
+
+  it('waits for a resume that is almost done: a message sent while the context is read goes after it', async () => {
+    const { session, calls, server } = await crashedSession();
+    let read = () => {};
+    server.setHandler('session/context/read', () => new Promise((resolve) => (read = () => resolve({ breakdown: { contextWindow: 1, usedTokens: 1, measured: true } } as never))));
+    const first = session.send('one', []);
+    await vi.waitFor(() => expect(calls('session/context/read')).toHaveLength(2));
+    const second = session.send('two', [], true);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(calls('turn/start')).toHaveLength(0);
+    read();
+    expect(await Promise.all([first, second])).toEqual(['t-1~e-1', 't-1~steer']);
+    expect(calls('session/resume')).toHaveLength(1);
+    await session.close();
+  });
+
+  it('shares the resume between a message and a rewind', async () => {
+    const { session, calls } = await crashedSession();
+    await Promise.all([session.rewind!('t-1~e-1', true), session.send('one', [])]);
+    expect(calls('session/resume')).toHaveLength(1);
+    await session.close();
+  });
+
+  it('fails every message that waited for a resume that failed, and resumes again for the next one', async () => {
+    const { session, calls, server } = await crashedSession();
+    server.setHandler('session/resume', () => Promise.reject(new Error('no network')));
+    const sent = await Promise.allSettled([session.send('one', []), session.send('two', [], true)]);
+    expect(sent.map((s) => s.status)).toEqual(['rejected', 'rejected']);
+    expect(calls('session/resume')).toHaveLength(1);
+    server.setHandler('session/resume', ({ sessionId }) => state(sessionId));
+    expect(await session.send('one', [])).toBe('t-1~e-1');
+    expect(calls('session/resume')).toHaveLength(2);
+    await session.close();
+  });
+
+  it('starts one turn for the messages that waited when the first one is refused', async () => {
+    const { driver, server, calls } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    let turns = 0;
+    server.setHandler('turn/start', async () => {
+      const turn = ++turns;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (turn === 1) throw new Error('refused');
+      return { turn: { id: `t-${turn}`, sessionId: S, status: 'in_progress', inputEntryId: 'e', startedAt: 3, completedAt: null, error: null } } as never;
+    });
+    const sent = await Promise.allSettled([session.send('one', []), session.send('two', [], true), session.send('three', [], true)]);
+    expect(sent).toMatchObject([{ status: 'rejected' }, { value: 't-2~e' }, { value: 't-2~steer' }]);
+    expect(calls('turn/start')).toHaveLength(2);
+    await session.close();
+  });
+
+  it('resumes again for a message that waited when the process goes while the first turn starts', async () => {
+    const { driver, server, calls } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    let fail = (_: Error) => {};
+    server.setHandler('turn/start', () => new Promise((_, reject) => (fail = reject)));
+    const first = session.send('one', []);
+    const second = session.send('two', [], true);
+    await vi.waitFor(() => expect(calls('turn/start')).toHaveLength(1));
+    server.setHandler('turn/start', () => ({ turn: { id: 't-2', sessionId: S, status: 'in_progress', inputEntryId: 'e', startedAt: 3, completedAt: null, error: null } }) as never);
+    server.exit();
+    fail(new Error('gone'));
+    await expect(first).rejects.toThrow('gone');
+    expect(await second).toBe('t-2~e');
+    expect(server.calls.map((c) => c.method).filter((m) => m === 'session/resume' || m === 'turn/start')).toEqual(['turn/start', 'session/resume', 'turn/start']);
+    await session.close();
+  });
+
+  it('sends nothing more for a message that waited when the session closes', async () => {
+    const { driver, server, calls } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    let fail = (_: Error) => {};
+    server.setHandler('turn/start', () => new Promise((_, reject) => (fail = reject)));
+    const sent = Promise.allSettled([session.send('one', []), session.send('two', [], true)]);
+    await vi.waitFor(() => expect(calls('turn/start')).toHaveLength(1));
+    await session.close();
+    fail(new Error('gone'));
+    expect(await sent).toMatchObject([{ status: 'rejected' }, { reason: { message: 'This Vibe session was closed' } }]);
+    expect(calls('turn/start')).toHaveLength(1);
+    expect(calls('session/resume')).toHaveLength(0);
+  });
+
   it('surfaces a failed start as the error it is, with nothing left held', async () => {
     const { server, driver } = setup({ failStart: new Error('No API key found. Run `vibe --setup`.') });
     await expect(driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events)).rejects.toThrow('No API key found');

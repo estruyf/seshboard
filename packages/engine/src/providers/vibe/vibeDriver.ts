@@ -689,14 +689,21 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       const skillsOf = () => (loaded ? conn.request('skills/list', { sessionId }) : server.request('skills/list', { cwd: config.cwd })).then((read) => read.skills, () => []);
 
       /** Gone with a crashed process: the session is resumed in the next one first, read by a new `VibeLive`. */
-      const ensureLoaded = async () => {
-        if (loaded) return;
+      const resume = async () => {
         const state = await open(sessionId);
         if (crashed) live = makeLive(sessionId, liveEvents);
         live.setSession(obj(state.session), state.history);
         crashed = false;
         running.set(sessionId, session_);
       };
+      /** The resume under way, shared by all that need it: in Vibe a second one shuts the first one's session down. */
+      let resuming: Promise<void> | null = null;
+      const ensureLoaded = async () => {
+        // `loaded` is set before the resume is done.
+        if (!loaded || resuming) await (resuming ??= resume().finally(() => (resuming = null)));
+      };
+      /** The last `turn/start`, settled once Vibe answered it. */
+      let started: Promise<unknown> = Promise.resolve();
 
       return {
         sessionId,
@@ -729,13 +736,21 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           }
           const input = vibeInput(text, attachments);
           const clientId = randomUUID();
+          // Vibe refuses a second turn while one starts: the message waits and joins that one, or starts its own if it failed.
+          while (steer && starting) {
+            await started;
+            if (closed) throw new Error('This Vibe session was closed');
+            await ensureLoaded();
+          }
           if (steer && turnId) {
             // The turn ended meanwhile: the message starts the next one.
             const steered = await conn.request('turn/steer', { sessionId, expectedTurnId: turnId, message: input, clientUserMessageId: clientId }).then(() => true, () => false);
             // The steered message's entry is named by a notification later; a session with no fork has no use for it.
             if (steered) return `${turnId}~steer`;
           }
-          const turn = await startTurn(input, clientId);
+          const start = startTurn(input, clientId);
+          started = start.catch(() => {});
+          const turn = await start;
           // The entry that holds the message: its id in the transcript, as a later read gives it.
           return turn.inputEntryId ? vibeItemId(turn.id, turn.inputEntryId) : `${turn.id}~input`;
         },
