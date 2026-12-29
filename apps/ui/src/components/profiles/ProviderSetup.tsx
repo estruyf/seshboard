@@ -4,7 +4,7 @@ import { PROVIDER_NAMES, PROVIDER_SHORT_NAMES, type ClaudeProfile, type Optional
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { thisComputerName } from '../../lib/platform.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
-import { useProviderCanStart } from '../../state/providersStore.ts';
+import { askOpenStatus, useProviderCanStart } from '../../state/providersStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { addedProjects } from '../../state/projectList.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
@@ -73,21 +73,24 @@ export function ProviderReady({ profile, sessions, onDone }: { profile: ClaudePr
   // Asked until it says signed in: a sign in running in the terminal lands here when it is done.
   useEffect(() => {
     if (!client || !canStart) return;
-    let current = true;
+    let stop = () => {};
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const ask = () =>
-      void client.call('providers.status', { profileId: profile.id, open: true }).then(
+    const later = () => (timer = setTimeout(ask, 3000));
+    const ask = () => {
+      stop = askOpenStatus(
+        client,
+        profile.id,
         (status) => {
-          if (!current) return;
           setSignedIn(status.signedIn);
           setLogin(status.login ?? status.account);
-          if (!status.signedIn) timer = setTimeout(ask, 3000);
+          if (!status.signedIn) later();
         },
-        () => current && (timer = setTimeout(ask, 3000)),
+        later,
       );
+    };
     ask();
     return () => {
-      current = false;
+      stop();
       clearTimeout(timer);
     };
   }, [client, profile.id, canStart]);

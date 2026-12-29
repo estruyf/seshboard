@@ -53,6 +53,8 @@ export const ProviderStatus = z.object({
   problem: z.string().nullable(),
   /** `problem` is only that it isn't signed in, so its Sign in fixes it. */
   needsSignIn: z.boolean().optional(),
+  /** `open` only: the account is still being read, so asking again waits for it. */
+  accountPending: z.boolean().optional(),
 });
 export type ProviderStatus = z.infer<typeof ProviderStatus>;
 

@@ -10,7 +10,7 @@ import { VibeLive } from './vibeLive.ts';
 import { VIBE_MODES, vibeModeOf, vibePolicy } from './vibeModes.ts';
 import { unaskedMessage, vibeRanUnasked, vibeReadsOnly } from './vibeUnasked.ts';
 import { vibeAnswer, vibePermissionRequest } from './vibePermissions.ts';
-import { vibeAccountLabel, vibeLimitReset, vibePlanUsage, type VibeAccountRead } from './vibeAccount.ts';
+import { vibeAccountLabel, vibeKeyRefused, vibeLimitReset, vibePlanUsage, type VibeAccountRead } from './vibeAccount.ts';
 import type { CallbackOutput, ContentBlock, HistoryItem, ModelConfigView, SessionState, VibeTurn } from './vibeProtocol.ts';
 import { COMPACT_BUSY, COMPACT_COMMAND, COMPACTING, compactInstructions, MCP_OWN_SERVER, vibeCapabilities, vibeSkills } from './vibeTools.ts';
 
@@ -225,12 +225,13 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
   let account: { at: number; read: VibeAccountRead } | null = null;
   let reading: Promise<VibeAccountRead> | null = null;
   const accountOf = (maxAgeMs: number): Promise<VibeAccountRead> => {
-    if (account && Date.now() - account.at < maxAgeMs) return Promise.resolve(account.read);
+    // A refused key is asked again each time: it may be a new one.
+    if (account && !vibeKeyRefused(account.read) && Date.now() - account.at < maxAgeMs) return Promise.resolve(account.read);
     if (reading) return reading;
     const asked = readAccount()
       .then((read) => {
         // Offline, Vibe answers without a name or plan: the ones known stay. Forgotten meanwhile: not kept.
-        const lost = account && vibeAccountLabel(account.read) && !vibeAccountLabel(read);
+        const lost = account && vibeAccountLabel(account.read) && !vibeAccountLabel(read) && !vibeKeyRefused(read);
         if (reading === asked && !lost) account = { at: Date.now(), read };
         return read;
       })
