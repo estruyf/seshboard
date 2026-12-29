@@ -152,9 +152,9 @@ export const SystemInfo = z.object({
   }),
   shell: z.object({
     path: z.string(),
-    /** False when the login-shell environment could not be read and process.env was used instead. */
+    /** False when the login-shell environment could not be read and the app's own is used instead. */
     resolved: z.boolean(),
-    /** True when the environment came from the cache of a previous launch (refreshed in the background). */
+    /** True when the PATH is the one from a previous launch: the shell hasn't answered yet, or (not `resolved`) it didn't. */
     cached: z.boolean(),
     durationMs: z.number(),
   }),

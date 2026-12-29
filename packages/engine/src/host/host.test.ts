@@ -1913,6 +1913,16 @@ describe('HostManager', () => {
     t.manager.closeAll();
   });
 
+  it('drops a process pre-warmed before the login shell was read', async () => {
+    const t = setup();
+    await t.manager.prewarm('/work/app', 'default');
+    t.manager.environmentChanged();
+    const id = await t.manager.create({ ...base, cwd: '/work/app', prompt: 'Say hi' });
+    expect(id).not.toBe(t.warmups[0]!.options.sessionId);
+    await until(() => lastState(t.infos, id) === 'idle');
+    t.manager.closeAll();
+  });
+
   it('drops a pre-warmed process that failed, so the next pre-warm tries again and a session starts fresh', async () => {
     const t = setup({ warmFails: { message: 'Claude Code process exited with code 1' } });
     await t.manager.prewarm('/work/app', 'default');

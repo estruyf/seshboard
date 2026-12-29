@@ -116,7 +116,8 @@ export async function resetBrowserProfile(profileId: string | null, parts: Brows
   web.suspend(profileId, true);
   try {
     await pagesGone(tabs);
-    if (parts.cookies || parts.siteData || parts.cache) await window.seshboard?.resetBrowserPartition(browserProfilePartition(profileId), parts);
+    // With only History ticked too: main forgets the history of pages on their way to another window.
+    await window.seshboard?.resetBrowserPartition(browserProfilePartition(profileId), parts);
     if (parts.history) await client?.call('browser.profiles.reset', { id: profileId, history: true });
   } finally {
     useWebPreview.getState().suspend(profileId, false);

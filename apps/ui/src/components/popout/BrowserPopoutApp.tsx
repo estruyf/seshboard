@@ -8,7 +8,7 @@ import { useBrowserHistorySync } from '../../state/browserHistory.ts';
 import { browserKey } from '../../state/browserKeys.ts';
 import { useBrowserProfilesSync } from '../../state/browserProfilesStore.ts';
 import { useBrowserTabsSync } from '../../state/browserTabsSync.ts';
-import { useBrowserWindowTabs } from '../../state/browserWindow.ts';
+import { moveBrowserBack, useBrowserWindowTabs } from '../../state/browserWindow.ts';
 import { usePreferencesSync } from '../../state/preferencesStore.ts';
 import { useProjectsSync } from '../../state/projectsStore.ts';
 import { useFollowedSessionId } from '../../state/sessionMoved.ts';
@@ -90,7 +90,7 @@ export function BrowserPopoutApp({ sessionId: opened }: { sessionId: string }) {
                   iconOnly
                   icon={<SquareArrowDownLeft size={14} aria-hidden />}
                   data-browser-move-back=""
-                  onClick={() => window.seshboard?.popInBrowser()}
+                  onClick={moveBrowserBack}
                   data-tooltip="Move back to the session"
                   aria-label="Move back to the session"
                   className="no-drag"

@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **A browser keeps your place when it moves.** Open a session's browser in its own window, or move it back, and each page returns with its back and forward list, scroll position and what you typed in it. The page still loads again, so passwords and anything a page keeps only in memory start over.
 - **Back and forward go through your panels too.** The back and forward buttons on your mouse, and the arrows in the title bar, now also step through the panels you opened in a session (Changes, Files, the terminal, the browser and more), the tabs of a project and the pages of Settings. Over a page in the browser they go through that page first, then through the app. **Changes** in a session on another computer now stays open when you leave the session and come back.
 - **Sub-sessions are grouped by state.** Open a session with three or more sub-sessions and they show under **Waiting for you**, **Working**, **Pinned**, **To review** and **Open**. Click a label to close its group. While the session is closed, its row says what asks for a look, such as "2 need you · 6 to review". **Settings › Appearance › Sidebar** picks which groups start open, or turns the grouping off, and the sidebar's View menu has **Sidebar settings…** to get there. Pipelines keep the order of their steps.
 - **Projects on another computer show their own icon.** The picture or emoji a project has there now shows in the sidebar, its sessions and New session here, also while that computer is offline. A project without one keeps its letters. Both computers need this version.
@@ -65,6 +66,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Seshboard finds `gh` and your other tools when it opens right after your computer starts.** Your shell can be too slow to answer then, and triggers said the GitHub CLI (gh) isn't installed until you restarted Seshboard. It now uses the `PATH` from last time and reads your shell again in the background.
 - **A file of another repository is a link too.** When Claude works outside the session's folder and names a file there, such as `design/tenants.html`, the path now opens like any other. Seshboard looks where Claude and its subagents opened files and ran commands, and where Codex ran its commands. When two files fit, the path stays text.
 - **A side panel keeps what you typed when it closes.** A half-typed question in Ask, a change to a note and a commit message for another computer are still there when you open the panel again, until you close the window. **Ask about this** goes under a half-typed question instead of replacing it.
 - **The menu on your phone shows what works and what needs you.** **Needs you** and **Working** are groups of their own above **Recent**, instead of every session in one list.
