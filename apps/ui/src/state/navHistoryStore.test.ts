@@ -427,6 +427,33 @@ describe('the panels in back and forward', () => {
     r.stop();
   });
 
+  it('keeps a stop it went past because it was on screen already', () => {
+    const r = recording('a', 'b');
+    const shown = () => (useSessions.getState().view === 'usage' ? 'usage' : useSessions.getState().selectedId);
+    r.go(() => openUsage(null));
+    for (const id of ['b', 'a', 'b']) r.go(() => useSessions.getState().select(id));
+    usePopouts.getState().setIds(['a']);
+    r.back();
+    expect(shown()).toBe('usage');
+    usePopouts.getState().setIds([]);
+    const forward = [1, 2, 3].map(() => (r.forward(), shown()));
+    expect(forward).toEqual(['b', 'a', 'b']);
+    r.stop();
+  });
+
+  it('goes past a session that was deleted', () => {
+    const r = recording('a', 'b');
+    r.go(() => useSessions.getState().select('a'));
+    r.go(() => useSessions.getState().select('b'));
+    useSessions.setState({ sessions: new Map([['b', { id: 'b' } as SessionSummary]]) });
+    r.go(() => openUsage(null));
+    r.back();
+    const { history } = useNavHistory.getState();
+    r.back();
+    expect(useNavHistory.getState().history.index).toBe(history.index - 2);
+    r.stop();
+  });
+
   it('gives a companion’s thread to no other pane once its chat is gone', () => {
     const r = recording('a', 'b');
     r.go(() => useSessions.setState({ view: 'session', layout: { direction: 'row', children: [{ id: 'a' }, { id: 'b' }], sizes: [0.5, 0.5] }, paneIds: ['a', 'b'], selectedId: 'a' }));
