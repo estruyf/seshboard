@@ -66,6 +66,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A page keeps its size when you go to another session.** A page in a session's browser shrank to 800x600 when it was out of sight, so a site could switch to its narrow layout while the agent worked in it. It now stays as large as it was in the panel.
 - **What agents may do on another computer has clearer names.** The levels in **Settings › Remote** are now **Start**, **+ Read all** and **+ Message**, because each one includes the ones before it. What you picked stays the same.
 - **Settings says when no agent can start sessions.** While **Let agents work across computers** is off in **Settings › Remote**, each computer now says **Off for all computers** instead of the level you picked, such as **Start**. Your pick comes back when you turn it on again.
 - **Seshboard finds `gh` and your other tools when it opens right after your computer starts.** Your shell can be too slow to answer then, and triggers said the GitHub CLI (gh) isn't installed until you restarted Seshboard. It now uses the `PATH` from last time and reads your shell again in the background.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import styles from '../../styles.css?raw';
-import { PARKED, pagePlace } from './pagePlace.ts';
+import { parked, pagePlace } from './pagePlace.ts';
 
 const slot = { left: 300, top: 40, width: 500, height: 700 };
 
@@ -12,9 +12,15 @@ describe('pagePlace', () => {
   });
 
   it('keeps a page without a slot in the window until its time is over, then parks it', () => {
-    expect(pagePlace(null, 100, 12_100)).toEqual({ faint: true, box: { ...PARKED, left: '0px' } });
-    expect(pagePlace(null, 12_100, 12_100)).toEqual({ faint: false, box: PARKED });
-    expect(pagePlace(null, 100, 0)).toEqual({ faint: false, box: PARKED });
+    expect(pagePlace(null, 100, 12_100)).toEqual({ faint: true, box: { ...parked(), left: '0px' } });
+    expect(pagePlace(null, 12_100, 12_100)).toEqual({ faint: false, box: parked() });
+    expect(pagePlace(null, 100, 0)).toEqual({ faint: false, box: parked() });
+  });
+
+  it('keeps the size it had over its slot out of sight, never larger than the window', () => {
+    const size = { width: 'min(500px, 100vw)', height: 'min(700px, 100vh)' };
+    expect(pagePlace(null, 100, 0, slot).box).toEqual({ left: '-100000px', top: '0px', ...size });
+    expect(pagePlace(null, 100, 12_100, slot).box).toEqual({ left: '0px', top: '0px', ...size });
   });
 
   it('is too faint to see and out of the pointer’s way', () => {
