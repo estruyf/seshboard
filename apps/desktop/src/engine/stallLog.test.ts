@@ -83,6 +83,8 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
   it('says that the stack is of what came after a native call, which took no CPU here', async () => {
     await start();
     nativeCall(2_500);
+    // Goes on for a moment: on a busy computer the watcher thread gets the stack too late when the engine is back at its beats at once.
+    parseForAWhile(400);
     const [line] = await stalls(1, (l) => l.includes('in a native call, garbage collection or waiting for its turn, then at '));
     expect(share(line!, CPU)).toBeLessThan(0.4);
   });
