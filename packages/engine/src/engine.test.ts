@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AgentPageInput, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
+import { type AgentPageInput, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type PermissionRequest, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -1318,9 +1318,11 @@ describe('engine over a MessagePort', () => {
     // Always allow for agents' starts on another computer in it goes too, so the folder added again asks again.
     const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
     db.exec(`INSERT INTO remote_start_allows (computer_id, project_root, remote_project_id, project_name, allowed_at) VALUES ('c1', '${folder}', 'p1', 'web', 1), ('c1', '${join(dataDir, 'other')}', 'p2', 'other', 1)`);
+    db.exec(`INSERT INTO remote_relay_allows (computer_id, project_root, remote_project_id, project_name, allowed_at) VALUES ('c1', '${folder}', 'p1', 'web', 1), ('c1', '${join(dataDir, 'other')}', 'p2', 'other', 1)`);
     await client.call('projects.remove', { root: folder });
     expect((await client.call('schedules.list', {})).schedules[0]).toMatchObject({ id: schedule.id, paused: true, pausedReason: 'Project removed' });
     expect(db.prepare('SELECT project_root FROM remote_start_allows').all()).toEqual([{ project_root: join(dataDir, 'other') }]);
+    expect(db.prepare('SELECT project_root FROM remote_relay_allows').all()).toEqual([{ project_root: join(dataDir, 'other') }]);
     db.close();
 
     const { schedule: gone } = await save(join(dataDir, 'missing'));
@@ -2986,7 +2988,8 @@ describe('worktrees.list in a repository with many worktrees', () => {
  * A Copilot CLI whose every session is its own (an id each, the options it got, what it was sent), for a companion on
  * Copilot and the sessions around it.
  */
-function copilotSessions() {
+/** `ids`: how its sessions' ids start, so two engines in one test don't share them. */
+function copilotSessions(ids = 'aaaaaaaa') {
   let count = 0;
   const started: Array<{ id: string; options: CopilotSessionOptions; sends: string[]; refuses: number; emit: (event: CopilotEvent) => void }> = [];
   const open = (id: string, options: CopilotSessionOptions): CopilotSdkSession => {
@@ -3021,7 +3024,7 @@ function copilotSessions() {
     stop: async () => {},
     getAuthStatus: async () => ({ isAuthenticated: true, statusMessage: 'octocat' }),
     listModels: async () => [],
-    createSession: async (options) => open(`aaaaaaaa-0000-4000-8000-${String(++count).padStart(12, '0')}`, options),
+    createSession: async (options) => open(`${ids}-0000-4000-8000-${String(++count).padStart(12, '0')}`, options),
     resumeSession: async (id, options) => open(id, options),
   };
   return { client, started };
@@ -3068,6 +3071,80 @@ describe('a message from an agent on another computer (#419)', () => {
     there.refuses = 1;
     await call('session.message', { text: 'And the docs' });
     expect((await host.client.call('hosts.list', {})).hosts.find((h) => h.sessionId === sessionId)).toMatchObject({ state: 'running', queue: [{ text: expect.stringContaining('And the docs') }] });
+  }, 120_000);
+});
+
+describe('an approval an agent passes on to its session on another computer, end to end', () => {
+  it('asks on a card, then goes without one after Always allow, until that session leaves the project or you take it back', async () => {
+    const [there, here] = [copilotSessions('bbbbbbbb'), copilotSessions()];
+    const engineWith = (copilot: ReturnType<typeof copilotSessions>) => {
+      const made = connect({ path: process.env.PATH ?? '', remote: testRemote(), sdk: fakeSdk([]), copilot: { createClient: async () => copilot.client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
+      made.engine.setOrchestratorServer({ command: '/Apps/Seshboard', args: ['/Apps/orchestrator-mcp.js'], env: {} });
+      return made;
+    };
+    const [host, mine] = [engineWith(there), engineWith(here)];
+    // The same project on both, by its folder's name; the host has another repository next to it.
+    const folder = async (name: string) => {
+      const base = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-relay-')));
+      cleanups.push(() => removeLater(base));
+      mkdirSync(join(base, name));
+      await git(join(base, name), ['init', '-q', '-b', 'main']);
+      return join(base, name);
+    };
+    const [appThere, infraThere, appHere] = [await folder('app'), await folder('infra'), await folder('app')];
+    await host.client.call('projects.add', { path: appThere });
+    await mine.client.call('projects.add', { path: appHere });
+    const copilotProfile = async ({ client, dataDir }: typeof host) => (await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' })).id;
+    await copilotProfile(host);
+    const profileId = await copilotProfile(mine);
+    const { id: computerId, computer } = await pairEngines(host, mine);
+    await host.client.call('remote.setAgents', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, policy: { level: 'message', projects: 'all', modeCap: 'none', relayApprovals: true } });
+    await mine.client.call('computers.update', { id: computerId, agents: 'message' });
+    const { name } = (await computer())!;
+
+    const card = async ({ client }: typeof host) => {
+      let found: PermissionRequest | undefined;
+      await until(async () => !!(found = (await client.call('hosts.list', {})).permissions[0]), WAIT);
+      return found!;
+    };
+    const { sessionId } = await mine.client.call('session.create', { cwd: appHere, prompt: 'Hi', profileId });
+    const env = here.started.find((s) => s.id === sessionId)!.options.mcpServers!.seshboard!.env;
+    const started = bridgeCall(env, 'start_session', { title: 'Fix it there', prompt: 'Fix it.', computer: name, agent: 'Copilot' });
+    await mine.client.call('session.respond', { requestId: (await card(mine)).requestId, decision: { behavior: 'allow' } });
+    const key = /remote:\S+?:[0-9a-f-]{36}/.exec((await started).text)![0];
+    const child = there.started.at(-1)!;
+    const relay = (text: string) => bridgeCall(env, 'message_session', { session: key, text, on_behalf_of_user: true });
+    const arrived = (text: string) => until(async () => child.sends.some((s) => s.includes(text)), WAIT);
+
+    // The card says what Always allow covers. Picked, the next one goes without a card. Not a rule for starts.
+    const first = relay('Commit it.');
+    const asked = await card(mine);
+    expect(asked).toMatchObject({ alwaysLabel: `Allow any approval on ${name} in app`, description: expect.stringContaining('That can approve commits and pushes there.') });
+    await mine.client.call('session.respond', { requestId: asked.requestId, decision: { behavior: 'allow', always: true } });
+    expect((await first).text).toMatch(/^Sent to /);
+    await arrived('Commit it.');
+    expect(await computer()).toMatchObject({ relaysAllowed: [{ root: appHere, name: 'app' }], startsAllowed: [] });
+    expect(await relay('Push it.')).toMatchObject({ text: expect.stringContaining('so no card asked') });
+    await arrived('Push it.');
+
+    // That session moved to another repository there: a card again, with no Always allow.
+    const moved = bridgeCall(child.options.mcpServers!.seshboard!.env, 'switch_folder', { folder: infraThere });
+    await host.client.call('session.respond', { requestId: (await card(host)).requestId, decision: { behavior: 'allow' } });
+    expect((await moved).error).toBeFalsy();
+    const elsewhere = relay('Push that too.');
+    const again = await card(mine);
+    expect(again.alwaysLabel).toBeNull();
+    await mine.client.call('session.respond', { requestId: again.requestId, decision: { behavior: 'deny', message: 'No' } });
+    expect((await elsewhere).text).toContain('nothing was sent');
+
+    // Taken back in Settings, and gone with the project.
+    await mine.client.call('computers.askRelaysAgain', { id: computerId, root: appHere });
+    expect((await computer())!.relaysAllowed).toEqual([]);
+    const db = new DatabaseSync(join(mine.dataDir, 'cache.sqlite'));
+    db.prepare("INSERT INTO remote_relay_allows (computer_id, project_root, remote_project_id, project_name, allowed_at) VALUES (?, ?, 'p', 'app', 1)").run(computerId, appHere);
+    await mine.client.call('projects.remove', { root: appHere });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM remote_relay_allows').get()).toEqual({ n: 0 });
+    db.close();
   }, 120_000);
 });
 
@@ -3397,6 +3474,21 @@ describe('a session whose folder was removed', () => {
       const { paths } = await client.call('files.resolve', { cwd: join(checkout, 'app'), paths: ['lib/b.md', 'b.md'], near: { files: [], folders: [checkout, '../lib'] } });
       expect(paths).toEqual([join(checkout, 'lib', 'b.md'), join(checkout, 'lib', 'b.md')]);
     }
+  });
+
+  it('finds a file of another repository where only a subagent worked', async () => {
+    const { repo, source } = await worktreeSession();
+    const { client, dataDir } = connect({ source });
+    await indexed(client);
+    const other = join(repo, 'other-repo');
+    mkdirSync(join(other, '.git'), { recursive: true });
+    writeFileSync(join(other, 'by-agent.md'), 'x');
+    const agents = join(dataDir, 'claude', 'projects', '-work-parser', SESSION_ID, 'subagents');
+    mkdirSync(agents, { recursive: true });
+    writeFileSync(join(agents, 'agent-a1.jsonl'), `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { command: `cd "${other}" && ls` } }] } })}\n`);
+    const find = async (sessionId?: string) => (await client.call('files.resolve', { cwd: join(repo, '.claude'), paths: ['by-agent.md'], sessionId })).paths;
+    expect(await find(SESSION_ID)).toEqual([join(other, 'by-agent.md')]);
+    expect(await find()).toEqual([null]);
   });
 
   it('keeps the file list of @-mentions while a session writes: only a git step or a terminal that ends drops it', async () => {

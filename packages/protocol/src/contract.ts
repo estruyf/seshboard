@@ -152,9 +152,9 @@ export const SystemInfo = z.object({
   }),
   shell: z.object({
     path: z.string(),
-    /** False when the login-shell environment could not be read and process.env was used instead. */
+    /** False when the login-shell environment could not be read and the app's own is used instead. */
     resolved: z.boolean(),
-    /** True when the environment came from the cache of a previous launch (refreshed in the background). */
+    /** True when the PATH is the one from a previous launch: the shell hasn't answered yet, or (not `resolved`) it didn't. */
     cached: z.boolean(),
     durationMs: z.number(),
   }),
@@ -1195,7 +1195,7 @@ export const contract = {
     /**
      * Which paths mentioned in a conversation exist, as absolute paths (null where none does): absolute,
      * `~/…`, or relative to `cwd`. Used to turn file names in Claude's replies into links. `near`: where the session worked,
-     * for a relative path that isn't in `cwd` (a file of another repository).
+     * for a relative path that isn't in `cwd` (a file of another repository). `sessionId`: look where its subagents worked too.
      */
     'files.resolve': {
       params: z.object({
@@ -1203,6 +1203,7 @@ export const contract = {
         paths: z.array(z.string().min(1).max(1024)).max(100),
         // Plain strings: they come from commands, so one in another platform's form is skipped instead of failing the call.
         near: z.object({ files: z.array(z.string().min(1).max(1024)).max(MAX_NEAR_FILES), folders: z.array(z.string().min(1).max(1024)).max(MAX_NEAR_FOLDERS) }).optional(),
+        sessionId: SessionId.optional(),
       }),
       result: z.object({ paths: z.array(z.string().nullable()) }),
     },
@@ -2346,6 +2347,8 @@ export const contract = {
     'computers.forget': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     /** Takes back Always allow for agents' starts in a project (its folder here) on a paired computer: the next one asks again. */
     'computers.askStartsAgain': { params: z.object({ id: z.string().min(1).max(100), root: z.string().min(1).max(4096) }), result: z.object({}) },
+    /** The same for Always allow on a card that passes on your approval (message_session with `on_behalf_of_user`). */
+    'computers.askRelaysAgain': { params: z.object({ id: z.string().min(1).max(100), root: z.string().min(1).max(4096) }), result: z.object({}) },
     /** Asks each connected computer again what it allows agents here and its own agents (Settings › Remote opened, #419). */
     'computers.refreshPeers': { params: z.object({}), result: z.object({}) },
     /** Asks a paired computer to pair with this one too, so its agents can reach this one (#419); Allow is clicked here. */

@@ -599,22 +599,24 @@ function convertItem(turn: Turn, item: Loose, id: string, context: CodexContext,
       // that (no other pipe, no writes). The card does not depend on the result, so it keeps its name when the command fails.
       const words = actions.length === 1 ? shellWords(command) : null;
       const kind = words ? actions[0]!.type : null;
+      // Where it ran, on every card: a file Codex names may be there (`nearPlaces`).
+      const ranIn = cwd ? { cwd } : {};
       const absolute = (path: string) => (!isAbsolutePath(path) && cwd ? joinPath(cwd, path) : path);
       const reading = kind === 'read' ? readCommand(words!) : null;
       const searching = kind === 'search' ? searchCommand(words!) : null;
       const listing = kind === 'listFiles' ? listCommand(words!) : null;
       if (reading) {
         // The output is the content: raw, or with the line numbers `nl` wrote.
-        tool({ name: 'Read', input: { file_path: absolute(reading.file), ...reading.range } }, result);
+        tool({ name: 'Read', input: { file_path: absolute(reading.file), ...reading.range, ...ranIn } }, result);
       } else if (searching) {
         const { pattern, path, glob, ignoreCase, filesOnly } = searching;
-        tool({ name: 'Grep', input: { pattern, ...(path ? { path: absolute(path) } : {}), ...(glob ? { glob } : {}), ...(ignoreCase ? { '-i': true } : {}), output_mode: filesOnly ? 'files_with_matches' : 'content' } }, result);
+        tool({ name: 'Grep', input: { pattern, ...(path ? { path: absolute(path) } : {}), ...(glob ? { glob } : {}), ...(ignoreCase ? { '-i': true } : {}), output_mode: filesOnly ? 'files_with_matches' : 'content', ...ranIn } }, result);
       } else if (listing && (listing.path || cwd)) {
-        tool({ name: 'LS', input: { path: listing.path ? absolute(listing.path) : cwd } }, result);
+        tool({ name: 'LS', input: { path: listing.path ? absolute(listing.path) : cwd, ...ranIn } }, result);
       } else {
         // Codex sends no description, so the card's line gets a short one when the command reads badly as it is.
         const label = commandDescription(str(item.command) ?? '');
-        tool({ name: 'Bash', input: { command, ...(label ? { description: label } : {}) } }, result);
+        tool({ name: 'Bash', input: { command, ...ranIn, ...(label ? { description: label } : {}) } }, result);
       }
       break;
     }

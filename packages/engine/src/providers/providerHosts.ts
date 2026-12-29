@@ -673,8 +673,8 @@ export class ProviderHosts {
     const host = this.hosts.get(sessionId);
     if (!host) return { allowed: false, message: null, reply: {} };
     const agent = this.deps.askerFor?.(sessionId) ?? PROVIDER_NAMES[host.adapter.id] ?? 'The agent';
-    const decision = await this.askOwnDecision(host, sessionId, ask.tool, JSON.parse(JSON.stringify(ask.input)) as PermissionRequest['input'], { title: `${agent} ${ask.title}`, description: ask.description, alwaysLabel: null, sessionAllow: false, approval: ask.card });
-    return decision.behavior === 'allow' ? { allowed: true, message: null, reply: approvalReplyOf(decision.updatedInput) } : { allowed: false, message: decision.message ?? null, reply: {} };
+    const decision = await this.askOwnDecision(host, sessionId, ask.tool, JSON.parse(JSON.stringify(ask.input)) as PermissionRequest['input'], { title: `${agent} ${ask.title}`, description: ask.description, alwaysLabel: ask.alwaysLabel ?? null, sessionAllow: false, approval: ask.card });
+    return decision.behavior === 'allow' ? { allowed: true, message: null, reply: approvalReplyOf(decision.updatedInput), ...(ask.alwaysLabel && decision.always ? { always: true } : {}) } : { allowed: false, message: decision.message ?? null, reply: {} };
   }
 
   /** A card Seshboard raises itself, not the provider: the session needs you while it is open. */

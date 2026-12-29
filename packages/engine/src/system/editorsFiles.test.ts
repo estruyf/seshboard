@@ -3,10 +3,8 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, w
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { appStateFake } from './testing.ts';
 import { detectEditors, openCommand, spawnOptions } from './editors.ts';
 import { FileIndex, fuzzyScore, walk } from './files.ts';
-import { ShellEnvironment } from './shellEnvironment.ts';
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -227,6 +225,33 @@ describe('file search', () => {
     expect(await index.resolve(null, ['design/tenants.html'], { home, near: { files: [], folders: ['~/dashboard', 'relative'] } })).toEqual([page]);
   });
 
+  it('finds a path where a subagent worked, and asks for that only when a path needs it', async () => {
+    const home = tempDir();
+    for (const folder of ['docs', 'api', 'web']) mkdirSync(join(home, folder));
+    for (const file of [['docs', 'here.md'], ['api', 'there.md'], ['api', 'both.md'], ['web', 'both.md']]) writeFileSync(join(home, ...file), '');
+    let asked = 0;
+    const nearAgents = async () => (asked++, [{ files: [join(home, 'api', 'there.md')], folders: [] }, { files: [], folders: ['~/web'] }]);
+    const find = (paths: string[], near?: { files: string[]; folders: string[] }) => new FileIndex().resolve(join(home, 'docs'), paths, { home, near, nearAgents });
+    expect(await find(['here.md', '/nope.md', './x.md'])).toEqual([join(home, 'docs', 'here.md'), null, null]);
+    expect(asked).toBe(0);
+    expect(await find(['there.md', 'both.md', 'nope.md'])).toEqual([join(home, 'api', 'there.md'), join(home, 'web', 'both.md'), null]);
+    expect(asked).toBe(1);
+    // The session's own places come first: a second copy where a subagent worked takes no link away, and settles no doubt.
+    asked = 0;
+    expect(await find(['both.md'], { files: [], folders: ['~/api'] })).toEqual([join(home, 'api', 'both.md')]);
+    expect(await find(['both.md'], { files: [], folders: ['~/api', '~/web'] })).toEqual([null]);
+    expect(asked).toBe(0);
+    // Two subagents that saw one each: no guess.
+    const two = async () => [{ files: [], folders: ['~/api'] }, { files: [], folders: ['~/web'] }];
+    expect(await new FileIndex().resolve(join(home, 'docs'), ['both.md', 'there.md'], { home, nearAgents: two })).toEqual([null, join(home, 'api', 'there.md')]);
+    // Of many folders, the latest.
+    const many = async () => [{ files: [], folders: ['~/api', ...Array.from({ length: 150 }, (_, i) => `~/none${i}`)] }, { files: [], folders: ['~/web'] }];
+    expect(await new FileIndex().resolve(join(home, 'docs'), ['both.md'], { home, nearAgents: many })).toEqual([join(home, 'api', 'both.md')]);
+    // One folder many subagents worked in counts once.
+    const same = async () => [...Array.from({ length: 150 }, () => ({ files: [], folders: ['~/none'] })), { files: [], folders: ['~/web'] }];
+    expect(await new FileIndex().resolve(join(home, 'docs'), ['both.md'], { home, nearAgents: same })).toEqual([join(home, 'web', 'both.md')]);
+  });
+
   it('lists a file in a conflict once, and no repository inside the folder', async () => {
     const dir = tempDir();
     const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'pipe' });
@@ -258,20 +283,5 @@ describe('file search', () => {
     expect(await walk(join(home, 'Library'), { home })).toEqual(['Caches/x.ts']);
     // With no time left, the walk returns what it has instead of going on.
     expect(await walk(home, { home, budgetMs: -1 })).toEqual([]);
-  });
-});
-
-describe('ShellEnvironment', () => {
-  it('uses the cached PATH for lookups while the shell is still loading, and refreshes the cache', async () => {
-    const store = appStateFake({ 'shell.path': '/cached/bin' });
-    let finish!: () => void;
-    const env = new ShellEnvironment(store, () => new Promise((resolve) => (finish = () => resolve({ shell: '/bin/zsh', env: { PATH: '/fresh/bin', SECRET: 'x' }, resolved: true, durationMs: 400 }))));
-    expect((await env.forLookup()).PATH).toBe('/cached/bin');
-    expect(await env.describe()).toMatchObject({ cached: true });
-    finish();
-    await env.ready;
-    expect((await env.forLookup()).PATH).toBe('/fresh/bin');
-    // Only PATH is persisted, never the rest of the environment.
-    expect(store.dump()).toEqual({ 'shell.path': '/fresh/bin' });
   });
 });

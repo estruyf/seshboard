@@ -64,6 +64,11 @@ export class ProviderUpdates {
     return updater;
   }
 
+  /** The PATH to find the CLIs on changed: looks for every one again. */
+  environmentChanged(): void {
+    for (const updater of this.updaters.values()) void updater.environmentChanged();
+  }
+
   close(): void {
     for (const updater of this.updaters.values()) updater.close();
     this.updaters.clear();
