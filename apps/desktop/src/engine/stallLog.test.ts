@@ -1,8 +1,9 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { pbkdf2 } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,15 +12,22 @@ import { stallLine, startStallLog, type StallLog } from './stallLog.ts';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function parseForAWhile(ms: number): void {
+/** The watcher thread gets its turn late on a busy computer, so what needs it lasts until it is `done`, not for a fixed time. */
+const PATIENCE_MS = 20_000;
+
+function parseForAWhile(ms: number, done = () => true): void {
   const text = JSON.stringify(Array.from({ length: 5_000 }, (_, i) => ({ i })));
-  for (const end = performance.now() + ms; performance.now() < end; ) JSON.parse(text);
+  const from = performance.now();
+  while (performance.now() < from + ms || (!done() && performance.now() < from + PATIENCE_MS)) JSON.parse(text);
 }
 
-/** Holds the thread in one call that runs no JavaScript, as a long SQLite query does, and does nothing after it. */
-function nativeCall(ms: number): void {
-  execFileSync(process.execPath, ['-e', `setTimeout(() => {}, ${ms})`]);
+/** Holds the thread in one call that runs no JavaScript, as a long SQLite query does, until `file` is there. */
+function nativeCallUntil(file: string): void {
+  execFileSync(process.execPath, ['-e', `const timer = setInterval(() => require('node:fs').existsSync(process.argv[1]) && clearInterval(timer), 20)`, file], { timeout: PATIENCE_MS });
 }
+
+/** Holds the thread without using the CPU. */
+const block = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** Stops this whole process, every thread of it, as sleep and a starved computer do. */
 async function freeze(ms: number): Promise<void> {
@@ -41,11 +49,13 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
   let running: StallLog;
   let folder: string;
   let logFile: string;
+  let stackRead: string;
   let lines: string[];
 
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), 'seshboard-stall-'));
     logFile = join(folder, 'engine.log');
+    stackRead = join(folder, 'stack-read');
     lines = [];
   });
   afterEach(() => {
@@ -55,9 +65,27 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
   });
 
   const start = async (options: { watcher?: string; stillStuckMs?: number } = {}) => {
-    running = startStallLog({ watcher: join(import.meta.dirname, 'stallWatcher.ts'), logFile, log: (level, message) => lines.push(`${level} ${message}`), reportAfterMs: 700, ...options });
+    // The real watcher, which also leaves a file once it sent a stack: this thread can see that while it is held up.
+    const watcher = join(folder, 'watcher.mjs');
+    writeFileSync(
+      watcher,
+      `import { writeFileSync } from 'node:fs';
+      import { parentPort } from 'node:worker_threads';
+      const post = parentPort.postMessage.bind(parentPort);
+      parentPort.postMessage = (message) => {
+        post(message);
+        if (message.type === 'stack') writeFileSync(${JSON.stringify(stackRead)}, '');
+      };
+      await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'stallWatcher.ts')).href)});`,
+    );
+    running = startStallLog({ watcher, logFile, log: (level, message) => lines.push(`${level} ${message}`), reportAfterMs: 700, ...options });
     // The watcher is up and has seen a few beats.
     await wait(process.platform === 'win32' ? 5_000 : 1_500);
+  };
+  /** Holds the thread up until the watcher has its stack. */
+  const longTask = (ms: number) => {
+    rmSync(stackRead, { force: true });
+    parseForAWhile(ms, () => existsSync(stackRead));
   };
   const stalls = async (count: number, which: (line: string) => boolean) => {
     const found = () => lines.filter((line) => line.includes('Stalled for') && which(line));
@@ -68,9 +96,9 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
 
   it('names the function that held the thread up, and lets it go on, each time', async () => {
     await start();
-    parseForAWhile(2_500);
+    longTask(2_500);
     await wait(400);
-    parseForAWhile(1_800);
+    longTask(1_800);
     for (const line of await stalls(2, (l) => PARSING.test(l))) {
       expect(line).toMatch(/^warn Stalled for \d+\.\ds: garbage collection/);
       expect(share(line, CPU)).toBeGreaterThan(0.1);
@@ -81,10 +109,11 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
   });
 
   it('says that the stack is of what came after a native call, which took no CPU here', async () => {
-    await start();
-    nativeCall(2_500);
-    // Goes on for a moment: on a busy computer the watcher thread gets the stack too late when the engine is back at its beats at once.
-    parseForAWhile(400);
+    await start({ stillStuckMs: 1_500 });
+    // The watcher asks for the stack after a second, and writes its line half a second later.
+    nativeCallUntil(logFile);
+    // Goes on until the watcher has the stack: the engine back at its beats before that means there is none.
+    for (let i = 0; i < PATIENCE_MS / 10 && !existsSync(stackRead); i++) block(10);
     const [line] = await stalls(1, (l) => l.includes('in a native call, garbage collection or waiting for its turn, then at '));
     expect(share(line!, CPU)).toBeLessThan(0.4);
   });
@@ -93,7 +122,7 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
     await start();
     // On a thread of its own, while this one waits.
     pbkdf2('a', 'b', 6_000_000, 64, 'sha512', () => {});
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_500);
+    block(2_500);
     const [line] = await stalls(1, (l) => stalledFor(l) > 2);
     expect(share(line!, CPU)).toBeLessThan(0.4);
   });
@@ -111,7 +140,7 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
     const touched = Buffer.alloc(160 * 1024 * 1024, 1);
     await wait(400);
     const before = allFaults();
-    parseForAWhile(1_600);
+    longTask(1_600);
     const parsed = allFaults() - before;
     await wait(300);
     collect(700);
@@ -131,11 +160,12 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
     expect(lines.filter((l) => stalledFor(l) < 1)).toEqual([]);
   });
 
-  it('says it is still stuck while it lasts, in the log file itself', async () => {
-    await start({ stillStuckMs: 1_500 });
-    parseForAWhile(3_500);
+  // Again when it fails: the watcher takes an answer after more than 200 ms for a native call, and a busy computer can be that late.
+  it('says it is still stuck while it lasts, in the log file itself', { retry: 2 }, async () => {
+    await start({ stillStuckMs: 3_000 });
+    parseForAWhile(3_500, () => !!statSync(logFile, { throwIfNoEntry: false })?.size);
     // Read before the engine's thread had a turn to write.
-    expect(readFileSync(logFile, 'utf8')).toMatch(/^\S+Z error \[engine\] warn: Still stuck after 2s, at .*parseForAWhile \(.*\n$/);
+    expect(readFileSync(logFile, 'utf8')).toMatch(/^\S+Z error \[engine\] warn: Still stuck after 3s, at .*parseForAWhile \(.*\n$/);
   });
 
   it('goes on without a watcher thread, and says so in each line', async () => {
@@ -150,7 +180,7 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
   it('does not call a long task sleep when the computer woke just before', async () => {
     await start();
     running.sleep(Date.now());
-    parseForAWhile(1_800);
+    longTask(1_800);
     running.wake(Date.now());
     const [line] = await stalls(1, (l) => PARSING.test(l));
     expect(line).toMatch(/^warn /);
@@ -173,11 +203,11 @@ describe('stall log', { timeout: process.platform === 'win32' ? 240_000 : 60_000
   describe.skipIf(process.platform === 'win32')('a frozen process', () => {
     it('is told from a long task just before and after it', async () => {
       await start();
-      parseForAWhile(1_600);
+      longTask(1_600);
       await wait(400);
       await freeze(4_000);
       await wait(400);
-      parseForAWhile(1_600);
+      longTask(1_600);
       const tasks = await stalls(2, (l) => PARSING.test(l));
       for (const task of tasks) expect(share(task, LATE)).toBeLessThan(0.5);
       await stalls(1, (l) => stalledFor(l) > 3 && share(l, LATE) > 0.8 && share(l, CPU) < 0.2);
