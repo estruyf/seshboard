@@ -6,7 +6,7 @@ import { PAGE_TAB_PREFERENCE, type PageNavigation, type PickedElement } from '@s
 import { BROWSER_OWNER, nextZoom } from './browserTabs.ts';
 import { crashReloadDelay } from './crashRecovery.ts';
 import { throttled } from '../../lib/throttled.ts';
-import { PARKED, pagePlace } from './pagePlace.ts';
+import { parked, pagePlace, type PageSize } from './pagePlace.ts';
 
 /*
  * The web previews' pages, one `<webview>` per browser tab (`browserTabs.ts`), kept at the end of the window's body
@@ -110,7 +110,7 @@ class PreviewPage {
     if (this.profileId) element.dataset.webPreviewProfile = this.profileId;
     if (tab) element.dataset.webPreviewOwner = tab.owner;
     // White under the page whatever the theme, as a browser draws it: a page without a background of its own expects that.
-    Object.assign(element.style, { position: 'fixed', background: 'white', ...PARKED });
+    Object.assign(element.style, { position: 'fixed', background: 'white', ...parked() });
     const on = (name: string, listener: (event: Event & Record<string, unknown>) => void) => {
       element.addEventListener(name, listener as EventListener);
       this.off.push(() => element.removeEventListener(name, listener as EventListener));
@@ -369,6 +369,8 @@ class PreviewPage {
   /** Over its slot now, for you to see. */
   placed = false;
   private drawnUntil = 0;
+  /** Its size when it was last over its slot, kept out of sight. */
+  private size: PageSize | undefined;
 
   /** Keeps it drawn for `ms` from now, also while its slot isn't on show; 0 ends that. */
   draw(ms: number) {
@@ -388,7 +390,8 @@ class PreviewPage {
   /** Over `rect`, or with null out of sight: parked off screen, or in the window but too faint to see (`draw`). */
   place(rect: DOMRect | null) {
     this.placed = rect !== null;
-    const { faint, box: next } = pagePlace(rect, performance.now(), this.drawnUntil);
+    if (rect) this.size = rect;
+    const { faint, box: next } = pagePlace(rect, performance.now(), this.drawnUntil, this.size);
     // An attribute and not a style: `setPointer` has the pointer in the element's style (styles.css).
     if (this.element.hasAttribute('data-web-preview-faint') !== faint) this.element.toggleAttribute('data-web-preview-faint', faint);
     const style = this.element.style;
