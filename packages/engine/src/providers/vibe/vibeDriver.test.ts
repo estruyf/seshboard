@@ -842,6 +842,21 @@ describe('vibeDriver', () => {
     await session.close();
   });
 
+  it('does not stop the next message with a Stop for a turn that never started', async () => {
+    const { session, calls, starts } = await slowStart();
+    const first = session.send('one', []).catch((error: Error) => error.message);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    await session.interrupt();
+    starts[0]!.fail(new Error('timed out'));
+    expect(await first).toBe('timed out');
+    const next = session.send('two', []);
+    await vi.waitFor(() => expect(starts).toHaveLength(2));
+    starts[1]!.answer();
+    expect(await next).toBe('t-2~e');
+    expect(calls('turn/interrupt')).toHaveLength(0);
+    await session.close();
+  });
+
   it('keeps a message sent after a crash waiting while the turn before still starts', async () => {
     const { server, session, calls, starts } = await slowStart();
     const first = session.send('one', []).catch((error: Error) => error.message);

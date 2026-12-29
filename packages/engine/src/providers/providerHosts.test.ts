@@ -703,6 +703,63 @@ describe('ProviderHosts Up next', () => {
     expect(last().queue.map((q) => q.text)).toEqual(['after stop']);
   });
 
+  it('holds an agent’s steer that is refused after you stopped the turn it was for, also when the turn ended first', async () => {
+    const { hosts, session, calls, last, turn } = setup();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+    turn.start();
+    const { send: takes } = session;
+    let refuse = (_: Error) => {};
+    session.send = () => new Promise((_, reject) => (refuse = reject));
+    session.interrupt = async () => turn.end();
+    const sent = hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });
+    await vi.waitFor(() => expect(last().state).toBe('running'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await hosts.interrupt(ID);
+    expect(last()).toMatchObject({ state: 'idle', queueHold: null });
+    session.send = takes;
+    refuse(new Error('stopped'));
+    expect((await sent).queued).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped', queue: [{ text: 'report' }] });
+    expect(calls).not.toContain('send:report');
+  });
+
+  it('sends an agent’s steer that Send now went past after it, without holding it', async () => {
+    const { hosts, session, calls, last, turn } = setup();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+    turn.start();
+    const { send: takes } = session;
+    let refuse = (_: Error) => {};
+    session.send = () => new Promise((_, reject) => (refuse = reject));
+    session.interrupt = async () => turn.end();
+    const sent = hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    session.send = takes;
+    await send(hosts, 'mine first', 'now');
+    turn.end();
+    refuse(new Error('stopped'));
+    await sent;
+    await vi.waitFor(() => expect(calls.slice(-2)).toEqual(['send:mine first', 'send:report']));
+    expect(last().queueHold).toBeNull();
+  });
+
+  it('still sends yours with Send now when an agent’s steer was refused while the turn was being stopped', async () => {
+    const { hosts, session, calls, turn } = setup();
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+    turn.start();
+    const { send: takes } = session;
+    session.interrupt = async () => {};
+    session.send = async () => {
+      await hosts.interrupt(ID);
+      throw new Error('stopped');
+    };
+    await hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });
+    session.send = takes;
+    await send(hosts, 'mine first', 'now');
+    turn.end();
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('send:mine first'));
+  });
+
   it('still tries your unsent message again after an agent’s went to Up next at a usage limit', async () => {
     let limited = false;
     const { hosts, session, calls, last, turn } = setup([], { limits: { of: (profileId) => (limited ? { profileId, kind: null, resetsAt: null, since: 0, message: null, sessionIds: [] } : null), hit: () => {}, ok: () => {} } });

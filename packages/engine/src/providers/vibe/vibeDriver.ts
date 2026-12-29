@@ -684,6 +684,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           return turn;
         } finally {
           starting = false;
+          // A Stop for a turn that never started must not stop the next one.
+          stopAsked = false;
         }
       };
 
@@ -754,7 +756,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
             if (steered) return `${turnId}~steer`;
           }
           // Refused because of a Stop: a turn of its own would set Vibe to work again.
-          if (steer && stops !== stopsBefore) throw new Error(STOPPED);
+          if (stops !== stopsBefore) throw new Error(STOPPED);
           const start = (started = startTurn(input, clientId));
           const turn = await start;
           // The entry that holds the message: its id in the transcript, as a later read gives it.
