@@ -54,6 +54,7 @@ import { ActionRunResult, ActionSuggestion, ListedAction, ProjectAction } from '
 import { CanvasListed, CanvasLogLine, CanvasSettings, MyCanvas } from './canvases.ts';
 import { CANVAS_ID } from './canvasPrefs.ts';
 import { ChangesBase, CheckLog, ChecksFinished, DiffImage, GithubStarStatus, GitChanges, GitSyncAction, PrChecks, PrDraft, PrProgress, SeenCheckout, WorktreeStatus } from './git.ts';
+import { AccessSite, SessionAccess } from './access.ts';
 import { Capabilities } from './capabilities.ts';
 import { WorktreeCleanupChange, WorktreeCleanupPreview, WorktreeCleanupRun, WorktreeCleanupState } from './worktreeCleanupSchema.ts';
 import { WorktreeFacts, WorktreeList, WorktreePullRequest, WorktreeRemoveItem, WorktreeRemoveResult, WorktreeSize } from './worktrees.ts';
@@ -1028,6 +1029,10 @@ export const contract = {
       params: z.object({ sessionId: SessionId.optional(), cwd: AbsolutePath, refresh: z.boolean().default(false), reload: z.boolean().default(false), profileId: ProfileId.optional() }),
       result: Capabilities,
     },
+    /** What a session may reach without asking: folders, web sites and its sandbox (the Access panel). */
+    'session.access': { params: z.object({ sessionId: SessionId, cwd: AbsolutePath }), result: SessionAccess },
+    /** Takes a site back from a session, or from its whole project: the browser tools ask again there. */
+    'session.access.removeSite': { params: z.object({ sessionId: SessionId, site: AccessSite }), result: z.object({}) },
     /**
      * Drops every cached list of skills and commands, so skills added or removed on disk show up.
      * Running sessions re-read their skill folders when they next list them; windows get `commands.changed`.
@@ -2797,6 +2802,8 @@ export const contract = {
     'signIn.changed': SignInState,
     /** Skills were reloaded: ask for slash command lists again. */
     'commands.changed': z.object({}),
+    /** What a session may reach changed (`session.access`); null: any session's may have. */
+    'session.accessChanged': z.object({ sessionId: SessionId.nullable() }),
     /** Actions changed (saved, deleted, or the shared file changed, as after a pull): `root` null for global ones. */
     'actions.changed': z.object({ root: z.string().nullable() }),
     /** Saved prompts changed (saved, moved, deleted, or the shared file changed, as after a pull): `root` null for global ones. */

@@ -14,6 +14,7 @@ export * from './worktreeGroups.ts';
 export type * from './worktreeCleanupSchema.ts';
 export * from './worktreeCleanup.ts';
 export type * from './branches.ts';
+export type * from './access.ts';
 export type * from './capabilities.ts';
 export type * from './terminal.ts';
 export type * from './actions.ts';

@@ -102,6 +102,7 @@ Focus rings and lines that show selection stay. In Windows high contrast (`force
 - [Pipelines](../../docs/ui-patterns.md#pipelines): sub-sessions nested in the sidebar's tree, run rows, the step tree.
 - [The orchestrator](../../docs/ui-patterns.md#the-orchestrator): Run as › Orchestrator, the overview card, its row and its sessions under it, Session updates.
 - [The rail of tools](../../docs/ui-patterns.md#the-rail-of-tools): a session's tools at its right edge, their order, states and badges.
+- [The Access panel](../../docs/ui-patterns.md#the-access-panel): what an agent uses now and can reach, and what it may not promise.
 - [Unsent messages](../../docs/ui-patterns.md#unsent-messages): the draft pen on rows and buttons.
 - [Saved prompts](../../docs/ui-patterns.md#saved-prompts): `{{blanks}}`, the / picker, sharing.
 - [Home](../../docs/ui-patterns.md#home): the width, the lanes and their breakpoints, the usage column.

@@ -1,5 +1,5 @@
 import { randomUUID, type UUID } from 'node:crypto';
-import type { CanUseTool, HookCallback, ModelInfo, OnElicitation, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, HookCallback, ModelInfo, OnElicitation, Options, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, liveStepOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, withoutContext, type CacheTtl } from '@seshboard/protocol';
 import type {
   Effort,
@@ -445,6 +445,8 @@ export class SessionHost {
   terminalOnly: string[] = [];
   models: ModelOption[] = [];
   lastActivity = Date.now();
+  /** What you allowed on this session's cards for the session only: it goes with the process (the Access panel). */
+  readonly granted: PermissionUpdate[] = [];
   /**
    * Tool calls Claude has made that haven't returned yet, subagents' too. Claude Code may have checked their
    * permission already (Auto mode does as they arrive), so a mode change can come too late for them.

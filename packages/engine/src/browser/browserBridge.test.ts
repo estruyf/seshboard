@@ -58,6 +58,26 @@ describe('BrowserBridge', () => {
     expect(JSON.stringify(result)).not.toContain('hunter2');
   });
 
+  it('lists the sites allowed for a session, and asks again once one is taken back', async () => {
+    const changed: string[] = [];
+    let asks = 0;
+    const { b } = bridge({ ask: async () => (asks++, 'session'), allowedChanged: (id) => changed.push(id) });
+    const t = token(await b.serverFor(BASE, () => 's1'));
+    const click = () => b.handle({ id: 1, token: t, tool: 'click', args: { ref: 'e1' } });
+    await click();
+    await click();
+    expect(asks).toBe(1);
+    expect(b.allowedFor('s1')).toEqual({ sites: ['https://app.example.com'], scriptSites: [] });
+    expect(b.allowedFor('s2')).toEqual({ sites: [], scriptSites: [] });
+    b.forget('s1', 'scripts', 'https://app.example.com');
+    expect(changed).toEqual(['s1']);
+    b.forget('s1', 'site', 'https://app.example.com');
+    expect(changed).toEqual(['s1', 's1']);
+    expect(b.allowedFor('s1').sites).toEqual([]);
+    await click();
+    expect(asks).toBe(2);
+  });
+
   it('routes only approved reads to the sharing connection, never to the panel or another session', async () => {
     const tabs = new SharedTabs();
     const other: HandlerContext<CompanionContract> = { emit() {}, onDispose() {} };

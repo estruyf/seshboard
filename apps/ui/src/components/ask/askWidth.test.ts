@@ -21,7 +21,7 @@ describe('Ask panel width', () => {
 });
 
 describe('the right panel', () => {
-  const open = (changes: boolean, ask: boolean, agents = false, terminal = false, commands = false, files = false, web = false, note = false) => ({ files, changes, ask, agents, commands, note, web, terminal });
+  const open = (changes: boolean, ask: boolean, agents = false, terminal = false, commands = false, files = false, web = false, note = false, access = false) => ({ files, changes, ask, agents, commands, access, note, web, terminal });
 
   it('shows tabs only when more than one panel is open, on the tab picked last', () => {
     expect(rightPanel(open(true, true), 'ask')).toEqual({ tab: 'ask', tabs: true, open: ['changes', 'ask'] });
@@ -51,6 +51,10 @@ describe('the right panel', () => {
   it('puts Files first and the Note after Commands', () => {
     expect(rightPanel(open(false, false, false, false, true, true, false, true), 'note')).toEqual({ tab: 'note', tabs: true, open: ['files', 'commands', 'note'] });
     expect(rightPanel(open(false, false, false, false, false, false, false, true), 'changes')).toEqual({ tab: 'note', tabs: false, open: ['note'] });
+  });
+
+  it('puts Access between Commands and the Note', () => {
+    expect(rightPanel(open(false, false, false, false, true, false, false, true, true), 'access')).toEqual({ tab: 'access', tabs: true, open: ['commands', 'access', 'note'] });
   });
 
   it('puts Files before Changes, and the terminal last', () => {
@@ -90,7 +94,7 @@ describe('Half', () => {
 });
 
 describe('canvases as tabs', () => {
-  const closed = { files: false, changes: false, ask: false, agents: false, commands: false, note: false, web: false, terminal: false };
+  const closed = { files: false, changes: false, ask: false, agents: false, commands: false, access: false, note: false, web: false, terminal: false };
   it('puts the open canvases last, and shows the picked one in front', () => {
     const right = rightPanel({ ...closed, changes: true }, canvasTab('notes'), ['pane'], ['frontmatter', 'notes']);
     expect(right.open).toEqual(['changes', 'mod:pane', 'canvas:frontmatter', 'canvas:notes']);

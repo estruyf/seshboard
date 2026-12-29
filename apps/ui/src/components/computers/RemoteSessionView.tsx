@@ -618,7 +618,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     useRightPanel.getState().setTab(rowId, 'agent-page');
     uncover();
   };
-  const right = rightPanel({ 'agent-page': agentPageOpen, changes: changesOpen, ask: ask.open, web: web !== null, files: filesOpen, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
+  const right = rightPanel({ 'agent-page': agentPageOpen, changes: changesOpen, ask: ask.open, web: web !== null, files: filesOpen, agents: false, commands: false, access: false, note: false, terminal: terminalOnRight }, rightTab);
   useTerminalFront(rowId, terminalOnRight, right.tab, pane.active, terminalAvailable);
   useShownTab(rowId, right.tab, right.open);
   /** What the right side shows: nothing beside a terminal that fills the view. */

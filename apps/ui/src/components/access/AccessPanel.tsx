@@ -1,0 +1,289 @@
+import { Bot, Folder, Globe, KeyRound, Plug, SquareTerminal, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import type { AgentLinkInfo, McpServerInfo, NamedCompanion, PermissionMode, PermissionRequest, SessionAccess } from '@seshboard/protocol/client';
+import { useEngineConnection } from '../../engine/useEngine.ts';
+import { tildify } from '../../lib/format.ts';
+import { useHomeFolder } from '../../state/homeStore.ts';
+import { editCompanion } from '../../state/companionsStore.ts';
+import { linksOf } from '../../state/orchestrator.ts';
+import { useOrchestrators } from '../../state/orchestratorStore.ts';
+import { useOverlay } from '../../state/overlayStore.ts';
+import { useRemote } from '../../state/remoteStore.ts';
+import { toast } from '../../state/toastStore.ts';
+import { useLinkedPeer } from '../orchestrator/AgentLinks.tsx';
+import type { CommandRun } from '../transcript/commandRuns.ts';
+import type { DisplayItem } from '../transcript/displayItems.ts';
+import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
+import { useSharedTabs } from '../transcript/useSharedTabs.ts';
+import { Button } from '../ui/Button.tsx';
+import { Notice } from '../ui/Notice.tsx';
+import { SectionHeader } from '../ui/SectionHeader.tsx';
+import { useScrollEdge } from '../ui/useScrollEdge.ts';
+import { accessLimit, folderDetail, siteDetail, siteRows, siteText, usingNow, type UsingKind } from './accessModel.ts';
+
+const USING_ICON: Record<UsingKind, ReactNode> = {
+  command: <SquareTerminal size={14} aria-hidden />,
+  file: <Folder size={14} aria-hidden />,
+  web: <Globe size={14} aria-hidden />,
+  tool: <Plug size={14} aria-hidden />,
+  agent: <Bot size={14} aria-hidden />,
+};
+const USING_STATE = { running: null, waiting: 'Waits for your answer', background: 'In the background' } as const;
+
+const REACH: Record<NamedCompanion['reach'], string> = { projects: 'Its projects only', folders: 'Its projects and the folders you picked', anywhere: 'Anywhere on this computer' };
+
+function Section({ title, action, children, hook }: { title: string; action?: ReactNode; children: ReactNode; hook: string }) {
+  return (
+    <section className="grid gap-0.5" aria-label={title} data-access-section={hook}>
+      <SectionHeader as="h3" level={3} action={action}>
+        {title}
+      </SectionHeader>
+      {children}
+    </section>
+  );
+}
+
+function Row({ icon, title, detail, mono = false, action, ...rest }: { icon?: ReactNode; title: string; detail?: string | null; /** The title is a path. */ mono?: boolean; action?: ReactNode; [data: `data-${string}`]: string | undefined }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2 py-1 text-ui" {...rest}>
+      {icon && <span className="flex w-4 shrink-0 justify-center text-muted">{icon}</span>}
+      <div className="min-w-0 flex-1">
+        <div className={`truncate text-text select-text ${mono ? 'font-mono' : ''}`} data-tooltip={mono ? title : undefined}>
+          {title}
+        </div>
+        {detail && <div className="truncate text-meta text-muted">{detail}</div>}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+const Quiet = ({ children }: { children: ReactNode }) => <p className="py-1 text-ui text-muted">{children}</p>;
+
+/** A button that takes something back: it says so while it runs, and a failure is a toast. */
+function TakeBack({ label, busyLabel, name, run }: { label: string; busyLabel: string; /** What it takes back, for its accessible name. */ name: string; run(): Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
+  return (
+    <Button
+      size="sm"
+      className="shrink-0"
+      disabled={busy}
+      aria-busy={busy || undefined}
+      aria-label={`${label}: ${name}`}
+      onClick={() => {
+        setBusy(true);
+        void run()
+          .catch((e: Error) => toast(`${label} didn't work: ${e.message}`))
+          .finally(() => mounted.current && setBusy(false));
+      }}
+      data-access-take-back={name}
+    >
+      {busy ? busyLabel : label}
+    </Button>
+  );
+}
+
+function LinkRow({ link, otherId, fallback, update }: { link: AgentLinkInfo; otherId: string; fallback: string | null; update(paused: boolean): Promise<unknown> }) {
+  const { title } = useLinkedPeer(link, otherId, fallback);
+  const way = link.direction === 'both' ? 'They can message each other' : (link.direction === 'out') === (link.sessionId !== otherId) ? 'This session can message it' : 'It can message this session';
+  return (
+    <Row
+      title={title}
+      detail={link.paused ? 'Paused: neither can message the other' : way}
+      action={<TakeBack key={String(link.paused)} label={link.paused ? 'Resume' : 'Pause'} busyLabel={link.paused ? 'Resuming…' : 'Pausing…'} name={title} run={() => update(!link.paused)} />}
+      data-access-link={String(link.id)}
+    />
+  );
+}
+
+interface AccessPanelProps {
+  sessionId: string;
+  cwd: string | null;
+  items: readonly DisplayItem[];
+  /** The agent is in a turn, here or in another window. */
+  working: boolean;
+  permissions: readonly PermissionRequest[];
+  commands: readonly CommandRun[];
+  /** Who runs the session ("Claude", "Codex"). */
+  agent: string;
+  /** Its permission mode, while it runs here. */
+  mode: PermissionMode | null;
+  /** The session runs in this app: its MCP servers have a state. */
+  runsHere: boolean;
+  /** The companion whose own chat this is. */
+  companion: NamedCompanion | null;
+  width: number;
+  full: boolean;
+  onFull(full: boolean): void;
+  onWidth(width: number): void;
+  onClose(): void;
+}
+
+/**
+ * What the session's agent uses at this moment, and what it can reach: folders, web sites, tabs you shared, MCP
+ * servers, linked sessions, and who on another computer watches its page. What Seshboard can take back has a button.
+ */
+export function AccessPanel({ sessionId, cwd, items, working, permissions, commands, agent, mode, runsHere, companion, width, full, onFull, onWidth, onClose }: AccessPanelProps) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const home = useHomeFolder();
+  const [access, setAccess] = useState<SessionAccess | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [servers, setServers] = useState<McpServerInfo[] | null>(null);
+  const { tabs, stopSharing } = useSharedTabs(sessionId);
+  const allLinks = useOrchestrators((s) => s.links);
+  const links = useMemo(() => linksOf(allLinks, sessionId), [allLinks, sessionId]);
+  const watching = useRemote((s) => s.status?.watching);
+  const watchers = (watching ?? []).filter((w) => w.sessionId === sessionId);
+  const scroller = useRef<HTMLDivElement>(null);
+  const edge = useScrollEdge(scroller);
+
+  // Read again when something changed, and when a turn starts or ends: the settings files have no event of their own.
+  useEffect(() => {
+    if (!client || !cwd) return;
+    let current = true;
+    const read = () =>
+      void client.call('session.access', { sessionId, cwd }).then(
+        (next) => current && (setAccess(next), setError(null)),
+        (e: Error) => current && setError(e.message),
+      );
+    read();
+    const off = client.on('session.accessChanged', (event) => (event.sessionId === null || event.sessionId === sessionId) && read());
+    return () => {
+      current = false;
+      off();
+    };
+  }, [client, sessionId, cwd, working]);
+  // Only from the running session: asking for a folder's would start Claude Code just to look.
+  useEffect(() => {
+    setServers(null);
+    if (!client || !cwd || !runsHere) return;
+    let current = true;
+    client.call('session.capabilities', { sessionId, cwd }).then(
+      (caps) => current && setServers(caps.mcp.filter((s) => s.status === 'connected')),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, sessionId, cwd, runsHere, working]);
+
+  const waiting = useMemo(() => new Set(permissions.flatMap((p) => (p.toolUseId ? [p.toolUseId] : []))), [permissions]);
+  const using = useMemo(() => usingNow(items, { working, waiting, commands, cwd }), [items, working, waiting, commands, cwd]);
+  const limit = accessLimit({ agent, mode, sandbox: access?.sandbox ?? null });
+  const path = (value: string) => tildify(value, home);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role=menu], [role=dialog], [role=alertdialog]')) return;
+    event.preventDefault();
+    onClose();
+  };
+
+  return (
+    <aside aria-label="Access" tabIndex={-1} onKeyDown={onKeyDown} className={sidePanelClass(full)} style={full ? undefined : { width }} data-access-panel>
+      {!full && <PanelResizeEdge width={width} onWidth={onWidth} label="Access panel width" />}
+      <header className="edge-b @container/toolbar flex shrink-0 items-start gap-2 px-3 pt-2.5 pb-2" data-scrolled={!edge.atTop || undefined}>
+        <KeyRound size={16} aria-hidden className="mt-0.5 shrink-0 text-accent-ink" />
+        <div className="grid min-w-0 flex-1">
+          <h2 className="truncate text-ui font-semibold text-text">Access</h2>
+          <span className="text-meta text-muted">What {agent} uses now, and what it can reach.</span>
+        </div>
+        <PanelSize full={full} onChange={onFull} />
+        <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label="Close access" onClick={onClose} data-access-close />
+      </header>
+      <div ref={scroller} className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-3 pt-1 pb-3">
+        <Section title="Using now" hook="now">
+          {using.length === 0 ? (
+            <Quiet>Nothing right now.</Quiet>
+          ) : (
+            using.map((row) => <Row key={row.key} icon={USING_ICON[row.kind]} title={row.label} detail={[USING_STATE[row.state], row.detail].filter(Boolean).join(' · ') || null} data-access-using={row.state} />)
+          )}
+        </Section>
+        <Notice tone={limit.level === 'caution' ? 'caution' : 'neutral'} role="note" data-access-limit={limit.level}>
+          {limit.text}
+        </Notice>
+        {error && <Notice tone="error">{`Couldn't read what it can reach: ${error}`}</Notice>}
+        <Section title="Folders" hook="folders">
+          {cwd ? <Row title={path(cwd)} mono detail="Its own folder" data-access-folder={cwd} /> : <Quiet>The folder for this session is unknown.</Quiet>}
+          {companion ? (
+            <Row
+              title={REACH[companion.reach]}
+              detail="Its reach, in Settings › Companions"
+              action={
+                <Button size="sm" className="shrink-0" onClick={() => editCompanion(companion.id)} data-access-reach>
+                  Change…
+                </Button>
+              }
+            />
+          ) : (
+            access?.folders?.map((folder) => <Row key={folder.path} title={path(folder.path)} mono detail={folderDetail(folder)} data-access-folder={folder.path} />)
+          )}
+          {access && access.folders === null && <Quiet>{`${agent} keeps its own list of other folders. Seshboard can't read it.`}</Quiet>}
+        </Section>
+        <Section title="Sites in the browser" hook="sites">
+          {access && !access.browser && <Quiet>The browser is off for agents.</Quiet>}
+          {access?.browser && <Row title="Pages on this computer" detail="Always. Any other site asks you first." />}
+          {access?.browser &&
+            siteRows(access.sites).map((row) => (
+              <Row
+                key={`${row.from}:${row.site}`}
+                title={siteText(row.site)}
+                detail={siteDetail(row)}
+                action={
+                  client && (
+                    <TakeBack label="Take back" busyLabel="Taking back…" name={siteText(row.site)} run={() => Promise.all(row.entries.map((site) => client.call('session.access.removeSite', { sessionId, site })))} />
+                  )
+                }
+                data-access-site={row.site}
+              />
+            ))}
+        </Section>
+        {tabs.length > 0 && (
+          <Section title="Tabs you shared" hook="tabs" action={<TakeBack label={tabs.length === 1 ? 'Stop sharing' : 'Stop sharing all'} busyLabel="Stopping…" name="tabs you shared" run={stopSharing} />}>
+            {tabs.map((tab, i) => (
+              <Row key={`${tab.origin}:${i}`} title={siteText(tab.origin)} detail={tab.mode === 'control' ? 'Full control' : 'Read only'} />
+            ))}
+          </Section>
+        )}
+        <Section
+          title="MCP servers"
+          hook="servers"
+          action={
+            <Button size="sm" disabled={!cwd} onClick={() => useOverlay.getState().show('tools')} data-access-tools>
+              Tools…
+            </Button>
+          }
+        >
+          {!runsHere ? (
+            <Quiet>They start with the session.</Quiet>
+          ) : servers === null ? (
+            <Quiet>Reading…</Quiet>
+          ) : servers.length === 0 ? (
+            <Quiet>None connected.</Quiet>
+          ) : (
+            servers.map((server) => <Row key={server.name} title={server.name} detail={`${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'}`} data-access-server={server.name} />)
+          )}
+        </Section>
+        {links.length > 0 && (
+          <Section title="Linked sessions" hook="links">
+            {links.map(({ link, otherId, otherTitle }) => (
+              <LinkRow key={link.id} link={link} otherId={otherId} fallback={otherTitle} update={(paused) => client?.call('agentLinks.update', { id: link.id, paused }) ?? Promise.reject(new Error('Not connected'))} />
+            ))}
+          </Section>
+        )}
+        {watchers.length > 0 && (
+          <Section title="Other computers" hook="watchers">
+            {watchers.map((w) => (
+              <Row key={w.name} title={w.name} detail={w.control ? "Uses the agent's page now" : "Sees the agent's page now"} />
+            ))}
+          </Section>
+        )}
+      </div>
+    </aside>
+  );
+}

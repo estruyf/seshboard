@@ -231,6 +231,7 @@ import { PreviewOpenerContext, type OpenPreview } from '../filePreview/previewOp
 import { useFilePreview } from '../../state/filePreviewStore.ts';
 import { agentsToggleStep } from '../../state/agentsPanel.ts';
 import { CommandsPanel } from '../commands/CommandsPanel.tsx';
+import { AccessPanel } from '../access/AccessPanel.tsx';
 import { NotePanel } from '../notes/NotePanel.tsx';
 import { AskPanel } from '../ask/AskPanel.tsx';
 import { ProviderMark } from '../providers/ProviderMark.tsx';
@@ -258,6 +259,7 @@ import { RAIL_ICONS } from './railIcons.tsx';
 import { askAbout, closeAsk, loadAskThreads, newAskThread, openAsk, pickAskThread, retryAsk, toggleAskPanel, useSessionAsk } from '../../state/askStore.ts';
 import { closeAgents, openAgents, pickAgent, toggleAgentsPanel, useSessionAgents } from '../../state/agentsPanelStore.ts';
 import { closeCommands, openCommands, pickCommand, toggleCommandsPanel, useSessionCommands } from '../../state/commandsPanelStore.ts';
+import { closeAccess, toggleAccessPanel, useAccessPanel } from '../../state/accessPanelStore.ts';
 import { closeNote, toggleNotePanel, useNotePanel } from '../../state/notePanelStore.ts';
 import { closeChanges, toggleChangesPanel, useSessionChanges } from '../../state/changesPanelStore.ts';
 import { toggleTerminalPanel, useRightPanel, useRightTab, useShownTab, useSidePanelFull } from '../../state/rightPanelStore.ts';
@@ -765,6 +767,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // And your note on the session, in full: the header and the sidebar row cut it short.
   const note = summary?.note ?? null;
   const showNote = useNotePanel((s) => s.open.has(sessionId));
+  // And Access: what the agent uses now and what it can reach.
+  const showAccess = useAccessPanel((s) => s.open.has(sessionId));
   // And Files: the project's tree, a viewer for its files (where a file link in the session opens) and Search in files.
   const filesState = useSessionFiles(sessionId);
   const showFiles = filesState.open && (filesPlace !== null || cwd !== null);
@@ -837,7 +841,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     return [...hereCanvases.map((c) => shown.get(c.id) ?? c), ...elsewhere.filter((c) => !hereCanvases.some((h) => h.id === c.id))];
   }, [hereCanvases, elsewhere]);
   const openCanvases = useMemo(() => openCanvasIds.filter((id) => canvases.some((c) => c.id === id)), [openCanvasIds, canvases]);
-  const right = rightPanel({ changes: showChanges, ask: ask.open, agents: showAgents, commands: showCommands, note: showNote, files: showFiles, web: showWeb, terminal: terminalOnRight }, rightTab, modPanes.map((p) => p.id), openCanvases);
+  const right = rightPanel({ changes: showChanges, ask: ask.open, agents: showAgents, commands: showCommands, note: showNote, access: showAccess, files: showFiles, web: showWeb, terminal: terminalOnRight }, rightTab, modPanes.map((p) => p.id), openCanvases);
   const modPaneFront = paneOfTab(right.tab);
   const frontPane = modPaneFront === null ? null : (modPanes.find((p) => p.id === modPaneFront) ?? null);
   const canvasFront = canvasOfTab(right.tab);
@@ -867,7 +871,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // Full for the panels without a Full of their own: the empty panel, Ask, Agents, Commands, Note, mods' panes and canvases.
   const sharedFull = useSidePanelFull(sessionId);
   const setSharedFull = useCallback((full: boolean) => useRightPanel.getState().setFull(sessionId, full), [sessionId]);
-  const sharedFullShows = sharedFull && !whyRequest && !terminalMaximized && (showLauncher || frontPane !== null || frontCanvas !== null || right.tab === 'ask' || right.tab === 'agents' || right.tab === 'commands' || right.tab === 'note');
+  const sharedFullShows = sharedFull && !whyRequest && !terminalMaximized && (showLauncher || frontPane !== null || frontCanvas !== null || right.tab === 'ask' || right.tab === 'agents' || right.tab === 'commands' || right.tab === 'note' || right.tab === 'access');
   // Once a tool opens on the side, the empty panel is done: closing that tool closes the side, as before.
   useEffect(() => {
     if (launcherRequested && (right.open.length > 0 || whyRequest !== null)) closePanelLauncher(sessionId);
@@ -875,11 +879,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // A session view can be narrower than a panel and a usable conversation together: then the panel opens over the
   // conversation as a sheet, and the rail (or the panel's ×) brings the conversation back.
   const narrowPanel = !canvasParked && (right.open.length > 0 || whyRequest !== null || showLauncher) && !terminalMaximized && bodyWidth !== null && (bodyWidth < NARROW_PANEL || (itsCanvasOpen && !room.canvas));
-  const toggleChangesHere = () => toggleChangesPanel(sessionId, ask.open || showAgents || showCommands || showNote || showFiles || showWeb || terminalOnRight || panesOpen);
-  const toggleAskHere = () => toggleAskPanel(client, sessionId, showChanges || showAgents || showCommands || showNote || showFiles || showWeb || terminalOnRight || panesOpen);
-  const toggleAgentsHere = () => toggleAgentsPanel(sessionId, showChanges || ask.open || showCommands || showNote || showFiles || showWeb || terminalOnRight || panesOpen);
-  const toggleCommandsHere = () => toggleCommandsPanel(sessionId, showChanges || ask.open || showAgents || showNote || showFiles || showWeb || terminalOnRight || panesOpen);
-  const toggleNoteHere = () => toggleNotePanel(sessionId, showChanges || ask.open || showAgents || showCommands || showFiles || showWeb || terminalOnRight || panesOpen);
+  const toggleChangesHere = () => toggleChangesPanel(sessionId, ask.open || showAgents || showCommands || showNote || showAccess || showFiles || showWeb || terminalOnRight || panesOpen);
+  const toggleAskHere = () => toggleAskPanel(client, sessionId, showChanges || showAgents || showCommands || showNote || showAccess || showFiles || showWeb || terminalOnRight || panesOpen);
+  const toggleAgentsHere = () => toggleAgentsPanel(sessionId, showChanges || ask.open || showCommands || showNote || showAccess || showFiles || showWeb || terminalOnRight || panesOpen);
+  const toggleCommandsHere = () => toggleCommandsPanel(sessionId, showChanges || ask.open || showAgents || showNote || showAccess || showFiles || showWeb || terminalOnRight || panesOpen);
+  const toggleNoteHere = () => toggleNotePanel(sessionId, showChanges || ask.open || showAgents || showCommands || showAccess || showFiles || showWeb || terminalOnRight || panesOpen);
+  const toggleAccessHere = () => toggleAccessPanel(sessionId, showChanges || ask.open || showAgents || showCommands || showNote || showFiles || showWeb || terminalOnRight || panesOpen);
   // The Web button, ⌘⇧B and the palette: opened, it starts on the newest server running in the session.
   const toggleWebHere = () => toggleWebPanel(sessionId, right.open.some((tab) => tab !== 'web'), serverOffers[0]?.url ?? null);
   const browserPreview = usePreferences((s) => s.prefs.browserEnabled);
@@ -2255,6 +2260,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         else if (id === 'agents') toggleAgentsHere();
         else if (id === 'commands') toggleCommandsHere();
         else if (id === 'note') toggleNoteHere();
+        else if (id === 'access') toggleAccessHere();
         else if (id === 'files') toggleFilesHere();
         else if (id === 'web') toggleWebHere();
         else toggleTerminalPanel(sessionId);
@@ -2300,6 +2306,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     ask: canAsk || ask.open,
     agents: agents.length + workflows.length > 0 || agentsState.open,
     commands: backgroundCommands.length > 0 || commandsState.open,
+    access: true,
     note: note !== null || showNote,
     mods: modPanes.map((p) => p.id),
     canvases: railCanvases(canvases, openCanvases, railHiddenCanvases, railProject),
@@ -3557,6 +3564,25 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           />
         )}
         {!whyRequest && right.tab === 'note' && !terminalMaximized && <NotePanel sessionId={sessionId} note={note} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} onClose={() => closeNote(sessionId)} />}
+        {!whyRequest && right.tab === 'access' && !terminalMaximized && (
+          <AccessPanel
+            sessionId={sessionId}
+            cwd={cwd}
+            items={items}
+            working={working}
+            permissions={permissions}
+            commands={backgroundCommands}
+            agent={agentName}
+            mode={activeHost?.permissionMode ?? null}
+            runsHere={activeHost !== null}
+            companion={chatCompanion}
+            width={panelWidth}
+            onWidth={setRightWidth}
+            full={sharedFull}
+            onFull={setSharedFull}
+            onClose={() => closeAccess(sessionId)}
+          />
+        )}
         {!whyRequest && right.tab === 'files' && showFiles && !terminalMaximized && (
           <PreviewOpenerContext.Provider value={openPreviewHere}>
             <FilesPanel

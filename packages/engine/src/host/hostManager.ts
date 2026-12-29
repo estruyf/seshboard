@@ -224,6 +224,8 @@ export interface HostManagerDeps {
    * it to the companion's folders. False when it couldn't, and the call is then allowed this once only.
    */
   allowFolder?: (sessionId: string, folder: string) => boolean;
+  /** You allowed something for longer than one call on a session's card. */
+  onAccess?: (sessionId: string) => void;
   /** Who asks on a session's own cards when it is not "Claude Code": a companion's own chat asks as the companion ("Nova"). */
   askerFor?: (sessionId: string) => string | null;
   /** The project's own plan mode instructions for a session in `cwd`; null for none. Read when a process starts. */
@@ -795,6 +797,12 @@ export class HostManager {
     if (host) this.deps.onInfo(this.withPick(host.info));
   }
 
+  /** What you allowed for this session only, while it runs here. */
+  grantedTo(sessionId: string): readonly PermissionUpdate[] {
+    const host = this.hosts.get(sessionId);
+    return host?.active ? host.granted : [];
+  }
+
   /** What Auto picked for a session (null: it didn't), also when it isn't running. */
   autoPick(sessionId: string): AutoPick | null {
     // A host without a proper id must not break the whole list.
@@ -899,6 +907,10 @@ export class HostManager {
       this.settle(requestId, result);
       // "Always" can switch the mode too (Accept edits for this session), which the other waiting prompts miss.
       const mode = result.updatedPermissions?.findLast((u) => u.type === 'setMode');
+      const granted = result.updatedPermissions?.filter((u) => u.destination === 'session' && (u.type === 'addRules' || u.type === 'addDirectories')) ?? [];
+      if (granted.length) this.hosts.get(pending.request.sessionId)?.granted.push(...granted);
+      // Settings files changed too, when it is kept for longer than the session.
+      if (result.updatedPermissions?.length) this.deps.onAccess?.(pending.request.sessionId);
       if (mode?.type === 'setMode') this.recheckPending(pending.request.sessionId, mode.mode);
     } else {
       this.settle(requestId, { behavior: 'deny', message: decision.message ?? 'The user declined this action.', interrupt: decision.interrupt ?? false });

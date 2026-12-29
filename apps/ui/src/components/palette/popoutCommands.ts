@@ -183,6 +183,7 @@ const PLANS: Record<string, Plan> = {
   'show-side-panel': 'here',
   'toggle-agents': 'here',
   'toggle-commands': 'here',
+  'toggle-access': 'here',
   'open-web-preview': 'here',
   'reload-web-preview': 'here',
   'open-session-browser': 'here',

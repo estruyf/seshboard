@@ -17,6 +17,7 @@ import { startQueued, useLater } from '../../state/laterStore.ts';
 import { useReadMode } from '../../state/readModeStore.ts';
 import { useOverlay } from '../../state/overlayStore.ts';
 import { isAskOpen } from '../../state/askStore.ts';
+import { toggleAccessPanel } from '../../state/accessPanelStore.ts';
 import { isAgentsOpen, toggleAgentsPanel } from '../../state/agentsPanelStore.ts';
 import { isCommandsOpen, toggleCommandsPanel } from '../../state/commandsPanelStore.ts';
 import { openPanelLauncher } from '../../state/panelLauncherStore.ts';
@@ -73,6 +74,7 @@ import { addDoNotDisturb, setDoNotDisturb } from '../notifications/doNotDisturb.
 import { syncStep } from '../git/gitPlan.ts';
 import { manage } from '../sidebar/ProjectMenu.tsx';
 import { goInHistory } from '../../state/navHistoryStore.ts';
+import { panelsOf } from '../../state/navPanels.ts';
 import { useNavRailMenu } from '../../state/navRailStore.ts';
 import { archiveSessions } from '../drafts/ArchiveDraftDialog.tsx';
 import { archiveOpenSession } from '../sidebar/StopAndArchive.tsx';
@@ -298,6 +300,10 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     toggleAgents: () => {
       const id = useSessions.getState().selectedId;
       if (id) toggleAgentsPanel(id, isChangesOpen(id) || isAskOpen(id) || isCommandsOpen(id));
+    },
+    toggleAccess: () => {
+      const id = useSessions.getState().selectedId;
+      if (id) toggleAccessPanel(id, panelsOf(id).open.some((tab) => tab !== 'access'));
     },
     toggleCommands: () => {
       const id = useSessions.getState().selectedId;

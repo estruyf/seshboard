@@ -26,14 +26,20 @@ export function AgentLinkChips({ sessionId }: { sessionId: string }) {
   return links.map(({ link, otherId, otherTitle }) => <AgentLinkChip key={link.id} link={link} otherId={otherId} fallback={otherTitle} />);
 }
 
-function AgentLinkChip({ link, otherId, fallback }: { link: AgentLinkInfo; otherId: string; fallback: string | null }) {
+/** The other session of a link: its title with its computer's name, and what opens it (null when it isn't in the list). */
+export function useLinkedPeer(link: AgentLinkInfo, otherId: string, fallback: string | null): { title: string; open: (() => void) | null } {
   // A peer on a paired computer: its title from that computer's list, and the computer's name after it.
   const remote = parseRemoteRowId(otherId);
   const local = useSessions((s) => s.sessions.get(otherId)?.title);
   const there = useComputers((s) => (remote ? s.lists.get(remote.computerId)?.sessions.find((x) => x.id === remote.sessionId)?.title : undefined));
   const computer = useComputers((s) => (remote ? s.status?.computers.find((c) => c.id === remote.computerId)?.name : undefined)) ?? (link.peerDeviceId ? 'another computer' : null);
   const title = `${local ?? there ?? fallback ?? 'a session'}${computer ? ` on ${computer}` : ''}`;
-  const open = () => (remote ? useComputers.getState().openSession(remote) : useSessions.getState().select(otherId));
+  const open = remote ? () => useComputers.getState().openSession(remote) : local === undefined ? null : () => useSessions.getState().select(otherId);
+  return { title, open };
+}
+
+function AgentLinkChip({ link, otherId, fallback }: { link: AgentLinkInfo; otherId: string; fallback: string | null }) {
+  const { title, open } = useLinkedPeer(link, otherId, fallback);
   const oneWay = link.direction === 'both' ? '' : link.direction === 'out' ? ' (it can’t message this one back)' : ' (this one can’t message it)';
   const menu = useMenu();
   const ref = useRef<HTMLButtonElement>(null);
@@ -66,7 +72,7 @@ function AgentLinkChip({ link, otherId, fallback }: { link: AgentLinkInfo; other
           anchor={ref}
           onClose={menu.close}
           entries={[
-            { label: 'Open', icon: <SquareArrowOutUpRight size={13} />, disabled: !remote && local === undefined, onSelect: open, data: { 'data-agent-link-open': true } },
+            { label: 'Open', icon: <SquareArrowOutUpRight size={13} />, disabled: !open, onSelect: () => open?.(), data: { 'data-agent-link-open': true } },
             link.paused
               ? { label: 'Resume', icon: <Play size={12} />, disabled: !client, onSelect: () => act('resume the link', () => client?.call('agentLinks.update', { id: link.id, paused: false })), data: { 'data-agent-link-pause': true } }
               : { label: 'Pause', icon: <Pause size={12} />, disabled: !client, onSelect: () => act('pause the link', () => client?.call('agentLinks.update', { id: link.id, paused: true })), data: { 'data-agent-link-pause': true } },

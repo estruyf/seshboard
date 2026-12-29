@@ -5,6 +5,10 @@ const ALL: RailAvailable = { changes: true, terminal: true, web: true, files: tr
 const short = (entries: RailEntry[]) => entries.map((e) => (e.kind === 'divider' ? '|' : e.id)).join(' ');
 
 describe('railEntries', () => {
+  it('puts Access after Commands and before the note, for a session on this computer', () => {
+    expect(short(railEntries({ ...ALL, access: true, note: true, mods: [] }))).toBe('files changes terminal web | ask agents commands access note');
+  });
+
   it('lists every tool in its group, with a divider between groups', () => {
     expect(short(railEntries(ALL))).toBe('files changes terminal web | ask agents commands | mod:notes');
   });
