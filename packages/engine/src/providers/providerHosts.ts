@@ -261,7 +261,9 @@ export class ProviderHosts {
     const unsent = this.undelivered.get(params.sessionId);
     if (!running?.inTurn) this.undelivered.set(params.sessionId, { text: params.text, attachments: params.attachments });
     if (running && !running.inTurn && !running.adapter.driver?.keepsSystemText && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
-    const [host] = await Promise.all([this.hostFor(params.sessionId), this.warm(params.text)]);
+    const [found] = await Promise.all([this.hostFor(params.sessionId), this.warm(params.text)]);
+    // It moved to another folder meanwhile: the message goes to the session that starts there.
+    const host = this.current(found) ? found : ((await this.starting.get(params.sessionId)) ?? found);
     const mode = params.mode ?? 'queue';
     const agentSteer = params.agent === true && mode === 'steer';
     const message: StoredUpNext = { id: randomUUID(), text: params.text, attachments: params.attachments, createdAt: Date.now() };
@@ -289,6 +291,10 @@ export class ProviderHosts {
       if (!agentSteer || !steers) throw error;
       // Nobody is there to send it again. After a timeout the provider may have it already: twice is better than never.
       this.deps.log('warn', `A steer for ${params.sessionId} waits in Up next: ${(error as Error).message}`);
+      if (!this.current(host)) {
+        this.keep(params.sessionId, message);
+        return { sessionId: params.sessionId, messageUuid: message.id, queued: true };
+      }
       host.queue.push(message);
       this.queueChanged(host);
       // You pressed Stop meanwhile and the turn is over: it waits for you, as what was in Up next then.
@@ -892,6 +898,8 @@ export class ProviderHosts {
 
   /** Hands a message to the provider (`steer`: into the turn under way). */
   private async deliver(host: Host, text: string, attachments: readonly ImageAttachment[], steer = false): Promise<string> {
+    // Closed while the message was made ready: it must not show as running again.
+    if (!this.current(host)) throw new RpcError('NOT_RUNNING', 'This session was closed');
     if (!steer) {
       host.inTurn = true;
       host.stopping = false;
@@ -904,7 +912,7 @@ export class ProviderHosts {
       return sent;
     } catch (error) {
       // A steer that failed says nothing about the turn under way: it goes on, and the sender hears why.
-      if (!steer) {
+      if (!steer && this.current(host)) {
         host.inTurn = false;
         // `unsent` shows Try again: the message never reached the provider.
         this.update(host, { state: 'error', error: (error as Error).message, unsent: 1 });
@@ -940,10 +948,34 @@ export class ProviderHosts {
 
   /** Sends the first message of Up next, when there is one and nothing holds it. */
   private async next(host: Host): Promise<void> {
-    if (host.inTurn || host.info.queueHold || !host.queue.length || !host.session || this.deps.limits?.of(host.info.profileId)) return;
+    if (!this.current(host) || host.inTurn || host.info.queueHold || !host.queue.length || !host.session || this.deps.limits?.of(host.info.profileId)) return;
     const message = host.queue.shift()!;
     this.queueChanged(host);
-    await this.deliver(host, message.text, message.attachments).catch((error: Error) => this.deps.log('warn', `Up next for ${host.info.sessionId}: ${error.message}`));
+    await this.deliver(host, message.text, message.attachments).catch((error: Error) => {
+      this.deps.log('warn', `Up next for ${host.info.sessionId}: ${error.message}`);
+      if (!this.current(host)) this.keep(host.info.sessionId, message, true);
+    });
+  }
+
+  /** Whether the session still runs with this host: a message can fail after it was closed, or opened again. */
+  private current(host: Host): boolean {
+    return this.hosts.get(host.info.sessionId) === host;
+  }
+
+  /** Puts a message that failed after its session closed back in Up next (`first`: at its head), where the session is now. */
+  private keep(sessionId: string, message: StoredUpNext, first = false): void {
+    const now = this.hosts.get(sessionId);
+    const queue = now?.session ? now.queue : [...(this.deps.upNext?.list(sessionId) ?? [])];
+    if (first) queue.unshift(message);
+    else queue.push(message);
+    if (now?.session) {
+      this.queueChanged(now);
+      void this.next(now);
+    } else {
+      // Closed, or still opening: it is read from here then.
+      this.deps.upNext?.save(sessionId, queue);
+      this.deps.onUpNext?.(sessionId, queue.map(summarise));
+    }
   }
 
   private queueChanged(host: Host): void {

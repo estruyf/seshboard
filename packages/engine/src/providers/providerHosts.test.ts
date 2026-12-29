@@ -725,6 +725,136 @@ describe('ProviderHosts Up next', () => {
     expect(calls).not.toContain('send:report');
   });
 
+  describe('with a message that fails after its session closed', () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    /** A running session whose next message fails when told to. */
+    const running = async () => {
+      const all = setup();
+      await all.hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+      const { send: takes } = all.session;
+      let refuse = (_: Error) => {};
+      const refuseNext = () => (all.session.send = () => new Promise((_, reject) => (refuse = reject)));
+      return { ...all, refuseNext, takeAgain: () => (all.session.send = takes), refuse: () => refuse(new Error('was closed')) };
+    };
+    const agent = (hosts: ProviderHosts, text: string) => hosts.send({ sessionId: ID, text, attachments: [], mode: 'steer', agent: true });
+
+    it('leaves the session closed, and says why to you', async () => {
+      const { hosts, last, turn, refuseNext, refuse } = await running();
+      turn.start();
+      turn.end();
+      refuseNext();
+      const sent = send(hosts, 'mine').catch((error: Error) => error.message);
+      await tick();
+      await hosts.close(ID);
+      refuse();
+      expect(await sent).toContain('was closed');
+      expect(last()).toMatchObject({ state: 'closed', error: null });
+      expect(last().unsent).toBeUndefined();
+    });
+
+    it('keeps an agent’s steer in Up next', async () => {
+      const { hosts, last, saved, turn, refuseNext, refuse } = await running();
+      turn.start();
+      refuseNext();
+      const sent = agent(hosts, 'report');
+      await tick();
+      await hosts.close(ID);
+      refuse();
+      expect((await sent).queued).toBe(true);
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['report']);
+      expect(last().state).toBe('closed');
+    });
+
+    it('puts what Up next was sending back at its head', async () => {
+      const lists: string[][] = [];
+      const { hosts, last, saved, turn, refuseNext, refuse } = await running();
+      (hosts as unknown as { deps: ProviderHostsDeps }).deps.onUpNext = (_id, queue) => lists.push(queue.map((q) => q.text));
+      turn.start();
+      await send(hosts, 'a');
+      await send(hosts, 'b');
+      refuseNext();
+      turn.end();
+      await tick();
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['b']);
+      await hosts.close(ID);
+      refuse();
+      await vi.waitFor(() => expect(saved.get(ID)!.map((q) => q.text)).toEqual(['a', 'b']));
+      expect(lists.at(-1)).toEqual(['a', 'b']);
+      expect(last().state).toBe('closed');
+    });
+
+    it('gives it to the session that was opened again, and leaves that one as it is', async () => {
+      const { hosts, calls, last, saved, turn, refuseNext, takeAgain, refuse } = await running();
+      turn.start();
+      refuseNext();
+      const sent = agent(hosts, 'report');
+      await tick();
+      await hosts.close(ID);
+      takeAgain();
+      await send(hosts, 'again');
+      expect(calls.at(-1)).toBe('send:again');
+      refuse();
+      expect((await sent).queued).toBe(true);
+      expect(last()).toMatchObject({ state: 'running', queue: [{ text: 'report' }] });
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['report']);
+      turn.end();
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:report'));
+    });
+
+    it('sends it at once when the session that was opened again is idle', async () => {
+      const { hosts, calls, turn, refuseNext, takeAgain, refuse } = await running();
+      turn.start();
+      refuseNext();
+      const sent = agent(hosts, 'report');
+      await tick();
+      await hosts.close(ID);
+      takeAgain();
+      await send(hosts, 'again');
+      turn.end();
+      refuse();
+      await sent;
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:report'));
+    });
+
+    it('keeps one of each in Up next when the old turn ends after the session was opened again', async () => {
+      const { hosts, saved, events, turn } = await running();
+      turn.start();
+      await send(hosts, 'waits');
+      const old = events();
+      await hosts.close(ID);
+      await send(hosts, 'again');
+      old.state('idle');
+      await tick();
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['waits']);
+    });
+
+    it('sends nothing to a session closed while the message was made ready', async () => {
+      let ready = () => {};
+      const { hosts, calls, last, turn } = setup([], { links: { warm: (text: string) => (text === 'late' ? new Promise<void>((resolve) => (ready = resolve)) : Promise.resolve()), expand: (_id: string, text: string) => text } as never });
+      await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+      turn.start();
+      turn.end();
+      const sent = send(hosts, 'late').catch((error: Error) => error.message);
+      await tick();
+      await hosts.close(ID);
+      ready();
+      expect(await sent).toContain('was closed');
+      expect(calls).not.toContain('send:late');
+      expect(last().state).toBe('closed');
+    });
+
+    it('starts nothing from Up next when the turn ends while the session closes', async () => {
+      const { hosts, session, calls, saved, turn } = await running();
+      turn.start();
+      await send(hosts, 'waits');
+      session.close = async () => turn.end();
+      await hosts.close(ID);
+      await tick();
+      expect(calls).not.toContain('send:waits');
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['waits']);
+    });
+  });
+
   it('sends an agent’s steer that Send now went past after it, without holding it', async () => {
     const { hosts, session, calls, last, turn } = setup();
     await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
