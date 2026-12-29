@@ -70,6 +70,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A prompt you queue from the command palette keeps its model.** With another provider, **Add to queue** and **Schedule a session** could save the prompt before the list of models was there. It then started on the provider's default model. Both commands now show once the provider is ready, as the buttons in New session do.
 - **Save as project default keeps the project's other settings.** In New session, it removed the project's allowed browser sites, so agents asked for each site again. It also removed the project's fallback model, and a model on **Global default** or an effort on **Global effort**, when you had set no global one. With another provider, it removed the model and effort if you saved before the list of models was there. All of these now stay.
 - **Seshboard no longer freezes for a moment while it checks a git command.** Before a companion, Ask about this session or a read-only pipeline step runs `git status`, `diff`, `log` or `show`, Seshboard checks the repository's git settings. On a busy computer, everything waited for that. The check now runs beside the rest, and a busy computer is much less likely to make it refuse the command.
 - **A page keeps its size when you go to another session.** A page in a session's browser shrank to 800x600 when it was out of sight, so a site could switch to its narrow layout while the agent worked in it. It now stays as large as it was in the panel.

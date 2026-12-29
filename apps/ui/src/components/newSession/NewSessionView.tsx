@@ -1031,12 +1031,14 @@ function LocalNewSession() {
 
   // The command palette's commands for this view: what they can do here, and their requests.
   const canQueue = !!cwd && (draftPrompt.trim() !== '' || draftContext.length > 0) && !!client;
+  /** Why the message box and its buttons are off: nothing can start, wait in the queue or be scheduled yet. */
+  const blockedReason = !client ? 'Connecting to the engine…' : missingProfile && !fromSchedule ? `${missingProfile}. Pick a profile` : providerBlocked ? providerBlocked : cloning ? (canClone(cloneJob.plan) || cloneJob.stage === 'running' ? null : (cloneJob.problem ?? (cloneJob.plan ? planLine(cloneJob.plan, null).text : 'Paste a GitHub repository first'))) : !cwd ? 'Choose a folder first' : inspection && !inspection.exists ? (inspection.isFile ? 'That is a file, not a folder' : 'That folder no longer exists') : null;
   const canCatchUp = !!cwd && inspection?.path === cwd && inspection.exists && !!gitStatus?.hasRemote && !!client;
   /** The palette's Update from remote: the git button runs its step. */
   const [catchUpRequest, setCatchUpRequest] = useState(0);
   useEffect(() => {
-    usePaletteBus.setState({ newSessionInfo: { canWorktree, canSaveDefaults: unsaved, canQueue, canCatchUp, root: cwd && !question ? cwd : null } });
-  }, [canWorktree, unsaved, canQueue, canCatchUp, cwd, question]);
+    usePaletteBus.setState({ newSessionInfo: { canWorktree, canSaveDefaults: unsaved, canQueue, queueBlocked: canQueue && blockedReason !== null, canCatchUp, root: cwd && !question ? cwd : null } });
+  }, [canWorktree, unsaved, canQueue, blockedReason, canCatchUp, cwd, question]);
   useEffect(() => () => usePaletteBus.setState({ newSessionInfo: null }), []);
   const paletteRequest = usePaletteBus((s) => s.newSessionRequest);
   const seenRequest = useRef(usePaletteBus.getState().newSessionRequest?.nonce ?? 0);
@@ -2096,7 +2098,7 @@ function LocalNewSession() {
                 </>
               }
               onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
-              disabledReason={!client ? 'Connecting to the engine…' : missingProfile && !fromSchedule ? `${missingProfile}. Pick a profile` : providerBlocked ? providerBlocked : cloning ? (canClone(cloneJob.plan) || cloneJob.stage === 'running' ? null : (cloneJob.problem ?? (cloneJob.plan ? planLine(cloneJob.plan, null).text : 'Paste a GitHub repository first'))) : !cwd ? 'Choose a folder first' : inspection && !inspection.exists ? (inspection.isFile ? 'That is a file, not a folder' : 'That folder no longer exists') : null}
+              disabledReason={blockedReason}
               onSubmit={(text, attachments, requested, parts) => {
                 // Editing a schedule, Enter saves it: nothing starts.
                 if (fromSchedule) return saveOpenSchedule(false);

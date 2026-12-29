@@ -173,7 +173,7 @@ describe('when(): always', () => {
     expect(titleOf(add, ctx)).toBe('Add to queue…');
     add.run!(api, ctx);
     expect(api.openNewSession).toHaveBeenCalled();
-    const inNew = context({ view: 'new-session', newSession: { canWorktree: false, canSaveDefaults: false, canQueue: true, canCatchUp: false } });
+    const inNew = context({ view: 'new-session', newSession: { canWorktree: false, canSaveDefaults: false, canQueue: true, queueBlocked: false, canCatchUp: false } });
     expect(titleOf(add, inNew)).toBe('Add to queue');
     add.run!(api, inNew);
     expect(api.newSessionRequest).toHaveBeenCalledWith('add-to-queue');
@@ -182,6 +182,9 @@ describe('when(): always', () => {
     expect(hintOf(schedule, ctx)).toBe('opens New session');
     schedule.run!(api, inNew);
     expect(api.newSessionRequest).toHaveBeenCalledWith('schedule');
+    // Not while New session's own buttons are off: before the provider's models are there, the prompt would lose its model.
+    const blocked = context({ view: 'new-session', newSession: { ...inNew.newSession!, queueBlocked: true } });
+    expect(visibleCommands(blocked).filter((c) => c.id === 'queue-add' || c.id === 'schedule-add')).toEqual([]);
     expect(visibleCommands(ctx).some((c) => c.id === 'schedules')).toBe(false);
     const withSchedules = context({ schedules: 4 });
     const list = visibleCommands(withSchedules).find((c) => c.id === 'schedules')!;
@@ -494,7 +497,7 @@ describe('when(): git, actions, terminal, panes', () => {
 describe('when(): New session and Settings', () => {
   it('changes New session only when it can', () => {
     expect(groupIds(context({ view: 'new-session' }), 'new-session')).toEqual([]);
-    const info = { canWorktree: true, canSaveDefaults: true, canQueue: true, canCatchUp: false };
+    const info = { canWorktree: true, canSaveDefaults: true, canQueue: true, queueBlocked: false, canCatchUp: false };
     expect(groupIds(context({ view: 'new-session', newSession: info }), 'new-session')).toEqual(['toggle-worktree', 'save-defaults']);
     expect(groupIds(context({ view: 'new-session', newSession: { ...info, canCatchUp: true } }), 'new-session')).toContain('catch-up');
   });
@@ -699,7 +702,7 @@ describe('in a pop-out', () => {
   });
 
   it("leaves out the main window's: the panes, the sidebar, Home, the window's own terminal and what New session answers", () => {
-    const ctx = popout({}, { ...dynamic, split: true, splitDirection: 'row', paneWays: ['left', 'right'], sidebar: 'closed', canGoBack: true, canGoForward: true, newSession: { canWorktree: true, canSaveDefaults: true, canQueue: true, canCatchUp: true }, unsent: 2, queue: { count: 1, readyCount: 1, firstReady: { id: 'q', prompt: 'x' } }, cloneEnabled: true });
+    const ctx = popout({}, { ...dynamic, split: true, splitDirection: 'row', paneWays: ['left', 'right'], sidebar: 'closed', canGoBack: true, canGoForward: true, newSession: { canWorktree: true, canSaveDefaults: true, canQueue: true, queueBlocked: false, canCatchUp: true }, unsent: 2, queue: { count: 1, readyCount: 1, firstReady: { id: 'q', prompt: 'x' } }, cloneEnabled: true });
     const shown = ids(ctx);
     for (const id of ['focus-other-pane', 'focus-pane-left', 'swap-panes', 'stack-panes', 'close-pane', 'close-other-panes']) expect(shown, id).not.toContain(id);
     for (const id of ['toggle-sidebar', 'sidebar-open', 'sidebar-close', 'nav-back', 'nav-forward', 'customize-nav-rail', 'sidebar-compact', 'home', 'open-in-new-window', 'unsent', 'queue-start-next', 'queue-pick', 'manage-projects', 'add-project', 'new-session-clone', 'new-session-worktree', 'toggle-worktree', 'save-defaults', 'catch-up', 'show-only:c1', 'new-session-on:c1', 'import-theme', 'export-settings']) {
