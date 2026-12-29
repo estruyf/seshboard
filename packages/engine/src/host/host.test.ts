@@ -858,6 +858,16 @@ describe('HostManager', () => {
     await until(() => t.permissions.length === 2);
     t.manager.respond(t.permissions[1]!.requestId, { behavior: 'allow', updatedInput: { options: { autoPush: true } } });
     await expect(answered).resolves.toEqual({ allowed: true, message: null, reply: { options: { autoPush: true } } });
+    // Always allow counts only on a card that offered it.
+    const plain = t.manager.askApproval(id, ask);
+    await until(() => t.permissions.length === 3);
+    t.manager.respond(t.permissions[2]!.requestId, { behavior: 'allow', always: true });
+    expect((await plain).always).toBeUndefined();
+    const always = t.manager.askApproval(id, { ...ask, alwaysLabel: 'Allow your approvals on mystic in app' });
+    await until(() => t.permissions.length === 4);
+    expect(t.permissions[3]).toMatchObject({ alwaysLabel: 'Allow your approvals on mystic in app', approval: ask.card });
+    t.manager.respond(t.permissions[3]!.requestId, { behavior: 'allow', always: true });
+    await expect(always).resolves.toMatchObject({ allowed: true, always: true });
     t.manager.closeAll();
   });
 

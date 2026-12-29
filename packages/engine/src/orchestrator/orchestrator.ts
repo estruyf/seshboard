@@ -140,6 +140,11 @@ export interface OrchestratorDeps {
    * out: every start asks, and the card offers no Always allow.
    */
   startAllows?: { has(computerId: string, projectRoot: string, projectId: string): boolean; add(computerId: string, projectRoot: string, projectId: string, name: string): void };
+  /**
+   * Always allow on the card that passes on your approval to a session on another computer, kept as `startAllows`: later
+   * ones to any session an agent of this project started in that project there go as your words without a card.
+   */
+  relayAllows?: Orchestrator['deps']['startAllows'];
   /** Asks on a card in the session whether to start in a clone that brings these (hooks, MCP servers): true when allowed. */
   askBrings?(sessionId: string, computer: string, repo: string, lines: Array<[string, string]>): Promise<boolean>;
   /** The project's name and the GitHub repositories its folder's remotes point at, to find it on another computer. */
@@ -524,16 +529,47 @@ export class Orchestrator {
   /**
    * message_session with `on_behalf_of_user` from a session: to a session it started here, after you allowed the
    * exact text on a card (`ask`), as your own words. Denied, nothing is sent: the text says what you would have said,
-   * and you said no to that, so it doesn't go as an agent's either.
+   * and you said no to that, so it doesn't go as an agent's either. `project` on the target: the card may offer Always
+   * allow, for that project there (`relayAllows`). With it, the text goes without a card, as approved by your rule.
    */
-  async relayToChild(sessionId: string, args: Record<string, unknown>, ask: (target: { id: string; title: string; computer: string | null }, text: string) => Promise<boolean>): Promise<OrchestratorToolResult> {
+  async relayToChild(sessionId: string, args: Record<string, unknown>, ask: (target: { id: string; title: string; computer: string | null; project?: string }, text: string) => Promise<SessionStartAnswer>): Promise<OrchestratorToolResult> {
     const child = await this.relayTarget(sessionId, args.session);
     if ('error' in child) return fail(child.error, child.blocked);
     const text = typeof args.text === 'string' ? args.text.trim() : '';
     if (!text) return fail('message_session needs a text.');
     if (claimsUserApproval(text)) return fail(CLAIMS_APPROVAL);
-    if (!(await ask(child, text))) return { text: `The user did not allow it, so nothing was sent to "${child.title}". Do not send it again as their words; ask the user if it still matters.` };
+    const scope = await this.relayScope(sessionId, child.id);
+    if (scope && this.deps.relayAllows!.has(scope.computerId, scope.root, scope.projectId)) {
+      this.deps.log('info', `Orchestrator: ${sessionId} passes on your approval to "${child.title}" on ${child.computer} without a card: Always allow for ${scope.project}`);
+      const sent = await this.messageChild(sessionId, args, 'rule');
+      return sent.error ? sent : { ...sent, text: `The user picked Always allow for passing on their approvals to this project there, so no card asked. ${sent.text}` };
+    }
+    const allowed = await ask({ ...child, ...(scope ? { project: scope.project } : {}) }, text);
+    if (!allowed) return { text: `The user did not allow it, so nothing was sent to "${child.title}". Do not send it again as their words; ask the user if it still matters.` };
+    if (allowed === 'always' && scope) this.deps.relayAllows!.add(scope.computerId, scope.root, scope.projectId, scope.project);
     return this.messageChild(sessionId, args, 'card');
+  }
+
+  /**
+   * What Always allow covers for an approval passed on to the session `key`: its computer, this session's project here
+   * and the same project there, as for a start. Null when it isn't in that project, or that computer can't say: the
+   * card then asks for this one only. Also null for a session on this computer.
+   */
+  private async relayScope(sessionId: string, key: string): Promise<{ computerId: string; root: string; projectId: string; project: string } | null> {
+    const remote = parseRemoteKey(key);
+    const computer = remote && this.deps.computers?.list().find((c) => c.id === remote.computerId);
+    const root = this.deps.session(sessionId)?.projectRoot;
+    if (!remote || !computer || !root || !this.deps.relayAllows || !this.deps.localProject) return null;
+    try {
+      const [match, list] = await Promise.all([
+        this.deps.localProject(root).then((local) => this.projectOn(computer, local)),
+        this.deps.computers!.call(computer.id, 'sessions.list', {}) as Promise<{ sessions: Array<{ id: string; projectId: string }> }>,
+      ]);
+      const there = list.sessions.find((s) => s.id === remote.sessionId)?.projectId;
+      return match && there === match.project.id ? { computerId: computer.id, root, projectId: there, project: match.project.name } : null;
+    } catch {
+      return null;
+    }
   }
 
   /**

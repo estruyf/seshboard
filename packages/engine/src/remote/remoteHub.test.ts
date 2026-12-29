@@ -844,6 +844,10 @@ describe('Remote hub', () => {
       hub.agentAccess.set('in', deviceId, { level: 'off', projects: 'all', modeCap: 'default' });
       await remote.call('session.respond', { requestId: 'card', decision: { behavior: 'allow', always: true, updatedInput: { saved: { id: 'x' }, options: { enabled: true, never: true } } } });
       expect(decisions).toEqual([{ behavior: 'allow', always: false, updatedInput: { options: { enabled: true } } }]);
+      // Always allow counts where the card offers it.
+      permissions.push({ ...asks(permissions[0]!, cardOf(), 'offers'), alwaysLabel: 'Allow your approvals on mystic in app' });
+      await remote.call('session.respond', { requestId: 'offers', decision: { behavior: 'allow', always: true } });
+      expect(decisions.at(-1)).toMatchObject({ behavior: 'allow', always: true });
     });
 
     it('says what waits to a device that can’t show it, and sends an MCP form only to one that can', async () => {

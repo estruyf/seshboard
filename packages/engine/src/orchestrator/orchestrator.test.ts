@@ -894,6 +894,38 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(calls.filter((c) => c.method === 'session.message')).toEqual([]);
   });
 
+  it('passes on your approval without a card once you picked Always allow, to any session it started in that project there', async () => {
+    const run = async (projectThere: string, store = allowStore(), sessions: unknown = null) => {
+      const fx = remote({ features: ['agents', 'agents.messages', 'agents.relay-approval'], policy: { ...READ, level: 'message', relayApprovals: true } });
+      const call = async (id: string, method: string, params: unknown) => (method === 'sessions.list' ? (sessions ?? { sessions: [{ id: 'remote-1', projectId: projectThere }] }) : fx.computers.call(id, method, params));
+      const { orchestrator } = setup({ computers: { ...fx.computers, call }, localProject: fx.localProject, agentsOut: () => ({ ...READ, level: 'message' }), relayAllows: store.startAllows });
+      await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+      const asked: Array<string | undefined> = [];
+      const relay = (answer: SessionStartAnswer) => orchestrator.relayToChild('plain', { session: 'remote:c1:remote-1', text: 'Commit and push.', on_behalf_of_user: true }, async (target) => (asked.push(target.project), answer));
+      const approvals = () => fx.calls.filter((c) => c.method === 'session.message').map((c) => (c.params as { approval?: string }).approval);
+      return { relay, asked, approvals, store };
+    };
+    const HERE = '0000000000000a02';
+    const first = await run(HERE);
+    // A plain Allow keeps nothing, Always allow keeps the computer, the project here and the one there.
+    await first.relay(true);
+    expect(first.store.allows.size).toBe(0);
+    await first.relay('always');
+    expect(first.asked).toEqual(['Work app', 'Work app']);
+    expect([...first.store.allows]).toEqual([[`c1 ${ROOT}`, HERE]]);
+    // From then on no card, and that computer is told it was your rule, not a card.
+    const sent = await first.relay(false);
+    expect(first.asked).toHaveLength(2);
+    expect(sent.text).toMatch(/^The user picked Always allow for passing on their approvals.*Sent to "Windows smoke"/);
+    expect(first.approvals()).toEqual(['card', 'card', 'rule']);
+    // A session in another project there, or one that computer doesn't list: a card for this once, with no Always allow.
+    for (const other of [await run('0000000000000a01', first.store), await run(HERE, first.store, { sessions: [] })]) {
+      await other.relay(false);
+      expect(other.asked).toEqual([undefined]);
+      expect(other.approvals()).toEqual([]);
+    }
+  });
+
   it('refuses a relayed approval to an older Seshboard when it is sent, never sending it as an agent’s (#424)', async () => {
     const { computers, calls, localProject } = remote({ features: ['agents', 'agents.messages'] });
     const { orchestrator } = setup({ computers, localProject, agentsOut: () => ({ ...READ, level: 'message' }) });

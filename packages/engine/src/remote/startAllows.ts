@@ -11,19 +11,20 @@ export interface StartAllow {
 /**
  * Always allow on an agent's start_session card for another computer (`remote_start_allows`): per paired computer and
  * project here, the start goes without asking, while that project here still matches the same project there (its id
- * there, `projectId`). Settings › Remote lists them under the computer, to take each back.
+ * there, `projectId`). Settings › Remote lists them under the computer, to take each back. The same rule, in a table of
+ * its own (`remote_relay_allows`), covers passing on your approvals to the sessions agents started there.
  */
 export class StartAllows {
   private readonly statements: Record<'list' | 'has' | 'add' | 'remove' | 'forget' | 'forgetRoot', StatementSync>;
 
-  constructor(db: DatabaseSync, private readonly now: () => number = Date.now) {
+  constructor(db: DatabaseSync, private readonly now: () => number = Date.now, table: 'remote_start_allows' | 'remote_relay_allows' = 'remote_start_allows') {
     this.statements = {
-      list: db.prepare('SELECT project_root, project_name FROM remote_start_allows WHERE computer_id = ? ORDER BY project_name COLLATE NOCASE, project_root'),
-      has: db.prepare('SELECT 1 FROM remote_start_allows WHERE computer_id = ? AND project_root = ? AND remote_project_id = ?'),
-      add: db.prepare('INSERT OR REPLACE INTO remote_start_allows (computer_id, project_root, remote_project_id, project_name, allowed_at) VALUES (?, ?, ?, ?, ?)'),
-      remove: db.prepare('DELETE FROM remote_start_allows WHERE computer_id = ? AND project_root = ?'),
-      forget: db.prepare('DELETE FROM remote_start_allows WHERE computer_id = ?'),
-      forgetRoot: db.prepare('DELETE FROM remote_start_allows WHERE project_root = ?'),
+      list: db.prepare(`SELECT project_root, project_name FROM ${table} WHERE computer_id = ? ORDER BY project_name COLLATE NOCASE, project_root`),
+      has: db.prepare(`SELECT 1 FROM ${table} WHERE computer_id = ? AND project_root = ? AND remote_project_id = ?`),
+      add: db.prepare(`INSERT OR REPLACE INTO ${table} (computer_id, project_root, remote_project_id, project_name, allowed_at) VALUES (?, ?, ?, ?, ?)`),
+      remove: db.prepare(`DELETE FROM ${table} WHERE computer_id = ? AND project_root = ?`),
+      forget: db.prepare(`DELETE FROM ${table} WHERE computer_id = ?`),
+      forgetRoot: db.prepare(`DELETE FROM ${table} WHERE project_root = ?`),
     };
   }
 

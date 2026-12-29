@@ -922,7 +922,8 @@ export class RemoteHub {
     if (!shown.approval && shown.truncated) throw new RpcError('FORBIDDEN', 'This card is too long to show in full here. Reload the remote app, or answer it on your computer. Nothing was approved.');
     const { options = {}, choices } = approvalReplyOf(decision.updatedInput);
     const offered = Object.fromEntries(request.approval.options.filter((o) => o.key in options).map((o) => [o.key, options[o.key]!]));
-    return { behavior: 'allow', always: false, updatedInput: { options: offered, ...(choices ? { choices } : {}) } };
+    // Always allow only where the card offered it.
+    return { behavior: 'allow', always: decision.always === true && request.alwaysLabel !== null, updatedInput: { options: offered, ...(choices ? { choices } : {}) } };
   }
 
   /** Sessions changed somewhere: phones hear about it shortly, when their list changed. */

@@ -668,6 +668,18 @@ function ApprovalPermission({ request, card, titleId, cardRef }: CardProps & { c
         <Button ref={allowRef} variant="primary" size="lg" shortcut="permission.allow" data-permission-allow disabled={busy || editing} onClick={allow}>
           {card.allowLabel}
         </Button>
+        {request.alwaysLabel && (
+          <Button
+            size="lg"
+            disabled={busy || editing}
+            data-permission-always
+            data-tooltip={alwaysText(request.alwaysLabel)}
+            onClick={() => void respond({ behavior: 'allow', always: true, updatedInput: approvalInput(ticked, picked) })}
+            className="max-w-[min(20rem,100%)] min-w-0"
+          >
+            <span className="truncate">{alwaysText(request.alwaysLabel)}</span>
+          </Button>
+        )}
         {card.editor && card.draft !== null && (
           <Button
             size="lg"

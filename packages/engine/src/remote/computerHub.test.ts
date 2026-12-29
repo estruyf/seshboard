@@ -1150,4 +1150,26 @@ describe('Always allow for agents\' starts on another computer', () => {
     expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(false);
     expect(db.prepare('SELECT COUNT(*) AS n FROM remote_start_allows').get()).toEqual({ n: 0 });
   });
+
+  it('keeps Always allow for approvals passed on apart from the one for starts', () => {
+    const { hub, id, statuses } = paired();
+    hub.allowRelays('not-paired', '/work/app', 'p-app', 'app');
+    expect(hub.relayAllowed('not-paired', '/work/app', 'p-app')).toBe(false);
+    hub.allowStarts(id, '/work/app', 'p-app', 'app');
+    expect(hub.relayAllowed(id, '/work/app', 'p-app')).toBe(false);
+    hub.allowRelays(id, '/work/app', 'p-app', 'app');
+    expect(hub.relayAllowed(id, '/work/app', 'p-app')).toBe(true);
+    expect(hub.relayAllowed(id, '/work/app', 'p-other')).toBe(false);
+    expect(statuses.at(-1)!.computers[0]!.relaysAllowed).toEqual([{ root: '/work/app', name: 'app' }]);
+    hub.askRelaysAgain(id, '/work/app');
+    expect(hub.relayAllowed(id, '/work/app', 'p-app')).toBe(false);
+    expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(true);
+    // Removing the project, or forgetting the computer, drops both.
+    hub.allowRelays(id, '/work/app', 'p-app', 'app');
+    hub.forgetProject('/work/app');
+    expect(statuses.at(-1)!.computers[0]).toMatchObject({ startsAllowed: [], relaysAllowed: [] });
+    hub.allowRelays(id, '/work/app', 'p-app', 'app');
+    hub.forget(id);
+    expect(hub.relayAllowed(id, '/work/app', 'p-app')).toBe(false);
+  });
 });

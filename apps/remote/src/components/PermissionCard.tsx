@@ -270,11 +270,16 @@ function Approval({ prompt, card, disabled, respond, loadText, computer, hints, 
       <input value={feedback} onChange={(event) => setFeedback(event.target.value)} placeholder={`Or deny and tell ${agent} what to do instead`} aria-label={`What ${agent} should do instead`} className="field min-h-11 px-3 text-body pointer-fine:min-h-8" data-remote-approval-feedback />
       {card.editor && <p className="text-meta text-muted">Open in editor on {computer ?? 'your computer'}</p>}
       <div className="flex gap-2 pt-1">
-        <Button variant="danger" disabled={disabled} onClick={deny} className="flex-1" data-remote-deny>
+        <Button variant="danger" disabled={disabled} onClick={deny} className={prompt.alwaysLabel ? 'px-4!' : 'flex-1'} data-remote-deny>
           Deny
           {hints && <Kbd shortcut="d" />}
         </Button>
-        <Button variant="primary" disabled={disabled || !ready} onClick={() => void respond(allowApproval(ticked, picks))} className="flex-[2]" data-remote-allow>
+        {prompt.alwaysLabel && (
+          <Button disabled={disabled || !ready} onClick={() => void respond(allowApproval(ticked, picks, true))} aria-label={`Always allow: ${prompt.alwaysLabel}`} className="min-w-0 flex-1 px-3!" data-remote-always>
+            <span className="truncate">Always allow</span>
+          </Button>
+        )}
+        <Button variant="primary" disabled={disabled || !ready} onClick={() => void respond(allowApproval(ticked, picks))} className={prompt.alwaysLabel ? 'px-5!' : 'flex-[2]'} data-remote-allow>
           {card.allowLabel}
           {hints && <Kbd shortcut="a" tone="on-accent" />}
         </Button>
