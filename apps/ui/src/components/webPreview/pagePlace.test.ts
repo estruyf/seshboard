@@ -15,6 +15,7 @@ describe('pagePlace', () => {
     expect(pagePlace(null, 100, 12_100)).toEqual({ faint: true, box: { ...parked(), left: '0px' } });
     expect(pagePlace(null, 12_100, 12_100)).toEqual({ faint: false, box: parked() });
     expect(pagePlace(null, 100, 0)).toEqual({ faint: false, box: parked() });
+    expect(parked()).toEqual({ left: '-100000px', top: '0px', width: 'min(800px, 100vw)', height: 'min(600px, 100vh)' });
   });
 
   it('keeps the size it had over its slot out of sight, never larger than the window', () => {
