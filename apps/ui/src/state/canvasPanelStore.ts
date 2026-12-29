@@ -18,6 +18,8 @@ interface CanvasPanels {
   /** Shows the canvas on another project in this session's panel, or on the session's own (null). */
   setProject(sessionId: string, canvasId: string, project: string | null): void;
   closeAll(sessionId: string): void;
+  /** A session went on under another id (/clear): its canvases stay open, on the same projects. */
+  moveSession(from: string, to: string): void;
 }
 
 const NONE: string[] = [];
@@ -49,6 +51,13 @@ export const useCanvasPanels = create<CanvasPanels>()((set) => ({
       const open = new Map(s.open);
       open.delete(sessionId);
       return { open };
+    }),
+  moveSession: (from, to) =>
+    set((s) => {
+      if (!s.open.has(from)) return s;
+      const move = <T>(map: ReadonlyMap<string, T>) => new Map([...map].map(([id, value]) => [id === from ? to : id, value]));
+      const prefix = canvasProjectKey(from, '');
+      return { open: move(s.open), folders: move(s.folders), projects: new Map([...s.projects].map(([key, project]) => [key.startsWith(prefix) ? canvasProjectKey(to, key.slice(prefix.length)) : key, project])) };
     }),
 }));
 

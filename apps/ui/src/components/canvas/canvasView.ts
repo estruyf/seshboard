@@ -98,12 +98,23 @@ export function canvasSessions(started: readonly string[] | undefined, here: (id
 /** The pane's session picker on New session. */
 export const NEW_CHAT = 'new';
 
-/** What the pane beside a canvas offers and shows: the session picked while it is still here, else the newest, else a new one. */
-export function canvasChat(started: readonly string[] | undefined, picked: string | undefined, here: Parameters<typeof canvasSessions>[1]): { listed: Array<{ id: string; title: string }>; shown: string } {
-  const listed = canvasSessions(started, here);
-  // Not only the listed ones: after /clear, the new id is picked a moment before the canvas's list has it.
-  const kept = picked === NEW_CHAT || (picked !== undefined && canvasSessions([picked], here).length > 0);
-  return { listed, shown: kept ? picked! : (listed[0]?.id ?? NEW_CHAT) };
+/** A session the list doesn't have: its first message is on its way, it runs with no message yet (after /clear), or it ended like that. */
+export type UnlistedSession = 'starting' | 'running' | 'ended';
+
+/**
+ * What the pane beside a canvas offers and shows: the session picked while it is here, else the newest, else a new one.
+ * One that isn't listed yet, or ended with no message, is a new one too: never an older conversation, which your next
+ * message would go to.
+ */
+export function canvasChat(started: readonly string[] | undefined, picked: string | undefined, row: Parameters<typeof canvasSessions>[1], unlisted: (id: string) => UnlistedSession | null): { listed: Array<{ id: string; title: string }>; shown: string } {
+  const listed = canvasSessions(started, (id) => row(id) ?? (unlisted(id) === 'running' ? { title: 'New conversation', archivedAt: null } : undefined));
+  for (const id of [...(started ?? []), ...(picked ? [picked] : [])].reverse()) {
+    const session = row(id);
+    // Done, or gone: the next newest.
+    if (session ? session.archivedAt !== null : id !== NEW_CHAT && !unlisted(id)) continue;
+    return { listed, shown: session || unlisted(id) === 'running' ? id : NEW_CHAT };
+  }
+  return { listed, shown: NEW_CHAT };
 }
 
 /** The sessions a canvas started after one more, newest last, at most 20. */
