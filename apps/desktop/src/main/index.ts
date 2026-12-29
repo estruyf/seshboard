@@ -7455,12 +7455,18 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
     await click(`${row} [data-computer-agents]`);
     if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-agents-option=\"read\"]')", 3_000))) return 'the Agents menu has no Read';
     const options = (await js("[...document.querySelectorAll('[role=menu] [data-computer-agents-option]')].map((el) => el.dataset.computerAgentsOption).join(', ')")) as string;
+    const names = (await js("document.querySelector('[role=menu]').innerText")) as string;
+    if (!names.includes('+ Read all') || !names.includes('+ Message')) return `the Agents menu does not say that a level includes the ones before it: ${names.replace(/\s+/g, ' ')}`;
     await shot(win, 'agents-across-computers-menu.png');
     await click('[role=menu] [data-computer-agents-option="read"]');
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]')`, 5_000))) return 'Read did not stick on the row';
     await click('[data-remote-agents-switch]');
     // The row keeps the level you set, greyed while the switch is off.
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"][data-agents-off]')`, 5_000))) return 'the row does not keep Read, greyed, with agents across computers off';
+    const off = (await js(`document.querySelector('${row} [data-computer-agents]').innerText.trim()`)) as string;
+    if (off !== 'Off for all computers') return `with agents across computers off, the row says "${off}"`;
+    await js(`document.querySelector('${row}').scrollIntoView({ block: 'center' })`);
+    await shot(win, 'agents-across-computers-off.png');
     await click('[data-remote-agents-switch]');
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]:not([data-agents-off])')`, 5_000))) return 'the row did not show Read plainly again with the switch on';
     // Always allow on a start card and on one that passes on your approval: the row lists the project, and a click asks again next time.
@@ -7475,7 +7481,7 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
       await click(allowed);
       if (!(await waitInPage(win, `!document.querySelector('${row} [data-computer-always="${what}"]')`, 5_000))) return `a click on the project did not take it off the row (${what})`;
     }
-    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off kept Read greyed and on again plain, Starts and Approves without asking listed the project and a click took each back`;
+    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off said Off for all computers and kept Read for when it was on again, Starts and Approves without asking listed the project and a click took each back`;
   })();
   // Clean up: back to Start, the computer removed.
   await click(`${row} [data-computer-agents]`);

@@ -201,7 +201,7 @@ describe('what another computer refused', () => {
     }
     expect(blockedInfo(refusedThere('box', 'companions', { companion: 'Nova' }))).toMatchObject({
       title: 'Nova on box doesn’t take work from laptop',
-      where: 'in Settings › Remote › Paired devices, set laptop to Message and turn on Companions here take work from laptop',
+      where: 'in Settings › Remote › Paired devices, set laptop to + Message and turn on Companions here take work from laptop',
     });
   });
 

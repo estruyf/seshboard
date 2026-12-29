@@ -14,6 +14,8 @@ import type { PermissionMode } from './host.ts';
  */
 export const AGENT_LEVELS = ['off', 'start', 'read', 'message'] as const;
 export type AgentLevel = (typeof AGENT_LEVELS)[number];
+/** The levels' names in Settings and in what points there. The plus says that a level comes on top of the ones before it. */
+export const AGENT_LEVEL_LABEL: Record<AgentLevel, string> = { off: 'Off', start: 'Start', read: '+ Read all', message: '+ Message' };
 /**
  * What an agent's call needs: a level, `readOwn`, reading (and waiting for) a session the asking session started
  * itself, which Start allows, or `companion`, handing work to a companion's chat: the Message level and the policy's

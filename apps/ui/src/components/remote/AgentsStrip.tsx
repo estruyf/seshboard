@@ -1,9 +1,9 @@
-import { AGENT_LEVELS, AGENT_MODE_CAPS, type AgentModeCap, type AgentPolicy } from '@seshboard/protocol/client';
+import { AGENT_LEVEL_LABEL, AGENT_LEVELS, AGENT_MODE_CAPS, type AgentModeCap, type AgentPolicy } from '@seshboard/protocol/client';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Select } from '../ui/Select.tsx';
-import { AGENT_LEVEL_LABEL, AGENT_MODE_LABEL, agentLevelHint } from './agentsText.ts';
+import { AGENT_MODE_LABEL, agentLevelHint } from './agentsText.ts';
 
 /**
  * What agents on a paired computer may do here (#419), in a strip under its row in Paired devices: the level, which

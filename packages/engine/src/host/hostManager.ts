@@ -1344,6 +1344,11 @@ export class HostManager {
     this.discardWarm();
   }
 
+  /** The login shell was read after all: the warm process started without its variables, so it is dropped. */
+  environmentChanged(): void {
+    this.discardWarm();
+  }
+
   /** The browser tools on or off (`browserServer`). As with the visualize server, running sessions keep what they started with. */
   browserChanged(): void {
     this.discardWarm();
