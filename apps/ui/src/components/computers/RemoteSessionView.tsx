@@ -9,6 +9,7 @@ import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, modKey, shortc
 import { draftAfterSend, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useMidTurnReplies } from '../../state/midTurnReplies.ts';
+import { useChangesPanel, useSessionChanges } from '../../state/changesPanelStore.ts';
 import { askThrough, closeAsk, newAskThread, openAskThrough, pickAskThread, retryAskThrough, useAsk, useSessionAsk, type AskBackend } from '../../state/askStore.ts';
 import { toggleTerminalPanel, useRightPanel, useRightTab, useShownTab, useSidePanelFull } from '../../state/rightPanelStore.ts';
 import { panelWidthFor, rightPanel } from '../ask/askWidth.ts';
@@ -492,7 +493,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     [client, id, session.id],
   );
   // Changes: what is not committed in its checkout there, read when the panel opens, when a turn ends, when you come back to the window and on Refresh.
-  const [changesOpen, setChangesOpen] = useState(false);
+  const changesOpen = useSessionChanges(rowId);
+  const setChangesOpen = (open: boolean) => useChangesPanel.getState().set(rowId, open);
   const [changes, setChanges] = useState<(GitChanges & { folder?: string }) | null>(null);
   const [changesRead] = useState(newestAnswer);
   const [stages] = useState(stagesFirst);
@@ -616,7 +618,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   };
   const right = rightPanel({ 'agent-page': agentPageOpen, changes: changesOpen, ask: ask.open, web: web !== null, files: filesOpen, agents: false, commands: false, note: false, terminal: terminalOnRight }, rightTab);
   useTerminalFront(rowId, terminalOnRight, right.tab, pane.active, terminalAvailable);
-  useShownTab(rowId, right.tab);
+  useShownTab(rowId, right.tab, right.open);
   /** What the right side shows: nothing beside a terminal that fills the view. */
   const rightShown = terminalMaximized ? null : right.tab;
   // The dev servers it runs there, for an empty tab of its browser.

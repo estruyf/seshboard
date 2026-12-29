@@ -909,7 +909,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     setPaneFocus((f) => ({ id: focusRequested, nonce: f.nonce + 1 }));
   }, [focusRequested, modPanes]);
   useTerminalFront(sessionId, terminalOnRight, right.tab, active);
-  useShownTab(sessionId, right.tab);
+  useShownTab(sessionId, right.tab, right.open);
   // Docked below, the terminal takes the room of the footer under the message box: a ring in the box stands in for it.
   const foldFooter = terminalShown && terminalDock === 'bottom' && !terminalMaximized;
   // While the terminal folds the footer: plan windows (Claude Code's, Codex's), or another provider's premium requests.

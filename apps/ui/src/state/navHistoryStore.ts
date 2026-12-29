@@ -1,8 +1,11 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { guardMemoryEdits } from './memoryStore.ts';
-import { emptyHistory, record, step, type NavHistory, type NavPlace } from './navHistory.ts';
+import { emptyHistory, forget, land, PASSING_MS, record, sameStop, settle, step, type NavHistory, type NavPlace, type PanePanels } from './navHistory.ts';
+import { panelsOf, showPanels, subscribePanels } from './navPanels.ts';
 import { useComputers } from './computersStore.ts';
+import { useDrafts } from './draftsStore.ts';
+import { remoteSessionDraftKey } from './remoteDrafts.ts';
 import { parseRemoteRowId } from './remoteSelection.ts';
 import { useProjectPage } from './projectPageStore.ts';
 import { useProjects } from './projectsStore.ts';
@@ -20,7 +23,8 @@ function currentPlace(): NavPlace {
   switch (s.view) {
     case 'session': {
       const thread = openThreadOf(s.selectedId);
-      return { view: 'session', layout: s.layout, active: s.selectedId, ...(thread ? { thread } : {}) };
+      const panels = leafIds(s.layout).sort().map((id) => [id, panelsOf(id)] as const).filter(([, { open }]) => open.length > 0);
+      return { view: 'session', layout: s.layout, active: s.selectedId, ...(thread ? { thread } : {}), ...(panels.length ? { panels: Object.fromEntries(panels) } : {}) };
     }
     case 'settings':
       return { view: 'settings', section: s.settingsSection, from: s.settingsFrom };
@@ -59,6 +63,25 @@ function usable(place: NavPlace): boolean {
   return true;
 }
 
+const NO_PANELS: PanePanels = { open: [], front: null };
+
+/** Each session's panels when it was last on screen. */
+const seen = new Map<string, PanePanels>();
+
+function noteSeen(place: NavPlace): void {
+  if (place.view === 'session') for (const id of leafIds(place.layout)) seen.set(id, place.panels?.[id] ?? NO_PANELS);
+}
+
+/** Puts a session's panels as an entry has them. One that opened while the session was out of sight (its agent showed a page) stays, as it was. */
+function restorePanels(id: string, then: PanePanels): void {
+  const now = panelsOf(id);
+  const news = now.open.filter((tab) => !seen.get(id)?.open.includes(tab) && !then.open.includes(tab));
+  showPanels(id, news.length ? { open: [...then.open, ...news], front: now.front } : then);
+}
+
+/** When back or forward last put a place on screen. */
+let landedAt = 0;
+
 /** Set while back or forward puts a place on screen, so the change isn't recorded as a new visit. */
 let restoring = false;
 
@@ -71,6 +94,8 @@ function show(place: NavPlace) {
       useSessions.setState({ view: 'session', layout, paneIds: leafIds(layout), selectedId: active });
       // The thread beside a companion's chat comes back with its place, or closes.
       if (active) useCompanionThread.getState().setThread(active, place.thread ?? null);
+      // So do each pane's panels.
+      for (const id of leafIds(layout)) restorePanels(id, place.panels?.[id] ?? NO_PANELS);
       break;
     }
     case 'settings':
@@ -105,31 +130,72 @@ export function useCanGoInHistory(direction: 1 | -1): boolean {
   return canGoInHistory(history, direction);
 }
 
+/**
+ * After a step that closed the panel you were typing in (Ask, the note), the message box takes the keys, as after its ×:
+ * with the focus on nothing they are shortcuts, which can mark the session done or answer its agent.
+ */
+function keepTyping(): void {
+  const { selectedId } = useSessions.getState();
+  if (!selectedId || !document.activeElement?.matches('input, textarea, [contenteditable]')) return;
+  // Once the panel is gone from the page.
+  requestAnimationFrame(() => {
+    const now = useSessions.getState();
+    if (now.view !== 'session' || now.selectedId !== selectedId || document.activeElement !== document.body) return;
+    const remote = parseRemoteRowId(selectedId);
+    useDrafts.getState().requestFocus(remote ? remoteSessionDraftKey(remote.computerId, remote.sessionId) : selectedId);
+  });
+}
+
 /** Back (-1) or forward (1) through the places shown, as the mouse's back and forward buttons do. */
 export function goInHistory(direction: 1 | -1): void {
-  if (step(useNavHistory.getState().history, direction, usable) === null) return;
+  if (!canGoInHistory(useNavHistory.getState().history, direction)) return;
   // With unsaved memory edits this runs after the question, so it reads the history then.
   guardMemoryEdits(() => {
-    const history = useNavHistory.getState().history;
-    const index = step(history, direction, usable);
-    if (index === null) return;
-    restoring = true;
-    try {
-      show(history.entries[index]!);
-    } finally {
-      restoring = false;
+    keepTyping();
+    const left = currentPlace();
+    let { history } = useNavHistory.getState();
+    for (let index = step(history, direction, usable); index !== null; index = step(history, direction, usable)) {
+      const landed = goTo(history, index);
+      if (!sameStop(landed.entries[index]!, left)) return;
+      // Nothing changed on screen (its panel is in a window of its own now, its other pane is gone): that entry goes, and on to the next.
+      history = forget({ ...landed, index: history.index }, index);
+      useNavHistory.setState({ history });
     }
-    // The entry becomes what came on screen (a split without its gone session), and a later visit adds after it.
-    const landed: NavHistory = { ...history, index, at: 0 };
-    useNavHistory.setState({ history: record(landed, currentPlace(), Date.now()) });
   });
+}
+
+/** Back or forward to a place that is in the history, over the ones between. */
+export function goToPlace(place: NavPlace): void {
+  guardMemoryEdits(() => {
+    const { history } = useNavHistory.getState();
+    const index = history.entries.indexOf(place);
+    if (index >= 0) goTo(history, index);
+  });
+}
+
+function goTo(history: NavHistory, index: number): NavHistory {
+  restoring = true;
+  try {
+    show(history.entries[index]!);
+  } finally {
+    restoring = false;
+  }
+  landedAt = Date.now();
+  const place = currentPlace();
+  noteSeen(place);
+  const landed = land(history, index, place);
+  useNavHistory.setState({ history: landed });
+  return landed;
 }
 
 /** Runs on every change of the stores (sessions change all the time), so it only sets anything when the place did. */
 const note = () => {
   if (restoring) return;
   const { history } = useNavHistory.getState();
-  const next = record(history, currentPlace(), Date.now());
+  const place = currentPlace();
+  const now = Date.now();
+  noteSeen(place);
+  const next = (now - landedAt < PASSING_MS ? settle(history, place) : null) ?? record(history, place, now);
   if (next !== history) useNavHistory.setState({ history: next });
 };
 
@@ -146,7 +212,10 @@ export function startRecording(): () => void {
   const stopCanvas = useCanvasView.subscribe(note);
   // And the thread open beside a companion's chat.
   const stopThread = useCompanionThread.subscribe(note);
+  // And each pane's panels.
+  const stopPanels = subscribePanels(note);
   return () => {
+    stopPanels();
     stopThread();
     stopCanvas();
     stopSessions();
@@ -158,6 +227,11 @@ export function startRecording(): () => void {
 
 /** Something on top (a dialog, menu or popover) keeps the mouse to itself. */
 const overlayOpen = () => document.querySelector('[aria-modal="true"], [role="menu"], [data-popover]') !== null;
+
+/** A press of the mouse's back (-1) or forward (1) button, in the window or handed over by a browser page. */
+export function pressSideButton(direction: 1 | -1): void {
+  if (!overlayOpen()) goInHistory(direction);
+}
 
 /**
  * Remembers the places shown, and steps through them with the mouse's back and forward buttons (buttons 3 and 4,
@@ -174,7 +248,7 @@ export function useNavHistorySync(): void {
     const onUp = (event: MouseEvent) => {
       if (!isSide(event)) return;
       event.preventDefault();
-      if (!overlayOpen()) goInHistory(event.button === 3 ? -1 : 1);
+      pressSideButton(event.button === 3 ? -1 : 1);
     };
     window.addEventListener('mousedown', onDown);
     window.addEventListener('mouseup', onUp);

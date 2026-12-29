@@ -25,6 +25,8 @@ const PAGES: Record<string, string> = {
   // Broken icons around the real one: the tab still gets it, whichever the page reports first.
   '/': '<title>Smoke browser</title><link rel=icon href=/missing-a.png><link rel=icon href=/icon.svg><link rel=icon href=/missing-b.png><h1>One</h1><a id=next href=/two>Two</a> <a id=out href=https://example.com/>Out</a>',
   '/two': '<title>Smoke browser two</title><h1>Two</h1>',
+  // A title of its own, so "back and forward" doesn't find a tab another step left.
+  '/sides': '<title>Smoke sides</title><h1>Sides</h1><a id=next href=/two>Two</a>',
   '/long': `<title>Smoke browser long ${'title '.repeat(40)}</title><h1>Long</h1>`,
   // A click that reaches the button marks the body: a pick must keep it from the page.
   '/profile': '<title>Smoke profile</title><h1>Profile</h1>',
@@ -895,6 +897,131 @@ export async function runBrowserPickStep(win: BrowserWindow, deps: BrowserSmokeD
   if (!(await waitInPage(win, `${chips}.length === 0 && ${images} === 0`, 3_000))) return 'the chips or pictures stayed in the message box';
   await js(`${q(`${P} [data-web-preview-close]`)}.click()`);
   return 'ok: a narrow panel kept room for the address, with Pin in ⋯ and the sizes behind one button, the page was marked as a session page, a pick stopped on Esc, a click put the button in the message with its picture (the page never got it), Quote in message quoted the selection under its page, and Add element to message added the heading';
+}
+
+/** A real press of the mouse's back or forward button in the middle of the window or page (`sendInputEvent` has no such buttons). */
+async function pressSide(contents: WebContents, button: 'back' | 'forward'): Promise<void> {
+  const at = (await contents.executeJavaScript('({ x: Math.round(innerWidth / 2), y: Math.round(innerHeight / 2) })')) as { x: number; y: number };
+  const attached = contents.debugger.isAttached();
+  if (!attached) contents.debugger.attach('1.3');
+  try {
+    for (const type of ['mousePressed', 'mouseReleased']) await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...at, button, clickCount: 1 });
+  } finally {
+    if (!attached && !contents.isDestroyed()) contents.debugger.detach();
+  }
+}
+
+/**
+ * "back and forward": in a session, Changes and then a page in the browser. The mouse's back button in the page goes
+ * back in the page first, then to Changes, and in the window to the session without a panel; forward brings them back.
+ */
+export async function runSideButtonsStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  // A place left at once is only passed through (`PASSING_MS`): stay a moment before the next one.
+  const stay = () => new Promise((resolve) => setTimeout(resolve, 700));
+  deps.setBrowser(true);
+  if (!(await waitInPage(win, q('[data-nav="home"]'), 3_000))) return 'no Home icon';
+  await js(`${q('[data-nav="home"]')}.click()`);
+  const row = `[...document.querySelectorAll('[data-session-list] [data-session-id]')].find((r) => r.textContent.includes('Fix the cart button typo'))`;
+  if (!(await waitInPage(win, row, 5_000))) return 'the demo session "Fix the cart button typo" is not in the sidebar';
+  const id = (await js(`${row}.dataset.sessionId`)) as string;
+  await js(`${row}.click()`);
+  const S = `[data-current-session="${id}"]`;
+  const changes = q(`${S} [data-toggle-changes]`);
+  if (!(await waitInPage(win, changes, 5_000))) return 'the session has no Changes button';
+  const front = (tool: string) => `${q(`${S} [data-rail-tool="${tool}"]`)}?.dataset.railState === 'front'`;
+  const none = `!${q(`${S} [data-rail-state="front"]`)}`;
+  if (!(await waitInPage(win, none, 3_000))) return 'the session opened with a panel, so there is nothing to compare with';
+  await stay();
+  await js(`${changes}.click()`);
+  if (!(await waitInPage(win, front('changes'), 3_000))) return 'Changes did not open';
+  await stay();
+  if (!(await paletteCommand(win, 'New tab'))) return 'the palette offers no New tab in the session';
+  const P = `${S} [data-web-preview]`;
+  if (!(await waitInPage(win, `${q(`${P} [data-browser-address]`)} && ${front('web')}`, 3_000))) return 'New tab did not bring the browser to the front';
+  await setFieldValue(win, `${P} [data-browser-address]`, `${await site()}sides`.replace('http://', ''));
+  await js(`${q(`${P} [data-browser-address]`)}.form.requestSubmit()`);
+  if (!(await until(() => pageWithTitle('Smoke sides') !== undefined, 10_000))) return 'the local page did not load';
+  const page = pageWithTitle('Smoke sides')!;
+  await page.executeJavaScript("document.getElementById('next').click()", true);
+  if (!(await until(() => page.getTitle() === 'Smoke browser two' && !page.isLoading(), 5_000))) return 'the link to the second page did not load';
+  await stay();
+
+  const shows = (title: string) => until(() => page.getTitle() === title && !page.isLoading(), 5_000);
+  // Nowhere to go forward, in the page or the app: the next press in the same page still counts.
+  await pressSide(page, 'forward');
+  await stay();
+  await pressSide(page, 'back');
+  if (!(await shows('Smoke sides'))) return 'the back button in the page did not go back in the page';
+  await stay();
+  await pressSide(page, 'forward');
+  if (!(await shows('Smoke browser two'))) return 'the forward button in the page did not go forward in the page';
+  await stay();
+  await pressSide(page, 'back');
+  if (!(await shows('Smoke sides'))) return 'the back button in the page did not go back in the page again';
+  if (!(await js(front('web')))) return 'the back button in the page left the browser while the page could go back';
+  await stay();
+  // A page can't press it by itself.
+  await page.executeJavaScript("document.body.dispatchEvent(new MouseEvent('mouseup', { button: 3, bubbles: true, cancelable: true }))");
+  await stay();
+  if (!(await js(front('web')))) return 'a page that made up a press of the back button moved the app';
+  await pressSide(page, 'back');
+  if (!(await waitInPage(win, front('changes'), 3_000))) {
+    // Seen once in some thirty runs: say who had the press.
+    const waits = await page.executeJavaScriptInIsolatedWorld(1999, [{ code: 'typeof window.__seshboardSide' }]);
+    const app = await js(`JSON.stringify({ over: document.querySelector('[aria-modal="true"], [role="menu"], [data-popover]')?.outerHTML.slice(0, 200) ?? null, rail: [...document.querySelectorAll('${S} [data-rail-tool]')].map((tool) => tool.dataset.railTool + ' ' + tool.dataset.railState) })`);
+    return `the back button in a page with nowhere to go did not bring Changes back (${page.getTitle()}, can go back: ${page.navigationHistory.canGoBack()}, listener: ${waits}, app: ${app})`;
+  }
+  await pressSide(win.webContents, 'back');
+  if (!(await waitInPage(win, none, 3_000))) return 'the back button did not close Changes';
+  await pressSide(win.webContents, 'forward');
+  if (!(await waitInPage(win, front('changes'), 3_000))) return 'the forward button did not open Changes again';
+  await pressSide(win.webContents, 'forward');
+  if (!(await waitInPage(win, front('web'), 3_000))) return 'the forward button did not bring the browser back';
+
+  await js(`${q(`${P} [data-web-preview-close]`)}.click()`);
+  if (!(await waitInPage(win, front('changes'), 3_000))) return 'Changes is not in front after the browser closed';
+  await js(`${changes}.click()`);
+  if (!(await waitInPage(win, none, 3_000))) return 'Changes did not close';
+
+  // A terminal docked right that back opens again behind Changes stays behind it.
+  const terminal = q(`${S} [data-toggle-terminal]`);
+  const dock = q(`${S} [data-terminal-dock]`);
+  await js(`${terminal}.click()`);
+  if (!(await waitInPage(win, dock, 5_000))) return 'the terminal did not open';
+  const below = (await js(`${dock}.dataset.terminalDock === 'bottom'`)) as boolean;
+  if (below) await js(`${dock}.click()`);
+  if (!(await waitInPage(win, front('terminal'), 3_000))) return 'the terminal docked right is not in front';
+  await js(`${changes}.click()`);
+  if (!(await waitInPage(win, front('changes'), 3_000))) return 'Changes did not open over the terminal';
+  await stay();
+  // To the front and closed at once: only passed through, so it is no step of its own.
+  await js(`(async () => { ${terminal}.click(); await new Promise((r) => setTimeout(r, 100)); ${terminal}.click(); })()`);
+  const terminalClosed = `${q(`${S} [data-rail-tool="terminal"]`)}?.dataset.railState === 'closed'`;
+  if (!(await waitInPage(win, `${terminalClosed} && ${front('changes')}`, 3_000))) return 'the terminal did not close behind Changes';
+  await stay();
+  await pressSide(win.webContents, 'back');
+  if (!(await waitInPage(win, `!(${terminalClosed})`, 3_000))) return 'the back button did not open the terminal again';
+  await stay();
+  if (!(await js(front('changes')))) return 'the terminal the back button opened took the front from Changes';
+  await js(`${terminal}.click()`);
+  if (!(await waitInPage(win, `${front('terminal')} && ${dock}`, 3_000))) return 'the terminal did not come to the front';
+  if (below) await js(`${dock}.click()`);
+  await js(`${terminal}.click()`);
+  await waitInPage(win, terminalClosed, 3_000);
+  await js(`${front('changes')} && ${changes}.click()`);
+  if (!(await waitInPage(win, none, 3_000))) return 'the terminal and Changes did not close';
+
+  // Back while you type in Ask: the message box takes the keys, which would be shortcuts on the page.
+  await stay();
+  await js(`${q(`${S} [data-toggle-ask]`)}.click()`);
+  const question = q(`${S} [data-ask-panel] textarea`);
+  if (!(await waitInPage(win, question, 5_000))) return 'Ask did not open';
+  await js(`${question}.focus()`);
+  await stay();
+  await pressSide(win.webContents, 'back');
+  if (!(await waitInPage(win, `!${question} && document.activeElement.matches('textarea') && !!document.activeElement.closest('${S}')`, 3_000))) return `the message box did not take the keys when back closed Ask (they are on ${await js('document.activeElement.outerHTML.slice(0, 120)')})`;
+  return 'ok: back and forward in the page, then from the page to Changes, then to no panel; forward to Changes and to the browser; a terminal came back behind Changes; the message box took the keys from Ask';
 }
 
 /**

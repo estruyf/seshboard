@@ -1,6 +1,6 @@
 import { useLayoutEffect } from 'react';
 import { create } from 'zustand';
-import { clampAskWidth, readTab, type PanelSizing, type RightTab } from '../components/ask/askWidth.ts';
+import { clampAskWidth, paneOfTab, readTab, type PanelSizing, type RightTab } from '../components/ask/askWidth.ts';
 import { useTerminals } from './terminalsStore.ts';
 
 const TAB_KEY = 'ui.rightPanelTab';
@@ -59,6 +59,8 @@ interface RightPanelLayout {
    * (the empty panel, Ask, Agents, Commands, Note and mods' panes). Changes, Files and the browser keep theirs.
    */
   full: ReadonlySet<string>;
+  /** The mods' panes and Agent's page open in each session on screen, as its view shows them: no store of ours opens those. */
+  viewTabs: ReadonlyMap<string, readonly RightTab[]>;
   setFull(owner: string, full: boolean): void;
   /** `owner` is the session, or the window's own terminal. */
   setTab(owner: string, tab: RightTab): void;
@@ -76,6 +78,7 @@ export const useRightPanel = create<RightPanelLayout>()((set) => ({
     set({ sizing });
   },
   full: new Set(),
+  viewTabs: new Map(),
   setFull: (owner, full) =>
     set((s) => {
       if (s.full.has(owner) === full) return s;
@@ -102,6 +105,14 @@ export const frontTab = (owner: string): RightTab => {
   return tabs.get(owner) ?? tab;
 };
 
+/** Puts the session's panel in front without changing the window's default tab. */
+export const restoreFront = (owner: string, tab: RightTab): void => useRightPanel.setState((s) => ({ tabs: new Map(s.tabs).set(owner, tab) }));
+
+/** Until when a session's terminal that comes to the right leaves the front as it is: back or forward put it there, and says which panel is in front. */
+const frontKeptUntil = new Map<string, number>();
+export const keepFront = (owner: string): void => void frontKeptUntil.set(owner, Date.now() + 300);
+export const frontKept = (owner: string): boolean => Date.now() < (frontKeptUntil.get(owner) ?? 0);
+
 /** The session's side panel takes the whole session area (Full), for the panels that share it. */
 export function useSidePanelFull(owner: string): boolean {
   return useRightPanel((s) => s.full.has(owner));
@@ -112,12 +123,28 @@ const shownTabs = new Map<string, RightTab | null>();
 export const setShownTab = (owner: string, tab: RightTab | null): void => void shownTabs.set(owner, tab);
 export const shownTab = (owner: string): RightTab | null => shownTabs.get(owner) ?? null;
 
-/** Says which panel a session's view shows (`shownTab`), for as long as the view is there. */
-export function useShownTab(owner: string, tab: RightTab | null): void {
+/** A mod's pane or Agent's page: a tab only the session's view knows to be open. */
+export const isViewTab = (tab: RightTab): boolean => tab === 'agent-page' || paneOfTab(tab) !== null;
+
+export function setViewTabs(owner: string, tabs: readonly RightTab[] | null): void {
+  useRightPanel.setState((s) => {
+    const viewTabs = new Map(s.viewTabs);
+    if (tabs) viewTabs.set(owner, tabs);
+    else viewTabs.delete(owner);
+    return { viewTabs };
+  });
+}
+
+/** Says which panel a session's view shows (`shownTab`), and which of its own it has open (`viewTabs`), for as long as the view is there. */
+export function useShownTab(owner: string, tab: RightTab | null, open: readonly RightTab[]): void {
   useLayoutEffect(() => {
     setShownTab(owner, tab);
     return () => void shownTabs.delete(owner);
   }, [owner, tab]);
+  const own = open.filter(isViewTab);
+  useLayoutEffect(() => setViewTabs(owner, own), [owner, own.join(' ')]);
+  // Apart from the one above: gone for a moment on every change, the history would note what was picked before.
+  useLayoutEffect(() => () => setViewTabs(owner, null), [owner]);
 }
 
 /** The tab in front in a session, as it shows it. */

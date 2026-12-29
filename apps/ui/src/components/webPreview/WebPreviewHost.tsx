@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { browserElsewhere, browserPopoutSession, shownElsewhere, useBrowserPopouts, usePopouts } from '../../state/popoutsStore.ts';
 import { useRightPanel } from '../../state/rightPanelStore.ts';
+import { pressSideButton } from '../../state/navHistoryStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast, useToasts } from '../../state/toastStore.ts';
 import { fileManagerName } from '../../lib/platform.ts';
@@ -177,6 +178,7 @@ export function WebPreviewHost() {
         if (event.kind === 'quote') return tab && quoteInMessage(tab, event.text, event.url);
         if (event.kind === 'element') return tab && addElementToMessage(tab, event.element);
         if (event.kind === 'download') return showDownload(event);
+        if (event.kind === 'history') return pressSideButton(event.direction);
         if (!browserOn()) return;
         if (event.kind === 'popup') {
           if (tab) useWebPreview.getState().openTab(tab.owner, event.url);

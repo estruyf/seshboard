@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { emptyHistory, HISTORY_LIMIT, PASSING_MS, record, settingsOrigin, step, type NavHistory, type NavPlace } from './navHistory.ts';
+import { emptyHistory, HISTORY_LIMIT, PASSING_MS, record, sameStop, settingsOrigin, step, type NavHistory, type NavPlace } from './navHistory.ts';
 import { leaf } from './tiling.ts';
+import type { RightTab } from '../components/ask/askWidth.ts';
 
 /** A session place: no pane (Home), one, or two side by side; `active` is the first unless said. */
 const session = (first: string | null, second: string | null = null, active: 'first' | 'second' = 'first'): NavPlace => ({
@@ -8,6 +9,8 @@ const session = (first: string | null, second: string | null = null, active: 'fi
   layout: first === null ? null : second === null ? { id: first } : { direction: 'row', children: [{ id: first }, { id: second }], sizes: [0.5, 0.5] },
   active: active === 'second' ? second : first,
 });
+/** One pane with these panels open. */
+const panels = (id: string, open: RightTab[], front: RightTab): NavPlace => ({ view: 'session', layout: { id }, active: id, panels: { [id]: { open, front } } });
 const project = (root: string, tab: 'overview' | 'memory' = 'overview'): NavPlace => ({ view: 'project', root, tab });
 const settings = (section: 'general' | 'memory'): NavPlace => ({ view: 'settings', section, from: 'session' });
 
@@ -26,9 +29,32 @@ describe('record', () => {
     expect(record(h, session('a'), 5000)).toBe(h);
   });
 
-  it('changes the entry for another tab, Settings page or active pane', () => {
-    expect(record(visit(project('/p')), project('/p', 'memory'), 9000).entries).toEqual([project('/p', 'memory')]);
-    expect(record(visit(settings('general')), settings('memory'), 9000).entries).toEqual([settings('memory')]);
+  it('adds an entry for another tab of a project or page of Settings', () => {
+    expect(record(visit(project('/p')), project('/p', 'memory'), 9000).entries).toEqual([project('/p'), project('/p', 'memory')]);
+    expect(record(visit(settings('general')), settings('memory'), 9000).entries).toEqual([settings('general'), settings('memory')]);
+  });
+
+  it('adds an entry when a panel opens, comes to the front or closes', () => {
+    const changes = panels('a', ['changes'], 'changes');
+    const both = panels('a', ['files', 'changes'], 'files');
+    const switched = panels('a', ['files', 'changes'], 'changes');
+    expect(visit(session('a'), changes, both, switched, session('a')).entries).toEqual([session('a'), changes, both, switched, session('a')]);
+  });
+
+  it('takes the same panels in another order as the same stop', () => {
+    const at = (...open: RightTab[]): NavPlace => ({ view: 'session', layout: null, active: 'a', panels: { a: { open, front: 'canvas:x' } } });
+    expect(sameStop(at('canvas:x', 'canvas:y'), at('canvas:y', 'canvas:x'))).toBe(true);
+    expect(sameStop(at('canvas:x', 'canvas:y'), at('canvas:x'))).toBe(false);
+  });
+
+  it('takes back the entry of a panel closed at once', () => {
+    const opened = record(visit(session('b'), session('a')), panels('a', ['changes'], 'changes'), 9000);
+    const closed = record(opened, session('a'), 9000 + PASSING_MS - 1);
+    expect(closed.entries).toEqual([session('b'), session('a')]);
+    expect(closed.index).toBe(1);
+  });
+
+  it('changes the entry for another active pane', () => {
     expect(record(visit(session('a', 'b')), session('a', 'b', 'second'), 9000).entries).toEqual([session('a', 'b', 'second')]);
   });
 
@@ -68,10 +94,10 @@ describe('record', () => {
     expect(record(back, project('/p'), 9000).entries).toEqual([session('a'), project('/p')]);
   });
 
-  it('keeps what is ahead when only the tab changes after a step back', () => {
-    const h = visit(project('/p'), session('b'));
+  it('keeps what is ahead when only the active pane changes after a step back', () => {
+    const h = visit(session('a', 'b'), project('/p'));
     const back: NavHistory = { ...h, index: 0, at: 0 };
-    expect(record(back, project('/p', 'memory'), 9000).entries).toEqual([project('/p', 'memory'), session('b')]);
+    expect(record(back, session('a', 'b', 'second'), 9000).entries).toEqual([session('a', 'b', 'second'), project('/p')]);
   });
 
   it('keeps the latest entries only', () => {
@@ -105,12 +131,15 @@ describe('settingsOrigin', () => {
   const over = (section: 'general' | 'memory'): NavPlace => ({ view: 'settings', section, from: 'project' });
 
   it('names the Settings page a project was opened from', () => {
-    expect(settingsOrigin(visit(session('a'), settings('memory'), project('/p', 'memory')), '/p')).toBe('memory');
-    expect(settingsOrigin(visit(project('/q'), over('memory'), project('/p', 'memory')), '/p')).toBe('memory');
+    expect(settingsOrigin(visit(session('a'), settings('memory'), project('/p', 'memory')), '/p')).toEqual(settings('memory'));
+    expect(settingsOrigin(visit(project('/q'), over('memory'), project('/p', 'memory')), '/p')).toEqual(over('memory'));
+    // Other tabs opened in it since.
+    expect(settingsOrigin(visit(settings('memory'), project('/p', 'memory'), project('/p')), '/p')).toEqual(settings('memory'));
   });
 
   it('is null after closing Settings opened over the same project', () => {
     expect(settingsOrigin(visit(project('/p'), over('memory'), project('/p')), '/p')).toBeNull();
+    expect(settingsOrigin(visit(project('/p'), over('general'), over('memory'), project('/p')), '/p')).toBeNull();
   });
 
   it('is null for a project not reached from Settings', () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useRightPanel } from '../../state/rightPanelStore.ts';
+import { frontKept, useRightPanel } from '../../state/rightPanelStore.ts';
 import { isRemoteRowId } from '../../state/remoteSelection.ts';
 import { useTerminals } from '../../state/terminalsStore.ts';
 import type { RightTab } from '../ask/askWidth.ts';
@@ -29,10 +29,10 @@ export function useTerminalFront(owner: string, onRight: boolean, tab: RightTab 
     }
     wasFront.current = front;
   }, [front]);
-  // The terminal coming to the right (opened, or docked there) comes to the front, as a panel opened there does.
+  // The terminal coming to the right (opened, or docked there) comes to the front, as a panel opened there does. Not when back or forward opened it behind another.
   const wasOnRight = useRef(onRight);
   useEffect(() => {
-    if (onRight && !wasOnRight.current && wasAvailable.current) useRightPanel.getState().setTab(owner, 'terminal');
+    if (onRight && !wasOnRight.current && wasAvailable.current && !frontKept(owner)) useRightPanel.getState().setTab(owner, 'terminal');
     wasOnRight.current = onRight;
   }, [onRight]);
   // After the one above, which reads it.

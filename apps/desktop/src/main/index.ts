@@ -65,7 +65,7 @@ import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, r
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
 import { checkCompactedLine, runCompactedStep } from './compactedSmoke.ts';
 import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByComputerStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
-import { runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
+import { runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runSideButtonsStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
 import { RendererQueue } from './rendererQueue.ts';
 import { runScreenshotTour } from './screenshotTour.ts';
 import { SmokeRun } from './smokeRunner.ts';
@@ -8107,6 +8107,17 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (preferences.get().browserEnabled && !(await js(`Boolean(document.querySelector('${rail} [data-toggle-web]'))`))) return 'the remote session’s rail has no Browser';
   if (!(await waitInPage(win, `Boolean(document.querySelector('${rail} [data-toggle-terminal]') && document.querySelector('${rail} [data-toggle-files]'))`, 8_000))) return 'the remote session’s rail has no Terminal or no Files, though that computer gave Full access';
   await shot(win, 'computers-session.png');
+  // Its Changes stays open for the session while you look at another one there, and only for that session.
+  const changesFront = `document.querySelector('${rail} [data-rail-tool="changes"]')?.dataset.railState === 'front'`;
+  const otherRow = `[...document.querySelectorAll(${JSON.stringify(row)})].find((r) => r.innerText.includes('Move the login form'))`;
+  await click(`${rail} [data-toggle-changes]`);
+  if (!(await waitInPage(win, changesFront, 3_000))) return 'Changes did not open in the remote session';
+  await js(`${otherRow}.click()`);
+  if (!(await waitInPage(win, `${otherRow}.getAttribute('aria-current') === 'true' && document.querySelector('${rail}') && !(${changesFront})`, 5_000))) return 'Changes of one remote session is open in another';
+  await js(`document.querySelector(${JSON.stringify(row)}).click()`);
+  if (!(await waitInPage(win, changesFront, 5_000))) return 'Changes of a remote session did not stay open while another was shown';
+  await click(`${rail} [data-toggle-changes]`);
+  if (!(await waitInPage(win, `!(${changesFront})`, 3_000))) return 'Changes did not close in the remote session';
 
   // 3a. A path in the reply to a file Claude wrote there opens in the preview, read by that computer (`files.read`),
   // without Open in editor or Show in the file manager, which would act on this computer. Esc closes it.
@@ -23097,6 +23108,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser window: a session\'s tabs move to a window of their own, the agent finds the page there, Move back and closing put them back', () =>
     runBrowserWindowStep(win, { ...browserDeps, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, shotOf: (target, name) => shot(target, name) }), { timeoutMs: 60_000 });
   await step('browser pick: an element picked on a session\'s page and the page\'s menu send to the message', () => runBrowserPickStep(win, browserDeps), { timeoutMs: 45_000 });
+  await step('back and forward: the mouse buttons go through the page, then the session\'s panels', () => runSideButtonsStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('browser download: a link to a file saves it in the Downloads folder, with a toast to show it', () => runBrowserDownloadStep(win, browserDeps));
   await step('browser link: seshboard://open opens its page in the Browser view, once, refuses file:, and with the browser off has its switch', () => runBrowserLinkStep(win, browserDeps));
   await step('browser outside link: with the browser off, an outside link goes to the browser', () => runBrowserOutsideLinkStep(win, browserDeps));

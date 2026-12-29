@@ -205,7 +205,9 @@ export const useWebPreview = create<WebPreviewState>()((set, get) => {
       else {
         // The tabs you didn't pin go with the panel (⌘⇧T brings one back); pinned ones stay for next time.
         const loose = get().tabs.filter((t) => t.owner === sessionId && !t.pinned);
-        set((s) => ({ closed: loose.reduce(rememberClosed, s.closed) }));
+        // The one on show last, so it comes back first.
+        const front = frontTab(get(), sessionId);
+        set((s) => ({ closed: [...loose.filter((t) => t !== front), ...loose.filter((t) => t === front)].reduce(rememberClosed, s.closed) }));
         tabs((s) => loose.reduce((state, t) => closeTab(state, t.id), s));
       }
       set((s) => ({ panels: without(s.panels, sessionId), full: without(s.full, sessionId) }));
