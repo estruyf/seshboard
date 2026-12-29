@@ -264,6 +264,8 @@ export interface CopilotDriver extends ProviderDriver {
   inUse(sessionIds: readonly string[]): Promise<Set<string> | null>;
   /** A new session with `sessionId`'s events before `toEventId` (all of them when null). Returns its id. */
   fork(sessionId: string, toEventId: string | null): Promise<string>;
+  /** The environment changed: the runtime from before stops once nothing uses it, and the next use starts one in the new. Settles once one that still ran is gone. */
+  environmentChanged(): Promise<void> | undefined;
   /** Renames a session that isn't running here: resumed for the change, then let go. */
   renameSession(sessionId: string, cwd: string, title: string): Promise<void>;
   ask: NonNullable<ProviderDriver['ask']>;
@@ -325,7 +327,20 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
   let client: Promise<CopilotSdkClient> | undefined;
   /** The started client, once it is (for its process id). */
   let started: CopilotSdkClient | null = null;
+  /** Counts the environments (`environmentChanged`), and the one the runtime started in. */
+  let environment = 0;
+  let startedIn = 0;
+  /** What uses the runtime now: each running session, question, fork and request. */
+  let users = 0;
+  /** Who waits for the runtime from before to be gone (`environmentChanged`). */
+  let waiting: Array<() => void> = [];
+  const takeWaiting = () => {
+    const taken = waiting;
+    waiting = [];
+    return () => taken.forEach((gone) => gone());
+  };
   const connect = () => {
+    if (!client) startedIn = environment;
     client ??= (async () => {
       const binary = await options.binary();
       if (!binary) throw new Error(INSTALL);
@@ -336,9 +351,56 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
     })().catch((error: unknown) => {
       // Not cached: installing or signing in later should work without restarting Seshboard.
       client = undefined;
+      takeWaiting()();
       throw error;
     });
     return client;
+  };
+  const stop = async () => {
+    const current = client;
+    client = undefined;
+    started = null;
+    const gone = takeWaiting();
+    try {
+      if (current) await (await current.catch(() => null))?.stop();
+    } finally {
+      gone();
+    }
+  };
+  /** Stops a runtime from before the environment changed, once nothing uses it. */
+  const stopStale = () => {
+    if (client && users === 0 && startedIn !== environment) void stop().catch(() => {});
+  };
+  /** Keeps the runtime while something uses it. Returns the function that lets go (once). */
+  const hold = () => {
+    users++;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      users--;
+      stopStale();
+    };
+  };
+  const whileHeld = async <T>(work: () => Promise<T>): Promise<T> => {
+    const release = hold();
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  };
+  /** Does `work` on the runtime (started when none runs), which stays until it is done. */
+  const using = <T>(work: (sdk: CopilotSdkClient) => Promise<T>) => whileHeld(async () => work(await connect()));
+  /** Starts a session on the runtime, which stays until the session calls `release`, or its start fails. */
+  const startHeld = async (start: (sdk: CopilotSdkClient, release: () => void) => Promise<DriverSession>): Promise<DriverSession> => {
+    const release = hold();
+    try {
+      return await start(await connect(), release);
+    } catch (error) {
+      release();
+      throw error;
+    }
   };
 
   /**
@@ -347,7 +409,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
    * request and the card's name for it; the rest is declined with `reason`, without asking anyone. The fork is deleted
    * after, as Claude Code's never stays on disk.
    */
-  const forkTurn = async (params: {
+  const forkTurn = (params: {
     sessionId: string;
     cwd: string;
     model: string | null;
@@ -359,8 +421,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
     reason: string | ((card: { name: string; input: Record<string, unknown> }) => Promise<string>);
     servers?: CopilotSessionOptions['mcpServers'];
     allows(request: Record<string, unknown>, card: { name: string; input: Record<string, unknown> }): Promise<boolean>;
-  }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => {
-    const sdk = await connect();
+  }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => using(async (sdk) => {
     const sessions = sdk.rpc?.sessions;
     if (!sessions) throw new Error("This version of Copilot CLI can't fork sessions");
     const { sessionId: forkId } = await sessions.fork({ sessionId: params.sessionId });
@@ -422,10 +483,10 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       await sdk.deleteSession?.(forkId).catch(() => {});
     }
     return { answer, ...(error ? { error } : {}), spent, usage: usage.length ? sumByModel(usage) : null };
-  };
+  });
 
   /** A session's events through Copilot's own API, while its runtime runs here (null otherwise: the file is read). */
-const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => {
+  const readEvents = (sessionId: string): Promise<CopilotEvent[] | null> => whileHeld(async () => {
     const sessions = started?.rpc?.sessions;
     if (!sessions) return null;
     const events: CopilotEvent[] = [];
@@ -439,7 +500,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       cursor = read.cursor;
     }
     throw new Error(`Session ${sessionId} has more events than Seshboard reads through Copilot`);
-  };
+  });
 
   /** The sessions running here, by id: an MCP App talks to its server through its session. */
   const running = new Map<string, CopilotSdkSession>();
@@ -457,7 +518,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       const binary = await options.binary();
       if (!binary) return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
       try {
-        const auth = await (await connect()).getAuthStatus();
+        const auth = await using((sdk) => sdk.getAuthStatus());
         const login = auth.isAuthenticated ? (auth.login ?? null) : null;
         return { binary: binary.path, version: binary.version, signedIn: auth.isAuthenticated, account: auth.statusMessage ?? auth.login ?? null, login, problem: auth.isAuthenticated ? null : SIGN_IN, ...(auth.isAuthenticated ? {} : { needsSignIn: true }) };
       } catch (error) {
@@ -465,19 +526,18 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       }
     },
 
-    async quota(): Promise<ProviderQuota | null> {
-      const account = (await connect()).rpc?.account;
+    quota: (): Promise<ProviderQuota | null> => using(async (sdk) => {
+      const account = sdk.rpc?.account;
       if (!account) return null;
       return premiumQuota((await account.getQuota({})).quotaSnapshots);
-    },
+    }),
 
-    async commands() {
-      const listed = await (await connect()).rpc?.commands?.list().catch(() => null);
+    commands: () => using(async (sdk) => {
+      const listed = await sdk.rpc?.commands?.list().catch(() => null);
       return commandList(listed?.commands ?? []);
-    },
+    }),
 
-    async models(): Promise<ModelOption[]> {
-      const sdk = await connect();
+    models: (): Promise<ModelOption[]> => using(async (sdk) => {
       // Fusion's tiers come with the model list on newer runtimes; an older one has none, and its models still show.
       // The runtime's own list is asked every time, so it follows the account; the SDK's is cached for as long as the runtime runs.
       const listed = await sdk.rpc?.models?.list({}).catch(() => null);
@@ -488,36 +548,35 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         return { value: m.id, displayName: m.name, description: '', supportsEffort: m.capabilities?.supports?.reasoningEffort === true, ...(efforts ? { efforts } : {}) };
       });
       return withFusion(options, fusionModels(listed?.auto?.tiers));
-    },
+    }),
 
-    async cheapModel() {
-      const sdk = await connect();
+    cheapModel: () => using(async (sdk) => {
       const listed = await sdk.rpc?.models?.list({}).catch(() => null);
       return cheapestModel(listed?.models?.length ? listed.models : await sdk.listModels());
-    },
+    }),
 
     readEvents,
 
-    async inUse(sessionIds) {
+    inUse: (sessionIds) => whileHeld(async () => {
       const sessions = started?.rpc?.sessions;
       if (!sessions) return null;
       if (!sessionIds.length) return new Set();
       // Locks of Copilot's own runtime (Seshboard's) don't count: it answers for the other processes.
       return new Set((await sessions.checkInUse({ sessionIds: [...sessionIds] })).inUse);
-    },
+    }),
 
-    async fork(sessionId, toEventId) {
-      const sessions = (await connect()).rpc?.sessions;
+    fork: (sessionId, toEventId) => using(async (sdk) => {
+      const sessions = sdk.rpc?.sessions;
       if (!sessions) throw new Error("This version of Copilot CLI can't fork sessions");
       return (await sessions.fork({ sessionId, ...(toEventId ? { toEventId } : {}) })).sessionId;
-    },
+    }),
 
     mcpApps: {
       async resource({ sessionId, server, uri, callId }) {
         const apps = running.get(sessionId)?.rpc.mcp.apps;
         if (apps) return (await apps.readResource({ serverName: server, uri })).contents;
         // Not running here: the page as Copilot kept it with the call's result.
-        const page = callId ? keptPage(await connect().then(() => readEvents(sessionId)).catch(() => null), callId, uri, server) : null;
+        const page = callId ? keptPage(await using(() => readEvents(sessionId)).catch(() => null), callId, uri, server) : null;
         if (!page) throw new RpcError('NOT_RUNNING', 'Continue the session to use this.');
         return [page];
       },
@@ -569,10 +628,13 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       // Named here, so it is kept out of the sidebar before Copilot writes anything of it.
       const id = randomUUID();
       onStart(id);
+      const release = hold();
       let answer: string | null = null;
       let error: string | undefined;
       const usage: AskUsage[] = [];
       let off = () => {};
+      /** Ends the wait for the answer: nothing listens for it any more, and the run holds the runtime until it ends. */
+      let finish = () => {};
       let sdk: CopilotSdkClient | null = null;
       let session: CopilotSdkSession | null = null;
       let cwd: string | null = null;
@@ -611,6 +673,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         session = made;
         if (over) return;
         const finished = new Promise<void>((resolve) => {
+          finish = resolve;
           off = made.on((event) => {
             const data = (event.data ?? {}) as Record<string, unknown>;
             if (event.type === 'assistant.message' && typeof data.content === 'string' && data.content.trim()) answer = data.content;
@@ -629,7 +692,7 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       const running = run();
       // A start that finishes after the time is up (a slow runtime or MCP server) is let go of then.
       const late = () => (over ? letGo() : undefined);
-      running.then(late, late);
+      void running.then(late, late).finally(hold());
       // The whole run is timed, the start included, as Claude Code's `answerOnce` is.
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -644,12 +707,14 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         clearTimeout(timer);
         over = true;
         await letGo();
+        finish();
+        release();
       }
       return { answer, ...(error ? { error } : {}), usage: usage.length ? sumByModel(usage) : null };
     },
 
-    async renameSession(sessionId, cwd, title) {
-      const session = await (await connect()).resumeSession(sessionId, {
+    renameSession: (sessionId, cwd, title) => using(async (sdk) => {
+      const session = await sdk.resumeSession(sessionId, {
         workingDirectory: cwd,
         streaming: false,
         clientName: SESHBOARD_CLIENT,
@@ -661,10 +726,9 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
       } finally {
         await session.disconnect().catch(() => {});
       }
-    },
+    }),
 
-    async start(config: DriverSessionConfig, events: DriverEvents): Promise<DriverSession> {
-      const sdk = await connect();
+    start: (config: DriverSessionConfig, events: DriverEvents): Promise<DriverSession> => startHeld(async (sdk, release) => {
       /** Requests waiting for an answer, with what they asked: a mode that asks less answers them. */
       const pending = new Map<string, { request: Record<string, unknown>; resolve: (answer: PermissionAnswer) => void }>();
       /** Questions and plans waiting on their card: no mode answers them, only you. */
@@ -926,16 +990,18 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
           dropAll();
           off();
           if (running.get(session.sessionId) === session) running.delete(session.sessionId);
-          await session.disconnect();
+          await session.disconnect().finally(release);
         },
       };
+    }),
+
+    environmentChanged() {
+      environment++;
+      const gone = client && new Promise<void>((resolve) => waiting.push(resolve));
+      stopStale();
+      return gone;
     },
 
-    async dispose() {
-      const current = client;
-      client = undefined;
-      started = null;
-      if (current) await (await current.catch(() => null))?.stop();
-    },
+    dispose: stop,
   };
 }

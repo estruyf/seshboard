@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, Notification, nativeTheme, powerMonitor, powerSaveBlocker, protocol, screen, shell, systemPreferences, Tray, webContents as electronWebContents, type MenuItemConstructorOptions, type NativeImage } from 'electron';
-import { APP_ICONS, asksSkimMarks, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, withSoundColumn, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot } from '@seshboard/protocol/bridge';
+import { APP_ICONS, asksSkimMarks, DEFAULT_PREFERENCES, followCanvasSession, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, withSoundColumn, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
@@ -747,6 +747,9 @@ function sessionMoved(from: string, to: string): void {
   if (rekey(browserPopouts, from, to)) broadcastBrowserPopouts();
   rekey(browserPopoutTabs, from, to);
   for (const [windowId, id] of focusedSessions) if (id === from) focusedSessions.set(windowId, to);
+  // Kept here, so it holds with no window open too: the canvas that started it shows the new one.
+  const canvasSessions = followCanvasSession(preferences.get().canvasSessions, from, to);
+  if (canvasSessions) updatePreferences({ canvasSessions });
 }
 
 // The VS Code companion sent context and asked to see it: the editor is in front, so take focus from it.
@@ -966,6 +969,8 @@ const asksBeforeQuit = () => preferences.get().confirmQuit || quitContext;
  * clicked after the window was closed (a new one is still loading), Settings… with no window open.
  */
 const pendingMessages = new RendererQueue();
+/** The same for a pop-out or browser window that is still loading, by its page's id: what waits is for that window only. */
+const pendingOwn = new Map<number, RendererQueue>();
 
 function bringToFront(win: BrowserWindow): void {
   if (win.isMinimized()) win.restore();
@@ -1556,7 +1561,12 @@ function showWindow(): BrowserWindow {
 /** Sends now if the window's renderer is listening, otherwise when it reports ready. */
 function sendToWindow(win: BrowserWindow, channel: string, payload: unknown, options: { latestOnly?: boolean } = {}): void {
   if (readyRenderers.has(win.webContents.id)) win.webContents.send(channel, payload);
-  else pendingMessages.push(channel, payload, options);
+  else if (win === mainWindow) pendingMessages.push(channel, payload, options);
+  else {
+    const queue = pendingOwn.get(win.webContents.id) ?? new RendererQueue();
+    pendingOwn.set(win.webContents.id, queue);
+    queue.push(channel, payload, options);
+  }
 }
 
 /**
@@ -1940,6 +1950,12 @@ function loadRenderer(win: BrowserWindow, popout?: string, panelPage: 'menubar' 
   });
   win.on('closed', () => {
     readyRenderers.delete(contentsId);
+    const waiting = pendingOwn.get(contentsId)?.drain() ?? [];
+    pendingOwn.delete(contentsId);
+    // Closed before it could take them: text for its message box and a browser's tabs go to the main window, which has the session again.
+    if (!quitting && mainWindow && !mainWindow.isDestroyed()) {
+      for (const { channel, payload } of waiting) if (channel === IpcChannel.browserMessage || channel === IpcChannel.browserReturned) sendToWindow(mainWindow, channel, payload);
+    }
     focusedSessions.delete(contentsId);
   });
 
@@ -2206,13 +2222,14 @@ ipcMain.on(IpcChannel.reportBrowserTabs, (event, tabs: unknown) => {
   browserPopoutTabs.set(entry[0], tabs);
   if (handoffTabCount(tabs) !== before) broadcastBrowserPopouts();
 });
-// A quote or a picked element for the session's message, which is in the window that shows the session.
-ipcMain.on(IpcChannel.browserToMessage, (event, item: unknown) => {
+// A quote or a picked element for the session's message, which is in the window that shows the session. The main window
+// names the session: text and chips for one that has a window of its own (`fillBox`).
+ipcMain.on(IpcChannel.browserToMessage, (event, item: unknown, named: unknown) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  const entry = [...browserPopouts].find(([, browser]) => browser === win);
-  const target = entry ? sessionWindow(entry[0]) : null;
-  if (!entry || !target || target.isDestroyed() || !item || typeof item !== 'object') return;
-  sendToWindow(target, IpcChannel.browserMessage, { sessionId: entry[0], item });
+  const sessionId = keyOf(browserPopouts, win) ?? (win === mainWindow && typeof named === 'string' ? named : null);
+  const target = sessionId ? sessionWindow(sessionId) : null;
+  if (!target || target.isDestroyed() || !item || typeof item !== 'object') return;
+  sendToWindow(target, IpcChannel.browserMessage, { sessionId, item });
 });
 // Move back: the browser window goes first, then the session's window shows the tabs in its Browser panel.
 ipcMain.on(IpcChannel.popInBrowser, (event) => {
@@ -2478,8 +2495,10 @@ ipcMain.on(IpcChannel.rendererReady, (event, report: RendererReadyReport) => {
   };
   readyRenderers.add(event.sender.id);
   const win = BrowserWindow.fromWebContents(event.sender);
-  // What waited for a window is for the main one; a pop-out only shows its session.
-  if (!win || win !== mainWindow) return;
+  if (!win || win !== mainWindow) {
+    for (const { channel, payload } of pendingOwn.get(event.sender.id)?.drain() ?? []) event.sender.send(channel, payload);
+    return;
+  }
   // A smoke step reloaded the window on purpose (`reloadForSmoke`): its report is not the engine restarting.
   if (smokeReloads > 0) {
     smokeReloads--;
@@ -7470,13 +7489,19 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
     await shot(win, 'agents-across-computers-off.png');
     await click('[data-remote-agents-switch]');
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]:not([data-agents-off])')`, 5_000))) return 'the row did not show Read plainly again with the switch on';
-    // Always allow on a start card: the row lists the project, and a click asks again next time.
+    // Always allow on a start card and on one that passes on your approval: the row lists the project, and a click asks again next time.
     engine.send({ type: 'smokeAllowStart', root: '/smoke/always-allow', name: 'Smoke project' });
-    const allowed = `${row} [data-computer-starts-allowed] [data-computer-start-allowed]`;
-    if (!(await waitInPage(win, `document.querySelector('${allowed}')?.innerText.includes('Smoke project')`, 5_000))) return 'the row does not list the project agents start in without asking';
-    await click(allowed);
-    if (!(await waitInPage(win, `!document.querySelector('${row} [data-computer-starts-allowed]')`, 5_000))) return 'a click on the project did not take it off the row';
-    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off said Off for all computers and kept Read for when it was on again, Starts without asking listed the project and a click took it back`;
+    for (const what of ['relays', 'starts']) {
+      const allowed = `${row} [data-computer-always="${what}"] [data-computer-always-project]`;
+      if (!(await waitInPage(win, `document.querySelector('${allowed}')?.innerText.includes('Smoke project')`, 5_000))) return `the row does not list the project always allowed for ${what}`;
+      if (what === 'relays') {
+        await js(`document.querySelector('${row}').scrollIntoView({ block: 'center' })`);
+        await shot(win, 'agents-across-computers-always.png');
+      }
+      await click(allowed);
+      if (!(await waitInPage(win, `!document.querySelector('${row} [data-computer-always="${what}"]')`, 5_000))) return `a click on the project did not take it off the row (${what})`;
+    }
+    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off said Off for all computers and kept Read for when it was on again, Starts and Approves without asking listed the project and a click took each back`;
   })();
   // Clean up: back to Start, the computer removed.
   await click(`${row} [data-computer-agents]`);
@@ -11277,6 +11302,8 @@ async function runStartFromSelectionStep(win: BrowserWindow): Promise<string> {
     if (!(await until(() => created().length > before, 8_000))) return 'Start did not create a session';
     const made = created().at(-1)!;
     started = made.sessionId;
+    // The engine logs it before the UI hears of it: cleaned up sooner, the UI opens the closed session after all, over the one the next steps need.
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${started}"]')`, 10_000))) return 'the new session did not open';
     if (made.parentSessionId !== parentId) return `the new session did not go under the session (${String(made.parentSessionId)})`;
     if (!made.prompt.includes(selected.slice(0, 40))) return 'the new session did not get the selected text';
     if (!made.prompt.includes(parentId)) return 'the new session did not get a link to the session';
@@ -22441,6 +22468,25 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
       await shot(win, 'canvas-chat.png');
       await js(`(() => { document.querySelectorAll('${pane} [data-context-chip-remove]').forEach((b) => b.click()); const t = ${box}; if (t) { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
     }
+    // A session beside the canvas goes on under another id (/clear): the pane follows it, before it has a transcript. Once
+    // that one ends with no message, the pane is a New session box, not the canvas's older session.
+    {
+      const key = `~smoke-any\n${root}`;
+      const shows = (id: string) => `!!document.querySelector('${pane} [data-canvas-chat-session-id="${id}"]')`;
+      const move = (from: string, to: string, closed = false) => engine.send({ type: 'smokeCleared', from, to, cwd: root, closed });
+      const older = smokeSessionId;
+      move('smoke-none', 'smoke-uncleared');
+      updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [key]: [older, 'smoke-uncleared'] } });
+      const shown = await waitInPage(win, shows('smoke-uncleared'), 8_000);
+      if (shown) move('smoke-uncleared', 'smoke-cleared');
+      const followed = shown && (await waitInPage(win, shows('smoke-cleared'), 5_000));
+      const kept = preferences.get().canvasSessions[key]?.join();
+      move(shown ? 'smoke-none' : 'smoke-uncleared', shown ? 'smoke-cleared' : 'smoke-uncleared', true);
+      if (!shown) return 'failed: the pane did not show the running session';
+      if (!followed) return `failed: the pane did not follow a session after /clear (the canvas has ${kept})`;
+      if (kept !== `${older},smoke-uncleared,smoke-cleared`) return `failed: the canvas does not remember the session after /clear (${kept})`;
+      if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-start-box]')`, 5_000))) return `failed: the pane is not a New session box once that session ended${(await js(shows(older))) ? ', it shows the older session' : ''}`;
+    }
     // For a repository that is none of your projects: an offer to clone it, and nothing else.
     const beforeClone = asked();
     engine.send({ type: 'smokeSessionTool', sessionId: smokeSessionId, tool: 'canvas_action', args: { canvas: '~smoke-any', action: 'ask', input: { text: 'Review it', repo: 'someone/not-here' } } });
@@ -22449,6 +22495,36 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     // A session this canvas started shows in the pane, with its conversation.
     updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [`~smoke-any\n${root}`]: [smokeSessionId] } });
     if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}] [data-transcript-item]')`, 8_000))) return "failed: the pane did not show the session the canvas started";
+    // In its own window it is open there only: the pane says so, and shows it again once that window closes.
+    await js(`document.querySelector('${pane} [data-open-in-new-window]').click()`);
+    try {
+      if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-own-window]') && !document.querySelector('${pane} [data-transcript]')`, 8_000))) return 'failed: the pane still shows the session that has its own window';
+      await shot(win, 'canvas-own-window.png');
+      // What the canvas puts in its message box goes to that window: once while it still loads, and once when it is there.
+      const pop = popouts.get(smokeSessionId);
+      if (!pop) return 'failed: the session has no window of its own';
+      const compose = async (text: string) => {
+        const already = asked();
+        engine.send({ type: 'smokeSessionTool', sessionId: smokeSessionId, tool: 'canvas_action', args: { canvas: '~smoke-any', action: 'ask', input: { text, pick: `picked: ${text}` } } });
+        return until(() => asked() > already, 8_000);
+      };
+      const has = (text: string) => `(document.querySelector('textarea[data-composer]')?.value ?? '').includes('${text}') && !!document.querySelector('[data-context-chip]')`;
+      const loading = !readyRenderers.has(pop.webContents.id);
+      if (!(await compose('While it loads')) || !(await waitInPage(pop, has('While it loads'), 20_000))) return `failed: host.compose did not reach the session's own window (${loading ? 'still loading' : 'ready'} then)`;
+      if (!(await compose('Once it is there')) || !(await waitInPage(pop, `${has('While it loads')} && ${has('Once it is there')}`, 10_000))) return "failed: a second host.compose did not reach the session's own window";
+      // Past the drafts' relay between windows, which must not undo the text or the chip.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    } finally {
+      const pop = popouts.get(smokeSessionId);
+      if (pop && !pop.isDestroyed()) pop.close();
+    }
+    // The conversation, not its rows: a pipeline's run and the filled message box can leave no room for one in the pane.
+    if (!(await waitInPage(win, `!document.querySelector('${pane} [data-canvas-chat-own-window]') && !!document.querySelector('${pane} [data-transcript]:not([data-transcript-count="0"])')`, 8_000))) return `failed: the pane did not show the session again after its window closed (${JSON.stringify({ stillOpen: popouts.has(smokeSessionId), ...(await js(`(() => { const p = document.querySelector('${pane}'); return { note: !!p?.querySelector('[data-canvas-chat-own-window]'), chat: p?.querySelector('[data-canvas-chat-session-id]')?.dataset.canvasChatSessionId ?? null, visible: document.visibilityState, text: p?.innerText.slice(0, 300) ?? null }; })()`)) })})`;
+    await shot(win, 'canvas-window-closed.png');
+    const back = `document.querySelector('${pane} textarea[data-composer]')`;
+    const backChips = `document.querySelectorAll('${pane} [data-context-chip-remove]')`;
+    if (!(await waitInPage(win, `(${back}?.value ?? '').includes('Once it is there') && ${backChips}.length === 2`, 5_000))) return `failed: the message did not come back whole from the session's own window (${JSON.stringify(await js(`({ text: ${back}?.value ?? null, chips: ${backChips}.length })`))})`;
+    await js(`(() => { ${backChips}.forEach((b) => b.click()); const t = ${back}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     return 'ok: no Canvases item and Settings\' empty line without canvases; icon.svg drawn in Settings, the list and the bar, the letter for one that failed the check; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; one mark on the bar (its button while pinned, the Canvases item after); pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, offered Show in the file manager, opened on the canvas\'s own folder for Change this canvas, ran again after Restart, said when newer code arrived and asked for trust before it ran it, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
   } finally {
     await closeMenu().catch(() => {});
@@ -22660,6 +22736,32 @@ function writeSmokeResult(): void {
       2,
     ),
   );
+}
+
+/** Stops the engine's process twice, the second time with the system's own word that the computer slept, and reads what engine.log says. */
+async function runStallLogStep(): Promise<string> {
+  const whole = () => readFileSync(join(logsDir, 'engine.log'), 'utf8');
+  if (whole().includes('goes on without its watcher thread')) return 'failed: the watcher thread did not start';
+  if (process.platform === 'win32') return "ok: no error of the watcher thread (Windows can't stop a process)";
+  const freeze = async () => {
+    const pid = engine.pid!;
+    process.kill(pid, 'SIGSTOP');
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+    } finally {
+      process.kill(pid, 'SIGCONT');
+    }
+  };
+  // Not a stall of a busy computer before this step.
+  const before = whole().length;
+  const read = () => whole().slice(before);
+  await freeze();
+  if (!(await until(() => /warn: Stalled for [\d.]+s: .*watcher thread [1-9][\d.]*s late/.test(read()), 8_000))) return 'failed: engine.log does not say the frozen engine stalled with its watcher thread';
+  powerMonitor.emit('suspend');
+  await freeze();
+  powerMonitor.emit('resume');
+  if (!(await until(() => /info: Stalled for [\d.]+s \(the computer slept\)/.test(read()), 8_000))) return 'failed: engine.log does not say the computer slept';
+  return 'ok: a frozen engine and a computer that slept, each with its own line';
 }
 
 /**
@@ -23000,6 +23102,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('sidebar compact: View › Compact rows makes rows one line', () => runSidebarCompactStep(win, sidebarDeps));
   await step('tool rail: a toolbar at the right edge, Changes opens in front and closes again', () => runToolRailStep(win, shotBoth, smokeSessionId));
   await step('tool rail badges: the Changes badge counts the changed files', () => runToolRailBadgesStep(win, smokeSessionId));
+  await step('stall log: a frozen engine is in engine.log, and sleep is told from it', () => runStallLogStep());
   await step('tool rail apps: an app checked in the menu is pinned to the rail with its icon', () => runToolRailAppsStep(win, shotBoth, smokeSessionId));
   await step('tool rail order: ⌥↑ and ⌥↓ move a tool inside its group', () => runToolRailOrderStep(win, smokeSessionId));
   await step('side panel launcher: Show panel opens the side empty with the tools to open, ↓ and Enter open one in front, Esc and Hide panel close', () => runPanelLauncherStep(win, shotBoth, smokeSessionId));
@@ -23190,7 +23293,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
   await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 90_000 });
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });
-  await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off, Starts without asking', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
+  await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off, Starts and Approves without asking', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });
   await step('other computers: a schedule’s approval card of a session there shows whole, and Save answers it', () => runRemoteApprovalStep(win), { timeoutMs: 60_000 });
   await step('computers list: a row per computer, the summary, Show all and the rail’s mark, keys', () => runComputersStripStep(win), { timeoutMs: 75_000 });
@@ -23375,7 +23478,9 @@ app.whenReady().then(() => {
   app.on('browser-window-blur', () => setTimeout(guarded('foreground update', sendForeground), 100));
   // Scheduled sessions (#173): runs due while the computer slept are dealt with when it wakes. The engine's own timer
   // sees a clock or time zone change within a minute.
-  powerMonitor.on('resume', () => engine.send({ type: 'wake' }));
+  powerMonitor.on('resume', () => engine.send({ type: 'wake', at: Date.now() }));
+  // The stall log tells sleep from an engine that is stuck.
+  powerMonitor.on('suspend', () => engine.send({ type: 'sleep', at: Date.now() }));
   // Paired phones: notifications they want only while you're away wait while someone uses this computer.
   const presence = new Presence({ idleState: (seconds) => powerMonitor.getSystemIdleState(seconds), send: (present) => engine.sendStanding({ type: 'presence', present }) });
   presence.start();

@@ -289,6 +289,15 @@ describe('ProviderHosts: a session asks to start another', () => {
     expect(asked[1]!.alwaysLabel).toBeNull();
     hosts.respond(asked[1]!.requestId, { behavior: 'allow', always: true });
     await expect(plain).resolves.toBe(true);
+    // An approval card the same.
+    const approval = { tool: 'mcp__seshboard__message_session', input: {}, title: 'wants to pass on your words', description: '', card: { kind: 'message' as const, allowLabel: 'Allow', lines: [], blocks: [], options: [], editor: null, draft: null } };
+    const offered = hosts.askApproval(ID, { ...approval, alwaysLabel: 'Allow any approval on mystic in Work app' });
+    expect(asked[2]).toMatchObject({ alwaysLabel: 'Allow any approval on mystic in Work app' });
+    hosts.respond(asked[2]!.requestId, { behavior: 'allow', always: true });
+    await expect(offered).resolves.toMatchObject({ allowed: true, always: true });
+    const once = hosts.askApproval(ID, approval);
+    hosts.respond(asked[3]!.requestId, { behavior: 'allow', always: true });
+    expect((await once).always).toBeUndefined();
   });
 });
 

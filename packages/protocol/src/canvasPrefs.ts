@@ -98,3 +98,13 @@ export function sanitizeCanvasSessions(raw: unknown): Record<string, string[]> {
   }
   return out;
 }
+
+/**
+ * The sessions each canvas started after one went on under another id (/clear): the new one comes right after the old,
+ * which stays a session of its own. Null when no canvas started it, or it is there already.
+ */
+export function followCanvasSession(kept: Readonly<Record<string, string[]>>, from: string, to: string): Record<string, string[]> | null {
+  const moved = Object.entries(kept).filter(([, ids]) => ids.includes(from) && !ids.includes(to));
+  if (!moved.length) return null;
+  return { ...kept, ...Object.fromEntries(moved.map(([key, ids]) => [key, ids.flatMap((id) => (id === from ? [from, to] : [id])).slice(-20)])) };
+}

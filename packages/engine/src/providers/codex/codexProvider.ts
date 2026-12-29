@@ -10,6 +10,7 @@ import { codexDriver } from './codexDriver.ts';
 import { codexEditTurn, codexForkTurn } from './codexFork.ts';
 import { codexLocks, type LockHolders } from './codexInUse.ts';
 import { codexSessionSource } from './codexSource.ts';
+import { keepBinary } from '../keptBinary.ts';
 import type { ForkRecord } from '../providerForks.ts';
 import type { GetAccountResponse, ServerNotification } from './protocol.ts';
 
@@ -85,14 +86,7 @@ function rolloutChanges(files: ProviderFiles): string {
 export function codexProvider({ profileId, codexHome, userHome, shellEnv = async () => process.env, binary, createAppServer: create = createAppServer, lockHolders, forks, log = () => {}, onSessionChanged }: CodexProviderOptions): ProviderAdapter {
   const folder = codexSessionsDir(codexHome);
   const lookup = binary ?? (async () => findCodex(await shellEnv(), userHome));
-  // Kept once found (`codex --version` is a process of its own), and looked up again when it isn't there any more: until
-  // found, each time, so installing Codex CLI works without restarting Seshboard. Also while it is older than Seshboard
-  // needs, so an update works without a restart too.
-  let found: CodexBinary | null = null;
-  const findBinary = async () => {
-    if (found && tooOldNotice('codex', found.version)) found = null;
-    return (found ??= await lookup());
-  };
+  const cli = keepBinary(lookup, (found) => tooOldNotice('codex', found.version) !== null);
   const homeEnv = { CODEX_HOME: codexHome };
   // Made on the first request: a profile whose sessions are never read starts nothing.
   let made: AppServer | undefined;
@@ -102,7 +96,7 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
     // A thread closed here unloads at once (Codex waits a minute by default), so its lock goes with it and Codex CLI can
     // open it straight away.
     binary: async () => {
-      const codex = await findBinary();
+      const codex = await cli.find();
       return codex && { ...codex, args: [...(codex.args ?? []), '-c', 'thread_unload_delay_secs=0'] };
     },
     env: async () => ({ ...(await shellEnv()), ...homeEnv }),
@@ -135,7 +129,7 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
       try {
         return await real().request(method, params);
       } catch (error) {
-        if (error instanceof AppServerError && error.code === 'notInstalled') found = null;
+        if (error instanceof AppServerError && error.code === 'notInstalled') cli.forget();
         throw error;
       }
     },
@@ -159,8 +153,8 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
   };
   /** Whether `codex` is there, and who it is signed in as (`account/read`). */
   const status = async (): Promise<DriverStatus> => {
-    const before = found;
-    const codex = await findBinary().catch(() => null);
+    const before = cli.kept();
+    const codex = await cli.find().catch(() => null);
     // Found again after an update: the process still running is the old one's, so the next request starts the new one.
     // The client stays, with every listener on it (the driver's plan usage follows its notifications); only its process restarts.
     if (before && codex && codex.version !== before.version) await server.restart();
@@ -242,6 +236,10 @@ export function codexProvider({ profileId, codexHome, userHome, shellEnv = async
     },
     // The thread's rollout file (both spellings while Codex compresses it, and the archived one), nothing else.
     trashPaths: (sessionId) => codexRolloutsOf(codexHome, sessionId),
+    environmentChanged() {
+      cli.forget();
+      return made?.environmentChanged?.();
+    },
     dispose: () => server.dispose(),
   };
 }

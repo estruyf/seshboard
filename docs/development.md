@@ -80,6 +80,32 @@ Counts, not timings, so they do not flake on CI. A unit test that guards a cost 
 
 The smoke step counts renders through `apps/ui/src/lib/renderCounts.ts`: `Sidebar`, `SessionRow`, `TranscriptView` and `Composer` call a counter, which exists only in a smoke build (`npm run smoke…` compiles `__RENDER_COUNTS__` in, see `electron.vite.config.ts`), so releases and development builds carry none of it. The step skips itself in a build without it (the packaged smoke).
 
+### When the engine is stuck
+
+A second or more without a turn for the engine's own thread gets a line in `engine.log` (`apps/desktop/src/engine/stallLog.ts`), two seconds after it ends:
+
+```
+Stalled for 2.8s: garbage collection 0.0s, CPU 2.7s, 173 page faults, watcher thread 0.0s late, at indexEverything (engine.js:2) < … Memory: heap 35 of 57 MB, …
+```
+
+| What the line says | What it was |
+|---|---|
+| CPU about as long as the stall, little garbage collection | Work on the engine's thread, at the function named |
+| Mostly garbage collection | Too much in memory. With far less CPU than collection it also waited: for memory that was swapped out, or for its turn |
+| Little CPU, `in a native call …` | The thread waited: for the disk, for a program it started, for memory that was swapped out, or for its turn |
+| Little CPU, plain `at …` | Many short waits in a row, or one that ended just as the stack was read. The names are the first JavaScript after a wait, so look at what those functions call, or what ran just before: a file read, a query, a program. If nothing there waits: memory that was swapped out, or its turn |
+| Watcher thread late for most of the stall | Nothing in the process ran: a computer with too much to do, or sleep the system didn't report |
+| `(the computer slept)` | Sleep |
+
+- Waiting for its turn goes with a `load` well above the number of cores, also when the watcher is on time: that thread needs next to no time. CPU at about half the stall is work that had to share the processor.
+- Swapped out memory goes with a heap much larger than what is `in RAM`.
+- The stack is one sample, taken a second in. One long task and many short ones in a row look the same.
+- `in a native call, garbage collection or waiting for its turn, then at …` names the first JavaScript after that. That is where the thread was or what made the call, unless the call was the last thing its function did.
+- `at an unknown place` is normal when nothing in the process ran, and possible for a stall of just over a second.
+- `no watcher thread`: it stopped, so the line can't tell whether the whole process was held up. A warning earlier in the log says why.
+- Page faults count new memory too, so only compare them between lines.
+- `Still stuck after 10s` comes from the watcher thread while a long stall lasts, so one that ends in a restart leaves a line too.
+
 ### README screenshots
 
 ```bash

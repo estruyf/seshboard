@@ -3,11 +3,12 @@ import { PanelRightOpen } from 'lucide-react';
 import { canvasSessionKey, type ContextItem } from '@seshboard/protocol/client';
 import { newDraftKey } from '../../state/drafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
-import { usePreferences } from '../../state/preferencesStore.ts';
+import { fillBox } from '../../state/fillBox.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { Button } from '../ui/Button.tsx';
-import { CanvasChatPane, chatShown } from './CanvasChatPane.tsx';
-import { canvasSessions, composeRoute } from './canvasView.ts';
+import { CanvasChatPane } from './CanvasChatPane.tsx';
+import { composeRoute, NEW_CHAT } from './canvasView.ts';
+import { useCanvasChat } from './useCanvasChat.ts';
 import { composeElsewhere } from './composeElsewhere.ts';
 import type { CanvasComposed } from './CanvasPanel.tsx';
 import { useCanvasView } from '../../state/canvasViewStore.ts';
@@ -70,9 +71,7 @@ export function CanvasView() {
   // With companions, the picker shows even for a canvas of one project: that project, then them.
   const paneChoices = projectChoices ?? (paneCompanions.length ? (offered.length ? offered : project ? [{ root: project, name: projects.get(project)?.name ?? project }] : []) : undefined);
   const chatKey = id ? canvasSessionKey(id, paneFolder) : '';
-  const picked = useCanvasView((s) => s.chat.get(chatKey));
-  const started = usePreferences((s) => s.prefs.canvasSessions[chatKey]);
-  const sessions = useSessions((s) => s.sessions);
+  const { shown } = useCanvasChat(chatKey);
   /** `host.compose`: into the session the pane shows, or the new session's box; the pane shows if hidden. Nothing is sent. */
   const onCompose = useCallback(
     (composed: CanvasComposed) => {
@@ -85,9 +84,7 @@ export function CanvasView() {
         const view = useCanvasView.getState();
         view.setPaneHidden(id, false);
         view.setPaneProject(id, paneCompanion(companion.id));
-        if (composed.items.length) useDrafts.getState().addContext(companion.sessionId, composed.items);
-        if (composed.text.trim()) useDrafts.getState().requestQuote(companion.sessionId, composed.text, { plain: true });
-        else useDrafts.getState().requestFocus(companion.sessionId);
+        fillBox(companion.sessionId, composed);
         return;
       }
       if (route.kind === 'clone') return composeElsewhere(route, composed);
@@ -106,18 +103,12 @@ export function CanvasView() {
       // The pane shows a companion's chat: the message goes there.
       const shownCompanion = paneCompanions.find((c) => c.id === paneCompanionId(paneFolder));
       if (shownCompanion?.sessionId) {
-        if (composed.items.length) useDrafts.getState().addContext(shownCompanion.sessionId, composed.items);
-        if (composed.text.trim()) useDrafts.getState().requestQuote(shownCompanion.sessionId, composed.text, { plain: true });
-        else useDrafts.getState().requestFocus(shownCompanion.sessionId);
+        fillBox(shownCompanion.sessionId, composed);
         return;
       }
-      const shown = chatShown(picked, canvasSessions(started, (s) => sessions.get(s)));
-      const key = shown === 'new' ? newDraftKey(paneFolder) : shown;
-      if (composed.items.length) useDrafts.getState().addContext(key, composed.items);
-      if (composed.text.trim()) useDrafts.getState().requestQuote(key, composed.text, { plain: true });
-      else useDrafts.getState().requestFocus(key);
+      fillBox(shown === NEW_CHAT ? newDraftKey(paneFolder) : shown, composed);
     },
-    [id, paneFolder, picked, started, sessions, paneCompanions],
+    [id, paneFolder, shown, paneCompanions],
   );
 
   /** Change this canvas: a new session in the canvas's own folder, in the pane, with the log after a failure. */

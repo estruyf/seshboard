@@ -8,7 +8,7 @@ import { vi } from 'vitest';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents } from '../provider.ts';
 import { copilotCandidates, npmCopilot, parseCopilotVersion } from './copilotBinary.ts';
-import { copilotDriver, MCP_TOOLS_TIMEOUT_MS, premiumQuota, SESHBOARD_CLIENT, startProblem, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
+import { copilotDriver, MCP_TOOLS_TIMEOUT_MS, premiumQuota, SESHBOARD_CLIENT, startProblem, type CopilotDriver, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
 import type { CopilotTask } from './copilotActions.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import type { CopilotAutoTier } from './copilotFusion.ts';
@@ -200,6 +200,185 @@ describe('copilotDriver', () => {
     fail('quota', 'session_quota_exceeded');
     fail('rate_limit', 'user_weekly_rate_limited');
     expect(log.states.filter((s) => s.startsWith('limit:'))).toEqual(['limit:premium_requests:null:false', 'limit:premium_requests:null:false', 'limit:weekly_rate_limit:null:false']);
+  });
+
+  describe('when the environment changes', () => {
+    const count = (calls: string[], call: string) => calls.filter((c) => c === call).length;
+
+    it('stops a runtime nothing uses, and starts the next in the new environment', async () => {
+      const sdk = fakeSdk();
+      let path = '/old';
+      const driver = copilotDriver({ binary, env: async () => ({ PATH: path }), createClient: sdk.createClient });
+      await driver.status();
+      expect(sdk.calls).toEqual(['start']);
+      path = '/new';
+      driver.environmentChanged();
+      await vi.waitFor(() => expect(sdk.calls).toEqual(['start', 'stop']));
+      await driver.status();
+      await driver.models();
+      expect(sdk.created).toMatchObject([{ env: { PATH: '/old' } }, { env: { PATH: '/new' } }]);
+      expect(sdk.calls).toEqual(['start', 'stop', 'start']);
+    });
+
+    it('keeps the runtime while a session runs in it, also past other requests, and stops it once that closed', async () => {
+      const sdk = fakeSdk();
+      const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+      const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, recorder().events);
+      driver.environmentChanged();
+      await driver.status();
+      expect(count(sdk.calls, 'stop')).toBe(0);
+      expect(sdk.created).toHaveLength(1);
+      await session.close();
+      await vi.waitFor(() => expect(sdk.calls.slice(-2)).toEqual(['disconnect', 'stop']));
+      // Closing again lets go of nothing more: the next runtime stays while a session runs in it.
+      await session.close();
+      const next = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, recorder().events);
+      driver.environmentChanged();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(count(sdk.calls, 'stop')).toBe(1);
+      await next.close();
+      await vi.waitFor(() => expect(count(sdk.calls, 'stop')).toBe(2));
+    });
+
+    it('is not kept by a session that failed to start', async () => {
+      const sdk = fakeSdk();
+      sdk.failing.mode = 'plan';
+      const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+      await expect(driver.start({ cwd: '/work/demo', model: null, permissionMode: 'plan' }, recorder().events)).rejects.toThrow('No such mode');
+      driver.environmentChanged();
+      await vi.waitFor(() => expect(count(sdk.calls, 'stop')).toBe(1));
+    });
+
+    it('stops one that was still starting, once its request is answered', async () => {
+      const sdk = fakeSdk();
+      let answer!: () => void;
+      const gate = new Promise<void>((resolve) => (answer = resolve));
+      const started = vi.fn(async () => (await gate, { PATH: '/old' }));
+      const driver = copilotDriver({ binary, env: started, createClient: sdk.createClient });
+      const status = driver.status();
+      await vi.waitFor(() => expect(started).toHaveBeenCalled());
+      driver.environmentChanged();
+      answer();
+      expect(await status).toMatchObject({ signedIn: true });
+      await vi.waitFor(() => expect(sdk.calls).toEqual(['start', 'stop']));
+    });
+
+    it("keeps it until a question's throwaway session is deleted, also one that started too late", async () => {
+      for (const late of [false, true]) {
+        const sdk = fakeSdk();
+        let answer!: () => void;
+        const gate = new Promise<void>((resolve) => (answer = resolve));
+        const createClient: CreateCopilotClient = async (o) => {
+          const client = await sdk.createClient(o);
+          // Slow to delete, so a runtime stopped too soon shows.
+          return { ...client, createSession: async (s) => (late && (await gate), client.createSession(s)), deleteSession: async (id) => (await new Promise((resolve) => setTimeout(resolve, 20)), client.deleteSession!(id)) };
+        };
+        const driver = copilotDriver({ binary, env, createClient });
+        const asked = driver.answerOnce!({ model: null, system: 's', prompt: 'p', timeoutMs: late ? 50 : 60_000, onStart: () => {} });
+        await vi.waitFor(() => expect(sdk.calls).toContain(late ? 'start' : 'send:p:0'));
+        driver.environmentChanged();
+        if (late) {
+          expect((await asked).error).toMatch(/too long/);
+          expect(count(sdk.calls, 'stop')).toBe(0);
+          answer();
+        } else {
+          sdk.emit({ type: 'session.idle', data: {} });
+          await asked;
+        }
+        await vi.waitFor(() => expect(count(sdk.calls, 'stop')).toBe(1));
+        expect(sdk.calls.slice(-3)).toEqual(['disconnect', expect.stringMatching(/^delete:/), 'stop']);
+      }
+    });
+
+    const uses: Record<string, (driver: CopilotDriver) => Promise<unknown>> = {
+      status: (d) => d.status(),
+      quota: (d) => d.quota!(),
+      commands: (d) => d.commands!(),
+      models: (d) => d.models(),
+      cheapModel: (d) => d.cheapModel!(),
+      readEvents: (d) => d.readEvents('s'),
+      inUse: (d) => d.inUse(['s']),
+      fork: (d) => d.fork('s', null),
+      ask: (d) => d.ask({ sessionId: 's', cwd: '/w', model: null, prompt: 'p', onText: () => {}, onFork: () => {} }),
+      renameSession: (d) => d.renameSession('s', '/w', 'New'),
+    };
+    it.each(Object.entries(uses))('keeps the runtime until %s is answered', async (_name, use) => {
+      let waits = false;
+      let answer!: () => void;
+      const gate = new Promise<void>((resolve) => (answer = resolve));
+      const reached = vi.fn();
+      const slow = <T>(value: T) => async () => (waits && (reached(), await gate), value);
+      const stop = vi.fn(async () => {});
+      const client = {
+        start: async () => {},
+        stop,
+        getAuthStatus: slow({ isAuthenticated: true }),
+        listModels: slow([]),
+        resumeSession: async () => (await slow(null)(), Promise.reject(new Error('gone'))),
+        rpc: {
+          commands: { list: slow({ commands: [] }) },
+          models: { list: slow({ models: [] }) },
+          account: { getQuota: slow({ quotaSnapshots: {} }) },
+          sessions: { fork: slow({ sessionId: 'f' }), readPersistedEvents: slow({ events: [], cursor: '', hasMore: false, cursorStatus: 'ok' }), checkInUse: slow({ inUse: [] }) },
+        },
+      } as unknown as CopilotSdkClient;
+      const driver = copilotDriver({ binary, env, createClient: async () => client });
+      // Reading only goes through a runtime that runs.
+      await driver.status();
+      waits = true;
+      const used = use(driver).catch(() => {});
+      await vi.waitFor(() => expect(reached).toHaveBeenCalled());
+      const gone = vi.fn();
+      void driver.environmentChanged()!.then(gone);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(stop).not.toHaveBeenCalled();
+      expect(gone).not.toHaveBeenCalled();
+      answer();
+      await used;
+      await vi.waitFor(() => expect(gone).toHaveBeenCalled());
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(driver.environmentChanged()).toBeUndefined();
+    });
+
+    it('stops it after a session let go of it, also when that failed', async () => {
+      const sdk = fakeSdk();
+      const createClient: CreateCopilotClient = async (o) => {
+        const client = await sdk.createClient(o);
+        const disconnect = async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          sdk.calls.push('disconnect');
+          throw new Error('gone');
+        };
+        return { ...client, createSession: async (s) => ({ ...(await client.createSession(s)), disconnect }) };
+      };
+      const driver = copilotDriver({ binary, env, createClient });
+      const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, recorder().events);
+      driver.environmentChanged();
+      await expect(session.close()).rejects.toThrow('gone');
+      await vi.waitFor(() => expect(sdk.calls.slice(-2)).toEqual(['disconnect', 'stop']));
+    });
+
+    it('says it is gone when it never started', async () => {
+      let fail!: () => void;
+      const gate = new Promise<void>((_resolve, reject) => (fail = () => reject(new Error('no runtime'))));
+      const createClient = vi.fn(async () => (await gate, null as never));
+      const driver = copilotDriver({ binary, env, createClient });
+      const status = driver.status();
+      await vi.waitFor(() => expect(createClient).toHaveBeenCalled());
+      const gone = driver.environmentChanged();
+      fail();
+      expect((await status).problem).toBe('no runtime');
+      await gone;
+    });
+
+    it("isn't kept by a question whose answer never came", async () => {
+      const sdk = fakeSdk();
+      const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+      expect((await driver.answerOnce!({ model: null, system: 's', prompt: 'p', timeoutMs: 50, onStart: () => {} })).error).toMatch(/too long/);
+      expect(sdk.calls).toContain('send:p:0');
+      driver.environmentChanged();
+      await vi.waitFor(() => expect(count(sdk.calls, 'stop')).toBe(1));
+    });
   });
 
   it('runs a turn: streams, asks before a tool, and ends with complete messages', async () => {

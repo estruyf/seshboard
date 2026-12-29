@@ -2347,6 +2347,8 @@ export const contract = {
     'computers.forget': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     /** Takes back Always allow for agents' starts in a project (its folder here) on a paired computer: the next one asks again. */
     'computers.askStartsAgain': { params: z.object({ id: z.string().min(1).max(100), root: z.string().min(1).max(4096) }), result: z.object({}) },
+    /** The same for Always allow on a card that passes on your approval (message_session with `on_behalf_of_user`). */
+    'computers.askRelaysAgain': { params: z.object({ id: z.string().min(1).max(100), root: z.string().min(1).max(4096) }), result: z.object({}) },
     /** Asks each connected computer again what it allows agents here and its own agents (Settings › Remote opened, #419). */
     'computers.refreshPeers': { params: z.object({}), result: z.object({}) },
     /** Asks a paired computer to pair with this one too, so its agents can reach this one (#419); Allow is clicked here. */
@@ -2803,6 +2805,8 @@ export const contract = {
     'limits.resumed': z.object({ sessionId: z.string() }),
     /** A profile's login stopped working, or works again, or Sign in started or ended. */
     'signIn.changed': SignInState,
+    /** The login shell answered late, so `providers.detect` can find other CLIs now: a window that asked asks again. */
+    'providers.changed': z.object({}),
     /** Skills were reloaded: ask for slash command lists again. */
     'commands.changed': z.object({}),
     /** Actions changed (saved, deleted, or the shared file changed, as after a pull): `root` null for global ones. */

@@ -57,6 +57,12 @@ export interface AppServer {
    * listener (notifications, exits, the request handler) stays on this client. For a Codex that was updated.
    */
   restart(): Promise<void>;
+  /**
+   * The environment it starts in changed: a process from before stops as soon as nothing uses it (a session it runs
+   * goes on), so the next request starts one in the new environment.
+   * Settles once one that still ran is gone: until then it can answer.
+   */
+  environmentChanged?(): Promise<void> | undefined;
   dispose(): Promise<void>;
 }
 
@@ -81,6 +87,8 @@ export class AppServerError extends Error {
 const disposedError = () => new AppServerError('Codex app-server was disposed.', 'disposed');
 
 const DEFAULT_IDLE_MS = 60_000;
+/** How long a process from before the environment changed stays idle: only so the requests of one task share it. */
+const STALE_IDLE_MS = 1000;
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** How much of stderr is kept for the message when the process ends. */
 const STDERR_TAIL = 4096;
@@ -100,6 +108,8 @@ interface Pending {
 
 interface Running {
   child: ChildProcessWithoutNullStreams;
+  /** The environment it started in (`environmentChanged`). */
+  environment: number;
   pending: Map<number, Pending>;
   stderr: string;
   exited: boolean;
@@ -132,6 +142,8 @@ export function createAppServer(options: AppServerOptions): AppServer {
   /** Requests waiting for the process or its answer: the idle timer only runs at zero. */
   let inFlight = 0;
   let idleTimer: NodeJS.Timeout | null = null;
+  /** Counts the environments: a process that started in an earlier one is stale. */
+  let environment = 0;
   const notificationListeners = new Set<(notification: ServerNotification) => void>();
   const exitListeners = new Set<() => void>();
   let requestHandler: RequestHandler | null = null;
@@ -149,7 +161,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
     idleTimer = null;
   };
 
-  const scheduleIdle = () => {
+  const scheduleIdle = (staleMs = STALE_IDLE_MS) => {
     clearIdle();
     // Past setTimeout's limit (about 24 days) it would fire at once: that long means never.
     if (disposed || !latest || !idle(latest) || !(idleMs <= 0x7fffffff)) return;
@@ -157,7 +169,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
     idleTimer = setTimeout(() => {
       idleTimer = null;
       if (latest === running && idle(running)) stop(running);
-    }, idleMs);
+    }, running.environment === environment ? idleMs : Math.min(idleMs, staleMs));
     idleTimer.unref();
   };
 
@@ -324,6 +336,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
   };
 
   const launch = async (): Promise<Running> => {
+    const startedIn = environment;
     const binary = await options.binary();
     if (!binary) throw new AppServerError("Codex CLI isn't installed.", 'notInstalled');
     const env = await options.env();
@@ -340,6 +353,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
     let markDone: () => void = () => {};
     const running: Running = {
       child,
+      environment: startedIn,
       pending: new Map(),
       stderr: '',
       exited: false,
@@ -509,6 +523,13 @@ export function createAppServer(options: AppServerOptions): AppServer {
       failAll(running, () => new AppServerError('Codex was updated: its server starts again.', 'exited'));
       end(running);
       await running.done;
+    },
+    environmentChanged() {
+      environment++;
+      const old = ready?.then((running) => running.done, () => {});
+      // Nothing uses it: at once, so no session starts in it any more.
+      scheduleIdle(0);
+      return old;
     },
     async dispose() {
       disposed = true;

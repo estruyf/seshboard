@@ -39,6 +39,8 @@ interface CanvasView {
   setPaneProject(id: string, project: string): void;
   setPaneHidden(id: string, hidden: boolean): void;
   setChat(key: string, session: string): void;
+  /** A session went on under another id (/clear): a pane that shows it goes along. */
+  moveSession(from: string, to: string): void;
   setProject(id: string, project: string): void;
   /** The view shows a canvas for a project (`folder`), with its page under `page`. */
   showing(folder: string | null | undefined, page: string | null): void;
@@ -75,6 +77,7 @@ export const useCanvasView = create<CanvasView>()((set) => ({
       return { paneHidden: next };
     }),
   setChat: (key, session) => set((s) => ({ chat: new Map(s.chat).set(key, session) })),
+  moveSession: (from, to) => set((s) => ([...s.chat.values()].includes(from) ? { chat: new Map([...s.chat].map(([key, id]) => [key, id === from ? to : id])) } : s)),
   setProject: (id, project) => set((s) => ({ projects: new Map(s.projects).set(id, project) })),
   showing: (folder, page) => set((s) => (s.folder === folder && (!page || s.pages.has(page)) ? s : { folder, pages: page ? new Set([...s.pages, page]) : s.pages })),
   dropPage: (page) =>
