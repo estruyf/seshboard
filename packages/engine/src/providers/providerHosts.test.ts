@@ -725,6 +725,83 @@ describe('ProviderHosts Up next', () => {
     expect(calls).not.toContain('send:report');
   });
 
+  describe('with steered messages the provider drops unread', () => {
+    /** A turn under way with `a` and `b` steered into it, and `waits` in Up next. */
+    const steered = async () => {
+      const all = setup();
+      await all.hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+      all.turn.start();
+      const { send: takes } = all.session;
+      all.session.send = async (text, ...rest) => (await takes(text, ...rest), `id-${text}`);
+      await send(all.hosts, 'a', 'steer');
+      await send(all.hosts, 'b', 'steer');
+      await send(all.hosts, 'waits');
+      const texts = () => all.last().queue.map((q) => q.text);
+      return { ...all, texts };
+    };
+
+    it('puts them first in Up next after a Stop, which waits for you', async () => {
+      const { hosts, session, calls, last, events, saved, texts } = await steered();
+      session.interrupt = async () => (events().dropped!(['id-a', 'id-b']), events().state('idle'));
+      await hosts.interrupt(ID);
+      expect(texts()).toEqual(['a', 'b', 'waits']);
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['a', 'b', 'waits']);
+      expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped' });
+      expect(calls).not.toContain('send:a');
+      await hosts.resumeQueue(ID);
+      expect(calls.at(-1)).toBe('send:a');
+    });
+
+    it('sends them after the message that Send now stopped the turn for', async () => {
+      const { hosts, session, calls, last, events, turn, texts } = await steered();
+      session.interrupt = async () => (events().dropped!(['id-a', 'id-b']), events().state('idle'));
+      await send(hosts, 'urgent', 'now');
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:urgent'));
+      expect(texts()).toEqual(['a', 'b', 'waits']);
+      expect(last().queueHold).toBeNull();
+      turn.start();
+      turn.end();
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:a'));
+    });
+
+    it('waits for you too when the turn was stopped another way', async () => {
+      const { calls, last, events, texts } = await steered();
+      events().dropped!(['id-a']);
+      events().state('idle');
+      expect(texts()).toEqual(['a', 'waits']);
+      expect(last().queueHold).toBe('stopped');
+      expect(calls).not.toContain('send:a');
+    });
+
+    it('keeps them when the session closes', async () => {
+      const { hosts, session, last, events, saved } = await steered();
+      session.close = async () => events().dropped!(['id-a', 'id-b']);
+      await hosts.close(ID);
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['a', 'b', 'waits']);
+      expect(last().state).toBe('closed');
+    });
+
+    it('gives one that is dropped late to the session that was opened again', async () => {
+      const { hosts, last, events, saved, texts } = await steered();
+      const old = events();
+      await hosts.close(ID);
+      await send(hosts, 'again');
+      old.dropped!(['id-a']);
+      expect(texts()).toEqual(['a', 'waits']);
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(['a', 'waits']);
+      expect(last().state).toBe('running');
+    });
+
+    it('knows only those of the turn under way', async () => {
+      const { events, turn, texts } = await steered();
+      turn.end();
+      await Promise.resolve();
+      expect(texts()).toEqual([]);
+      events().dropped!(['id-a', 'unknown']);
+      expect(texts()).toEqual([]);
+    });
+  });
+
   describe('with a message that fails after its session closed', () => {
     const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
     /** A running session whose next message fails when told to. */

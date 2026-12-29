@@ -125,6 +125,11 @@ export interface DriverEvents {
    * that was read late), it merges into the limit.
    */
   limit?(stop: { kind: string | null; resetsAt: number | null; message: string | null; resumes?: boolean }): void;
+  /**
+   * Messages `send` handed to the turn under way that the provider never read, as the turn was stopped first: they go
+   * back to Up next. By the ids `send` returned, in the order they were sent; said before the turn's end.
+   */
+  dropped?(ids: string[]): void;
   /** The provider asks before a tool runs; `respond` on the session answers it. */
   permission(request: Omit<PermissionRequest, 'sessionId'>): void;
   /** A request was answered or dropped (the turn was stopped). */

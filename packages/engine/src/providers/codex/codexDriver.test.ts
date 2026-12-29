@@ -40,6 +40,7 @@ function recorder() {
     mode: (mode) => void log.push(`mode ${mode}`),
     tasks: (tasks) => void log.push(`tasks ${tasks.map((t) => `${t.taskId}:${t.description}`).join(',')}`),
     limit: (stop) => void log.push(`limit ${stop.kind} ${stop.resetsAt}`),
+    dropped: (ids) => void log.push(`dropped ${ids.join(',')}`),
   };
   return { events, log, permissions };
 }
@@ -949,7 +950,8 @@ describe('codexDriver', () => {
 
   it('refuses a steer Codex took and then dropped, as the turn was stopped or closed before its next step', async () => {
     const { server, driver } = setup({ options: { messageIdMs: 200 } });
-    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    const { events, log } = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
     await session.send('start', []);
     const steer = async (text: string) => {
       const count = server.calls.length;
@@ -958,20 +960,126 @@ describe('codexDriver', () => {
       await Promise.resolve();
       return { sent, clientId: (server.calls.at(-1)!.params as { clientUserMessageId: string }).clientUserMessageId };
     };
+    const stop = async (id: string) => {
+      await session.interrupt();
+      server.notify('turn/completed', { threadId: T, turn: { ...turn(id), status: 'interrupted' } });
+    };
     const dropped = await steer('dropped');
-    await session.interrupt();
+    await stop('turn-1');
     expect(await dropped.sent).toContain('was stopped before');
     // One the turn read before the Stop arrived.
+    await session.send('next', []);
     const read = await steer('read');
-    server.notify('item/started', { threadId: T, turnId: 'turn-1', item: { type: 'userMessage', id: 'item-1', clientId: read.clientId, content: [] }, startedAtMs: 1 });
-    await session.interrupt();
-    expect(await read.sent).toBe('turn-1~item-1');
-    // Without a Stop, Codex just hasn't come to it yet.
-    const waiting = await steer('waiting');
-    expect(await waiting.sent).toBe(waiting.clientId);
+    server.notify('item/started', { threadId: T, turnId: 'turn-2', item: { type: 'userMessage', id: 'item-1', clientId: read.clientId, content: [] }, startedAtMs: 1 });
+    await stop('turn-2');
+    expect(await read.sent).toBe('turn-2~item-1');
+    await session.send('last', []);
     const closed = await steer('closed');
     await session.close();
     expect(await closed.sent).toBe('This Codex session was closed');
+    // `send` said so itself: nothing goes back to Up next too.
+    expect(log.filter((line) => line.startsWith('dropped'))).toEqual([]);
+  });
+
+  describe('with a message Codex took a while ago and has not read', () => {
+    const interrupted = (id: string) => ({ threadId: T, turn: { ...turn(id), status: 'interrupted' } });
+    const reads = (clientId: string) => ({ threadId: T, turnId: 'turn-1', item: { type: 'userMessage', id: `item-${clientId}`, clientId, content: [] }, startedAtMs: 1 });
+    /** A turn under way with messages steered into it, whose `send` was over before Codex read them; `ids` as `send` gave them. */
+    const steered = async (...texts: string[]) => {
+      const all = setup({ options: { messageIdMs: 1 } });
+      const { events, log } = recorder();
+      const session = await all.driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+      await session.send('start', []);
+      const ids: string[] = [];
+      for (const text of texts) ids.push(await session.send(text, [], true));
+      return { ...all, session, ids, events, log: () => log.filter((line) => /^(dropped|error)/.test(line)) };
+    };
+
+    it('gives back what a stopped turn never read, before its end is told', async () => {
+      const { server, session, ids, events, handled } = await steered('a', 'read', 'b');
+      const told: Array<{ ids: string[]; ended: boolean }> = [];
+      events.dropped = (dropped) => told.push({ ids: dropped, ended: handled.some((n) => n.method.endsWith('turn/completed')) });
+      server.notify('item/started', reads(ids[1]!));
+      await session.interrupt();
+      expect(told).toEqual([]);
+      server.notify('turn/completed', interrupted('turn-1'));
+      expect(told).toEqual([{ ids: [ids[0], ids[2]], ended: false }]);
+      await session.close();
+      expect(told).toHaveLength(1);
+    });
+
+    it('gives nothing back when the turn ends by itself, or another one is stopped', async () => {
+      const { server, session, log } = await steered('a');
+      server.notify('turn/completed', interrupted('turn-0'));
+      server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-1'), status: 'completed' } });
+      await session.close();
+      expect(log()).toEqual([]);
+    });
+
+    it('gives it back when the session closes, Codex stops or the app quits', async () => {
+      const closed = await steered('a');
+      await closed.session.close();
+      expect(closed.log()).toEqual([`dropped ${closed.ids[0]}`]);
+      const crashed = await steered('a');
+      crashed.server.exit();
+      expect(crashed.log()).toEqual([`dropped ${crashed.ids[0]}`, 'error: Codex stopped. Send a message to continue the session.']);
+      const quit = await steered('a');
+      await quit.driver.dispose();
+      expect(quit.log()).toEqual([`dropped ${quit.ids[0]}`]);
+    });
+
+    it('gives back one that joined a turn while that was starting, not the one that started it', async () => {
+      const answers: Array<(id: string) => void> = [];
+      const { server, driver } = setup({ options: { messageIdMs: 1 }, turnStart: () => new Promise((resolve) => answers.push((id) => resolve({ turn: turn(id) }))) });
+      const { events, log } = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+      const first = session.send('one', []);
+      const second = session.send('two', [], true);
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
+      for (const answer of answers) answer('turn-1');
+      await first;
+      const id = await second;
+      await session.interrupt();
+      server.notify('turn/completed', interrupted('turn-1'));
+      expect(log).toEqual([`dropped ${id}`]);
+      await session.close();
+    });
+
+    it('counts a message as sent when the session closes while Codex starts its turn', async () => {
+      let answer = () => {};
+      const { driver, turnStarts } = setup({ options: { messageIdMs: 200 }, turnStart: () => new Promise((resolve) => (answer = () => resolve({ turn: turn('turn-1') }))) });
+      const { events, log } = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+      const sent = session.send('one', []);
+      await vi.waitFor(() => expect(turnStarts()).toHaveLength(1));
+      await session.close();
+      answer();
+      expect(await sent).toBe(turnStarts()[0]!.clientUserMessageId);
+      expect(log).toEqual([]);
+    });
+
+    it('refuses one Codex took only after the session closed', async () => {
+      let take = () => {};
+      const { server, driver } = setup({ options: { messageIdMs: 200 }, steer: () => new Promise((resolve) => (take = () => resolve({ turnId: 'turn-1' }))) });
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+      await session.send('start', []);
+      const sent = session.send('late', [], true).catch((error: Error) => error.message);
+      await vi.waitFor(() => expect(server.calls.at(-1)!.method).toBe('turn/steer'));
+      await session.close();
+      take();
+      expect(await sent).toBe('This Codex session was closed');
+    });
+
+    it('says Codex stopped when that happens before it read the message', async () => {
+      const { server, driver } = setup({ options: { messageIdMs: 200 } });
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+      await session.send('start', []);
+      const sent = session.send('late', [], true).catch((error: Error) => error.message);
+      await vi.waitFor(() => expect(server.calls.at(-1)!.method).toBe('turn/steer'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      server.exit();
+      expect(await sent).toBe('Codex stopped. Send a message to continue the session.');
+    });
   });
 
   it("says why a steer failed when that wasn't the Stop pressed meanwhile", async () => {

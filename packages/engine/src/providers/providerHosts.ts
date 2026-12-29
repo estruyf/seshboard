@@ -146,6 +146,8 @@ interface Host {
   stops: number;
   /** Up next: messages that go one per turn, once the turn under way ends. */
   queue: StoredUpNext[];
+  /** Messages steered into the turn under way, by the id the driver gave them: one it drops goes back to Up next. */
+  steered: Map<string, StoredUpNext>;
   /** Only tools that read run (a pipeline's read-only step): every other request is denied before you are asked. */
   readOnly: boolean;
   /** An orchestrator (docs/orchestrator.md): it starts with Seshboard's `orchestrator` MCP server. */
@@ -288,6 +290,7 @@ export class ProviderHosts {
     const { stops } = host;
     try {
       const messageUuid = await this.deliver(host, params.text, params.attachments, steers);
+      if (steers) host.steered.set(messageUuid, message);
       return { sessionId: params.sessionId, messageUuid, queued: false };
     } catch (error) {
       if (!agentSteer || !steers) throw error;
@@ -1011,6 +1014,7 @@ export class ProviderHosts {
       stopping: false,
       stops: 0,
       queue: [],
+      steered: new Map(),
       readOnly: false,
       orchestrator: false,
       appendSystem: null,
@@ -1061,6 +1065,19 @@ export class ProviderHosts {
         }
         host.limitStop = stop;
       },
+      dropped: (ids: string[]) => {
+        const messages = ids.flatMap((messageId) => host.steered.get(messageId) ?? []);
+        if (!messages.length) return;
+        if (!this.current(host)) {
+          for (const message of messages.reverse()) this.keep(id(), message, true);
+          return;
+        }
+        // Send now stopped the turn for the message at the head. Else they wait for you, as after any Stop.
+        const now = host.stopping === 'continue';
+        host.queue.splice(now ? 1 : 0, 0, ...messages);
+        this.queueChanged(host);
+        if (!now) this.update(host, { queueHold: 'stopped' });
+      },
       state: (state: 'running' | 'idle' | 'error', error?: string) => {
         if (state === 'running') {
           host.inTurn = true;
@@ -1071,6 +1088,7 @@ export class ProviderHosts {
         }
         const ended = host.inTurn;
         const stopped = host.stopping;
+        host.steered.clear();
         const limitStop = state === 'error' ? host.limitStop : null;
         host.limitStop = null;
         host.inTurn = false;
