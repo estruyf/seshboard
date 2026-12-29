@@ -338,6 +338,18 @@ describe('vibeDriver', () => {
       expect(rec.states).toEqual([failed, 'running', 'idle']);
     });
 
+    it('stops a message that still waited when Stop was pressed, also when Vibe crashed after it', async () => {
+      const { server, session, calls } = await pending(plainRepo());
+      const next = session.send('go on', []);
+      await tick();
+      await session.interrupt();
+      server.exit();
+      await next;
+      expect(calls('session/resume')).toHaveLength(1);
+      expect(calls('turn/interrupt')).toHaveLength(1);
+      await session.close();
+    });
+
     it('resumes the session for a message that waited while Vibe crashed', async () => {
       const { server, session, rec } = await pending();
       const next = session.send('go on', []);
@@ -946,6 +958,18 @@ describe('vibeDriver', () => {
     expect(await sent).toMatchObject([{ value: 't-1~e' }, { reason: { message: expect.stringContaining('was stopped before') } }]);
     expect(calls('turn/interrupt')).toMatchObject([{ expectedTurnId: 't-1' }]);
     expect(calls('turn/start')).toHaveLength(1);
+    await session.close();
+  });
+
+  it('stops a turn that Vibe starts late, after its request timed out', async () => {
+    const { server, session, calls, starts } = await slowStart();
+    const first = session.send('one', []).catch((error: Error) => error.message);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    await session.interrupt();
+    starts[0]!.fail(new Error('timed out'));
+    expect(await first).toBe('timed out');
+    server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    expect(calls('turn/interrupt')).toMatchObject([{ expectedTurnId: 't-1' }]);
     await session.close();
   });
 

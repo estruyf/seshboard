@@ -677,7 +677,6 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           loaded = false;
           crashed = true;
           turnId = null;
-          stopAsked = false;
           release?.();
           release = null;
           dropAll();
@@ -700,6 +699,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       };
 
       const startTurn = async (input: ContentBlock[], clientId: string): Promise<VibeTurn> => {
+        // A Stop for a turn that never started must not stop this one. Not cleared when it fails: after a timeout Vibe can still start it.
+        stopAsked = false;
         starting = true;
         try {
           await turnBeforeEnded();
@@ -709,8 +710,6 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           return turn;
         } finally {
           starting = false;
-          // A Stop for a turn that never started must not stop the next one.
-          stopAsked = false;
         }
       };
 
