@@ -88,6 +88,8 @@ export function vibeModelOption(model: ModelConfigView): ModelOption {
 
 /** What a crash says on each session it took down. */
 const CRASHED = 'Vibe stopped. Send a message to continue the session.';
+/** What a steer says when the turn it was for was stopped before Vibe took it. */
+const STOPPED = 'Vibe was stopped before it got this message. Send it again.';
 /** Vibe's file tools a read-only session isn't offered (`write_file.py`, `edit.py` in Vibe 3.2.3's builtins), as `agentConfig.disabledTools`. */
 const READ_ONLY_DISABLED = ['write_file', 'edit'];
 
@@ -658,7 +660,6 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           loaded = false;
           crashed = true;
           turnId = null;
-          starting = false;
           stopAsked = false;
           release?.();
           release = null;
@@ -691,6 +692,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       /** Gone with a crashed process: the session is resumed in the next one first, read by a new `VibeLive`. */
       const resume = async () => {
         const state = await open(sessionId);
+        // Closed meanwhile: it must not count as running again.
+        if (closed) throw new Error('This Vibe session was closed');
         if (crashed) live = makeLive(sessionId, liveEvents);
         live.setSession(obj(state.session), state.history);
         crashed = false;
@@ -702,8 +705,9 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         // `loaded` is set before the resume is done.
         if (!loaded || resuming) await (resuming ??= resume().finally(() => (resuming = null)));
       };
-      /** The last `turn/start`, settled once Vibe answered it. */
+      /** The last `turn/start`. */
       let started: Promise<unknown> = Promise.resolve();
+      let stops = 0;
 
       return {
         sessionId,
@@ -716,8 +720,9 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         canSteer: () => !compacting,
         async send(text: string, attachments: readonly ImageAttachment[], steer?: boolean) {
           if (closed) throw new Error('This Vibe session was closed');
-          if (compacting) throw new Error(COMPACTING);
           await ensureLoaded();
+          // After the wait: a `/compact` can have shared the resume.
+          if (compacting) throw new Error(COMPACTING);
           const instructions = compactInstructions(text);
           if (instructions !== null) {
             if (turnId || starting) throw new Error(COMPACT_BUSY);
@@ -736,11 +741,11 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           }
           const input = vibeInput(text, attachments);
           const clientId = randomUUID();
-          // Vibe refuses a second turn while one starts: the message waits and joins that one, or starts its own if it failed.
-          while (steer && starting) {
+          const stopsBefore = stops;
+          // Vibe refuses a second turn while one starts: the message joins that one, or fails with it.
+          if (steer && starting) {
             await started;
             if (closed) throw new Error('This Vibe session was closed');
-            await ensureLoaded();
           }
           if (steer && turnId) {
             // The turn ended meanwhile: the message starts the next one.
@@ -748,8 +753,9 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
             // The steered message's entry is named by a notification later; a session with no fork has no use for it.
             if (steered) return `${turnId}~steer`;
           }
-          const start = startTurn(input, clientId);
-          started = start.catch(() => {});
+          // Refused because of a Stop: a turn of its own would set Vibe to work again.
+          if (steer && stops !== stopsBefore) throw new Error(STOPPED);
+          const start = (started = startTurn(input, clientId));
           const turn = await start;
           // The entry that holds the message: its id in the transcript, as a later read gives it.
           return turn.inputEntryId ? vibeItemId(turn.id, turn.inputEntryId) : `${turn.id}~input`;
@@ -761,6 +767,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           mode = next;
         },
         async interrupt() {
+          stops++;
           dropAll();
           if (turnId && loaded) await conn.request('turn/interrupt', { sessionId, expectedTurnId: turnId });
           // Sent a moment ago: Vibe hasn't named the turn yet. It stops as soon as it does.
