@@ -589,7 +589,7 @@ export interface Engine {
    * instead of Claude Code, and records what it got. For the menu bar's new work.
    */
   smokeStubCreate(on: boolean): void;
-  /** The smoke test (`stubQueueStarts` only): Always allow for agents' starts in this project on every paired computer, as the card's button does. */
+  /** The smoke test (`stubQueueStarts` only): Always allow for agents' starts in this project, and for approvals they pass on, on every paired computer, as the cards' buttons do. */
   smokeAllowStart(root: string, name: string): void;
   /** The smoke test (`stubQueueStarts` only): adds a throwaway folder as a project, or removes it again. For quick start. */
   smokeProject(path: string, add: boolean): void;
@@ -2072,6 +2072,7 @@ export function createEngine(options: EngineOptions): Engine {
     agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
     // The hub's own methods, their arguments passed as they come: nothing here to get out of order.
     startAllows: { has: (...args) => computers?.startAllowed(...args) ?? false, add: (...args) => computers?.allowStarts(...args) },
+    relayAllows: { has: (...args) => computers?.relayAllowed(...args) ?? false, add: (...args) => computers?.allowRelays(...args) },
     // A companion's calls carry its name to the other computer: "Started by Nova on mystic" there (#424).
     agentTitle: (id) => companions.ofSession(id)?.name ?? null,
     agentCompanion: (id) => companions.ofSession(id) !== null,
@@ -2587,14 +2588,16 @@ export function createEngine(options: EngineOptions): Engine {
     if (args.on_behalf_of_user === true) {
       if (companions.targetOf(args.session) || parseCompanionThere(args.session)) return { text: RELAY_STARTED_ONLY, error: true };
       return orchestrator.relayToChild(sessionId, args, async (target, text) => {
-        const { allowed } = await hosts.askApproval(sessionId, {
+        const place = target.computer && target.project ? `${target.computer} in ${target.project}` : null;
+        const { allowed, always } = await hosts.askApproval(sessionId, {
           tool: `${SESSION_TOOL_PREFIX}message_session`,
           input: { session: target.id, text, on_behalf_of_user: true },
+          alwaysLabel: place && `Allow any approval on ${place}`,
           title: `wants to pass on your words to "${target.title}"${target.computer ? ` on ${target.computer}` : ''}`,
-          description: `Allow sends this exact text to the session as your own words, marked as approved by you${target.computer ? ' on this computer' : ''}. Deny sends nothing.`,
+          description: `Allow sends this exact text to the session as your own words, marked as approved by you${target.computer ? ' on this computer' : ''}. Deny sends nothing.${place ? ` Always allow lets agents in this project here send any text as your own words to the sessions they started on ${place}, without asking. That can approve commits and pushes there. Take it back in Settings › Remote.` : ''}`,
           card: simpleCard('message', 'Allow', [['To', target.computer ? `${target.title} on ${target.computer}` : target.title], ['As', 'Your own words']], [{ label: 'Message', text: text.slice(0, 40_000) }]),
         });
-        return allowed;
+        return always ? 'always' : allowed;
       });
     }
     if (companions.targetOf(args.session)) return companions.messageFrom(sessionId, args);
@@ -5098,6 +5101,7 @@ export function createEngine(options: EngineOptions): Engine {
       readTranscript: (sessionId) => transcripts.readWithHeld(sessionId),
       turnFollowed: turnIsFollowed,
       sessionFolder: sessionCwd,
+      projectRootOf: (folder) => resolver.resolve(folder).root,
       watchTranscript: (sessionId, listener) => transcripts.watch(sessionId, listener),
       send: async (sessionId, text, mode, images) => {
         // Send now stops the turn first: its end is yours, not news (as on this computer).
@@ -6035,7 +6039,7 @@ export function createEngine(options: EngineOptions): Engine {
       automation.forgetProject(root);
       // Always allow for agents' starts on other computers in it goes too (kept even while Remote is off).
       if (computers) computers.forgetProject(root);
-      else new StartAllows(cache.db).forgetRoot(root);
+      else for (const table of ['remote_start_allows', 'remote_relay_allows'] as const) new StartAllows(cache.db, Date.now, table).forgetRoot(root);
       return {};
     },
     'projects.setIcon': ({ root, icon }) => {
@@ -8182,6 +8186,10 @@ export function createEngine(options: EngineOptions): Engine {
       requireComputers().askStartsAgain(id, root);
       return {};
     },
+    'computers.askRelaysAgain': ({ id, root }) => {
+      requireComputers().askRelaysAgain(id, root);
+      return {};
+    },
     'computers.update': ({ id, name, color, notify, agents, opensServers }) => {
       requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}), ...(agents !== undefined ? { agents } : {}), ...(opensServers !== undefined ? { opensServers } : {}) });
       return {};
@@ -8372,7 +8380,10 @@ export function createEngine(options: EngineOptions): Engine {
     },
     smokeAllowStart: (root, name) => {
       if (!options.stubQueueStarts) return;
-      for (const computer of computers?.status().computers ?? []) computers?.allowStarts(computer.id, root, 'smoke', name);
+      for (const computer of computers?.status().computers ?? []) {
+        computers?.allowStarts(computer.id, root, 'smoke', name);
+        computers?.allowRelays(computer.id, root, 'smoke', name);
+      }
     },
     smokeVibeProfile: (home, add) => {
       if (!options.stubQueueStarts) return;

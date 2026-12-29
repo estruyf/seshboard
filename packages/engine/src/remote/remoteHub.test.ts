@@ -225,6 +225,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     }),
     readTranscript: async () => options.transcript ?? ['a', 'b', 'c'].map(message),
     sessionFolder: () => options.folder ?? null,
+    projectRootOf: (folder) => (folder.startsWith(`${ROOT}/`) ? ROOT : folder),
     ...(options.takenIdleMs ? { takenIdleMs: options.takenIdleMs } : {}),
     // No scratchpads: the tests of `sessionFiles.ts` cover them.
     scratchpadRoots: async () => (options.scratchpads ? [options.scratchpads] : []),
@@ -844,6 +845,10 @@ describe('Remote hub', () => {
       hub.agentAccess.set('in', deviceId, { level: 'off', projects: 'all', modeCap: 'default' });
       await remote.call('session.respond', { requestId: 'card', decision: { behavior: 'allow', always: true, updatedInput: { saved: { id: 'x' }, options: { enabled: true, never: true } } } });
       expect(decisions).toEqual([{ behavior: 'allow', always: false, updatedInput: { options: { enabled: true } } }]);
+      // Always allow counts where the card offers it.
+      permissions.push({ ...asks(permissions[0]!, cardOf(), 'offers'), alwaysLabel: 'Allow your approvals on mystic in app' });
+      await remote.call('session.respond', { requestId: 'offers', decision: { behavior: 'allow', always: true } });
+      expect(decisions.at(-1)).toMatchObject({ behavior: 'allow', always: true });
     });
 
     it('says what waits to a device that can’t show it, and sends an MCP form only to one that can', async () => {
@@ -889,6 +894,26 @@ describe('Remote hub', () => {
       { sessionId: SESSION, messageUuid: null, requestId: 'r1', device: 'Phone', deviceId, answer: { toolName: 'Bash', allowed: false } },
       { sessionId: 'new', messageUuid: null, requestId: null, device: 'Phone', deviceId, answer: null },
     ]);
+  });
+
+  it('says which project a session works in now, for Always allow on approvals passed on', async () => {
+    const options: NonNullable<Parameters<typeof setup>[0]> = { folder: ROOT, archived: new Set<string>(), followed: {} };
+    const { hub, port, on } = await setup(options);
+    await on();
+    const { remote } = await pair(hub, port);
+    const project = async (sessionId: string) => ((await remote.call('agents.policy', { sessionId })) as { sessionProject?: string | null }).sessionProject;
+    expect(await project(SESSION)).toBe(projectIdOf(ROOT));
+    // In a worktree of it, in Done, and by the id it had before /clear.
+    options.folder = `${ROOT}/.claude/worktrees/fix`;
+    options.archived!.add(SESSION);
+    options.followed!['before-clear'] = SESSION;
+    expect(await project(SESSION)).toBe(projectIdOf(ROOT));
+    expect(await project('before-clear')).toBe(projectIdOf(ROOT));
+    // Moved to another repository: the list still files it under Web, but it doesn't work there.
+    options.folder = '/elsewhere/infra';
+    expect(await project(SESSION)).toBeNull();
+    options.folder = ROOT;
+    expect(await project('no-such-session')).toBeNull();
   });
 
   it('applies the policy for agents to calls from an agent on another computer (#419)', async () => {

@@ -1789,8 +1789,12 @@ export class HostManager {
    * approval card, in every permission mode. Your answer, with what you ticked or saved in the editor.
    */
   async askApproval(sessionId: string, ask: ApprovalAsk): Promise<ApprovalAnswer> {
-    const result = await this.askOwnResult(sessionId, ask.tool, ask.input, { title: `${this.asker(sessionId)} ${ask.title}`, description: ask.description, alwaysLabel: null, sessionAllow: false, approval: ask.card });
-    return result.behavior === 'allow' ? { allowed: true, message: null, reply: approvalReplyOf(result.updatedInput) } : { allowed: false, message: result.message || null, reply: {} };
+    // Set by `respond` when you allow; TypeScript can't see the callback's assignment, hence the cast below.
+    let answer: BrowserAnswer = 'deny';
+    const alwaysLabel = ask.alwaysLabel ?? null;
+    const result = await this.askOwnResult(sessionId, ask.tool, ask.input, { title: `${this.asker(sessionId)} ${ask.title}`, description: ask.description, alwaysLabel, sessionAllow: false, approval: ask.card, answer: (picked) => (answer = picked) });
+    const always = alwaysLabel !== null && (answer as BrowserAnswer) === 'always';
+    return result.behavior === 'allow' ? { allowed: true, message: null, reply: approvalReplyOf(result.updatedInput), ...(always ? { always } : {}) } : { allowed: false, message: result.message || null, reply: {} };
   }
 
   /**

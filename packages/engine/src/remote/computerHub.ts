@@ -98,6 +98,8 @@ export class ComputerHub {
   private readonly agentAccess: AgentAccess;
   /** Where agents here start sessions on each computer without a card (Always allow, `remote_start_allows`). */
   private readonly startAllows: StartAllows;
+  /** Where agents here pass on your approvals on each computer without a card (Always allow, `remote_relay_allows`). */
+  private readonly relayAllows: StartAllows;
   private readonly dial: Dial;
   private readonly links = new Map<string, LinkEntry>();
   /** Which of their sessions are unread here, on top of what each computer says (`RemoteReadState`). */
@@ -130,6 +132,7 @@ export class ComputerHub {
     this.store = new ComputerStore(options.db, options.now);
     this.agentAccess = new AgentAccess(options.db);
     this.startAllows = new StartAllows(options.db, options.now);
+    this.relayAllows = new StartAllows(options.db, options.now, 'remote_relay_allows');
     this.dial = options.dial ?? dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
   }
 
@@ -256,6 +259,7 @@ export class ComputerHub {
     this.noTerminals(id);
     this.agentAccess.remove('out', id);
     this.startAllows.forget(id);
+    this.relayAllows.forget(id);
     this.readState.forget(id);
     if (this.store.remove(id)) this.changed();
   }
@@ -545,7 +549,7 @@ export class ComputerHub {
     const entry = this.links.get(computer.id);
     const state = entry?.state ?? { kind: 'connecting' as const };
     const name = shownName(computer);
-    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, opensServers: computer.opensServers, agents: this.agentAccess.get('out', computer.id).level, startsAllowed: this.startAllows.list(computer.id), mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
+    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, opensServers: computer.opensServers, agents: this.agentAccess.get('out', computer.id).level, startsAllowed: this.startAllows.list(computer.id), relaysAllowed: this.relayAllows.list(computer.id), mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
     switch (state.kind) {
       case 'connected':
         return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, access: entry?.access ?? null, browser: entry?.browser ?? false, lastSeen: null, peer: entry?.peer ?? null };
@@ -591,9 +595,33 @@ export class ComputerHub {
     this.changed();
   }
 
+  /** As `startAllowed`, for passing on your approvals to the sessions agents here started in that project there. */
+  relayAllowed(id: string, root: string, projectId: string): boolean {
+    return this.store.list().some((c) => c.id === id) && this.relayAllows.has(id, root, projectId);
+  }
+
+  /** Always allow on the card that passes on your approval: later ones from this project to that one there go without a card. */
+  allowRelays(id: string, root: string, projectId: string, name: string): void {
+    if (!this.store.list().some((c) => c.id === id)) {
+      this.log('info', `Other computers: Always allow for your approvals from ${root} not kept: that computer is no longer paired`);
+      return;
+    }
+    this.relayAllows.add(id, root, projectId, name.slice(0, 200));
+    this.log('info', `Other computers: agents in ${root} pass on your approvals on ${id} without asking (Always allow)`);
+    this.changed();
+  }
+
+  /** Takes that Always allow back (Settings › Remote): the next approval passed on there asks again. */
+  askRelaysAgain(id: string, root: string): void {
+    if (!this.relayAllows.remove(id, root)) return;
+    this.log('info', `Other computers: approvals passed on from ${root} on ${id} ask again`);
+    this.changed();
+  }
+
   /** The project was removed here: its Always allow goes on every computer, so adding the folder again asks again. */
   forgetProject(root: string): void {
-    if (this.startAllows.forgetRoot(root)) this.changed();
+    const starts = this.startAllows.forgetRoot(root);
+    if (this.relayAllows.forgetRoot(root) || starts) this.changed();
   }
 
   /** Asks every connected computer again what it allows (Settings › Remote opened): the other side may have changed it. */
