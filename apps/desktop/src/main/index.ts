@@ -4495,15 +4495,20 @@ async function runProvidersStep(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-menu=\"palette-model\"] [data-choice=\"\"]').click()");
     await setFieldValue(win, '[data-palette-prompt]', 'Smoke: from the palette for Copilot');
     await js("document.querySelector('[data-palette-prompt]').focus()");
-    // ⇧Tab goes through Copilot's own modes, and the one it stops at goes along too.
+    // ⇧Tab goes through Copilot's own modes, also from one picked in its menu, and the one it stops at goes along too.
     const paletteMode = `${inPalette}?.querySelector('[data-palette-mode-select]')?.dataset.value`;
-    const modeBefore = String(await js(paletteMode));
+    const modeBefore = 'default';
+    await js(`${inPalette}.querySelector('[data-palette-mode-select]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-menu="palette-mode"] [data-choice="${modeBefore}"]')`, 3_000))) return (await closePalette(win), "the palette's mode menu has no Ask before edits for Copilot");
+    await js(`document.querySelector('[data-menu="palette-mode"] [data-choice="${modeBefore}"]').click()`);
+    await waitInPage(win, `!document.querySelector('[data-menu="palette-mode"]')`, 2_000);
+    await js("document.querySelector('[data-palette-prompt]').focus()");
     pressKey(win, 'Tab', ['shift']);
     if (!(await waitInPage(win, `!!${paletteMode} && ${paletteMode} !== ${JSON.stringify(modeBefore)}`, 2_000))) return (await closePalette(win), `⇧Tab in the palette left Copilot's mode on ${modeBefore}`);
     const modePicked = String(await js(paletteMode));
     pressKey(win, 'E', [MOD_MODIFIER]);
     if (!(await waitInPage(win, `!${inPalette} && ${box}?.value === 'Smoke: from the palette for Copilot' && document.querySelector('${nsv} [data-mode-select]')?.dataset.value === ${JSON.stringify(modePicked)} && !!document.querySelector('${nsv} [data-model-chip="default"]') && !!document.querySelector('${nsv} [data-chip-provider="copilot"]')`, 5_000))) {
-      return `⌘E did not take Copilot's Default model, its mode and the prompt to New session (${String(await js(`JSON.stringify([${box}?.value, document.querySelector('${nsv} [data-model-chip]')?.dataset.modelChip])`))})`;
+      return `⌘E did not take Copilot's Default model, its mode and the prompt to New session (${String(await js(`JSON.stringify([${box}?.value, document.querySelector('${nsv} [data-model-chip]')?.dataset.modelChip, document.querySelector('${nsv} [data-mode-select]')?.dataset.value])`))}, not ${modePicked})`;
     }
     await setFieldValue(win, `${nsv} [data-composer]`, '');
     if (!(await waitInPage(win, `${box}.value === ''`, 2_000))) return "the box didn't empty again after the palette";

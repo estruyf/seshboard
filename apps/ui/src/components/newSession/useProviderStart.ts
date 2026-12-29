@@ -42,9 +42,9 @@ export function useProviderStart({ profileId, defaults, mode }: { profileId: str
     () => (runWith && profileId && readiness?.status?.needsSignIn ? { code: 'sign-in', about: { profile: profileId, agent: PROVIDER_NAMES[runWith] } } : null),
     [runWith, profileId, readiness?.status?.needsSignIn],
   );
-  /** ⇧Tab: the provider's next mode, in its order. */
+  /** ⇧Tab: the provider's next mode, in its order. Never Bypass permissions, which one press too many would start in: that is picked in the menu. */
   const cycleMode = (onPick?: () => void) => {
-    const values = modes.map((m) => m.value);
+    const values = modes.map((m) => m.value).filter((value) => value !== 'bypassPermissions');
     if (!values.length) return;
     onPick?.();
     setPicks((current) => ({ ...current, permissionMode: values[(values.indexOf(shown.permissionMode) + 1) % values.length]! }));
