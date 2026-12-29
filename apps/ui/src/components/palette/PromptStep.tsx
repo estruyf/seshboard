@@ -34,6 +34,8 @@ import { branchBlocked, checkoutBranchFor, ELSEWHERE_NOTE, shouldPrewarm, startN
 import { branchLabel, branchNote } from '../newSession/trayLabels.ts';
 import { baseChoices } from '../newSession/worktreeBases.ts';
 import { usePrefetchBase } from '../newSession/usePrefetchBase.ts';
+import { NO_PICKS, useProviderStart } from '../newSession/useProviderStart.ts';
+import { BlockedError } from '../blocked/BlockedFix.tsx';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Pill } from '../ui/Pill.tsx';
 import { Switch } from '../ui/Toggle.tsx';
@@ -81,6 +83,11 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
   /** The permission mode last picked here or in New session, for Settings › New sessions › Permission mode › Remember last. */
   const [lastMode, setLastMode] = useState<PermissionMode>(INITIAL_CHOICES.permissionMode);
   const [d, setD] = useState<Choices>(() => ({ ...newSessionChoices(sessionDefaults, newSessionMode, INITIAL_CHOICES.permissionMode, globals), ...(worktree ? { workspace: 'worktree' as const } : {}) }));
+  // Another provider's profile (GitHub Copilot) starts on its own models, efforts and modes, as in New session.
+  const provider = useProviderStart({ profileId, defaults: sessionDefaults, mode: d.permissionMode });
+  const { runWith, agent } = provider;
+  /** Start or Add to queue was asked for while the provider was still being asked: the step then says it waits. */
+  const [askedEarly, setAskedEarly] = useState(false);
   const [inspection, setInspection] = useState<ProjectInspection | null>(null);
   const [gitBranches, setGitBranches] = useState<{ current: string | null; branches: string[]; checkedOutElsewhere?: string[]; remoteBranches?: string[] }>({ current: null, branches: [] });
   const [gitStatus, setGitStatus] = useState<{ remote: string | null; baseBranch: string | null; behindUpstream: number | null } | null>(null);
@@ -145,8 +152,8 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
   }, [client, root, options.git]);
   // Warm Claude Code up for the folder while the prompt is written, as New session does.
   useEffect(() => {
-    if (client && shouldPrewarm(d)) void client.call('session.prewarm', { cwd: root, profileId, effort: d.effort || null });
-  }, [client, root, d.workspace, d.branch, d.effort, profileId]);
+    if (client && !runWith && shouldPrewarm(d)) void client.call('session.prewarm', { cwd: root, profileId, effort: d.effort || null });
+  }, [client, root, d.workspace, d.branch, d.effort, profileId, runWith]);
 
   const canWorktree = options.git && (inspection?.isGitRepo ?? false);
   const useWorktree = d.workspace === 'worktree' && canWorktree;
@@ -166,11 +173,12 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
   const onRemote = remoteOnlyBranches(gitBranches.branches, gitBranches.remoteBranches ?? []);
   const switchable = [...gitBranches.branches, ...onRemote.map((b) => b.name)];
   const branchOptions = d.branch && !switchable.includes(d.branch) ? [d.branch, ...switchable] : switchable;
-  const blocked = !client ? 'Connecting to the engine…' : inspection && !inspection.exists ? (inspection.isFile ? 'That is a file, not a folder' : 'This folder no longer exists') : null;
+  const folderBlocked = !client ? 'Connecting to the engine…' : inspection && !inspection.exists ? (inspection.isFile ? 'That is a file, not a folder' : 'This folder no longer exists') : null;
+  const blocked = folderBlocked ?? provider.blocked;
   const canStart = !busy && !blocked && text.trim() !== '';
   const focus = useFocus();
   // Pasting or dropping images and files works as in the message box.
-  const { attachments, setAttachments, onPaste, drop } = useAttachments({ initial: saved?.attachments, rootRef: zoneRef, textareaRef: textRef, cwd: root, disabledReason: blocked, setText, onNotice: setNotice });
+  const { attachments, setAttachments, onPaste, drop } = useAttachments({ initial: saved?.attachments, rootRef: zoneRef, textareaRef: textRef, cwd: root, disabledReason: folderBlocked, setText, onNotice: setNotice });
   useEffect(() => {
     useDrafts.getState().setDraft(newDraftKey(root), { text, attachments });
   }, [root, text, attachments]);
@@ -204,9 +212,9 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
     cwd: root,
     prompt,
     attachments,
-    model: d.model || null,
-    effort: d.effort || null,
-    permissionMode: d.permissionMode,
+    model: (runWith ? provider.model : d.model) || null,
+    effort: (runWith ? provider.effort : d.effort) || null,
+    permissionMode: runWith ? provider.permissionMode : d.permissionMode,
     workspace: useWorktree ? 'worktree' : 'current',
     baseRef: d.baseRef,
     branch: !useWorktree && d.branch ? d.branch : null,
@@ -215,6 +223,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
 
   /** `worktree`: Start's menu can start in a new worktree for once, without turning the switch on. */
   const start = async (worktree = useWorktree) => {
+    if (provider.checking) setAskedEarly(true);
     if (!client || !canStart) return;
     // A new worktree checks nothing out, so only starting here waits for the branch.
     if (!worktree && branchTaken) return setError(branchTaken);
@@ -242,6 +251,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
           addProject: options.addAsProject && !isProject && inspection?.exists !== false,
           saveForLater: () => addToQueue(laterDraft(prompt)),
           autoEnabled: autoModel.enabled,
+          provider: runWith ? { model: provider.model || null, effort: provider.effort || null, permissionMode: provider.permissionMode } : null,
         },
         {
           createSession: (params) => client.call('session.create', params),
@@ -266,6 +276,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
 
   /** ⌘⇧↵ or Queue: adds the prompt to the queue (waiting for this project) and closes, as New session's Add to queue does. */
   const queue = async () => {
+    if (provider.checking) setAskedEarly(true);
     if (!client || !canStart) return;
     const tooLong = tooLongReason(text.trim());
     if (tooLong) return setError(tooLong);
@@ -283,7 +294,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
 
   /** ⌘E: the full New session view, with this project, these choices and the prompt so far. */
   const moreOptions = () => {
-    usePaletteBus.getState().handOff({ root, prompt: text, attachments, choices: d, worktree: useWorktree, profileId: profileOverride });
+    usePaletteBus.getState().handOff({ root, prompt: text, attachments, choices: d, worktree: useWorktree, profileId: profileOverride, provider: provider.picks });
     forget(root);
     onDone();
     useSessions.getState().openNewSession();
@@ -309,7 +320,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
         </Pill>
         {question ? (
           <span className="min-w-0 truncate px-2 text-ui text-muted" data-palette-route-question>
-            Claude works in a scratch folder
+            {agent} works in a scratch folder
           </span>
         ) : inspection?.isGitRepo === false ? (
           <span className="flex min-w-0 items-center gap-1.5 px-2 text-ui text-muted">
@@ -404,9 +415,9 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
           else if (modKey(e) && e.key === 'Enter') (e.preventDefault(), e.stopPropagation(), void start());
           else if (modKey(e) && !e.shiftKey && e.key.toLowerCase() === 'e') (e.preventDefault(), e.stopPropagation(), moreOptions());
           else if (e.key === 'Backspace' && text === '') (e.preventDefault(), onBack());
-          else if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey) (e.preventDefault(), update({ permissionMode: nextMode(d.permissionMode) }));
+          else if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey) (e.preventDefault(), runWith ? provider.cycleMode() : update({ permissionMode: nextMode(d.permissionMode) }));
         }}
-        placeholder={question ? 'Ask Claude anything' : 'What should Claude work on?'}
+        placeholder={question ? `Ask ${agent} anything` : `What should ${agent} work on?`}
         spellCheck={false}
         rows={4}
         className="min-h-28 w-full shrink-0 resize-none bg-transparent px-4 pt-3.5 pb-2 text-body text-text outline-none placeholder:text-faint"
@@ -425,7 +436,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
         <div className="min-w-0 flex-1">
           <ComposerChipRow
             names={{ profile: 'palette-profile', model: 'palette-model', effort: 'palette-effort', mode: 'palette-mode' }}
-            profile={{ value: profileId, onChange: (id) => setProfileOverride(id), labelFor: (p) => `${p.name}${p.id === (projectProfile ?? defaultProfile) ? (projectProfile ? ' (project)' : ' (default)') : ''}` }}
+            profile={{ value: profileId, onChange: (id) => (provider.setPicks(NO_PICKS), setProfileOverride(id)), labelFor: (p) => `${p.name}${p.id === (projectProfile ?? defaultProfile) ? (projectProfile ? ' (project)' : ' (default)') : ''}` }}
             model={{
               value: effectiveModel(d.model, autoModel.enabled),
               label: modelLabel(models, effectiveModel(d.model, autoModel.enabled)),
@@ -434,6 +445,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
             }}
             effort={{ value: d.effort, onChange: (effort) => update({ effort }) }}
             mode={{ value: d.permissionMode, onChange: (permissionMode) => update({ permissionMode }) }}
+            {...provider.chips()}
           />
         </div>
         <StartButton
@@ -443,11 +455,21 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
           itemData={{ queue: { 'data-palette-queue': true } }}
         />
       </div>
-      {d.model === AUTO_MODEL && !autoModel.enabled && (
+      {!runWith && d.model === AUTO_MODEL && !autoModel.enabled && (
         <p className="flex shrink-0 items-center gap-1.5 px-4 pb-2 text-meta text-muted" data-auto-off-note>
           <AutoWand size={12} />
           {AUTO_OFF_NOTE}
         </p>
+      )}
+      {provider.signInTo ? (
+        // The login opens in a terminal, which the palette would cover: it closes and keeps the draft, as Esc does.
+        <BlockedError reason={provider.signInTo} onSignIn={onDone} className="mx-4 mb-2" />
+      ) : (
+        provider.blocked && (!provider.checking || askedEarly) && (
+          <p role="status" className="shrink-0 px-4 pb-2 text-ui text-muted" data-palette-provider-blocked>
+            {provider.blocked}
+          </p>
+        )
       )}
       {(error ?? notice) && (
         <p role="alert" className="shrink-0 px-4 pb-2 text-ui text-error">

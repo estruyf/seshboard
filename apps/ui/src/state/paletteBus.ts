@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import type { ImageAttachment, PromptScope, SavedPrompt } from '@seshboard/protocol/client';
 import type { NewSessionRequest, SessionRequest } from '../components/palette/commands.ts';
 import type { Choices } from '../components/newSession/choices.ts';
+import type { ProviderPicks } from '../components/newSession/useProviderStart.ts';
 import { useSessions } from './sessionsStore.ts';
 
 /** What the active session view tells the palette about its conversation: your prompts (to fork from or rewind to) and Claude's last reply. */
@@ -72,6 +73,8 @@ export interface NewSessionHandoff {
   choices: Choices;
   worktree: boolean;
   profileId: string | null;
+  /** What was picked in another provider's chips. */
+  provider: ProviderPicks;
   nonce: number;
 }
 
