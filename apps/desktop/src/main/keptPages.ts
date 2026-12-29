@@ -8,6 +8,27 @@ export interface KeptPage {
   index: number;
 }
 
+/**
+ * What a page was given, with the state its own history had once the document was there (null before that): without the
+ * typed text, which Chromium saves later, for a tab behind several seconds later.
+ */
+export interface GivenPage {
+  page: KeptPage;
+  first: string | null | undefined;
+}
+
+/**
+ * What a page at `url` holds: its own history (`now`), with the entry in front as it was given while its own doesn't have
+ * that yet, so it can move again right away. Only that entry: the ones around it can have changed since.
+ */
+export function pageHolds(now: KeptPage, url: string, given: GivenPage | undefined): KeptPage {
+  if (!given) return now;
+  if (!url) return given.page;
+  const was = given.page.entries[now.index];
+  if (now.index !== given.page.index || url !== was?.url || (given.first !== null && now.entries[now.index]?.pageState !== given.first)) return now;
+  return { ...now, entries: now.entries.with(now.index, was) };
+}
+
 /** How many tabs are kept at once, the newest, and for how long: a tab closed before its page came back never takes its own. */
 export const MAX_KEPT_PAGES = 40;
 export const KEPT_MS = 60 * 60_000;

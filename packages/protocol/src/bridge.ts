@@ -1919,7 +1919,8 @@ export interface SeshboardBridge {
   showDownload(path: string): void;
   /**
    * Reset or Delete of a browser profile (docs/browser.md, Browser profiles): clears what main keeps for its partition
-   * (`WEB_PREVIEW_PARTITION` for the Default one), the parts ticked. History is the engine's (`browser.profiles.reset`).
+   * (`WEB_PREVIEW_PARTITION` for the Default one), the parts ticked, and what it kept of
+   * pages on their way to another window. History is the engine's (`browser.profiles.reset`).
    */
   resetBrowserPartition(partition: string, parts: { cookies: boolean; siteData: boolean; cache: boolean }): Promise<void>;
   /**
