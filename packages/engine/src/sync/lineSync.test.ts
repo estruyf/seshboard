@@ -310,13 +310,19 @@ describe('Shared, Own and Off between computers', () => {
   });
 });
 
-describe('own versions in a Git repository', () => {
+/**
+ * Real Git, and a lot of it: the test with four computers starts about 1,300 git processes, which took 29-79s on Windows
+ * runners when it passed. Windows as in syncService.test.ts.
+ */
+const GIT = { timeout: process.platform === 'win32' ? 180_000 : 90_000 };
+
+describe('own versions in a Git repository', GIT, () => {
   const four = () => {
     const clocks = [0, -86_400_000, 3_600_000, 0];
     return ['Mac', 'Office', 'Laptop', 'Desk'].map((name, i) => computer(name, { now: () => Date.now() + clocks[i]! }));
   };
 
-  it('two computers change their own and the shared version at once, with clocks that differ; then nothing more is committed', { timeout: 90_000 }, async () => {
+  it('two computers change their own and the shared version at once, with clocks that differ; then nothing more is committed', async () => {
     const url = bare();
     const all = four();
     const [mac, office, laptop, desk] = [all[0]!, all[1]!, all[2]!, all[3]!];
@@ -344,7 +350,7 @@ describe('own versions in a Git repository', () => {
     expect(git(url, 'rev-parse', 'HEAD')).toBe(head);
   });
 
-  it('a computer that was offline for a while keeps its own version, and changes no shared one when it goes Shared', { timeout: 90_000 }, async () => {
+  it('a computer that was offline for a while keeps its own version, and changes no shared one when it goes Shared', async () => {
     const url = bare();
     const [mac, office] = [computer('Mac'), computer('Office')];
     prefs(mac, { theme: 'mac' });
@@ -364,7 +370,7 @@ describe('own versions in a Git repository', () => {
     expect(info.devices.find((d) => d.name === 'Office')!.own[PREFS]).toMatchObject({ items: 1 });
   });
 
-  it('an encrypted sync seals own versions and choices too, and another computer can still copy them', { timeout: 90_000 }, async () => {
+  it('an encrypted sync seals own versions and choices too, and another computer can still copy them', async () => {
     const url = bare();
     const passphrase = 'correct horse battery';
     const [mac, office] = [computer('Mac'), computer('Office')];

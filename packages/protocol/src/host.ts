@@ -344,6 +344,8 @@ export interface ApprovalAsk {
   title: string;
   description: string;
   card: ApprovalCard;
+  /** The card also offers Always allow, with what that covers ("Allow … on mystic in app"). Left out: only this once. */
+  alwaysLabel?: string | null;
 }
 
 /** Your answer: allowed with what you ticked or saved, or denied with what you typed instead (`message`). */
@@ -351,6 +353,8 @@ export interface ApprovalAnswer {
   allowed: boolean;
   message: string | null;
   reply: ApprovalReply;
+  /** You picked Always allow, on a card that offered it (`ApprovalAsk.alwaysLabel`). */
+  always?: boolean;
 }
 
 /** Reads an approval card's answer from the decision's `updatedInput`, whatever came. */

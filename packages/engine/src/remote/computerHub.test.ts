@@ -1150,4 +1150,35 @@ describe('Always allow for agents\' starts on another computer', () => {
     expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(false);
     expect(db.prepare('SELECT COUNT(*) AS n FROM remote_start_allows').get()).toEqual({ n: 0 });
   });
+
+  it('keeps Always allow for approvals passed on apart from the one for starts', () => {
+    const { hub, id, db, statuses } = paired();
+    const kept = () => db.prepare('SELECT COUNT(*) AS n FROM remote_relay_allows').get();
+    hub.allowRelays('not-paired', '/work/app', 'p-app', 'app');
+    expect(kept()).toEqual({ n: 0 });
+    hub.allowStarts(id, '/work/app', 'p-app', 'app');
+    expect(hub.relayAllowed(id, '/work/app', 'p-app')).toBe(false);
+    hub.allowRelays(id, '/work/app', 'p-app', 'app');
+    expect(hub.relayAllowed(id, '/work/app', 'p-app')).toBe(true);
+    expect(hub.relayAllowed(id, '/work/app', 'p-other')).toBe(false);
+    expect(statuses.at(-1)!.computers[0]!.relaysAllowed).toEqual([{ root: '/work/app', name: 'app' }]);
+    hub.askRelaysAgain(id, '/work/app');
+    expect(hub.relayAllowed(id, '/work/app', 'p-app')).toBe(false);
+    expect(hub.startAllowed(id, '/work/app', 'p-app')).toBe(true);
+    // Removing the project, or forgetting the computer, drops both.
+    hub.allowRelays(id, '/work/app', 'p-app', 'app');
+    hub.forgetProject('/work/app');
+    expect(statuses.at(-1)!.computers[0]).toMatchObject({ startsAllowed: [], relaysAllowed: [] });
+    hub.allowRelays(id, '/work/app', 'p-app', 'n'.repeat(300));
+    expect(statuses.at(-1)!.computers[0]!.relaysAllowed![0]!.name).toHaveLength(200);
+    // With only this rule for it, the open Settings hears of it too.
+    hub.forgetProject('/work/app');
+    expect(statuses.at(-1)!.computers[0]!.relaysAllowed).toEqual([]);
+    hub.allowRelays(id, '/work/app', 'p-app', 'app');
+    hub.forget(id);
+    expect(kept()).toEqual({ n: 0 });
+    // A pairing that went without Forget leaves the row, which then counts for nothing.
+    db.prepare("INSERT INTO remote_relay_allows (computer_id, project_root, remote_project_id, project_name, allowed_at) VALUES (?, '/work/app', 'p-app', 'app', 1)").run(id);
+    expect(hub.relayAllowed(id, '/work/app', 'p-app')).toBe(false);
+  });
 });

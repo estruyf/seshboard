@@ -1119,11 +1119,13 @@ export const remoteContract = {
     /**
      * What agents on the calling computer may do here. With `REMOTE_FEATURE_AGENTS`. With `engineKey` (the calling
      * computer's Remote key, `REMOTE_FEATURE_AGENTS_PEER`) and the caller under Other computers here: `deviceId`, the
-     * id the caller gave this computer (its device id for this one), and `out`, what agents here may do there.
+     * id the caller gave this computer (its device id for this one), and `out`, what agents here may do there. With
+     * `sessionId`, a session here (or the one it went on as after /clear): `sessionProject`, the project it works in now.
+     * Null when it is in none the calling computer sees, or moved out of its project; an older Seshboard leaves it out.
      */
     'agents.policy': {
-      params: z.object({ engineKey: z.string().max(200).optional() }),
-      result: RemoteAgentPolicy.extend({ deviceId: z.string().max(200).optional(), out: z.enum(AGENT_LEVELS).optional() }),
+      params: z.object({ engineKey: z.string().max(200).optional(), sessionId: SessionId.optional() }),
+      result: RemoteAgentPolicy.extend({ deviceId: z.string().max(200).optional(), out: z.enum(AGENT_LEVELS).optional(), sessionProject: z.string().nullable().optional() }),
     },
     /**
      * This computer's companions, by name, for an agent on the calling computer: each with its chat's id (which

@@ -1,4 +1,4 @@
-import { isAbsolutePath, type CanvasSettings } from '@seshboard/protocol/client';
+import { isAbsolutePath, type CanvasSettings, type SessionHostInfo } from '@seshboard/protocol/client';
 
 /*
  * One of your canvases across the main area (docs/canvases.md, #384): which projects its picker offers and which one is
@@ -93,6 +93,36 @@ export function canvasSessions(started: readonly string[] | undefined, here: (id
       const session = here(id);
       return session && session.archivedAt === null ? [{ id, title: session.title }] : [];
     });
+}
+
+/** The pane's session picker on New session. */
+export const NEW_CHAT = 'new';
+
+/**
+ * A session the list doesn't have. `starting`: its first message is on its way. `here`: it runs with no message yet
+ * (after /clear), or failed to start, which its own view explains, with your message back in its box. `ended`: closed like that.
+ */
+export type UnlistedSession = 'starting' | 'here' | 'ended';
+
+export function unlistedSession(starting: boolean, host: SessionHostInfo['state'] | undefined): UnlistedSession | null {
+  if (starting) return 'starting';
+  return host === undefined ? null : host === 'closed' ? 'ended' : 'here';
+}
+
+/**
+ * What the pane beside a canvas offers and shows: the session picked while it is here, else the newest, else a new one.
+ * One that isn't listed yet, or ended with no message, is a new one too: never an older conversation, which your next
+ * message would go to.
+ */
+export function canvasChat(started: readonly string[] | undefined, picked: string | undefined, row: Parameters<typeof canvasSessions>[1], unlisted: (id: string) => UnlistedSession | null): { listed: Array<{ id: string; title: string }>; shown: string } {
+  const listed = canvasSessions(started, (id) => row(id) ?? (unlisted(id) === 'here' ? { title: 'New conversation', archivedAt: null } : undefined));
+  for (const id of [...(started ?? []), ...(picked ? [picked] : [])].reverse()) {
+    const session = row(id);
+    // Done, or gone: the next newest.
+    if (session ? session.archivedAt !== null : id !== NEW_CHAT && !unlisted(id)) continue;
+    return { listed, shown: session || unlisted(id) === 'here' ? id : NEW_CHAT };
+  }
+  return { listed, shown: NEW_CHAT };
 }
 
 /** The sessions a canvas started after one more, newest last, at most 20. */

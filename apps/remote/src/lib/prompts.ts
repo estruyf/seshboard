@@ -112,8 +112,8 @@ export function approvalBlocks(card: RemoteApproval, loaded: ReadonlyMap<number,
   });
 }
 
-/** Allow on an approval card: what was ticked and picked, as the computer's own card sends it. */
-export const allowApproval = (options: Record<string, boolean>, picks: Record<string, string>): PermissionDecision => ({ behavior: 'allow', updatedInput: { options, ...(Object.keys(picks).length ? { choices: picks } : {}) } });
+/** Allow on an approval card: what was ticked and picked, as the computer's own card sends it. `always`: its Always allow. */
+export const allowApproval = (options: Record<string, boolean>, picks: Record<string, string>, always = false): PermissionDecision => ({ behavior: 'allow', ...(always ? { always } : {}), updatedInput: { options, ...(Object.keys(picks).length ? { choices: picks } : {}) } });
 
 /**
  * What a session waits for that this phone has no card for, as lines for its view: a form or a page of an MCP server,

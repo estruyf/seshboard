@@ -224,8 +224,12 @@ export function companionProjectsLine(projects: string[] | null, nameOf: (root: 
   return projects.map(nameOf).join(', ');
 }
 
-/** message_session's `on_behalf_of_user`, as the companion's and every session's tool describe it. */
-export const RELAY_FLAG = 'Pass on a decision the user told you, as their own words: only what the user really said, for a session you started, here or on another computer. The user allows the exact text on a card first; denied, nothing is sent. On another computer, that computer must accept the user’s approvals from this one.';
+const relayFlag = (card: string) =>
+  `Pass on a decision the user told you, as their own words: only what the user really said, for a session you started, here or on another computer. The user allows the exact text on a card first${card}; denied, nothing is sent. On another computer, that computer must accept the user’s approvals from this one.`;
+/** message_session's `on_behalf_of_user`, as the companion's tool describes it. */
+export const RELAY_FLAG = relayFlag('');
+/** The same for every other session's: its card for another computer can offer Always allow, a companion's never does. */
+export const SESSION_RELAY_FLAG = relayFlag(', unless they picked Always allow for this project on that computer');
 /** What message_session's description says of `on_behalf_of_user`. */
 export const RELAY_HELP = 'To pass on what the user decided (such as an approval to commit), set on_behalf_of_user: the session then takes the text as the user’s own words, on this computer or another. Never use it for your own idea.';
 
