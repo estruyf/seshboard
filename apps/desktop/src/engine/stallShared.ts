@@ -5,12 +5,25 @@ export const BEAT_MS = 250;
 /** A beat this late is a stall. The window only says so after two missed pings, about nine seconds. */
 export const STALL_MS = 1_000;
 
-/** Places in the shared Int32Array: the engine's beat count, and the watcher's latest tick in ms since the last reset. */
-export const BEAT = 0;
-export const WATCHER_LATE = 1;
+/** Milliseconds on a clock both threads read the same; `performance.now()` starts at zero in each thread. */
+export const clock = (): number => Number(process.hrtime.bigint()) / 1e6;
 
-/** The engine's call stack while it was stuck after beat `beat`, innermost first. */
-export interface StallStack {
-  beat: number;
-  frames: string[];
+export interface Span {
+  from: number;
+  to: number;
 }
+
+export interface WatcherData {
+  /** The engine's beat count, an Int32Array of one. */
+  beats: Int32Array;
+  /** `engine.log`, for the one line the watcher writes itself. */
+  logFile: string;
+  /** Stuck this long, the watcher says so while it lasts: the engine can only once it goes on. */
+  stillStuckMs: number;
+}
+
+export type WatcherMessage =
+  /** The watcher's own tick came late: nothing in the process ran. */
+  | { type: 'late'; span: Span }
+  /** Where the engine's thread was while it was stuck after beat `beat`. */
+  | { type: 'stack'; beat: number; at: string };

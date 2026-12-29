@@ -80,6 +80,27 @@ Counts, not timings, so they do not flake on CI. A unit test that guards a cost 
 
 The smoke step counts renders through `apps/ui/src/lib/renderCounts.ts`: `Sidebar`, `SessionRow`, `TranscriptView` and `Composer` call a counter, which exists only in a smoke build (`npm run smoke…` compiles `__RENDER_COUNTS__` in, see `electron.vite.config.ts`), so releases and development builds carry none of it. The step skips itself in a build without it (the packaged smoke).
 
+### When the engine is stuck
+
+A second or more without a turn for the engine's own thread gets a line in `engine.log` (`apps/desktop/src/engine/stallLog.ts`), two seconds after it ends:
+
+```
+Stalled for 2.8s: garbage collection 0.0s, CPU 2.7s, 173 page faults, watcher thread 0.0s late, at indexEverything (engine.js:2) < … Memory: heap 35 of 57 MB, …
+```
+
+| What the line says | What it was |
+|---|---|
+| CPU about as long as the stall, little garbage collection | Work on the engine's thread, at the function named |
+| Mostly garbage collection | Too much in memory. With far less CPU than collection, it waited for memory that was swapped out or compressed |
+| Little CPU, no garbage collection, watcher on time | The thread waited: for the disk, or for a program it started and waits for |
+| Watcher thread late for most of the stall | Nothing in the process ran: a computer with too much to do, or sleep the system didn't report |
+| `(the computer slept)` | Sleep |
+
+- The stack is one sample, taken a second in. One long task and many short ones in a row look the same.
+- `in a native call or garbage collection, then at …` names the first JavaScript after such a call. That is its caller, unless the caller was done.
+- Page faults count new memory too, so only compare them between lines.
+- `Still stuck after 10s` comes from the watcher thread while the engine is stuck, for a stall that ends in a restart.
+
 ### README screenshots
 
 ```bash

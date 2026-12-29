@@ -25,7 +25,8 @@ if (!dataDir) {
 
 // The engine's console (its log lines, uncaught errors, warnings) also goes to `<data folder>/logs/engine.log`, which
 // stays after a force quit. Opened from the Dock, the app's console goes nowhere.
-teeConsole(new LogFile(join(dataDir, LOGS_FOLDER, 'engine.log')));
+const logFile = join(dataDir, LOGS_FOLDER, 'engine.log');
+teeConsole(new LogFile(logFile));
 
 /** Moving files to the Trash needs Electron's shell, which lives in the main process. */
 let nextTrashId = 1;
@@ -93,6 +94,7 @@ function demoUsage(): DemoUsage | undefined {
 // Before the engine, so a slow start shows too.
 const stallLog = startStallLog({
   watcher: join(import.meta.dirname, 'stall-watcher.js'),
+  logFile,
   log: (level, message) => engine.log(level, message),
 });
 
@@ -293,8 +295,12 @@ process.parentPort.on('message', (event) => {
     return;
   }
   // The computer woke (powerMonitor's resume): scheduled runs due while it slept are dealt with now.
+  if (data?.type === 'sleep') {
+    stallLog.sleep((data as { at: number }).at);
+    return;
+  }
   if (data?.type === 'wake') {
-    stallLog.woke();
+    stallLog.wake((data as { at: number }).at);
     engine.wake();
     return;
   }
