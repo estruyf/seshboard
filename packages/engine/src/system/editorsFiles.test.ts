@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -149,7 +149,7 @@ describe('file search', () => {
     writeFileSync(join(dir, 'docs', 'index.ts'), '');
     const index = new FileIndex();
     const paths = ['src/index.ts', './src/index.ts', join(dir, 'docs'), '~/repo/src/index.ts', 'suggestions.ts', 'search/suggestions.ts', 'index.ts', 'item.Description', '../repo/src/index.ts', 'nope/suggestions.ts'];
-    expect(await index.resolve(dir, paths, home)).toEqual([
+    expect(await index.resolve(dir, paths, { home })).toEqual([
       join(dir, 'src', 'index.ts'),
       join(dir, 'src', 'index.ts'),
       join(dir, 'docs'),
@@ -164,11 +164,67 @@ describe('file search', () => {
       null,
     ]);
     // Without a folder only absolute and ~ paths resolve.
-    expect(await index.resolve(null, ['src/index.ts', '~/repo/docs'], home)).toEqual([null, join(dir, 'docs')]);
+    expect(await index.resolve(null, ['src/index.ts', '~/repo/docs'], { home })).toEqual([null, join(dir, 'docs')]);
     // On Windows Claude may write them with backslashes.
-    if (sep === '\\') expect(await index.resolve(dir, ['search\\suggestions.ts', '~\\repo\\docs'], home)).toEqual([join(dir, 'src', 'search', 'suggestions.ts'), join(dir, 'docs')]);
+    if (sep === '\\') expect(await index.resolve(dir, ['search\\suggestions.ts', '~\\repo\\docs'], { home })).toEqual([join(dir, 'src', 'search', 'suggestions.ts'), join(dir, 'docs')]);
     // A network path is never looked at: on Windows that would send the user's login to the server.
-    if (sep === '\\') expect(await index.resolve(dir, ['\\\\localhost\\c$\\Windows', '//localhost/c$/Windows'], home)).toEqual([null, null]);
+    if (sep === '\\') expect(await index.resolve(dir, ['\\\\localhost\\c$\\Windows', '//localhost/c$/Windows'], { home })).toEqual([null, null]);
+    if (sep === '\\') expect(await index.resolve(dir, ['win.ini', 'Windows/win.ini'], { home, near: { files: ['\\\\localhost\\c$\\Windows\\win.ini'], folders: ['//localhost/c$/Windows', '\\\\localhost\\c$'] } })).toEqual([null, null]);
+    // Git Bash's way to write a drive.
+    const gitBash = `/${dir[0]}${dir.slice(2).replaceAll('\\', '/')}`;
+    if (sep === '\\') expect(await index.resolve(null, [`${gitBash}/docs`, 'src/index.ts'], { home, near: { files: [], folders: [gitBash] } })).toEqual([join(dir, 'docs'), join(dir, 'src', 'index.ts')]);
+  });
+
+  it('finds a path of another repository where the session worked', async () => {
+    const home = tempDir();
+    const file = (...parts: string[]) => {
+      mkdirSync(join(home, ...parts.slice(0, -1)), { recursive: true });
+      writeFileSync(join(home, ...parts), '');
+      return join(home, ...parts);
+    };
+    const docs = join(home, 'docs');
+    const vision = file('docs', 'work', 'vision.md');
+    const page = file('dashboard', 'design', 'tenants.html');
+    const workflow = file('dashboard', '.github', 'ci.yml');
+    file('dashboard', 'README.md');
+    const readme = file('api', 'README.md');
+    const index = new FileIndex();
+    const find = (paths: string[], files: string[], folders: string[] = []) => index.resolve(docs, paths, { home, near: { files, folders } });
+
+    expect(await find(['design/tenants.html'], [])).toEqual([null]);
+    // A file it opened or changed, and a folder it ran a command in, however that was written.
+    expect(await find(['design/tenants.html', 'tenants.html'], [page])).toEqual([page, page]);
+    for (const folder of [join(home, 'dashboard'), '~/dashboard', '../dashboard']) expect(await find(['design/tenants.html', '.github/ci.yml'], [], [folder])).toEqual([page, workflow]);
+    // The session's own folder comes first, and part of a name is no match.
+    expect(await find(['work/vision.md', 'ants.html'], [page, join(home, 'dashboard', 'work', 'vision.md')], ['~/dashboard'])).toEqual([vision, null]);
+    // Two files fit: no guess, however the session came by them. A file that is gone is no match.
+    expect(await find(['README.md'], [], ['~/dashboard', '~/api'])).toEqual([null]);
+    expect(await find(['README.md'], [readme], ['~/dashboard'])).toEqual([null]);
+    expect(await find(['README.md'], [readme, join(home, 'dashboard', 'README.md')])).toEqual([null]);
+    expect(await find(['README.md'], [join(home, 'gone', 'README.md'), readme], ['~/gone', '~/api'])).toEqual([readme]);
+    // One file written in two ways is one.
+    symlinkSync(join(home, 'dashboard'), join(home, 'link'), 'junction');
+    expect(await find(['design/tenants.html'], [page], ['~/dashboard', '../dashboard/', '~/link'])).toEqual([page]);
+    expect(await find(['design/tenants.html'], [], ['~/link'])).toEqual([join(home, 'link', 'design', 'tenants.html')]);
+    // A dot in front says which folder it means, and a full path that is missing isn't looked for under a folder.
+    expect(await find(['design/../README.md', './README.md', '/README.md', '~/README.md'], [], ['~/dashboard'])).toEqual([null, null, null, null]);
+    // Several in the session's own folder: still no guess. A dot file deeper in it comes first too.
+    file('docs', 'a', 'index.ts');
+    file('docs', 'b', 'index.ts');
+    file('dashboard', 'index.ts');
+    const env = file('docs', 'a', '.env.example');
+    file('dashboard', '.env.example');
+    expect(await new FileIndex().resolve(docs, ['index.ts'], { home, near: { files: [], folders: ['~/dashboard'] } })).toEqual([null]);
+    execFileSync('git', ['init', '-q'], { cwd: docs });
+    expect(await new FileIndex().resolve(docs, ['.env.example'], { home, near: { files: [], folders: ['~/dashboard'] } })).toEqual([env]);
+    // Not in another checkout of the session's own repository, unless the session opened that file.
+    const asked: string[] = [];
+    const otherCheckout = (folder: string) => (asked.push(folder), folder === join(home, 'dashboard'));
+    expect(await index.resolve(docs, ['design/tenants.html'], { home, otherCheckout, near: { files: [], folders: ['~/dashboard', '~/not-made-yet'] } })).toEqual([null]);
+    expect(await index.resolve(docs, ['design/tenants.html'], { home, otherCheckout, near: { files: [page], folders: ['~/dashboard'] } })).toEqual([page]);
+    expect(new Set(asked)).toEqual(new Set([join(home, 'dashboard')]));
+    // Without a folder of its own, too.
+    expect(await index.resolve(null, ['design/tenants.html'], { home, near: { files: [], folders: ['~/dashboard', 'relative'] } })).toEqual([page]);
   });
 
   it('lists a file in a conflict once, and no repository inside the folder', async () => {
