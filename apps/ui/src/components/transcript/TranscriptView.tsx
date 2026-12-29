@@ -2463,7 +2463,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const cycleMode = useStableCallback(() => {
     if (!activeHost) return;
     const mode = otherProvider ? nextProviderMode(otherInfo?.modes ?? [], activeHost.permissionMode) : nextMode(activeHost.permissionMode);
-    if (mode) void client?.call('session.setPermissionMode', { sessionId, mode });
+    // A provider can refuse one of its modes (Vibe's Smart Approve, where it isn't turned on): say so, as the menu does.
+    if (mode) void client?.call('session.setPermissionMode', { sessionId, mode }).catch((error: Error) => toast(`Couldn't change the mode: ${error.message}`));
   });
   const canCycleMode = Boolean(activeHost && (otherProvider ? otherInfo?.modes.length : true));
   const otherModels = otherReadiness?.models ?? NO_MODELS;
