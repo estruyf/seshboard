@@ -22461,7 +22461,7 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     // In its own window it is open there only: the pane says so, and shows it again once that window closes.
     await js(`document.querySelector('${pane} [data-open-in-new-window]').click()`);
     try {
-      if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-own-window]') && !document.querySelector('${pane} [data-transcript-item]')`, 8_000))) return 'failed: the pane still shows the session that has its own window';
+      if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-own-window]') && !document.querySelector('${pane} [data-transcript]')`, 8_000))) return 'failed: the pane still shows the session that has its own window';
       await shot(win, 'canvas-own-window.png');
       // What the canvas puts in its message box goes to that window: once while it still loads, and once when it is there.
       const pop = popouts.get(smokeSessionId);
@@ -22481,7 +22481,8 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
       const pop = popouts.get(smokeSessionId);
       if (pop && !pop.isDestroyed()) pop.close();
     }
-    if (!(await waitInPage(win, `!document.querySelector('${pane} [data-canvas-chat-own-window]') && !!document.querySelector('${pane} [data-transcript-item]')`, 8_000))) return `failed: the pane did not show the session again after its window closed (${JSON.stringify({ stillOpen: popouts.has(smokeSessionId), ...(await js(`(() => { const p = document.querySelector('${pane}'); return { note: !!p?.querySelector('[data-canvas-chat-own-window]'), chat: p?.querySelector('[data-canvas-chat-session-id]')?.dataset.canvasChatSessionId ?? null, visible: document.visibilityState, text: p?.innerText.slice(0, 300) ?? null }; })()`)) })})`;
+    // The conversation, not its rows: a pipeline's run and the filled message box can leave no room for one in the pane.
+    if (!(await waitInPage(win, `!document.querySelector('${pane} [data-canvas-chat-own-window]') && !!document.querySelector('${pane} [data-transcript]:not([data-transcript-count="0"])')`, 8_000))) return `failed: the pane did not show the session again after its window closed (${JSON.stringify({ stillOpen: popouts.has(smokeSessionId), ...(await js(`(() => { const p = document.querySelector('${pane}'); return { note: !!p?.querySelector('[data-canvas-chat-own-window]'), chat: p?.querySelector('[data-canvas-chat-session-id]')?.dataset.canvasChatSessionId ?? null, visible: document.visibilityState, text: p?.innerText.slice(0, 300) ?? null }; })()`)) })})`;
     const back = `document.querySelector('${pane} textarea[data-composer]')`;
     const backChips = `document.querySelectorAll('${pane} [data-context-chip-remove]')`;
     if (!(await waitInPage(win, `(${back}?.value ?? '').includes('Once it is there') && ${backChips}.length === 2`, 5_000))) return `failed: the message did not come back whole from the session's own window (${JSON.stringify(await js(`({ text: ${back}?.value ?? null, chips: ${backChips}.length })`))})`;
