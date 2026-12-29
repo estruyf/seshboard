@@ -272,7 +272,9 @@ export class ProviderHosts {
       // Up next has this one now. What Try again would send stays what it was: a message of yours that never arrived.
       if (unsent) this.undelivered.set(params.sessionId, unsent);
       else this.undelivered.delete(params.sessionId);
-      if (mode === 'now') {
+      // Closed meanwhile: there is no turn to stop, and Up next can hold more by now than this host knows.
+      if (!this.current(host)) this.keep(params.sessionId, message, mode === 'now');
+      else if (mode === 'now') {
         host.queue.unshift(message);
         this.queueChanged(host);
         await this.stop(host, 'continue');

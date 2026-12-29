@@ -877,6 +877,26 @@ describe('ProviderHosts Up next', () => {
       expect(calls.slice(count)).toEqual(['send:late']);
     });
 
+    it.each([['queue', ['report', 'late']], ['now', ['late', 'report']]] as const)('keeps a message that was made ready during a turn (%s) next to an agent’s that failed', async (mode, waiting) => {
+      let ready = () => {};
+      const { hosts, session, calls, last, saved, turn } = setup([], { links: { warm: (text: string) => (text === 'late' ? new Promise<void>((resolve) => (ready = resolve)) : Promise.resolve()), expand: (_id: string, text: string) => text } as never });
+      await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+      turn.start();
+      let refuse = (_: Error) => {};
+      session.send = () => new Promise((_, reject) => (refuse = reject));
+      const report = agent(hosts, 'report');
+      const late = send(hosts, 'late', mode);
+      await tick();
+      await hosts.close(ID);
+      refuse(new Error('was closed'));
+      expect((await report).queued).toBe(true);
+      ready();
+      expect((await late).queued).toBe(true);
+      expect(saved.get(ID)!.map((q) => q.text)).toEqual(waiting);
+      expect(last().state).toBe('closed');
+      expect(calls).not.toContain('interrupt');
+    });
+
     it('sends nothing to a session closed while the message was made ready', async () => {
       let ready = () => {};
       const { hosts, calls, last, turn } = setup([], { links: { warm: (text: string) => (text === 'late' ? new Promise<void>((resolve) => (ready = resolve)) : Promise.resolve()), expand: (_id: string, text: string) => text } as never });
