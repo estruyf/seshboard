@@ -373,6 +373,8 @@ function LocalNewSession() {
   const noBranch = lacks('branch');
   const noPipeline = lacks('pipeline');
   const providerBlocked = runWith && readiness ? (readiness.error ?? readiness.status?.problem ?? (readiness.status ? null : `Checking ${PROVIDER_NAMES[runWith]}…`)) : null;
+  /** It hasn't said yet whether it can start one here, and with which models. */
+  const providerChecking = runWith !== null && readiness !== null && !readiness.status && !readiness.error;
   /** Only its login is missing: Sign in shows under the box, which opens once it is done. */
   const signInTo = useMemo<BlockedReason | null>(
     () => (runWith && profileId && readiness?.status?.needsSignIn ? { code: 'sign-in', about: { profile: profileId, agent: PROVIDER_NAMES[runWith] } } : null),
@@ -1076,16 +1078,16 @@ function LocalNewSession() {
       : null;
   // A queued item open here keeps its edits, as a session keeps its unsent message: its prompt and choices are saved
   // to the item a moment after they change. Not before its folder is checked (until then a worktree reads as the
-  // current checkout), and not while the box is empty.
+  // current checkout) or its provider is ready (until then its effort isn't known), and not while the box is empty.
   const queuedNow = useLater((s) => (fromLater ? (s.items.find((i) => i.id === fromLater.id) ?? null) : null));
   const queueLoaded = useLater((s) => s.loaded);
   useEffect(() => {
-    if (!fromLater || !queuedNow || inspection?.path !== cwd) return;
+    if (!fromLater || !queuedNow || inspection?.path !== cwd || providerBlocked) return;
     const draft = laterDraft(promptWithContext(draftPrompt, draftContext, cwd), draftAttachments, { typed: draftPrompt, context: draftContext });
     forgetUnsavedQueued();
     if (!draft || draft.prompt === '' || sameDraft(queuedNow, draft)) return;
     unsavedQueued.current = { id: fromLater.id, draft, timer: setTimeout(saveQueued, 600) };
-  }, [fromLater, queuedNow, inspection, cwd, draftPrompt, draftAttachments, draftContext, d, useWorktree, profileOverride, runWith, runWithModel, providerEffortShown, runWithMode]);
+  }, [fromLater, queuedNow, inspection, cwd, draftPrompt, draftAttachments, draftContext, d, useWorktree, profileOverride, runWith, runWithModel, providerEffortShown, runWithMode, providerBlocked]);
   // Started or removed somewhere else while open here: back to New session.
   useEffect(() => {
     if (fromLater && queueLoaded && !queuedNow) leaveQueued();
@@ -1303,19 +1305,21 @@ function LocalNewSession() {
     if (outcome.kind === 'stopped') return false;
   };
 
-  // An `autostart` link: start once the folder is checked and the options are the project's defaults
-  // (they settle a render after the folder changes), exactly as if the user had pressed Enter. Its
-  // permission mode is the project's own default, or the default mode: never the one you last picked.
+  // An `autostart` link: start once the folder is checked, another provider has said which models it has, and the
+  // options are the project's defaults (they settle a render after the folder changes), exactly as if the user had
+  // pressed Enter. Its permission mode is the project's own default, or the default mode: never the one you last picked.
   const projectsLoaded = useProjects((s) => s.loaded);
+  // Until then a project on another provider reads as Claude Code's.
+  const profilesLoaded = useProfiles((s) => s.loaded);
   const settled = JSON.stringify(d) === JSON.stringify(firstChoices());
   useEffect(() => {
-    if (pendingStart === null || !client || !cwd || !loaded || !projectsLoaded || !settled || lookingFor || inspection?.path !== cwd) return;
+    if (pendingStart === null || !client || !cwd || !loaded || !projectsLoaded || !profilesLoaded || !settled || lookingFor || inspection?.path !== cwd || providerChecking) return;
     const text = pendingStart;
     setPendingStart(null);
-    // A folder that is gone can't start; the prompt stays filled in to start elsewhere.
-    if (!inspection.exists) return;
+    // A folder that is gone can't start, nor can a provider you aren't signed in to; the prompt stays filled in.
+    if (!inspection.exists || providerBlocked) return;
     create(text, [], undefined, { fromLink: true }).catch((error: Error) => useLinks.getState().fail(`Couldn't start the session: ${error.message}`));
-  }, [pendingStart, client, cwd, loaded, projectsLoaded, settled, lookingFor, inspection]);
+  }, [pendingStart, client, cwd, loaded, projectsLoaded, profilesLoaded, settled, lookingFor, inspection, providerChecking, providerBlocked]);
 
   // Saved as Auto while Auto is off: the default model, and the note under the box says so.
   const shownModel = effectiveModel(d.model, autoModel.enabled);
