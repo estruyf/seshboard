@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react';
 import type { PermissionDecision, RemoteApproval } from '@seshboard/protocol/client';
 import { ApprovalBody } from '../session/ApprovalCard.tsx';
 import { approvalInput, initialChoices } from '../session/approvalChoices.ts';
 import { CardDetails, DenyButton, FeedbackField, useCardShortcuts } from '../session/PermissionCard.tsx';
+import { SimpleChatContext } from '../simple/SimpleChatContext.ts';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { allTextHere, withLoadedText } from './computerApprovals.ts';
@@ -16,6 +17,7 @@ import { DECLINED } from './computerPrompts.ts';
 export function ComputerApproval({ what, card, alwaysLabel, computerName, loadText, cardRef, busy, respond, agent }: { /** The card's own heading, which Simple chat has under Details. */ what: string; card: RemoteApproval; /** What its Always allow covers; null: not offered. */ alwaysLabel: string | null; computerName: string; loadText(block: number): Promise<string>; cardRef: RefObject<HTMLElement | null>; busy: boolean; respond(decision: PermissionDecision): Promise<boolean>; agent: string }) {
   const [loaded, setLoaded] = useState<ReadonlyMap<number, string>>(new Map());
   const [failed, setFailed] = useState(false);
+  const simple = useContext(SimpleChatContext) !== null;
   const [ticked, setTicked] = useState<Record<string, boolean>>(() => Object.fromEntries(card.options.map((o) => [o.key, o.checked])));
   const [picked, setPicked] = useState<Record<string, string>>(() => initialChoices(card));
   const [feedback, setFeedback] = useState('');
@@ -54,8 +56,8 @@ export function ComputerApproval({ what, card, alwaysLabel, computerName, loadTe
           {failed ? `Some of the text didn’t arrive from ${computerName}.` : `Loading the rest of the text from ${computerName}…`} {card.allowLabel} works once all of it is here.
         </Notice>
       )}
-      {/* Outside Details, so Simple chat says what it covers too. */}
-      {alwaysLabel && <p className="text-meta text-muted [overflow-wrap:anywhere]">Always allow: {alwaysLabel}</p>}
+      {/* Simple chat has the description under Details: what Always allow covers stays in sight. */}
+      {simple && alwaysLabel && <p className="text-meta text-muted [overflow-wrap:anywhere]">Always allow: {alwaysLabel}</p>}
       <div className="flex flex-wrap items-center gap-1.5">
         <Button variant="primary" size="lg" shortcut="permission.allow" disabled={busy || !ready} onClick={() => allow()} data-computer-allow>
           {card.allowLabel}

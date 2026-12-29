@@ -269,8 +269,8 @@ function Approval({ prompt, card, disabled, respond, loadText, computer, hints, 
       )}
       <input value={feedback} onChange={(event) => setFeedback(event.target.value)} placeholder={`Or deny and tell ${agent} what to do instead`} aria-label={`What ${agent} should do instead`} className="field min-h-11 px-3 text-body pointer-fine:min-h-8" data-remote-approval-feedback />
       {card.editor && <p className="text-meta text-muted">Open in editor on {computer ?? 'your computer'}</p>}
-      {/* Outside Details, so Simple chat says what it covers too. */}
-      {prompt.alwaysLabel && <p className="text-meta text-muted [overflow-wrap:anywhere]">Always allow: {prompt.alwaysLabel}</p>}
+      {/* Simple chat has the description under Details: what Always allow covers stays in sight. */}
+      {plain && prompt.alwaysLabel && <p className="text-meta text-muted [overflow-wrap:anywhere]">Always allow: {prompt.alwaysLabel}</p>}
       <div className="flex gap-2 pt-1">
         <Button variant="danger" disabled={disabled} onClick={deny} className={prompt.alwaysLabel ? 'px-4!' : 'flex-1'} data-remote-deny>
           Deny

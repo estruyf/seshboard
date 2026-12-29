@@ -895,7 +895,8 @@ describe('Orchestrator: a session that asks to start one on another computer', (
   });
 
   it('passes on your approval without a card once you picked Always allow, to any session it started in that project there', async () => {
-    const run = async (sessionProject: string | null | undefined, store = allowStore(), more: { fail?: string; projects?: string[] } = {}) => {
+    const HERE = '0000000000000a02';
+    const run = async (sessionProject: string | null | undefined, store = allowStore(), more: { fail?: string; projects?: string[]; name?: string } = {}) => {
       const fx = remote({ features: ['agents', 'agents.messages', 'agents.relay-approval'], policy: { ...READ, level: 'message', relayApprovals: true, sessionProject } });
       let online = true;
       const list = () => fx.computers.list().map((c) => (c.id === 'c1' ? { ...c, connected: online } : c));
@@ -903,6 +904,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
         if (started && more.fail === 'asleep' && method === 'projects.list') online = false;
         if (started && (more.fail === method || !online)) throw new Error('UNAVAILABLE');
         const answer = await fx.computers.call(id, method, params);
+        if (more.name && method === 'projects.list') return { projects: PROJECTS.projects.map((p) => (p.id === HERE ? { ...p, name: more.name } : p)) };
         return started && more.projects && method === 'agents.policy' ? { ...(answer as object), projects: more.projects } : answer;
       };
       let started = false;
@@ -914,7 +916,6 @@ describe('Orchestrator: a session that asks to start one on another computer', (
       const approvals = () => fx.calls.filter((c) => c.method === 'session.message').map((c) => (c.params as { approval?: string }).approval);
       return { relay, asked, approvals, store };
     };
-    const HERE = '0000000000000a02';
     const first = await run(HERE);
     // A plain Allow keeps nothing, Always allow keeps the computer, the project here and the one there.
     await first.relay(true);
@@ -934,6 +935,10 @@ describe('Orchestrator: a session that asks to start one on another computer', (
       expect(other.asked).toEqual([undefined]);
       expect(other.approvals()).toEqual([]);
     }
+    // The project's name comes from that computer: one line, without control characters.
+    const named = await run(HERE, allowStore(), { name: 'Work\napp' });
+    await named.relay(false);
+    expect(named.asked).toEqual(['Work app']);
     // Refused there under the rule: the agent hears that no card asked.
     const failing = await run(HERE, first.store, { fail: 'session.message' });
     expect(await failing.relay(false)).toMatchObject({ error: true, text: expect.stringMatching(/^No card asked \(Always allow\), but it did not go through\. Could not message/) });
