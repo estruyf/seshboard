@@ -127,7 +127,7 @@ export interface DriverEvents {
   limit?(stop: { kind: string | null; resetsAt: number | null; message: string | null; resumes?: boolean }): void;
   /**
    * Messages `send` handed to the turn under way that the provider never read, as the turn was stopped first: they go
-   * back to Up next. By the ids `send` returned, in the order they were sent; said before the turn's end.
+   * back to Up next. By the ids `send` returned (a driver that says this gives each message its own), in the order they were sent; said before the turn's end.
    */
   dropped?(ids: string[]): void;
   /** The provider asks before a tool runs; `respond` on the session answers it. */

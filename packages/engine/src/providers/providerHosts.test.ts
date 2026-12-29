@@ -764,6 +764,98 @@ describe('ProviderHosts Up next', () => {
       await vi.waitFor(() => expect(calls.at(-1)).toBe('send:a'));
     });
 
+    it('sends them after the one from Up next that Send now stopped the turn for', async () => {
+      const { hosts, session, calls, last, events, texts } = await steered();
+      await send(hosts, 'urgent');
+      session.interrupt = async () => (events().dropped!(['id-a', 'id-b']), events().state('idle'));
+      await hosts.sendQueuedNow(ID, last().queue[1]!.id);
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:urgent'));
+      expect(texts()).toEqual(['a', 'b', 'waits']);
+    });
+
+    describe('after a Stop from the phone, which lets Up next go on', () => {
+      it('goes on with them first when something waits', async () => {
+        const { hosts, session, calls, events, turns, texts } = await steered();
+        session.interrupt = async () => (events().dropped!(['id-a', 'id-b']), events().state('idle'));
+        await hosts.interrupt(ID, 'continue');
+        await vi.waitFor(() => expect(calls.at(-1)).toBe('send:a'));
+        expect(texts()).toEqual(['b', 'waits']);
+        expect(turns.at(-1)).toMatchObject({ stopped: true, superseded: true });
+      });
+
+      it('starts nothing when nothing waits', async () => {
+        const { hosts, session, calls, last, events, turns, texts } = await steered();
+        hosts.dequeue(ID, last().queue[0]!.id);
+        session.interrupt = async () => (events().dropped!(['id-a', 'id-b']), events().state('idle'));
+        await hosts.interrupt(ID, 'continue');
+        await Promise.resolve();
+        expect(texts()).toEqual(['a', 'b']);
+        expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped' });
+        expect(calls).not.toContain('send:a');
+        expect(turns.at(-1)).toMatchObject({ stopped: true });
+        expect(turns.at(-1)).not.toHaveProperty('superseded');
+      });
+
+      it('starts nothing for an agent’s steer that is refused because of it', async () => {
+        const { hosts, session, calls, last, turn, texts } = await steered();
+        hosts.dequeue(ID, last().queue[0]!.id);
+        let refuse = (_: Error) => {};
+        session.send = () => new Promise((_, reject) => (refuse = reject));
+        session.interrupt = async () => turn.end();
+        const sent = hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const count = calls.length;
+        await hosts.interrupt(ID, 'continue');
+        refuse(new Error('stopped'));
+        expect((await sent).queued).toBe(true);
+        expect(texts()).toEqual(['report']);
+        expect(last().queueHold).toBe('stopped');
+        expect(calls).toHaveLength(count);
+      });
+    });
+
+    it('waits for you when an agent’s steer fails because the provider crashed', async () => {
+      const { hosts, session, last, events, texts } = await steered();
+      hosts.dequeue(ID, last().queue[0]!.id);
+      let refuse = (_: Error) => {};
+      let sends = 0;
+      session.send = () => (sends++, new Promise((_, reject) => (refuse = reject)));
+      const sent = hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      events().state('error', 'crashed');
+      refuse(new Error('crashed'));
+      expect((await sent).queued).toBe(true);
+      expect(texts()).toEqual(['report']);
+      expect(last()).toMatchObject({ state: 'error', queueHold: 'error' });
+      expect(sends).toBe(1);
+    });
+
+    it('waits for the usage limit, not for you, when an agent’s steer fails because of that', async () => {
+      let limited = false;
+      const { hosts, session, last, turn, events } = setup([], { limits: { of: (profileId) => (limited ? { profileId, kind: null, resetsAt: null, since: 0, message: null, sessionIds: [] } : null), hit: () => {}, ok: () => {} } });
+      await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
+      turn.start();
+      session.send = async () => {
+        limited = true;
+        events().state('error', 'limit');
+        throw new Error('limit');
+      };
+      expect((await hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true })).queued).toBe(true);
+      expect(last()).toMatchObject({ state: 'error', queueHold: null, queue: [{ text: 'report' }] });
+    });
+
+    it('takes back one from Up next that joined a turn', async () => {
+      const { hosts, turn, last, events, texts } = await steered();
+      turn.end();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(texts()).toEqual([]);
+      turn.start();
+      await send(hosts, 'later');
+      events().dropped!(['id-waits']);
+      expect(texts()).toEqual(['waits', 'later']);
+      expect(last().queueHold).toBe('stopped');
+    });
+
     it('waits for you too when the turn was stopped another way', async () => {
       const { calls, last, events, texts } = await steered();
       events().dropped!(['id-a']);
@@ -792,8 +884,23 @@ describe('ProviderHosts Up next', () => {
       expect(last().state).toBe('running');
     });
 
+    it('gives several to a session that is idle by then in the order they were sent', async () => {
+      const { hosts, calls, last, events, turn, texts } = await steered();
+      hosts.dequeue(ID, last().queue[0]!.id);
+      const old = events();
+      await hosts.close(ID);
+      await send(hosts, 'again');
+      turn.start();
+      turn.end();
+      old.dropped!(['id-a', 'id-b']);
+      expect(calls.at(-1)).toBe('send:a');
+      expect(texts()).toEqual(['b']);
+    });
+
     it('knows only those of the turn under way', async () => {
-      const { events, turn, texts } = await steered();
+      const { events, turn, last, texts } = await steered();
+      events().dropped!(['unknown']);
+      expect(last().queueHold).toBeNull();
       turn.end();
       await Promise.resolve();
       expect(texts()).toEqual([]);

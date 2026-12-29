@@ -636,6 +636,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       };
       /** The turn the last `turn/start` answered with: the same one again means the message joined it. */
       let startedTurn: string | null = null;
+      /** The turn that ended last, and whether it was stopped. Its end can be handled before an answer that came just ahead of it. */
+      let over: { id: string; stopped: boolean } | null = null;
 
       const settings = () => codexModeSettings(mode, config.readOnly === true);
       /**
@@ -695,9 +697,11 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       let live = makeLive(threadId, liveEvents);
       /** The turn's id is known now: a Stop pressed while it started goes out. */
       const turnKnown = (id: string) => {
-        turnId = id;
+        const ended = id === over?.id;
+        if (!ended) turnId = id;
         if (!stopAsked) return;
         stopAsked = false;
+        if (ended) return;
         void server.request('turn/interrupt', { threadId, turnId: id }).catch((error: Error) => log('warn', `Stopping ${threadId}: ${error.message}`));
       };
 
@@ -823,7 +827,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             const ended = str(obj(params.turn).id);
             if (ended === turnId) turnId = null;
             compacting = false;
-            if (ended && obj(params.turn).status === 'interrupted') dropUnread(ended);
+            if (ended) over = { id: ended, stopped: obj(params.turn).status === 'interrupted' };
+            if (ended && over?.stopped) dropUnread(ended);
             // It ended by itself: Codex has read what joined it (or your own hook in Codex refused it).
             else if (ended) for (const [clientId, turn] of unread) if (turn === ended) unread.delete(clientId);
           } else if (notification.method === 'item/started') {
@@ -948,11 +953,13 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           naming.set(clientId, done);
         });
 
-      /** Codex took the message for a running turn, unless it has read it already. */
+      /** Codex took the message for a running turn, unless it has read it already. Throws when it never will. */
       const joined = (clientId: string, turn: string) => {
         if (!unread.has(clientId)) return;
-        unread.set(clientId, turn);
-        if (closed) dropUnread();
+        if (closed) throw new Error(CLOSED);
+        if (turn !== over?.id) unread.set(clientId, turn);
+        else if (over.stopped) throw new Error(STOPPED);
+        else unread.delete(clientId);
       };
 
       const startTurn = async (input: UserInput[], clientId: string) => {
@@ -975,11 +982,11 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             planTurn = false;
             log('warn', `Codex refused Plan mode (${(error as Error).message}): it runs in the read-only sandbox instead`);
           }
+          turnKnown(started.id);
           // Sent while that turn was starting: it joined it. One that starts its turn is read whatever happens.
           if (started.id === startedTurn) joined(clientId, started.id);
           else unread.delete(clientId);
           startedTurn = started.id;
-          turnKnown(started.id);
         } finally {
           starting = false;
         }
@@ -1161,7 +1168,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           closed = true;
           dropAll();
           running.delete(threadId);
-          // Before anything is awaited: when the app quits, nothing after it may run.
+          // Before the interrupt is awaited, so they are saved by the time the session counts as closed.
           dropUnread();
           try {
             if (starting) stopAsked = true;
