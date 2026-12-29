@@ -34,7 +34,7 @@ import { branchBlocked, checkoutBranchFor, ELSEWHERE_NOTE, shouldPrewarm, startN
 import { branchLabel, branchNote } from '../newSession/trayLabels.ts';
 import { baseChoices } from '../newSession/worktreeBases.ts';
 import { usePrefetchBase } from '../newSession/usePrefetchBase.ts';
-import { NO_PICKS, useProviderChoices } from '../newSession/useProviderChoices.ts';
+import { NO_PICKS, useProviderStart } from '../newSession/useProviderStart.ts';
 import { BlockedError } from '../blocked/BlockedFix.tsx';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Pill } from '../ui/Pill.tsx';
@@ -84,8 +84,10 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
   const [lastMode, setLastMode] = useState<PermissionMode>(INITIAL_CHOICES.permissionMode);
   const [d, setD] = useState<Choices>(() => ({ ...newSessionChoices(sessionDefaults, newSessionMode, INITIAL_CHOICES.permissionMode, globals), ...(worktree ? { workspace: 'worktree' as const } : {}) }));
   // Another provider's profile (GitHub Copilot) starts on its own models, efforts and modes, as in New session.
-  const provider = useProviderChoices({ profileId, defaults: sessionDefaults, mode: d.permissionMode });
+  const provider = useProviderStart({ profileId, defaults: sessionDefaults, mode: d.permissionMode });
   const { runWith, agent } = provider;
+  /** Start or Add to queue was asked for while the provider was still being asked: the step then says it waits. */
+  const [askedEarly, setAskedEarly] = useState(false);
   const [inspection, setInspection] = useState<ProjectInspection | null>(null);
   const [gitBranches, setGitBranches] = useState<{ current: string | null; branches: string[]; checkedOutElsewhere?: string[]; remoteBranches?: string[] }>({ current: null, branches: [] });
   const [gitStatus, setGitStatus] = useState<{ remote: string | null; baseBranch: string | null; behindUpstream: number | null } | null>(null);
@@ -221,6 +223,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
 
   /** `worktree`: Start's menu can start in a new worktree for once, without turning the switch on. */
   const start = async (worktree = useWorktree) => {
+    if (provider.checking) setAskedEarly(true);
     if (!client || !canStart) return;
     // A new worktree checks nothing out, so only starting here waits for the branch.
     if (!worktree && branchTaken) return setError(branchTaken);
@@ -273,6 +276,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
 
   /** ⌘⇧↵ or Queue: adds the prompt to the queue (waiting for this project) and closes, as New session's Add to queue does. */
   const queue = async () => {
+    if (provider.checking) setAskedEarly(true);
     if (!client || !canStart) return;
     const tooLong = tooLongReason(text.trim());
     if (tooLong) return setError(tooLong);
@@ -411,7 +415,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
           else if (modKey(e) && e.key === 'Enter') (e.preventDefault(), e.stopPropagation(), void start());
           else if (modKey(e) && !e.shiftKey && e.key.toLowerCase() === 'e') (e.preventDefault(), e.stopPropagation(), moreOptions());
           else if (e.key === 'Backspace' && text === '') (e.preventDefault(), onBack());
-          else if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey) (e.preventDefault(), update({ permissionMode: nextMode(d.permissionMode) }));
+          else if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey) (e.preventDefault(), runWith ? provider.cycleMode() : update({ permissionMode: nextMode(d.permissionMode) }));
         }}
         placeholder={question ? `Ask ${agent} anything` : `What should ${agent} work on?`}
         spellCheck={false}
@@ -461,8 +465,8 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
         // The login opens in a terminal, which the palette would cover: it closes and keeps the draft, as Esc does.
         <BlockedError reason={provider.signInTo} onSignIn={onDone} className="mx-4 mb-2" />
       ) : (
-        provider.blocked && !provider.checking && (
-          <p className="shrink-0 px-4 pb-2 text-ui text-muted" data-palette-provider-blocked>
+        provider.blocked && (!provider.checking || askedEarly) && (
+          <p role="status" className="shrink-0 px-4 pb-2 text-ui text-muted" data-palette-provider-blocked>
             {provider.blocked}
           </p>
         )

@@ -21,7 +21,7 @@ export const NO_PICKS: ProviderPicks = { model: null, effort: null, permissionMo
  * (`layeredDefaults`), `mode` the one New session starts in. With a Claude Code profile, `runWith` is null and none of
  * the rest applies.
  */
-export function useProviderChoices({ profileId, defaults, mode }: { profileId: string; defaults: ProjectDefaults | null; mode: PermissionMode }) {
+export function useProviderStart({ profileId, defaults, mode }: { profileId: string; defaults: ProjectDefaults | null; mode: PermissionMode }) {
   const chosenProvider = useProfiles((s) => s.profiles.find((p) => p.id === profileId)?.provider ?? 'claude');
   const runWith: OptionalProvider | null = chosenProvider === 'claude' ? null : chosenProvider;
   const info = useProvider(runWith);
@@ -42,6 +42,13 @@ export function useProviderChoices({ profileId, defaults, mode }: { profileId: s
     () => (runWith && profileId && readiness?.status?.needsSignIn ? { code: 'sign-in', about: { profile: profileId, agent: PROVIDER_NAMES[runWith] } } : null),
     [runWith, profileId, readiness?.status?.needsSignIn],
   );
+  /** ⇧Tab: the provider's next mode, in its order. */
+  const cycleMode = (onPick?: () => void) => {
+    const values = modes.map((m) => m.value);
+    if (!values.length) return;
+    onPick?.();
+    setPicks((current) => ({ ...current, permissionMode: values[(values.indexOf(shown.permissionMode) + 1) % values.length]! }));
+  };
   /** Its model, effort and mode for the chip row; null with Claude Code. `onPick`: something was picked by hand. */
   const chips = (onPick?: () => void): Pick<ComposerChipRowProps, 'model' | 'effort' | 'mode'> | null => {
     if (!runWith) return null;
@@ -76,6 +83,7 @@ export function useProviderChoices({ profileId, defaults, mode }: { profileId: s
     blocked,
     checking,
     signInTo,
+    cycleMode,
     chips,
   };
 }

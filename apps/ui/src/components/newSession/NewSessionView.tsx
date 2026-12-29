@@ -100,7 +100,7 @@ import { addOrSelect } from './pathInput.ts';
 import { branchLabel, branchNote } from './trayLabels.ts';
 import { baseChoices } from './worktreeBases.ts';
 import { branchBlocked, checkoutBranchFor, ELSEWHERE_NOTE, shouldPrewarm, startNewSession } from './startSession.ts';
-import { NO_PICKS, useProviderChoices } from './useProviderChoices.ts';
+import { NO_PICKS, useProviderStart } from './useProviderStart.ts';
 import { carriedPicks, DEFAULTS_KEY, globalChoices, INITIAL_CHOICES, LAST_MODE_KEY, layeredDefaults, linkStartingChoices, losesModel, newSessionChoices, readGlobals, readLastMode, sameDefaults, toProjectDefaults, type Choices } from './choices.ts';
 import { INITIAL_QUESTION_CHOICES, isQuestionsFolder, QUESTION_DEFAULTS_KEY, QUESTION_LABEL, questionPatch, questionStartingChoices, readQuestionChoices, sessionOptions, type QuestionChoices } from '../../lib/questions.ts';
 import { BlockedError } from '../blocked/BlockedFix.tsx';
@@ -321,7 +321,7 @@ function LocalNewSession() {
   /** The project's defaults, then the profile's: picking another profile brings its defaults, until the user changes something. */
   const sessionDefaults = layeredDefaults(isProject ? project!.defaults : null, profiles.find((p) => p.id === profileId)?.defaults);
   // Who runs the session follows from its profile: Claude Code, or another provider's (GitHub Copilot) with its own login.
-  const provider = useProviderChoices({ profileId, defaults: sessionDefaults, mode: d.permissionMode });
+  const provider = useProviderStart({ profileId, defaults: sessionDefaults, mode: d.permissionMode });
   const { chosenProvider, runWith, agent, info: runWithInfo, readiness, model: runWithModel, effort: providerEffortShown, permissionMode: runWithMode, blocked: providerBlocked, checking: providerChecking, signInTo } = provider;
   const { model: providerModel, effort: providerEffort } = provider.picks;
   /**
@@ -1993,7 +1993,7 @@ function LocalNewSession() {
               cwd={cwd}
               // Another provider's own slash commands: Claude Code's would mean nothing to it.
               commands={runWith ? (readiness?.commands ?? []) : commands}
-              placeholder={question ? 'Ask Claude anything' : runWith ? askWhat(runWith) : savedPromptCount > 0 ? 'What should Claude work on? Type / for saved prompts.' : 'What should Claude work on?'}
+              placeholder={question ? `Ask ${agent} anything` : runWith ? askWhat(runWith) : savedPromptCount > 0 ? 'What should Claude work on? Type / for saved prompts.' : 'What should Claude work on?'}
               large
               frameColor={projectColor}
               autoFocus
@@ -2053,7 +2053,7 @@ function LocalNewSession() {
                   </div>
                 </>
               }
-              onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
+              onCycleMode={() => (runWith ? provider.cycleMode(pickForProvider) : update({ permissionMode: nextMode(d.permissionMode) }))}
               disabledReason={blockedReason}
               onSubmit={(text, attachments, requested, parts) => {
                 // Editing a schedule, Enter saves it: nothing starts.
