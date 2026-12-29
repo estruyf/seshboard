@@ -272,6 +272,12 @@ process.parentPort.on('message', (event) => {
     if (typeof sessionId === 'string' && Array.isArray(messages)) engine.smokeLive({ sessionId, messages: messages as Parameters<typeof engine.smokeLive>[0]['messages'] });
     return;
   }
+  // The smoke run's canvas step: a session beside a canvas goes on under another id, as after /clear.
+  if (data?.type === 'smokeCleared') {
+    const { from, to, cwd, closed } = data as { from?: unknown; to?: unknown; cwd?: unknown; closed?: unknown };
+    if (typeof from === 'string' && typeof to === 'string' && typeof cwd === 'string') engine.smokeCleared({ from, to, cwd, closed: closed === true });
+    return;
+  }
   // The smoke run's other computers step: a companion with jobs on a paired computer, or that companion removed.
   if (data?.type === 'smokeCompanionJobs') {
     const { name, remove, jobs } = data as { name?: unknown; remove?: unknown; jobs?: unknown };

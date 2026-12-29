@@ -30,6 +30,9 @@ export function useHostsSync(): void {
       // /clear: the session goes on under a new id. Its pane follows, and the old id is a plain session again.
       client.on('session.idChanged', ({ from, to }) => {
         useSessions.getState().followSession(from, to);
+        // The same process under its new id: known at once, as nothing else says yet that the new id is there.
+        const host = store().hosts.get(from);
+        if (host) store().upsertHost({ ...host, sessionId: to });
         store().removeHost(from);
         clearStreaming(from);
         clearToolOutputs(from);

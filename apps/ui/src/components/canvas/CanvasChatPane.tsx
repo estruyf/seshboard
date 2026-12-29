@@ -26,13 +26,9 @@ import { shouldPrewarm, startNewSession } from '../newSession/startSession.ts';
 import { TranscriptView } from '../transcript/TranscriptView.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Select } from '../ui/Select.tsx';
-import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, CHAT_PANE_MIN_WIDTH, CHAT_PANE_MAX_SHARE, chatWidthForKey, withCanvasSession } from './canvasView.ts';
+import { canvasChangeLine, canvasFirstMessage, canvasLine, CHAT_PANE_MIN_WIDTH, CHAT_PANE_MAX_SHARE, chatWidthForKey, NEW_CHAT, withCanvasSession } from './canvasView.ts';
+import { useCanvasChat } from './useCanvasChat.ts';
 import { prBranch } from '../github/githubStart.ts';
-
-const NEW = 'new';
-
-/** The session the pane shows: the one picked while it is still listed, else the newest, else a new one. */
-export const chatShown = (picked: string | undefined, listed: ReadonlyArray<{ id: string }>): string => (picked === NEW || (picked && listed.some((s) => s.id === picked)) ? picked : (listed[0]?.id ?? NEW));
 
 /**
  * The New session message box for a canvas's project (#384): no session until you send, the agent and options from
@@ -243,16 +239,11 @@ function CompanionChat({ companion }: { companion: NamedCompanion }) {
  */
 export function CanvasChatPane({ canvas, project, choices, companions = [], onProject, onHide }: { canvas: MyCanvas; project: string; /** A project picker for the pane (a canvas with no project). */ choices?: ReadonlyArray<{ root: string; name: string }>; /** Its companions here, whose chats the picker offers. */ companions?: readonly NamedCompanion[]; onProject?(root: string): void; onHide(): void }) {
   const companion = companions.find((c) => c.id === paneCompanionId(project)) ?? null;
-  const prefs = usePreferences((s) => s.prefs);
   const update = usePreferences((s) => s.update);
-  const sessions = useSessions((s) => s.sessions);
   const projects = useProjects((s) => s.projects);
   const key = canvasSessionKey(canvas.id, project);
-  const started = prefs.canvasSessions[key];
-  const listed = useMemo(() => canvasSessions(started, (id) => sessions.get(id)), [started, sessions]);
-  const picked = useCanvasView((s) => s.chat.get(key));
+  const { listed, shown } = useCanvasChat(key);
   const setPicked = (session: string) => useCanvasView.getState().setChat(key, session);
-  const shown = chatShown(picked, listed);
   const remember = (sessionId: string) => {
     const now = usePreferences.getState().prefs.canvasSessions;
     update({ canvasSessions: { ...now, [key]: withCanvasSession(now[key], sessionId) } });
@@ -321,7 +312,7 @@ export function CanvasChatPane({ canvas, project, choices, companions = [], onPr
           label="Session"
           value={shown}
           onChange={setPicked}
-          options={[...listed.map((s) => ({ value: s.id, label: s.title })), { value: NEW, label: 'New session' }]}
+          options={[...listed.map((s) => ({ value: s.id, label: s.title })), { value: NEW_CHAT, label: 'New session' }]}
           menuWidth={300}
           className="field h-7 min-w-0 flex-1 px-2.5 text-ui outline-none"
           dataAttrs={{ 'data-canvas-chat-session': true }}
@@ -331,7 +322,7 @@ export function CanvasChatPane({ canvas, project, choices, companions = [], onPr
       </header>
       {companion ? (
         <CompanionChat companion={companion} />
-      ) : shown === NEW ? (
+      ) : shown === NEW_CHAT ? (
         <CanvasStartBox key={`${canvas.id}\n${project}`} canvas={canvas} project={project} onStarted={remember} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col" data-canvas-chat-session-id={shown}>

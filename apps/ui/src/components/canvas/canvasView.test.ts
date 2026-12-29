@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, composeRoute, panelProjects, pickedProject, pickerProjects, resolvedScope, viewPageKey, withCanvasSession, chatWidthForKey, clampChatWidth } from './canvasView.ts';
+import { canvasChangeLine, canvasChat, canvasFirstMessage, canvasLine, canvasSessions, composeRoute, panelProjects, pickedProject, pickerProjects, resolvedScope, viewPageKey, withCanvasSession, chatWidthForKey, clampChatWidth } from './canvasView.ts';
 
 const added = [
   { root: '/blog', name: 'Blog' },
@@ -62,6 +62,21 @@ describe('the sessions a canvas starts', () => {
   it('remembers each once, at most 20', () => {
     expect(withCanvasSession(['a', 'b'], 'a')).toEqual(['b', 'a']);
     expect(withCanvasSession(Array.from({ length: 20 }, (_, i) => `s${i}`), 'new')).toHaveLength(20);
+  });
+});
+
+describe('canvasChat', () => {
+  const here = (...ids: string[]) => (id: string) => (ids.includes(id) ? { title: id, archivedAt: null } : undefined);
+
+  it('shows the picked session while it is here, else the newest, else a new one', () => {
+    expect(canvasChat(['a', 'b'], 'a', here('a', 'b')).shown).toBe('a');
+    expect(canvasChat(['a', 'b'], 'new', here('a', 'b')).shown).toBe('new');
+    expect(canvasChat(['a', 'b'], 'gone', here('a', 'b')).shown).toBe('b');
+    expect(canvasChat(undefined, undefined, here()).shown).toBe('new');
+  });
+
+  it('shows the session /clear went on as before the list has it', () => {
+    expect(canvasChat(['a', 'b'], 'a2', here('a', 'b', 'a2')).shown).toBe('a2');
   });
 });
 

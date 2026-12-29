@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_TABS, ownerTabs } from '../components/webPreview/browserTabs.ts';
+import { useCanvasView } from './canvasViewStore.ts';
 import { useDiffComments } from './diffCommentsStore.ts';
 import { panelDraft, usePanelDrafts } from './panelDraftsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
@@ -44,6 +45,12 @@ describe('a session that goes on under another id', () => {
     expect(urls('s2')).toEqual(['http://localhost:3000/']);
     expect(web().panels.has('s2')).toBe(false);
     expect(Object.entries(useDiffComments.getState().comments).map(([id, list]) => [id, list.map((c) => c.body)])).toEqual([['s2', ['why?']]]);
+  });
+
+  it('stays beside the canvas that shows it, and leaves the other canvases', () => {
+    useCanvasView.setState({ chat: new Map([['~a\n/work', 's1'], ['~b\n/work', 's3']]) });
+    moveSessionState('s1', 's2');
+    expect([...useCanvasView.getState().chat.values()]).toEqual(['s2', 's3']);
   });
 
   it('keeps what you typed in its panels', () => {

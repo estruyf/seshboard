@@ -73,6 +73,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **Dark pages without a background of their own are dark in the browser**, and in an agent's screenshot, instead of light text on white.
 - **An agent's picture of a page without its own background is no longer black.** It is white now, as you see it in the Browser panel.
 - **The git button and Create pull request only push the branch they show.** When another branch was checked out meanwhile, that one was pushed. Now nothing happens, and you see which branch it is on.
+- **A canvas stays with its session after `/clear`.** The message box beside it went back to the old conversation, and your next message went there.
 - **⌘⌥F puts the keyboard in the search field at once.** When Files was closed or showed a file, Search in files opened without it, and you had to click the field first.
 - **A page in the browser no longer goes full screen while its panel is hidden.** It leaves full screen when you go to another view, and an agent that reads a page no longer counts as a click in it.
 - **A slow regular expression in Search in files no longer freezes Seshboard.** The search stops and asks for a simpler pattern.
