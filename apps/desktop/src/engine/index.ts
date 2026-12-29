@@ -10,6 +10,7 @@ import { ApiRetry, RemoteAppUpdate, sanitizeHighlightProfiles, sanitizeHighlight
 import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, sanitizeHelperModel, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
+import { startStallLog } from './stallLog.ts';
 
 function argValue(name: string): string | undefined {
   const index = process.argv.indexOf(name);
@@ -88,6 +89,12 @@ function demoUsage(): DemoUsage | undefined {
     return undefined;
   }
 }
+
+// Before the engine, so a slow start shows too.
+const stallLog = startStallLog({
+  watcher: join(import.meta.dirname, 'stall-watcher.js'),
+  log: (level, message) => engine.log(level, message),
+});
 
 const engine = createEngine({
   dataDir,
@@ -287,6 +294,7 @@ process.parentPort.on('message', (event) => {
   }
   // The computer woke (powerMonitor's resume): scheduled runs due while it slept are dealt with now.
   if (data?.type === 'wake') {
+    stallLog.woke();
     engine.wake();
     return;
   }
