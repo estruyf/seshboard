@@ -4,7 +4,7 @@ import { defaultPosixShell, userShell } from './shell.ts';
 export interface ShellEnv {
   shell: string;
   env: Record<string, string>;
-  /** False when the login shell could not be read and process.env was used instead. */
+  /** False when the login shell could not be read: this is process.env (`ShellEnvironment` adds the PATH from last time). */
   resolved: boolean;
   durationMs: number;
 }
@@ -49,12 +49,13 @@ export function withUpperCasePath(env: Record<string, string>): Record<string, s
  *
  * Apps launched from Finder or the Dock get a minimal PATH, so without this
  * `claude`, nvm-managed node and project-action commands would not be found.
+ *
+ * `base` is what the shell inherits. A read after startup passes the one from startup: the engine points
+ * process.env.CLAUDE_CONFIG_DIR at a profile's folder while it reads transcripts.
  */
-export function resolveShellEnv(timeoutMs = 5000): Promise<ShellEnv> {
+export function resolveShellEnv(timeoutMs = 5000, base: Record<string, string> = processEnv()): Promise<ShellEnv> {
   const started = performance.now();
-  // Read now: the engine points process.env.CLAUDE_CONFIG_DIR at a profile's folder while it reads transcripts.
-  const base = processEnv();
-  const shell = process.platform === 'win32' ? userShell(base).file : process.env.SHELL || defaultPosixShell();
+  const shell = process.platform === 'win32' ? userShell(base).file : base.SHELL || defaultPosixShell();
   const fallback = (): ShellEnv => ({
     shell,
     env: base,
@@ -71,6 +72,8 @@ export function resolveShellEnv(timeoutMs = 5000): Promise<ShellEnv> {
       ['-ilc', `printf '%s' '${MARKER}'; /usr/bin/env -0; printf '%s' '${MARKER}'`],
       {
         timeout: timeoutMs,
+        // An interactive zsh ignores SIGTERM, so without this a shell that hangs would hold up everything that waits for it.
+        killSignal: 'SIGKILL',
         maxBuffer: 4 * 1024 * 1024,
         // Keep oh-my-zsh & co. from prompting or auto-updating in a non-interactive read.
         env: { ...base, DISABLE_AUTO_UPDATE: 'true', ZSH_DISABLE_COMPFIX: 'true' },
