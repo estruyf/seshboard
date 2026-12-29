@@ -7429,8 +7429,8 @@ async function runComputerUpdateStep(win: BrowserWindow): Promise<string> {
 
 /**
  * Agents across computers (#419) in Settings › Remote: the switch over all computers, and on a paired computer's row
- * what agents here may do there. It pairs the demo computer, picks Read in the row's Agents menu, turns the switch
- * off (the row says Off) and on again, and removes the computer. What that computer's agents may do here is on a
+ * what agents here may do there. It pairs the demo computer, picks + Read all in the row's Agents menu, turns the switch
+ * off (the row says Off for all computers, and no level applies) and on again, and removes the computer. What that computer's agents may do here is on a
  * Paired devices row of a computer, which the demo has none of; the hub's tests cover it.
  */
 async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string> {
@@ -7465,6 +7465,7 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"][data-agents-off]')`, 5_000))) return 'the row does not keep Read, greyed, with agents across computers off';
     const off = (await js(`document.querySelector('${row} [data-computer-agents]').innerText.trim()`)) as string;
     if (off !== 'Off for all computers') return `with agents across computers off, the row says "${off}"`;
+    if (await js(`Boolean(document.querySelector('${row} [data-computer-applies]'))`)) return 'with agents across computers off, the row still says which level applies';
     await js(`document.querySelector('${row}').scrollIntoView({ block: 'center' })`);
     await shot(win, 'agents-across-computers-off.png');
     await click('[data-remote-agents-switch]');
