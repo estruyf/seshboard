@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpCircle, Bell, BellDot, BellOff, BellRing, Bot, ChevronDown, Link2, LoaderCircle, Monitor, MoreHorizontal, Pencil, RefreshCw, RotateCw, X } from 'lucide-react';
-import { AGENT_LEVELS, COMPUTER_COLORS, COMPUTER_NOTIFY, type AgentLevel, type Computer, type ComputerColor, type ComputerNotify, type Contract, type RemoteSessions, type RpcClient } from '@seshboard/protocol/client';
+import { AGENT_LEVEL_LABEL, AGENT_LEVELS, COMPUTER_COLORS, COMPUTER_NOTIFY, type AgentLevel, type Computer, type ComputerColor, type ComputerNotify, type Contract, type RemoteSessions, type RpcClient } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
 import { useRemote } from '../../state/remoteStore.ts';
 import { AccessRow } from '../remote/AccessRow.tsx';
@@ -12,7 +12,7 @@ import { useUpdates } from '../../state/updatesStore.ts';
 import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import { ConfirmStrip, RenameField } from '../remote/RemoteRows.tsx';
 import { remoteAge } from '../remote/remoteText.ts';
-import { agentButtonAria, agentButtonLabel, AGENT_LEVEL_LABEL, agentLevelHint } from '../remote/agentsText.ts';
+import { agentButtonAria, agentButtonLabel, agentLevelHint } from '../remote/agentsText.ts';
 import { Button } from '../ui/Button.tsx';
 import { RadioGroup } from '../ui/Radio.tsx';
 import { callComputer } from './callComputer.ts';

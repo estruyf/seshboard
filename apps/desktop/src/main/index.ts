@@ -7455,6 +7455,8 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
     await click(`${row} [data-computer-agents]`);
     if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-agents-option=\"read\"]')", 3_000))) return 'the Agents menu has no Read';
     const options = (await js("[...document.querySelectorAll('[role=menu] [data-computer-agents-option]')].map((el) => el.dataset.computerAgentsOption).join(', ')")) as string;
+    const names = (await js("document.querySelector('[role=menu]').innerText")) as string;
+    if (!names.includes('+ Read all') || !names.includes('+ Message')) return `the Agents menu does not say that a level includes the ones before it: ${names.replace(/\s+/g, ' ')}`;
     await shot(win, 'agents-across-computers-menu.png');
     await click('[role=menu] [data-computer-agents-option="read"]');
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]')`, 5_000))) return 'Read did not stick on the row';

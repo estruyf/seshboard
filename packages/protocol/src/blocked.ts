@@ -1,4 +1,4 @@
-import { agentRefusalOf, relayRefusalOf, type AgentNeed, type AgentPolicy, type AgentRefusal } from './agentPolicy.ts';
+import { AGENT_LEVEL_LABEL, agentRefusalOf, relayRefusalOf, type AgentLevel, type AgentNeed, type AgentPolicy, type AgentRefusal } from './agentPolicy.ts';
 import { BROWSER_TOOL_PREFIX, browserCallDetail, browserToolOf, isScriptTool, type BrowserTool, type BrowserToolResult } from './browserSites.ts';
 
 /**
@@ -55,7 +55,7 @@ export const BROWSER_SCRIPTS_DETAIL =
 
 /** Settings › Remote › Let agents work across computers, shared with Settings. */
 export const AGENTS_ACROSS_DETAIL =
-  'Claude in a session here can start sessions on a paired computer and read the ones it started, and agents there can here, as far as each computer allows. Read also lets them find and read any session there. Off stops every agent call, both ways. Set each computer on its row here and under Paired devices.';
+  'Claude in a session here can start sessions on a paired computer and read the ones it started, and agents there can here, as far as each computer allows. With + Read all they can find and read any session there. Off stops every agent call, both ways. Set each computer on its row here and under Paired devices.';
 
 /** A setting a card can switch. Only the app's own window changes one: no tool and no paired device can. */
 export type BlockedSetting = 'browserControl' | 'browserScripts' | 'browser' | 'agentsAcross' | 'clone';
@@ -167,15 +167,15 @@ export const BLOCKED = { ...BROWSER, 'agents-off': AGENTS_OFF, 'clone-off': CLON
 /** A setting on another computer. It can only be changed there, so this says where, and names it exactly. */
 function thereInfo({ computer = 'the other computer', here = 'this computer', fix = 'switch', companion }: BlockedAbout): BlockedInfo {
   const devices = 'Settings › Remote › Paired devices';
-  const level = (label: string) => `in ${devices}, set ${here} to ${label}`;
+  const level = (value: AgentLevel) => `in ${devices}, set ${here} to ${AGENT_LEVEL_LABEL[value]}`;
   const of: Record<ThereFix, [title: string, step: string]> = {
     switch: [`Agents across computers are off on ${computer}`, 'turn on Let agents work across computers in Settings › Remote'],
-    start: [`${computer} doesn’t let agents on ${here} start sessions`, level('Start')],
-    read: [`${computer} doesn’t let agents on ${here} read its sessions`, level('Read')],
-    message: [`${computer} doesn’t let agents on ${here} message its sessions`, level('Message')],
-    companions: [`${companion ? `${companion} on ${computer} doesn’t` : `Companions on ${computer} don’t`} take work from ${here}`, `${level('Message')} and turn on Companions here take work from ${here}`],
+    start: [`${computer} doesn’t let agents on ${here} start sessions`, level('start')],
+    read: [`${computer} doesn’t let agents on ${here} read its sessions`, level('read')],
+    message: [`${computer} doesn’t let agents on ${here} message its sessions`, level('message')],
+    companions: [`${companion ? `${companion} on ${computer} doesn’t` : `Companions on ${computer} don’t`} take work from ${here}`, `${level('message')} and turn on Companions here take work from ${here}`],
     projects: [`${computer} doesn’t let agents on ${here} use this project`, `in ${devices}, add this project for ${here}`],
-    approvals: [`${computer} doesn’t take your approvals passed on from ${here}`, `${level('Message')} and turn on Accept your approvals passed on from ${here}`],
+    approvals: [`${computer} doesn’t take your approvals passed on from ${here}`, `${level('message')} and turn on Accept your approvals passed on from ${here}`],
     clone: [`Clone from GitHub is off on ${computer}`, 'turn on Clone from GitHub in Settings › Projects and sessions'],
   };
   const [title, step] = of[fix];

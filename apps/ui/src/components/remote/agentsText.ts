@@ -1,11 +1,9 @@
-import type { AgentLevel, AgentModeCap } from '@seshboard/protocol/client';
+import { AGENT_LEVEL_LABEL, type AgentLevel, type AgentModeCap } from '@seshboard/protocol/client';
 
 /*
  * The words for agents across computers (#419) in Settings › Remote: the same level names on both sides, Other
  * computers (what agents here may do there) and Paired devices (what that computer's agents may do here).
  */
-
-export const AGENT_LEVEL_LABEL: Record<AgentLevel, string> = { off: 'Off', start: 'Start', read: 'Read', message: 'Message' };
 
 /** What a computer's Agents button says: its level, or that the switch over all computers is off, which no level gets past. */
 export const agentButtonLabel = (level: AgentLevel, off: boolean): string => (off ? 'Off for all computers' : AGENT_LEVEL_LABEL[level]);
