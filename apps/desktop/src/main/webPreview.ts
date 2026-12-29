@@ -2,8 +2,9 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, session, shell, webContents, type DownloadItem, type Session, type WebContents } from 'electron';
-import { IpcChannel, type WebPreviewEvent, type WebPreviewKeys } from '@seshboard/protocol/bridge';
+import { IpcChannel, PAGE_TAB_PREFERENCE, type WebPreviewEvent, type WebPreviewKeys } from '@seshboard/protocol/bridge';
 import { isBrowserPartition, isCanvasPartition, isLocalAbsolutePath, LOCAL_FILE_SCHEME, localPreviewUrl, opensInBrowser, siteActionsFor, webPageUrl, WEB_PREVIEW_PARTITION, type SiteAction, type StartFromPageRequest } from '@seshboard/protocol/client';
+import { KeptPages, type KeptPage } from './keptPages.ts';
 import type { LocalFilePages } from './localFilePages.ts';
 import { sentByMain, usedElsewhere } from './pageInput.ts';
 import { cancelPick, elementAt, pickElement, PICKER_WORLD } from './pagePicker.ts';
@@ -28,6 +29,45 @@ function guestOf(host: WebContents, contentsId: unknown): WebContents | null {
   if (typeof contentsId !== 'number') return null;
   const guest = webContents.fromId(contentsId);
   return guest && guest.getType() === 'webview' && guest.hostWebContents === host ? guest : null;
+}
+
+/** Pages on their way to another window (`keepBrowserPages`). */
+const keptPages = new KeptPages();
+/**
+ * New pages that get what was kept of their tab, until their own history has it: a page that moves again right away passes
+ * on what it was given.
+ */
+const restoring = new WeakMap<WebContents, KeptPage>();
+
+/** Chromium puts a page's form text and scroll position in its history about a second after they change. */
+const HISTORY_SAVED_MS = 1_500;
+
+/** What a page holds now, or what it was given when that is still on its way in (and it is still there). */
+function pageHolds(guest: WebContents): KeptPage {
+  const history = guest.navigationHistory;
+  const index = history.getActiveIndex();
+  const given = restoring.get(guest);
+  const url = guest.getURL();
+  if (given && (!url || (index === given.index && url === given.entries[given.index]!.url))) return given;
+  return { session: guest.session, entries: history.getAllEntries(), index };
+}
+
+/**
+ * Loads what was kept of a tab's page in its new one: the page in front loads with its scroll position and typed text,
+ * and Back and Forward work as before. Chromium takes a restored page from its cache without asking the server, so a
+ * page on this computer has its cache dropped first: a dev server's page would show the code of its first load.
+ */
+async function restorePage(guest: WebContents, page: KeptPage): Promise<void> {
+  const { url } = page.entries[page.index]!;
+  if (localPreviewUrl(url)) await guest.session.clearData({ dataTypes: ['cache'], origins: [new URL(url).origin] }).catch(() => {});
+  // Gone, or sent somewhere else meanwhile.
+  if (guest.isDestroyed()) return;
+  if (guest.getURL() || guest.isLoadingMainFrame()) return void restoring.delete(guest);
+  await guest.navigationHistory.restore({ entries: page.entries, index: page.index }).catch(() => {
+    // A page that can't be reached says so itself; one Electron wouldn't restore loads as a new page.
+    if (!guest.isDestroyed() && !guest.getURL()) void guest.loadURL(url).catch(() => {});
+  });
+  setTimeout(() => restoring.delete(guest), HISTORY_SAVED_MS);
 }
 
 /** What the guards need from the app. */
@@ -175,6 +215,16 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
     sessionPages.add(id);
     guest.once('destroyed', () => sessionPages.delete(id));
   });
+  // A browser moves to another window: what its pages hold, for their tabs' next pages.
+  ipcMain.on(IpcChannel.keepBrowserPages, (event, pages: unknown) => {
+    event.returnValue = null;
+    if (event.sender.getType() !== 'window' || !Array.isArray(pages)) return;
+    for (const { tabId, contentsId } of pages as Array<{ tabId?: unknown; contentsId?: unknown }>) {
+      const guest = guestOf(event.sender, contentsId);
+      if (typeof tabId !== 'string' || !guest || guest.isDestroyed()) continue;
+      keptPages.keep(tabId, pageHolds(guest));
+    }
+  });
   // Whether a page is over its panel, or parked out of sight.
   ipcMain.on(IpcChannel.webPreviewOnScreen, (event, contentsId: unknown, onScreen: unknown) => {
     const guest = event.sender.getType() === 'window' ? guestOf(event.sender, contentsId) : null;
@@ -208,6 +258,7 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
     if (!deps.browser() || event.sender.getType() !== 'window') return;
     if (partition != null && !isBrowserPartition(partition)) return;
     const previewSession = guardPartition(isBrowserPartition(partition) ? partition : WEB_PREVIEW_PARTITION, deps);
+    keptPages.clear();
     if (typeof origin !== 'string') {
       await previewSession.clearStorageData();
       await previewSession.clearCache();
@@ -232,6 +283,7 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
     const ticked = (parts ?? {}) as Record<string, unknown>;
     const clearing = partitionClearing({ cookies: ticked.cookies === true, siteData: ticked.siteData === true, cache: ticked.cache === true });
     const pageSession = guardPartition(partition, deps);
+    keptPages.clear();
     if (clearing.storages.length) await pageSession.clearStorageData({ storages: clearing.storages });
     if (clearing.authCache) await pageSession.clearAuthCache();
     if (clearing.cache) {
@@ -247,7 +299,13 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
     else addressFocus.delete(event.sender.id);
   });
 
+  // What was kept for the page about to attach, until its contents are made (at once, after `will-attach-webview`).
+  let attaching: KeptPage | null = null;
   app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() === 'webview' && attaching) {
+      restoring.set(contents, attaching);
+      attaching = null;
+    }
     if (contents.getType() !== 'window') return;
     contents.on('will-attach-webview', (event, preferences, params) => {
       if (!webviewAllowed(params, deps.browser(), deps.preview())) {
@@ -258,10 +316,18 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
       const partition = isBrowserPartition(params.partition) || isCanvasPartition(params.partition) ? params.partition : WEB_PREVIEW_PARTITION;
       const pageSession = guardPartition(partition, deps);
       if (isCanvasPartition(partition)) canvasSessions.add(pageSession);
+      const { [PAGE_TAB_PREFERENCE]: tabId } = preferences as Record<string, unknown>;
       guardPreferences(preferences, partition);
+      attaching = typeof tabId === 'string' && isBrowserPartition(partition) ? keptPages.take(tabId, pageSession, params.src) : null;
+      // Its first load is the restored page: Electron restores only into a page that loaded nothing yet.
+      if (attaching) params.src = '';
     });
     // A canvas's page is guarded as a preview with the browser off: it stays on this computer, and other links open in the browser.
-    contents.on('did-attach-webview', (_event, guest) => guardPage(contents, guest, canvasSessions.has(guest.session) ? { ...deps, browser: () => false } : deps));
+    contents.on('did-attach-webview', (_event, guest) => {
+      guardPage(contents, guest, canvasSessions.has(guest.session) ? { ...deps, browser: () => false } : deps);
+      const kept = restoring.get(guest);
+      if (kept) void restorePage(guest, kept);
+    });
     const id = contents.id;
     contents.on('destroyed', () => addressFocus.delete(id));
     // A reload drops the window's state: the address bar that had the focus is gone too.

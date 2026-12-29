@@ -152,6 +152,7 @@ export const IpcChannel = {
   browserPopoutsChanged: "seshboard:browser-popouts-changed",
   popOutBrowser: "seshboard:pop-out-browser",
   popInBrowser: "seshboard:pop-in-browser",
+  keepBrowserPages: "seshboard:keep-browser-pages",
   getBrowserPopoutTabs: "seshboard:get-browser-popout-tabs",
   reportBrowserTabs: "seshboard:report-browser-tabs",
   browserReturned: "seshboard:browser-returned",
@@ -249,6 +250,12 @@ export type SessionView = Record<string, unknown>;
  * main keeps the last one it heard and passes it on without looking inside.
  */
 export type BrowserTabsHandoff = Record<string, unknown>;
+
+/**
+ * A `<webview>` says which tab it is for with `webpreferences="seshboardTab=<tab id>"`, the one attribute that reaches
+ * main with a name of our own: main then gives the page back what it kept of the tab (`keepBrowserPages`).
+ */
+export const PAGE_TAB_PREFERENCE = "seshboardTab";
 
 /** What a browser window sends to its session's message, which is in another window: a quote of the page, or an element picked on it. */
 export type BrowserMessageItem = { kind: "quote"; text: string; url: string } | { kind: "element"; element: PickedElement };
@@ -1793,6 +1800,11 @@ export interface SeshboardBridge {
   reportBrowserTabs(tabs: BrowserTabsHandoff): void;
   /** From a browser window: its tabs go back to the session's window, which shows them, and the browser window closes. */
   popInBrowser(): void;
+  /**
+   * These tabs' pages are about to go, to another window: main keeps their back and forward list, scroll position and
+   * typed text, and gives them to each tab's next page. Answers once main has them, so the pages can go right after.
+   */
+  keepBrowserPages(pages: Array<{ tabId: string; contentsId: number }>): void;
   /**
    * In the window that shows a session: its browser came back with its tabs. `show`: Move back, so the panel opens on them;
    * otherwise the browser window was closed and the tabs wait for the next open.
