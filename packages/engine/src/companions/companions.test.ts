@@ -2208,10 +2208,10 @@ describe('Companions: duties', () => {
     // Tell me reads, even with GitHub at Act: gh read commands, never any gh command.
     expect(allowed).toEqual(expect.arrayContaining(['Bash(gh:read)', 'duty_result']));
     expect(allowed).not.toContain('Bash(gh)');
-    const allows = (name: string, input: Record<string, unknown>, cwd: string | null) => workCheck(allowed, scope)(name, input, cwd) === null;
-    expect(allows('Bash', { command: "gh pr list --repo estruyf/seshboard --state open --json number,title --jq '.[] | .title'" }, null)).toBe(true);
-    expect(allows('Bash', { command: 'gh pr merge 12 --repo estruyf/seshboard' }, null)).toBe(false);
-    expect(allows('ToolSearch', { query: 'select:mcp__seshboard__duty_result' }, null)).toBe(true);
+    const allows = async (name: string, input: Record<string, unknown>, cwd: string | null) => (await workCheck(allowed, scope)(name, input, cwd)) === null;
+    expect(await allows('Bash', { command: "gh pr list --repo estruyf/seshboard --state open --json number,title --jq '.[] | .title'" }, null)).toBe(true);
+    expect(await allows('Bash', { command: 'gh pr merge 12 --repo estruyf/seshboard' }, null)).toBe(false);
+    expect(await allows('ToolSearch', { query: 'select:mcp__seshboard__duty_result' }, null)).toBe(true);
     // The prompt is the duty, its source, its repositories and how to finish: no chat history rides along.
     expect(prompt).toContain('estruyf/seshboard');
     expect(prompt).toContain('--repo');
@@ -2235,10 +2235,10 @@ describe('Companions: duties', () => {
   it('keeps GitHub to its projects’ repositories by default, also with its reach set to Anywhere', async () => {
     for (const reach of ['projects', 'anywhere'] as const) {
       const { gh, seen } = await scopeOf({ reach });
-      expect(gh('gh pr merge 3 --repo estruyf/app')).toBeNull();
-      expect(gh('gh pr list --repo upstream/app')).toBeNull();
-      expect(gh('gh pr list --repo octo/other')).toContain('GitHub covers only these here: estruyf/app, upstream/app');
-      expect(gh('gh search prs --review-requested @me')).toContain('Refused');
+      expect(await gh('gh pr merge 3 --repo estruyf/app')).toBeNull();
+      expect(await gh('gh pr list --repo upstream/app')).toBeNull();
+      expect(await gh('gh pr list --repo octo/other')).toContain('GitHub covers only these here: estruyf/app, upstream/app');
+      expect(await gh('gh search prs --review-requested @me')).toContain('Refused');
       expect(seen[0]!.prompt).toContain('use only these repositories: estruyf/app, upstream/app.');
       expect(seen[0]!.prompt).not.toContain('gh search');
     }
@@ -2246,23 +2246,23 @@ describe('Companions: duties', () => {
 
   it('covers every project’s repository for All projects', async () => {
     const { gh, seen } = await scopeOf({ projects: null });
-    for (const repo of ['estruyf/app', 'estruyf/site', 'octo/other']) expect(gh(`gh pr list --repo ${repo}`), repo).toBeNull();
-    expect(gh('gh pr list --repo octo/else')).toContain('Refused');
+    for (const repo of ['estruyf/app', 'estruyf/site', 'octo/other']) expect(await gh(`gh pr list --repo ${repo}`), repo).toBeNull();
+    expect(await gh('gh pr list --repo octo/else')).toContain('Refused');
     expect(seen[0]!.prompt).toContain('octo/other');
   });
 
   it('widens only as its Repositories setting says: names for reading and changing, All for reading alone', async () => {
     const named = await scopeOf({ repos: { reach: 'named', names: ['Estruyf/Teleport'] } });
-    expect(named.gh('gh pr merge 3 --repo estruyf/teleport')).toBeNull();
-    expect(named.gh('gh pr list --repo octo/other')).toContain('Refused');
+    expect(await named.gh('gh pr merge 3 --repo estruyf/teleport')).toBeNull();
+    expect(await named.gh('gh pr list --repo octo/other')).toContain('Refused');
     expect(named.companions.infos()[0]!.sources[0]!.repos).toEqual({ reach: 'named', names: ['estruyf/teleport'] });
     const all = await scopeOf({ repos: { reach: 'all', names: ['estruyf/teleport'] } });
-    expect(all.gh('gh search prs --review-requested @me')).toBeNull();
-    expect(all.gh('gh pr merge 3 --repo estruyf/teleport')).toBeNull();
-    expect(all.gh('gh pr merge 3 --repo octo/other')).toContain('change only these here');
+    expect(await all.gh('gh search prs --review-requested @me')).toBeNull();
+    expect(await all.gh('gh pr merge 3 --repo estruyf/teleport')).toBeNull();
+    expect(await all.gh('gh pr merge 3 --repo octo/other')).toContain('change only these here');
     // Names kept for later count for nothing under Its projects.
     const off = await scopeOf({ repos: { reach: 'projects', names: ['estruyf/teleport'] } });
-    expect(off.gh('gh pr list --repo estruyf/teleport')).toContain('Refused');
+    expect(await off.gh('gh pr list --repo estruyf/teleport')).toContain('Refused');
   });
 
   it('runs nothing for a GitHub duty without a repository, and says so', async () => {
@@ -2278,12 +2278,12 @@ describe('Companions: duties', () => {
   it('matches a repository renamed on GitHub by its old and its new name, asking once for the run', async () => {
     const asked: string[] = [];
     const { gh, seen } = await scopeOf({}, { repoOf: async () => 'estruyf/claude-code-manager', reposOf: () => ['estruyf/claude-code-manager'], currentRepoName: async (repo) => (asked.push(repo), 'estruyf/seshboard') });
-    for (const repo of ['estruyf/claude-code-manager', 'estruyf/seshboard']) expect(gh(`gh pr list --repo ${repo}`), repo).toBeNull();
+    for (const repo of ['estruyf/claude-code-manager', 'estruyf/seshboard']) expect(await gh(`gh pr list --repo ${repo}`), repo).toBeNull();
     expect(asked).toEqual(['estruyf/claude-code-manager']);
     expect(seen[0]!.prompt).toContain('these repositories: estruyf/seshboard.');
     // Offline, its own name still counts.
     const offline = await scopeOf({}, { currentRepoName: async () => null });
-    expect(offline.gh('gh pr list --repo estruyf/app')).toBeNull();
+    expect(await offline.gh('gh pr list --repo estruyf/app')).toBeNull();
   });
 
   it('gives the brief the same repositories, and a run’s files its projects and its skills’ folders', async () => {
@@ -2302,8 +2302,8 @@ describe('Companions: duties', () => {
     // Full paths as this platform writes them (drive paths on Windows), as the projects and skills have in the app.
     const here = { ...scope, roots: scope.roots.map((root) => resolve(root)) };
     const read = (file_path: string) => workCheck(allowed, here)('Read', { file_path: resolve(file_path) }, own);
-    for (const path of [`${APP.root}/a.ts`, '/skills/tasks/SKILL.md', '/keys/tasks.json', join(own, 'notes.md')]) expect(read(path), path).toBeNull();
-    for (const path of [`${OTHER.root}/a.ts`, '/skills/mail/SKILL.md', '/keys/other.json']) expect(read(path), path).toContain('outside what this run may read');
+    for (const path of [`${APP.root}/a.ts`, '/skills/tasks/SKILL.md', '/keys/tasks.json', join(own, 'notes.md')]) expect(await read(path), path).toBeNull();
+    for (const path of [`${OTHER.root}/a.ts`, '/skills/mail/SKILL.md', '/keys/other.json']) expect(await read(path), path).toContain('outside what this run may read');
   });
 
   it('offers to add a repository the sentence names that GitHub doesn’t reach yet', async () => {

@@ -9,7 +9,7 @@ import type { DriverEvents } from '../provider.ts';
 import { AGY_SIGN_IN, agyDriver, askContext } from './agyDriver.ts';
 import { AcpError } from '../acp/acpConnection.ts';
 import { AGY_DEMO_CONFIG } from './agyDemo.ts';
-import { plainRepo } from '../../system/testing.ts';
+import { plainRepo, riskyRepo } from '../../system/testing.ts';
 
 const ID = '7a1c0e52-4b3d-4e8f-9a10-00000000aaaa';
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -461,10 +461,10 @@ describe('agyDriver', () => {
     expect(order).toEqual(['turn ended', 'close', 'discard']);
   });
 
-  /** An `agy acp` whose fork runs `script` in its turn, and answers the prompt when it returns. */
-  function scriptedFork(script: (update: (u: Record<string, unknown>) => void) => void) {
-    // A real repository: the unasked git status counts as a read only where its config runs nothing.
-    const cwd = plainRepo();
+  const ranGit = { sessionUpdate: 'tool_call', toolCallId: 'g', name: 'run_command', kind: 'execute', status: 'completed', rawInput: { CommandLine: 'git status' } };
+
+  /** An `agy acp` whose fork runs `script` in its turn, and answers the prompt when it returns. In a real repository: an unasked git status counts as a read only where its config runs nothing. */
+  function scriptedFork(script: (update: (u: Record<string, unknown>) => void) => void, cwd = plainRepo()) {
     const FORK = '7a1c0e52-4b3d-4e8f-9a10-00000000bbbb';
     const fake = fakeAcpConnection(
       {
@@ -483,6 +483,29 @@ describe('agyDriver', () => {
     const ask = () => driver.ask({ sessionId: ID, cwd, model: null, prompt: 'Did it work?', onFork: () => {}, onText: () => {} });
     return { fake, driver, ask, geminiDir };
   }
+
+  it('waits at the end of the turn for the check of an unasked git read, in Ask and in a read-only step', async () => {
+    expect((await scriptedFork((update) => update(ranGit), riskyRepo()).ask()).error).toMatch(/ran Bash without asking/);
+
+    const { fake, driver, prompts } = fakeAgy();
+    const r = recorder();
+    const session = await driver.start({ cwd: riskyRepo(), model: null, permissionMode: 'default', readOnly: true }, r.events);
+    await session.send('Review', []);
+    fake.update(ID, ranGit);
+    prompts[0]!.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(() => expect(r.states.at(-1)).toMatch(/^error: .*read-only step was stopped\./));
+    expect(r.states).not.toContain('idle');
+  });
+
+  it('does not stop a turn for a git read from before it', async () => {
+    const { fake, driver, prompts } = fakeAgy();
+    const r = recorder();
+    const session = await driver.start({ cwd: riskyRepo(), model: null, permissionMode: 'default', readOnly: true }, r.events);
+    fake.update(ID, ranGit);
+    await session.send('Review', []);
+    prompts[0]!.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(() => expect(r.states.at(-1)).toBe('idle'));
+  });
 
   it('lets what cannot change anything run unasked in Ask: reads, search and the task list', async () => {
     const { fake, ask } = scriptedFork((update) => {
@@ -585,6 +608,7 @@ describe('agyDriver', () => {
     expect(fake.notified).toEqual([]);
     fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'c', name: 'edit_file', kind: 'edit', status: 'in_progress', rawInput: { Path: '/w/a.txt' } });
     fake.update(ID, { sessionUpdate: 'tool_call_update', toolCallId: 'c', status: 'completed' });
+    await tick();
     expect(fake.notified.map((n) => n.method)).toEqual(['session/cancel']);
     prompts[0]!.resolve({ stopReason: 'cancelled' });
     await tick();
@@ -604,6 +628,7 @@ describe('agyDriver', () => {
     expect(r.states.at(-1)).toBe('idle');
     await session.send('Again', []);
     fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'f', name: 'read_url_content', kind: 'fetch', status: 'completed' });
+    await tick();
     expect(fake.notified.map((n) => n.method)).toEqual(['session/cancel']);
   });
 

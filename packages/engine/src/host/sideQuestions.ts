@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { ASK_THREADS_KEPT, threadTitle, type AskEvent, type AskItem, type AskThread, type AskThreadList, type LogLevel, type TokenCounts } from '@seshboard/protocol';
+import { git } from '../git/gitChanges.ts';
 
 /*
  * Ask about this session (and `/btw`, which asks the same way): questions about a session that Claude answers from
@@ -35,10 +35,10 @@ const READ_GIT = /^git[ \t]+(?:--no-pager[ \t]+)?(?:status|diff|log|show)(?:[ \t
  * folder whose repository config doesn't make git run a program (`repoConfigRunsPrograms`). `cwd` is the folder the
  * call runs in; without one, no git command counts as a read.
  */
-export function isReadOnlyTool(name: string, input: Record<string, unknown>, cwd: string | null): boolean {
+export async function isReadOnlyTool(name: string, input: Record<string, unknown>, cwd: string | null): Promise<boolean> {
   if (READ_TOOLS.has(name)) return true;
   if (name !== 'Bash' || typeof input.command !== 'string' || !isReadGit(input.command)) return false;
-  return cwd !== null && !repoConfigRunsPrograms(cwd);
+  return cwd !== null && !(await repoConfigRunsPrograms(cwd));
 }
 
 /** Whether a command is a git status, diff, log or show that writes no file, by its words alone (not the repository's config). */
@@ -71,14 +71,13 @@ export function refusalFor(name: string, input: Record<string, unknown>, reason:
 const RISKY_KEY = /^(?:core\.(?:pager|sshcommand|gitproxy|askpass|alternaterefscommand)|pager\..+|diff\.external|diff\..+\.(?:command|textconv)|filter\..+\.(?:clean|smudge|process)|gpg\.(?:.+\.)?program|credential\.(?:.+\.)?helper|remote\..+\.uploadpack|protocol\.(?:.+\.)?allow)$/;
 /** `core.fsmonitor` as a boolean is git's own daemon; any other value is a program it runs. */
 const GIT_BOOL = /^(?:true|false|yes|no|on|off|1|0|)$/i;
-/** Folders checked lately, with the answer. */
-const configChecks = new Map<string, { at: number; risky: boolean }>();
+/** Folders checked lately: when the check started, and its answer (calls at the same time share one check). */
+const configChecks = new Map<string, { at: number; risky: Promise<boolean> }>();
 // shortcut: a change to the config shows up only after this, upgrade to watching the config files if a gate needs it at once.
 const CONFIG_CHECK_MS = 2000;
-// shortcut: the check runs git synchronously in the engine's process (Copilot's, Vibe's and Antigravity's guards and
-// agy's unasked guard can't await), three calls per repository, each up to this long, for at most `MAX_SUBMODULES`
-// submodules (more count as running a program); make the gates async to lift both.
-const GIT_TIMEOUT_MS = 1000;
+// Long enough that a git read isn't refused because the computer (or the engine's thread) is busy.
+const GIT_TIMEOUT_MS = 5000;
+/** More submodules than this count as running a program: each one takes three git calls. */
 const MAX_SUBMODULES = 20;
 
 /**
@@ -88,15 +87,11 @@ const MAX_SUBMODULES = 20;
  * are their choices (git-lfs's filter, a global difftastic) and don't count. Reading the config runs nothing. A folder
  * that can't be read, or isn't in a repository, counts as one that does.
  */
-export function repoConfigRunsPrograms(cwd: string): boolean {
+export function repoConfigRunsPrograms(cwd: string): Promise<boolean> {
   const seen = configChecks.get(cwd);
   if (seen && Date.now() - seen.at < CONFIG_CHECK_MS) return seen.risky;
-  let risky = true;
-  try {
-    risky = readRepoConfigRuns(cwd, { left: MAX_SUBMODULES });
-  } catch {
-    // Not a repository, no git, a config git can't parse: not a read we can vouch for.
-  }
+  // Not a repository, no git, a config git can't parse: not a read we can vouch for.
+  const risky = readRepoConfigRuns(cwd, { left: MAX_SUBMODULES }).catch(() => true);
   configChecks.set(cwd, { at: Date.now(), risky });
   return risky;
 }
@@ -117,23 +112,23 @@ function configEntries(output: string): Array<{ scope: string; key: string; valu
 /** The index's gitlinks are its submodules, with each one's path from the top of the work tree. */
 const GITLINK = /^160000 [0-9a-f]+ \d\t/;
 
-function readRepoConfigRuns(cwd: string, submodules: { left: number }): boolean {
-  const git = (args: string[], where = cwd) => execFileSync('git', args, { cwd: where, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+async function readRepoConfigRuns(cwd: string, submodules: { left: number }): Promise<boolean> {
+  const read = (args: string[], where = cwd) => git(where, args, { timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
   let hooksScope: string | null = null;
-  for (const { scope, key, value } of configEntries(git(['config', '--list', '--show-scope', '--includes', '-z']))) {
+  for (const { scope, key, value } of configEntries(await read(['config', '--list', '--show-scope', '--includes', '-z']))) {
     if (key === 'core.hookspath') hooksScope = scope;
     if ((scope === 'local' || scope === 'worktree') && (RISKY_KEY.test(key) || (key === 'core.fsmonitor' && !GIT_BOOL.test(value)))) return true;
   }
-  const [top = '', hook = ''] = git(['rev-parse', '--show-toplevel', '--git-path', 'hooks/post-index-change']).split('\n');
+  const [top = '', hook = ''] = (await read(['rev-parse', '--show-toplevel', '--git-path', 'hooks/post-index-change'])).split('\n');
   // A hooks folder the user's own config names is theirs; the repository's own, or one its config names, is not.
   if (hooksScope !== 'global' && hooksScope !== 'system' && hooksScope !== 'command' && existsSync(resolve(cwd, hook))) return true;
   // Each checked-out submodule in its own folder, so its worktree's git folder, a git folder kept in place and its
   // `includeIf` are git's own answer, and its submodules in turn.
-  for (const line of git(['ls-files', '--stage', '-z'], top).split('\0')) {
+  for (const line of (await read(['ls-files', '--stage', '-z'], top)).split('\0')) {
     if (!GITLINK.test(line)) continue;
     const path = join(top, line.slice(line.indexOf('\t') + 1));
     if (!existsSync(join(path, '.git'))) continue;
-    if (--submodules.left < 0 || readRepoConfigRuns(path, submodules)) return true;
+    if (--submodules.left < 0 || (await readRepoConfigRuns(path, submodules))) return true;
   }
   return false;
 }

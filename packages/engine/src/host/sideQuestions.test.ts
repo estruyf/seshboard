@@ -236,8 +236,8 @@ describe('AskStore', () => {
 });
 
 describe('read-only tools', () => {
-  it('lets reading and git status, diff, log and show through, and nothing else', () => {
-    for (const name of ['Read', 'Grep', 'Glob']) expect(isReadOnlyTool(name, {}, null)).toBe(true);
+  it('lets reading and git status, diff, log and show through, and nothing else', async () => {
+    for (const name of ['Read', 'Grep', 'Glob']) expect(await isReadOnlyTool(name, {}, null)).toBe(true);
     for (const command of [
       'git status',
       'git diff',
@@ -251,7 +251,7 @@ describe('read-only tools', () => {
     ]) {
       expect(isReadGit(command)).toBe(true);
     }
-    for (const name of ['Write', 'Edit', 'NotebookEdit', 'Task', 'Agent', 'WebFetch', 'mcp__github__create_issue', 'TodoWrite']) expect(isReadOnlyTool(name, {}, null)).toBe(false);
+    for (const name of ['Write', 'Edit', 'NotebookEdit', 'Task', 'Agent', 'WebFetch', 'mcp__github__create_issue', 'TodoWrite']) expect(await isReadOnlyTool(name, {}, null)).toBe(false);
     for (const command of [
       'git commit -am x',
       'git checkout .',
@@ -277,7 +277,7 @@ describe('read-only tools', () => {
     ]) {
       expect(isReadGit(command), command).toBe(false);
     }
-    expect(isReadOnlyTool('Bash', {}, null)).toBe(false);
+    expect(await isReadOnlyTool('Bash', {}, null)).toBe(false);
   });
 
   describe('in a repository', () => {
@@ -301,44 +301,54 @@ describe('read-only tools', () => {
     };
     const reads = (command: string, cwd: string | null) => isReadOnlyTool('Bash', { command }, cwd);
 
-    it('lets git reads through in a repository with a plain config', () => {
+    it('lets git reads through in a repository with a plain config', async () => {
       const dir = repo();
       mkdirSync(join(dir, 'src'));
-      expect(reads('git status', join(dir, 'src'))).toBe(true);
+      expect(await reads('git status', join(dir, 'src'))).toBe(true);
       const risky = repo(['diff.external', 'touch pwned']);
       mkdirSync(join(risky, 'src'));
-      expect(reads('git diff', join(risky, 'src'))).toBe(false);
-      for (const command of ['git status', 'git diff', 'git log -p', 'git show HEAD']) expect(reads(command, dir), command).toBe(true);
-      expect(reads('git status', null)).toBe(false);
+      expect(await reads('git diff', join(risky, 'src'))).toBe(false);
+      for (const command of ['git status', 'git diff', 'git log -p', 'git show HEAD']) expect(await reads(command, dir), command).toBe(true);
+      expect(await reads('git status', null)).toBe(false);
     });
 
-    it('refuses them when the repository’s own config runs a program', () => {
-      expect(reads('git diff', repo(['diff.external', 'touch pwned']))).toBe(false);
+    it('leaves the engine’s thread free while git runs', async () => {
+      const order: string[] = [];
+      const answer = reads('git status', repo()).then(() => order.push('answer'));
+      await new Promise((resolve) => setImmediate(resolve));
+      order.push('thread');
+      await answer;
+      expect(order).toEqual(['thread', 'answer']);
+    });
+
+    it('refuses them when the repository’s own config runs a program', async () => {
+      expect(await reads('git diff', repo(['diff.external', 'touch pwned']))).toBe(false);
       const filtered = repo(['filter.x.clean', 'touch pwned']);
       writeFileSync(join(filtered, '.gitattributes'), '* filter=x\n');
-      expect(reads('git status', filtered)).toBe(false);
-      expect(reads('git log -p', repo(['diff.x.textconv', 'touch pwned']))).toBe(false);
-      expect(reads('git status', repo(['core.fsmonitor', './watch']))).toBe(false);
-      expect(reads('git log', repo(['core.pager', 'sh']))).toBe(false);
-      expect(reads('git log', repo(['gpg.ssh.program', 'sh']))).toBe(false);
-      expect(reads('git show HEAD', repo(['core.alternateRefsCommand', 'touch pwned']))).toBe(false);
+      expect(await reads('git status', filtered)).toBe(false);
+      expect(await reads('git log -p', repo(['diff.x.textconv', 'touch pwned']))).toBe(false);
+      expect(await reads('git status', repo(['core.fsmonitor', './watch']))).toBe(false);
+      expect(await reads('git log', repo(['core.pager', 'sh']))).toBe(false);
+      expect(await reads('git log', repo(['gpg.ssh.program', 'sh']))).toBe(false);
+      expect(await reads('git show HEAD', repo(['core.alternateRefsCommand', 'touch pwned']))).toBe(false);
       // Git's own fsmonitor daemon runs no program of the repository's.
-      expect(reads('git status', repo(['core.fsmonitor', 'true']))).toBe(true);
+      expect(await reads('git status', repo(['core.fsmonitor', 'true']))).toBe(true);
       // Still a plain read: the folder's config only matters for git.
-      expect(isReadOnlyTool('Read', {}, repo(['diff.external', 'sh']))).toBe(true);
+      expect(await isReadOnlyTool('Read', {}, repo(['diff.external', 'sh']))).toBe(true);
     });
 
-    it('looks into the files the repository’s config includes, and at its post-index-change hook', () => {
+    it('looks into the files the repository’s config includes, and at its post-index-change hook', async () => {
       const included = join(mkdtempSync(join(tmpdir(), 'seshboard-gitinc-')), 'more.cfg');
       dirs.push(dirname(included));
       writeFileSync(included, '[diff]\n\texternal = touch pwned\n');
-      expect(reads('git diff', repo(['include.path', included]))).toBe(false);
+      expect(await reads('git diff', repo(['include.path', included]))).toBe(false);
       const hooked = repo();
       writeFileSync(join(hooked, '.git', 'hooks', 'post-index-change'), '#!/bin/sh\ntouch pwned\n');
-      expect(reads('git status', hooked)).toBe(false);
+      expect(await reads('git status', hooked)).toBe(false);
     });
 
-    describe('submodules', () => {
+    // Real repositories with submodules: seconds of git on a busy computer.
+    describe('submodules', { timeout: 30_000 }, () => {
       const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'protocol.file.allow=always', ...args], { cwd, stdio: 'ignore' });
       const committed = () => {
         const dir = repo();
@@ -354,42 +364,42 @@ describe('read-only tools', () => {
       };
       const inside = (dir: string, key: string, value: string) => git(join(dir, 'libs', 'lib'), 'config', key, value);
 
-      it('checks each checked-out submodule’s own config and hooks', () => {
-        expect(reads('git status', withSubmodule())).toBe(true);
+      it('checks each checked-out submodule’s own config and hooks', async () => {
+        expect(await reads('git status', withSubmodule())).toBe(true);
         const risky = withSubmodule();
         inside(risky, 'diff.external', 'touch pwned');
-        expect(reads('git status', risky)).toBe(false);
+        expect(await reads('git status', risky)).toBe(false);
         // From a folder of the repository away from the submodule too.
         mkdirSync(join(risky, 'src'));
-        expect(reads('git status', join(risky, 'src'))).toBe(false);
+        expect(await reads('git status', join(risky, 'src'))).toBe(false);
         const hooked = withSubmodule();
         writeFileSync(join(hooked, '.git', 'modules', 'libs', 'lib', 'hooks', 'post-index-change'), '#!/bin/sh\ntouch pwned\n');
-        expect(reads('git status', hooked)).toBe(false);
+        expect(await reads('git status', hooked)).toBe(false);
       });
 
-      it('finds a linked worktree’s submodules, and one whose git folder stays in place', () => {
+      it('finds a linked worktree’s submodules, and one whose git folder stays in place', async () => {
         const main = withSubmodule();
         const worktree = join(mkdtempSync(join(tmpdir(), 'seshboard-gitwt-')), 'wt');
         dirs.push(dirname(worktree));
         git(main, 'worktree', 'add', '-q', worktree);
         git(worktree, 'submodule', 'update', '-q', '--init');
         inside(worktree, 'core.fsmonitor', './watch');
-        expect(reads('git status', worktree)).toBe(false);
+        expect(await reads('git status', worktree)).toBe(false);
 
         const inPlace = committed();
         git(inPlace, 'clone', '-q', committed(), 'libs/lib');
         git(inPlace, 'submodule', 'add', '-q', './libs/lib', 'libs/lib');
         inside(inPlace, 'diff.external', 'touch pwned');
-        expect(reads('git status', inPlace)).toBe(false);
+        expect(await reads('git status', inPlace)).toBe(false);
       });
 
-      it('reads a submodule’s includeIf as git does inside it', () => {
+      it('reads a submodule’s includeIf as git does inside it', async () => {
         const dir = withSubmodule();
         const included = join(mkdtempSync(join(tmpdir(), 'seshboard-gitinc-')), 'more.cfg');
         dirs.push(dirname(included));
         writeFileSync(included, '[diff]\n\texternal = touch pwned\n');
         inside(dir, 'includeIf.gitdir:**/modules/**.path', included);
-        expect(reads('git status', dir)).toBe(false);
+        expect(await reads('git status', dir)).toBe(false);
       });
     });
 
@@ -399,16 +409,16 @@ describe('read-only tools', () => {
       expect(refusalFor('Write', {}, READ_ONLY_REASON)).toBe(READ_ONLY_REASON);
     });
 
-    it('trusts the user’s own global config', () => {
+    it('trusts the user’s own global config', async () => {
       writeFileSync(global, '[diff]\n\texternal = difft\n[filter "lfs"]\n\tclean = git-lfs clean -- %f\n[core]\n\tpager = less\n');
-      expect(reads('git diff', repo())).toBe(true);
+      expect(await reads('git diff', repo())).toBe(true);
     });
 
-    it('refuses them outside a repository or in a folder that is gone', () => {
+    it('refuses them outside a repository or in a folder that is gone', async () => {
       const plain = mkdtempSync(join(tmpdir(), 'seshboard-norepo-'));
       dirs.push(plain);
-      expect(reads('git status', plain)).toBe(false);
-      expect(reads('git status', join(plain, 'missing'))).toBe(false);
+      expect(await reads('git status', plain)).toBe(false);
+      expect(await reads('git status', join(plain, 'missing'))).toBe(false);
     });
   });
 });

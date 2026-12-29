@@ -20,7 +20,7 @@ const COMMAND_NAMES: ReadonlySet<string> = new Set(['command', 'bash', 'run_comm
  * make a command run with no request, in `<gemini-dir>/antigravity-cli/settings.json`. With `cwd`, a git read's rule is
  * safe only where the repository's config makes git run no program (`repoConfigRunsPrograms`).
  */
-export function agyUnsafeSetting(text: string | null, cwd?: string): string | null {
+export async function agyUnsafeSetting(text: string | null, cwd?: string): Promise<string | null> {
   if (!text) return null;
   let settings: unknown;
   try {
@@ -41,20 +41,20 @@ export function agyUnsafeSetting(text: string | null, cwd?: string): string | nu
     const pattern = match[2];
     if (READ_NAMES.has(name)) continue;
     // A command is as safe as the command it names: one without a wildcard that only reads (`git status`).
-    if (COMMAND_NAMES.has(name) && pattern !== undefined && !/[*?[\]{}]/.test(pattern) && isReadGit(pattern) && (cwd === undefined || !repoConfigRunsPrograms(cwd))) continue;
+    if (COMMAND_NAMES.has(name) && pattern !== undefined && !/[*?[\]{}]/.test(pattern) && isReadGit(pattern) && (cwd === undefined || !(await repoConfigRunsPrograms(cwd)))) continue;
     return `the allow rule "${entry.trim()}"`;
   }
   return null;
 }
 
 /** The unsafe setting of this profile's file now, read each time (it is small, and a change takes effect at once). Null when there is no file or it can't be read. */
-export function agyUnsafeSettingIn(geminiDir: string, cwd?: string): string | null {
+export async function agyUnsafeSettingIn(geminiDir: string, cwd?: string): Promise<string | null> {
   try {
     const file = agySettingsFile(geminiDir);
     // A pipe or /dev/zero behind the name must not freeze the engine: only a regular file that is small.
     const stat = statSync(file);
     if (!stat.isFile() || stat.size > MAX_SETTINGS_BYTES) return null;
-    return agyUnsafeSetting(readFileSync(file, 'utf8'), cwd);
+    return await agyUnsafeSetting(readFileSync(file, 'utf8'), cwd);
   } catch {
     return null;
   }

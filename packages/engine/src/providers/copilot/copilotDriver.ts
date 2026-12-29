@@ -356,9 +356,9 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
     onFork(forkId: string): void;
     timeoutMs: number;
     tooLate: string;
-    reason: string | ((card: { name: string; input: Record<string, unknown> }) => string);
+    reason: string | ((card: { name: string; input: Record<string, unknown> }) => Promise<string>);
     servers?: CopilotSessionOptions['mcpServers'];
-    allows(request: Record<string, unknown>, card: { name: string; input: Record<string, unknown> }): boolean;
+    allows(request: Record<string, unknown>, card: { name: string; input: Record<string, unknown> }): Promise<boolean>;
   }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => {
     const sdk = await connect();
     const sessions = sdk.rpc?.sessions;
@@ -382,7 +382,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         onPermissionRequest: async (request) => {
           const asked = toPermissionRequest('fork', request);
           const input = asked.input && typeof asked.input === 'object' && !Array.isArray(asked.input) ? (asked.input as Record<string, unknown>) : {};
-          return params.allows(request, { name: asked.toolName, input }) ? { kind: 'approve-once' } : toCopilotDecision({ behavior: 'deny', message: refusalFor(asked.toolName, input, typeof params.reason === 'string' ? params.reason : params.reason({ name: asked.toolName, input })) });
+          return (await params.allows(request, { name: asked.toolName, input })) ? { kind: 'approve-once' } : toCopilotDecision({ behavior: 'deny', message: refusalFor(asked.toolName, input, typeof params.reason === 'string' ? params.reason : await params.reason({ name: asked.toolName, input })) });
         },
       });
       try {
@@ -556,12 +556,12 @@ const readEvents = async (sessionId: string): Promise<CopilotEvent[] | null> => 
         onFork,
         timeoutMs: LOOK_TIMEOUT_MS,
         tooLate: 'The look took too long.',
-        reason: (card) => {
-          const why = check(card.name, card.input, cwd);
+        reason: async (card) => {
+          const why = await check(card.name, card.input, cwd);
           return why && why !== WORK_REASON ? why : reason;
         },
         servers: { [server.name]: { type: 'local', ...server.config, tools: ['*'] } },
-        allows: (request, card) => check(card.name, card.input, cwd) === null || (request.kind === 'mcp' && request.serverName === server.name && typeof request.toolName === 'string' && tools.includes(request.toolName)),
+        allows: async (request, card) => (await check(card.name, card.input, cwd)) === null || (request.kind === 'mcp' && request.serverName === server.name && typeof request.toolName === 'string' && tools.includes(request.toolName)),
       });
     },
 

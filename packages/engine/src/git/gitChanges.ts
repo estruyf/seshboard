@@ -47,6 +47,8 @@ interface GitOptions {
   env?: Record<string, string>;
   allowExitCodes?: number[];
   timeout?: number;
+  /** Bytes of output git may give; 32 MB without it. */
+  maxBuffer?: number;
 }
 
 /**
@@ -83,7 +85,7 @@ function run(cwd: string, args: string[], options: GitOptions, encoding: 'utf8' 
       execFile(
         file,
         [...GIT_SETTINGS, ...args],
-        { cwd, env, encoding, maxBuffer: 32 * 1024 * 1024, timeout: options.timeout ?? 20_000 },
+        { cwd, env, encoding, maxBuffer: options.maxBuffer ?? 32 * 1024 * 1024, timeout: options.timeout ?? 20_000 },
         (error, stdout, stderr) => {
           const problem = error ? spawnFailed(error as NodeJS.ErrnoException) : null;
           if (problem) return reject(new GitError(problem));
