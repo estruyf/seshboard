@@ -22468,7 +22468,7 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
       if (!pop) return 'failed: the session has no window of its own';
       const compose = async (text: string) => {
         const already = asked();
-        engine.send({ type: 'smokeSessionTool', sessionId: smokeSessionId, tool: 'canvas_action', args: { canvas: '~smoke-any', action: 'ask', input: { text } } });
+        engine.send({ type: 'smokeSessionTool', sessionId: smokeSessionId, tool: 'canvas_action', args: { canvas: '~smoke-any', action: 'ask', input: { text, pick: `picked: ${text}` } } });
         return until(() => asked() > already, 8_000);
       };
       const has = (text: string) => `(document.querySelector('textarea[data-composer]')?.value ?? '').includes('${text}') && !!document.querySelector('[data-context-chip]')`;
@@ -22484,7 +22484,7 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!document.querySelector('${pane} [data-canvas-chat-own-window]') && !!document.querySelector('${pane} [data-transcript-item]')`, 8_000))) return 'failed: the pane did not show the session again after its window closed';
     const back = `document.querySelector('${pane} textarea[data-composer]')`;
     const backChips = `document.querySelectorAll('${pane} [data-context-chip-remove]')`;
-    if (!(await waitInPage(win, `(${back}?.value ?? '').includes('Once it is there') && ${backChips}.length > 0`, 5_000))) return `failed: the message did not come back whole from the session's own window (${JSON.stringify(await js(`({ text: ${back}?.value ?? null, chips: ${backChips}.length })`))})`;
+    if (!(await waitInPage(win, `(${back}?.value ?? '').includes('Once it is there') && ${backChips}.length === 2`, 5_000))) return `failed: the message did not come back whole from the session's own window (${JSON.stringify(await js(`({ text: ${back}?.value ?? null, chips: ${backChips}.length })`))})`;
     await js(`(() => { ${backChips}.forEach((b) => b.click()); const t = ${back}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     return 'ok: no Canvases item and Settings\' empty line without canvases; icon.svg drawn in Settings, the list and the bar, the letter for one that failed the check; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; one mark on the bar (its button while pinned, the Canvases item after); pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, offered Show in the file manager, opened on the canvas\'s own folder for Change this canvas, ran again after Restart, said when newer code arrived and asked for trust before it ran it, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
   } finally {
